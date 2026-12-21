@@ -301,13 +301,28 @@ describe('wait list in the armed Warden', () => {
     expect(await w.sent('top')).toHaveLength(1);
     w.stop();
   });
+  it('keeps a send written down only while Mailbox may have it: a refusal is forgotten, an unanswered one stays', async () => {
+    for (const [code, kept] of [
+      ['send_refused', false],
+      ['composer_occupied', false],
+      ['send_unconfirmed', true],
+      ['session_send_failed', true],
+    ] as const) {
+      const w = subsystemWorld();
+      w.conversation.send = async () => ({ ok: false, error: { code, message: 'no' } }) as never;
+      await w.tick();
+      const memory = await new StateMachineMembers(w.k.kernel.state, 'wait-list').read();
+      expect(Object.values(memory).some(words => words.some(word => word.startsWith('nudge@')))).toBe(kept);
+      w.stop();
+    }
+  });
   it('refuses a failed passive receipt without any owner fallback, then retries its same id', async () => {
     const w = subsystemWorld();
     const send = w.conversation.send.bind(w.conversation);
     const ids: string[] = [];
     w.conversation.send = async (_id, _caller, request) => {
       ids.push(String(request.sendId));
-      return { ok: false, error: { code: 'refused', message: 'recipient unavailable' } } as never;
+      return { ok: false, error: { code: 'send_refused', message: 'recipient unavailable' } } as never;
     };
     await w.tick();
     expect(await daemonNotices(w.asks)).toEqual([]);
@@ -395,7 +410,7 @@ describe('wait list in the armed Warden', () => {
             { kind: 'warden', delivery: 'live-lead' },
             { message, sendId, label: 'action' },
           );
-          return receipt.ok && receipt.value.fate === 'delivered';
+          return receipt.ok && receipt.value.fate === 'delivered' ? 'sent' : 'unknown';
         },
       });
     await expect(make().look()).rejects.toThrow('receipt crash');

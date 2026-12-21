@@ -99,6 +99,9 @@ describe('wait deadlines and loop routing', () => {
   });
 });
 
+/** A send id without its digest of the recipient and waits. */
+const stem = (id: string): string => id.replace(/-[0-9a-f]{16}$/u, '');
+
 function world() {
   let memory: Record<string, readonly string[]> = {};
   let current: WaitListSnapshot | undefined = snapshot();
@@ -112,7 +115,7 @@ function world() {
     mask: async message => message,
     send: async (to, message, id) => {
       sent.push({ to, message, id });
-      return true;
+      return 'sent';
     },
     memory: {
       read: async () => memory,
@@ -161,7 +164,7 @@ describe('durable wait episodes', () => {
     w.ports.mask = async message => `masked: ${message}`;
     await w.look();
     await w.look();
-    expect(w.sent.map(send => [send.to, send.id])).toEqual([
+    expect(w.sent.map(send => [send.to, stem(send.id)])).toEqual([
       ['b', 'warden-wait-token-1-nudge'],
       ['top', 'warden-wait-token-1-lead'],
     ]);
@@ -175,7 +178,7 @@ describe('durable wait episodes', () => {
     expect(w.memory()).toEqual({});
     w.set(snapshot());
     await w.look();
-    expect(w.sent.map(send => send.id)).toEqual([
+    expect(w.sent.map(send => stem(send.id))).toEqual([
       'warden-wait-token-1-nudge',
       'warden-wait-token-1-lead',
       'warden-wait-token-2-nudge',
@@ -199,7 +202,7 @@ describe('durable wait episodes', () => {
     await w.look();
     w.set({ waits, fleet: [a, b, c, top] });
     await w.look();
-    expect(w.sent.map(send => send.id)).toEqual([
+    expect(w.sent.map(send => stem(send.id))).toEqual([
       'warden-wait-token-1-nudge',
       'warden-wait-token-1-lead',
       'warden-wait-token-2-cycle',
@@ -263,7 +266,7 @@ describe('durable wait episodes', () => {
     const w = world();
     w.ports.send = async (to, message, id) => {
       w.sent.push({ to, message, id });
-      return false;
+      return 'unknown';
     };
     await w.look();
     await w.look();
@@ -313,7 +316,7 @@ describe('durable wait episodes', () => {
     w.set({ ...snapshot(), waits: [edge(), edge('b', 'a')] });
     await w.look();
     expect(w.sent).toHaveLength(1);
-    expect(w.sent[0]!.id).toEndWith('-cycle');
+    expect(stem(w.sent[0]!.id)).toEndWith('-cycle');
   });
   it('logs a missing lead once, with masked words and no owner fallback, and can deliver when a lead appears', async () => {
     const w = world();
@@ -510,7 +513,7 @@ describe('the peer batch is one durable episode', () => {
     w.set({ waits: peerWaits, fleet: peerFleet });
     return w;
   };
-  const ids = (w: ReturnType<typeof world>) => w.sent.map(send => [send.to, send.id]);
+  const ids = (w: ReturnType<typeof world>) => w.sent.map(send => [send.to, stem(send.id)]);
 
   it('sends four waits on one peer as one nudge and one top notice, once across sweeps and restarts', async () => {
     const w = batchWorld();
@@ -538,7 +541,7 @@ describe('the peer batch is one durable episode', () => {
     expect(w.memory()).toEqual({});
     w.set({ waits: peerWaits, fleet: peerFleet });
     await w.look();
-    expect(w.sent.map(send => send.id)).toEqual([
+    expect(w.sent.map(send => stem(send.id))).toEqual([
       'warden-wait-token-1-nudge',
       'warden-wait-token-1-top',
       'warden-wait-token-2-nudge',
@@ -552,12 +555,11 @@ describe('the peer batch is one durable episode', () => {
     w.set({ waits: [...peerWaits, late], fleet: [...peerFleet, ferret('p5', 'top')] });
     await w.look();
     await w.look();
-    expect(ids(w).filter(([to]) => to === 'b')).toEqual([
-      ['b', 'warden-wait-token-1-nudge'],
-      ['b', 'warden-wait-token-1-nudge-4'],
-    ]);
-    expect(w.sent.find(send => send.id.endsWith('-4'))!.message).toContain('1 wait on b');
-    expect(w.sent.find(send => send.id.endsWith('-4'))!.message).not.toContain('p1 on');
+    const nudges = w.sent.filter(send => send.to === 'b');
+    expect(nudges.map(send => stem(send.id))).toEqual(['warden-wait-token-1-nudge', 'warden-wait-token-1-nudge']);
+    expect(nudges[1]!.id).not.toBe(nudges[0]!.id);
+    expect(nudges[1]!.message).toContain('1 wait on b');
+    expect(nudges[1]!.message).not.toContain('p1 on');
   });
   it('re-plans on the next look when the member set changed while the send was prepared, never naming a closed card', async () => {
     const w = batchWorld();
@@ -578,62 +580,17 @@ describe('the peer batch is one durable episode', () => {
     expect(w.sent[0]!.message).toContain('3 waits on b');
     expect(w.sent[0]!.message).not.toContain('p1 on');
   });
-  it('replays a send whose receipt write crashed with the same id and recipient, naming only the waits still open', async () => {
+  it('leaves the waits of a send written down for someone else alone', async () => {
     const w = batchWorld();
     w.ports.nowMs = () => 15 * MINUTE;
-    const write = w.ports.memory.write;
-    let fail = true;
-    w.ports.memory.write = async value => {
-      if (fail && Object.values(value).some(entry => entry.some(word => word.startsWith('done:nudge'))))
-        throw new Error('crash');
-      await write(value);
-    };
-    await expect(w.look()).rejects.toThrow('crash');
-    fail = false;
-    w.set({ waits: peerWaits.slice(1), fleet: peerFleet });
+    await w.ports.memory.write({ [JSON.stringify(['peer', 'b'])]: ['token-9', 'nudge@["elsewhere",["w0"]]'] });
     await w.look();
-    expect(ids(w)).toEqual([
-      ['b', 'warden-wait-token-1-nudge'],
-      ['b', 'warden-wait-token-1-nudge'],
-    ]);
-    expect(w.sent[0]!.message).toContain('4 waits on b');
-    expect(w.sent[1]!.message).toContain('3 waits on b');
-    await w.look();
-    expect(w.sent).toHaveLength(2);
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]!.message).toContain('3 waits on b');
+    expect(w.sent[0]!.message).not.toContain('p1 on');
   });
-  it('keeps replaying a pending send while it changes under it, and stops when nothing it named is left to say', async () => {
-    const w = batchWorld();
-    w.ports.nowMs = () => 15 * MINUTE;
-    w.ports.send = async (to, message, id) => {
-      w.sent.push({ to, message, id });
-      return false;
-    };
-    await w.look();
-    // The pending set changes while the replay is prepared: the replay narrows to what is still open.
-    w.ports.mask = async message => {
-      w.set({ waits: peerWaits.slice(2), fleet: peerFleet });
-      return message;
-    };
-    await w.look();
-    expect(w.sent.map(send => send.message.match(/\d waits? on b/u)![0])).toEqual(['4 waits on b', '2 waits on b']);
-    // Every wait the unconfirmed send named has closed, but another is open: the dead send no longer blocks the step.
-    const extra: FerretWait = { ...peerWaits[0]!, key: 'extra', from: 'p5', card: 'F5' };
-    w.ports.mask = async message => message;
-    w.set({ waits: [extra, ...peerWaits.slice(0, 0)], fleet: [...peerFleet, ferret('p5', 'top')] });
-    const read = await w.ports.memory.read();
-    const key = JSON.stringify(['peer', 'b']);
-    await w.ports.memory.write({ [key]: [(read as Record<string, string[]>)[key]![0]!, 'nudge@["b",["gone"]]'] });
-    w.ports.send = async (to, message, id) => {
-      w.sent.push({ to, message, id });
-      return true;
-    };
-    await w.look();
-    expect(w.sent).toHaveLength(2);
-    await w.look();
-    expect(w.sent.at(-1)!.message).toContain('p5 on &F5');
-  });
-  it('does nothing with a pending send that does not read or is pinned to another recipient', async () => {
-    for (const pending of ['nudge@not json', 'nudge@["elsewhere",["w0"]]', 'nudge@["b",[]]']) {
+  it('plans nothing while a written-down send does not read', async () => {
+    for (const pending of ['nudge@not json', 'nudge@["b",[]]']) {
       const w = batchWorld();
       w.ports.nowMs = () => 15 * MINUTE;
       await w.ports.memory.write({ [JSON.stringify(['peer', 'b'])]: ['token-9', pending] });
@@ -647,12 +604,12 @@ describe('the peer batch is one durable episode', () => {
     const chain = [...peerLane, ferret('b', 'mid'), ferret('mid', 'top')];
     w.set({ waits: peerWaits, fleet: [...chain, { ...top, hasLiveMonitor: false }] });
     await w.look();
-    expect(w.sent.filter(send => send.id.endsWith('-top')).map(send => [send.to, send.id])).toEqual([
+    expect(w.sent.filter(send => stem(send.id).endsWith('-top')).map(send => [send.to, stem(send.id)])).toEqual([
       ['mid', 'warden-wait-token-1-top'],
     ]);
     w.set({ waits: peerWaits, fleet: [...chain, top] });
     await w.look();
-    expect(w.sent.filter(send => send.id.endsWith('-top'))).toHaveLength(1);
+    expect(w.sent.filter(send => stem(send.id).endsWith('-top'))).toHaveLength(1);
   });
   it('stays quiet while the peer or the top lead is held by a person', async () => {
     const w = batchWorld();
@@ -670,5 +627,104 @@ describe('the peer batch is one durable episode', () => {
     await w.look();
     expect(w.unled).toHaveLength(1);
     expect(w.sent.map(send => send.to)).toEqual(['b']);
+  });
+});
+
+describe('a send id names one recipient and one set of waits', () => {
+  const key = JSON.stringify(['peer', 'b']);
+  /** Mailbox keeps the first message of a (recipient, id) and answers every repeat as delivered without keeping it. */
+  const mailbox = () => {
+    const w = world();
+    w.set({ waits: peerWaits, fleet: peerFleet });
+    w.ports.nowMs = () => 15 * MINUTE;
+    const kept = new Map<string, string>();
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      const receipt = JSON.stringify([to, id]);
+      if (!kept.has(receipt)) kept.set(receipt, message);
+      return 'sent';
+    };
+    const crashBeforeReceipt = async () => {
+      const write = w.ports.memory.write;
+      w.ports.memory.write = async value => {
+        if (Object.values(value).some(entry => entry.some(word => word.startsWith('done:')))) throw new Error('crash');
+        await write(value);
+      };
+      await expect(w.look()).rejects.toThrow('crash');
+      w.ports.memory.write = write;
+    };
+    const told = () => [...kept.values()];
+    const spent = () => (w.memory()[key] ?? []).filter(word => word.startsWith('done:')).sort();
+    return { w, told, spent, crashBeforeReceipt };
+  };
+  const offline = (id: string) => peerFleet.map(s => (s.config.id === id ? { ...s, hasLiveMonitor: false } : s));
+  const two = peerWaits.slice(0, 2);
+
+  it('waits for a briefly offline ferret and replays exactly what it wrote down', async () => {
+    const { w, told, spent, crashBeforeReceipt } = mailbox();
+    w.set({ waits: two, fleet: peerFleet });
+    await crashBeforeReceipt();
+    w.set({ waits: two, fleet: offline('p1') });
+    await w.look();
+    expect(spent()).toEqual([]);
+    expect(w.sent).toHaveLength(1);
+    w.set({ waits: two, fleet: peerFleet });
+    await w.look();
+    await w.look();
+    expect(w.sent.map(send => send.id)).toEqual([w.sent[0]!.id, w.sent[0]!.id]);
+    expect(told()).toHaveLength(1);
+    expect(spent()).toEqual(['done:nudge:w0', 'done:nudge:w1']);
+  });
+  it('delivers a wait that falls due after the written-down one closed, under its own id', async () => {
+    const { w, told, spent, crashBeforeReceipt } = mailbox();
+    w.set({ waits: [two[0]!], fleet: peerFleet });
+    await crashBeforeReceipt();
+    w.set({ waits: [two[1]!], fleet: peerFleet });
+    await w.look();
+    expect(told()).toHaveLength(2);
+    expect(told()[1]).toContain('p2 on &F1');
+    expect(spent()).toEqual(['done:nudge:w1']);
+  });
+  it('never tells a wait again when its written-down send can no longer be replayed exactly', async () => {
+    const { w, told, spent, crashBeforeReceipt } = mailbox();
+    w.set({ waits: two, fleet: peerFleet });
+    await crashBeforeReceipt();
+    const extra: FerretWait = peerWaits[2]!;
+    w.set({ waits: [two[1]!, extra], fleet: peerFleet });
+    await w.look();
+    await w.look();
+    expect(w.sent).toHaveLength(2);
+    expect(told()[1]).toContain('1 wait on b');
+    expect(told()[1]).toContain('p3 on &F2');
+    expect(spent()).toEqual(['done:nudge:w2']);
+  });
+  it('tells the current top lead about a new wait while a send to an offline lead is still written down', async () => {
+    const chain = [...peerLane, ferret('b', 'mid'), ferret('mid', 'top')];
+    for (const open of [[peerWaits[2]!], [peerWaits[0]!, peerWaits[2]!]]) {
+      const { w, told, crashBeforeReceipt } = mailbox();
+      w.ports.nowMs = () => 60 * MINUTE;
+      w.ports.held = async id => (id === 'b' ? 'a person holds it' : undefined);
+      w.set({ waits: [peerWaits[0]!], fleet: [...chain, top] });
+      await crashBeforeReceipt();
+      w.set({ waits: open, fleet: [...chain, { ...top, hasLiveMonitor: false }] });
+      await w.look();
+      await w.look();
+      expect(w.sent.map(send => send.to)).toEqual(['top', 'mid']);
+      expect(told()[1]).toContain('p3 on &F2');
+      expect(told()[1]).not.toContain('p1 on');
+    }
+  });
+  it('forgets a send Mailbox refused, so a wait closing later never silences the others', async () => {
+    const { w, told } = mailbox();
+    const send = w.ports.send;
+    w.ports.send = async () => 'refused';
+    w.set({ waits: two, fleet: peerFleet });
+    await w.look();
+    expect(w.memory()[key]).toEqual(['token-1']);
+    w.ports.send = send;
+    w.set({ waits: [two[1]!], fleet: peerFleet });
+    await w.look();
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toContain('p2 on &F1');
   });
 });

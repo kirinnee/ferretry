@@ -8,6 +8,9 @@ import { WardenWaitList } from '../lib/wait-list-service.ts';
 import { scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
+/** Mailbox's refusals: it answers a repeat of a kept message as sent before it can refuse, so these kept nothing. */
+const KEPT_NOTHING = new Set(['send_refused', 'composer_occupied', 'session_launching', 'not_found', 'invalid']);
+
 /** People cases 1, 3 and 5: passive Mailbox receipts only (one message per ferret waited on); never a remedy or an owner notice. */
 export default {
   id: 'wait-list',
@@ -25,8 +28,9 @@ export default {
       },
       held: async id => await boundedHold(ladderHeld(id)),
       mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
-      send: async (lead, message, sendId) =>
-        await sendToLead(
+      send: async (lead, message, sendId) => {
+        let refused = false;
+        const sent = await sendToLead(
           {
             journal,
             nudge: async () => {
@@ -37,11 +41,14 @@ export default {
                 { kind: 'warden', delivery: 'live-lead' },
                 { message, sendId, label: 'action' },
               );
+              refused = !sent.ok && KEPT_NOTHING.has(sent.error.code);
               if (!sent.ok || sent.value.fate !== 'delivered') throw new Error('wait notice has no passive receipt');
             },
           },
           { sessionId: lead, lead, message, sendId, anomalyKind: 'wait_list' },
-        ),
+        );
+        return sent ? 'sent' : refused ? 'refused' : 'unknown';
+      },
       memory: new StateWaitList(kernel.state),
       unled: message => journal.record('warden.wait_list_unled', { message }),
       token: randomUUID,

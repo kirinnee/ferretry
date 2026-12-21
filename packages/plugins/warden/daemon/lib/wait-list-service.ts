@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { peerGroupKey, waitLoops, waitNotices, type FerretWait } from './wait-list.ts';
+import { peerGroupKey, waitLoops, waitNotices, type FerretWait, type WaitNotice } from './wait-list.ts';
 import type { WardenSessionView } from './types.ts';
 
 /** Each episode has a durable token, pending step recipients, and confirmed step receipts. */
@@ -14,6 +15,16 @@ const safeJson = (text: string): unknown => {
     return undefined;
   }
 };
+const doneWord = (step: string, member: string): string => `done:${step}:${member}`;
+/** Whether this remembered word already accounts for the member at this step: told, or in a send still written down. */
+const covers = (word: string, step: string, member: string): boolean => {
+  if (word === doneWord(step, member)) return true;
+  if (!word.startsWith(`${step}@`)) return false;
+  const send = PendingSchema.safeParse(safeJson(word.slice(step.length + 1)));
+  return send.success && send.data[1].includes(member);
+};
+/** `refused`: Mailbox kept nothing under this id. `unknown`: it may have arrived. */
+type WaitSendOutcome = 'sent' | 'refused' | 'unknown';
 export interface WaitListSnapshot {
   readonly waits: readonly FerretWait[];
   readonly fleet: readonly WardenSessionView[];
@@ -23,14 +34,30 @@ export interface WaitListPorts {
   allowed(): Promise<boolean>;
   held(id: string): Promise<string | undefined>;
   mask(message: string): Promise<string>;
-  send(to: string, message: string, sendId: string): Promise<boolean>;
+  send(to: string, message: string, sendId: string): Promise<WaitSendOutcome>;
   unled(message: string): void;
   readonly memory: { read(): Promise<unknown>; write(value: WaitMemory): Promise<void> };
   token(): string;
   nowMs(): number;
 }
 
-/** One sweep at a time. A pending receipt replays the SAME Mailbox id after a crash. No owner fallback. */
+/**
+ * Mailbox keeps ONE message per recipient and send id and answers a repeat as delivered without keeping it, so an id
+ * names one recipient and one set of waits. A different set can never be confirmed by an older message's receipt.
+ */
+const sendIdOf = (token: string, step: string, to: string, members: readonly string[]): string =>
+  `warden-wait-${token}-${step}-${createHash('sha256')
+    .update(JSON.stringify([to, [...members].sort()]))
+    .digest('hex')
+    .slice(0, 16)}`;
+
+/**
+ * One sweep at a time. A send is written down BEFORE it is made. No owner fallback.
+ *
+ * A written-down send with no answer may have arrived, so it is only ever replayed EXACTLY (same recipient, same waits,
+ * same id), once all its waits are due for that recipient again. Until then, and for good if one of them closed, none of
+ * its waits is named anywhere else. A send Mailbox refused arrived nowhere and is forgotten.
+ */
 export class WardenWaitList {
   private looking = false;
   constructor(private readonly ports: WaitListPorts) {}
@@ -51,83 +78,83 @@ export class WardenWaitList {
     if (snapshot === undefined) return;
     const notices = waitNotices(snapshot.waits, snapshot.fleet, this.ports.nowMs());
     const raw = await this.ports.memory.read();
-    const memory = MemorySchema.parse(raw);
+    let memory: WaitMemory = MemorySchema.parse(raw);
     // Deadlines or holds do not close an episode: only the disappearance of its open wait does.
     const keys = new Set([
       ...snapshot.waits.flatMap(wait => [wait.key, peerGroupKey(wait.to)]),
       ...waitLoops(snapshot.waits).map(loop => JSON.stringify(['cycle', loop.map(wait => wait.key).sort()])),
     ]);
-    let current = Object.fromEntries(Object.entries(memory).filter(([key]) => keys.has(key)));
-    if (Object.keys(current).length !== Object.keys(memory).length) await this.ports.memory.write(current);
+    const open = Object.fromEntries(Object.entries(memory).filter(([key]) => keys.has(key)));
+    if (Object.keys(open).length !== Object.keys(memory).length) await this.ports.memory.write(open);
+    memory = open;
     for (const notice of notices) {
-      const entry = current[notice.key] ?? [this.ports.token()];
-      const doneWord = (member: string): string => `done:${notice.step}:${member}`;
-      const unnamed = notice.members.filter(member => !entry.includes(doneWord(member)));
-      if (unnamed.length === 0) continue;
+      const entry = memory[notice.key] ?? [this.ports.token()];
+      const save = async (words: readonly string[]): Promise<void> => {
+        memory = { ...memory, [notice.key]: [...words] };
+        await this.ports.memory.write(memory);
+      };
+      const untold = notice.members.filter(member => !entry.includes(doneWord(notice.step, member)));
+      if (untold.length === 0) continue;
       if (notice.to === undefined) {
         const logged = `unled:${notice.step}`;
         if (entry.includes(logged)) continue;
         const message = await this.ports.mask(notice.message);
-        current = { ...current, [notice.key]: [...entry, logged] };
-        await this.ports.memory.write(current);
+        await save([...entry, logged]);
         this.ports.unled(message);
         continue;
       }
-      // A step's send is written down BEFORE it is made: its recipient and the members it names. A crash replays that send
-      // (same Mailbox id, same recipient, only the members still open) and never plans another until it is confirmed.
       const prefix = `${notice.step}@`;
-      const stored = entry.find(word => word.startsWith(prefix));
-      let replay: readonly string[] | undefined;
-      if (stored !== undefined) {
-        const parsed = PendingSchema.safeParse(safeJson(stored.slice(prefix.length)));
-        // A pending send that does not read, or that is pinned to another recipient, is never re-planned or duplicated.
-        if (!parsed.success || parsed.data[0] !== notice.to) continue;
-        replay = parsed.data[1];
-      }
-      const others = entry.filter(word => word !== stored);
-      let names = replay === undefined ? unnamed : replay.filter(member => notice.members.includes(member));
-      if (replay !== undefined && names.length === 0 && replay.every(member => !keys.has(member))) {
-        // Every wait the unconfirmed send named has closed: there is nothing left to say, so it no longer blocks the step.
-        current = { ...current, [notice.key]: others };
-        await this.ports.memory.write(current);
-        continue;
-      }
-      if ((await this.ports.held(notice.to)) !== undefined) continue;
-      const spent = entry.filter(word => word.startsWith(`done:${notice.step}:`)).length;
-      const sendId = `warden-wait-${entry[0]!}-${notice.step}${spent === 0 ? '' : `-${spent}`}`;
-      for (let attempt = 0; attempt < 3 && names.length > 0; attempt += 1) {
-        const message = await this.ports.mask(notice.compose(names));
-        const pending = `${prefix}${JSON.stringify([notice.to, replay ?? names])}`;
-        current = { ...current, [notice.key]: [...others, pending] };
-        await this.ports.memory.write(current);
-        // Re-read after asynchronous work: a freed wait, working target, dead lead or held screen is left alone, and so is a
-        // changed member set (never a closed card's words): a new plan re-plans it on the next look.
-        const fresh = await this.ports.read();
-        if (fresh === undefined || !(await this.ports.allowed())) break;
-        const again = waitNotices(fresh.waits, fresh.fleet, this.ports.nowMs()).find(
-          candidate => candidate.key === notice.key && candidate.step === notice.step && candidate.to === notice.to,
-        );
-        const now =
-          again === undefined
-            ? []
-            : (replay ?? again.members.filter(member => !entry.includes(doneWord(member)))).filter(member =>
-                again.members.includes(member),
-              );
-        if ((await this.ports.held(notice.to)) !== undefined) break;
-        if (now.length === names.length && now.every(member => names.includes(member))) {
-          if (!(await this.ports.send(notice.to, message, sendId))) break;
-          current = { ...current, [notice.key]: [...others, ...names.map(doneWord)] };
-          await this.ports.memory.write(current);
-          break;
-        }
-        if (replay === undefined) {
-          // Nothing was sent: forget the plan so the next look makes a fresh one.
-          current = { ...current, [notice.key]: others };
-          await this.ports.memory.write(current);
-          break;
-        }
-        names = now;
-      }
+      const written = entry
+        .filter(word => word.startsWith(prefix))
+        .map(word => PendingSchema.safeParse(safeJson(word.slice(prefix.length))));
+      // A written-down send that does not read could have named anyone: nothing more is planned for this step.
+      if (!written.every(send => send.success)) continue;
+      const claimed = new Set(written.flatMap(send => send.data[1]));
+      const replays = written
+        .map(send => send.data)
+        .filter(([to, members]) => to === notice.to && members.every(member => untold.includes(member)))
+        .map(([, members]) => ({ members, replay: true }));
+      const fresh = untold.filter(member => !claimed.has(member));
+      const plans = fresh.length === 0 ? replays : [...replays, { members: fresh, replay: false }];
+      for (const plan of plans) await this.tell(notice, notice.to, plan, memory[notice.key] ?? entry, save);
     }
+  }
+
+  private async tell(
+    notice: WaitNotice,
+    to: string,
+    plan: { readonly members: readonly string[]; readonly replay: boolean },
+    entry: readonly string[],
+    save: (words: readonly string[]) => Promise<void>,
+  ): Promise<void> {
+    if ((await this.ports.held(to)) !== undefined) return;
+    const message = await this.ports.mask(notice.compose(plan.members));
+    const word = `${notice.step}@${JSON.stringify([to, plan.members])}`;
+    const others = entry.filter(each => each !== word);
+    await save([...others, word]);
+    // Re-read after asynchronous work: a freed wait, working target, dead lead or held screen is left alone, and so is a
+    // changed member set (never a closed card's words).
+    const now = await this.ports.read();
+    const again =
+      now === undefined || !(await this.ports.allowed())
+        ? undefined
+        : waitNotices(now.waits, now.fleet, this.ports.nowMs()).find(
+            candidate => candidate.key === notice.key && candidate.step === notice.step && candidate.to === to,
+          );
+    const stands =
+      again !== undefined &&
+      (await this.ports.held(to)) === undefined &&
+      plan.members.every(member => again.members.includes(member)) &&
+      // A fresh plan is everything due: a wait that just joined is named with the others on the next look.
+      (plan.replay ||
+        again.members.every(
+          member => plan.members.includes(member) || entry.some(each => covers(each, notice.step, member)),
+        ));
+    const outcome = stands
+      ? await this.ports.send(to, message, sendIdOf(entry[0]!, notice.step, to, plan.members))
+      : undefined;
+    if (outcome === 'sent') await save([...others, ...plan.members.map(member => doneWord(notice.step, member))]);
+    // Nothing was sent, or Mailbox refused it: a fresh look plans again. An unanswered replay stays written down.
+    else if (outcome === 'refused' || (outcome === undefined && !plan.replay)) await save(others);
   }
 }
