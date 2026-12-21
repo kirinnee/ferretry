@@ -105,4 +105,25 @@ describe('the five quiet minutes after an Escape', () => {
     for (let i = 0; i < 12; i += 1) seen = [...seen, ...(await w.tick())];
     should(seen).containEql('unanswered');
   });
+
+  it('should start the five minutes again when an outage ended since they began: 4m30s accrued is not stop-eligible on the first tick back', async () => {
+    let floor: number | undefined;
+    const w = world({ interrupted: pressed, floor: () => floor });
+    for (let i = 0; i < 9; i += 1) await w.tick();
+    // The network was down and came back: the end of that outage is now.
+    floor = w.w.now;
+    should(await w.tick()).not.containEql('unanswered');
+    let seen: string[] = [];
+    for (let i = 0; i < 8; i += 1) seen = [...seen, ...(await w.tick())];
+    should(seen).not.containEql('unanswered');
+    for (let i = 0; i < 4; i += 1) seen = [...seen, ...(await w.tick())];
+    should(seen).containEql('unanswered');
+  });
+
+  it('should keep counting when no outage has ended since it began', async () => {
+    const w = world({ interrupted: pressed, floor: () => undefined });
+    let seen: string[] = [];
+    for (let i = 0; i < 12; i += 1) seen = [...seen, ...(await w.tick())];
+    should(seen).containEql('unanswered');
+  });
 });

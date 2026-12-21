@@ -66,16 +66,18 @@ function register({
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
-  const dialogClear = new WardenDialogClear({
-    rules: dialogRules.rules,
-    builtIn: dialogRules.isBuiltIn,
-    screenState: screenStateOf,
-    nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
-    ...ferretClearPane(ferrets),
-    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
-    memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
-    record: (type, data) => kernel.log.info(type, data),
-  });
+  const newDialogClear = (ref: string): WardenDialogClear =>
+    new WardenDialogClear({
+      rules: dialogRules.rules,
+      builtIn: dialogRules.isBuiltIn,
+      screenState: screenStateOf,
+      nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
+      ...ferretClearPane(ferrets),
+      sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+      memory: new StateMachineMembers(kernel.state, ref),
+      record: (type, data) => kernel.log.info(type, data),
+    });
+  const dialogClear = newDialogClear(DIALOG_CLEAR_REF);
   const decisions = host.decisions;
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),
@@ -133,7 +135,7 @@ function register({
     },
   };
   return {
-    bindings: { builtInRules, dialogClear },
+    bindings: { builtInRules, newDialogClear },
     port,
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {

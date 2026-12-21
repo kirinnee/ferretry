@@ -6,12 +6,16 @@ import { type Reach, TEST_FRESH_MS, VERDICT_BOUND_MS } from '../../daemon/lib/ou
 
 const HOSTS = ['anthropic', 'openai'];
 
-function world(answers: Record<string, Reach | 'throw' | 'hang'>) {
+type Answer = Reach | 'throw' | 'hang' | 'hang-ignoring-abort';
+
+function world(answers: Record<string, Answer>) {
   let now = 1_000;
   let saved: readonly Outage[] = [];
   const probed: string[] = [];
+  const aborted: string[] = [];
   const journal: string[] = [];
   const failures = { read: false, write: false };
+  const state = { armed: true };
   const timers: { at: number; action: () => void; cancelled: boolean }[] = [];
   const hung: (() => void)[] = [];
   const store: OutageStore = {
@@ -26,12 +30,20 @@ function world(answers: Record<string, Reach | 'throw' | 'hang'>) {
     },
   };
   const connectivity = new Connectivity({
-    probe: async host => {
+    probe: async (host, signal) => {
       probed.push(host);
+      signal.addEventListener('abort', () => void aborted.push(host), { once: true });
       const answer = answers[host];
-      if (answer === 'hang') {
+      if (answer === 'hang-ignoring-abort') {
         await new Promise<void>(resolve => hung.push(resolve));
         return 'answered';
+      }
+      if (answer === 'hang') {
+        await new Promise<void>(resolve => {
+          hung.push(resolve);
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return 'unclear';
       }
       if (answer === 'throw' || answer === undefined) throw new Error('refused by the guard');
       return answer;
@@ -47,13 +59,16 @@ function world(answers: Record<string, Reach | 'throw' | 'hang'>) {
     },
     store,
     journal: type => void journal.push(type),
+    armed: () => state.armed,
   });
   return {
     answers,
     connectivity,
     probed,
+    aborted,
     journal,
     failures,
+    state,
     hung,
     timers,
     saved: () => saved,
@@ -76,111 +91,162 @@ describe('the connectivity test', () => {
     should(await w.connectivity.check()).equal('online');
     should(w.probed).eql(HOSTS);
     should(w.saved()).eql([]);
+    should(await w.connectivity.offlineNow()).be.false();
   });
 
-  it('should read UNKNOWN when the other host only timed out, and open no outage', async () => {
-    const w = world({ anthropic: 'failed', openai: 'unclear' });
-    should(await w.connectivity.check()).equal('unknown');
-    should(w.saved()).eql([]);
-  });
-
-  it('should read UNKNOWN when a probe throws', async () => {
-    const w = world({ anthropic: 'throw', openai: 'failed' });
-    should(await w.connectivity.check()).equal('unknown');
-    should(w.saved()).eql([]);
-  });
-
-  it('should read offline when BOTH hosts failed at the connection, and open one outage', async () => {
+  it('should read OFFLINE only when both hosts are refused, and open an outage', async () => {
     const w = world({ anthropic: 'failed', openai: 'failed' });
-    should(await w.connectivity.check()).equal('offline');
-    should(w.saved()).eql([{ since: 1_000, pickedUp: [] }]);
-    should(await w.connectivity.isOffline()).be.true();
+    should(await w.connectivity.offlineNow()).be.true();
+    should(w.saved()).eql([{ since: 1_000 }]);
     should(w.journal).eql(['warden.outage_began']);
   });
 
-  it('should end the open outage on the first online test, once, and put the silence floor at its end', async () => {
-    let answers: Record<string, Reach> = { anthropic: 'failed', openai: 'failed' };
-    let now = 5_000;
-    let saved: readonly Outage[] = [];
-    const journal: string[] = [];
-    const connectivity = new Connectivity({
-      probe: async host => answers[host] ?? 'unclear',
-      hosts: HOSTS,
-      nowMs: () => now,
-      after: () => () => undefined,
-      store: {
-        read: async () => saved,
-        update: async change => (saved = change(saved)),
-      },
-      journal: type => void journal.push(type),
-    });
-    await connectivity.retest();
-    should(await connectivity.isOffline()).be.true();
-    should(await connectivity.silenceFloor()).be.undefined();
-    now = 605_000;
-    answers = { anthropic: 'answered', openai: 'answered' };
-    should(await connectivity.retest()).equal('online');
-    should(await connectivity.isOffline()).be.false();
-    should(await connectivity.silenceFloor()).equal(605_000);
-    should(saved).eql([{ since: 5_000, until: 605_000, pickedUp: [] }]);
-    should(journal).eql(['warden.outage_began', 'warden.outage_ended']);
-    // A second online test ends nothing and says nothing.
-    await connectivity.retest();
-    should(journal).eql(['warden.outage_began', 'warden.outage_ended']);
+  it('should NOT call it offline when one host timed out and the other was refused, nor when both are unclear', async () => {
+    for (const answers of [
+      { anthropic: 'failed', openai: 'unclear' },
+      { anthropic: 'unclear', openai: 'failed' },
+      { anthropic: 'unclear', openai: 'unclear' },
+    ] as const) {
+      const w = world({ ...answers });
+      should(await w.connectivity.offlineNow()).be.false();
+      should(w.saved()).eql([]);
+    }
   });
 
-  it('should make ONE look at most one probe per host, however many ask at once or soon after', async () => {
-    const w = world({ anthropic: 'answered', openai: 'answered' });
-    await Promise.all([w.connectivity.check(), w.connectivity.check(), w.connectivity.retest()]);
-    should(w.probed).eql(HOSTS);
-    w.advance(TEST_FRESH_MS - 1);
-    await w.connectivity.check();
-    should(w.probed).eql(HOSTS);
-    w.advance(1);
-    await w.connectivity.check();
-    should(w.probed).eql([...HOSTS, ...HOSTS]);
+  it('should treat a probe that throws as proving nothing', async () => {
+    const w = world({ anthropic: 'throw', openai: 'failed' });
+    should(await w.connectivity.offlineNow()).be.false();
   });
 
-  it('should remember an unknown answer for the same 30 s, so a burst of signs is not a burst of probes', async () => {
-    const w = world({ anthropic: 'unclear', openai: 'unclear' });
-    await w.connectivity.check();
-    await w.connectivity.check();
-    should(w.probed).eql(HOSTS);
-  });
-
-  it('should bound the shared promise: past the limit the answer is unknown and a late finish writes nothing', async () => {
-    const w = world({ anthropic: 'hang', openai: 'hang' });
-    const asked = w.connectivity.check();
-    should(w.timers.map(timer => timer.at - 1_000)).eql([VERDICT_BOUND_MS]);
-    w.expire();
-    should(await asked).equal('unknown');
-    w.release();
-    await new Promise(resolve => setTimeout(resolve, 5));
-    should(w.saved()).eql([]);
-    // The in-flight test is over, so the next ask runs a new one.
-    w.answers.anthropic = 'answered';
+  it('should end the open outage at the first online test, and keep it as history', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    w.advance(TEST_FRESH_MS + 1);
     w.answers.openai = 'answered';
-    await w.connectivity.retest();
+    should(await w.connectivity.retest()).equal('online');
+    should(w.saved()).eql([{ since: 1_000, until: 1_000 + TEST_FRESH_MS + 1 }]);
+    should(await w.connectivity.silenceFloor()).equal(1_000 + TEST_FRESH_MS + 1);
+    should(await w.connectivity.hasOpenOutage()).be.false();
+  });
+
+  it('should let an unknown test neither open nor end an outage, and an open outage never blocks an act', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.anthropic = 'unclear';
+    should(await w.connectivity.offlineNow()).be.false();
+    should(await w.connectivity.hasOpenOutage()).be.true();
+  });
+
+  it('should answer from the last test while it is under 30 s old, and test again after', async () => {
+    const w = world({ anthropic: 'answered', openai: 'answered' });
+    await w.connectivity.check();
+    await w.connectivity.check();
+    should(w.probed).have.length(2);
+    w.advance(TEST_FRESH_MS);
+    await w.connectivity.check();
     should(w.probed).have.length(4);
   });
 
-  it('should cancel the bound timer once the test finished', async () => {
+  it('should share ONE test among everyone asking at once', async () => {
     const w = world({ anthropic: 'answered', openai: 'answered' });
-    await w.connectivity.check();
-    should(w.timers.every(timer => timer.cancelled)).be.true();
+    await Promise.all([w.connectivity.check(), w.connectivity.check(), w.connectivity.offlineNow()]);
+    should(w.probed).have.length(2);
+  });
+});
+
+describe('the first reply wins', () => {
+  it('should be online at once on one HTTP reply while the other host is still hanging, and abort the other', async () => {
+    const w = world({ anthropic: 'hang-ignoring-abort', openai: 'answered' });
+    should(await w.connectivity.check()).equal('online');
+    should(w.aborted).eql(['anthropic', 'openai']);
   });
 
-  it('should say so, and still answer, when the outage cannot be stored', async () => {
+  it('should release the single flight once the answer is known, even when a probe ignores its abort', async () => {
+    const w = world({ anthropic: 'hang-ignoring-abort', openai: 'answered' });
+    await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.anthropic = 'answered';
+    await w.connectivity.check();
+    should(w.probed).have.length(4);
+  });
+});
+
+describe('the bound', () => {
+  it('should answer unknown at the bound when a host hangs, and act as before', async () => {
+    const w = world({ anthropic: 'failed', openai: 'hang-ignoring-abort' });
+    const pending = w.connectivity.check();
+    await Promise.resolve();
+    w.expire();
+    should(await pending).equal('unknown');
+    should(w.saved()).eql([]);
+    should(w.timers.some(t => t.at === 1_000 + VERDICT_BOUND_MS)).be.true();
+  });
+
+  it('should let a probe of an OLD generation that finishes late write nothing', async () => {
+    const w = world({ anthropic: 'failed', openai: 'hang-ignoring-abort' });
+    const pending = w.connectivity.check();
+    await Promise.resolve();
+    w.expire();
+    await pending;
+    w.answers.openai = 'failed';
+    w.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.saved()).eql([]);
+  });
+
+  it('should write nothing from a delayed store transform after the bound', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    let run: (() => void) | undefined;
+    const store = w.connectivity as unknown as { ports: { store: OutageStore } };
+    const real = store.ports.store.update;
+    store.ports.store.update = async change => {
+      await new Promise<void>(resolve => {
+        run = resolve;
+      });
+      return await real(change);
+    };
+    const pending = w.connectivity.check();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    w.connectivity.retire();
+    run?.();
+    await pending;
+    should(w.saved()).eql([]);
+  });
+});
+
+describe('disarming', () => {
+  it('should write nothing once disarmed, and the test in the air is aborted', async () => {
+    const w = world({ anthropic: 'hang', openai: 'hang' });
+    const pending = w.connectivity.check();
+    await Promise.resolve();
+    w.state.armed = false;
+    w.connectivity.retire();
+    should(await pending).equal('unknown');
+    should(w.aborted).eql(['anthropic', 'openai']);
+    should(w.saved()).eql([]);
+  });
+
+  it('should write nothing when the feature is already disarmed as the answer lands', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    w.state.armed = false;
+    should(await w.connectivity.offlineNow()).be.false();
+    should(w.saved()).eql([]);
+  });
+});
+
+describe('the ledger is history', () => {
+  it('should read as no outage and no floor when it cannot be read', async () => {
+    const w = world({ anthropic: 'answered', openai: 'answered' });
+    w.failures.read = true;
+    should(await w.connectivity.hasOpenOutage()).be.false();
+    should(await w.connectivity.silenceFloor()).be.undefined();
+  });
+
+  it('should still answer the test when the ledger cannot be written, and say so', async () => {
     const w = world({ anthropic: 'failed', openai: 'failed' });
     w.failures.write = true;
-    should(await w.connectivity.check()).equal('offline');
+    should(await w.connectivity.offlineNow()).be.true();
     should(w.journal).eql(['warden.outage_not_stored']);
-  });
-
-  it('should read an unreadable ledger as no outage and no floor', async () => {
-    const w = world({ anthropic: 'failed', openai: 'failed' });
-    w.failures.read = true;
-    should(await w.connectivity.isOffline()).be.false();
-    should(await w.connectivity.silenceFloor()).be.undefined();
   });
 });

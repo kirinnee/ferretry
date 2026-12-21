@@ -63,9 +63,9 @@ export interface WardenRemedyPort {
   nudge(sessionId: string, message: string, delivery?: 'live-lead'): Promise<void>;
   /**
    * The same nudge, answering what Mailbox said of it: `delivered` only when the message is already in the ferret (a receipt), and
-   * its `sendId` so a later look can see a queued one land. A caller-chosen `sendId` is Mailbox's idempotency key: the same id twice is ONE message. The reflex's nudge goes this way: step 3 follows only a delivered one.
+   * its `sendId` so a later look can see a queued one land. The reflex's nudge goes this way: step 3 follows only a delivered one.
    */
-  nudgeReceipt?(sessionId: string, message: string, sendId?: string): Promise<NudgeReceipt>;
+  nudgeReceipt?(sessionId: string, message: string): Promise<NudgeReceipt>;
   /**
    * Resume the ferret. `message`, when given, is the turn it is handed instead of the resume domain's default
    * one: the Warden gives one only to a ferret with a focus card, naming the card (`focus-card.ts`).

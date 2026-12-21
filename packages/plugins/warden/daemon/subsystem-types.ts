@@ -90,8 +90,6 @@ export interface WardenSubsystem {
   nudgeSweep(trigger: 'turnEnd' | 'question' | 'paneDied'): void;
   /** A ferret was launched (started, resumed, revived, restarted, model switch): its quiet clock starts again now. */
   launched(ferret: string): void;
-  /** A turn of this ferret ended in failure (`turn.ended`): two ferrets' within a minute are one connectivity test. */
-  failedTurn(ferret: string): void;
   /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
   arm(): () => void;

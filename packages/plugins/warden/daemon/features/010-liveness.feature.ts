@@ -66,7 +66,7 @@ function register({
         }
         return asked.verdict;
       },
-      // No ferret's silence starts before the last outage ended: the pick-up (`190-offline.feature.ts`) comes first.
+      // No ferret's silence, and no countdown after an Escape, starts before the last outage ended.
       silenceFloor: async () => await late.outage.silenceFloor(),
       nowMs,
     },
@@ -97,9 +97,8 @@ function register({
         looking = true;
         try {
           if (!syncLiveness()) return;
-          // THE OUTAGE GATE: while the internet is down the whole pass skips its tick, with nothing written, nothing nudged and nothing
-          // owed settled: what is pending runs on the first tick after.
-          if (await late.outage.offline()) {
+          // While the internet is down the tick looks at nothing and settles nothing; what is pending runs on the first tick after.
+          if (await late.outage.offlineNow()) {
             liveness.rest();
             return;
           }
@@ -107,7 +106,10 @@ function register({
           // Not allowed to nudge: a frozen verdict does not wait for a nudge that will never come (`reflexAssess`).
           const nudgeAllowed = config.enabled && config.mayActAlone.nudge;
           const events = await liveness.tick({ nudgeAllowed, interrupted: await late.service.interrupted() });
-          const result = await late.loop.exclusive(async () => await late.service.reflex(events));
+          // Asked again INSIDE the serialized section, right before anything is typed, pressed or stopped.
+          const result = await late.loop.exclusive(async () =>
+            (await late.outage.offlineNow()) ? { nudges: [], frozen: false } : await late.service.reflex(events),
+          );
           // What Mailbox said of each nudge: step 3 may follow only one that was delivered to this launch.
           for (const nudge of result.nudges) liveness.nudgeSent(nudge.sessionId, nudge.sendId, nudge.delivered);
           if (result.frozen) late.loop.trigger();

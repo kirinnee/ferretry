@@ -45,6 +45,18 @@ export function pacificOf(ms: number): string {
   return PACIFIC.format(new Date(ms));
 }
 
+const PACIFIC_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/** The Pacific calendar day an instant falls on, `YYYY-MM-DD` (the owner's day, never UTC). */
+export function pacificDayOf(ms: number): string {
+  return PACIFIC_DAY.format(new Date(ms));
+}
+
 /** Render epoch milliseconds back to an ISO instant. */
 export function isoFromMs(value: number): string {
   return new Date(value).toISOString();

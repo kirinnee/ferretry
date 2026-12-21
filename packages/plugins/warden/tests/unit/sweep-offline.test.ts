@@ -7,7 +7,8 @@ import type {
   WardenReviveService,
   WardenRuntimeState,
 } from '../../daemon/lib/index.ts';
-import { at, enabled, harness, session } from './sweep-harness.ts';
+import type { ExchangeSend, WardenExchangeReader } from '../../daemon/lib/index.ts';
+import { at, enabled, harness, NOW, session, unattended } from './sweep-harness.ts';
 
 /** While the internet is down, the sweep's passes that could act skip: nothing is revived, moved, proposed or settled. */
 
@@ -56,6 +57,10 @@ function services() {
     failover: async () => {
       calls.failover += 1;
       return { agent: 'claude-b-wrapper' };
+    },
+    relocate: async () => {
+      calls.move += 1;
+      return { away: true };
     },
     moveCandidates: async () => [],
     settled: async () => undefined,
@@ -124,5 +129,65 @@ describe('the sweep while the internet is down', () => {
       unobservedAutoMove: bare.autoMove,
     }).service.run({ force: false });
     should(bare.calls.revive).equal(1);
+  });
+});
+
+describe('the sweep while both hosts are refused: nothing that spends or types', () => {
+  it('should launch no investigator and run no Jev remedy, change no state, and do both once the network is back', async () => {
+    let down = true;
+    const subject = harness({
+      config: enabled({ layers: { jev: true, llm: true } }),
+      fleet: [unattended('s1')],
+      offline: async () => down,
+    });
+    await subject.service.run({ force: true });
+    should(subject.spawns).have.length(0);
+    should(subject.guarded).have.length(0);
+    should(subject.state().assignedQueue ?? []).eql([]);
+    down = false;
+    await subject.service.run({ force: true });
+    should(subject.spawns.length + subject.guarded.length).be.greaterThan(0);
+  });
+
+  it('should send no report-overdue nudge and remember none, then send it once the network is back', async () => {
+    const MINUTE = 60_000;
+    const iso = (ms: number): string => new Date(ms).toISOString();
+    const lead = session({ id: 'lead', state: { turnState: 'working' } });
+    const base = session({
+      id: 'reviewer',
+      state: { turnState: 'your-turn', turnStateAt: iso(NOW - 30 * MINUTE) },
+    });
+    const reviewer: WardenFleetSession = { ...base, config: { ...base.config, parent: 'lead', teammate: 'rebecca' } };
+    const asked: ExchangeSend = { from: 'lead', acceptedAt: iso(NOW - 31 * MINUTE), fate: 'delivered', turn: 4 };
+    const earlier: ExchangeSend = { from: 'reviewer', acceptedAt: iso(NOW - 99 * MINUTE), fate: 'delivered' };
+    const exchanges: WardenExchangeReader = {
+      sends: async sessionId => (sessionId === 'reviewer' ? [asked] : sessionId === 'lead' ? [earlier] : []),
+    };
+    let down = true;
+    const subject = harness({
+      config: enabled(),
+      fleet: [lead, reviewer],
+      exchanges,
+      offline: async () => down,
+    });
+    await subject.service.run({ force: false });
+    should(subject.remedies).eql([]);
+    should(subject.state().overdue).be.undefined();
+    down = false;
+    await subject.service.run({ force: false });
+    should(subject.remedies.map(remedy => [remedy.action, remedy.sessionId])).eql([['nudge', 'reviewer']]);
+  });
+
+  it('should move nothing for a login that hit its budget while the network is down', async () => {
+    const { calls, revive, autoMove } = services();
+    const subject = harness({
+      config: verdictsOnly(),
+      fleet: [stuck()],
+      unobservedRevive: revive,
+      unobservedAutoMove: autoMove,
+      offline: async () => true,
+    });
+    should(await subject.service.relocate('s1', 'login_ended')).be.false();
+    should(calls.move).equal(0);
   });
 });
