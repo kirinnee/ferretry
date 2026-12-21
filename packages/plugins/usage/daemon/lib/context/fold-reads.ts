@@ -95,13 +95,13 @@ const paused = (
   note,
 });
 /** Why a session is partial after the ferret opened another conversation: the one sentence every reader prints. */
-export const EARLIER_NOT_COUNTED =
+const EARLIER_NOT_COUNTED =
   'Figures are a floor: an earlier conversation of this ferret is not counted (its transcript was replaced).';
 /** Why a session is partial when its launch history cannot be read: the transcript alone cannot say what else it spent. */
-export const LAUNCHES_UNREADABLE =
+const LAUNCHES_UNREADABLE =
   'Figures are a floor: this ferret’s launch history could not be read, so whether an earlier conversation is missing, and which sign-in each call ran on, is not known.';
 /** Why a session is partial when its launches kept changing while it was read: the transcript and the history may not agree. */
-export const LAUNCHES_CHANGED =
+const LAUNCHES_CHANGED =
   'Figures are a floor: the ferret’s launches changed while it was being read, so the transcript read and its launch history may not agree.';
 const capacityNote =
   'Reading paused: this fold reached its bounded memory share. Figures are a floor for the validated prefix.';
