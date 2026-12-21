@@ -22,6 +22,7 @@ import {
   type RunnerExit,
   type RunnerHandle,
   type RunnerLook,
+  type RunnerQueueOptions,
   type RunnerStop,
   type RunnerStopOutcome,
   runnerDeliveryFailure,
@@ -650,13 +651,23 @@ export class TmuxRunner implements Runner {
    * Puts one message into a BUSY ferret pane's own queue (today's `TmuxPaneQueue`, unchanged), through the SAME guarded
    * binding `deliver` uses: every write is acted on under `kernel.act(terminal %n, 'keys')` by this runner itself (a hold
    * types nothing), re-checked against the exact live pane in the write, and never raw. A caller must not wrap it again.
+   * `options.sendNow` is the harness's chord (Claude Code: `C-x C-s`): pressed ONCE, as one key press, in place of Enter.
    */
-  async queue(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome> {
+  async queue(
+    handle: RunnerHandle,
+    text: string,
+    ferret?: FerretId,
+    options?: RunnerQueueOptions,
+  ): Promise<QueueOutcome> {
     if (this.#launches.get(handle)?.screenReader !== undefined)
       throw new PaneNotReadyError('This harness exposes no native queue', 'busy');
     const pane = await this.guardedPane(handle, ferret);
     try {
-      return await new TmuxPaneQueue(this.controller(pane.port, handle), pane.sleep).queue(pane.session, text);
+      return await new TmuxPaneQueue(this.controller(pane.port, handle), pane.sleep).queue(
+        pane.session,
+        text,
+        options?.sendNow,
+      );
     } catch (error) {
       throw typedNotLost(error, pane.written());
     }

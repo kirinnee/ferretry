@@ -9,8 +9,8 @@ import {
   liveHelpersOf,
   livePushed,
   pullOf,
+  launchStartOf,
   reportsOf,
-  turnStartOf,
   workOf,
   type DoneFactsDeps,
 } from '../../daemon/done-check.ts';
@@ -383,6 +383,7 @@ describe('doneFacts', () => {
       readonly passiveRead?: ((ferret: string, sendId: string) => Promise<string>) | null;
       readonly held?: () => Promise<string | undefined>;
       readonly focus?: () => Promise<WardenFocusTask | undefined>;
+      readonly causes?: (() => Promise<unknown>) | null;
     } = {},
   ): DoneFactsDeps =>
     ({
@@ -393,6 +394,17 @@ describe('doneFacts', () => {
             ? overrides.prompt
             : { turnState: 'your-turn', turnStateAt: '2026-12-20T19:40:00.000Z' },
         handle: async () => ('handle' in overrides ? overrides.handle : 'pane-1'),
+        // Its cause record: the launch it is in began when it was created, unless a test says otherwise.
+        ...(overrides.causes === null
+          ? {}
+          : {
+              causes:
+                overrides.causes ??
+                (async () => ({
+                  kind: 'read',
+                  causes: [{ at: CREATED_AT, act: 'start', actor: { kind: 'owner' }, bootId: 'b' }],
+                })),
+            }),
       },
       conversation: {
         queue: overrides.queue ?? (async () => ({ messages: [] })),
@@ -441,7 +453,7 @@ describe('doneFacts', () => {
     should(facts?.held).be.undefined();
   });
 
-  it('should carry what it sent its lead that was delivered, and when its turn began', async () => {
+  it('should carry what it sent its lead that was delivered, and when its launch began', async () => {
     // Act
     const reported = await read({
       lead: [
@@ -462,12 +474,46 @@ describe('doneFacts', () => {
     should(reported?.reports).eql([
       {
         text: '13: READY @d43ab89434',
-        acceptedAtMs: Date.parse('2026-12-20T19:30:00.000Z'),
-        deliveredAtMs: Date.parse('2026-12-20T19:30:05.000Z'),
+        originatedAtMs: Date.parse('2026-12-20T19:30:00.000Z'),
       },
     ]);
     should(silent?.reports).eql([]);
-    should(reported?.turnStartMs).equal(Date.parse(CREATED_AT));
+    should(reported?.launchStartMs).equal(Date.parse(CREATED_AT));
+  });
+
+  it('should date the launch by its LAST cause, never by the session’s creation, and read nothing it cannot prove', async () => {
+    // Arrange
+    const cause = (act: string, at: string) => ({ at, act, actor: { kind: 'owner' }, bootId: 'b' });
+
+    // Act
+    const relaunched = await read({
+      causes: async () => ({
+        kind: 'read',
+        causes: [
+          cause('start', CREATED_AT),
+          cause('stop', '2026-12-20T19:00:00.000Z'),
+          cause('revive', '2026-12-20T19:10:00.000Z'),
+        ],
+      }),
+    });
+    const stoppedLast = await read({
+      causes: async () => ({
+        kind: 'read',
+        causes: [cause('start', CREATED_AT), cause('stop', '2026-12-20T19:00:00.000Z')],
+      }),
+    });
+    const throwing = await read({
+      causes: async () => {
+        throw new Error('down');
+      },
+    });
+    const unbound = await read({ causes: null });
+
+    // Assert
+    should(relaunched?.launchStartMs).equal(Date.parse('2026-12-20T19:10:00.000Z'));
+    should(stoppedLast?.launchStartMs).be.undefined();
+    should(throwing?.launchStartMs).be.undefined();
+    should(unbound?.launchStartMs).be.undefined();
   });
 
   it('should ask GitHub for a PR only for a ferret in Review that sent its lead something (a reviewer: with its review linked)', async () => {
@@ -801,7 +847,7 @@ describe('reportsOf', () => {
   const ask = async (conversation: unknown, lead: string | null = 'boss') =>
     await reportsOf(conversation as DoneFactsDeps['conversation'], 'f1', lead ?? undefined);
 
-  it('should carry the words, acceptance and DELIVERY instant of every delivered message from the ferret in its lead’s ledger, over every page', async () => {
+  it('should carry the words and ORIGIN of every delivered message from the ferret in its lead’s ledger, over every page', async () => {
     // Arrange
     const seen: string[] = [];
     const pages = [
@@ -819,14 +865,14 @@ describe('reportsOf', () => {
     // Assert
     should(await ask(lead(pages, seen))).eql([
       {
+        // No instant cited but its delivery: the acceptance is the origin, and the delivery is never read
         text: '13: READY @d43ab89434',
-        acceptedAtMs: Date.parse('2026-12-20T19:40:00.000Z'),
-        deliveredAtMs: Date.parse('2026-12-20T19:41:00.000Z'),
+        originatedAtMs: Date.parse('2026-12-20T19:40:00.000Z'),
       },
       {
+        // Accepted before the instant its record cites as its origin: the earlier is the origin
         text: 'later',
-        acceptedAtMs: Date.parse('2026-12-20T19:50:00.000Z'),
-        deliveredAtMs: Date.parse('2026-12-20T19:55:00.000Z'),
+        originatedAtMs: Date.parse('2026-12-20T19:50:00.000Z'),
       },
     ]);
     should(seen).eql(['boss', 'boss']);
@@ -841,10 +887,29 @@ describe('reportsOf', () => {
     should(await ask(lead([[send({ senderKind: 'daemon' })]]))).eql([]);
   });
 
-  it('should read nothing when a delivered message cites no delivery instant or an unreadable one, or the ledger cannot be read in full', async () => {
+  it('should take the earlier of the acceptance and the cited origin, and never the delivery', async () => {
     // Assert
-    should(await ask(lead([[send({ evidence: undefined })]]))).be.undefined();
-    should(await ask(lead([[send({ evidence: { observedAt: 'not a time' } })]]))).be.undefined();
+    const origin = async (over: Record<string, unknown>) => (await ask(lead([[send(over)]])))?.[0]?.originatedAtMs;
+    // Origin cited before the acceptance: the cited one
+    should(
+      await origin({ evidence: { originatedAt: '2026-12-20T19:39:00.000Z', observedAt: '2026-12-20T19:59:00.000Z' } }),
+    ).equal(Date.parse('2026-12-20T19:39:00.000Z'));
+    // Delivered long after, citing no origin, or one after the acceptance: the acceptance
+    should(await origin({ evidence: { observedAt: '2026-12-20T19:59:00.000Z' } })).equal(
+      Date.parse('2026-12-20T19:40:00.000Z'),
+    );
+    should(await origin({ evidence: { originatedAt: '2026-12-20T19:58:00.000Z' } })).equal(
+      Date.parse('2026-12-20T19:40:00.000Z'),
+    );
+    // No delivery record at all: still a delivered send, and its acceptance is when the ferret sent it
+    should(await origin({ evidence: undefined })).equal(Date.parse('2026-12-20T19:40:00.000Z'));
+  });
+
+  it('should read nothing when a delivered message cites an unreadable origin or acceptance, or the ledger cannot be read in full', async () => {
+    // Assert
+    should(
+      await ask(lead([[send({ evidence: { originatedAt: 'not a time', observedAt: '2026-12-20T19:41:00.000Z' } })]])),
+    ).be.undefined();
     should(await ask(lead([[send({ acceptedAt: 'not a time' })]]))).be.undefined();
     should(
       await ask({
@@ -857,39 +922,27 @@ describe('reportsOf', () => {
   });
 });
 
-describe('turnStartOf', () => {
-  const launched = '2026-12-20T18:00:00.000Z';
-  const inbound = (overrides: Record<string, unknown> = {}) => ({
-    sendId: 'i1',
-    senderKind: 'agent',
-    fate: 'delivered',
-    acceptedAt: '2026-12-20T19:00:00.000Z',
-    evidence: { originatedAt: '2026-12-20T19:00:03.000Z' },
-    ...overrides,
-  });
-  const ask = (sends: unknown[] | undefined, at: string | undefined = launched) =>
-    turnStartOf(sends as Parameters<typeof turnStartOf>[0], at);
+describe('launchStartOf', () => {
+  const cause = (act: string, at = '2026-12-20T19:10:00.000Z') => ({ at, act, actor: { kind: 'owner' }, bootId: 'b' });
+  const ask = (read: unknown) => launchStartOf(read as Parameters<typeof launchStartOf>[0]);
 
-  it('should be the later of its launch and the last message a person or a ferret had delivered to it', () => {
+  it('should be the instant of the last cause when it is a start or a revive', () => {
     // Assert
-    should(ask([])).equal(Date.parse(launched));
-    should(ask([inbound()])).equal(Date.parse('2026-12-20T19:00:03.000Z'));
-    should(
-      ask([inbound(), inbound({ senderKind: 'human', evidence: { observedAt: '2026-12-20T19:20:00.000Z' } })]),
-    ).equal(Date.parse('2026-12-20T19:20:00.000Z'));
+    should(ask({ kind: 'read', causes: [cause('start')] })).equal(Date.parse('2026-12-20T19:10:00.000Z'));
+    should(ask({ kind: 'read', causes: [cause('start', CREATED_AT), cause('revive')] })).equal(
+      Date.parse('2026-12-20T19:10:00.000Z'),
+    );
   });
 
-  it('should not count the Warden’s own notices, an undelivered message or one that cites no instant', () => {
+  it('should read nothing when the record is not whole, holds no line, ends in a stop or cites an instant that does not read', () => {
     // Assert
-    should(ask([inbound({ senderKind: 'daemon' }), inbound({ senderKind: undefined })])).equal(Date.parse(launched));
-    should(ask([inbound({ fate: 'queued' }), inbound({ evidence: undefined })])).equal(Date.parse(launched));
-  });
-
-  it('should read nothing when its launch is not known or its ledger could not be read in full', () => {
-    // Assert
-    should(ask([], '')).be.undefined();
-    should(ask([], 'not a time')).be.undefined();
     should(ask(undefined)).be.undefined();
+    should(ask({ kind: 'read', causes: [] })).be.undefined();
+    should(ask({ kind: 'read', causes: [cause('start'), cause('stop')] })).be.undefined();
+    should(ask({ kind: 'read', causes: [cause('start', 'not a time')] })).be.undefined();
+    should(ask({ kind: 'damaged', causes: [cause('start')], unreadable: 1 })).be.undefined();
+    should(ask({ kind: 'absent' })).be.undefined();
+    should(ask({ kind: 'unavailable' })).be.undefined();
   });
 });
 

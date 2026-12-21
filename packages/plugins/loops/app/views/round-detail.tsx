@@ -3,7 +3,7 @@ import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink, useNow } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
-import { type Finding, type RoundDetail, classifyWithReason } from '../../contract/index.ts';
+import { type Finding, type RoundDetail, classifyWithReason, stepBackLine } from '../../contract/index.ts';
 import { type DetailState, type DetailTimer, followDetail } from '../lib/detail-client.ts';
 import { ageLabel, runText, watchFacts } from '../lib/detail-view.ts';
 
@@ -97,6 +97,15 @@ export function RoundDetailSections({
               {round.headSha === null ? '' : ` · head ${round.headSha.slice(0, 7)}`}
               {round.missed ? ' · missed (costs no round)' : ''}
               {detail.rulings === 0 ? '' : ` · ${detail.rulings} ruled “does not block”`}
+            </p>
+          )}
+          {detail.stepBack === null ? null : (
+            <p data-step-back={detail.stepBack.decision}>
+              <span className="kt-badge" data-tone="accent">
+                step back
+              </span>{' '}
+              {stepBackLine(detail.stepBack.afterRound, detail.stepBack)}
+              <span className="fy-round-detail__quiet">{detail.stepBack.why}</span>
             </p>
           )}
           {detail.verdicts.length === 0 ? null : (

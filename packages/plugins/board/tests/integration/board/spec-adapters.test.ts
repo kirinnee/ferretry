@@ -103,6 +103,8 @@ describe('AsksSpecAsks', () => {
   it('should close the open ask of an entry and nothing for an entry with none', async () => {
     const { closed, adapter } = view();
 
+    should(await adapter.open('spec:F1:v1')).equal('A5');
+    should(await adapter.open('spec:F1:v2')).be.undefined();
     await adapter.withdraw('spec:F1:v1', 'withdrawn');
     await adapter.withdraw('spec:F1:v2', 'superseded');
 

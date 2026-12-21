@@ -3,7 +3,7 @@ import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contra
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
-import { accountForFolder, type CommonDirectory, unlistedInProject } from '../../lib/account-for-folder.ts';
+import { decideAccountForFolder, type CommonDirectory, unlistedInProject } from '../../lib/account-for-folder.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
 
@@ -37,12 +37,14 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       const projects = await deps.projects();
       if (projects.length === 0) return [];
       const accounts = await deps.accounts();
-      const found = await accountForFolder(
+      const found = await decideAccountForFolder(
         spec.folder,
         projects,
         id => accounts.some(account => account.id === id),
         deps.commonDirectory,
       );
+      // A checkout that several configured projects still claim is never started on the machine's own Git identity.
+      if (found !== undefined && 'conflict' in found) throw new LaunchRefusal(claimedBy(found.conflict));
       if (found === undefined) return await unlisted(spec.folder, projects, deps.commonDirectory);
       const account = accounts.find(each => each.id === found?.account);
       if (account === undefined) return unavailable();
@@ -64,7 +66,9 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       if (kit.auth && deps.sshHelper !== undefined && helper === undefined)
         throw new LaunchRefusal('Git SSH helper unavailable');
       const project = projects.find(each => each.id === found.project);
-      const aliases = (project?.repos ?? []).flatMap(repo =>
+      // The nickname a remote is written with comes from every repository the project holds: the ones its folder scan found and
+      // the ones attached from elsewhere (their nickname is recorded when they are added).
+      const aliases = [...(project?.repos ?? []), ...(project?.extraRepos ?? [])].flatMap(repo =>
         repo.via === undefined
           ? []
           : [{ name: repo.via, ...(repo.viaPort === undefined ? {} : { port: repo.viaPort }) }],
@@ -75,6 +79,14 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
     },
   };
 }
+
+/** The sentence a launch is refused with when two configured projects claim one checkout and the ownership rule cannot choose. */
+const claimedBy = (names: readonly string[]): string => {
+  const shown = names.map(name => `“${name.replace(/\p{Cc}/gu, ' ').slice(0, 80)}”`);
+  const who =
+    shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1) ?? ''}` : (shown[0] ?? 'a project');
+  return `This checkout is claimed by ${who}, and Ferretry cannot tell which one owns it, so it will not start here on this machine’s own Git identity. Remove the checkout from one of them (or give them one Git account), then start again.`;
+};
 
 const KEY_UNLISTED =
   "This folder is inside a Ferretry project whose list of repository checkouts is cut short, and it matches none of the listed ones, so Ferretry cannot say which Git account it belongs to. `git push` over ssh here is given no identity at all (not this machine's own). Do not push; tell the person to open the project's repositories and rescan it, then start again.";

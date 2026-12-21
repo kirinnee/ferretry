@@ -118,6 +118,10 @@ export interface WorldOptions {
   /** Who is asking, for the order of a sign-in card (the production adapter over a fake provider). */
   readonly choicePort?: InputChoicePort;
   readonly clear?: boolean;
+  /** The owner hand-over the recording agenda forwards to (the production adapter over a fake Asks). */
+  handOver?: (sessionId: string, key: string, line: string) => Promise<void>;
+  /** A real notifier the recording one forwards every tell to (the production adapter over a fake Asks that dedups by send id). */
+  notifier?: InputRequestServiceDependencies['notifier'];
   /** The production routing instead of the recording fake: every request goes to this target (a real router over a real store). */
   readonly route?: InputRequestServiceDependencies['target'];
 }
@@ -189,6 +193,9 @@ export function world(options: WorldOptions = {}) {
   const audits: InputAuditEntry[] = [];
   const stores: InputStoreAuditEntry[] = [];
   const told: string[] = [];
+  /** The follow-up each tell carried (its own send id on the real notifier), in step with `told`. */
+  const toldAs: (string | undefined)[] = [];
+  const handOvers: { key: string; line: string }[] = [];
   const delivered: unknown[] = [];
   const rebuzzed: string[] = [];
   const codesChecked: unknown[] = [];
@@ -300,8 +307,18 @@ export function world(options: WorldOptions = {}) {
       close: async (_session, closedId, note) => void closed.push(`${closedId}: ${note}`),
       promptOf: async () => 'GitHub login for the deploy console',
       note: async (_session, _id, _card, line) => void notes.push(line),
+      handOver: async (session, key, line) => {
+        handOvers.push({ key, line });
+        await options.handOver?.(session, key, line);
+      },
     },
-    notifier: { tell: async (_session, _agenda, message) => void told.push(message) },
+    notifier: {
+      tell: async (_session, _agenda, message, followUp) => {
+        told.push(message);
+        toldAs.push(followUp);
+        await options.notifier?.tell(_session, _agenda, message, followUp);
+      },
+    },
     journal: {
       publish: async (_session, event) => {
         if (state.journalFails) throw new Error('the journal is not writable');
@@ -433,6 +450,8 @@ export function world(options: WorldOptions = {}) {
     audits,
     stores,
     told,
+    toldAs,
+    handOvers,
     delivered,
     rebuzzed,
     codesChecked,
@@ -461,8 +480,8 @@ export function world(options: WorldOptions = {}) {
 
 const terminalSudo = (): InputTargetFacts => terminal();
 
-/** A sign-in grant for the page login above: a plan line in force that covers username and password. */
-export const planLine = (over: Partial<SignInGrant> = {}): SignInGrant =>
+/** A sign-in grant for the page login above: a standing rule in force that covers username and password. */
+export const ruleLine = (over: Partial<SignInGrant> = {}): SignInGrant =>
   grant({ signIn: SIGN_IN as SignInId, ...over });
 
 /** The refusal an operation threw, or a failure. */

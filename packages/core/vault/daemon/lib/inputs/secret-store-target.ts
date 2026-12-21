@@ -1,12 +1,21 @@
-import type { InputTarget, InputTargetFacts, SecretName } from '../../../contract/index.ts';
+import {
+  type InputTarget,
+  type InputTargetFacts,
+  type SecretName,
+  type SecretTarget,
+  scopedKey,
+} from '../../../contract/index.ts';
+import { placeSecret } from './secret-place.ts';
 import type { InputFieldValue, InputTargetPort, ObserveResult, TypeOptions, TypeResult } from './ports.ts';
 
 /** The secret store as a paste needs it: which names it holds, and storing one if it is still as seen. Never a value back. */
 export interface SecretStoreDirectory {
-  list(): Promise<readonly { readonly name: string }[]>;
+  /** Every secret at every scope, each naming its scope (`SecretDirectory.listAll`). */
+  listAll(): Promise<readonly { readonly name: string; readonly scope?: string; readonly scopeId?: string }[]>;
   /** Checked and written in the store's own turn, against every other writer; see `SecretDirectory.putIf`. */
   putIf(
-    name: SecretName,
+    /** The SCOPED key (`scopedKey`): the plain name for the machine, `project:<id>:NAME`, `ferret:<id>:NAME`. */
+    key: SecretName,
     value: string,
     exists: boolean,
     /** Asked in that same turn, right before the write; a sentence refuses it (`refused`, nothing written). */
@@ -16,28 +25,38 @@ export interface SecretStoreDirectory {
 
 /**
  * THE SECRET STORE AS AN INPUT TARGET (docs/secure-copy.md): the destination of a secure copy pasted "as the
- * secret NAME". What the daemon observes is whether NAME already holds a value, so the owner's card says whether
- * the paste adds a secret or replaces one. The one write puts the value in the vault, and only if that is still
- * true: a name that gained or lost a value since the card was drawn types nothing (`target_changed`), so a paste
- * the owner allowed as "new" can never overwrite a secret created meanwhile. The check and the write are one
- * turn of the store's own, shared with every other writer (the routes, an import, an MCP sign-in refresh), so
- * nothing lands between them and two pastes into one new name cannot both find it empty. A secure paste's own
- * last check (is its copy still the live capture the card was raised for?) is asked in that same turn, right before
+ * secret NAME" at a scope (docs/secure-copy.md › Where a copy can go). What the daemon observes is where the Vault
+ * resolved the paste (the ferret's project, the ferret itself, or the machine) and whether that SCOPED key already holds
+ * a value, so the owner's card says whether the paste adds a secret or replaces one. The one write puts the value in the
+ * vault, and only if that is still true: a name that gained or lost a value since the card was drawn types nothing
+ * (`target_changed`), so a paste the owner allowed as "new" can never overwrite a secret created meanwhile. The check and
+ * the write are one turn of the store's own, shared with every other writer (the routes, an import, an MCP sign-in
+ * refresh), so nothing lands between them and two pastes into one new name cannot both find it empty. A secure paste's
+ * own last check (is its copy still the live capture the card was raised for?) is asked in that same turn, right before
  * the write, so a copy that ended while the write waited behind another writer is never stored (`guard_refused`).
+ *
+ * The project is asked of Ferrets through `projectOf` (never the ferret's words); a place that moved between the card
+ * and the write (the answer changed) types nothing.
  */
 export class SecretStoreTarget implements InputTargetPort {
-  constructor(private readonly directory: SecretStoreDirectory) {}
+  constructor(
+    private readonly directory: SecretStoreDirectory,
+    /** The project a ferret was started in; absent or throwing is none (`callerOf`'s rule). */
+    private readonly projectOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
+  ) {}
 
-  async observe(_sessionId: string, target: InputTarget): Promise<ObserveResult> {
+  async observe(sessionId: string, target: InputTarget): Promise<ObserveResult> {
     if (target.kind !== 'secret') return { ok: false, reason: 'unsupported' };
-    const exists = await this.holds(target.key);
+    const placed = await this.place(sessionId, target);
+    if (!placed.ok) return { ok: false, reason: 'unsupported', sentence: placed.sentence };
+    const exists = await this.holds(placed.target, target.key);
     return exists === undefined
       ? { ok: false, reason: 'unsupported' }
-      : { ok: true, facts: { kind: 'secret', name: target.key, exists } };
+      : { ok: true, facts: { kind: 'secret', name: target.key, exists, ...scopeFacts(placed.target) } };
   }
 
   async type(
-    _sessionId: string,
+    sessionId: string,
     target: InputTarget,
     values: readonly InputFieldValue[],
     _submit: boolean,
@@ -47,9 +66,17 @@ export class SecretStoreTarget implements InputTargetPort {
     const [only, ...rest] = values;
     if (target.kind !== 'secret' || expected.kind !== 'secret' || only === undefined || rest.length > 0)
       return 'target_changed';
+    const placed = await this.place(sessionId, target);
+    // The place the owner was shown is the place it is written: anything else types nothing.
+    if (!placed.ok || !sameScope(scopeFacts(placed.target), expected)) return 'target_changed';
     let outcome: Awaited<ReturnType<SecretStoreDirectory['putIf']>>;
     try {
-      outcome = await this.directory.putIf(target.key, only.text, expected.exists, options?.refuse);
+      outcome = await this.directory.putIf(
+        scopedKey(placed.target, target.key),
+        only.text,
+        expected.exists,
+        options?.refuse,
+      );
     } catch {
       // It failed while writing: the value may or may not be there.
       return 'uncertain';
@@ -59,12 +86,31 @@ export class SecretStoreTarget implements InputTargetPort {
     return outcome === 'stored' ? 'typed' : outcome === 'changed' ? 'target_changed' : 'target_gone';
   }
 
-  /** Whether the store holds the name; nothing when the store cannot say (it is never read as "it does not"). */
-  private async holds(name: string): Promise<boolean | undefined> {
+  private async place(sessionId: string, target: Extract<InputTarget, { readonly kind: 'secret' }>) {
+    const project = await this.projectOf(sessionId).catch(() => undefined);
+    return placeSecret(sessionId, target.scope, project);
+  }
+
+  /** Whether the scoped key holds a value; nothing when the store cannot say (it is never read as "it does not"). */
+  private async holds(place: SecretTarget, name: string): Promise<boolean | undefined> {
     try {
-      return (await this.directory.list()).some(summary => summary.name === name);
+      return (await this.directory.listAll()).some(
+        summary =>
+          summary.name === name &&
+          (summary.scope ?? 'machine') === place.scope &&
+          (place.scope === 'machine' || summary.scopeId === place.id),
+      );
     } catch {
       return undefined;
     }
   }
 }
+
+/** The scope a card's facts carry: nothing for the machine, so a machine secret's facts are exactly what they were. */
+const scopeFacts = (place: SecretTarget): { readonly scope?: 'project' | 'ferret'; readonly scopeId?: string } =>
+  place.scope === 'machine' ? {} : { scope: place.scope, scopeId: place.id };
+
+const sameScope = (
+  now: { readonly scope?: string; readonly scopeId?: string },
+  shown: { readonly scope?: string; readonly scopeId?: string },
+): boolean => now.scope === shown.scope && now.scopeId === shown.scopeId;

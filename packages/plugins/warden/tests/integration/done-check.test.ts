@@ -13,7 +13,8 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 /**
  * The done check through the real subsystem. A ferret idle at its prompt whose task shows it finished is asked once, and
  * stopped ten minutes later (inside fifteen) through Ferrets' conditional stop, and its lead hears of it once. A reviewer
- * whose task is in Review with a document linked takes the same path. Every refusal leaves the ferret exactly as it was,
+ * whose task is in Review with a document linked takes the same path, and is stopped within ten minutes of going idle (asked at
+ * five minutes idle, stopped five minutes after the question). Every refusal leaves the ferret exactly as it was,
  * and every race between the question and the stop (a reply, a relaunch, a new helper, an unread notice, an incomplete
  * roster) is a stop that does not happen.
  */
@@ -36,10 +37,17 @@ interface Options {
   /** The ferret stands in a subfolder of its checkout (the fork was taken from there), not at its root. */
   readonly nested?: boolean;
   /**
-   * What a reviewer sent its lead before its turn ended: its verdict at GitHub's head (default), a progress update only, a verdict
-   * for an older head, a verdict that was accepted before it went idle and delivered after, or nothing.
+   * What a reviewer sent its lead: its verdict at GitHub's head (default), a progress update only, a verdict for an older head, a
+   * verdict the lead's transcript took only after it went idle (`after-idle`: no origin cited, observed six minutes after idle;
+   * `queued`: Claude's queue receipt, originated before idle and observed six minutes after it), or nothing.
    */
-  readonly report?: 'sent' | 'none' | 'progress' | 'old-head' | 'after-idle';
+  readonly report?: 'sent' | 'none' | 'progress' | 'old-head' | 'after-idle' | 'queued';
+  /** When its idle turn began; the default is ten minutes before the clock starts. */
+  readonly idleAt?: string;
+  /**
+   * When its CURRENT launch began, as its cause record says: the default is before its verdict. `none` is a record with no line.
+   */
+  readonly launchAt?: string | 'none';
   readonly mode?: 'auto' | 'interactive';
   readonly held?: boolean;
   readonly helper?: boolean;
@@ -54,6 +62,7 @@ function world(options: Options = {}) {
   const ferrets = new FakeFerrets();
   const roster = { complete: true };
   Object.assign(ferrets, { rosterComplete: async () => roster.complete });
+  const idleAt = options.idleAt ?? IDLE_SINCE;
   const summary = (stateAt: string) => ({
     id: ferretId('f1'),
     createdAt: '2026-12-20T18:00:00.000Z' as never,
@@ -66,13 +75,28 @@ function world(options: Options = {}) {
     ...(options.working === undefined ? {} : { working: options.working as never }),
   });
   ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
-  ferrets.add(summary(IDLE_SINCE));
+  ferrets.add(summary(idleAt));
+  // Its cause record: the launch it is in began at `launchAt` (the verdict below was sent at 19:48).
+  ferrets.setCauses(ferretId('f1'), {
+    kind: 'read',
+    causes:
+      options.launchAt === 'none'
+        ? []
+        : [
+            {
+              at: (options.launchAt ?? '2026-12-20T18:00:00.000Z') as never,
+              act: 'start',
+              actor: { kind: 'owner' },
+              bootId: 'boot-1',
+            },
+          ],
+  });
   // The runner handle Ferrets' conditional stop is judged on (attach makes the ferret working: it is idle again at once).
   const attach = async (): Promise<void> => {
     await ferrets.attach(ferretId('f1'), ferrets.launchOf(ferretId('f1')) as never);
     ferrets.setState(ferretId('f1'), 'idle');
   };
-  ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: IDLE_SINCE });
+  ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: idleAt });
   // Its pane, as the fresh composer read sees it.
   Object.assign(ferrets, {
     harness: async () => ({
@@ -147,7 +171,6 @@ function world(options: Options = {}) {
       'old-head': '77 r1: READY @dff3977b80',
     };
     const message = words[options.report ?? 'sent'] ?? '77 r1: READY @d43ab89434';
-    const late = options.report === 'after-idle';
     // Mailbox's ledger of the lead holds the reviewer's own message to it (the fake records no sender, so it is added here).
     const sends = conversation.sends.bind(conversation);
     Object.assign(conversation, {
@@ -174,7 +197,11 @@ function world(options: Options = {}) {
                     harness: 'claude-code',
                     kind: 'chat.user',
                     proof: 'normal-user-record',
-                    observedAt: late ? '2026-12-20T19:56:00.000Z' : '2026-12-20T19:48:05.000Z',
+                    observedAt:
+                      options.report === 'after-idle' || options.report === 'queued'
+                        ? '2026-12-20T19:56:00.000Z'
+                        : '2026-12-20T19:48:05.000Z',
+                    ...(options.report === 'queued' ? { originatedAt: '2026-12-20T19:48:05.000Z' } : {}),
                     shapeVersion: 1,
                     matchedTurn: 1,
                     tier: 'exact-text',
@@ -410,6 +437,21 @@ describe('a builder that waits for its merge', () => {
     ).have.length(1);
   });
 
+  it('should be stopped for a READY verdict the lead’s transcript took only after it went idle: delivery time is not read', async () => {
+    for (const report of ['after-idle', 'queued'] as const) {
+      // Arrange
+      const w = world({ pr: 'open', work: 'clean', report });
+      await w.attach();
+
+      // Act
+      await w.pass(60 * 60);
+
+      // Assert
+      should(await questions(w)).have.length(1);
+      should(w.ferrets.stops).have.length(1);
+    }
+  });
+
   it('should never be stopped once it answered, "still working" on a server run, whatever it does after', async () => {
     // Arrange
     const w = world({ pr: 'open', work: 'clean' });
@@ -432,7 +474,10 @@ describe('a builder that waits for its merge', () => {
     ['no report to its lead: it may be finishing a test', { work: 'clean', report: 'none' }],
     ['a progress update only: "no verdict yet" is not done', { work: 'clean', report: 'progress' }],
     ['a verdict for an older head', { work: 'clean', report: 'old-head' }],
-    ['a verdict accepted before it went idle and delivered after', { work: 'clean', report: 'after-idle' }],
+    [
+      'a relaunch after its verdict with no new verdict of the new launch',
+      { work: 'clean', launchAt: '2026-12-20T19:49:00.000Z' },
+    ],
     ['words typed in its composer and not sent', { work: 'clean', composer: 'typed' }],
     ['a held screen', { work: 'clean', held: true }],
   ];
@@ -527,8 +572,8 @@ describe('a reviewer that never stops', () => {
     const w = world({ reviewer: true, pr: 'open' });
     await w.attach();
 
-    // Act
-    await w.pass(8 * 60);
+    // Act: it has idled ten minutes when the clock starts: asked at once, with five minutes to answer
+    await w.pass(3 * 60);
     const stoppedEarly = [...w.ferrets.stops];
     await w.pass(40 * 60);
 
@@ -567,12 +612,71 @@ describe('a reviewer that never stops', () => {
     should(w.ferrets.stops).have.length(1);
   });
 
+  it('should be stopped for a verdict the lead’s transcript took only after it went idle: delivery time is not read', async () => {
+    for (const report of ['after-idle', 'queued'] as const) {
+      // Arrange
+      const w = world({ reviewer: true, pr: 'open', report });
+      await w.attach();
+
+      // Act
+      await w.pass(60 * 60);
+
+      // Assert
+      should(await questions(w)).have.length(1);
+      should(w.ferrets.stops).have.length(1);
+    }
+  });
+
+  it('should be asked at five minutes idle and stopped five minutes after, ten minutes after it went idle at the latest', async () => {
+    // Arrange: it goes idle as the clock starts
+    const w = world({ reviewer: true, pr: 'open', idleAt: START });
+    await w.attach();
+
+    // Act
+    await w.pass(4 * 60);
+    const early = { questions: (await questions(w)).length, stops: w.ferrets.stops.length };
+    await w.pass(6 * 60);
+
+    // Assert
+    should(early).eql({ questions: 0, stops: 0 });
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).have.length(1);
+    should(w.ferrets.stops[0]?.reason).containEql('no reply in 5 min');
+  });
+
+  it('should be left alone after a relaunch with no verdict of the new launch: the old launch’s verdict is not its own', async () => {
+    // Arrange: it relaunched at 19:49, after its 19:48 verdict, and went idle at 19:50 without sending one
+    const w = world({ reviewer: true, pr: 'open', launchAt: '2026-12-20T19:49:00.000Z' });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).eql([]);
+    should(w.ferrets.stops).eql([]);
+  });
+
+  it('should be left alone with a cause record that cannot say when its launch began', async () => {
+    for (const launchAt of ['none'] as const) {
+      // Arrange
+      const w = world({ reviewer: true, pr: 'open', launchAt });
+      await w.attach();
+
+      // Act
+      await w.pass(60 * 60);
+
+      // Assert
+      should(await questions(w)).eql([]);
+      should(w.ferrets.stops).eql([]);
+    }
+  });
+
   const left: readonly (readonly [string, Parameters<typeof world>[0]])[] = [
     ['a checkout with a commit not pushed, the ferret standing in a subfolder of it', { work: 'ahead', nested: true }],
     ['no report sent to its lead: nothing shows its review is in', { report: 'none' }],
     ['a progress update only to its lead: "no verdict yet" is not a finished review', { report: 'progress' }],
     ['a verdict for an older head of its PR', { report: 'old-head' }],
-    ['a verdict accepted before it went idle and delivered after', { report: 'after-idle' }],
     ['no PR to review', { pr: 'none' }],
     ['a PR that is already merged', { pr: 'merged' }],
     ['a checkout with a commit not pushed', { work: 'ahead' }],
@@ -601,11 +705,11 @@ describe('a reviewer that never stops', () => {
 });
 
 describe('the races between the question and the stop', () => {
-  /** A world asked once (the question is out, ten minutes still to wait). */
+  /** A world asked once (the question is out, its reply window still to wait: ten minutes, a reviewer's five). */
   const askedWorld = async (options: Options = {}) => {
     const w = world(options);
     await w.attach();
-    await w.pass(8 * 60);
+    await w.pass(options.reviewer === true ? 3 * 60 : 8 * 60);
     should(await questions(w)).have.length(1);
     return w;
   };
@@ -695,6 +799,32 @@ describe('the races between the question and the stop', () => {
     should(stoppedOnTheOldQuestion).eql([]);
     should(asked).have.length(2);
     should(w.ferrets.stops).have.length(1);
+  });
+
+  it('should not ask again or stop a reviewer relaunched after its question: its old verdict is not the new launch’s', async () => {
+    // Arrange
+    const w = await askedWorld({ reviewer: true, pr: 'open' });
+
+    // Act: a revive, after the verdict, and the new launch idles without a verdict of its own
+    w.ferrets.setCauses(ferretId('f1'), {
+      kind: 'read',
+      causes: [
+        { at: '2026-12-20T18:00:00.000Z' as never, act: 'start', actor: { kind: 'owner' }, bootId: 'boot-1' },
+        {
+          at: new Date(w.clock.nowMs()).toISOString() as never,
+          act: 'revive',
+          actor: { kind: 'warden' },
+          bootId: 'boot-1',
+        },
+      ],
+    });
+    w.ferrets.relaunch(ferretId('f1'));
+    await w.attach();
+    await w.pass(40 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).eql([]);
   });
 
   it('should not stop a reviewer whose PR got a push after the question: the verdict names the old head', async () => {

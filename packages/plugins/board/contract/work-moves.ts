@@ -8,7 +8,7 @@
  */
 import { z } from 'zod';
 import { CardResponseSchema } from './wire.ts';
-import { CardRefSchema } from './refs.ts';
+import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
 import { MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
 import { APPROVERS } from './work/approval.ts';
 import { WorkReasonSchema } from './work-events.ts';
@@ -127,6 +127,11 @@ export const WorkSpecStateSchema = z.strictObject({
   approver: z.enum(APPROVERS).nullable(),
   canApprove: z.boolean(),
   reasons: z.array(z.strictObject({ code: z.string().min(1), text: z.string().min(1) })).max(8),
+  /**
+   * The agenda this daemon raised for the owner's yes to THIS version of the spec, while it is open (`A12`). A screen that draws the yes on an
+   * agenda's row compares the agenda's id with this one: a row of any other agenda about the same task is not the gate.
+   */
+  agenda: AskIdSchema.optional(),
 });
 export type WorkSpecState = z.infer<typeof WorkSpecStateSchema>;
 

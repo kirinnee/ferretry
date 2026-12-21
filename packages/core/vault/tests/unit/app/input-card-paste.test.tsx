@@ -82,8 +82,26 @@ describe('the paste card’s words', () => {
           observed: { kind: 'secret', name: 'VERCEL_TOKEN', exists: true },
         }),
       )?.to,
-    ).toBe('the secret VERCEL_TOKEN (replacing its value)');
+    ).toBe('the secret VERCEL_TOKEN on this machine (replacing its value)');
     expect(pasteRoute(terminalRequest())).toBeUndefined();
+  });
+
+  it("should say a project or ferret secret's scope on the card, and 'on this machine' for the machine's", () => {
+    const into = (observed: object) =>
+      pasteRoute(pasteRequest({ target: { kind: 'secret', key: 'OPENAI_API_KEY' }, observed } as never))?.to;
+
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: false, scope: 'project', scopeId: 'shop' })).toBe(
+      'the secret OPENAI_API_KEY in project shop (new)',
+    );
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: true, scope: 'project', scopeId: 'shop' })).toBe(
+      'the secret OPENAI_API_KEY in project shop (replacing its value)',
+    );
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: false, scope: 'ferret', scopeId: 'f1' })).toBe(
+      'the secret OPENAI_API_KEY for this ferret only (new)',
+    );
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: false })).toBe(
+      'the secret OPENAI_API_KEY on this machine (new)',
+    );
   });
 
   it('should send only that the owner allows it: no copy named, no value, the digest the owner saw', () => {
@@ -296,7 +314,7 @@ describe('the paste card’s layout and weight (secure-clip-1 fix1, P2-6, P3-10)
     }
   });
 
-  it('should keep the ordinary approval for a new secret or any other paste', async () => {
+  it('should say Save secret for a new secret and keep the ordinary approval for any other paste', async () => {
     const fresh = await card(
       pasteRequest({
         target: { kind: 'secret', key: 'NEW_TOKEN' },
@@ -307,7 +325,7 @@ describe('the paste card’s layout and weight (secure-clip-1 fix1, P2-6, P3-10)
       expect(fresh.mounted.container.querySelector('[data-input-replace]')).toBeNull();
       const allow = q<HTMLButtonElement>(fresh.mounted.container, '[data-input-allow]');
       expect(allow.dataset.variant).toBe('primary');
-      expect(allow.textContent).toBe('Allow paste');
+      expect(allow.textContent).toBe('Save secret');
     } finally {
       await fresh.mounted.unmount();
     }

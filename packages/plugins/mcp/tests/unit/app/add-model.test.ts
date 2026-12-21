@@ -8,6 +8,7 @@ import {
   otherLiveFerrets,
   projectFolderName,
   reloadOutcome,
+  slashTwinLine,
   reloadReport,
   splitCommandLine,
 } from '../../../app/lib/add-model.ts';
@@ -273,5 +274,25 @@ describe('Add MCP server — Every ferret (the default)', () => {
     expect(
       draftRequest(command({ scope: 'machine', env: 'SENTRY_TOKEN=sk-ant-abcdefghijklmnopqrstuvwxyz' })).kind,
     ).toBe('incomplete');
+  });
+});
+describe('slashTwinLine', () => {
+  const added = ['https://docs.example.test/mcp/', 'https://api.example.test/v1?a=1', 'not an address'];
+
+  it('names which way the added address differs, and only when the last / is the one difference', () => {
+    expect(slashTwinLine('https://docs.example.test/mcp', added)).toBe(
+      'You already have this address with a / at the end.',
+    );
+    expect(slashTwinLine('https://api.example.test/v1/?a=1', added)).toBe(
+      'You already have this address without the / at the end.',
+    );
+  });
+
+  it('says nothing for an exact one, another one, a bare host or text that is not an address', () => {
+    expect(slashTwinLine('HTTPS://DOCS.example.test/mcp/', added)).toBeUndefined();
+    expect(slashTwinLine('https://docs.example.test/mcp', [...added, 'https://docs.example.test/mcp'])).toBeUndefined();
+    expect(slashTwinLine('https://api.example.test/v1/?a=2', added)).toBeUndefined();
+    expect(slashTwinLine('https://bare.example.test', ['https://bare.example.test/'])).toBeUndefined();
+    expect(slashTwinLine('https://', added)).toBeUndefined();
   });
 });

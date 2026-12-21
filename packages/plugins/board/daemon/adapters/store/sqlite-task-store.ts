@@ -568,6 +568,24 @@ export class SqliteTaskStore implements BoardStore {
     );
   }
 
+  /** Every Work task that holds an OPEN dispatcher intent or a record of a launched helper, dropped and archived ones included (the reconciler's read). */
+  async openIntents(): Promise<readonly Task[]> {
+    return await readWorkAt(
+      {
+        rows: async (after, limit) => {
+          const read = await this.db.read<StoredCard>(
+            `${SELECT_CARD} INDEXED BY tasks_intent WHERE intent = 1 AND idk > ? ORDER BY idk LIMIT ${limit}`,
+            [after],
+          );
+          return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+        },
+        join: async rows => await this.joinRows(rows, OPEN_WINDOW),
+      },
+      // An intent on a row that cannot be read whole is never skipped: it may owe an effect, so the whole read refuses.
+      { requireWhole: true },
+    );
+  }
+
   /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */
   async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
     return await workHeldBy(ferrets, {

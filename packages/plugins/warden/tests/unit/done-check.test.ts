@@ -3,8 +3,8 @@ import should from 'should';
 import {
   DONE_ASK_MESSAGE,
   DONE_IDLE_MS,
-  DONE_REPORT_MS,
   DONE_REPLY_MS,
+  DONE_REVIEW_REPLY_MS,
   DONE_STOP_ATTEMPTS,
   buildLeadReport,
   causeDetail,
@@ -72,7 +72,7 @@ const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'
     workHead: READY_HEAD,
     pull: LIVE_PULL,
     reports: [sent('12 r1: READY @aaaaaaaaaa')],
-    turnStartMs: IDLE - 60 * 60_000,
+    launchStartMs: IDLE - 60 * 60_000,
     task: task({ prs: [{ number: 12, state: 'open', ...pr }] }),
     ...overrides,
   });
@@ -80,19 +80,16 @@ const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'
 /** GitHub's head of the reviewed PR, and the verdict line for it that the fleet's convention writes. */
 const HEAD = 'd43ab8943405d590fd7b2f618f77a28ddb559392';
 const IDLE = Date.parse(IDLE_SINCE);
-const sent = (text: string, deliveredAtMs = IDLE - 2 * 60_000): DoneReport => ({
-  text,
-  acceptedAtMs: deliveredAtMs - 1000,
-  deliveredAtMs,
-});
+/** A message of the ferret's that originated two minutes before it went idle, unless said otherwise. */
+const sent = (text: string, originatedAtMs = IDLE - 2 * 60_000): DoneReport => ({ text, originatedAtMs });
 
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({
     reviewer: true,
-    // Its verdict for PR 13 at the head GitHub names, delivered to its lead two minutes before its turn ended, in a turn that
-    // began an hour earlier.
+    // Its verdict for PR 13 at the head GitHub names, originated two minutes before its turn ended, in a launch that began an
+    // hour before.
     reports: [sent('13 r1: READY @d43ab89434\nhttps://github.com/o/r/pull/13')],
-    turnStartMs: IDLE - 60 * 60_000,
+    launchStartMs: IDLE - 60 * 60_000,
     pull: { number: 13, state: 'open', headSha: HEAD },
     task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }),
     ...overrides,
@@ -107,13 +104,16 @@ const episode = (overrides: Partial<DoneEpisode> = {}): DoneEpisode => ({
   at: NOW - 11 * 60_000,
   attempts: 0,
   text: 'its PR #12 is merged',
+  replyMs: DONE_REPLY_MS,
   ...overrides,
 });
 
 describe('doneVerdict: the task evidence', () => {
   it('should find a ferret idle at its prompt whose PR merged', () => {
     // Assert
-    should(doneVerdict(ferret(), NOW)).eql({ suspect: { key: 'F1:pr:12', text: 'its PR #12 is merged' } });
+    should(doneVerdict(ferret(), NOW)).eql({
+      suspect: { key: 'F1:pr:12', text: 'its PR #12 is merged', replyMs: DONE_REPLY_MS },
+    });
   });
 
   it('should name the newest of several merges', () => {
@@ -131,7 +131,11 @@ describe('doneVerdict: the task evidence', () => {
     );
 
     // Assert
-    should(verdict).have.property('suspect', { key: 'F1:pr:13', text: 'its PR #13 is merged' });
+    should(verdict).have.property('suspect', {
+      key: 'F1:pr:13',
+      text: 'its PR #13 is merged',
+      replyMs: DONE_REPLY_MS,
+    });
   });
 
   it('should find a ferret whose task is closed', () => {
@@ -139,7 +143,9 @@ describe('doneVerdict: the task evidence', () => {
     const verdict = doneVerdict(ferret({ task: task({ category: 'closed', prs: [] }) }), NOW);
 
     // Assert
-    should(verdict).eql({ suspect: { key: 'F1:closed', text: 'its task is closed' } });
+    should(verdict).eql({
+      suspect: { key: 'F1:closed', text: 'its task is closed', replyMs: DONE_REPLY_MS },
+    });
   });
 
   it('should find a reviewer whose task is in Review with a document linked', () => {
@@ -148,6 +154,8 @@ describe('doneVerdict: the task evidence', () => {
       suspect: {
         key: `F2:review:13:${HEAD}`,
         text: 'its review of PR #13 is in: its task is in Review with a document linked',
+        // Case 6: asked at five minutes idle, stopped within ten.
+        replyMs: DONE_REVIEW_REPLY_MS,
       },
     });
   });
@@ -216,38 +224,42 @@ describe('doneVerdict: the task evidence', () => {
     ).have.property('suspect');
   });
 
-  it('should count a verdict only when it was DELIVERED, after the turn began, no later than the idle turn and within the window', () => {
+  it('should count a verdict that ORIGINATED in the current launch, whenever it was delivered', () => {
     // Assert
     const start = IDLE - 60 * 60_000;
     const text = '13: READY @d43ab89434';
-    const at = (deliveredAtMs: number, acceptedAtMs = deliveredAtMs - 1000): DoneReport => ({
-      text,
-      acceptedAtMs,
-      deliveredAtMs,
-    });
-    // Accepted before it went idle, DELIVERED after: what Mailbox had not yet put in the lead's transcript proves nothing.
-    for (const report of [
-      at(IDLE + 61_000, IDLE - 60_000),
-      at(IDLE - DONE_REPORT_MS - 1),
-      at(start - 1),
-      at(start + 5_000, start - 1),
-    ])
-      should(doneVerdict(reviewer({ reports: [report], turnStartMs: start }), NOW)).have.property('refuse');
-    for (const report of [at(IDLE + 60_000), at(IDLE - DONE_REPORT_MS), at(IDLE - 1)])
-      should(doneVerdict(reviewer({ reports: [report], turnStartMs: start }), NOW)).have.property('suspect');
-    // The turn began a minute before it went idle: a verdict delivered at that very instant is of this turn.
+    const at = (originatedAtMs: number): DoneReport => ({ text, originatedAtMs });
+    // The launch began at `start`: a message from it counts at its first instant, before the idle turn, at it and long after.
+    for (const report of [at(start), at(start + 1), at(IDLE - 1), at(IDLE), at(IDLE + 30_000), at(IDLE + 6 * 60_000)])
+      should(doneVerdict(reviewer({ reports: [report], launchStartMs: start }), NOW)).have.property('suspect');
+    // One that originated before the launch began is the previous launch's.
+    for (const report of [at(start - 1), at(start - 60 * 60_000), at(0)])
+      should(doneVerdict(reviewer({ reports: [report], launchStartMs: start }), NOW)).have.property('refuse');
+  });
+
+  it('should leave a relaunched reviewer alone until it sends a verdict of its own launch', () => {
+    // Assert: the launch began after the verdict, and the ferret idled since without a new one
+    const old = sent('13: READY @d43ab89434', IDLE - 30 * 60_000);
+    should(doneVerdict(reviewer({ reports: [old], launchStartMs: IDLE - 20 * 60_000 }), NOW)).have.property('refuse');
+    // Its own launch's verdict, sent after the relaunch, counts
     should(
-      doneVerdict(reviewer({ reports: [at(IDLE - 60_000, IDLE - 60_000)], turnStartMs: IDLE - 60_000 }), NOW),
+      doneVerdict(
+        reviewer({
+          reports: [old, sent('13: READY @d43ab89434', IDLE - 10 * 60_000)],
+          launchStartMs: IDLE - 20 * 60_000,
+        }),
+        NOW,
+      ),
     ).have.property('suspect');
   });
 
-  it('should refuse a verdict of an earlier turn, and a reviewer whose turn start or idle instant is not known', () => {
+  it('should refuse a reviewer whose launch start or reports are not known', () => {
     // Assert
-    should(doneVerdict(reviewer({ turnStartMs: IDLE - 60_000 }), NOW)).have.property('refuse');
-    should(doneVerdict(reviewer({ turnStartMs: undefined }), NOW)).have.property('refuse');
-    should(
-      verdictOf({ idleSince: undefined, reports: [sent('13: READY @d43ab89434')], turnStartMs: 0 }, 13, HEAD),
-    ).be.undefined();
+    should(doneVerdict(reviewer({ launchStartMs: undefined }), NOW)).have.property('refuse');
+    should(doneVerdict(reviewer({ reports: undefined }), NOW)).have.property('refuse');
+    should(verdictOf({ reports: [sent('13: READY @d43ab89434')], launchStartMs: undefined }, 13, HEAD)).be.undefined();
+    should(verdictOf({ reports: undefined, launchStartMs: 0 }, 13, HEAD)).be.undefined();
+    should(verdictOf({ reports: [sent('13: READY @d43ab89434')], launchStartMs: 0 }, 13, HEAD)).equal('READY');
   });
 
   it('should refuse a reviewer when GitHub did not say, just now, that its one PR is open at a head', () => {
@@ -273,10 +285,14 @@ describe('doneVerdict: the task evidence', () => {
     should(key('dff3977b80e766cae03b4ee0c44127c737505b20')).be.undefined();
   });
 
-  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in Review and a READY verdict delivered', () => {
+  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in Review and a READY verdict of its launch', () => {
     // Assert: the head it passed at is in the key
     should(doneVerdict(waiting(), NOW)).eql({
-      suspect: { key: `F1:ready:12:${READY_HEAD}`, text: 'its PR #12 is ready and waits for its merge' },
+      suspect: {
+        key: `F1:ready:12:${READY_HEAD}`,
+        text: 'its PR #12 is ready and waits for its merge',
+        replyMs: DONE_REPLY_MS,
+      },
     });
   });
 
@@ -313,13 +329,8 @@ describe('doneVerdict: the task evidence', () => {
     ],
     ['a builder whose verdict names an older head', waiting({ reports: [sent('12: READY @bbbbbbbbbb')] })],
     ['a builder whose verdict names another PR', waiting({ reports: [sent('13: READY @aaaaaaaaaa')] })],
-    [
-      'a builder whose verdict was accepted before it went idle and delivered after',
-      waiting({
-        reports: [{ text: '12: READY @aaaaaaaaaa', acceptedAtMs: IDLE - 60_000, deliveredAtMs: IDLE + 5 * 60_000 }],
-      }),
-    ],
-    ['a builder whose verdict is of an earlier turn', waiting({ turnStartMs: IDLE - 60_000 })],
+    ['a builder whose verdict is of an earlier launch', waiting({ launchStartMs: IDLE - 60_000 })],
+    ['a builder whose launch could not be dated', waiting({ launchStartMs: undefined })],
     ['a ready PR on a task that is not in Review', waiting({ task: task({ category: 'active', prs: [readyPr] }) })],
     ['two open PRs', waiting({ task: task({ prs: [readyPr, { number: 13, state: 'open' }] }) })],
     ['a ready PR beside a closed one', waiting({ task: task({ prs: [readyPr, { number: 9, state: 'closed' }] }) })],
@@ -341,6 +352,14 @@ describe('doneVerdict: the task evidence', () => {
       // Assert
       should(doneVerdict(facts, NOW)).have.property('refuse');
     });
+
+  it('should count a builder’s READY verdict that originated in its launch, however late it was delivered', () => {
+    // Assert
+    for (const originatedAtMs of [IDLE - 60_000, IDLE + 30_000, IDLE + 6 * 60_000])
+      should(doneVerdict(waiting({ reports: [{ text: '12: READY @aaaaaaaaaa', originatedAtMs }] }), NOW)).have.property(
+        'suspect',
+      );
+  });
 
   it('should say a push after the question is another fact: the head is in the key', () => {
     // Arrange
@@ -535,6 +554,31 @@ describe('decideDone: an episode', () => {
     should(decideDone(ferret(), episode(), NOW, MAY)).containDeep({ do: 'stop', episode: { phase: 'stopping' } });
   });
 
+  it('should ask a reviewer at five minutes idle and stop it five minutes after the question: within ten minutes of going idle', () => {
+    // Arrange: it went idle exactly five minutes ago
+    const idleAt = NOW - DONE_IDLE_MS;
+    const idle = reviewer({
+      idleSince: iso(idleAt),
+      launchStartMs: idleAt - 60 * 60_000,
+      reports: [sent('13: READY @d43ab89434', idleAt - 60_000)],
+    });
+
+    // Act
+    const asked = decideDone(idle, undefined, NOW, MAY);
+    // The question is delivered at NOW: the episode is then waiting on its reply
+    const episode = asked.do === 'ask' ? { ...asked.episode, phase: 'asked' as const } : undefined;
+    const justBefore = decideDone(idle, episode, NOW + DONE_REVIEW_REPLY_MS - 1, MAY);
+    const atTheEnd = decideDone(idle, episode, NOW + DONE_REVIEW_REPLY_MS, MAY);
+
+    // Assert
+    should(asked.do).equal('ask');
+    should(episode?.replyMs).equal(DONE_REVIEW_REPLY_MS);
+    should(justBefore).eql({ do: 'none' });
+    should(atTheEnd.do).equal('stop');
+    // Idle at the question + the reply window = ten minutes at the latest
+    should(DONE_IDLE_MS + DONE_REVIEW_REPLY_MS).equal(10 * 60_000);
+  });
+
   it('should wait out the ten minutes, and wait where the stop is not allowed', () => {
     // Assert
     should(decideDone(ferret(), episode({ at: NOW - DONE_REPLY_MS + 1000 }), NOW, MAY)).eql({ do: 'none' });
@@ -625,6 +669,15 @@ describe('the durable memory', () => {
     const memory = decodeMemory({ f1: ['L2', 'pane-1', 'F1:pr:12', 'asked', String(NOW), String(NOW), '0', 'done'] });
     should(memory.f1).containDeep({ launch: 'pane-1', handle: 'pane-1', phase: 'answered' });
     should(decideDone(ferret(), memory.f1, NOW + DONE_REPLY_MS, MAY)).eql({ do: 'none' });
+    // A row kept before the window was recorded had the longer one; one whose window does not read is unreadable.
+    should(memory.f1?.replyMs).equal(DONE_REPLY_MS);
+    should(decodeMemory({ f1: ['pane-1', 'pane-1', 'k', 'asked', '1', '1', '0', 't', '300000'] }).f1?.replyMs).equal(
+      DONE_REVIEW_REPLY_MS,
+    );
+    for (const bad of ['x', '0', '-5'])
+      should(decodeMemory({ f1: ['pane-1', 'pane-1', 'k', 'asked', '1', '1', '0', 't', bad] }).f1?.phase).equal(
+        'answered',
+      );
   });
   it('should read back what it wrote', () => {
     // Arrange
@@ -674,6 +727,9 @@ describe('what the lead is told', () => {
   it('should word the stop reason and the question as the design says', () => {
     // Assert
     should(doneStopReason(episode())).equal('done: its PR #12 is merged, no reply in 10 min');
+    should(doneStopReason(episode({ replyMs: DONE_REVIEW_REPLY_MS }))).equal(
+      'done: its PR #12 is merged, no reply in 5 min',
+    );
     should(DONE_ASK_MESSAGE).equal(
       'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on. If you are still waiting on a test run or job, reply "still working".',
     );

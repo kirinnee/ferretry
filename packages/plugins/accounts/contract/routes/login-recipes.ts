@@ -89,7 +89,7 @@ const LOGIN_SECOND_FACTORS = ['push', 'code', 'none'] as const;
 const LoginSecondFactorSchema = z.enum(LOGIN_SECOND_FACTORS);
 type LoginSecondFactor = z.infer<typeof LoginSecondFactorSchema>;
 
-export const LoginObservedSecondFactorSchema = z.strictObject({
+const LoginObservedSecondFactorSchema = z.strictObject({
   value: LoginSecondFactorSchema,
   observedAt: InstantSchema,
   count: z.number().int().min(1).max(1_000_000),

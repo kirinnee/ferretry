@@ -95,6 +95,13 @@ export function sendKeyArguments(session: string, key: string): readonly string[
   return ['send-keys', '-t', sessionTarget(session), key];
 }
 
+/** One `send-keys` for a CHORD: every key in a single tmux command, so the pair is pressed together or not at all. */
+export function sendKeysArguments(session: string, keys: readonly string[]): readonly string[] {
+  if (keys.length === 0 || keys.some(key => !/^[A-Za-z0-9+_-]+$/.test(key)))
+    throw new TmuxAddressError('keys must be tmux key names');
+  return ['send-keys', '-t', sessionTarget(session), ...keys];
+}
+
 /**
  * The paste buffer one session's deliveries use.
  *

@@ -26,6 +26,7 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import { ownerHoldReason } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import type { WardenInboxFix } from '../lib/inbox-fix.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
@@ -86,6 +87,7 @@ export interface WardenBindings {
   facts: WardenFleetFacts;
   waitingForReset: () => Promise<readonly string[]>;
   autoMove: WardenAutoMoveService;
+  inboxFix: WardenInboxFix;
   investigationsHeld: () => boolean;
   stuckPorts: StuckAskerPorts;
   stuckAsker: WardenStuckAsker;

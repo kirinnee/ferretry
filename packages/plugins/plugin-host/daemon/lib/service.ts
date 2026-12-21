@@ -34,6 +34,7 @@ import { reviewAsk, type ReviewFacts } from './review.ts';
 import { sourceAdvice, sourceProblem } from './source-checks.ts';
 import { starterFiles, type StarterShape } from './starter.ts';
 import type { RuntimeStatus, Supervisor } from './supervisor.ts';
+import type { PluginOrigins } from './registry/ports.ts';
 
 /** The plugin supervisor as the service uses it. */
 type PluginProcesses = Pick<Supervisor, 'activate' | 'stop' | 'stopAll' | 'status' | 'logs' | 'request'>;
@@ -42,6 +43,7 @@ export interface PluginHostDeps {
   readonly folders: SourceFolders;
   readonly copies: ApprovedCopies;
   readonly approvals: ApprovalRecord;
+  readonly origins?: PluginOrigins;
   readonly bundler: HalfBundler;
   readonly asks: OwnerAsks;
   readonly processes: PluginProcesses;
@@ -157,9 +159,27 @@ export class PluginHost {
   /** The hashes the owner said no to, per plugin: read from the approval record, which is where they are kept. */
   #rejected: Readonly<Record<string, readonly string[]>> = {};
   #scanning: Promise<void> | undefined;
+  readonly #mutations = new Map<string, Promise<void>>();
 
   constructor(deps: PluginHostDeps) {
     this.#deps = deps;
+  }
+
+  /** Approval, registry adoption and removal of the same plugin cannot overlap. */
+  async mutate<T>(id: string, action: () => Promise<T>): Promise<T> {
+    const prior = this.#mutations.get(id);
+    let release!: () => void;
+    const turn = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    this.#mutations.set(id, turn);
+    await prior;
+    try {
+      return await action();
+    } finally {
+      release();
+      if (this.#mutations.get(id) === turn) this.#mutations.delete(id);
+    }
   }
 
   #entry(id: string): Entry {
@@ -381,6 +401,10 @@ export class PluginHost {
    * can change between the check and the copy. Only a person reaches this (`caller: 'person'` on the route).
    */
   async approve(id: string, hash: string): Promise<AddedPluginView> {
+    return await this.mutate(id, async () => await this.#approve(id, hash));
+  }
+
+  async #approve(id: string, hash: string): Promise<AddedPluginView> {
     const { files, hash: now } = await this.#current(id);
     const entry = this.#entry(id);
     if (now !== hash)
@@ -565,15 +589,22 @@ export class PluginHost {
   }
 
   /** `fy plugin rm`: stops it, forgets its approval and copies and deletes its folder. */
-  async remove(id: string): Promise<void> {
+  async remove(id: string, captureSource?: () => Promise<boolean | void>): Promise<void> {
+    await this.mutate(id, async () => await this.#remove(id, captureSource));
+  }
+
+  async #remove(id: string, captureSource?: () => Promise<boolean | void>): Promise<void> {
     const entry = this.#entries.get(id);
     const known = entry?.approved !== undefined || (await this.#deps.folders.mark(id)) !== undefined;
+    // Registry removal captures and checks its folder before any runtime or approval awaits.
+    if ((await captureSource?.()) === false) return;
     if (!known) throw new PluginHostError(404, `there is no plugin ${id}`, PLUGIN_ERROR_CODES.notFound);
     await this.#deps.processes.stop(id);
     await this.#closeAsk(entry?.pending?.ask, 'source-gone', 'the plugin was removed');
     await this.#deps.approvals.delete(id);
     await this.#deps.copies.prune(id);
-    await this.#deps.folders.remove(id);
+    if (captureSource === undefined) await this.#deps.folders.remove(id);
+    await this.#deps.origins?.delete(id);
     this.#entries.delete(id);
     this.#writers.delete(id);
     const { [id]: _forgotten, ...rest } = this.#rejected;
@@ -651,9 +682,10 @@ export class PluginHost {
    * version, is tried as an ordinary reload beside it. So a version that was approved but never started cannot take the place
    * of one that ran: a restart after a failed reload brings the old version back, and the failure shows on the row again.
    */
-  async boot(): Promise<void> {
+  async boot(only?: string): Promise<void> {
     const records = await this.#deps.approvals.all();
     for (const [id, record] of Object.entries(records)) {
+      if (only !== undefined && id !== only) continue;
       const entry = this.#entry(id);
       try {
         const proven = record.running;

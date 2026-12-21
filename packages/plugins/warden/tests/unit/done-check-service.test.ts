@@ -5,6 +5,7 @@ import {
   DONE_MAX_ASKS_PER_LOOK,
   DONE_MAX_STOPS_PER_LOOK,
   DONE_REPLY_MS,
+  DONE_REVIEW_REPLY_MS,
   DONE_STOP_ATTEMPTS,
   WardenDoneCheck,
   type DoneCheckPorts,
@@ -33,12 +34,10 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   waiting: false,
   finished: false,
   work: 'pushed',
-  // Its verdict on PR 40 at the head GitHub names, delivered to its lead two minutes before its turn ended, in a turn that began
-  // an hour earlier (a reviewer's report).
-  reports: [
-    { text: '40 r1: READY @aaaaaaaaaa', acceptedAtMs: IDLE_AT - 2 * MIN - 1000, deliveredAtMs: IDLE_AT - 2 * MIN },
-  ],
-  turnStartMs: IDLE_AT - 60 * MIN,
+  // Its verdict on PR 40 at the head GitHub names, originated two minutes before its turn ended, in a launch that began an hour
+  // earlier (a reviewer's report).
+  reports: [{ text: '40 r1: READY @aaaaaaaaaa', originatedAtMs: IDLE_AT - 2 * MIN - 1000 }],
+  launchStartMs: IDLE_AT - 60 * MIN,
   pull: { number: 40, state: 'open', headSha: HEAD },
   idleSince: isoFromMs(IDLE_AT),
   liveHelpers: 0,
@@ -231,11 +230,15 @@ describe('the done check: a ferret that finished and never said so', () => {
     // Act
     await w.look();
     const stopsBeforeQuestion = w.stopCalls.length;
-    w.advance(DONE_REPLY_MS);
+    w.advance(DONE_REVIEW_REPLY_MS - 1);
+    await w.look();
+    const stoppedBeforeTheWindow = w.stopped.length;
+    w.advance(1);
     await w.look();
 
-    // Assert
+    // Assert: case 6 is asked at five minutes idle and stopped five minutes after the question
     should(stopsBeforeQuestion).equal(0);
+    should(stoppedBeforeTheWindow).equal(0);
     should(w.asked).have.length(1);
     should(w.stopped).eql(['f1']);
     should(w.told[0]).containDeep({
@@ -244,6 +247,27 @@ describe('the done check: a ferret that finished and never said so', () => {
         fact: 'its review of PR #40 is in: its task is in Review with a document linked',
       },
     });
+  });
+
+  it('should stop a reviewer whose verdict originated in its launch however late it was delivered, even after it went idle', async () => {
+    // Arrange: sent before and after it went idle: only its own origin is read
+    for (const originatedAtMs of [IDLE_AT - MIN, IDLE_AT + 30_000, IDLE_AT + 4 * MIN]) {
+      const w = world();
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        reports: [{ text: '40: READY @aaaaaaaaaa', originatedAtMs }],
+        task: { id: 'T2', category: 'review', prs: [{ number: 40, state: 'open' }], docLinked: true, complete: true },
+      });
+
+      // Act
+      await w.look();
+      w.advance(DONE_REVIEW_REPLY_MS);
+      await w.look();
+
+      // Assert
+      should(w.asked).have.length(1);
+      should(w.stopped).eql(['f1']);
+    }
   });
 
   it('should ask and stop a reviewer that has no checkout of its own', async () => {
@@ -272,7 +296,7 @@ describe('the done check: a ferret that finished and never said so', () => {
     ],
     ['GitHub no longer naming its PR', { pull: undefined }],
     ['its PR closed', { pull: { number: 40, state: 'closed', headSha: HEAD } }],
-    ['its verdict no longer being in this turn', { turnStartMs: IDLE_AT - MIN }],
+    ['its verdict no longer being of the current launch', { launchStartMs: IDLE_AT - MIN }],
   ] as const)
     it(`should not stop a reviewer asked once its verdict stopped holding: ${name}`, async () => {
       // Arrange
@@ -1023,8 +1047,7 @@ const LIVE = { number: 31, state: 'open', headSha: HEAD, draft: false, ci: 'pass
 /** Its READY verdict for PR 31 at HEAD, delivered two minutes before its turn ended. */
 const READY_REPORT = {
   text: '31 r1: READY @aaaaaaaaaa',
-  acceptedAtMs: IDLE_AT - 2 * MIN - 1000,
-  deliveredAtMs: IDLE_AT - 2 * MIN,
+  originatedAtMs: IDLE_AT - 2 * MIN - 1000,
 };
 const ready = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   done('f1', {
@@ -1362,29 +1385,28 @@ describe('what the done check never touches', () => {
       'a reviewer that only sent its lead a progress update',
       done('f1', {
         reviewer: true,
-        reports: [
-          {
-            text: 'Still running external tests. No verdict yet.',
-            acceptedAtMs: IDLE_AT - 3 * MIN,
-            deliveredAtMs: IDLE_AT - 2 * MIN,
-          },
-        ],
+        reports: [{ text: 'Still running external tests. No verdict yet.', originatedAtMs: IDLE_AT - 3 * MIN }],
         task: REVIEW,
       }),
     ],
     [
-      'a reviewer whose verdict was accepted before it went idle and delivered after',
+      'a relaunched reviewer whose only verdict is of its previous launch',
       done('f1', {
         reviewer: true,
-        reports: [{ text: '40: READY @aaaaaaaaaa', acceptedAtMs: IDLE_AT - MIN, deliveredAtMs: IDLE_AT + 5 * MIN }],
+        reports: [{ text: '40: READY @aaaaaaaaaa', originatedAtMs: IDLE_AT - 3 * MIN }],
+        launchStartMs: IDLE_AT - 2 * MIN,
         task: REVIEW,
       }),
+    ],
+    [
+      'a reviewer whose launch could not be dated',
+      done('f1', { reviewer: true, launchStartMs: undefined, task: REVIEW }),
     ],
     [
       'a reviewer whose verdict names an older head',
       done('f1', {
         reviewer: true,
-        reports: [{ text: '40: READY @bbbbbbbbbb', acceptedAtMs: IDLE_AT - 3 * MIN, deliveredAtMs: IDLE_AT - 2 * MIN }],
+        reports: [{ text: '40: READY @bbbbbbbbbb', originatedAtMs: IDLE_AT - 3 * MIN }],
         task: REVIEW,
       }),
     ],

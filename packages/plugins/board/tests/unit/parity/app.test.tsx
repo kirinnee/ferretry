@@ -157,6 +157,7 @@ describe('the app half the shell builds', () => {
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
       'card-progress',
       'cards-of-ferret',
+      'decision-action',
       'topic-health',
       'topic-tasks',
     ]);

@@ -6,7 +6,8 @@
  *
  * A ferret idles at its prompt AND its task shows it finished (a PR merged AFTER the task was last sent back, or the task is
  * closed, or — for a reviewer — the task is in Review with a document linked) → asked once "are you done?"; no reply in
- * 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead is told once.
+ * 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead is told once. A REVIEWER
+ * is stopped within 10 minutes of going idle: asked at 5 minutes idle, stopped 5 minutes after the question.
  *
  * ═══ NO PROOF MEANS NO STOP ═══
  *
@@ -28,19 +29,24 @@
  *
  * A REVIEWER (case 6) is finished when its task is in Review with a document linked AND the PR it reviews is still open (an
  * unknown, closed or merged PR, or none, refuses) AND its own checkout, when it has one, is clean with nothing ahead of its
- * upstream (read live; unknown refuses). It then takes the same ask-once, ten-minute path. A reviewer that ran `signal done` is
+ * upstream (read live; unknown refuses). It then takes the same ask-once path with a five-minute reply window (idle 5 min + 5 min = 10 min from idle). A reviewer that ran `signal done` is
  * not this check's: Ferrets' own `signal done` already stops its pane.
  *
  * It is a suspect only once it has said it is finished, and that is a POSITIVE signal, never "it wrote to its lead": a VERDICT LINE
  * for THIS PR at the PR's CURRENT head (the fleet's convention, `<PR> …: READY @<head>` or `NOT READY @<head>`, read by
- * {@link verdictOf}) in a message Mailbox DELIVERED (the lead's ledger's own delivery instant, never the acceptance) to its lead
- * AFTER its current turn began and no later than its idle turn. A progress update ("still running tests, no verdict yet"), a
- * verdict for another PR or an older head, a message delivered after it went idle, or none at all shows nothing finished: the
- * ferret is left alone. The head GitHub names is read afresh (Pulls) and is part of the episode's key, so a push after the
- * verdict, or after the question, is another fact. GAPS (declared): the turn's start is the later of the ferret's launch and the
- * last message a person or a ferret had delivered to it (a turn a person starts by typing in its pane is not seen); a verdict is
- * the ferret's word, not a proof that the review is right; and a test started after a verdict within the turn is not seen. The
- * ask-once path (any activity after the question is a reply) is the last guard.
+ * {@link verdictOf}) in a message that ORIGINATED in the ferret's CURRENT launch, at any time before the stop check. THE RULE IS
+ * ONE: the message's own origin (the earlier of when Mailbox accepted it and the instant its delivery record cites as the
+ * origin, `originatedAt`) is at or after the start of the current launch (the latest `start` or `revive` line of the ferret's
+ * cause record). WHEN Mailbox delivered it does not matter: a ferret that produced an exact verdict for this PR at GitHub's
+ * current head is finished, however late the lead's transcript took it (owner-delegated decision, lead sakura: late delivery is
+ * WAIVED as a safety issue). A progress update ("still running tests, no verdict yet"), a verdict for another PR or an older head,
+ * one from a PRIOR launch (a relaunch with no new verdict is left alone), or none at all shows nothing finished. The head
+ * GitHub names is read afresh (Pulls) and is part of the episode's key, so a push after the verdict, or after the question, is
+ * another fact. GAPS (declared): the launch's start is the cause line written just BEFORE the launch, so a live pane being
+ * replaced can still send in the instant between that line and its release; a launch whose cause record is not read in full
+ * (damaged, absent or unavailable) refuses; a verdict is the ferret's word, not a proof that the review is right; and a test
+ * started after a verdict within the launch is not seen. The ask-once path (any activity after the question is a reply) is the
+ * last guard.
  *
  * ═══ WHEN IT DOES NOTHING (every one is a test) ═══
  *
@@ -65,14 +71,14 @@ export const DONE_CHECK_REF = 'warden:done-check';
 /** How long a ferret must sit idle at its prompt before it is looked at. */
 export const DONE_IDLE_MS = 5 * 60_000;
 
-/**
- * How long before a ferret's idle turn began its verdict may have been delivered to its lead and still be the verdict of THAT
- * turn (beside the turn's own start): an older one proves nothing of what the ferret did after it.
- */
-export const DONE_REPORT_MS = 15 * 60_000;
-
 /** How long a ferret has to answer "are you done?" before it is stopped. */
 export const DONE_REPLY_MS = 10 * 60_000;
+
+/**
+ * How long a REVIEWER has to answer: Case 6 stops a finished reviewer within 10 minutes of its going idle, and it is asked at
+ * {@link DONE_IDLE_MS} (5 minutes) idle, so it has 5 more.
+ */
+export const DONE_REVIEW_REPLY_MS = 5 * 60_000;
 
 /** The most times one stop is tried for one episode; a further one is left to the owner. */
 export const DONE_STOP_ATTEMPTS = 3;
@@ -85,13 +91,14 @@ export const DONE_MAX_STOPS_PER_LOOK = 2;
 export const DONE_ASK_MESSAGE =
   'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on. If you are still waiting on a test run or job, reply "still working".';
 
-/** A message the ferret sent its lead, as Mailbox's ledger shows it once delivered. */
+/** A message the ferret sent its lead that Mailbox delivered, as the lead's ledger shows it. */
 export interface DoneReport {
   readonly text: string;
-  /** When Mailbox accepted it (ms). */
-  readonly acceptedAtMs: number;
-  /** When it was DELIVERED to the lead (ms): the lead's transcript took it. */
-  readonly deliveredAtMs: number;
+  /**
+   * When it ORIGINATED (ms): the earlier of when Mailbox accepted it and the instant its delivery record cites as its origin.
+   * Never the instant the lead's transcript took it: that may be long after the ferret sent it.
+   */
+  readonly originatedAtMs: number;
 }
 
 /** A PR as GitHub says it right now. */
@@ -160,8 +167,8 @@ export interface DoneFerret {
    * only evidence that it finished.
    */
   readonly reports?: readonly DoneReport[] | undefined;
-  /** When its current turn began (ms): see the header's GAPS; `undefined` when it could not be read. */
-  readonly turnStartMs?: number | undefined;
+  /** When its CURRENT launch began (ms): the latest `start` or `revive` cause; `undefined` when it could not be read in full. */
+  readonly launchStartMs?: number | undefined;
   /**
    * Its one open PR as GitHub says it NOW (a fresh read through Pulls, made with the facts and so again at the stop): the PR's
    * number, state and head commit; `undefined` when the task has not exactly one open PR, GitHub could not be asked or did not
@@ -186,6 +193,8 @@ interface DoneSuspect {
   readonly key: string;
   /** The fact as a clause for the lead ("its PR #12 is merged"). */
   readonly text: string;
+  /** How long it has to answer the question before it is stopped. */
+  readonly replyMs: number;
 }
 
 export type DoneVerdict = { readonly suspect: DoneSuspect } | { readonly refuse: string };
@@ -209,31 +218,23 @@ const sameCommit = (a: string | undefined, b: string | undefined): boolean => {
 };
 
 /**
- * The verdict the ferret gave on PR `pr` in the turn that just ended, or `undefined`: the LAST verdict line for that PR in the
- * LAST message delivered to its lead after its turn began (and no later than its idle turn, with a minute's clock skew), and only
- * when it names `head`, the PR's head commit as GitHub says it now. A progress update, another PR's or an older head's verdict, a
- * message accepted before the turn began or delivered after it went idle, and a ferret whose turn or idle instant is not known
- * are not a verdict.
+ * The verdict the ferret gave on PR `pr` in its CURRENT launch, or `undefined`: the LAST verdict line for that PR in any
+ * delivered message that originated at or after the launch's start, and only when it names `head`, the PR's head commit as GitHub
+ * says it now. When it was delivered is not read. A progress update, another PR's or an older head's verdict, a message from a
+ * prior launch, and a ferret whose launch start is not known are not a verdict.
  */
 export function verdictOf(
-  ferret: Pick<DoneFerret, 'idleSince' | 'reports' | 'turnStartMs'>,
+  ferret: Pick<DoneFerret, 'reports' | 'launchStartMs'>,
   pr: number,
   head: string,
 ): 'READY' | 'NOT READY' | undefined {
-  const idle = ferret.idleSince === undefined ? undefined : instantMs(ferret.idleSince);
-  const start = ferret.turnStartMs;
-  if (idle === undefined || start === undefined || ferret.reports === undefined) return undefined;
-  const inTurn = ferret.reports
-    .filter(
-      report =>
-        report.acceptedAtMs >= start &&
-        report.deliveredAtMs >= start &&
-        report.deliveredAtMs <= idle + 60_000 &&
-        idle - report.deliveredAtMs <= DONE_REPORT_MS,
-    )
-    .sort((a, b) => a.deliveredAtMs - b.deliveredAtMs);
+  const start = ferret.launchStartMs;
+  if (start === undefined || ferret.reports === undefined) return undefined;
+  const inLaunch = ferret.reports
+    .filter(report => report.originatedAtMs >= start)
+    .sort((a, b) => a.originatedAtMs - b.originatedAtMs);
   let latest: { readonly word: 'READY' | 'NOT READY'; readonly head: string } | undefined;
-  for (const report of inTurn)
+  for (const report of inLaunch)
     for (const line of report.text.split(/\r?\n/u)) {
       const match = VERDICT_LINE.exec(line);
       if (match?.[1] === undefined || Number(match[1]) !== pr) continue;
@@ -243,12 +244,12 @@ export function verdictOf(
 }
 
 /**
- * A reviewer in Review with a document linked AND a verdict for its PR at that PR's current head, delivered to its lead in its
- * turn: its PR is open (GitHub says so now), and its own checkout (if any) holds nothing unpushed.
+ * A reviewer in Review with a document linked AND a verdict for its PR at that PR's current head, originated in its current
+ * launch: its PR is open (GitHub says so now), and its own checkout (if any) holds nothing unpushed.
  */
 function reviewVerdict(
   task: DoneTask,
-  ferret: Pick<DoneFerret, 'work' | 'idleSince' | 'reports' | 'turnStartMs' | 'pull'>,
+  ferret: Pick<DoneFerret, 'work' | 'reports' | 'launchStartMs' | 'pull'>,
 ): DoneVerdict {
   const { work, pull } = ferret;
   if (task.prs.length !== 1 || task.prs.some(pr => pr.state !== 'open'))
@@ -258,13 +259,14 @@ function reviewVerdict(
     return refuse('GitHub did not say, just now, that the PR it reviews is open');
   if (verdictOf(ferret, pr.number, pull.headSha) === undefined)
     return refuse(
-      'nothing shows its review is in: it sent its lead no verdict for this PR at its current head in its turn',
+      'nothing shows its review is in: it sent its lead no verdict for this PR at its current head in its launch',
     );
   if (work === 'unproven') return refuse('its own work is not pushed, or could not be read');
   return {
     suspect: {
       key: `${task.id}:review:${pr.number}:${pull.headSha}`,
       text: `its review of PR #${pr.number} is in: its task is in Review with a document linked`,
+      replyMs: DONE_REVIEW_REPLY_MS,
     },
   };
 }
@@ -279,7 +281,7 @@ function reviewVerdict(
 function waitingVerdict(
   task: DoneTask,
   open: DoneTask['prs'],
-  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'pull' | 'idleSince' | 'reports' | 'turnStartMs'>,
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'pull' | 'reports' | 'launchStartMs'>,
 ): DoneVerdict {
   const [pr] = open;
   if (ferret.reviewer || pr === undefined || open.length !== 1) return refuse('its task has an open PR');
@@ -289,7 +291,7 @@ function waitingVerdict(
     return refuse('GitHub did not say, just now, that its PR is open');
   if (verdictOf(ferret, pr.number, pull.headSha) !== 'READY')
     return refuse(
-      'nothing shows its work is finished: it sent its lead no READY verdict for this PR at its current head in its turn',
+      'nothing shows its work is finished: it sent its lead no READY verdict for this PR at its current head in its launch',
     );
   if (pull.draft !== false) return refuse('GitHub does not say, just now, that its PR is not a draft');
   if (pull.ci !== 'passing') return refuse('GitHub does not say its PR’s checks pass at its head, over every page');
@@ -299,6 +301,7 @@ function waitingVerdict(
     suspect: {
       key: `${task.id}:ready:${pr.number}:${pull.headSha}`,
       text: `its PR #${pr.number} is ready and waits for its merge`,
+      replyMs: DONE_REPLY_MS,
     },
   };
 }
@@ -306,7 +309,7 @@ function waitingVerdict(
 /** What the task shows, as a suspect, or why it shows nothing. */
 function taskVerdict(
   task: DoneTask,
-  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'idleSince' | 'reports' | 'turnStartMs' | 'pull'>,
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'reports' | 'launchStartMs' | 'pull'>,
 ): DoneVerdict {
   const { reviewer } = ferret;
   if (!task.complete || task.category === undefined)
@@ -325,8 +328,15 @@ function taskVerdict(
     .filter(pr => task.sentBackAtMs === undefined || (pr.mergedAtMs ?? 0) > task.sentBackAtMs)
     .sort((a, b) => (b.mergedAtMs ?? 0) - (a.mergedAtMs ?? 0))[0];
   if (current !== undefined)
-    return { suspect: { key: `${task.id}:pr:${current.number}`, text: `its PR #${current.number} is merged` } };
-  if (task.category === 'closed') return { suspect: { key: `${task.id}:closed`, text: 'its task is closed' } };
+    return {
+      suspect: {
+        key: `${task.id}:pr:${current.number}`,
+        text: `its PR #${current.number} is merged`,
+        replyMs: DONE_REPLY_MS,
+      },
+    };
+  if (task.category === 'closed')
+    return { suspect: { key: `${task.id}:closed`, text: 'its task is closed', replyMs: DONE_REPLY_MS } };
   return refuse('its task is still open');
 }
 
@@ -356,7 +366,7 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
  * Where an episode stands:
  *
  *   asking     the question is about to be typed: a crash here is read as answered (never a second question, never a stop)
- *   asked      the question was DELIVERED at `at`; no reply by `at + DONE_REPLY_MS` → stop
+ *   asked      the question was DELIVERED at `at`; no reply by `at + replyMs` → stop
  *   stopping   the stop is about to be made
  *   stopped    it ended; its lead is owed one word
  *   told       the lead has been told: the record stays until the ferret is gone or launched again
@@ -377,6 +387,8 @@ export interface DoneEpisode {
   readonly attempts: number;
   /** The fact as a clause, kept for the lead's word after the task may have moved on. */
   readonly text: string;
+  /** How long it had to answer the question (ms), fixed when the question was asked. */
+  readonly replyMs: number;
 }
 
 export type DoneMemory = Readonly<Record<string, DoneEpisode>>;
@@ -393,6 +405,7 @@ const encodeEpisode = (episode: DoneEpisode): readonly string[] => [
   String(episode.at),
   String(episode.attempts),
   episode.text,
+  String(episode.replyMs),
 ];
 
 /** What a row that does not read stands for: answered, so the ferret is never asked again. */
@@ -405,6 +418,7 @@ const UNREADABLE: DoneEpisode = {
   at: 0,
   attempts: 0,
   text: '',
+  replyMs: DONE_REPLY_MS,
 };
 
 /**
@@ -414,7 +428,7 @@ const UNREADABLE: DoneEpisode = {
 export function decodeMemory(raw: Readonly<Record<string, readonly string[]>>): DoneMemory {
   const memory: Record<string, DoneEpisode> = {};
   for (const [sessionId, row] of Object.entries(raw)) {
-    const [launch, handle, key, phase, idleAt, at, attempts, text] = Array.isArray(row) ? row : [];
+    const [launch, handle, key, phase, idleAt, at, attempts, text, replyMs] = Array.isArray(row) ? row : [];
     const phaseRead = PHASES.find(each => each === phase);
     const readable =
       typeof launch === 'string' &&
@@ -424,7 +438,8 @@ export function decodeMemory(raw: Readonly<Record<string, readonly string[]>>): 
       Number.isFinite(Number(idleAt)) &&
       Number.isFinite(Number(at)) &&
       Number.isFinite(Number(attempts)) &&
-      typeof text === 'string';
+      typeof text === 'string' &&
+      (replyMs === undefined || (Number.isFinite(Number(replyMs)) && Number(replyMs) > 0));
     memory[sessionId] = readable
       ? {
           launch: /^L\d+$/.test(launch) ? handle : launch,
@@ -436,6 +451,8 @@ export function decodeMemory(raw: Readonly<Record<string, readonly string[]>>): 
           at: Number(at),
           attempts: Number(attempts),
           text,
+          // A row kept before the window was recorded had the longer one.
+          replyMs: replyMs === undefined ? DONE_REPLY_MS : Number(replyMs),
         }
       : UNREADABLE;
   }
@@ -462,8 +479,8 @@ export type DoneStep =
   | { readonly do: 'tell'; readonly episode: DoneEpisode; readonly unproven?: boolean };
 
 /** The reason a stop is recorded with. */
-export const doneStopReason = (episode: Pick<DoneEpisode, 'text'>): string =>
-  `done: ${episode.text}, no reply in ${DONE_REPLY_MS / 60_000} min`;
+export const doneStopReason = (episode: Pick<DoneEpisode, 'text' | 'replyMs'>): string =>
+  `done: ${episode.text}, no reply in ${episode.replyMs / 60_000} min`;
 
 /** The instant of an idle turn (ms), or `undefined`. */
 const idleMs = (ferret: DoneFerret): number | undefined =>
@@ -497,6 +514,7 @@ export function decideDone(
       at: nowMs,
       attempts: 0,
       text: verdict.suspect.text,
+      replyMs: verdict.suspect.replyMs,
     },
   };
 }
@@ -534,7 +552,7 @@ function decideWithEpisode(
       // Any activity since the question (a turn began, so the idle turn is another) is a reply.
       if (idleMs(ferret) !== episode.idleAt)
         return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
-      if (nowMs - episode.at < DONE_REPLY_MS || !may.stop) return { do: 'none' };
+      if (nowMs - episode.at < episode.replyMs || !may.stop) return { do: 'none' };
       if (episode.attempts >= DONE_STOP_ATTEMPTS)
         return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
       const verdict = doneVerdict(ferret, nowMs);
