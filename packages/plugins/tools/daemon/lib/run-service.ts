@@ -7,7 +7,8 @@ import {
   type ToolRunRequest,
   type ToolPackage,
 } from '../../contract/index.ts';
-import type { InstallFiles, PackageFiles, ProjectDirectory, ProjectOfFolder } from './ports.ts';
+import type { InstallFiles, PackageFiles, ProjectDirectory } from './ports.ts';
+import type { ProjectOfFolder } from './projects.ts';
 
 export interface ToolRunServiceDeps {
   readonly projects: ProjectDirectory;

@@ -29,13 +29,12 @@ import {
   type KnownProject,
   type PackageFiles,
   type ProjectDirectory,
-  type ProjectOfFolder,
   ToolsRefused,
 } from './ports.ts';
 import { installApproval } from './need-install.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AddOptions, Moved, ToolMoves, ToolsChange } from './project-change.ts';
-import { knownProjects, resolveProject } from './projects.ts';
+import { knownProjects, type ProjectOfFolder, resolveProject } from './projects.ts';
 import { type ToolWrapper, wrappersFor } from './shims.ts';
 
 const held = (sentence: string): ToolHeldAnswer => ({ held: true, sentence });

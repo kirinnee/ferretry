@@ -1,5 +1,11 @@
 import { ToolsRefused, type KnownProject, type ProjectDirectory } from './ports.ts';
 
+/**
+ * The project a work folder is in, as Projects answers it (the one resolver, with the folder's own Git repository), so a work tree
+ * made by hand under a broader project is the repository's project. `undefined` when none holds it, or Projects is off.
+ */
+export type ProjectOfFolder = (folder: string) => Promise<KnownProject | undefined>;
+
 const listed = async (directory: ProjectDirectory): Promise<readonly KnownProject[]> => {
   const projects = await directory();
   if (projects === undefined)

@@ -69,11 +69,6 @@ export interface KnownProject extends Pick<ProjectInfo, 'repos' | 'git'> {
 }
 /** The registered projects; empty when the Projects plugin is off. */
 export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined>;
-/**
- * The project a work folder is in, as Projects answers it (the one resolver, with the folder's own Git repository), so a work tree
- * made by hand under a broader project is the repository's project. `undefined` when none holds it, or Projects is off.
- */
-export type ProjectOfFolder = (folder: string) => Promise<KnownProject | undefined>;
 
 /** What a write to an install file came to: in effect, or kept for the owner to confirm (with the sentence to say so). */
 export type InstallWrite = { readonly kind: 'written' } | { readonly kind: 'held'; readonly sentence: string };

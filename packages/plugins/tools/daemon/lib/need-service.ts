@@ -8,7 +8,8 @@ import {
   type ToolPackage,
   updateLines,
 } from '../../contract/index.ts';
-import type { InstallFiles, NeedAsks, NeedRequest, PackageFiles, ProjectDirectory, ProjectOfFolder } from './ports.ts';
+import type { InstallFiles, NeedAsks, NeedRequest, PackageFiles, ProjectDirectory } from './ports.ts';
+import type { ProjectOfFolder } from './projects.ts';
 import { installApproval } from './need-install.ts';
 
 export interface ToolNeedServiceDeps {

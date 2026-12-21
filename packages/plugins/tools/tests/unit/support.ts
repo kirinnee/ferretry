@@ -6,10 +6,10 @@ import {
   type InstallWrite,
   type KnownProject,
   type PackageFiles,
-  type ProjectOfFolder,
   ToolsRefused,
 } from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
+import type { ProjectOfFolder } from '../../daemon/lib/projects.ts';
 import type { ToolMoves } from '../../daemon/lib/project-change.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 
