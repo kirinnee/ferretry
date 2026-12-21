@@ -160,6 +160,12 @@ export function itemLine(entry: SharedRegistryManifestEntry): ItemLine {
 export const withdrawnInstalledLine = (name: string): string =>
   `${name} was withdrawn by the publisher. If you installed it, it keeps working but gets no updates; it can't be installed again.`;
 
+/** A registry that stopped answering, said once: when it last did, and that what is installed carries on. */
+export const stoppedAnsweringLine = (label: string, since: string | undefined): string =>
+  since === undefined
+    ? `${label} is not answering. Your copies keep working.`
+    : `${label} has not answered since ${since}. Your copies keep working.`;
+
 /** What a registry says of the items its publisher took out. The signed list keeps their ids, never their names. */
 export interface WithdrawnSummary {
   /** Items one of this person's machines installed: named from the machine's own record. */

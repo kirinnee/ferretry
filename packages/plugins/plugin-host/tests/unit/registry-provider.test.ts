@@ -377,3 +377,23 @@ test('an approved plugin update requires whatChanged and keeps the same route pr
   });
   await rig.host.stop();
 });
+
+test('a hold parks the plugin a receipt installed, and releasing it starts it again', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  await rig.provider.hold!(receipt, 'Withdrawn by its publisher');
+  expect(rig.holds).toEqual({ standup: 'Withdrawn by its publisher' });
+  expect((await rig.host.view('standup')).state).toBe('parked');
+  await rig.provider.hold!(receipt, undefined);
+  expect(rig.holds).toEqual({});
+  await rig.host.stop();
+});
+
+test('a hold refuses a receipt that does not own the plugin', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  await expect(
+    rig.provider.hold!({ ...receipt, state: { ...(receipt.state as object), owner: 'someone else' } }, 'Blocked'),
+  ).rejects.toThrow('does not own');
+  await rig.host.stop();
+});

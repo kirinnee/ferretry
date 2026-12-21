@@ -33,3 +33,7 @@ route	POST /v1/registry-installs/runtime/link-preview	added	R-share-B: caller-bo
 route	POST /v1/registry/links/open	added	R-share-B: verify browser-delivered signed bytes and hold for this caller; no fragment or fetch credential.
 route	POST /v1/registry/links/resume	added	R-share-B: resume this caller's held copy after reload without another store fetch.
 route	GET /v1/registry/links/ready	added	R-share-B: authenticated readiness and intake-support check before a browser spends a one-time download.
+route	GET /v1/registry-pulls	added	RG-16: the publishers this machine blocks, read under fleet.use (a ferret may read, never change).
+route	POST /v1/registry-pulls/withdrawn	added	RG-16: a person hands the machine a publisher's signed list; the machine checks the signature itself and marks withdrawn installs, parking a withdrawn code plugin. It only stops things, so fleet.use; recorded as fleet.configured.
+route	POST /v1/registry-pulls/blocked	added	RG-16: a person blocks a publisher's code plugins; fleet.configure with the same fresh passkey as installing a code plugin.
+route	DELETE /v1/registry-pulls/blocked/:publisher	added	RG-16: a person lifts a block, which lets code run again; fleet.configure with the same fresh passkey as installing a code plugin.

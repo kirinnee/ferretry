@@ -1,0 +1,210 @@
+/**
+ * PULLED ITEMS (docs/registry.md § Pulled items). Two small jobs, both about what is ALREADY on this machine:
+ *
+ * - take a publisher's signed list, check its signature here, and mark the installs of items it withdrew;
+ * - block or unblock a publisher's code plugins.
+ *
+ * Either one then settles which code plugins are parked and why (`reconcile`): a plugin from a withdrawn item or a blocked
+ * publisher is held by its own provider, and released when neither is true any more. Nothing here removes a file; removing
+ * is the ordinary uninstall.
+ */
+import type {
+  RegistryBlockRequest,
+  RegistryBlockedPublisher,
+  RegistryInstall,
+  RegistryProvenance,
+  RegistryPulls,
+  RegistryReviewItem,
+  RegistryWithdrawalAnswer,
+  SignedRegistryManifest,
+} from '../boundary.ts';
+import { REGISTRY_BLOCKED_MAX } from '../boundary.ts';
+import { RegistryInstallRefusalError } from '../registry-installs/ports.ts';
+import type { RegistryInstallRecord, RegistryInstallStore } from '../registry-installs/store.ts';
+import type { RegistryPartInstalls } from '../registry-installs/parts.ts';
+import { type RelayCrypto, verifySignedRegistryManifest } from '../relay-wire/index.ts';
+import { blockedReason, type RegistryPullsState, type RegistryPullsStore, WITHDRAWN_REASON } from './state.ts';
+
+export interface RegistryPullsDeps {
+  readonly crypto: RelayCrypto;
+  readonly installs: Pick<RegistryInstallStore, 'read'>;
+  readonly store: RegistryPullsStore;
+  readonly parts: Pick<RegistryPartInstalls, 'hold' | 'removed'>;
+  readonly now: () => number;
+}
+
+/** Whether this install came from an item its publisher withdrew. */
+function isWithdrawn(state: RegistryPullsState, provenance: RegistryProvenance): boolean {
+  return (
+    provenance.source === 'registry' &&
+    state.withdrawn.some(
+      line =>
+        line.publisher === provenance.publisher &&
+        line.registryId === provenance.registryId &&
+        line.itemId === provenance.itemId,
+    )
+  );
+}
+
+/** An item that brings a code plugin: the plugin kind, or a tool with a plugin among its parts. */
+export const carriesCode = (item: RegistryReviewItem): boolean =>
+  item.kind === 'plugin' || (item.kind === 'tool' && item.package.parts.some(part => part.kind === 'plugin'));
+
+/** `install` with its withdrawn flag, for `GET /v1/registry-installs`. */
+export const withWithdrawn = (install: RegistryInstall, state: RegistryPullsState): RegistryInstall =>
+  isWithdrawn(state, install.provenance) ? { ...install, withdrawn: true } : install;
+
+const refuse = (code: RegistryInstallRefusalError['code'], message: string): never => {
+  throw new RegistryInstallRefusalError(code, message);
+};
+
+export class PulledItems {
+  /** Reports and blocks take turns: each reads two records and writes one. */
+  #turn: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly deps: RegistryPullsDeps) {}
+
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#turn.then(work, work);
+    this.#turn = next.catch(() => undefined);
+    return next;
+  }
+
+  /** `GET /v1/registry-pulls`. */
+  async list(): Promise<RegistryPulls> {
+    return { blocked: blockedList(await this.deps.store.read()) };
+  }
+
+  /**
+   * `POST /v1/registry-pulls/withdrawn`: a publisher's signed list, as a paired device read it. The signature is checked
+   * HERE, and only a registry this machine already installed from (pinned to that publisher) counts, so a list from anyone
+   * else changes nothing. An older revision than the newest taken changes nothing either.
+   */
+  report(signed: SignedRegistryManifest): Promise<RegistryWithdrawalAnswer> {
+    return this.#inTurn(async () => {
+      const verified = await verifySignedRegistryManifest(this.deps.crypto, signed);
+      if (!verified.ok) return refuse('registry_signature_invalid', verified.reason);
+      const manifest = verified.value;
+      const installState = await this.deps.installs.read();
+      const pinned = installState.pins[manifest.registryId];
+      if (pinned !== manifest.publisher)
+        return pinned === undefined
+          ? { withdrawn: [], parked: 0 }
+          : refuse(
+              'registry_publisher_changed',
+              `${manifest.name} came from a different machine than the one that signed this list. Nothing was changed.`,
+            );
+      const state = await this.deps.store.read();
+      const seen = state.revisions[manifest.registryId];
+      const from = (record: RegistryInstallRecord) =>
+        record.provenance.source === 'registry' &&
+        record.provenance.publisher === manifest.publisher &&
+        record.provenance.registryId === manifest.registryId;
+      let current = state;
+      if (seen === undefined || manifest.revision >= seen) {
+        const held = new Set(
+          installState.installs.filter(from).map(record => (record.provenance as { itemId: string }).itemId),
+        );
+        const others = state.withdrawn.filter(
+          line => !(line.publisher === manifest.publisher && line.registryId === manifest.registryId),
+        );
+        current = {
+          ...state,
+          revisions: { ...state.revisions, [manifest.registryId]: manifest.revision },
+          withdrawn: [
+            ...others,
+            ...manifest.withdrawn
+              .filter(entry => held.has(entry.itemId))
+              .map(entry => ({
+                publisher: manifest.publisher,
+                registryId: manifest.registryId,
+                itemId: entry.itemId,
+                at: entry.at,
+              })),
+          ],
+        };
+        await this.deps.store.write(current);
+      }
+      const parked = await this.#reconcile(installState.installs, current);
+      return {
+        withdrawn: installState.installs
+          .filter(from)
+          .filter(record => isWithdrawn(current, record.provenance))
+          .map(record => ({ installId: record.installId, itemId: (record.provenance as { itemId: string }).itemId })),
+        parked,
+      };
+    });
+  }
+
+  /** `POST /v1/registry-pulls/blocked`: its code plugins stop at once and no new one installs. */
+  block(request: RegistryBlockRequest): Promise<RegistryPulls> {
+    return this.#inTurn(async () => {
+      const state = await this.deps.store.read();
+      const known = state.blocked[request.publisher];
+      if (known === undefined && Object.keys(state.blocked).length >= REGISTRY_BLOCKED_MAX)
+        return refuse(
+          'registry_install_conflict',
+          `You already block ${REGISTRY_BLOCKED_MAX} publishers. Unblock one first.`,
+        );
+      const next: RegistryPullsState = {
+        ...state,
+        blocked: {
+          ...state.blocked,
+          [request.publisher]: known ?? {
+            name: request.name,
+            at: new Date(this.deps.now()).toISOString() as RegistryBlockedPublisher['at'],
+          },
+        },
+      };
+      if (known === undefined) await this.deps.store.write(next);
+      const installs = (await this.deps.installs.read()).installs;
+      return { blocked: blockedList(next), changed: await this.#reconcile(installs, next) };
+    });
+  }
+
+  /** `DELETE /v1/registry-pulls/blocked/:publisher`: reverses a block. Plugins withdrawn for another reason stay parked. */
+  unblock(publisher: string): Promise<RegistryPulls> {
+    return this.#inTurn(async () => {
+      const state = await this.deps.store.read();
+      const { [publisher]: _lifted, ...blocked } = state.blocked;
+      const next: RegistryPullsState = { ...state, blocked };
+      if (Object.hasOwn(state.blocked, publisher)) await this.deps.store.write(next);
+      const installs = (await this.deps.installs.read()).installs;
+      return { blocked: blockedList(next), changed: await this.#reconcile(installs, next) };
+    });
+  }
+
+  /**
+   * Parks every code plugin that is withdrawn or from a blocked publisher, with the reason, and releases the rest. A plugin
+   * the person already removed is passed over. Answers how many plugins are parked now. One that cannot be held (its
+   * provider is unavailable, or no longer owns the folder) is left as it is and not counted.
+   */
+  async #reconcile(installs: readonly RegistryInstallRecord[], state: RegistryPullsState): Promise<number> {
+    let parked = 0;
+    for (const record of installs) {
+      const { provenance } = record;
+      if (provenance.source === 'public') continue;
+      const reason = isWithdrawn(state, provenance)
+        ? WITHDRAWN_REASON
+        : state.blocked[provenance.publisher] === undefined
+          ? undefined
+          : blockedReason(state.blocked[provenance.publisher]!.name);
+      for (const receipt of record.parts ?? []) {
+        if (receipt.part.kind !== 'plugin') continue;
+        try {
+          if (await this.deps.parts.removed([receipt])) continue;
+          if (await this.deps.parts.hold(receipt, reason)) parked += reason === undefined ? 0 : 1;
+        } catch {
+          // The plugin's own provider refused (it does not own that folder any more): nothing to hold.
+        }
+      }
+    }
+    return parked;
+  }
+}
+
+function blockedList(state: RegistryPullsState): RegistryBlockedPublisher[] {
+  return Object.entries(state.blocked)
+    .map(([publisher, entry]) => ({ publisher, name: entry.name, at: entry.at }) as RegistryBlockedPublisher)
+    .toSorted((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0));
+}

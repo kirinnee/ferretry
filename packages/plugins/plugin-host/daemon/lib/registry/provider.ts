@@ -33,7 +33,7 @@ export interface PluginProviderDeps extends PackageChecks {
   readonly approvals: ApprovalRecord;
   readonly copies: ApprovedCopies;
   readonly origins: PluginOrigins;
-  readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan' | 'mutate'>;
+  readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan' | 'mutate' | 'hold'>;
 }
 
 /** Installs only editable source. A signature and a registry passkey never approve or execute the plugin. */
@@ -71,6 +71,10 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
     },
     async check(part) {
       await checked(part);
+    },
+    async hold(receipt, reason) {
+      const { id } = previousOf(receipt, Receipt.parse(receipt.state).id);
+      await deps.host.hold(id, reason);
     },
     async status(receipt) {
       const record = previousOf(receipt, Receipt.parse(receipt.state).id);

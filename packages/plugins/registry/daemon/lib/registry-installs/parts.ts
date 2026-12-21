@@ -50,6 +50,14 @@ export class RegistryPartInstalls {
     return false;
   }
 
+  /** Parks (`reason`) or releases what a receipt installed. `false` when its provider has nothing to stop. */
+  async hold(receipt: RegistryPartReceipt, reason: string | undefined): Promise<boolean> {
+    const provider = this.resolve(receipt.part.kind);
+    if (provider?.hold === undefined) return false;
+    await provider.hold(receipt, reason);
+    return true;
+  }
+
   #provider(kind: string): RegistryPartProvider {
     const provider = this.resolve(kind);
     if (provider === undefined || provider.kind !== kind)

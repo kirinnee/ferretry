@@ -44,4 +44,11 @@ describe('registry install rendering', () => {
     should(renderInstalls([])).equal('No registry items are installed.');
     should(renderInstalls([installOf()])).not.containEql('secrets:');
   });
+
+  it('should say a withdrawn install keeps working, and how to remove it', () => {
+    should(renderInstalls([{ ...installOf(), withdrawn: true }])).containEql(
+      'withdrawn by the publisher: it keeps working but gets no updates. Remove it with `fy registry uninstall`.',
+    );
+    should(renderInstalls([installOf()])).not.containEql('withdrawn');
+  });
 });

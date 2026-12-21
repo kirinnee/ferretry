@@ -321,6 +321,8 @@ const INSTALL_REFUSALS: Readonly<Record<string, string>> = {
     'Something is already where this would go, and this install did not put it there. Or it was edited here since. Nothing was changed.',
   registry_install_edited: 'This install was edited here, so it was not updated.',
   registry_install_unknown: 'That install is already gone.',
+  registry_item_withdrawn: 'The publisher withdrew this item, so it cannot be installed again.',
+  registry_publisher_blocked: 'You blocked code plugins from this publisher. Unblock it first. Nothing was installed.',
   grant_step_up_required:
     'Nothing was installed: the passkey wasn’t confirmed. Press Install and confirm again. Each install needs its own passkey.',
 };

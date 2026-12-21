@@ -10,6 +10,7 @@ import { listRegistryInstalls } from '../registries/registry-installs-api.ts';
 import type { InstallHost } from '../registries/install-from-file-sheet.tsx';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import type { InstallMachine } from './shared-item-sheet.tsx';
+import type { PulledInstall } from './publisher-pulls-model.ts';
 
 /** Item id → the name the machine recorded, for one publisher's installs. */
 export function installedNames(installs: readonly RegistryInstall[], publisher: string): ReadonlyMap<string, string> {
@@ -50,6 +51,18 @@ export function installedItems(
   return items;
 }
 
+/** Every install of `publisher`, on every machine, each with the machine that holds it. Registry installs only. */
+function allFromPublisher(
+  lists: readonly { readonly machine: InstallMachine; readonly installs: readonly RegistryInstall[] }[],
+  publisher: string,
+): readonly PulledInstall<InstallMachine>[] {
+  return lists.flatMap(({ machine, installs }) =>
+    installs
+      .filter(install => install.provenance.source === 'registry' && install.provenance.publisher === publisher)
+      .map(install => ({ machine, install })),
+  );
+}
+
 /** Item id → name, for the sentences that name an item only by its record. */
 export function itemNames(items: ReadonlyMap<string, InstalledItem>): ReadonlyMap<string, string> {
   return new Map([...items].map(([itemId, item]) => [itemId, item.name]));
@@ -57,6 +70,8 @@ export function itemNames(items: ReadonlyMap<string, InstalledItem>): ReadonlyMa
 
 export interface InstalledFromPublisher {
   readonly items: ReadonlyMap<string, InstalledItem>;
+  /** Every install of this publisher on every machine (an item on two machines is two). */
+  readonly all: readonly PulledInstall<InstallMachine>[];
   /** Reads the machines' records again, after a change. */
   readonly refresh: () => void;
 }
@@ -70,12 +85,14 @@ export function useInstalledFromPublisher(
   const routed = useDaemonClient();
   const createClient = host?.createClient ?? routed;
   const [items, setItems] = useState<ReadonlyMap<string, InstalledItem>>(() => new Map());
+  const [all, setAll] = useState<readonly PulledInstall<InstallMachine>[]>([]);
   const [reads, setReads] = useState(0);
   const refresh = useCallback(() => setReads(count => count + 1), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` is the trigger; a change of the records asks for a new read
   useEffect(() => {
     if (machines.length === 0) {
       setItems(new Map());
+      setAll([]);
       return;
     }
     let live = true;
@@ -89,11 +106,13 @@ export function useInstalledFromPublisher(
         }
       }),
     ).then(lists => {
-      if (live) setItems(installedItems(lists, publisher));
+      if (!live) return;
+      setItems(installedItems(lists, publisher));
+      setAll(allFromPublisher(lists, publisher));
     });
     return () => {
       live = false;
     };
   }, [machines, createClient, publisher, reads]);
-  return { items, refresh };
+  return { items, all, refresh };
 }

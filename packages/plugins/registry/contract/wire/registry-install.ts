@@ -195,6 +195,8 @@ export const RegistryInstallSchema = z.strictObject({
   removed: z.literal(true).optional(),
   /** Placeholder → the installer's own secret it was bound to, or `null` when left unbound. */
   secretBindings: RegistrySecretBindingsSchema,
+  /** The publisher withdrew this item. It keeps working and gets no updates; it cannot be installed again. */
+  withdrawn: z.literal(true).optional(),
   /** The person chose to stay on this version: the app does not ask about any update. */
   hold: z.literal(true).optional(),
   /** The person skipped this version number: the app does not ask about that one. */
@@ -257,6 +259,8 @@ export type RegistryInstallList = z.infer<typeof RegistryInstallListSchema>;
  *   overwritten until the person asks to replace the edits (`replaceEdited`); a file edited again after
  *   that review is refused the same way.
  * - `registry_install_unknown`: B has no install with that id (remove).
+ * - `registry_item_withdrawn`: the publisher withdrew this item, so it cannot be installed again.
+ * - `registry_publisher_blocked`: the person blocked this publisher's code plugins on this machine.
  */
 export const REGISTRY_INSTALL_REFUSALS = [
   'registry_signature_invalid',
@@ -273,6 +277,8 @@ export const REGISTRY_INSTALL_REFUSALS = [
   'registry_install_conflict',
   'registry_install_edited',
   'registry_install_unknown',
+  'registry_item_withdrawn',
+  'registry_publisher_blocked',
 ] as const;
 export const RegistryInstallRefusalSchema = z.enum(REGISTRY_INSTALL_REFUSALS);
 export type RegistryInstallRefusal = z.infer<typeof RegistryInstallRefusalSchema>;

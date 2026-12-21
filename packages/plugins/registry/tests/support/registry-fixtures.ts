@@ -108,7 +108,7 @@ export interface Published {
 export async function publish(
   identity: DaemonIdentity,
   items: readonly SharedRegistryItem[],
-  options: { revision?: number; registryId?: string; publisherName?: string } = {},
+  options: { revision?: number; registryId?: string; publisherName?: string; withdrawn?: readonly string[] } = {},
 ): Promise<Published> {
   const entries = [];
   for (const item of items) {
@@ -138,7 +138,7 @@ export async function publish(
     revision: options.revision ?? 1,
     issuedAt: AT,
     items: entries,
-    withdrawn: [],
+    withdrawn: (options.withdrawn ?? []).map(itemId => ({ itemId, at: AT })),
   });
   const signed = await signRegistryManifest(crypto, identity, manifest);
   if (!signed.ok) throw new Error(signed.reason);
