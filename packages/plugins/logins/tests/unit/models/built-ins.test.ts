@@ -87,7 +87,9 @@ describe('the newest models this machine can use', () => {
     should(ids('zai', 'claude')).containDeep(['glm-5.4', 'glm-5.3', 'glm-5.3-flash']);
     should(ids('anthropic', 'claude')).containDeep([
       'claude-fable-5-2',
+      'claude-opus-5-6',
       'claude-opus-5-5',
+      'claude-sonnet-5-6',
       'claude-sonnet-5-5',
       'claude-haiku-5-5',
     ]);
@@ -112,6 +114,13 @@ describe('the newest models this machine can use', () => {
       catalogs[catalog]?.[half]?.models.filter(model => model.default).map(model => model.id);
     should(defaultOf('zai', 'claude')).eql(['glm-5.4']);
     should(defaultOf('openai', 'codex')).eql(['gpt-6.2-sol']);
+    // Opus 5.6 is the Opus slot and the default; Sonnet 5.6 is listed but the Sonnet slot stays on 5.5.
+    should(defaultOf('anthropic', 'claude')).eql(['claude-opus-5-6']);
+    should(catalogs.anthropic?.claude?.tiers).containEql({
+      opus: 'claude-opus-5-6',
+      sonnet: 'claude-sonnet-5-5',
+      haiku: 'claude-haiku-5-5',
+    });
     should(catalogs.zai?.claude?.tiers).containEql({ opus: 'glm-5.4', sonnet: 'glm-5.4', haiku: 'glm-5.3-flash' });
     for (const [id, catalog] of Object.entries(catalogs)) {
       for (const half of ['claude', 'codex'] as const) {

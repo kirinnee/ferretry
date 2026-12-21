@@ -4,6 +4,7 @@ label: Amazon Bedrock
 docs: https://code.claude.com/docs/en/amazon-bedrock
 verified: '2026-10-18'
 unverified:
+  - 'Opus 5.6 and Sonnet 5.6 are not listed yet: Anthropic publishes global.anthropic.claude-opus-5-6 on the bedrock-runtime endpoint, and the matching us. inference profile ids and their regional prices were not confirmed (2026-12-21), so this catalog stays on 5.5.'
   - The ids are the us. inference profiles; a login whose AWS_REGION is outside the US needs the matching eu., au., jp. or global. prefix.
   - 'Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.'
   - "The prices are Bedrock's US regional ones (10% above its global endpoint), matching the us. ids."
