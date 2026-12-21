@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
-import { RouterProvider } from '@ferretry/app/testing';
+import { RouterProvider, ShellContext } from '@ferretry/app/testing';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
 import { FerretLifecycle, FerretStatus } from '../../../../app/features/header/status-panel.tsx';
 import { movePath } from '../../../../app/features/header/header-paths.ts';
@@ -331,5 +331,69 @@ describe('the actions panel as the ferret menu mounts it', () => {
     expect(root.querySelector('[data-ferret-alert]')).toBeNull();
     expect(root.querySelector('[data-ferret-actions-menu]')).not.toBeNull();
     expect(root.querySelector('[data-ferret-actions-trigger]')).toBeNull();
+  });
+});
+
+describe('rows a plugin adds to a ferret’s menu (menu target "ferret")', () => {
+  const plugin = (on: 'ferret' | 'task') => ({
+    entry: { id: 'notes', state: 'running', version: '1', origin: 'built-in' },
+    resolution: { kind: 'fetched', hash: 'h', code: 'x', from: 'daemon' },
+    described: { title: 'notes', panels: [], hooks: { contextMenus: [{ id: 'mark', on, label: 'Mark this ferret' }] } },
+  });
+  const shellFor = (on: 'ferret' | 'task', selected: unknown[]) =>
+    ({
+      runtime: {
+        hooks: {
+          available: () => true,
+          select: (...args: unknown[]) => void selected.push(args),
+          subscribe: () => () => undefined,
+          version: () => 0,
+        },
+        loading: {
+          subscribe: () => () => undefined,
+          version: () => 0,
+          plugins: () => [plugin(on)],
+          slotOpen: () => false,
+        },
+        appHook: () => undefined,
+        surfaces: [],
+        subscribe: () => () => undefined,
+        linkProvision: () => undefined,
+      },
+      plan: { panels: () => [] },
+      views: { screens: new Map() },
+    }) as never;
+  const openWith = async (on: 'ferret' | 'task', selected: unknown[]): Promise<HTMLElement> => {
+    window.history.pushState(null, '', '/d/dm1');
+    const h = harness(ferretSummary('a1', { name: 'hadi' }));
+    mounted = await mount(
+      <ShellContext.Provider value={shellFor(on, selected)}>
+        <RouterProvider>
+          <ActionsPanel client={h.client} subject="a1" />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await settle();
+    return mounted.container;
+  };
+
+  it('draws them under the app’s own "From plugins" heading, with the plugin on the row, and a click names only the ferret', async () => {
+    const selected: unknown[] = [];
+    const root = await openWith('ferret', selected);
+    const row = must(
+      root.querySelector<HTMLElement>('[data-ferret-action-item="plugin:notes:mark"]'),
+      'the plugin row',
+    );
+    expect(row.textContent).toContain('Mark this ferret');
+    expect(row.textContent).toContain('notes');
+    expect(root.textContent).toContain('From plugins');
+    await click(root, '[data-ferret-action-item="plugin:notes:mark"]');
+    expect(selected).toEqual([['dm1', 'notes', 'mark', 'a1']]);
+  });
+
+  it('a row meant for another menu (task) is not drawn here', async () => {
+    const root = await openWith('task', []);
+    expect(root.querySelector('[data-ferret-action-item^="plugin:"]')).toBeNull();
+    expect(root.textContent).not.toContain('From plugins');
   });
 });

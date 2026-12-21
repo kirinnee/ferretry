@@ -8,7 +8,6 @@ import {
   CONVERSATION_CONFIG,
   CONVERSATION_CONFIG_FILE,
   ConversationConfigSchema,
-  MCP_APPS_KEY,
   CompactAtSchema,
   DraftClientFrameSchema,
   DraftEditSchema,
@@ -104,18 +103,12 @@ describe('conversation wire schemas', () => {
     expect(ConversationConfigSchema.parse({}).keepInSync).toBe(true);
     expect(ConversationConfigSchema.safeParse({ other: 1 }).success).toBe(false);
   });
-  test('MCP apps are OFF unless the file turns them on, and turning them on is a loosening', () => {
-    expect(ConversationConfigSchema.parse({}).mcpApps).toBe(false);
+  test('the retired screen switch is ignored and never invalidates the other conversation settings', () => {
+    expect(ConversationConfigSchema.parse({ mcpApps: true, keepInSync: false }).keepInSync).toBe(false);
+    expect(ConversationConfigSchema.parse({ mcpApps: false, keepInSync: true }).keepInSync).toBe(true);
     const loosens = CONVERSATION_CONFIG.loosens as (before: unknown, after: unknown) => readonly string[];
-    const off = ConversationConfigSchema.parse({});
-    const on = ConversationConfigSchema.parse({ mcpApps: true });
-    expect(loosens(undefined, on)).toHaveLength(1);
-    expect(loosens(off, on)).toHaveLength(1);
-    expect(loosens(on, on)).toEqual([]);
-    expect(loosens(on, off)).toEqual([]);
-    expect(loosens(undefined, off)).toEqual([]);
+    expect(loosens(undefined, ConversationConfigSchema.parse({}))).toEqual([]);
     expect(CONVERSATION_CONFIG_FILE).toBe('conversation.yaml');
-    expect(MCP_APPS_KEY).toBe('mcpApps');
   });
 });
 

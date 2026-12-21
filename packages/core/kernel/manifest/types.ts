@@ -426,6 +426,7 @@ export interface Permissions extends PublicDoorPermission {
   readonly detached?: readonly string[];
   /** It reads the running build's facts and launches the self-update through `kernel.updateHost` (Updates). */
   readonly updateHost?: true;
+  readonly publicWeb?: true;
 }
 
 /**

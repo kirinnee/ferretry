@@ -169,7 +169,7 @@ describe('ingest: translate → mask → log', () => {
     });
     expect(log.entries[0]!.view).toBeUndefined();
     expect(Object.values(JSON.parse(log.entries[1]!.view!.cursors!).sources)).toEqual([
-      { offset: 1_120, cursor: 'c-9' },
+      { offset: 1_120, cursor: 'c-9', file: 'a.jsonl' },
     ]);
     expect(parseSavedRegisters(log.entries[1]!.view!.registers!).turn?.value.state).toBe('working');
   });

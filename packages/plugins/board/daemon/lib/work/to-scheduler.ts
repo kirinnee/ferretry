@@ -82,6 +82,8 @@ export interface PlanFacts {
    * nobody holds waits, taking no place. Absent: a plain reading.
    */
   readonly dispatching?: boolean;
+  /** One agent per unit (W1): the ready steps that wait for another step of their unit. Absent: none. */
+  readonly unitWaits?: ReadonlyMap<string, string>;
   /** The open ask of a task, by task id: what a decision block waits on. */
   readonly asks: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
@@ -283,7 +285,12 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       // A make or watch task nobody holds that is to be started by a helper: nothing here can act on that until the wave starter.
       ...(facts.dispatching === true && leaf && holders.length === 0 && isOrderedKind(task.work.kind)
         ? { waits: WAITS_ON_LEAD }
-        : {}),
+        : facts.unitWaits?.has(task.id) === true
+          ? {
+              waits: `its unit's step &${String(facts.unitWaits.get(task.id))} is built first, by the unit's one agent`,
+              waitsCode: 'unit' as const,
+            }
+          : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
         : {}),

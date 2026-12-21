@@ -163,7 +163,7 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
         return;
       }
       for (const row of page.value.rows) {
-        if (!entries.has(ferret)) return;
+        if (entries.get(ferret) !== entry) return;
         publish({ ferretId: ferret, record: toWire(recordOfRow(row)) });
         entry.emitted = row.version;
         after = row.version.seq;
@@ -220,7 +220,7 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
         do {
           entry.again = false;
           await pass(ferret, entry);
-        } while (entry.again && entries.has(ferret));
+        } while (entry.again && entries.get(ferret) === entry);
       })().finally(() => {
         entry.running = undefined;
       });

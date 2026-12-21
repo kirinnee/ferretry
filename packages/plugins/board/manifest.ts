@@ -184,6 +184,14 @@ export default definePlugin({
         audit: read,
         guard: taskText,
       }),
+      route('GET /v1/board/work/join/:taskId', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       ...taskRoute('GET /v1/board/tasks', {
         minimum: 'operator',
         caller: 'any',
@@ -324,6 +332,15 @@ export default definePlugin({
         // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
         idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
       }),
+      // Task counts and a task id: the same grant as the Board's own reads (`GET /v1/board/counts`). A ferret reads the tasks alone.
+      route('GET /v1/board/projects/:projectId/needs', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: { none: 'two counts and the id of one task or ask' },
+      }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',
         caller: 'any',
@@ -404,6 +421,18 @@ export default definePlugin({
         summary: 'which ready units merge together in each train, and why a unit waits; it changes nothing',
         args: [],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board join', {
+        summary: 'preview how a shaped intent fits into the work graph; it changes nothing',
+        args: [{ name: 'id', help: 'the shaped intent task, like &F21' }],
+        options: [
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '--replaces <ids>',
+            help: 'propose replacements as the verified lead or owner (comma-separated ids)',
+          },
+          { flag: '--reason <text>', help: 'why this intent replaces their goal' },
+        ],
       }),
       verb('board status', {
         summary: 'whether this project uses the board',

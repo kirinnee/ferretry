@@ -598,7 +598,7 @@ function speakerOf(entry: TranscriptEntry): string | undefined {
  * can prove a callsign or a path.
  */
 function AssistantProse({ text, arriving }: { readonly text: string; readonly arriving: boolean }) {
-  return <HypermediaProse arriving={arriving} text={text} />;
+  return <HypermediaProse arriving={arriving} plugins="ferret-message" text={text} />;
 }
 
 /** What a row with no label of its own is headed by. */

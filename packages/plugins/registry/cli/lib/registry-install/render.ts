@@ -1,3 +1,4 @@
+import { visibleText, visibleLine } from '../registry/render.ts';
 import type { RegistryInstall, RegistryInstallPreview } from '../../../contract/wire/index.ts';
 
 const indent = (text: string, by: string): string =>
@@ -24,14 +25,16 @@ export const renderPreview = (preview: RegistryInstallPreview): string => {
   lines.push('', 'What it brings:');
   for (const entry of preview.review)
     lines.push(
-      entry.document ? `  ${entry.label}:\n${indent(entry.text, '    | ')}` : `  ${entry.label}: ${entry.text}`,
+      entry.document
+        ? `  ${visibleLine(entry.label)}:\n${indent(entry.text, '    | ')}`
+        : `  ${visibleLine(entry.label)}: ${visibleLine(entry.text)}`,
     );
   if (preview.secrets.length > 0) {
     lines.push('', 'Secrets it asks for:');
     for (const secret of preview.secrets)
       lines.push(`  ${secret.placeholder}${secret.held ? ' (you hold a secret with this name)' : ''}`);
   }
-  return lines.join('\n');
+  return visibleText(lines.join('\n'));
 };
 
 export const renderInstalls = (installs: readonly RegistryInstall[]): string => {

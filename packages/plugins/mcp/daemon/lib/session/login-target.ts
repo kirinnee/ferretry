@@ -7,7 +7,7 @@
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import type { ProfileLayerOutcome, RuntimeId, RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { McpItem } from '../../../contract/index.ts';
-import { type McpLoginTarget, SessionMcpRefusal } from './service.ts';
+import { type McpLoginProfile, type McpLoginTarget, SessionMcpRefusal } from './service.ts';
 
 /** What the login target reads of Runtimes: the runtime, the profiles and the one layer act. */
 type LoginRuntimes = Pick<RuntimesApi, 'get' | 'profiles' | 'changeProfileLayers'>;
@@ -80,6 +80,20 @@ function layerRefusal(outcome: Exclude<ProfileLayerOutcome, { readonly kind: 'wr
   return new SessionMcpRefusal(409, 'mcp_profile_refused', outcome.sentence);
 }
 
+/** Adds one `mcp/<name>` layer to one profile under the caller's standing; anything but written is a refusal. */
+export async function addLayer(
+  runtimes: Pick<RuntimesApi, 'changeProfileLayers'>,
+  profile: McpLoginProfile,
+  layer: string,
+  governance: unknown,
+): Promise<void> {
+  const outcome = await runtimes.changeProfileLayers(
+    { kind: 'add', profile: profile.name, layer: layer as `mcp/${string}`, ifMatch: profile.etag },
+    governance,
+  );
+  if (outcome.kind !== 'written') throw layerRefusal(outcome);
+}
+
 /** {@link McpLoginTarget} over Runtimes (reads and the layer act) and this plugin's own item file. */
 export function runtimesLoginTarget(deps: LoginTargetDeps): McpLoginTarget {
   const runtimes = (): LoginRuntimes => {
@@ -103,12 +117,6 @@ export function runtimesLoginTarget(deps: LoginTargetDeps): McpLoginTarget {
       return outcome.etag;
     },
     removeItem: async (name, etag) => (await deps.removeItem(name, etag)).kind === 'written',
-    layerProfile: async (profile, layer, governance) => {
-      const outcome = await runtimes().changeProfileLayers(
-        { kind: 'add', profile: profile.name, layer: layer as `mcp/${string}`, ifMatch: profile.etag },
-        governance,
-      );
-      if (outcome.kind !== 'written') throw layerRefusal(outcome);
-    },
+    layerProfile: async (profile, layer, governance) => await addLayer(runtimes(), profile, layer, governance),
   };
 }
