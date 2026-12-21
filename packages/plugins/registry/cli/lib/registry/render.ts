@@ -1,3 +1,4 @@
+import { revealHidden } from '../../../contract/wire/index.ts';
 import type {
   RegistryChange,
   RegistryChanges,
@@ -9,6 +10,12 @@ import type {
   PublishedRegistryItem,
   WithdrawnRegistryItem,
 } from '../../../contract/wire/index.ts';
+
+/** Preserve line breaks, but show every terminal control and invisible format character as a code point. */
+export const visibleText = (text: string): string =>
+  revealHidden(text).replace(/[\t\r]/gu, character => (character === '\t' ? '⟨U+0009⟩' : '⟨U+000D⟩'));
+
+export const visibleLine = (text: string): string => visibleText(text).replaceAll('\n', '⟨U+000A⟩');
 
 const INDENT = '  ';
 
@@ -85,13 +92,14 @@ export function renderPreview(preview: RegistryItemPreview): string {
     `Read from: ${preview.location}`,
     '',
   ];
+  if (preview.updateNotice !== undefined) lines.unshift(preview.updateNotice, '');
   if (preview.changes !== undefined) lines.push(renderChanges(preview.changes), '');
   lines.push('What an installer would get:');
   for (const entry of preview.review) {
     if (entry.document) {
-      lines.push(`${INDENT}${entry.label}:`, block(entry.text, `${INDENT}${INDENT}`));
+      lines.push(`${INDENT}${visibleLine(entry.label)}:`, block(entry.text, `${INDENT}${INDENT}`));
     } else {
-      lines.push(`${INDENT}${entry.label}: ${entry.text}`);
+      lines.push(`${INDENT}${visibleLine(entry.label)}: ${visibleLine(entry.text)}`);
     }
   }
   if (preview.warnings.length > 0) {
@@ -103,7 +111,7 @@ export function renderPreview(preview: RegistryItemPreview): string {
     for (const problem of preview.problems) lines.push(`${INDENT}- ${problem.subject}: ${problem.reason}`);
   }
   lines.push('', `Digest: ${preview.digest}`);
-  return lines.join('\n');
+  return visibleText(lines.join('\n'));
 }
 
 const DIFF_MARK = { context: ' ', add: '+', remove: '-' } as const;
@@ -141,7 +149,7 @@ export function renderChanges(changes: RegistryChanges): string {
   for (const warning of changes.newWarnings) lines.push(`${INDENT}new warning: ${warning.text}`);
   for (const warning of changes.goneWarnings) lines.push(`${INDENT}no longer warned: ${warning.text}`);
   if (changes.truncated === true) lines.push(`${INDENT}(this list was cut short: it is longer than can be shown)`);
-  return lines.join('\n');
+  return visibleText(lines.join('\n'));
 }
 
 /** Every version an item has, oldest first, with the one every registry serves marked. */

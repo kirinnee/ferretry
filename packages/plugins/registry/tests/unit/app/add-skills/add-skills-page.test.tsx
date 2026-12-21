@@ -94,6 +94,26 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+it('calls an offline list Saved copies and keeps only its thin status line in Add skills', async () => {
+  const copied = {
+    ...shared.view,
+    offline: true,
+    saved: {
+      signed: shared.opened.file.signedManifest,
+      size: 2048,
+      itemIds: [shared.skill.itemId],
+      checkedAt: NOW.toISOString(),
+      savedAt: NOW.toISOString(),
+    },
+  };
+  const { view } = await open({ list: async () => [studio], browse: async () => okAttempt({ registries: [copied] }) });
+  expect(q('[data-add-skills-updated]')?.textContent).toBe('Saved copies');
+  expect(q('[data-saved-copy-status]')?.textContent).toContain('Studio last answered');
+  expect(q('[data-saved-copy-details]')).toBeNull();
+  expect(q('[data-saved-copy-remove]')).toBeNull();
+  await view.unmount();
+});
+
 describe('S-0010 the Add skills page lists the skills of every subscribed registry, grouped, with a filter and Refresh', () => {
   it('S-0010 groups each registry’s skills under its name and publisher, skills only, and filters by registry', async () => {
     const { view } = await open(two());

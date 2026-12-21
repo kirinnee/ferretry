@@ -4,7 +4,7 @@
  *
  * Only a verified, signed manifest is ever listed. A registry that did not verify shows its problem and
  * nothing else. The person's own label for a publisher comes first; the publisher's own name never
- * stands in for it. Nothing here is kept offline.
+ * stands in for it. Signed lists and the items opened here are kept in this browser for offline use.
  */
 
 import { type FormEvent, useCallback, useContext, useEffect, useId, useState } from 'react';
@@ -14,6 +14,7 @@ import { Button, Spinner, useBusyAction } from '@ferretry/app/ui';
 import { FailureLine } from '../registries/registry-parts.tsx';
 import type { InstallHost } from '../registries/install-from-file-sheet.tsx';
 import { AccessRefused } from './access-refused.tsx';
+import { SavedCopyInfo } from './saved-copy-info.tsx';
 import type { Attempt, SharedRegistryView, SharedController } from './shared-controller.ts';
 import {
   INSTALL,
@@ -49,6 +50,7 @@ import {
   withdrawnInstalledLine,
   withdrawnSummary,
   WORKING,
+  withoutSavedCopy,
 } from './shared-screens-model.ts';
 import {
   type InstalledFromPublisher,
@@ -70,7 +72,8 @@ import {
 type SharedPort = Pick<
   SharedController,
   'list' | 'browse' | 'unlock' | 'openItem' | 'versions' | 'openVersion' | 'leave' | 'forget' | 'rename' | 'tryAgain'
->;
+> &
+  Partial<Pick<SharedController, 'removeSavedCopy' | 'closeItem'>>;
 
 interface SharedWithMeProps {
   readonly members: SharedPort;
@@ -245,6 +248,7 @@ function PublisherCard({
         installed={installed}
         onUnlock={() => void unlock()}
         onAgain={() => void load()}
+        onCopyRemoved={registryId => setState(current => withoutSavedCopy(current, registryId))}
         onRefused={() => setState({ kind: 'refused' })}
         onTryAgain={async () => {
           const attempt = await members.tryAgain(sub);
@@ -380,6 +384,7 @@ function CardBody({
   label,
   onUnlock,
   onAgain,
+  onCopyRemoved,
   onRefused,
   onTryAgain,
   onForget,
@@ -396,6 +401,7 @@ function CardBody({
   readonly label: string;
   readonly onUnlock: () => void;
   readonly onAgain: () => void;
+  readonly onCopyRemoved: (registryId: string) => void;
   readonly onRefused: () => void;
   readonly onTryAgain: () => Promise<Attempt<void>>;
   readonly onForget: () => Promise<void>;
@@ -440,6 +446,11 @@ function CardBody({
     case 'ok':
       return (
         <div className="flex min-w-0 flex-col gap-sm">
+          {state.notice === undefined ? null : (
+            <p className="m-0 text-meta text-muted" role="status">
+              {state.notice}
+            </p>
+          )}
           <p className="m-0 text-meta text-muted" data-shared-pinned="">
             {PINNED_NOTE}
           </p>
@@ -454,6 +465,20 @@ function CardBody({
                 <p className="m-0 text-cell text-err" data-shared-registry-problem="">
                   {block.sentence}
                 </p>
+                {block.view === undefined ? null : (
+                  <SavedCopyInfo
+                    view={block.view}
+                    publisherLabel={label}
+                    {...(members.removeSavedCopy === undefined
+                      ? {}
+                      : { remove: () => members.removeSavedCopy!(sub.daemonId, block.registryId) })}
+                    onRemoved={() => onCopyRemoved(block.registryId)}
+                    onAgain={onAgain}
+                  />
+                )}
+                <Button type="button" size="sm" variant="ghost" className="self-start" onClick={onAgain}>
+                  Refresh
+                </Button>
               </section>
             ) : (
               <section
@@ -462,6 +487,16 @@ function CardBody({
                 data-shared-registry={block.registryId}
               >
                 <h3 className="m-0 break-words text-cell font-semibold text-fg">{block.name}</h3>
+                <SavedCopyInfo
+                  view={block.view}
+                  publisherLabel={label}
+                  privacy={state.blocks.find(one => one.view?.saved !== undefined)?.registryId === block.registryId}
+                  {...(members.removeSavedCopy === undefined
+                    ? {}
+                    : { remove: () => members.removeSavedCopy!(sub.daemonId, block.registryId) })}
+                  onRemoved={() => onCopyRemoved(block.registryId)}
+                  onAgain={onAgain}
+                />
                 {block.items.length === 0 && block.withdrawn.length === 0 ? (
                   <p className="m-0 text-cell text-muted">{NO_ITEMS}</p>
                 ) : null}
@@ -479,7 +514,10 @@ function CardBody({
                         machines={machines}
                         {...(installHost === undefined ? {} : { installHost })}
                         onRefused={onRefused}
-                        onChanged={installed.refresh}
+                        onChanged={() => {
+                          void installed.refresh();
+                          onAgain();
+                        }}
                       />
                     </li>
                   ))}
@@ -556,6 +594,11 @@ function StoreItemRow({
   const choose = useContext(ChooseInstallContext);
   const [failure, setFailure] = useState<string | null>(null);
   const [shown, setShown] = useState<OpenedSharedItem | null>(null);
+  const needsPublisher = view.offline === true && view.saved?.itemIds.includes(entry.itemId) !== true;
+  useEffect(
+    () => () => members.closeItem?.(sub.daemonId, view.registryId, entry.itemId),
+    [members, sub.daemonId, view.registryId, entry.itemId],
+  );
   const open = async (): Promise<void> => {
     setFailure(null);
     const attempt = await members.openItem(sub, view, entry);
@@ -574,7 +617,7 @@ function StoreItemRow({
         <button
           type="button"
           className="flex min-h-[44px] min-w-[8rem] flex-1 flex-col items-start justify-center gap-0.5 rounded-control text-left focus-visible:outline-focus focus-visible:outline-offset-focus"
-          disabled={opening}
+          disabled={opening || needsPublisher}
           aria-busy={opening ? true : undefined}
           onClick={openIt}
           data-shared-item={entry.itemId}
@@ -582,7 +625,7 @@ function StoreItemRow({
           <span className="break-words text-cell font-semibold text-fg">{title}</span>
           <span className="flex items-center gap-xs break-words text-meta text-muted">
             {openSpinner ? <Spinner size={14} /> : null}
-            {opening ? OPENING_ITEM : summary}
+            {opening ? OPENING_ITEM : needsPublisher ? `Needs ${publisherLine(sub).label}` : summary}
           </span>
         </button>
         {installed !== undefined ? (
@@ -608,7 +651,7 @@ function StoreItemRow({
                 className="min-h-[44px] shrink-0"
                 busy={openSpinner}
                 busyLabel={OPENING_ITEM}
-                disabled={opening}
+                disabled={opening || needsPublisher}
                 onClick={() => void openIt()}
                 aria-label={` `}
                 data-shared-item-install=""
@@ -626,7 +669,11 @@ function StoreItemRow({
           publisherLabel={sub.ownLabel}
           machines={machines}
           {...(installHost === undefined ? {} : { installHost })}
-          onClose={() => setShown(null)}
+          onClose={() => {
+            members.closeItem?.(sub.daemonId, view.registryId, entry.itemId);
+            setShown(null);
+            onChanged();
+          }}
         />
       )}
     </>

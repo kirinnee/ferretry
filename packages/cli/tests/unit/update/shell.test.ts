@@ -64,6 +64,8 @@ test.each([false, true])(
       ) => {
         flags = received;
         await new DaemonUpdater({
+          home: '/fake',
+          lifecycleForHome: () => lifecycle,
           ...options,
           latest: new FakeLatest(),
           standalone: new FakeStandalone(host, path),

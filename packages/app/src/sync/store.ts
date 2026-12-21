@@ -4,8 +4,16 @@ import { applyChange, SyncApplyError } from './apply.ts';
 import { type HeldObject, olderThan, type SyncCache } from './cache.ts';
 import { EchoLedger } from './echo.ts';
 import { type DaemonFrame, parseDaemonFrame, subscribeText, unsubscribeText } from './frames.ts';
-import { FLUSH_AFTER_MS, MAX_APPEND_ITEMS, MAX_FOLLOWED, MAX_GAPS, MAX_IDLE_ENTRIES } from './limits.ts';
-import { LinkKeeper, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
+import {
+  CACHE_READ_MS,
+  FLUSH_AFTER_MS,
+  MAX_APPEND_ITEMS,
+  MAX_FLUSH_COMMITS,
+  MAX_FOLLOWED,
+  MAX_GAPS,
+  MAX_IDLE_ENTRIES,
+} from './limits.ts';
+import { LinkKeeper, type LinkState, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
 
 /**
  * How one KIND of object (the text before the first `:` of its id) shows the acts a person made: given a row the daemon
@@ -13,8 +21,10 @@ import { LinkKeeper, type SyncTransport, type TimerPort, type WakePort } from '.
  * echo in the SAME update that publishes the row, so a screen never draws the act twice. A kind with no entry here settles
  * no echo by itself.
  */
-export interface ObjectKind {
+interface ObjectKind {
   requestIds(row: JsonValue): readonly string[];
+  /** Whether this app can read a document of this kind. A throw refuses it too. */
+  validate?(value: JsonValue): boolean;
 }
 
 /** How current one object's copy is. */
@@ -26,11 +36,17 @@ type ObjectStatus =
   /** A copy the device holds that the link has not confirmed since it was last up: draw it with its "as of". */
   | 'stale'
   /** The daemon says it is not this device's, or is not there. */
-  | 'gone';
+  | 'gone'
+  /** A document could not be read: the last readable value stays a copy while a fresh reset is requested. */
+  | 'unreadable'
+  /** The fresh reset could not be read either: this object waits for another connection or an explicit retry. */
+  | 'unsupported';
 
 /** One object as a screen reads it. A new object is made on every change, so `===` says whether it moved. */
 export interface ObjectView {
   readonly id: string;
+  /** A wipe starts another generation, including for a copy held by a stopped store. */
+  readonly generation: number;
   readonly status: ObjectStatus;
   readonly value: JsonValue | undefined;
   readonly version: SyncVersion | undefined;
@@ -66,6 +82,9 @@ export interface SyncStoreDeps {
 
 interface Entry {
   view: ObjectView;
+  unreadable?: boolean;
+  /** A reset not yet saved successfully: preserve its contradiction through coalescing and failed writes. */
+  reset?: true;
   /** Open `follow` calls. At zero the object is unsubscribed but its copy is kept. */
   followers: number;
   /** The version this device last asked the daemon to resume from: what a reset in answer is read against. */
@@ -74,8 +93,9 @@ interface Entry {
   usedAt: number;
 }
 
-const blank = (id: string): ObjectView => ({
+const blank = (id: string, generation: number): ObjectView => ({
   id,
+  generation,
   status: 'loading',
   value: undefined,
   version: undefined,
@@ -109,6 +129,9 @@ export class SyncStore {
   #cancelWiped: (() => void) | undefined;
   #inFrame = false;
   #started = false;
+  #disposed = false;
+  #lifecycle = 0;
+  #cancelLoad: (() => void) | undefined;
 
   constructor(private readonly deps: SyncStoreDeps) {
     this.echo = new EchoLedger(deps.now);
@@ -128,31 +151,60 @@ export class SyncStore {
       onDown: () => this.#down(),
       probe: () => this.#resubscribe(),
     });
+    this.#watchWipes();
+  }
+
+  #watchWipes(): void {
+    this.#cancelWiped ??= this.deps.wiped?.(() => this.#purge());
   }
 
   /** Read what the device already holds, then dial. The cached copies are on screen before the daemon says a word. */
   async start(): Promise<void> {
-    if (this.#started) return;
+    if (this.#disposed || this.#started) return;
     this.#started = true;
-    this.#cancelWiped = this.deps.wiped?.(() => this.#purge());
+    this.#watchWipes();
+    const lifecycle = ++this.#lifecycle;
     const generation = this.#generation;
-    let held: readonly HeldObject[] = [];
-    try {
-      held = await this.deps.cache.load(this.deps.daemonId);
-    } catch {
-      // A cache that will not read is an empty one: the daemon answers every object with a reset.
+    await new Promise<void>(resolve => {
+      const cancel = this.deps.timers.after(CACHE_READ_MS, resolve);
+      const finish = (): void => {
+        cancel();
+        resolve();
+      };
+      this.#cancelLoad = finish;
+      void this.deps.cache
+        .load(this.deps.daemonId)
+        .then(held => {
+          if (this.#started && lifecycle === this.#lifecycle && generation === this.#generation) this.#hydrate(held);
+        })
+        .catch(() => {
+          // A cache that will not read is an empty one: the daemon answers with a reset.
+        })
+        .finally(finish);
+    });
+    if (!this.#started || lifecycle !== this.#lifecycle) return;
+    this.#cancelLoad = undefined;
+    if (this.#keeper.state === 'stopped') {
+      this.#connection = 'connecting';
+      this.#keeper.start();
     }
-    if (!this.#started) return;
-    // What was read before a wipe is what the wipe was for: it is not drawn.
-    if (generation !== this.#generation) held = [];
+  }
+
+  #hydrate(held: readonly HeldObject[]): void {
     for (const row of held) {
-      if (this.#entries.has(row.id)) continue;
+      if (!this.#valid(row.id, row.value)) continue;
+      const entry = this.#entries.get(row.id);
+      if (
+        entry !== undefined &&
+        (entry.view.status !== 'loading' || entry.view.value !== undefined || entry.view.version !== undefined)
+      )
+        continue;
       this.#entries.set(row.id, {
-        followers: 0,
-        asked: undefined,
+        followers: entry?.followers ?? 0,
+        asked: entry?.asked,
         usedAt: row.usedAt,
         view: {
-          ...blank(row.id),
+          ...blank(row.id, this.#generation),
           status: 'stale',
           value: row.value,
           version: row.version,
@@ -163,31 +215,68 @@ export class SyncStore {
       });
     }
     this.#changed();
-    this.#connection = 'connecting';
-    this.#keeper.start();
+    // A slow read may finish after the first subscribe, but never replaces a live answer.
+    if (this.#keeper.state === 'open') this.#resubscribe();
   }
 
   /** Leave: write what is pending, close the link, and drop every subscription (the copies are kept in the cache). */
   async stop(): Promise<void> {
     if (!this.#started) return;
     this.#started = false;
-    this.#cancelWiped?.();
-    this.#cancelWiped = undefined;
+    this.#lifecycle += 1;
+    this.#cancelLoad?.();
+    this.#cancelLoad = undefined;
     this.#keeper.stop();
-    this.#connection = 'offline';
-    await this.flush();
+    this.#down();
+    // Nothing new can arrive after stopping the keeper. Drain generations queued behind an old write or wipe.
+    for (;;) {
+      const wiping = this.#wiping;
+      await this.flush();
+      if (this.#job === undefined && this.#dirty.size === 0 && this.#dropped.size === 0 && wiping === this.#wiping)
+        break;
+    }
     this.#changed();
   }
 
   /** Forget this machine (an unpair): the copies, here and in the cache. */
   async forget(): Promise<void> {
+    if (this.#disposed) return;
+    this.#purge(false);
     await this.stop();
     this.#entries.clear();
     this.#dirty.clear();
     this.#dropped.clear();
     this.echo.clear();
-    await this.deps.cache.wipe(this.deps.daemonId).catch(() => undefined);
+    await this.#wiping;
+    this.#cancelWiped?.();
+    this.#cancelWiped = undefined;
     this.#changed();
+  }
+
+  /** Retire a replaced store: drop pending writes and memory, leave the saved copy, and release its wipe listener. */
+  dispose(): Promise<void> {
+    if (!this.#disposed) {
+      this.#disposed = true;
+      this.#started = false;
+      this.#lifecycle += 1;
+      this.#generation += 1;
+      this.#cancelLoad?.();
+      this.#cancelLoad = undefined;
+      this.#cancelFlush?.();
+      this.#cancelFlush = undefined;
+      this.#keeper.stop();
+      this.#cancelWiped?.();
+      this.#cancelWiped = undefined;
+      this.#connection = 'offline';
+      this.#dirty.clear();
+      this.#dropped.clear();
+      this.#entries.clear();
+      this.echo.clear();
+      this.#changed();
+      this.#listeners.clear();
+    }
+    // A transaction already handed to the cache can finish; no queued follow-up or new write is allowed.
+    return Promise.all([this.#job, this.#wiping]).then(() => undefined);
   }
 
   /**
@@ -195,8 +284,11 @@ export class SyncStore {
    * nothing unwritten is written, a write in flight is followed by a wipe of the cache, and every followed object is asked
    * for again as new, so the daemon says what is true under its present standing.
    */
-  #purge(): void {
+  #purge(restart = true): void {
+    if (this.#disposed) return;
     this.#generation += 1;
+    // Invalidate callbacks before clearing echoes: that clear can notify a reentrant observer.
+    this.#keeper.stop();
     this.#cancelFlush?.();
     this.#cancelFlush = undefined;
     this.#dirty.clear();
@@ -204,24 +296,31 @@ export class SyncStore {
     for (const [id, entry] of [...this.#entries]) {
       if (entry.followers === 0) this.#entries.delete(id);
       else {
-        entry.view = blank(id);
+        entry.view = blank(id, this.#generation);
         entry.asked = undefined;
+        entry.unreadable = false;
+        entry.reset = undefined;
       }
     }
     this.echo.clear();
-    const writing = this.#job ?? Promise.resolve();
-    this.#wiping = writing.then(() => this.deps.cache.wipe(this.deps.daemonId)).catch(() => undefined);
-    this.#resubscribe();
+    this.#wiping = Promise.all([this.#job, this.#wiping])
+      .then(() => this.deps.cache.wipe(this.deps.daemonId))
+      .catch(() => undefined);
+    // A frame has no generation on the wire. A fresh socket makes every callback of the old one obsolete.
+    this.#connection = this.#started && restart ? 'connecting' : 'offline';
+    if (this.#started && restart) this.#keeper.start();
     this.#changed();
   }
 
   /** Follow an object until the returned release is called. The first follower subscribes; the last unsubscribes. */
   follow(id: string): () => void {
+    if (this.#disposed) return () => undefined;
+    this.#watchWipes();
     let entry = this.#entries.get(id);
     if (entry === undefined) {
       if (this.#followed() >= MAX_FOLLOWED)
         throw new RangeError(`a device follows at most ${MAX_FOLLOWED} objects at once`);
-      entry = { followers: 0, view: blank(id), asked: undefined, usedAt: this.deps.now() };
+      entry = { followers: 0, view: blank(id, this.#generation), asked: undefined, usedAt: this.deps.now() };
       this.#entries.set(id, entry);
     } else if (entry.followers === 0 && this.#followed() >= MAX_FOLLOWED) {
       throw new RangeError(`a device follows at most ${MAX_FOLLOWED} objects at once`);
@@ -255,6 +354,11 @@ export class SyncStore {
     return this.#connection;
   }
 
+  /** Why the link is not live, for a screen that says it: `refused` and `locked` wait for a person or a wake, `waiting` retries. */
+  link(): LinkState {
+    return this.#keeper.state;
+  }
+
   /** Every change to anything, for `useSyncExternalStore`: the snapshot (`get`, `connection`) is stable between calls. */
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
@@ -263,12 +367,14 @@ export class SyncStore {
 
   /** A person asked to try the link again after a refusal. */
   retry(): void {
+    if (this.#disposed) return;
+    if (this.#readAgain() && this.#keeper.state === 'open') this.#resubscribe();
     this.#keeper.connect();
   }
 
   /**
-   * Write what is pending to the cache and say when it landed (or that it could not: it is a cache). One commit is in
-   * flight at a time; changes that arrive meanwhile are the next ONE commit, however many there were.
+   * Write a bounded batch to the cache (or say that it could not: it is a cache). One commit is in flight at a time;
+   * one more coalesces what arrives meanwhile. Further live changes wait for the next flush; stop drains until quiet.
    */
   flush(): Promise<void> {
     this.#cancelFlush?.();
@@ -278,9 +384,12 @@ export class SyncStore {
   }
 
   async #writes(): Promise<void> {
+    const generation = this.#generation;
+    const wiping = this.#wiping;
     try {
-      while (this.#dirty.size > 0 || this.#dropped.size > 0) {
-        const generation = this.#generation;
+      await wiping;
+      for (let batch = 0; batch < MAX_FLUSH_COMMITS && (this.#dirty.size > 0 || this.#dropped.size > 0); batch += 1) {
+        if (generation !== this.#generation) return;
         const rows = [...this.#dirty.values()];
         const drop = [...this.#dropped];
         const keep = new Set(this.#wanted().map(entry => entry.view.id));
@@ -288,14 +397,21 @@ export class SyncStore {
         this.#dropped.clear();
         try {
           await this.deps.cache.commit(this.deps.daemonId, rows, drop, keep);
+          if (generation === this.#generation) {
+            for (const row of rows) {
+              const entry = this.#entries.get(row.id);
+              if (row.reset === true && entry !== undefined) entry.reset = undefined;
+            }
+          }
         } catch {
           // A cache that will not write is a cache: memory is the truth.
         }
         // A purge during the write has already cleared what was waiting; the loop ends with nothing left.
-        if (generation !== this.#generation) continue;
+        if (generation !== this.#generation) return;
       }
     } finally {
       this.#job = undefined;
+      if (this.#dirty.size > 0 || this.#dropped.size > 0) this.#scheduleFlush();
     }
   }
 
@@ -311,6 +427,7 @@ export class SyncStore {
 
   #opened(): void {
     this.#connection = 'live';
+    this.#readAgain();
     this.#resubscribe();
     this.#changed();
   }
@@ -332,7 +449,7 @@ export class SyncStore {
   #subscribe(ids: readonly string[]): boolean {
     const objects = ids.flatMap(id => {
       const entry = this.#entries.get(id);
-      if (entry === undefined) return [];
+      if (entry === undefined || entry.view.status === 'unsupported') return [];
       const from = entry.view.version ?? ('none' as const);
       entry.asked = from;
       return [{ id, from }];
@@ -340,15 +457,17 @@ export class SyncStore {
     return objects.length > 0 && this.#keeper.send(subscribeText(objects));
   }
 
-  #received(raw: string | Uint8Array): void {
+  /** Handles one frame; whether it was one this store can read (an unreadable one drops the link: backoff, then dial again). */
+  #received(raw: string | Uint8Array): boolean {
     const frame = parseDaemonFrame(raw);
-    // A frame this store cannot read means the two ends no longer speak the same thing: every object is asked for again.
+    // A frame this store cannot read means the two ends no longer speak the same thing: the link is lost and dialled again on
+    // the backoff, and every copy stays on screen as stale until the daemon says otherwise.
     if (frame === undefined) {
-      this.#resubscribe();
-      return;
+      this.#keeper.fail('the machine sent something this page cannot read');
+      return false;
     }
     const entry = this.#entries.get(frame.object);
-    if (entry === undefined || entry.followers === 0) return;
+    if (entry === undefined || entry.followers === 0 || entry.view.status === 'unsupported') return true;
     const shown = this.#apply(entry, frame);
     entry.usedAt = this.deps.now();
     // The daemon's row and the end of the echo that stood for it are ONE update: the echo is settled before anyone is told.
@@ -356,6 +475,7 @@ export class SyncStore {
     this.echo.confirmMany(shown);
     this.#inFrame = false;
     this.#changed();
+    return true;
   }
 
   /** Applies one frame; returns the request ids of the acts the daemon's own row now shows (their echoes are done). */
@@ -366,8 +486,19 @@ export class SyncStore {
         // A reset OLDER than what is held is a delayed answer (another tab, a late frame) unless the daemon said, in answer
         // to the version this device asked from, that it is behind it: only that explicit answer rolls a view back.
         const asked = entry.asked;
-        const rollback = asked !== undefined && asked !== 'none' && olderThan(frame.version, asked);
+        const rollback =
+          asked !== undefined &&
+          asked !== 'none' &&
+          held !== undefined &&
+          sameVersion(held, asked) &&
+          olderThan(frame.version, asked);
         if (held !== undefined && olderThan(frame.version, held) && !rollback) return [];
+        if (!this.#valid(entry.view.id, frame.snapshot)) {
+          this.#unreadable(entry, entry.asked === 'none');
+          return [];
+        }
+        entry.unreadable = false;
+        entry.asked = undefined;
         this.#put(entry, {
           status: 'live',
           value: frame.snapshot,
@@ -376,11 +507,13 @@ export class SyncStore {
           gaps: [],
           more: frame.more,
         });
-        this.#save(entry, rollback);
+        entry.reset = true;
+        this.#save(entry);
         return this.#acts(entry.view.id, frame.snapshot);
       }
       case 'sync-idle':
         if (held !== undefined && sameVersion(held, frame.version)) {
+          entry.asked = undefined;
           this.#put(entry, { status: 'live', asOf: this.deps.now() });
           this.#save(entry);
           return [];
@@ -406,8 +539,14 @@ export class SyncStore {
             this.#askAgain(entry);
             return [];
           }
+          if (!this.#valid(entry.view.id, value)) {
+            this.#unreadable(entry, false);
+            return [];
+          }
+          entry.unreadable = false;
           const gaps =
             frame.change.op === 'gap' ? [...entry.view.gaps, frame.change.reason].slice(-MAX_GAPS) : entry.view.gaps;
+          entry.asked = undefined;
           this.#put(entry, { status: 'live', value, version: frame.version, asOf: this.deps.now(), gaps });
           this.#save(entry);
           return frame.change.op === 'append'
@@ -435,9 +574,40 @@ export class SyncStore {
     }
   }
 
+  #valid(id: string, value: JsonValue | undefined): boolean {
+    const kind = this.deps.kinds?.[id.slice(0, Math.max(0, id.indexOf(':')))];
+    if (kind?.validate === undefined) return true;
+    try {
+      return value !== undefined && kind.validate(value);
+    } catch {
+      return false;
+    }
+  }
+
+  #unreadable(entry: Entry, fresh: boolean): void {
+    const unsupported = entry.unreadable === true && fresh;
+    entry.unreadable = true;
+    this.#put(entry, { status: unsupported ? 'unsupported' : 'unreadable', version: undefined });
+    if (unsupported) this.#keeper.send(unsubscribeText([entry.view.id]));
+    else this.#subscribe([entry.view.id]);
+  }
+
+  /** A new connection, retry or recovered standing gives unreadable objects one fresh attempt. */
+  #readAgain(): boolean {
+    let changed = false;
+    for (const entry of this.#entries.values()) {
+      if (entry.view.status !== 'unreadable' && entry.view.status !== 'unsupported') continue;
+      entry.unreadable = false;
+      this.#put(entry, { status: entry.view.value === undefined ? 'loading' : 'stale' });
+      changed = true;
+    }
+    if (changed) this.#changed();
+    return changed;
+  }
+
   /** The copy and the daemon disagree: ask for the object as new (`none`), and the daemon answers with a reset. */
   #askAgain(entry: Entry): void {
-    this.#put(entry, { status: 'stale', version: undefined });
+    this.#put(entry, { status: entry.view.status === 'unreadable' ? 'unreadable' : 'stale', version: undefined });
     this.#subscribe([entry.view.id]);
   }
 
@@ -445,9 +615,10 @@ export class SyncStore {
     entry.view = { ...entry.view, ...change };
   }
 
-  #save(entry: Entry, rollback = false): void {
+  #save(entry: Entry): void {
     const view = entry.view;
     if (view.version === undefined) return;
+    const reset = entry.reset === true || this.#dirty.get(view.id)?.reset === true;
     this.#dirty.set(view.id, {
       id: view.id,
       version: view.version,
@@ -456,7 +627,7 @@ export class SyncStore {
       more: view.more,
       gaps: view.gaps,
       usedAt: entry.usedAt,
-      ...(rollback ? { rollback: true as const } : {}),
+      ...(reset ? { reset: true as const } : {}),
     });
     this.#dropped.delete(view.id);
     this.#scheduleFlush();

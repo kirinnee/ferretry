@@ -18,13 +18,15 @@ const first = (): (typeof mixed extends () => infer R ? R : never)['projects'][n
 
 describe('the PRs screen model', () => {
   it('counts what each filter would show, so a chip never lies', () => {
-    expect(countsOf(mixed().projects)).toEqual({ mine: 1, review: 1, all: 4 });
+    expect(countsOf(mixed().projects)).toEqual({ mine: 1, review: 1, failing: 1, all: 4 });
   });
 
-  it('filters to mine, review requested, or all, newest update first with a total tie-break', () => {
+  it('filters to mine, review requested, failing, or all, newest update first with a total tie-break', () => {
     const v = first();
     expect(groupsOf(v, 'mine')[0]?.pulls.map(p => p.number)).toEqual([1]);
     expect(groupsOf(v, 'review')[0]?.pulls.map(p => p.number)).toEqual([2]);
+    // The red PRs are the owner's own whose CI is failing: the same rule as the strip's count.
+    expect(groupsOf(v, 'failing')[0]?.pulls.map(p => p.number)).toEqual([1]);
     // 4 and 1 and 2 share an update time: the higher number first; the older draft (3) last.
     expect(groupsOf(v, 'all')[0]?.pulls.map(p => p.number)).toEqual([4, 2, 1, 3]);
     expect(groupsOf(v, 'all')[0]?.open).toBe(4);
@@ -46,8 +48,8 @@ describe('the PRs screen model', () => {
       }),
       view({ project: OTHER }),
     ).projects;
-    expect(countsOf(off)).toEqual({ mine: 0, review: 0, all: 0 });
-    expect(countsOf([...off, ...mixed().projects])).toEqual({ mine: 1, review: 1, all: 4 });
+    expect(countsOf(off)).toEqual({ mine: 0, review: 0, failing: 0, all: 0 });
+    expect(countsOf([...off, ...mixed().projects])).toEqual({ mine: 1, review: 1, failing: 1, all: 4 });
   });
 
   it('puts watched projects first, then by name', () => {

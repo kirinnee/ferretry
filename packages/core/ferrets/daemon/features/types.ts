@@ -70,6 +70,8 @@ export interface LateBindings {
   hostRevoked?: (host: string) => Promise<void>;
   /** The link chip over the fleet list and view (the remote-machines feature). */
   linkMarks?: OutdatedMark;
+  /** The same chip answered at once, for the rows Device Sync sends (the remote-machines feature). */
+  linkMark?: (summary: FerretSummary) => FerretSummary;
   /** The managed worktrees (the worktrees feature). */
   worktrees?: BuiltWorktrees;
   /** The moves and forks (the moves feature). */
@@ -128,6 +130,8 @@ export interface FerretsContext {
   /** The model a ferret is really running, and what its documents say that the insights index needs. */
   readonly displayModelOf: (ferret: FerretId) => Promise<string | undefined>;
   readonly ingestEvidenceOf: (ferret: FerretId) => Promise<FerretIngestEvidence | undefined>;
+  /** Tells Device Sync a ferret's row changed with no registry change behind it (a machine's link going down or coming back). */
+  readonly linkChanged: (ferret: FerretId) => void;
   /** What a launch now would tell a running ferret, against what its own launch told it. */
   readonly outdated: {
     readonly sections: (ferret: FerretId) => Promise<readonly LaunchInstructionSectionId[]>;

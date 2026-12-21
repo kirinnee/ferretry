@@ -87,3 +87,62 @@ export const RegistryPackageSchema = z
       ctx.issues.push({ code: 'custom', message: 'a package is at most 2 MiB of canonical JSON', input: ctx.value });
   });
 export type RegistryPackage = z.infer<typeof RegistryPackageSchema>;
+
+const FREE_TEXT = new Set(['content', 'describe', 'description', 'summary', 'help', 'title']);
+const LOCAL_PATH = /(?:^|[\s"'=(:])(?:\/(?!\/)[^\s"']|[A-Za-z]:[\\/]|~[\\/]|(?:path|file):)/u;
+const PERSONAL_FOLDER = /(?:\/(?:home|Users)\/[^/\s]+\/|[A-Za-z]:\\Users\\[^\\\s]+\\)/u;
+
+interface SourceText {
+  readonly field: string;
+  readonly text: string;
+  readonly free: boolean;
+}
+
+/** Keep document bytes distinct from the paths and commands that a program uses. */
+function sourceTexts(value: unknown, field = 'source', free = false, folder = ''): SourceText[] {
+  if (typeof value === 'string') return [{ field, text: value, free }];
+  if (Array.isArray(value))
+    return value.flatMap((item, index) => sourceTexts(item, `${field}[${index}]`, free, folder));
+  if (value === null || typeof value !== 'object') return [];
+  const record = value as Record<string, unknown>;
+  const manifest = record.manifest as Record<string, unknown> | undefined;
+  const root =
+    typeof manifest?.name === 'string' && typeof manifest.skill === 'string'
+      ? `${manifest.name}/${manifest.skill}`
+      : folder;
+  return Object.entries(record).flatMap(([key, item]) => {
+    const label =
+      key === 'content' && typeof record.path === 'string'
+        ? `${root === '' ? '' : `${root}/`}${record.path}`
+        : `${field}.${key}`;
+    return sourceTexts(item, label, FREE_TEXT.has(key), root);
+  });
+}
+
+/** Structured paths and commands must be portable. Prose may describe paths; local secret mappings never travel. */
+export function portableSourceRefusal(value: unknown, credential?: (text: string) => boolean): string | undefined {
+  for (const entry of sourceTexts(value)) {
+    const lines = entry.text.split('\n');
+    for (const [index, line] of lines.entries()) {
+      const where = `${entry.field}:${index + 1}`;
+      if (line.includes('${secret:')) return `${where}: use slot names only, never local secret mappings.`;
+      if (!entry.free && LOCAL_PATH.test(line))
+        return `${where}: a path on this machine is not portable; use a remote pinned flake or a relative skill path.`;
+    }
+    if (credential?.(entry.text)) {
+      const index = lines.findIndex(line => credential(line));
+      return `${entry.field}:${Math.max(0, index) + 1}: use secret names only; remove the raw credential.`;
+    }
+  }
+  return undefined;
+}
+
+/** Publisher-only advice. These references in prose neither refuse publication nor affect installation. */
+export const personalSourcePaths = (value: unknown): readonly { readonly field: string; readonly line: number }[] =>
+  sourceTexts(value).flatMap(entry =>
+    entry.free
+      ? entry.text
+          .split('\n')
+          .flatMap((line, index) => (PERSONAL_FOLDER.test(line) ? [{ field: entry.field, line: index + 1 }] : []))
+      : [],
+  );

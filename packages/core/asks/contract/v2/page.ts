@@ -50,13 +50,22 @@ export function fitRow(row: AskRow): AskRow {
   return fitted;
 }
 
+/**
+ * The ferrets whose board an ask is on: the one that raised it and the one it is about (an ask with neither is on no ferret's
+ * board). The one rule of "this ferret's asks" for a list scope and for a reader that groups asks by ferret.
+ */
+export const ferretsOfAsk = (row: Pick<AskRow, 'from' | 'about'>): readonly string[] => [
+  ...(row.from === undefined ? [] : [row.from]),
+  ...(row.about.kind === 'ferret' && row.about.ref !== row.from ? [row.about.ref] : []),
+];
+
 const inScope = (row: AskRow, scope: string | undefined): boolean => {
   if (scope === undefined || scope === 'machine') return true;
   if (scope === 'machine-own') return row.about.kind === 'machine' && row.from === undefined;
   if (scope === 'me') return row.state === 'open' && row.waiting === 'owner';
   // (`waiting: 'snoozed'` is not the owner's turn, so a snoozed ask is never "me".)
   const [kind, ref] = [scope.slice(0, scope.indexOf(':')), scope.slice(scope.indexOf(':') + 1)];
-  if (kind === 'ferret') return row.from === ref || (row.about.kind === 'ferret' && row.about.ref === ref);
+  if (kind === 'ferret') return ferretsOfAsk(row).includes(ref);
   return row.about.kind === kind && 'ref' in row.about && row.about.ref === ref;
 };
 

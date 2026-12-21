@@ -59,6 +59,7 @@ export default implementDaemon(manifest, {
       count: async () => await new AsksSummaryDb(store).count(now()),
       epoch: clock.nowMs(),
       defer: run => void clock.after(milliseconds(SYNC_COALESCE_MS), run),
+      after: (run, ms) => void clock.after(milliseconds(ms), run),
       warn,
     });
     const announceChanged = (payload: { readonly ask?: string }): void => {
