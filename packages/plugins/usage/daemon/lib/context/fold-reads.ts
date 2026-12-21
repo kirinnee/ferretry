@@ -97,8 +97,13 @@ export class FoldReads {
       .then(read => {
         if (read.status === 'unreadable') this.forget(ferret);
         if (read.stalled) {
+          // A pause still inside its window keeps the ORIGINAL deadline: a validation-only poll that returns it must
+          // never extend it, or a record completed meanwhile would not be parsed while the tab keeps polling.
+          const prior = this.#stalled.get(ferret);
+          const now = this.deps.nowMs();
+          const at = prior !== undefined && now - prior.at < STALLED_RETRY_MS ? prior.at : now;
           this.#stalled.delete(ferret);
-          this.#stalled.set(ferret, { at: this.deps.nowMs(), note: read.note });
+          this.#stalled.set(ferret, { at, note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
         } else this.#stalled.delete(ferret);
         return { ...read, fold: snapshotFold(read.fold) };
