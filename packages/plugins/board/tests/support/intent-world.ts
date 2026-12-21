@@ -108,6 +108,8 @@ export interface World {
     fault: (name: string, n: number) => FaultMode;
     /** Changes the world in the middle of a tick, at a port call: a person edits a cap, flips the switch, takes a task. */
     perturb: ((name: string, n: number) => void) | undefined;
+    /** Whether the carrier's held-tasks read (`store.ferretPage`) is a point `perturb` is told about (off: the model's random stream is unchanged). */
+    pageReads: boolean;
   };
   /** `ferret → ticks left` for the stops that have been asked and have not yet taken effect. */
   readonly stopping: Map<string, number>;
@@ -184,6 +186,7 @@ export const buildWorld = (options: WorldOptions): World => {
       stopLag: 0,
       fault: () => 'none',
       perturb: undefined,
+      pageReads: false,
     },
     stopping: new Map(),
     expired: new Set(),
@@ -481,10 +484,10 @@ export const buildWorld = (options: WorldOptions): World => {
             if (stored !== undefined) noteStored(stored);
             return result;
           });
-      // the carrier's held-tasks read is a point the world can change at (no fault of its own: the model's seeds stay as they were)
+      // the carrier's held-tasks read is a point a directed test can change the world at (no fault of its own, and told only when asked)
       if (property === 'ferretPage')
         return (...args: unknown[]) => {
-          world.knobs.perturb?.('store.ferretPage', world.counter);
+          if (world.knobs.pageReads) world.knobs.perturb?.('store.ferretPage', world.counter);
           return (value as (...a: unknown[]) => unknown).apply(target, args);
         };
       return (value as (...args: unknown[]) => unknown).bind(target);

@@ -595,6 +595,7 @@ describe('r1 GPT 1: an effect re-checks what it stands on, after the last await 
     const tasks = [...unit(), child('F8', {}, { files: ['z.ts'] })];
     const world = buildWorld({ tasks, live: LIVE, caps: { project: 4, machine: 8 } });
     // the carrier's own held-tasks read is the last thing the admission reads about the carrier (the task is read after it)
+    world.knobs.pageReads = true;
     during(
       world,
       'record',
@@ -909,6 +910,7 @@ describe('r2 Opus 1 / GPT 1, 2: the two stops that never launched anything re-ch
     world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
     // the switch goes off at the release's own read of what the carrier holds: after the execute gate, before the stop
     let flipped = false;
+    world.knobs.pageReads = true;
     world.knobs.perturb = name => {
       if (name !== 'store.ferretPage' || flipped) return;
       flipped = true;
