@@ -40,6 +40,14 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // The worker-consent boot proof must open real Vault-sealed records; a fake cannot prove authentication of stored bytes.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-proxies' &&
+    inside(edge) === 'tests/integration/worker-approval.test.ts' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/core-vault' &&
+    edge.specifier === '@ferretry/core-vault/daemon',
   // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&

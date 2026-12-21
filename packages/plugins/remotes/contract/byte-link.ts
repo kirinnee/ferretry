@@ -9,7 +9,10 @@ import type { Cancel } from '@ferretry/kernel/contract';
  * session's `data` frames), the worker's own end of it, and each LANE of it ({@link LaneMux}).
  */
 export interface ByteLink {
-  write(bytes: Uint8Array): number;
+  /** A guarded write carries the same final permit through every buffer to the authenticated carrier write. */
+  write(bytes: Uint8Array, permit?: () => boolean): number;
+  /** All bytes accepted but not yet sent, including lower layers; absent means unknown (refuse sensitive writes). */
+  bufferedBytes?(): number;
   onData(listener: (chunk: Uint8Array) => void): Cancel;
   onWritable(listener: () => void): Cancel;
   /** The link ended, from either side. Called once. */

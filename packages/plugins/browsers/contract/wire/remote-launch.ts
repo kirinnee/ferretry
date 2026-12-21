@@ -17,7 +17,7 @@ import {
  * that runs on the worker so Chrome never holds it. It travels only inside the end-to-end encrypted session to a worker the
  * owner registered, in this one text, and is not stored there.
  */
-export const REMOTE_BROWSER_LAUNCH_VERSION = 1;
+export const REMOTE_BROWSER_LAUNCH_VERSION = 2;
 
 export const RemoteBrowserLaunchSchema = z.strictObject({
   v: z.literal(REMOTE_BROWSER_LAUNCH_VERSION),
@@ -34,12 +34,14 @@ export const RemoteBrowserLaunchSchema = z.strictObject({
     .optional(),
   /** Put before every page id, so two identities' pages never share an id. */
   pagePrefix: z.string().max(80).optional(),
+  /** Every launch explicitly decides: null is direct. */
   proxy: z
     .strictObject({
       url: BrowserProxySettingSchema.shape.url,
       bypass: z.array(z.string().max(255)).max(BROWSER_PROXY_MAX_BYPASS),
+      onDown: z.enum(['stop', 'direct']).optional(),
       credentials: z.strictObject({ username: z.string().max(512), password: z.string().max(512) }).optional(),
     })
-    .optional(),
+    .nullable(),
 });
 export type RemoteBrowserLaunch = z.infer<typeof RemoteBrowserLaunchSchema>;

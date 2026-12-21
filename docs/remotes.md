@@ -3,7 +3,7 @@
 A **worker** is another machine that dials in to this one: a paired record of its own kind
 ([pairing.md](pairing.md#workers-another-machine-that-dials-in), `platform: "worker"`, every grant off). The `remotes` plugin
 (`packages/plugins/remotes`) owns the one socket it dials and the registry of workers whose links are up. What runs over a
-link (a phone screen, a remote browser, a proxy switch) belongs to the piece that uses it.
+link (a phone screen or a remote browser) belongs to the piece that uses it.
 
 ## The link
 
@@ -23,7 +23,7 @@ again that the session proved a device; the worker's id is **the device id the s
 logs it and sends the worker one sentence in the welcome `notes`, which the worker prints (a worker also says so when it clips its own advertisement). Only a count past
 1,000,000, or one for a capability the hello did not offer, is refused.
 
-**Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
+**Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` (`REMOTE_CAPABILITIES`). A hello that offers any other
 name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
 the link closes `4400` and the close reason is the sentence (a close discards what is still queued, so a separate message
 would never arrive). A binary frame before the hello and no hello inside the deadline (`4408`) close it too. Nothing about a
@@ -162,7 +162,7 @@ machine may be registered without a key here, and to remove it in the app.
 ## The worker program: staying connected
 
 `fyw run --offer <what this machine can run>` opens the link with the key `register` saved and stays. `--offer` is a comma list of
-`android`, `ios`, `ipados`, `watchos`, `browser`, `proxy` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
+`android`, `ios`, `ipados`, `watchos`, `browser` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
 `Say what this machine can run: fyw run --offer <…>` instead of guessing.
 
 - **Every dial starts from the file.** It reads the key (and refuses an exposed one, as above), reads the relay's advertisement
@@ -326,3 +326,27 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
   flapping worker would flood the bounded log.
 - **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`
   and `launchctl` themselves were not run in CI.
+
+### Browser proxy choice
+
+`--offer browser` is sufficient for every browser route, including an inheriting browser while the machine proxy switch
+is off. There is no `proxy` offer or channel. The daemon decides the route for every launch and sends it on the browser
+program's stdin, inside the existing end-to-end session. The worker holds no policy between launches. An unreadable launch
+refuses with “update this worker”; it never guesses direct. A close is acknowledged by `ended` only after the browser
+program exits. That program closes its relay and waits for Chrome and its driving process to exit before ending.
+
+"The program exits" means its whole tree is gone. The browser host tells the worker, on a pipe the worker gave it, the
+process group of the Chrome it started and when that group is confirmed gone: Chrome's leader ending is not that, because a
+member of the group can outlive its leader without holding its pipes. The host confirms the group has no member left before it
+retracts the group, says Chrome has exited or frees the profile, and while it cannot confirm that the worker keeps the group for
+its sweep, so neither `ended` nor a replacement is admitted. A stop reaches the host first (it cancels
+its startup, including the debugging-port probe, which also has its own two-second deadline); if the host does not end
+within the grace, the worker kills it, then kills every group still reported and waits until none is left. Only then is
+the identity free for a replacement and `ended` sent. Declared residual: a host killed in the instant between starting
+Chrome and writing its record leaves a Chrome the worker was never told of.
+
+A machine proxy sign-in is copied to a worker only after its exact worker/entry pair was approved with the owner's
+passkey in Settings › Proxies, and after an audit naming the identity and worker id. The sign-in lives in the relay's
+memory only, never the worker's argv, environment, profile, logs or audit. Both the worker and browser host refuse
+secret-bearing input unless core limits and (on Linux) dumpability are confirmed closed. The link dropping stops all its
+browsers as before. See [the same-user memory gap](secrets.md#worker-proxy-sign-ins).

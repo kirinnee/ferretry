@@ -92,6 +92,8 @@ export type ProvidedOf<T> = { readonly [K in keyof T]: ApiOf<T[K]> | PerNeeder<A
  * the provider's port, or `undefined` when that plugin is off.
  */
 export interface UsesHandle<Api> {
+  /** Whether the provider is configured on, independently of boot/failure/damage. Read-only. */
+  enabled(): boolean;
   current(): Api | undefined;
 }
 export type UsesOf<T> = { readonly [K in keyof T]: UsesHandle<ApiOf<T[K]>> };

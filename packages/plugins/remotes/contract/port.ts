@@ -9,6 +9,8 @@ export type RemoteMachineState = 'online' | 'offline' | 'unknown';
 
 /** How a remote process ended: its exit code (`null` when stopped by a signal) and one sentence a person can read. */
 export interface RemoteEnd {
+  /** The transport disappeared; this is NOT evidence that the far program exited. */
+  readonly linkLost?: true;
   readonly code: number | null;
   readonly sentence: string;
 }
@@ -43,6 +45,10 @@ export interface RemoteOpenOptions {
    * nothing (the audit record of a secret sent is written here, so no secret goes unrecorded).
    */
   readonly before?: (worker: string) => Promise<void>;
+  /** Synchronous final admission check after auditing, immediately before sending launch bytes. */
+  readonly valid?: () => boolean;
+  /** Tracks the process before open bytes leave, so a policy change can stop even an unanswered launch. */
+  readonly started?: (process: RemoteProcess) => void;
 }
 
 /** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */
