@@ -45,6 +45,13 @@ export interface CodexHarnessOptions {
     }>;
   readonly permissionMode?: () => HarnessConfig['permissionMode'];
   /**
+   * The ferrets whose CURRENT launch proves nothing: its record could not be committed (neither written nor cleared), or its
+   * pane is being stopped (marked before the kill, because Ferrets publishes `stopped` only after it). Shared with the
+   * daemon's `recordedLaunch`, which answers nothing for them until a later launch commits. Memory only: the storage that
+   * failed cannot hold it. Absent: the harness keeps its own, which nothing reads.
+   */
+  readonly uncommitted?: Set<string>;
+  /**
    * The settings components the launching runtime's profile selects (`selectedComponents`): only those items reach its
    * home, as v4's profile resolution gave `adaptProfile` only the resolved profile's. No runtime selects none.
    */
@@ -103,6 +110,8 @@ export interface HarnessContext {
    */
   readonly hooksNow: (runtime: string | undefined) => Promise<readonly (readonly [string, HooksItem])[]>;
   readonly rollouts: CodexRollouts;
+  /** The ferrets whose current launch proves nothing: its record could not be committed, or its pane is being stopped (`CodexHarnessOptions.uncommitted`). */
+  readonly uncommitted: Set<string>;
   readonly say: (message: string) => void;
   readonly homeRoot: (ferret: FerretId) => RootHandle;
   readonly homeOf: (ferret: FerretId) => FencedPath;
@@ -256,6 +265,7 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     hooksNow,
     hostHistoryNow,
     rollouts,
+    uncommitted: options.uncommitted ?? new Set<string>(),
     say,
     homeRoot,
     homeOf,

@@ -60,12 +60,36 @@ export type ProjectServerApprovals =
 
 // ─── port ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Where in the conversation file a launch began: the file's own conversation id (absent for a fresh start, whose file this
+ * launch creates) and the byte length that file had before the process started. A record that begins at or after
+ * `position` of that file was written by this launch's process; one before it, by an earlier one or by another machine.
+ */
+export interface RecordedRollout {
+  readonly conversation?: string;
+  readonly position: number;
+}
+
+/** What a Codex launch record says about the launch: its route, its identity, and where in the conversation it began. */
+export interface RecordedLaunch {
+  readonly channel?: 'typed' | 'protocol';
+  /** One launch generation: two reads that name the same one saw the same launch. */
+  readonly launchId?: string;
+  readonly rollout?: RecordedRollout;
+}
+
 /** What others (Updates, Onboarding, the app) may read about this harness. The harness itself is offered through Ferrets' `harnesses` hook. */
 export interface CodexApi {
   /** Where `claude` is, how it was installed, whether Ferretry verified its version. Asks npm only when someone looks. */
   view(): Promise<HarnessCliView>;
   /** What discovery last found; `undefined` before the first look. Never reads the harness's sign-in files. */
   discovery(): Promise<Discovery | undefined>;
+  /**
+   * What the ferret's CURRENT launch recorded: the route it ran on, its identity and the position in the conversation file
+   * where it began, all written before the process started. Read-only, ids and numbers only. Absent, unreadable, or a launch
+   * whose record could not be committed is unproved, never inferred from runtime config or from an earlier launch's record.
+   */
+  recordedLaunch?(ferret: FerretId): Promise<RecordedLaunch | undefined>;
   /**
    * ADDITIVE. Which of a project's `.mcp.json` servers this harness takes for one ferret. Codex has no per-project
    * approval of `.mcp.json` servers: it reads a project's servers from `.codex/config.toml`, and today a Codex launch
@@ -147,6 +171,12 @@ export const CodexRolloutBindingSchema = z.strictObject({
     .regex(/^\d{4}-\d{2}-\d{2}$/u)
     .optional(),
   native: z.string().optional(),
+  /**
+   * The launch this binding was written for (the same id as the launch record's). The binding is written first and a launch
+   * does not start without it, so a launch record whose id is not this one belongs to an EARLIER launch: it never speaks for
+   * the running process, in this daemon or after a restart.
+   */
+  launchId: z.string().uuid().optional(),
 });
 export type CodexRolloutBinding = z.infer<typeof CodexRolloutBindingSchema>;
 export const CODEX_ROLLOUTS = defineState({
@@ -169,6 +199,16 @@ export const CodexLaunchSettingsRecordSchema = z.strictObject({
   format: z.literal(1),
   /** One launch generation, changed even when a resume reuses the same native thread and settings. */
   launchId: z.string().uuid().optional(),
+  /**
+   * Where in the conversation file THIS launch began, read before the process started: the conversation it resumes and the
+   * byte length its file already had (a fresh start has no file yet: position 0, no conversation). A rollout record that
+   * starts at or after `position` of that same file was written by this launch's process: the proof the Warden's read of a
+   * pane ferret needs, with no clock in it. Absent when the file could not be measured, or on an older record: no pane call
+   * is then offered until the next launch.
+   */
+  rollout: z
+    .strictObject({ conversation: z.string().min(1).optional(), position: z.number().int().nonnegative() })
+    .optional(),
   sections: z.strictObject({
     'permission-mode': SectionDigestSchema,
     'fixed-layer': SectionDigestSchema,

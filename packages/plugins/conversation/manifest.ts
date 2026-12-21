@@ -42,7 +42,12 @@ export default definePlugin({
   // Access: the composer's location chip reads the per-device "turn location back on" steps from Access's
   // `access.how-to-enable-location` hook; without it the chip keeps its generic steps.
   // Connections: the chat reads the device's link mode (`linkModePort`) to put heavy content behind a tap on a slow link.
-  uses: { claudeCode: ClaudeCodePort, access: AccessPort, acp: AcpPort, connections: ConnectionsPort },
+  uses: {
+    claudeCode: ClaudeCodePort,
+    access: AccessPort,
+    acp: AcpPort,
+    connections: ConnectionsPort,
+  },
   provides: { conversation: ConversationPort },
 
   actions: { ...actions },

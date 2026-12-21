@@ -45,6 +45,8 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     inputSource: z.enum(['native-queue', 'harness']).optional(),
     /** The harness's own id of the assistant message this text is part of, when it names one (a Claude assistant record). */
     messageId: z.string().min(1).optional(),
+    /** A Codex record's turn, carried forward from the rollout's `task_started` / `turn_context` record (Codex names none on a message). */
+    turnId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-call'),
@@ -53,6 +55,12 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     call: z.strictObject({ id: z.string().min(1), name: z.string().min(1), input: JsonValueSchema }),
     /** The harness's own id of the assistant message that made this call: every block of one message shares it. */
     messageId: z.string().min(1).optional(),
+    /** A Codex call's turn, carried forward from the rollout's turn markers (Codex names none on a call). */
+    turnId: z.string().min(1).optional(),
+    /** A later end or start/context boundary superseded this call: its turn can no longer be proved active. */
+    turnEnded: z.literal(true).optional(),
+    /** Where in its rollout file a Codex call's record starts (bytes): the proof of which launch's process wrote it. */
+    byteOffset: z.number().int().nonnegative().optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-result'),
@@ -73,6 +81,8 @@ export const TranscriptEventTailSchema = z.strictObject({
   v: z.literal(1),
   ferret: FerretIdSchema,
   events: z.array(TranscriptEventSchema).readonly(),
+  /** The harness's own id of the conversation the file holds (a Codex rollout's), when the file names one: the file's identity. */
+  conversation: z.string().min(1).optional(),
 });
 export type TranscriptEventTail = z.infer<typeof TranscriptEventTailSchema>;
 
