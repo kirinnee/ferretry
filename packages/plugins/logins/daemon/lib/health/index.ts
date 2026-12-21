@@ -99,10 +99,18 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
           ...(expiresAt === undefined ? {} : { expiresAt }),
         };
       },
-      liveFerrets: async id => {
+      liveFerrets: async (id, except) => {
         const api = ferrets();
         if (api === undefined) return undefined;
-        return await liveFerretsOn(api, id);
+        return await liveFerretsOn(api, id, except);
+      },
+      // Not `entryOf`: a catalog that throws is "could not look it up", which the door refuses, never "no such login".
+      // `entry` itself throws for an unknown id, so the list is searched: only a real failure throws here.
+      find: async id => {
+        const entry = (await deps.catalog.entries()).entries.find(candidate => candidate.id === id);
+        return entry === undefined
+          ? undefined
+          : { id: entry.id, harness: entry.resolution.harness, owned: ownedStore(entry) };
       },
       refresh: id => deps.renew(id),
       marks: {

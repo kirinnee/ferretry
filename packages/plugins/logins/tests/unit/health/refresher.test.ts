@@ -107,6 +107,10 @@ function build(
       return readings.get(id);
     },
     liveFerrets: async id => (live.has(id) ? live.get(id) : 0),
+    find: async id => {
+      const login = logins.find(candidate => candidate.id === id);
+      return login === undefined ? undefined : { ...login, owned: true };
+    },
     refresh:
       options.refresh === undefined
         ? id =>

@@ -42,6 +42,10 @@ function build(logins: readonly HealthLogin[], override: Partial<LoginHealthPort
       return readings.get(id);
     },
     liveFerrets: async () => 0,
+    find: async id => {
+      const login = logins.find(candidate => candidate.id === id);
+      return login === undefined ? undefined : { ...login, owned: true };
+    },
     refresh: async () => 'advanced',
     marks: {},
     store: { load: async () => ({}), save: async () => undefined },

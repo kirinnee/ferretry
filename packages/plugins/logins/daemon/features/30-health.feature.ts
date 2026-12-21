@@ -1,11 +1,12 @@
 import { StateLoginHealth } from '../adapters/credentials/state-login-health.ts';
+import { RenewNowAnswerSchema } from '../../contract/index.ts';
 import { registerHealth } from '../lib/health/index.ts';
 import { type LoginsFeature, built } from './types.ts';
 
 /**
  * LOGIN HEALTH: the job that keeps each login's sign-in counter and ended level, renewing a login with its harness's own
  * command. It is built once the credentials service it reads through exists; rows and kinds reach it lazily through
- * `late.health`.
+ * `late.health`. It also serves the port's `renewNow`: the renew-now door other plugins (Warden) reach through the port.
  */
 export default {
   id: 'health',
@@ -18,6 +19,13 @@ export default {
       forgetLists: () => credentials.forgetKeptLists(),
       store: new StateLoginHealth(f.kernel.state),
     });
-    return undefined;
+    const registered = f.late.health;
+    return {
+      port: {
+        // The answer is parsed on the way out: a closed word and a closed reason, nothing else can leave this door.
+        renewNow: async (id, options) =>
+          RenewNowAnswerSchema.parse(await registered.health.renewNow(String(id), String(options.reporter))),
+      },
+    };
   },
 } satisfies LoginsFeature;

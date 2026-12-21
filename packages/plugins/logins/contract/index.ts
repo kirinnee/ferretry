@@ -18,6 +18,7 @@ import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
+import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
@@ -54,6 +55,7 @@ import {
 
 export * from './quota-notes.ts';
 export * from './renewal-wire.ts';
+export * from './renew-now.ts';
 export * from './renewal-words.ts';
 export * from './wire.ts';
 export * from './copilot-provider.ts';
@@ -113,6 +115,15 @@ export interface LoginsApi {
    * ChatGPT sign-in, a cloud credential, a login with no key variable, no such login — answers one sentence instead.
    */
   providerPlan(id: string): Promise<Result<ProviderPlan, string>>;
+  /**
+   * Renews one login NOW, for a caller that saw it fail (Warden's stray-login catcher): skips the due time and the back-off once
+   * per login per ten minutes, and keeps every other safety the refresher has (a store Ferretry keeps, the refresh and launch
+   * leases, two refreshes at once, one at a time per login). A Codex login (single-use refresh token) is refused while any ferret
+   * other than `options.reporter` is on it, or the roster cannot be read; Claude has no refresh without a person, so it answers
+   * `needs_you` and marks the renewal record only. Runs to its end (the caller awaits it). Answers one closed word, never a token
+   * or harness output; never throws for a refusal.
+   */
+  renewNow(id: string, options: RenewNowOptions): Promise<RenewNowAnswer>;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */
