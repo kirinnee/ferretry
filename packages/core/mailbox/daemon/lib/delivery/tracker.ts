@@ -852,14 +852,24 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         cancel = this.ports.after(milliseconds(5_000), () => resolve(UNREADABLE));
       });
       const fresh = await Promise.race([pending, timeout]).finally(() => cancel());
-      const claimed = new Set(latest.flatMap(row => (row.evidence === undefined ? [] : [row.evidence.key])));
-      const verdicts = judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs);
+      const gate = await gateProofs(this.ports.proofs, { ferret: id, rows: latest, inputs: fresh.inputs });
+      if (gate?.delivered.get(current.sendId) === null) return await this.holdOff(id, current, now);
+      const claimed = evidenceClaims(latest);
+      for (const key of gate?.claimed ?? []) claimed.add(key);
+      const verdicts = new Map(judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs));
       for (const row of watching) {
-        const proof = verdicts.get(row.sendId);
+        const permitted = row.untyped === true ? undefined : gate?.delivered.get(row.sendId);
+        if (permitted === null) continue;
+        const ordinary = verdicts.get(row.sendId);
+        const proof =
+          permitted == null
+            ? ordinary
+            : { ...(ordinary ?? { holding: false, released: false }), delivered: permitted.evidence };
+        if (proof !== undefined) verdicts.set(row.sendId, proof);
         if (proof?.delivered !== undefined || proof?.holding === true) freshProofs.set(row.sendId, proof);
         // Another row's changed attempt ends only that row's work, never this row's own hold-off below.
         if (proof?.delivered !== undefined)
-          await this.deliver(id, row, proof).catch((error: unknown) => {
+          await this.deliver(id, row, proof, permitted).catch((error: unknown) => {
             if (!(error instanceof ChangedSendAttempt) || row.sendId === record.sendId) throw error;
           });
       }

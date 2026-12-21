@@ -114,8 +114,7 @@ export interface SendMessageRequest {
    * The caller's idempotency key, from the request-id header the client already sends.
    *
    * It is the whole protection against a retried request whose first answer was lost in transit: a
-   * send is the one write in this daemon that a duplicate makes visibly, expensively wrong — the
-   * agent reads the same instruction twice and acts on it twice.
+   * duplicate makes the agent read and act on the same instruction twice.
    */
   readonly sendId: string;
   readonly retryOf?: string | undefined;
