@@ -3,7 +3,7 @@ import { AccountsSurface } from '../../../../app/features/accounts/accounts-surf
 import { list } from '../../../support/app/accounts-fixtures.ts';
 
 const key = (name: string, seed: string, state: 'registered' | 'incomplete') => ({
-  projectId: `2f4e8f1c-8d0a-4a41-9d3a-0f7b5f2a9c${seed}`,
+  projectId: `2f4e8f1c-8d0a-4a41-9d3a-0f7b5f2a9c1${seed}`,
   projectName: name,
   publicKey: `ssh-ed25519 ${seed.repeat(34)} Ferretry · ${name}`,
   fingerprint: `SHA256:${'A'.repeat(43)}`,
