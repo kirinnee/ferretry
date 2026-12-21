@@ -849,7 +849,7 @@ describe("a slow machine composites a screenshot's redraw after the shot and its
   it('waits longer and longer between shots that keep finding the page unchanged, up to a cap, when its redraws carry no usable time', async () => {
     // Arrange: a redraw with no render time is always a change to look at
     const r = rig(true, 1);
-    r.subject.arrived('A', 'A', undefined);
+    r.subject.arrived('A', 'A', null);
     let answered = 0;
     const answer = async () => {
       while (answered < r.shots.length) {
@@ -863,7 +863,7 @@ describe("a slow machine composites a screenshot's redraw after the shot and its
     const waits: Array<number | 'now'> = [];
     for (let n = 0; n < 8; n += 1) {
       const before = r.shots.length;
-      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, undefined);
+      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, null);
       if (r.shots.length > before) waits.push('now');
       else {
         const wait = Math.max(
@@ -880,7 +880,7 @@ describe("a slow machine composites a screenshot's redraw after the shot and its
   it('starts again at once when an input arrives', async () => {
     // Arrange: a page already in backoff
     const r = rig(true, 1);
-    r.subject.arrived('A', 'A', undefined);
+    r.subject.arrived('A', 'A', null);
     let answered = 0;
     const answer = async () => {
       while (answered < r.shots.length) {
@@ -891,7 +891,7 @@ describe("a slow machine composites a screenshot's redraw after the shot and its
     };
     await answer();
     for (let n = 0; n < 3; n += 1) {
-      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, undefined);
+      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, null);
       for (const wait of [...r.timers.values()].map(each => each.wait).filter(each => each !== SHARP_CONFIRM_MS))
         r.fire(wait);
       await answer();
@@ -961,6 +961,20 @@ describe('a page whose redraws cannot be told from changes costs a bounded numbe
     r.subject.touched();
     r.subject.changed();
     expect(r.shots).toHaveLength(looked + 1);
+  });
+
+  it('treats a frame with a usable render time as a real change even when its picture was seen, once it has stopped', async () => {
+    // Arrange
+    const r = await churn(false);
+    const quiet = r.natives.length;
+    // Act: X is a picture seen of this page, but this frame says when it was rendered, outside every shot of ours
+    r.clock.now += 5_000;
+    r.subject.arrived('X', 'X', r.clock.now / 1000);
+    // Assert: it is shown natively and sharpened again
+    expect(r.natives).toHaveLength(quiet + 1);
+    r.natives.at(-1)?.resolve('X');
+    await r.flush();
+    expect([...r.timers.values()].some(each => each.wait === SHARP_SETTLE_MS)).toBe(true);
   });
 
   it('shows a guarded page that starts moving while it backs off within the first wait, however often it changes', async () => {

@@ -11,7 +11,7 @@ const SHARP_ECHO_MAX_MS = 1_000;
 const SHARP_BACKOFF_MAX_MS = 4_000;
 /** Redraw-triggered shots in a row that found the page unchanged before each next one waits (doubling from SHARP_SETTLE_MS). */
 const FREE_EQUAL_SHOTS = 2;
-/** Shots in a row that found the same picture, on either path. After these nothing is shot for a redraw already seen of it: only an input or a picture not seen before. */
+/** Shots in a row that found the same picture, on either path. After these nothing is shot for a frame with no usable render time whose picture was already seen: only an input, a frame with a render time or a picture not seen before looks again. */
 const EQUAL_SHOT_BUDGET = 3;
 /** The redraw pictures remembered once the budget is spent. */
 const SEEN_MAX = 8;
@@ -55,7 +55,7 @@ interface Exposure {
 export class SharpSettle<T> {
   private phase: Phase = 'idle';
   private previousNative: string | undefined;
-  private pending: { event?: T; hash?: string; forced: boolean; echo: boolean } | undefined;
+  private pending: { event?: T; hash?: string; forced: boolean; echo: boolean; unclassified?: boolean } | undefined;
   private force = false;
   private generation = 0;
   private timer: unknown;
@@ -104,7 +104,13 @@ export class SharpSettle<T> {
       this.expectReturn(hash);
       return;
     }
-    this.pending = { event, hash, forced: !valid || this.force || this.pending?.forced === true, echo };
+    this.pending = {
+      event,
+      hash,
+      forced: !valid || this.force || this.pending?.forced === true,
+      echo,
+      unclassified: !valid,
+    };
     this.force = false;
     this.drain();
   }
@@ -182,7 +188,12 @@ export class SharpSettle<T> {
     const before = this.previousNative;
     if (next.hash !== undefined) this.previousNative = next.hash;
     if (!changed) return;
-    if (this.equalRun > 0 && next.hash !== undefined) {
+    if (this.equalRun >= EQUAL_SHOT_BUDGET && next.unclassified !== true) {
+      // A frame with a usable render time that is none of our own redraws is a real change: the budget starts over.
+      this.equalRun = 0;
+      this.forgetSeen();
+    }
+    if (this.equalRun > 0 && next.hash !== undefined && next.unclassified === true) {
       if (before !== undefined) this.see(before);
       if (this.equalRun >= EQUAL_SHOT_BUDGET && this.seen.has(next.hash)) {
         // Nothing more is shot for a picture already seen of this page. An ordinary page still shows the frame it was given, without sharpening it.
