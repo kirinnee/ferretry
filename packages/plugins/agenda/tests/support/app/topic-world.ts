@@ -46,7 +46,7 @@ export const ended = (n: number, over: Partial<AgendaSummaryRead> = {}): AgendaS
 export const placeOf = (n: number): ClosedCursor => closedPlace(ended(n));
 
 /** Closed agendas newest end first, ties by id (the order Asks serves them in). */
-export const closedOrder = (rows: readonly AgendaSummaryRead[]): AgendaSummaryRead[] =>
+const closedOrder = (rows: readonly AgendaSummaryRead[]): AgendaSummaryRead[] =>
   [...rows].sort((left, right) =>
     closedPlace(left) === closedPlace(right) ? 0 : closedCursorBefore(closedPlace(left), closedPlace(right)) ? 1 : -1,
   );
