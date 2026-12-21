@@ -27,6 +27,7 @@ interface Options {
   /** The gateway is switched off (`enabled: false`). */
   readonly off?: boolean;
   refused?: boolean;
+  write?: () => Promise<void>;
 }
 
 function rig(options: Options = {}) {
@@ -55,7 +56,10 @@ function rig(options: Options = {}) {
     events: { publish: (event: { name: string }, payload: unknown) => void published.push({ event, payload }) },
     state: {
       read: async () => (options.saved === 'damaged' ? { ok: false } : { ok: true, value: options.saved ?? undefined }),
-      write: async (_def: unknown, value: unknown) => void written.push(value),
+      write: async (_def: unknown, value: unknown) => {
+        written.push(value);
+        await options.write?.();
+      },
     },
     jobs: { add: (job: JobSpec) => void jobs.push(job) },
   };
@@ -128,6 +132,128 @@ describe('staged relaunch lifecycle', () => {
         current = next;
       },
     };
+  }
+
+  // Suspend each awaited boundary, including the announcements on either side and the ledger drain.
+  const boundaries = [
+    'pending-running',
+    'pending-bound',
+    'running',
+    'resolve',
+    'bound',
+    'ledger',
+    'affected-running',
+    'affected-bound',
+  ] as const;
+  for (const boundary of boundaries) {
+    for (const change of ['commit', 'prepare', 'promote'] as const) {
+      test(`${change} at sweep await ${boundary} preserves the committed grant`, async () => {
+        const options: Options = { running: ['f1', 'f2'] };
+        const t = rig(options);
+        const other = { ferret: 'f2', harness: 'claude-code', folder: '/w/f2' } as never;
+        let current: readonly WrapperLaunch[] = [
+          { id: 'f1', subject, launchId: credentialDigest('f1'), launchedAt: 999_999 },
+          { id: 'f2', subject: other, launchId: credentialDigest('f2'), launchedAt: 999_999 },
+        ];
+        t.feature.keep({ ...t.keep, running: async () => current });
+        await ask(t.feature, 'f1');
+        const prepare = async (who: 'f1' | 'f2') => {
+          const attempt = await t.feature.launch.preparing!(who === 'f1' ? subject : other);
+          await t.feature.launch.endpoint({
+            server: 'a',
+            url: URL_A,
+            access: 'ACCESS_a' as never,
+            ferret: who,
+            attempt,
+          });
+          t.feature.launch.launched!(who, new Set(['a']), attempt);
+        };
+        await prepare('f1');
+        await prepare('f2');
+        // A missed f2 commit gives this sweep both a ledger drain and a final announcement.
+        current = [
+          current[0]!,
+          { id: 'f2', subject: other, launchId: credentialDigest('other-next'), launchedAt: 1_000_001 },
+        ];
+        await t.clock.advance(2 * MCP_WRAPPER_SWEEP_MS);
+        t.feature.keep({
+          ...t.keep,
+          running: async () => {
+            throw new Error('temporarily unreadable');
+          },
+        });
+        t.feature.signInFinished('a');
+        await settle();
+
+        let reached!: () => void;
+        let release!: () => void;
+        const reading = new Promise<void>(resolve => {
+          reached = resolve;
+        });
+        const held = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        let paused = false;
+        let runningReads = 0;
+        let boundReads = 0;
+        const pause = async (at: string) => {
+          if (paused || at !== boundary) return;
+          paused = true;
+          reached();
+          await held;
+        };
+        const runningSites = ['pending-running', 'running', 'affected-running'];
+        const boundSites = ['pending-bound', 'bound', 'affected-bound'];
+        t.feature.keep({
+          ...t.keep,
+          running: async () => {
+            const captured = current;
+            await pause(runningSites[runningReads++] ?? 'later');
+            return captured;
+          },
+          wrappedBy: async launch => {
+            // boundOf reads both ferrets concurrently; pause once per batch on f1.
+            if (launch.ferret === 'f1') await pause(boundSites[boundReads++] ?? 'later');
+            return new Set(['a']);
+          },
+          resolve: async () => {
+            await pause('resolve');
+            return { url: URL_A, access: 'ACCESS_a' };
+          },
+        });
+        options.write = async () => {
+          await pause('ledger');
+        };
+        const sweeping = t.sweep();
+        await reading;
+        // The intervening operation uses fresh reads and cannot be held by our one-shot gate.
+        t.feature.keep({ ...t.keep, running: async () => current });
+        if (change === 'prepare') await prepare('f1');
+        current = [{ id: 'f1', subject, launchId: nextId, launchedAt: t.clock.nowMs() + 1 }, current[1]!];
+        if (change === 'promote') {
+          // The commit hook was missed; another sweep proves and promotes the durable receipt.
+          // Release the store only: that sweep's settled() otherwise joins this sweep's held write.
+          if (boundary === 'ledger') release();
+          await t.sweep();
+        } else {
+          const committed = t.feature.committed('f1');
+          if (boundary === 'ledger') release();
+          await committed;
+        }
+        const committedDigest = t.feature.wrappers
+          .grants()
+          .find(grant => grant.ferret === 'f1' && grant.launchId === nextId)!.digest;
+        release();
+        await sweeping;
+        expect(
+          t.feature.wrappers
+            .grants()
+            .filter(grant => grant.ferret === 'f1')
+            .map(grant => [grant.digest, grant.launchId]),
+        ).toEqual([[committedDigest, nextId]]);
+        t.stop();
+      });
+    }
   }
 
   test('the real stopped subscriber ends the old pane grant and preserves the staged credential through commit', async () => {
