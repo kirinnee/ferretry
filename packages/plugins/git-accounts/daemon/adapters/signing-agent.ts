@@ -26,20 +26,18 @@ export type AgentUpstream = (frame: Uint8Array) => Promise<Uint8Array>;
 
 const view = (bytes: Uint8Array): DataView => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-/** The `data` string of a sign request (`string key-blob, string data, uint32 flags`), or `undefined` when it is malformed. */
-function signedData(body: Uint8Array): Uint8Array | undefined {
-  // body[0] is the message type.
-  let offset = 1;
-  for (let part = 0; part < 2; part += 1) {
-    if (offset + 4 > body.length) return undefined;
-    const length = view(body).getUint32(offset);
-    offset += 4;
-    if (length > body.length - offset) return undefined;
-    if (part === 1) return body.subarray(offset, offset + length);
-    offset += length;
-  }
-  return undefined;
+/** One length-prefixed string at `offset`, and where the next field starts; `undefined` when it runs past the frame. */
+function readString(body: Uint8Array, offset: number): { value: Uint8Array; next: number } | undefined {
+  if (offset + 4 > body.length) return undefined;
+  const end = offset + 4 + view(body).getUint32(offset);
+  return end > body.length ? undefined : { value: body.subarray(offset + 4, end), next: end };
 }
+
+/** The `data` string of a sign request (`string key-blob, string data, uint32 flags`; body[0] is the type), or `undefined` when malformed. */
+const signedData = (body: Uint8Array): Uint8Array | undefined => {
+  const key = readString(body, 1);
+  return key === undefined ? undefined : readString(body, key.next)?.value;
+};
 
 const startsWithSshsig = (data: Uint8Array): boolean =>
   data.length >= SSHSIG.length && SSHSIG.every((byte, index) => data[index] === byte);

@@ -7,7 +7,8 @@ import {
   SigningAgents,
   answerAgentFrame,
   listenSigningAgent,
-} from '../../daemon/adapters/signing-agent.ts';
+  upstreamAt,
+} from '../../../daemon/adapters/signing-agent.ts';
 
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const u32 = (n: number): number[] => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -129,7 +130,38 @@ describe('the signing-only socket, over a real unix socket', () => {
     await expect(ask(path, frame(11))).rejects.toBeDefined();
   });
 
-  test('an oversized frame ends the connection', async () => {
+  test('a real agent that is missing, hangs up, or answers too much is answered as a refusal', async () => {
+    const dir = folder();
+    // Missing: nothing listens at the path.
+    expect(await answerAgentFrame(frame(11), upstreamAt(`${dir}/none.sock`))).toEqual(FAILURE);
+    // Hangs up without an answer.
+    const hangup = createServer(client => client.end());
+    servers.push(hangup);
+    await new Promise<void>(done => hangup.listen(`${dir}/hangup.sock`, done));
+    expect(await answerAgentFrame(frame(11), upstreamAt(`${dir}/hangup.sock`))).toEqual(FAILURE);
+    // Answers with a frame that claims more than it ever sends, past the bound.
+    const flood = createServer(client =>
+      client.write(Buffer.concat([Buffer.from(u32(900_000)), Buffer.alloc(300_000)])),
+    );
+    servers.push(flood);
+    await new Promise<void>(done => flood.listen(`${dir}/flood.sock`, done));
+    expect(await answerAgentFrame(frame(11), upstreamAt(`${dir}/flood.sock`))).toEqual(FAILURE);
+  });
+
+  test('a listener that cannot bind is dropped, and the next ask for the key tries again', async () => {
+    const dir = folder();
+    let tries = 0;
+    const agents = new SigningAgents({ path: dir, remove: async () => undefined }, async (path, upstream) => {
+      tries += 1;
+      if (tries === 1) throw new Error('cannot bind');
+      return await listenSigningAgent(path, upstream);
+    });
+    await expect(agents.socketFor('pk-2', `${dir}/real.sock`)).rejects.toThrow('cannot bind');
+    expect(await agents.socketFor('pk-2', `${dir}/real.sock`)).toBe(`${dir}/pk-2.sig`);
+    await agents.stopAll();
+  });
+
+  test('a peer that errors does not stop the listener; an oversized frame ends the connection', async () => {
     const dir = folder();
     const listener = await listenSigningAgent(`${dir}/s.sig`, async () => IDENTITIES);
     await expect(ask(`${dir}/s.sig`, Uint8Array.from([...u32(10_000_000), 11]))).rejects.toBeDefined();
