@@ -228,3 +228,43 @@ describe('a heading is read by its quotes, and only the measured status forms ar
     );
   });
 });
+
+/** Review round 2: a tool block is read whole by how it OPENS, never by tracking its parentheses and quotes. */
+describe('a block that opens like a tool call is a tool block, however it wraps and whatever quotes it holds', () => {
+  const rule = '─'.repeat(40);
+  const composer = `${rule}\n❯ \n${rule}`;
+  const of = (...block: string[]) => parseClaudeReply(`❯ go\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+
+  it('an escaped quote before a parenthesis is no draft', () => {
+    expect(of('● Web Search("What does \\") mean', '              in a regex")')).toBeUndefined();
+    expect(of('● Words first.', '', '  Web Search("What does \\") mean', '              in a regex")')).toBe(
+      'Words first.',
+    );
+  });
+
+  it('a single-quoted parenthesis before a wrap is no draft', () => {
+    expect(of("● Bash(printf '%s' ')' && echo", '       done)')).toBeUndefined();
+    expect(of('● Words first.', '', "  Bash(printf '%s' ')' && echo", '       done)')).toBe('Words first.');
+  });
+
+  it('a block that begins like a call (prose or not) shows no draft; one that only contains a call stays words', () => {
+    expect(of('● String(value) handles a literal " correctly.')).toBeUndefined();
+    expect(of('● Words first.', '', '● String(value) handles a literal " correctly.')).toBeUndefined();
+    expect(of('● Use String(value), which handles a literal " correctly.')).toBe(
+      'Use String(value), which handles a literal " correctly.',
+    );
+  });
+
+  it('a call-shaped row after the words ends them, closed or not', () => {
+    expect(of('● Words first.', '', '  Foo(bar) returns the value of the call', '  (see the docs).')).toBe(
+      'Words first.',
+    );
+  });
+
+  it('a live group row with its timer after the ellipsis is a status row, not words', () => {
+    expect(of('● Searching for 2 patterns… · 2s…')).toBeUndefined();
+    expect(of('● Words first.', '', '  Searching for 2 patterns, reading 1 file… · 12s…', '  And the answer.')).toBe(
+      'Words first.\nAnd the answer.',
+    );
+  });
+});
