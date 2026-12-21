@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sweepProbeHomes, verifyIsolatedDaemon } from '../../../src/adapters/update/isolated-probe.ts';
@@ -266,3 +266,17 @@ test('a supervisor that will not stop is killed with its group, and the probe ho
   const [owned] = await readdir(scratch);
   expect(await readdir(join(scratch, owned ?? ''))).toEqual([]);
 }, 60_000);
+
+test('a probe home that cannot be removed now stays for the next update, and the rest of the sweep goes on', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fy-probe-sweep-'));
+  roots.push(dir);
+  await probeHome(dir, 'fy-update-probe-a-stuck', await deadPid());
+  await chmod(dir, 0o500);
+  try {
+    expect(await sweepProbeHomes(dir)).toEqual([]);
+  } finally {
+    await chmod(dir, 0o700);
+  }
+  expect(await readdir(dir)).toEqual(['fy-update-probe-a-stuck']);
+  expect(await sweepProbeHomes(dir)).toEqual(['fy-update-probe-a-stuck']);
+});
