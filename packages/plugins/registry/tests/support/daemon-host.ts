@@ -230,6 +230,8 @@ export interface RegistryFixtureOptions {
   readonly runtimes?: readonly { id: string; name: string; profile: string; harness: string }[];
   /** MCP servers the MCP item provider lists; absent = MCP is off. */
   readonly mcp?: McpSourceServer[];
+  /** More plugins beside Registries. */
+  readonly plugins?: readonly unknown[];
   /** The sealed-documents port Registries is given; absent = Vault's fake. */
   readonly sealed?: SealedDocumentsApi;
   /** The effective contract hash the host answers each package; absent = `unhashed`. */
@@ -396,6 +398,7 @@ export async function registriesFixture(options: RegistryFixtureOptions = {}): P
       ...(options.mcp === undefined ? [] : [mcpItems(options.mcp, options.runtimes) as never]),
       ...(options.parts === undefined ? [] : [partItems(options.parts) as never]),
       composed as never,
+      ...((options.plugins ?? []) as never[]),
     ],
     fakes: { access, gate, vault, sealed: options.sealed ?? new FakeSealedDocuments() },
     uses: {

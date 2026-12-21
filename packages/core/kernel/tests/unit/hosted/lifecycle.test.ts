@@ -273,3 +273,29 @@ describe('joining a hosted child before replacing it', () => {
     expect(spawn.starts).toHaveLength(3);
   });
 });
+
+test('the latest start wins while a stop is joining the initial plan', async () => {
+  const gate = Promise.withResolvers<void>();
+  const spawn = new FakeSpawn(() => {});
+  const subject = new HostedSupervisor({
+    kind: TAILS,
+    owner: OWNER,
+    instance: INSTANCE,
+    build: BUILD,
+    clock: clockAt(),
+    spawn,
+    planFor: async launched => {
+      await gate.promise;
+      return await planFor(launched);
+    },
+    declaration: () => ({}),
+  });
+  const first = subject.start();
+  const stop = subject.stop();
+  const start = subject.start();
+  gate.resolve();
+  await Promise.all([first, stop, start]);
+  expect(spawn.starts).toHaveLength(1);
+  expect(spawn.starts[0]?.killed()).toBe(false);
+  await subject.stop();
+});

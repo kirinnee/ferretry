@@ -118,7 +118,7 @@ test('a key a page replaced with one of its own wipes the daemon: its rows are a
   expect((await cache.load('d1')).map(held => held.id)).toEqual(['a:2']);
 });
 
-test('supersedes: the same or a later version, or an explicit rollback; never an older one by number alone', () => {
+test('supersedes: only the same or a later version may replace a cached copy', () => {
   const at = (epoch: number, seq: number) => ({ epoch, seq });
   expect(supersedes({ version: at(1, 1) }, undefined)).toBe(true);
   expect(supersedes({ version: at(1, 2) }, at(1, 2))).toBe(true);
@@ -126,7 +126,7 @@ test('supersedes: the same or a later version, or an explicit rollback; never an
   expect(supersedes({ version: at(2, 0) }, at(1, 9))).toBe(true);
   expect(supersedes({ version: at(1, 1) }, at(1, 2))).toBe(false);
   expect(supersedes({ version: at(1, 9) }, at(2, 0))).toBe(false);
-  expect(supersedes({ version: at(1, 1), rollback: true }, at(1, 2))).toBe(true);
+  expect(supersedes({ version: at(1, 1) }, at(1, 3))).toBe(false);
 });
 
 test('evictedRows: least recently used first, never a kept one, and only as many as the bounds need', () => {

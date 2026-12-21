@@ -23,9 +23,14 @@ const RETRY_MS = 2_000; // a refused send is tried again after this, doubling ea
 const RETRY_MAX_MS = 30_000; // ...up to this
 
 export class StopAlone {
+  /** The turn whose stop was SEEN inside another voice's open turn and sent at once ({@link now}): its own end owes nothing more. */
+  private early: number | undefined;
+
   constructor(
     private readonly host: DeliverHost,
     private readonly stop: StopNote,
+    /** Sends the waiting cut note NOW, with the instruction to wait, though a turn is still open ({@link now}). */
+    private readonly noteNow: () => void,
   ) {}
 
   /**
@@ -37,30 +42,63 @@ export class StopAlone {
     if (owed !== undefined) this.arm(owed);
   }
 
+  /**
+   * The caller's stop word, VOUCHED (the whole word in a window of hers), was seen inside another voice's turn still open over the reply:
+   * the ferret's work stops without waiting for that turn to end (a TV that never pauses holds it open for up to two minutes): at once
+   * in the note of a cut the page made, else after the page's bound ({@link STOP_ALONE_MS}). Once per turn; the turn's own end then owes
+   * nothing more ({@link acted}). A send-now, through the same one-turn-one-interrupt claim as every work stop.
+   */
+  readonly now = (turn: number): void => {
+    if (this.early === turn) return;
+    this.early = turn;
+    const note = this.host.out.said.note() !== undefined; // the page cut the reply: the note carries the stop, ONE message
+    this.stop.stopped(turn, true, note, false, true);
+    if (note) this.noteNow();
+    else this.arm(turn, STOP_ALONE_MS, 0, true); // the page gets its bound to cut (and so carry the stop in its note), as for any stop
+  };
+
+  /** Whether this turn's stop already went when it was seen ({@link now}). */
+  acted(turn: number): boolean {
+    return this.early === turn;
+  }
+
   /** The stop dropped as turn `turn` is owed to the ferret: if nothing has taken it on after the bound, it goes by itself. */
-  arm(turn: number, ms = STOP_ALONE_MS, attempt = 0): void {
+  arm(turn: number, ms = STOP_ALONE_MS, attempt = 0, early = false): void {
+    this.host.parts.clock.after(milliseconds(ms), () => this.send(turn, attempt, early));
+  }
+
+  /** `early`: the stop was seen mid-turn ({@link now}): a note that waits is no reason to hold it (that note goes only once the turn is over). */
+  private send(turn: number, attempt: number, early: boolean): void {
     const { host } = this;
-    host.parts.clock.after(milliseconds(ms), () => {
-      const { parts } = host;
-      const ferretId = host.ferretId();
-      if (host.ended() || ferretId === undefined || parts.send === undefined || !parts.mayChat()) return;
-      if (!this.stop.owes(turn)) return;
-      // A note that waits is the page's cut: it goes with the instruction to wait, by its own path.
-      if (host.out.said.note() !== undefined) return this.stop.stopped(turn, true, true);
-      this.stop.take(turn);
-      void parts
-        .send(ferretId, formatCutOnlyTurn(noteText([])), `${parts.streamId}:stop:${turn}`)
-        .catch(() => undefined)
-        .then(sent => {
-          if (sent?.ok === true) {
-            this.stop.sent();
-            parts.recordSent(ferretId);
-            parts.log.info('voice.stream.stop_sent_alone', { stream: parts.streamId, turn });
-          } else {
-            this.stop.giveBack();
-            this.arm(turn, Math.min(RETRY_MS * 2 ** attempt, RETRY_MAX_MS), attempt + 1);
-          }
-        });
-    });
+    const { parts } = host;
+    const ferretId = host.ferretId();
+    if (host.ended() || ferretId === undefined || parts.send === undefined || !parts.mayChat()) return;
+    if (!this.stop.owes(turn)) return;
+    // A note that waits is the page's cut: it goes with the instruction to wait, by its own path.
+    if (!early && host.out.said.note() !== undefined) {
+      this.stop.stopped(turn, true, true, false, this.stop.vouchedStop);
+      return;
+    }
+    // Only a stop vouched by a speaker reading, on a turn the page did not interrupt, ends the ferret's active turn (a send-now); any other goes plain.
+    const now = this.stop.claimNow(turn);
+    this.stop.take(turn);
+    void parts
+      .send(
+        ferretId,
+        formatCutOnlyTurn(noteText([])),
+        `${parts.streamId}:stop:${turn}`,
+        now ? { now: true } : undefined,
+      )
+      .catch(() => undefined)
+      .then(sent => {
+        if (sent?.ok === true) {
+          this.stop.sent();
+          parts.recordSent(ferretId);
+          parts.log.info('voice.stream.stop_sent_alone', { stream: parts.streamId, turn });
+        } else {
+          this.stop.giveBack();
+          this.arm(turn, Math.min(RETRY_MS * 2 ** attempt, RETRY_MAX_MS), attempt + 1, early);
+        }
+      });
   }
 }

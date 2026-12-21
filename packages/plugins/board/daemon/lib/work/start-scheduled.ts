@@ -37,6 +37,10 @@ export const scheduledTitle = (task: Pick<Task, 'id'>): string => `Work ${format
 export const leadHandOver = (task: WorkTask): string =>
   `The scheduler gave you task ${formatTaskRef({ id: task.id })}: ${task.title}. It is yours to run through its children; read it and carry on.`;
 
+/** What a unit's agent is told when the scheduler hands it the next step of its unit (the same agent builds a unit's steps in order). */
+export const unitNextStep = (task: WorkTask): string =>
+  `The scheduler gave you the next step of your unit: task ${formatTaskRef({ id: task.id })}: ${task.title}. Read it with \`task show\` and carry on, on the same branch.`;
+
 /** What a lead is told when a task of its own failed on its deadline. */
 export const leadFailedNote = (task: WorkTask): string =>
   `Task ${formatTaskRef({ id: task.id })} failed: its deadline passed. Stop working it; the board shows why.`;

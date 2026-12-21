@@ -67,6 +67,8 @@ export interface RegistryPartProvider {
   readonly kind: string;
   /** The registry wires a live reader of only this provider's committed kind, once per provider instance. */
   approvedReader?(read: () => Promise<readonly RegistryApprovedPart[]>): void;
+  /** Validate portable publisher bytes using the same parser as prepare, without a destination, writes or builds. */
+  check?(part: RegistryPart): Promise<void>;
   /** Parse your own payload. Preparation reads only: no writes, downloads, processes or secret use. */
   prepare(input: {
     readonly part: RegistryPart;

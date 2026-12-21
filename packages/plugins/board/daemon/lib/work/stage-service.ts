@@ -44,6 +44,7 @@ import { taskCategory, BoardIndex } from '../board/graph.ts';
 import { helperRefusal, NO_HELPERS } from '../board/helper-limits.ts';
 import type { BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
 import { queueMoved } from '../board/queue-view.ts';
+import { heldThenFollowed, type FollowUps } from '../board/section-followups.ts';
 import { DEPENDENCY_SECTION, type BoardServiceDependencies } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
@@ -78,7 +79,7 @@ export interface WorkHost {
   /** Settles the board's clash queue (it takes the dependency section itself: never call it from inside one). */
   settleAfterWrite(): Promise<void>;
   /** Inside the dependency section: settles the queue first when a write there left it owed (a refusal if that fails). */
-  settlePending(): Promise<void>;
+  settlePending(follow: FollowUps): Promise<void>;
   /** The task as a view; `after` are tasks a write in flight is about to store, which the view reads instead of the stored rows. */
   view(id: TaskId, after?: readonly Task[]): Promise<TaskResponse>;
   standing(caller: BoardCaller, task: Task): Promise<BoardStanding>;
@@ -275,8 +276,8 @@ export class WorkService {
     const admitting = NEEDS_UNBLOCKED.includes(request.stage);
     const next =
       fanning || admitting
-        ? await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
-            await this.host.settlePending();
+        ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+            await this.host.settlePending(follow);
             return await write(true);
           })
         : await write(false);

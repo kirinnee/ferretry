@@ -106,6 +106,11 @@ export function SharedItemSheet({
       <p className="m-0 break-words text-cell text-muted">
         <MarkedText text={entry.summary} />
       </p>
+      {shown.notice === undefined ? null : (
+        <p className="m-0 text-meta text-muted" role="status">
+          {shown.notice}
+        </p>
+      )}
       <WarningList warnings={warnings} />
       <ReviewBody entries={entries} warnings={warnings} audience="installer" />
       {target === undefined && choose !== undefined ? (

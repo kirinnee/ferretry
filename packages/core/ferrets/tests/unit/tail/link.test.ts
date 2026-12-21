@@ -253,7 +253,7 @@ describe('round 2: over a real bus', () => {
     const mirror = createTailMirror({ newId: nextId, clock: rig.time });
     const first = await rig.connect();
     await mirror.link(first.peer);
-    expect(await mirror.attach('oak', 'fake', FILE)).toEqual({ epoch: 1, seq: 0 });
+    expect(await mirror.attach('oak', 'fake', FILE)).toBeNull();
     const reads = (conn: typeof first): number =>
       conn.daemonT.sent.filter(frame => frame.t === 'req' && frame.method === 'tails.read').length;
     await passing(rig, 5_000);

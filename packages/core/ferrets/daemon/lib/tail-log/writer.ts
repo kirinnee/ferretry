@@ -23,7 +23,7 @@ import {
 } from '@ferretry/kernel/worker-db';
 import { err, milliseconds, ok } from '@ferretry/std';
 import type { FerretId, RecordSourceKind, TailRecordKind, TailVersion } from '../../../contract/index.ts';
-import { MAX_BODY_BYTES } from './schema.ts';
+import { MAX_BODY_BYTES, TAIL_LOG_FORMAT, bodyBytes } from './schema.ts';
 
 /** When a batch is written: the first of these reached. */
 export interface BatchLimits {
@@ -74,8 +74,10 @@ export interface TailCheckpoint {
 }
 
 export interface TailLogWriter {
+  /** Repairs one historical log atomically before attach; source reads then start from zero. */
+  ensureFormat(ferret: FerretId): Promise<boolean>;
   /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
-  append(entry: TailEntry): Promise<DbResult<TailAppended>>;
+  append(entry: TailEntry, group?: object): Promise<DbResult<TailAppended>>;
   /** Atomically saves contiguous source progress, registers and later sightings on existing rows. Adds no row. */
   checkpoint(checkpoint: TailCheckpoint): Promise<DbResult<void>>;
   /** Writes what is queued now and answers when it is done. */
@@ -92,16 +94,16 @@ export interface TailLogWriterDeps {
 
 interface Pending {
   readonly entry: TailEntry;
+  /** All rows of one ingest: after its first failed batch, no later batch may store its rows. */
+  readonly group?: object;
   readonly settle: (result: DbResult<TailAppended>) => void;
 }
 
 const failed = (message: string): DbFailure => ({ kind: 'failed', message });
 
-const sizeOf = (text: string): number => Buffer.byteLength(text, 'utf8');
-
 /** A new head row for a ferret seen for the first time; the epoch counts from 1 and the first record is version 1. */
-const OPEN_VIEW =
-  "INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers, cursors, bytes) VALUES (?, 1, 0, '{}', '{}', 0)";
+const OPEN_VIEW = `INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers, cursors, bytes, format)
+  VALUES (?, 1, 0, '{}', '{}', 0, ${TAIL_LOG_FORMAT})`;
 // Only for a record that is NEW: a duplicate (same record id) must not open a spurious epoch.
 const NEW_EPOCH = `UPDATE tail_view SET epoch = epoch + 1, v = 0 WHERE ferret = ?
   AND NOT EXISTS (SELECT 1 FROM tail_log WHERE ferret = ? AND record_id = ?)`;
@@ -143,7 +145,12 @@ function checkpointOf(saved: TailCheckpoint): Mutation {
   statements.push({ sql: SAVE_VIEW, params: [saved.registers, saved.cursors, ferret], returning: true });
   const digest = requestDigest(saved);
   return {
-    request: { caller: SELF_CALLER, requestId: `tail-checkpoint-${digest.slice(0, 32)}`, digest, result: '{}' },
+    request: {
+      caller: SELF_CALLER,
+      requestId: `tail-checkpoint-${TAIL_LOG_FORMAT}-${digest.slice(0, 32)}`,
+      digest,
+      result: '{}',
+    },
     statements,
   };
 }
@@ -165,7 +172,7 @@ export function batchOf(entries: readonly TailEntry[]): {
   for (const entry of entries) {
     const { ferret } = entry;
     if (entry.newEpoch === true) statements.push({ sql: NEW_EPOCH, params: [ferret, ferret, entry.recordId] });
-    const size = sizeOf(entry.body);
+    const size = bodyBytes(entry.body);
     inserts.push(statements.length);
     statements.push({
       sql: INSERT_RECORD,
@@ -197,9 +204,9 @@ export function batchOf(entries: readonly TailEntry[]): {
   const mutation: Mutation = {
     request: {
       caller: SELF_CALLER,
-      requestId: `tail-${requestDigest(ids).slice(0, 32)}`,
+      requestId: `tail-${TAIL_LOG_FORMAT}-${requestDigest(ids).slice(0, 32)}`,
       digest: requestDigest(
-        entries.map(entry => [entry.ferret, entry.recordId, entry.sourceOffset, sizeOf(entry.body)]),
+        entries.map(entry => [entry.ferret, entry.recordId, entry.sourceOffset, bodyBytes(entry.body)]),
       ),
       result: JSON.stringify({ records: entries.length }),
     },
@@ -222,6 +229,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   let stopped = false;
   // One batch in flight at a time: the worker answers in order anyway, and a later batch never overtakes an earlier one.
   let writing: Promise<void> = Promise.resolve();
+  const failures = new WeakMap<object, DbFailure>();
 
   const mutate = async (mutation: Mutation): Promise<DbResult<MutationAnswer>> => {
     let result = await deps.db.mutate(mutation);
@@ -236,11 +244,22 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     return result;
   };
 
-  const commit = async (batch: readonly Pending[]): Promise<void> => {
+  const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
+    const batch = pendingBatch.filter(pending => {
+      const failure = pending.group === undefined ? undefined : failures.get(pending.group);
+      if (failure === undefined) return true;
+      pending.settle(err(failure));
+      return false;
+    });
+    if (batch.length === 0) return;
     const { mutation, inserts, heads } = batchOf(batch.map(pending => pending.entry));
     const result = await mutate(mutation);
     if (!result.ok) {
-      for (const pending of batch) pending.settle(err(result.error));
+      for (const pending of batch) {
+        // A conflicting receipt proves this batch's ids are already durable. Its unseen suffix still needs writing.
+        if (pending.group !== undefined && result.error.kind !== 'conflict') failures.set(pending.group, result.error);
+        pending.settle(err(result.error));
+      }
       return;
     }
     const answer = result.value;
@@ -264,12 +283,35 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   };
 
   return {
-    append: entry => {
+    ensureFormat: ferret => {
+      if (stopped) return Promise.resolve(false);
+      const prior = flushNow();
+      let accepted = false;
+      writing = prior.then(async () => {
+        const digest = requestDigest([ferret, TAIL_LOG_FORMAT]);
+        const result = await mutate({
+          request: { caller: SELF_CALLER, requestId: `tail-format-${digest.slice(0, 32)}`, digest, result: '{}' },
+          statements: [
+            {
+              sql: 'DELETE FROM tail_log WHERE ferret = ? AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = ? AND format < ?)',
+              params: [ferret, ferret, TAIL_LOG_FORMAT],
+            },
+            {
+              sql: "UPDATE tail_view SET epoch = epoch + 1, v = 0, registers = '{}', cursors = '{}', bytes = 0, format = ? WHERE ferret = ? AND format < ?",
+              params: [TAIL_LOG_FORMAT, ferret, TAIL_LOG_FORMAT],
+            },
+          ],
+        });
+        accepted = result.ok;
+      });
+      return writing.then(() => accepted);
+    },
+    append: (entry, group) => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
-      const size = sizeOf(entry.body);
+      const size = bodyBytes(entry.body);
       if (size > MAX_BODY_BYTES) return Promise.resolve(err({ kind: 'too-large', bytes: size, cap: MAX_BODY_BYTES }));
       return new Promise(settle => {
-        queue.push({ entry, settle });
+        queue.push({ entry, settle, group });
         queued += size;
         if (queue.length >= limits.events || queued >= limits.bytes) void flushNow();
         else timer ??= deps.clock.after(milliseconds(limits.delayMs), () => void flushNow());

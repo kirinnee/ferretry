@@ -49,6 +49,8 @@ function harness() {
     homeDirectory: USER_HOME,
   });
   const updater = new DaemonUpdater({
+    home: USER_HOME,
+    lifecycleForHome: () => lifecycle,
     facts,
     latest: new FakeLatest(),
     packages,
