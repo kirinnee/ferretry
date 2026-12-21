@@ -192,16 +192,25 @@ export const failsOnBase = (read: CiRunsRead, check: string, sha: string): boole
 export const greenOnBase = (read: Extract<CiRunsRead, { kind: 'read' }>, check: string): boolean =>
   read.checks.some(each => each.name === check && each.status === 'passed');
 
+/**
+ * Whether a read says the head of a pull request conflicts with its base and no CI has begun on it. Pulls says both: mergeability
+ * is dirty (a clean or unknown one is not a conflict), and no check of ANY run on the head began (not only the newest of each name).
+ */
+const conflicting = (answer: Extract<CiRunsRead, { kind: 'read' }>): boolean =>
+  answer.pull?.mergeState === 'dirty' && !answer.pull.started;
+
 /** The episode of a pull request whose head conflicts with its base while no check has started, or `undefined`. */
 export function conflictKey(
   repo: string,
   number: number,
   answer: Extract<CiRunsRead, { kind: 'read' }>,
 ): string | undefined {
-  return answer.conflicts === true && answer.checks.every(check => check.start === undefined)
-    ? `conflict|${repo}#${number}|${answer.sha}`
-    : undefined;
+  return conflicting(answer) ? `conflict|${repo}#${number}|${answer.sha}` : undefined;
 }
+
+/** Whether a read says THAT head of the pull request still conflicts with CI not begun; another head, or any other answer, is no. */
+export const conflictStands = (read: CiRunsRead, sha: string): boolean =>
+  read.kind === 'read' && read.sha === sha && conflicting(read);
 
 /**
  * What the ferret holding a conflicting pull request is typed. The branch name is GitHub's, so it stands on a line of its own,

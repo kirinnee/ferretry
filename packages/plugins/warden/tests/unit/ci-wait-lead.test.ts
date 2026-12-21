@@ -31,11 +31,21 @@ const view = (id: string, parent?: string): WardenSessionView => {
 };
 
 const STILL: LeadStill = {
+  kind: 'base',
   project: 'p',
   repo: { owner: 'o', name: 'r' },
   base: 'main',
   sha: 'b'.repeat(40),
   check: 'unit',
+};
+
+const CONFLICT: LeadStill = {
+  kind: 'conflict',
+  project: 'p',
+  repo: { owner: 'o', name: 'r' },
+  pr: 7,
+  sha: 'a'.repeat(40),
+  holder: 'child',
 };
 
 function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 'none' | boolean | 'throws' = 'none') {
@@ -264,6 +274,7 @@ describe('a CI report that must still be true when it is delivered', () => {
       },
     });
     should(parseLeadToldMemory(record(STILL)).k?.payload?.still).eql(STILL);
+    should(parseLeadToldMemory(record(CONFLICT)).k?.payload?.still).eql(CONFLICT);
     for (const damaged of [
       'x',
       { ...STILL, project: 1 },
@@ -272,6 +283,10 @@ describe('a CI report that must still be true when it is delivered', () => {
       { ...STILL, repo: { owner: 'o', name: 1 } },
       { ...STILL, base: 1 },
       { ...STILL, check: 1 },
+      { ...STILL, sha: 1 },
+      { ...STILL, kind: 'other' },
+      { ...CONFLICT, pr: 1.5 },
+      { ...CONFLICT, holder: 1 },
     ])
       should(parseLeadToldMemory(record(damaged)).k?.payload).be.undefined();
   });

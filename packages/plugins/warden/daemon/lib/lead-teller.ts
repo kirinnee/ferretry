@@ -136,17 +136,31 @@ export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMe
 }
 
 /**
- * What must still be true at the moment a report is delivered: a check failing on THIS head of a base, read again then. A base that
- * moved on, is green or cannot be read drops the report.
+ * What must still be true at the moment a report is delivered, read again then; otherwise it is dropped.
+ * `base`: a check failing on THIS head of a base (a base that moved on, is green or cannot be read drops it).
+ * `conflict`: a pull request whose THIS head still conflicts with no CI begun, and whose builder is still stopped (a moved head, CI
+ * running, a builder live again or a read that did not answer drops it).
  */
-export interface LeadStill {
-  readonly project: string;
-  readonly repo: { readonly owner: string; readonly name: string };
-  readonly base: string;
-  /** The base head the report was written about. */
-  readonly sha: string;
-  readonly check: string;
-}
+export type LeadStill =
+  | {
+      readonly kind: 'base';
+      readonly project: string;
+      readonly repo: { readonly owner: string; readonly name: string };
+      readonly base: string;
+      /** The base head the report was written about. */
+      readonly sha: string;
+      readonly check: string;
+    }
+  | {
+      readonly kind: 'conflict';
+      readonly project: string;
+      readonly repo: { readonly owner: string; readonly name: string };
+      readonly pr: number;
+      /** The pull request head the report was written about. */
+      readonly sha: string;
+      /** The stopped builder that held it. */
+      readonly holder: string;
+    };
 
 const isStill = (value: unknown): value is LeadStill =>
   isRecord(value) &&
@@ -154,9 +168,10 @@ const isStill = (value: unknown): value is LeadStill =>
   isRecord(value.repo) &&
   typeof value.repo.owner === 'string' &&
   typeof value.repo.name === 'string' &&
-  typeof value.base === 'string' &&
   typeof value.sha === 'string' &&
-  typeof value.check === 'string';
+  (value.kind === 'base'
+    ? typeof value.base === 'string' && typeof value.check === 'string'
+    : value.kind === 'conflict' && Number.isSafeInteger(value.pr) && typeof value.holder === 'string');
 
 /** What a service asks the teller to say. */
 export interface LeadRequest {
@@ -187,8 +202,8 @@ export interface WardenLeadTellerPorts {
   fleet(): Promise<readonly WardenSessionView[]>;
   /** Store through Mailbox’s passive live-lead route using the incident’s id. Only a confirmed inbox receipt succeeds. */
   nudge(lead: string, message: string, sendId?: string): Promise<void>;
-  /** Whether `still` holds right now. Absent, failing or false: a report that carries one is dropped. */
-  stillTrue?(still: LeadStill): Promise<boolean>;
+  /** Whether `still` holds right now, given the fleet as it is. Absent, failing or false: a report that carries one is dropped. */
+  stillTrue?(still: LeadStill, fleet: readonly WardenSessionView[]): Promise<boolean>;
   /** Whether the lead has read a notice stored under `sendId`. Absent or failing counts as unknown: nothing falls back. */
   passiveRead?(lead: string, sendId: string): Promise<'read' | 'unread' | 'absent'>;
   /** Vault masking at the notification boundary. A failure sends and stores nothing unmasked. */
@@ -544,7 +559,7 @@ export class WardenLeadTeller {
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
       // A report that says something about the world is true when it is sent, or it is never sent: read again, not at the sweep that wrote it.
-      if (payload.still !== undefined && !(await this.ports.stillTrue?.(payload.still).catch(() => false))) {
+      if (payload.still !== undefined && !(await this.ports.stillTrue?.(payload.still, fleet).catch(() => false))) {
         this.ports.journal.record('fleet.warden_lead_dropped', {
           sessionId: payload.sessionId,
           anomalyKind: payload.anomalyKind,

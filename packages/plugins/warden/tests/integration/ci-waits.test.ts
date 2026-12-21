@@ -44,6 +44,8 @@ interface Options {
   readonly pulls?: boolean;
   /** After this many reads of the base branch it answers green (a fix landed meanwhile). */
   readonly baseGreenAfter?: number;
+  /** After this many reads of a pull request it answers clean (the conflict was resolved meanwhile). */
+  readonly prCleanAfter?: number;
   /** The lead's screen is one a person holds. */
   readonly held?: boolean;
   /** The ferret holding the pull request has stopped. */
@@ -67,9 +69,16 @@ function world(options: Options) {
   const { asks } = wardenAsks();
   const ci = fakeCiRuns(options.answers);
   let baseReads = 0;
+  let prReads = 0;
   const ciPort = {
     ciRuns: async (...args: Parameters<typeof ci.port.ciRuns>) => {
       const answer = await ci.port.ciRuns(...args);
+      if ('pr' in args[2]) {
+        prReads += 1;
+        return options.prCleanAfter !== undefined && prReads > options.prCleanAfter
+          ? { kind: 'read' as const, sha: SHA, checks: [], pull: { mergeState: 'clean' as const, started: false } }
+          : answer;
+      }
       if (!('branch' in args[2])) return answer;
       baseReads += 1;
       return options.baseGreenAfter !== undefined && baseReads > options.baseGreenAfter
@@ -232,7 +241,10 @@ describe('a broken base', () => {
 
 describe('a conflict that stops CI', () => {
   const answers: FakeCiAnswer[] = [
-    { target: { pr: 7 }, answer: { kind: 'read', sha: SHA, checks: [], conflicts: true } },
+    {
+      target: { pr: 7 },
+      answer: { kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'dirty', base: 'main', started: false } },
+    },
   ];
   const mine = async (w: ReturnType<typeof world>, ferret: string) =>
     (await w.typedTo(ferret)).filter(text => text.includes('conflicts with its base'));
@@ -270,5 +282,15 @@ describe('a conflict that stops CI', () => {
 
     should(await mine(w, 'worker')).eql([]);
     should(await mine(w, 'boss')).have.length(1);
+  });
+
+  it('should drop the lead notice, and tell nobody, when the conflict is gone by the time it would be delivered', async () => {
+    const w = world({ answers, ended: true, prCleanAfter: 1 });
+
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'worker')).eql([]);
+    should(await mine(w, 'boss')).eql([]);
+    should(await w.owner()).eql([]);
   });
 });

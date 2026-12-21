@@ -1,5 +1,5 @@
 /**
- * Whether a pull request conflicts with its base, said by `ciRuns` for Warden's CI waits (case 11): the same pull request
+ * What a pull request's own answer says of its base, said by `ciRuns` for Warden's CI waits (case 11): the same pull request
  * answer that names the head carries it, so nothing more is asked of GitHub.
  */
 import { describe, expect, test } from 'bun:test';
@@ -9,7 +9,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { PullsPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../fixtures/fake-github/index.ts';
-import { SHA, T0, ghRun, seedCi } from '../fixtures/fake-github/ci.ts';
+import { SHA, T0, ghCheck, ghJob, ghRun, seedCi } from '../fixtures/fake-github/ci.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const REPO = { owner: 'octo', name: 'hello' } as const;
@@ -43,35 +43,89 @@ async function boot(github: FakeGithub) {
   return host.provided(PullsPort);
 }
 
-/** A head with one run that ran, whose pull request answer says `state`. */
-function seeded(state: string | undefined) {
+/** A head with one run that ran, whose pull request answer says `state` and a base branch. */
+function seeded(state: string | undefined, over: Partial<Parameters<typeof seedCi>[1]> = {}) {
   const github = new FakeGithub();
-  seedCi(github, { pr: 7, branch: 'main', runs: [ghRun({ id: 1, created: 0, started: 1, updated: 30 })] });
+  seedCi(github, { pr: 7, branch: 'main', runs: [ghRun({ id: 1, created: 0, started: 1, updated: 30 })], ...over });
   github.set(`${BASE}/pulls/7`, {
     number: 7,
     head: { sha: SHA },
+    base: { ref: 'release/1' },
     ...(state === undefined ? {} : { mergeable_state: state }),
   });
   return github;
 }
 
-describe('ciRuns says when the pull request conflicts with its base', () => {
-  test('a pull request GitHub calls dirty reads with conflicts set', async () => {
+describe('ciRuns says what a pull request’s own answer holds about its base', () => {
+  test('a pull request GitHub calls dirty is dirty, with the base branch from that answer', async () => {
     const read = await (await boot(seeded('dirty'))).ciRuns(PROJECT, REPO, { pr: 7 });
-    expect(read).toMatchObject({ kind: 'read', sha: SHA, conflicts: true });
+    expect(read).toMatchObject({ kind: 'read', sha: SHA, pull: { mergeState: 'dirty', base: 'release/1' } });
   });
 
-  test('any other state, or none, leaves it out (never false)', async () => {
-    for (const state of ['clean', 'blocked', 'behind', 'unknown', undefined]) {
+  test('a state that names no conflict is clean; none, or "unknown", is unknown (never read as clean)', async () => {
+    for (const [state, expected] of [
+      ['clean', 'clean'],
+      ['blocked', 'clean'],
+      ['behind', 'clean'],
+      ['unknown', 'unknown'],
+      ['', 'unknown'],
+      [undefined, 'unknown'],
+    ] as const) {
       const read = await (await boot(seeded(state))).ciRuns(PROJECT, REPO, { pr: 7 });
-      expect(read.kind).toBe('read');
-      expect(read).not.toHaveProperty('conflicts');
+      expect(read).toMatchObject({ kind: 'read', pull: { mergeState: expected } });
     }
   });
 
-  test('a branch head and a commit id never say it', async () => {
+  test('a base the answer does not name is left out', async () => {
+    const github = seeded('dirty');
+    github.set(`${BASE}/pulls/7`, { number: 7, head: { sha: SHA }, mergeable_state: 'dirty', base: {} });
+    const read = await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 });
+    expect(read).toMatchObject({ pull: { mergeState: 'dirty' } });
+    expect(read).not.toHaveProperty('pull.base');
+  });
+
+  test('a branch head and a commit id carry no pull facts at all', async () => {
     const port = await boot(seeded('dirty'));
-    expect(await port.ciRuns(PROJECT, REPO, { branch: 'main' })).not.toHaveProperty('conflicts');
-    expect(await port.ciRuns(PROJECT, REPO, { sha: SHA })).not.toHaveProperty('conflicts');
+    expect(await port.ciRuns(PROJECT, REPO, { branch: 'main' })).not.toHaveProperty('pull');
+    expect(await port.ciRuns(PROJECT, REPO, { sha: SHA })).not.toHaveProperty('pull');
+  });
+
+  test('started looks at EVERY run on the head: an older run that began counts when a newer queued one hides it', async () => {
+    const github = seeded('dirty', {
+      runs: [ghRun({ id: 1, created: 0, started: 1, updated: 30 }), ghRun({ id: 2, created: 100, started: null })],
+      jobs: {
+        1: [ghJob({ id: 10, name: 'unit', start: 10, end: 20 })],
+        2: [ghJob({ id: 20, name: 'unit', status: 'queued', conclusion: null })],
+      },
+    });
+    const read = await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 });
+    expect(read).toMatchObject({ pull: { started: true } });
+    expect(read.kind === 'read' && read.checks.map(check => [check.name, check.status, check.start])).toEqual([
+      ['unit', 'queued', undefined],
+    ]);
+  });
+
+  test('started is false while every run is queued with no job begun, and for a head with no run', async () => {
+    const queued = seeded('dirty', {
+      runs: [ghRun({ id: 2, created: 100, started: null })],
+      jobs: { 2: [ghJob({ id: 20, name: 'unit', status: 'queued', conclusion: null })] },
+    });
+    expect(await (await boot(queued)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { started: false } });
+    expect(await (await boot(seeded('dirty', { runs: [] }))).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({
+      pull: { started: false },
+    });
+  });
+
+  test('a check run of another CI that began counts as started, and one that has not does not', async () => {
+    const began = seeded('dirty', {
+      runs: [],
+      checks: [ghCheck({ id: 5, name: 'ext', start: 3, end: 9 })],
+    });
+    const waiting = seeded('dirty', {
+      runs: [],
+      checks: [ghCheck({ id: 5, name: 'ext', status: 'queued', conclusion: null })],
+    });
+    expect(await (await boot(began)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { started: true } });
+    expect(await (await boot(waiting)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { started: false } });
   });
 });

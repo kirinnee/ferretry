@@ -150,9 +150,25 @@ export function readCheckRun(raw: unknown): CheckRunInput | undefined {
   return entry.kind === 'check' ? entry.check : undefined;
 }
 
-/** Whether a pull request answer says the pull request conflicts with its base: GitHub's `mergeable_state` is `dirty`. */
-export function conflictsOf(body: unknown): boolean {
-  return typeof body === 'object' && body !== null && (body as Record<string, unknown>).mergeable_state === 'dirty';
+/**
+ * What a pull request answer says of mergeability: GitHub's `mergeable_state` is `dirty` when it conflicts with its base; any
+ * other word is `clean` for this purpose (it names no conflict); `unknown`, no word, or no answer is `unknown`: GitHub works it out later.
+ */
+export function mergeStateOf(body: unknown): 'dirty' | 'clean' | 'unknown' {
+  const state =
+    typeof body === 'object' && body !== null ? (body as Record<string, unknown>).mergeable_state : undefined;
+  return state === 'dirty'
+    ? 'dirty'
+    : typeof state === 'string' && state !== '' && state !== 'unknown'
+      ? 'clean'
+      : 'unknown';
+}
+
+/** The base branch a pull request answer names (`base.ref`), or `undefined`. */
+export function baseRefOf(body: unknown): string | undefined {
+  const base = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).base : undefined;
+  const ref = typeof base === 'object' && base !== null ? (base as Record<string, unknown>).ref : undefined;
+  return typeof ref === 'string' && ref !== '' ? ref : undefined;
 }
 
 /** The list a wrapper object holds under `key` (`workflow_runs`, `jobs`, `check_runs`), or none. */

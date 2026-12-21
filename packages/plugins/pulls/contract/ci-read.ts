@@ -53,9 +53,10 @@ export type CiCheckTiming = z.infer<typeof CiCheckTimingSchema>;
  * What a head's checks are, said as what was known. `read`: GitHub's run list and check list were both read and well
  * formed AND complete (nothing cut by a page or a limit, no entry unread); `checks` is the newest run per name (a name
  * not in it did not report), sorted by name; an empty list means a complete, empty answer: nothing has reported.
- * `conflicts` is set (to `true`, never `false`) only for a pull request's head that GitHub says conflicts with its base
- * (`mergeable_state: dirty`, from the same pull request answer that names the head: no extra call): CI does not start for such a
- * head, so an empty or never-started `checks` beside it is that and not "nothing reported yet".
+ * `pull` is there only for a pull request's read, from the same pull request answer that names the head (no extra call):
+ * `mergeState` is `dirty` when GitHub says the pull request conflicts with its base (CI does not start for such a head), `clean`
+ * when it says it does not, and `unknown` while GitHub has not worked it out or did not say; `base` is the base branch that
+ * answer names; `started` is whether ANY run on the head, not only the newest of each name, has a check that began.
  * `unknown`: the read did not answer (paused to stay inside the rate limit, refused, an odd or incomplete body, more runs,
  * checks or jobs than a limit keeps) or the head could not be named; Warden does not judge on it. A miss is `unknown`,
  * NEVER an empty `read`.
@@ -65,7 +66,11 @@ export type CiRunsRead =
       readonly kind: 'read';
       readonly sha: string;
       readonly checks: readonly CiCheckTiming[];
-      readonly conflicts?: true;
+      readonly pull?: {
+        readonly mergeState: 'dirty' | 'clean' | 'unknown';
+        readonly base?: string;
+        readonly started: boolean;
+      };
     }
   | { readonly kind: 'unknown'; readonly why: string };
 

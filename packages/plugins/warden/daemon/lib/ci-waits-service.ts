@@ -3,9 +3,11 @@
  *
  * NOTHING UNREAD IS JUDGED. A roster that is not complete, a board that cannot be read, a pull request whose checks did not
  * answer (`unknown`, a read cut short) and a memory that cannot be read each end the look or skip that one pull request.
- * The Warden never types into a ferret here, never stops, interrupts or restarts one, never re-runs CI and never tells the
- * owner: a lead is told through the teller's LEAD-ONLY delivery, which keeps trying for a live lead and puts nothing on the
- * owner's list. With no lead to tell the wait is journalled (Activity) and nothing else happens.
+ * The Warden types into a ferret in exactly one case: the builder of a pull request that conflicts with its base, asked once to
+ * merge the base (only when the owner lets it nudge alone, and never into a screen a person holds). It never stops, interrupts or
+ * restarts one, never re-runs CI and never tells the owner: a lead is told through the teller's LEAD-ONLY delivery, which keeps
+ * trying for a live lead and puts nothing on the owner's list. With no lead to tell the wait is journalled (Activity) and
+ * nothing else happens.
  *
  * ONE NOTICE PER EPISODE. An episode is one head commit of one pull request and one check (a base: one repository, one base
  * branch, one check, one top lead). The teller records the telling durably before it is delivered, under a stable id, so a
@@ -95,7 +97,13 @@ export class WardenCiWaits {
       const byId = new Map(fleet.map(session => [session.config.id, session]));
       const pulls = await this.ports.pulls();
       if (pulls === undefined) return;
-      const watched = pulls.filter(pull => standing(byId.get(pull.holder))).slice(0, CI_MAX_PULLS);
+      // At the cap, the pull requests of ferrets that are working come first; those of stopped ones fill what is left.
+      const mine = pulls.filter(pull => standing(byId.get(pull.holder)));
+      const working = (pull: CiPull): boolean => {
+        const holder = byId.get(pull.holder);
+        return holder !== undefined && !isTerminalStatus(holder.state.status);
+      };
+      const watched = [...mine.filter(working), ...mine.filter(pull => !working(pull))].slice(0, CI_MAX_PULLS);
       // Without the memory nothing is judged: an episode could be told again every look.
       let memory = decodeCiMemory(await this.ports.memory.read());
       const told = new Set(memory.told);
@@ -125,8 +133,11 @@ export class WardenCiWaits {
         const conflict = conflictKey(repoOf(pull), pull.number, answer);
         if (conflict !== undefined) {
           live.add(conflict);
-          if (!told.has(conflict) && (await this.tellConflict(pull, conflict, running, config.mayNudge, byId)))
+          if (!told.has(conflict) && (await this.tellConflict(pull, answer, conflict, running, config.mayNudge, byId)))
             await remember(conflict);
+        } else if (answer.pull?.mergeState !== 'clean' && answer.pull?.mergeState !== 'dirty') {
+          // GitHub has not said whether it conflicts (or this was not a pull request's answer): that never ends an episode.
+          for (const key of told) if (key.startsWith(`conflict|${scope}|`)) live.add(key);
         }
         // A pull request whose ferret has ended has no wait to name but the conflict: nobody is stuck on its checks.
         if (!running) continue;
@@ -154,15 +165,18 @@ export class WardenCiWaits {
    */
   private async tellConflict(
     pull: CiPull,
+    answer: Extract<CiRunsRead, { kind: 'read' }>,
     key: string,
     running: boolean,
     mayNudge: boolean,
     byId: ReadonlyMap<string, WardenSessionView>,
   ): Promise<boolean> {
     const facts = { kind: 'conflict', repo: repoOf(pull), pr: pull.number };
+    // The base branch is what GitHub's own pull request answer says, never the board's copy of it.
+    const base = answer.pull?.base;
     if (running) {
       if (!mayNudge) return false;
-      const sent = await this.ports.builder(pull.holder, conflictNotice(pull.url, pull.base), ciSendId(key));
+      const sent = await this.ports.builder(pull.holder, conflictNotice(pull.url, base), ciSendId(key));
       if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
       return sent === 'sent';
     }
@@ -173,10 +187,15 @@ export class WardenCiWaits {
     const outcome = await this.ports.lead({
       sessionId: pull.holder,
       causeKey: key,
-      cause: {
-        kind: 'ci_wait',
-        why: { code: 'conflict', pr: pull.url, ...(pull.base === undefined ? {} : { base: pull.base }) },
+      still: {
+        kind: 'conflict',
+        project: pull.project,
+        repo: pull.repo,
+        pr: pull.number,
+        sha: answer.sha,
+        holder: pull.holder,
       },
+      cause: { kind: 'ci_wait', why: { code: 'conflict', pr: pull.url, ...(base === undefined ? {} : { base }) } },
     });
     if (outcome === 'unsent') return false;
     this.ports.journal.record('fleet.warden_ci_told', facts);
@@ -299,7 +318,7 @@ export class WardenCiWaits {
     const outcome = await this.ports.lead({
       sessionId,
       causeKey: key,
-      still: { project: pull.project, repo: pull.repo, base, sha, check },
+      still: { kind: 'base', project: pull.project, repo: pull.repo, base, sha, check },
       cause: { kind: 'ci_wait', why: { code: 'base_broken', check, repo: repoOf(pull), base, since } },
     });
     if (outcome === 'unsent') return false;

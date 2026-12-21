@@ -311,6 +311,7 @@ describe('a broken base', () => {
       why: { code: 'base_broken', check: 'unit', repo: 'o/r', base: 'main', since: at(5 * MIN) },
     });
     should(w.told[0]?.still).eql({
+      kind: 'base',
       project: 'p',
       repo: { owner: 'o', name: 'r' },
       base: 'main',
@@ -616,6 +617,25 @@ describe('what is not read is not judged', () => {
     should(w.asked).have.length(CI_MAX_PULLS);
   });
 
+  it('should read the pull requests of working ferrets first at the cap: those of stopped ones fill what is left', async () => {
+    const stoppedFirst = [
+      ...Array.from({ length: 20 }, (_, i) => pull(i + 1, 'gone')),
+      ...Array.from({ length: 20 }, (_, i) => pull(i + 21, 'worker')),
+    ];
+    const w = world({
+      pulls: stoppedFirst,
+      fleet: [view('boss'), view('worker', { parent: 'boss' }), view('gone', { parent: 'boss', status: 'stopped' })],
+      reads: {},
+    });
+
+    await w.look();
+
+    should(w.asked).have.length(CI_MAX_PULLS);
+    should(w.asked.filter(key => Number(key.slice(3)) > 20)).have.length(20);
+    should(w.asked).containEql('pr:10');
+    should(w.asked).not.containEql('pr:11');
+  });
+
   it('should learn what a good run takes from the passes it reads, and judge a hang only once it knows', async () => {
     const pass = (n: number) => check('integration', 'passed', { runMs: 10 * MIN, jobId: n, end: at(10 * MIN) });
     const hung = running({ jobId: 6 });
@@ -634,8 +654,22 @@ describe('what is not read is not judged', () => {
 });
 
 describe('a conflict that stops CI', () => {
-  const conflicting = (checks: CiCheckTiming[] = []) => ({ 'pr:7': { ...read(checks), conflicts: true as const } });
+  type Pull = NonNullable<Extract<CiRunsRead, { kind: 'read' }>['pull']>;
+  const answer = (pullFacts: Pull, checks: CiCheckTiming[] = [], sha = SHA): CiRunsRead => ({
+    kind: 'read',
+    sha,
+    checks,
+    pull: pullFacts,
+  });
+  const conflicting = (
+    more: Partial<Pull> = {},
+    checks: CiCheckTiming[] = [],
+    sha = SHA,
+  ): Record<string, CiRunsRead> => ({
+    'pr:7': answer({ mergeState: 'dirty', base: 'main', started: false, ...more }, checks, sha),
+  });
   const KEY = `conflict|o/r#7|${SHA}`;
+  const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
 
   it('should type the builder to merge the base within one look, once, under a stable id, and tell nobody else', async () => {
     const w = world({ reads: conflicting() });
@@ -653,26 +687,32 @@ describe('a conflict that stops CI', () => {
     should(w.types()).eql(['fleet.warden_ci_told']);
   });
 
-  it('should leave the base out when the board does not name it', async () => {
-    const w = world({ pulls: [pull(7, 'worker', { base: undefined })], reads: conflicting() });
+  it('should quote the base from the live pull request answer, never the board copy; and leave it out when the answer names none', async () => {
+    const stale = world({ pulls: [pull(7, 'worker', { base: 'stale-board-copy' })], reads: conflicting() });
+    const none = world({ reads: { 'pr:7': answer({ mergeState: 'dirty', started: false }) } });
 
-    await w.look();
+    await stale.look();
+    await none.look();
 
-    should(w.typed[0]?.message).containEql('conflicts with its base branch, so CI has not started');
-    should(w.typed[0]?.message).not.containEql('From GitHub');
+    should(stale.typed[0]?.message).containEql('From GitHub: base "main"');
+    should(stale.typed[0]?.message).not.containEql('stale-board-copy');
+    should(none.typed[0]?.message).containEql('conflicts with its base branch, so CI has not started');
+    should(none.typed[0]?.message).not.containEql('From GitHub');
   });
 
-  it('should not call a conflict one while a check has started, or without the conflict', async () => {
-    const started = world({
-      reads: conflicting([check('integration', 'running', { start: '2026-12-21T00:00:00.000Z' })]),
-    });
-    const clean = world({ reads: { 'pr:7': read([]) } });
-
-    await started.look();
-    await clean.look();
-
-    should(started.typed).eql([]);
-    should(clean.typed).eql([]);
+  it('should not call a conflict one when mergeability is clean or unknown, or when any CI has started', async () => {
+    const reads = [
+      conflicting({ mergeState: 'clean' }),
+      conflicting({ mergeState: 'unknown' }),
+      conflicting({ started: true }),
+      { 'pr:7': read([]) },
+    ];
+    for (const each of reads) {
+      const w = world({ reads: each });
+      await w.look();
+      should(w.typed).eql([]);
+      should(w.told).eql([]);
+    }
   });
 
   it('should try again, and write nothing down, while a person holds the ferret or the message is refused', async () => {
@@ -697,11 +737,44 @@ describe('a conflict that stops CI', () => {
     should(w.told).eql([]);
   });
 
-  it('should tell the lead, and type nobody, when the builder has stopped', async () => {
-    const w = world({
-      fleet: [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })],
-      reads: conflicting(),
-    });
+  it('should send under the same id when the episode could not be written down, so a restart never doubles it', async () => {
+    const w = world({ reads: conflicting(), writeFails: true });
+
+    await w.look();
+    await w.look();
+
+    should(w.typed).have.length(2);
+    should(w.typed[1]?.sendId).equal(w.typed[0]?.sendId);
+    should(w.types()).containEql('fleet.warden_ci_wait_failed');
+  });
+
+  it('should end an episode only when GitHub says it is clean or CI began: an answer that is unknown keeps it', async () => {
+    const memory = encodeCiMemory({ history: {}, told: [KEY] });
+    const after = async (reads: Record<string, CiRunsRead>) => {
+      const w = world({ memory, reads });
+      await w.look();
+      return w.stored().told;
+    };
+
+    should(await after(conflicting({ mergeState: 'unknown' }))).eql([KEY]);
+    should(await after({ 'pr:7': read([]) })).eql([KEY]);
+    should(await after(conflicting({ mergeState: 'unknown' }, [], 'c'.repeat(40)))).eql([KEY]);
+    should(await after(conflicting({ mergeState: 'clean' }))).eql([]);
+    should(await after(conflicting({ started: true }))).eql([]);
+    should(await after(conflicting({}, [], 'c'.repeat(40)))).eql([`conflict|o/r#7|${'c'.repeat(40)}`]);
+  });
+
+  it('should keep an episode while the pull request is not read, and when GitHub did not answer', async () => {
+    const memory = encodeCiMemory({ history: {}, told: [KEY] });
+    const silent = world({ memory, reads: { 'pr:7': UNKNOWN } });
+
+    await silent.look();
+
+    should(silent.stored().told).eql([KEY]);
+  });
+
+  it('should tell the lead, and type nobody, when the builder has stopped, with what must still be true when it is delivered', async () => {
+    const w = world({ fleet: stopped, reads: conflicting() });
 
     await w.look();
     await w.look();
@@ -711,16 +784,15 @@ describe('a conflict that stops CI', () => {
     should(w.told[0]).eql({
       sessionId: 'worker',
       causeKey: KEY,
+      still: { kind: 'conflict', project: 'p', repo: { owner: 'o', name: 'r' }, pr: 7, sha: SHA, holder: 'worker' },
       cause: { kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'main' } },
     });
   });
 
-  it("should word a stopped builder's conflict without a base the board does not name, and retry a telling that was not recorded", async () => {
-    const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
+  it("should word a stopped builder's conflict without a base the answer does not name, and retry a telling that was not recorded", async () => {
     const w = world({
       fleet: stopped,
-      pulls: [pull(7, 'worker', { base: undefined })],
-      reads: conflicting(),
+      reads: { 'pr:7': answer({ mergeState: 'dirty', started: false }) },
       outcome: 'unsent',
     });
 
@@ -743,7 +815,7 @@ describe('a conflict that stops CI', () => {
 
   it('should leave the checks of an ended ferret alone: its pull request is judged for the conflict only', async () => {
     const w = world({
-      fleet: [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })],
+      fleet: stopped,
       memory: encodeCiMemory({ history: USUAL, told: [] }),
       reads: HUNG,
     });

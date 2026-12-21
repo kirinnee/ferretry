@@ -1,8 +1,9 @@
 import { MAX_BOARD_PAGE, UNFILED_PROJECT_ID, type BoardApi } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
-import { failsOnBase } from './lib/ci-waits.ts';
+import { conflictStands, failsOnBase } from './lib/ci-waits.ts';
 import type { CiPull, CiWaitsPorts } from './lib/ci-waits-service.ts';
 import type { LeadStill } from './lib/lead-teller.ts';
+import { isTerminalStatus, type WardenSessionView } from './lib/types.ts';
 
 /** The most pages of cards one look reads; a board larger than that is judged on the part read (fewer pull requests, never a wrong one). */
 const MAX_PAGES = 4;
@@ -50,15 +51,23 @@ export async function openPulls(board: BoardApi | undefined): Promise<readonly C
 }
 
 /**
- * Whether a base still fails the check a report was written about, on the SAME head, read again at the moment of delivery: a
- * complete read that says so is yes; a green one, a base that moved on, one that did not answer and Pulls being off are no
- * (the report is then dropped).
+ * Whether what a CI report was written about is still true, read again at the moment of delivery. A base: it still fails the check
+ * on the SAME head. A conflict: the pull request still has the SAME head, still conflicts with no CI begun, and its builder is
+ * still stopped. A green or moved-on read, one that did not answer and Pulls being off are no (the report is then dropped).
  */
-export const stillFailingOnBase =
+export const stillTrueOf =
   (pulls: () => PullsApi | undefined) =>
-  async (still: LeadStill): Promise<boolean> => {
-    const read = await pulls()?.ciRuns(still.project, still.repo, { branch: still.base });
-    return read !== undefined && failsOnBase(read, still.check, still.sha);
+  async (still: LeadStill, fleet: readonly WardenSessionView[]): Promise<boolean> => {
+    const port = pulls();
+    if (port === undefined) return false;
+    if (still.kind === 'base') {
+      const read = await port.ciRuns(still.project, still.repo, { branch: still.base });
+      return failsOnBase(read, still.check, still.sha);
+    }
+    // A builder that is live again can read its own conflict: the lead need not be told.
+    const holder = fleet.find(session => session.config.id === still.holder);
+    if (holder !== undefined && !isTerminalStatus(holder.state.status)) return false;
+    return conflictStands(await port.ciRuns(still.project, still.repo, { pr: still.pr }), still.sha);
   };
 
 /** Pulls' own read of one head's checks (newest run per check, skipped and cancelled copies ignored); Pulls off: it did not answer. */

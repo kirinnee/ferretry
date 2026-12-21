@@ -2,7 +2,9 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardApi, PrLink, TaskPage, TaskView } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
-import { ciRunsOf, openPulls, stillFailingOnBase } from '../../daemon/ci-waits.ts';
+import { ciRunsOf, openPulls, stillTrueOf } from '../../daemon/ci-waits.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { session } from './sweep-harness.ts';
 import type { CiPull } from '../../daemon/lib/ci-waits-service.ts';
 import { PROJECT } from '../support/board.ts';
 import { check } from '../support/ci.ts';
@@ -22,6 +24,8 @@ const prLink = (number: number, more: Partial<PrLink> = {}): PrLink => ({
   baseRefName: 'main',
   ...more,
 });
+
+const view = (id: string, status: 'running' | 'stopped'): WardenSessionView => session({ id, status });
 
 const card = (id: string, prs: PrLink[], more: Partial<TaskView> = {}): TaskView =>
   taskView({ id, links: { prs, branch: null, commits: [], docs: [] }, ...more });
@@ -145,8 +149,12 @@ describe('the checks of a head, through Pulls', () => {
   });
 });
 
-describe('whether a base still fails the check, at the moment of delivery', () => {
-  const still = { project: PROJECT, repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'b'.repeat(40), check: 'unit' };
+describe('whether a CI report is still true, at the moment of delivery', () => {
+  const BASE = 'b'.repeat(40);
+  const HEAD = 'a'.repeat(40);
+  const repo = { owner: 'o', name: 'r' };
+  const baseStill = { kind: 'base', project: PROJECT, repo, base: 'main', sha: BASE, check: 'unit' } as const;
+  const conflictStill = { kind: 'conflict', project: PROJECT, repo, pr: 7, sha: HEAD, holder: 'worker' } as const;
   const answering = (answer: unknown): (() => PullsApi) => {
     const calls: unknown[] = [];
     const port = {
@@ -157,29 +165,45 @@ describe('whether a base still fails the check, at the moment of delivery', () =
     } as unknown as PullsApi;
     return Object.assign(() => port, { calls });
   };
+  const dirty = (more: Record<string, unknown> = {}) => ({
+    kind: 'read',
+    sha: HEAD,
+    checks: [],
+    pull: { mergeState: 'dirty', started: false, ...more },
+  });
+  const fleet = (status: 'running' | 'stopped') => [view('worker', status)];
 
-  it('should be no for a base that moved on: the report is about an older head', async () => {
-    const pulls = answering({ kind: 'read', sha: 'c'.repeat(40), checks: [check('unit', 'failed')] });
+  it('should be yes for a base only on a complete read of the SAME head that names the check failed', async () => {
+    const pulls = answering({ kind: 'read', sha: BASE, checks: [check('unit', 'failed')] });
 
-    should(await stillFailingOnBase(pulls)(still)).be.false();
+    should(await stillTrueOf(pulls)(baseStill, [])).be.true();
+    should((pulls as unknown as { calls: unknown[] }).calls).eql([[PROJECT, repo, { branch: 'main' }]]);
   });
 
-  it('should be yes only on a complete read of the base that names the check failed', async () => {
-    const pulls = answering({ kind: 'read', sha: 'b'.repeat(40), checks: [check('unit', 'failed')] });
+  it('should be no for a base that moved on, is green, did not answer, or Pulls being off', async () => {
+    const read = (sha: string, status: 'failed' | 'passed') => ({ kind: 'read', sha, checks: [check('unit', status)] });
 
-    should(await stillFailingOnBase(pulls)(still)).be.true();
-    should((pulls as unknown as { calls: unknown[] }).calls).eql([
-      [PROJECT, { owner: 'o', name: 'r' }, { branch: 'main' }],
-    ]);
+    should(await stillTrueOf(answering(read('c'.repeat(40), 'failed')))(baseStill, [])).be.false();
+    should(await stillTrueOf(answering(read(BASE, 'passed')))(baseStill, [])).be.false();
+    should(await stillTrueOf(answering({ kind: 'unknown', why: 'paused' }))(baseStill, [])).be.false();
+    should(await stillTrueOf(() => undefined)(baseStill, [])).be.false();
   });
 
-  it('should be no for a green base, a read that did not answer, and Pulls being off', async () => {
-    should(
-      await stillFailingOnBase(answering({ kind: 'read', sha: 'b'.repeat(40), checks: [check('unit', 'passed')] }))(
-        still,
-      ),
-    ).be.false();
-    should(await stillFailingOnBase(answering({ kind: 'unknown', why: 'paused' }))(still)).be.false();
-    should(await stillFailingOnBase(() => undefined)(still)).be.false();
+  it('should be yes for a conflict only while the same head still conflicts, no CI has begun and the builder is still stopped', async () => {
+    const pulls = answering(dirty());
+
+    should(await stillTrueOf(pulls)(conflictStill, fleet('stopped'))).be.true();
+    should(await stillTrueOf(pulls)(conflictStill, [])).be.true();
+    should((pulls as unknown as { calls: unknown[] }).calls[0]).eql([PROJECT, repo, { pr: 7 }]);
+  });
+
+  it('should be no for a conflict when the head moved, CI is running, it is clean or unknown, or the builder is live again', async () => {
+    should(await stillTrueOf(answering({ ...dirty(), sha: 'c'.repeat(40) }))(conflictStill, [])).be.false();
+    should(await stillTrueOf(answering(dirty({ started: true })))(conflictStill, [])).be.false();
+    should(await stillTrueOf(answering(dirty({ mergeState: 'clean' })))(conflictStill, [])).be.false();
+    should(await stillTrueOf(answering(dirty({ mergeState: 'unknown' })))(conflictStill, [])).be.false();
+    should(await stillTrueOf(answering({ kind: 'unknown', why: 'paused' }))(conflictStill, [])).be.false();
+    should(await stillTrueOf(answering(dirty()))(conflictStill, fleet('running'))).be.false();
+    should(await stillTrueOf(() => undefined)(conflictStill, [])).be.false();
   });
 });
