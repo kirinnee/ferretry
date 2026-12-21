@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { err, milliseconds } from '@ferretry/std';
-import { line, memoryFiles, nextId, settle, tailRig } from './support.ts';
+import { handedOut, line, memoryFiles, nextId, settle, tailRig } from './support.ts';
 
 test('a bounded outgoing snapshot that keeps making progress drains for more than thirty seconds without a gap', async () => {
   const files = memoryFiles();
+  const out = handedOut();
   let delayed = false;
   let reads = 0;
   const rig = tailRig({
@@ -13,9 +14,11 @@ test('a bounded outgoing snapshot that keeps making progress drains for more tha
         if (delayed && file === '/demo/old.jsonl' && max > 0) {
           reads += 1;
           await rig.time.sleep(milliseconds(5000));
-          max = Math.min(max, line('old-00').length);
+          max = Math.min(max, out.lead(file, from) + line('old-00').length);
         }
-        return files.read(file, from, max);
+        const answer = await files.read(file, from, max);
+        if (answer.ok) out.note(file, from, answer.value.bytes.length);
+        return answer;
       },
     },
   });
@@ -65,6 +68,7 @@ test('a bounded outgoing snapshot that keeps making progress drains for more tha
 
 test('only consecutive failures without progress count toward the outgoing drain retry limit', async () => {
   const files = memoryFiles();
+  const out = handedOut();
   let draining = false;
   let reads = 0;
   const old = '/demo/old.jsonl';
@@ -76,9 +80,12 @@ test('only consecutive failures without progress count toward the outgoing drain
         if (draining && file === old && max > 0) {
           reads += 1;
           if (reads % 2 === 0) return Promise.resolve(err('unreadable'));
-          max = Math.min(max, line('old-00').length);
+          max = Math.min(max, out.lead(file, from) + line('old-00').length);
         }
-        return files.read(file, from, max);
+        return files.read(file, from, max).then(answer => {
+          if (answer.ok) out.note(file, from, answer.value.bytes.length);
+          return answer;
+        });
       },
     },
   });

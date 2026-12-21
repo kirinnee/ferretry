@@ -47,6 +47,7 @@ import type {
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
 import {
   DetachReplySchema,
+  FenceReplySchema,
   type HeadWire,
   LIVE_TOPIC,
   LiveSchema,
@@ -56,6 +57,7 @@ import {
 } from './api.ts';
 import { createTailFeed } from './feed.ts';
 import { olderFailure, olderOf } from './older.ts';
+import type { FenceAnswer } from './process-spans.ts';
 import { type TailWindow, type WindowLimits, WINDOW_LIMITS, createTailWindow } from './window.ts';
 import { z } from 'zod';
 
@@ -65,6 +67,8 @@ export const REFOLLOW_MS = 1_000;
 export const RPC_PARALLEL = 8;
 /** How many times a request that may succeed later is sent, and the first pause between them (it doubles, up to 4 s). */
 export const RPC_TRIES = 5;
+/** A fence reads a whole transcript to its end: the host's own bound on that (30 s without progress) plus the bus. */
+export const FENCE_DEADLINE_MS = 40_000;
 /** Pages per final catch-up pass: a longer burst continues on the next bounded retry. */
 export const LAST_WORDS_PAGES = 8;
 export const RPC_PAUSE_MS = 100;
@@ -93,8 +97,12 @@ export interface TailMirrorDeps {
   readonly onThisMachine?: (ferret: string) => boolean;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
-  /** The file was read through its final EOF and the followed log answered empty. The consumer also proves process exit. */
-  readonly onDrained?: (ferret: string, file: string | undefined) => void;
+  /**
+   * The file was read through its final EOF and the followed log answered empty. `source` is that file's PROVED identity: the 16 hex its
+   * rows carry as `source.identity`, named by the host that read it. Never the path (the daemon keeps that private); a file whose source
+   * the reader could not prove announces nothing. The consumer also proves process exit.
+   */
+  readonly onDrained?: (ferret: string, source: string) => void;
 }
 
 export interface TailMirror {
@@ -109,6 +117,12 @@ export interface TailMirror {
   link(peer: BusPeer<TailsApi>): Promise<boolean>;
   /** The link is down. What was mirrored stays readable. */
   unlink(): void;
+  /**
+   * Ask the host to read the ferret's transcript to its current end and answer the log head (a FENCE: what is at or below it was written
+   * before the ask, what comes after was written after). `undefined`: not asked, refused or not answered (no link, a ferret placed on
+   * another machine, a read that was not complete): a fence that did not happen proves nothing. Asked once, never retried.
+   */
+  fence(ferret: string): Promise<FenceAnswer | undefined>;
   /** Tell the host to tail a ferret's transcript, now and after every return of its link. */
   attach(
     ferret: string,
@@ -155,6 +169,8 @@ interface Gone {
   told: boolean;
   head?: HeadWire | null;
   unread?: true;
+  /** The proved source of the file the host read to its end (its detach answer). */
+  source?: string;
   readonly window: TailWindow;
   readonly file?: string;
   drained?: boolean;
@@ -519,6 +535,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (parsed?.success) {
         token.head = parsed.data.head;
         token.unread = parsed.data.unread;
+        token.source = parsed.data.source;
       }
       token.sealed = ++tick;
       if (token.told && token.window.followed()) token.drained = await lastWords(link, ferret, token);
@@ -528,11 +545,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         token.drained === true &&
         token.unread !== true &&
         token.file !== undefined &&
+        token.source !== undefined &&
         token.window.followed() &&
         !token.notified
       ) {
         token.notified = true;
-        deps.onDrained?.(ferret, token.file);
+        deps.onDrained?.(ferret, token.source);
       }
       if (finished(token)) {
         token.failures = 0;
@@ -916,6 +934,21 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       }
       await sendDetach(link, ferret, token);
       retireGone();
+    },
+    fence: async ferret => {
+      if (deps.onThisMachine?.(ferret) === false) return undefined;
+      const link = current;
+      if (link === undefined) return undefined;
+      const answer = await rpc(link, 'tails.fence', { ferretId: ferret }, FENCE_DEADLINE_MS, () => current === link, 1);
+      const parsed = answer.ok ? FenceReplySchema.safeParse(answer.value) : undefined;
+      return parsed?.success === true
+        ? {
+            head: parsed.data.head,
+            attachment: parsed.data.attachment,
+            generation: parsed.data.generation,
+            ...(parsed.data.source === undefined ? {} : { source: parsed.data.source }),
+          }
+        : undefined;
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     page: async (ferret, before, max) => {
