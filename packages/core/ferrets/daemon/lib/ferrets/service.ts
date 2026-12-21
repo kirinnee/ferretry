@@ -1362,6 +1362,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     return await this.serial.run(ferret, async () => {
       await this.ports.ready?.();
       const record = this.registry.get(ferret);
+      // A linked ferret has no pane here to be gone: its end is that machine's to say (`MachineFerrets.look`).
+      if (record?.machine !== undefined) return false;
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
@@ -1401,6 +1403,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       const record = this.registry.get(ferret);
       // An end nobody chose on a login that has ended is `login_ended`, which outranks `failed`: nothing revives it in place.
       const end = endOfExit(exit, { loginEnded: this.loginEnded.isEnded(record?.login) });
+      if (record?.machine !== undefined) return false;
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (!(await stillExited().catch(() => false))) return false;
