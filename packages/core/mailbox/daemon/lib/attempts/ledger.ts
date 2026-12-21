@@ -114,6 +114,8 @@ export interface AttemptLedgerDeps {
   /** Told of a result or proof the ledger cannot place. Never an error and never a reason to send again. */
   readonly onAnomaly?: (note: string) => void;
   readonly cohortLimit?: number;
+  /** Native composition requires exact keys; unresolved native words still reserve compatible typed records. */
+  readonly nativeKeysOnly?: true;
   /** FIFO may be enabled only for a harness whose typed transcript ordering was verified. */
   readonly process?: { readonly id: string; readonly orderedTyped: boolean };
 }
