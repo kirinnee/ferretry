@@ -133,7 +133,7 @@ device and whatever `stepUpOnActions` says. The single-use proof binds one stage
 account and field, a scoped secret name, or the exact export selection digest.
 
 Reveals are capped at ten per hour for the machine and for each device; the eleventh is refused
-in words. Each reveal or export alerts the owner's other devices with names only. Audit records
+in words. An attempt that claimed its proof also uses a slot if opening the value fails. Each reveal or export alerts the owner's other devices with names only. Audit records
 contain device id, account id and field label (or secret name and scope), act and outcome; never
 a value, prefix, length or hash. Revoking a device ends its pending stages.
 

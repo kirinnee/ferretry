@@ -65,7 +65,7 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
       if (generation.current === attempt)
         setError(
           typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'reveal_rate_limited'
-            ? 'Ten values have already been revealed this hour. Try again after an hour.'
+            ? 'Ten reveal attempts have already been made this hour. Try again after an hour.'
             : 'Nothing was revealed. Confirm again to retry.',
         );
     } finally {

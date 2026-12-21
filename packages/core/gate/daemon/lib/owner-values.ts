@@ -58,7 +58,7 @@ export class OwnerValueStages implements OwnerValues {
     if (!(await this.deps.takeReveal(device, now)))
       throw new ApiError(
         429,
-        'Ten values have already been revealed this hour. Try again after an hour.',
+        'Ten reveal attempts have already been made this hour. Try again after an hour.',
         'reveal_rate_limited',
       );
   }
