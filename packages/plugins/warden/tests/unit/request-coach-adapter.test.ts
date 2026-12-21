@@ -2,7 +2,12 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { ferretLastWords, ferretRequestCoachPorts, sayNowOrTakeBack } from '../../daemon/request-coach.ts';
+import {
+  ferretLastWords,
+  ferretNewsOnlyRequest,
+  ferretRequestCoachPorts,
+  sayNowOrTakeBack,
+} from '../../daemon/request-coach.ts';
 
 /** The coach's reads over Conversation and Asks: its last words are the newest thing said or done, and only a ferret's own message counts. */
 
@@ -135,8 +140,14 @@ describe('ferretRequestCoachPorts', () => {
           return 'sent';
         },
       },
-      { memory: { read: async () => ({}), write: async () => undefined }, record: () => undefined, nowMs: () => 1 },
+      {
+        memory: { read: async () => ({}), write: async () => undefined },
+        kindMemory: { read: async () => ({}), write: async () => undefined },
+        record: () => undefined,
+        nowMs: () => 1,
+      },
     );
+    should(await ports.newsOnlyRequest('ryu')).be.undefined();
     should(await ports.hasOpenRequest('ryu')).be.true();
     should(await ports.hasOpenRequest('other')).be.false();
     should(await ports.lastWords('ryu')).eql({ text: 'Which one do you want me to use?' });
@@ -146,5 +157,34 @@ describe('ferretRequestCoachPorts', () => {
     should(await ports.allowed()).be.true();
     should(await ports.fleet()).eql([]);
     should(ports.nowMs()).equal(1);
+  });
+});
+
+describe('ferretNewsOnlyRequest', () => {
+  const row = (over: Record<string, unknown>) => ({
+    id: 'A1',
+    type: 'yesno',
+    title: 'PR 9 merged',
+    state: 'open',
+    from: 'ryu',
+    raisedBy: 'agent',
+    at: '2026-12-19T20:00:00.000Z',
+    ...over,
+  });
+  const asksOf = (rows: readonly Record<string, unknown>[]) =>
+    ({ find: async () => ({ rows, next: null }) }) as unknown as AsksApiV2;
+
+  it('should be the id of the ferret’s one own open ask that is only news', async () => {
+    should(await ferretNewsOnlyRequest(asksOf([row({})]), 'ryu' as never)).equal('A1');
+  });
+
+  it('should be nothing for another ferret’s ask, a real question, or no ask', async () => {
+    should(await ferretNewsOnlyRequest(asksOf([row({ from: 'other' })]), 'ryu' as never)).be.undefined();
+    should(await ferretNewsOnlyRequest(asksOf([row({ title: 'Merge PR 9?' })]), 'ryu' as never)).be.undefined();
+    should(await ferretNewsOnlyRequest(asksOf([]), 'ryu' as never)).be.undefined();
+  });
+
+  it('should be nothing when two asks look like news: they are not told apart', async () => {
+    should(await ferretNewsOnlyRequest(asksOf([row({}), row({ id: 'A2' })]), 'ryu' as never)).be.undefined();
   });
 });

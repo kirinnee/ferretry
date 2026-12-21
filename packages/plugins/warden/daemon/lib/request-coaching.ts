@@ -25,6 +25,8 @@ import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.
 
 /** The ref the memory of coached turns is kept under (`machineNotices.<ref>` in the Warden's state file). */
 export const REQUEST_COACH_REF = 'warden:request-coach';
+/** The ref the memory of asks already told to move to the Inbox is kept under. */
+export const REQUEST_COACH_KIND_REF = 'warden:request-coach-kind';
 
 /** A turn that ended less than this ago is not judged yet: its last message may not have reached the transcript. */
 export const COACH_SETTLE_MS = 20_000;
@@ -75,8 +77,12 @@ export function coachCandidate(
   const skip = (why: CoachSkip) => ({ kind: 'skip' as const, why });
   if (session.config.mode !== 'auto') return skip('not_autonomous');
   if (session.config.label === WARDEN_LABEL || session.config.wardenLineage === true) return skip('warden_own');
-  if (isTerminalStatus(session.state.status) || session.state.status !== 'running') return skip('not_running');
-  if (session.state.turnState !== 'your-turn') return skip('not_at_prompt');
+  // A ferret with an ask of its own open reads as `awaiting_question` at `needs-input`, since that ask opened: it is looked at for the
+  // wrong KIND of ask (its turnKey is when the ask opened), and never for a missing one.
+  const asking = session.state.status === 'awaiting_question';
+  if (isTerminalStatus(session.state.status) || (session.state.status !== 'running' && !asking))
+    return skip('not_running');
+  if (session.state.turnState !== (asking ? 'needs-input' : 'your-turn')) return skip('not_at_prompt');
   if (session.state.waiting !== undefined) return skip('declared_wait');
   if (session.state.working !== undefined) return skip('declared_work');
   // A ferret with a lead asks its lead, not the owner: a question it ends on is the lead's to hear.
@@ -120,5 +126,42 @@ export function coachMessage(): string {
     "Ferretry's Warden: your last turn ended on a question to the owner, and you have no ask open. " +
     'The owner reads their asks, not your chat. Raise an ask now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
     'If it is only news, send it as a notice with `fy notify` instead. No reply is needed.'
+  );
+}
+
+// ═══ THE WRONG KIND OF ASK (Warden › People, case 14: "a Request that is only news goes to the Inbox") ═══
+
+/** The kinds a ferret raises to be answered with a plain yes/no or a reply. Anything with options, a form, an input or a permission is a real question. */
+const NEWS_MASQUERADES: readonly string[] = ['yesno', 'review', 'reply'];
+
+/** Words that only report something that happened. */
+const NEWS_WORDS =
+  /\b(?:done|finished|completed|merged|shipped|released|deployed|passed|green|fyi|for your information|no action (?:is )?(?:needed|required)|nothing (?:is )?needed|heads[- ]up)\b/iu;
+/** Words that ask for, or offer, a choice. One of them anywhere makes the ask a real Request: the coach is conservative. */
+const CHOICE_WORDS =
+  /\b(?:should|shall|which|whether|approve|approval|decide|decision|choose|pick|confirm|permission|ok to|okay to|may i|can i|want me|do you|would you|your call|options?|either)\b/iu;
+
+/**
+ * Whether an open ask a ferret raised is only news: a yes/no-style ask whose words report something done and neither ask
+ * nor offer anything. A guess from words, so every doubt (a `?`, a choice word, a kind that carries options or input,
+ * a title that does not read as news) says NO and leaves the ask alone.
+ */
+export function isNewsOnlyRequest(ask: {
+  readonly type: string;
+  readonly title: string;
+  readonly summary?: string;
+}): boolean {
+  if (!NEWS_MASQUERADES.includes(ask.type)) return false;
+  const words = `${ask.title}\n${ask.summary ?? ''}`;
+  if (words.includes('?') || CHOICE_WORDS.test(words)) return false;
+  return NEWS_WORDS.test(ask.title);
+}
+
+/** The word typed into a ferret whose open Request is only news: what it is, where news goes, how to close it. Said once per ask. */
+export function newsCoachMessage(): string {
+  return (
+    "Ferretry's Warden: your open ask reads as news, not a decision for the owner. " +
+    'News goes to the Inbox: send it with `fy notify`, then close the ask with `fy agenda dismiss <id>`. ' +
+    'Keep an ask only for what needs the owner to decide or do something. No reply is needed.'
   );
 }

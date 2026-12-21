@@ -5,7 +5,9 @@ import {
   coachCandidate,
   coachMessage,
   endsOnQuestion,
+  isNewsOnlyRequest,
   judgedTurn,
+  newsCoachMessage,
   type WardenSessionView,
 } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
@@ -81,6 +83,19 @@ describe('coachCandidate', () => {
     ).eql({ kind: 'skip', why: 'not_running' });
   });
 
+  it('should look at a ferret that reads as awaiting its own question: the ask may be the wrong kind', () => {
+    should(
+      verdictOf(
+        session({ id: 'a', status: 'awaiting_question', state: { turnState: 'needs-input', turnStateAt: ENDED } }),
+      ),
+    ).have.property('kind', 'candidate');
+    should(
+      verdictOf(
+        session({ id: 'a', status: 'awaiting_question', state: { turnState: 'your-turn', turnStateAt: ENDED } }),
+      ),
+    ).eql({ kind: 'skip', why: 'not_at_prompt' });
+  });
+
   it('should leave a ferret that is working or has a question open alone', () => {
     should(verdictOf(idle({ turnState: 'working' }))).eql({ kind: 'skip', why: 'not_at_prompt' });
     should(verdictOf(idle({ turnState: 'needs-input' }))).eql({ kind: 'skip', why: 'not_at_prompt' });
@@ -134,5 +149,36 @@ describe('coachMessage', () => {
     should(message).containEql('one line, the choice, your pick');
     should(message).containEql('fy notify');
     should(message).not.containEql('the owner has been told');
+  });
+});
+
+describe('isNewsOnlyRequest', () => {
+  const ask = (type: string, title: string, summary?: string) => ({
+    type,
+    title,
+    ...(summary === undefined ? {} : { summary }),
+  });
+
+  it('should be true for a yes/no-style ask that only reports something done', () => {
+    should(isNewsOnlyRequest(ask('yesno', 'PR 123 merged'))).be.true();
+    should(isNewsOnlyRequest(ask('reply', 'Build finished, all green', 'Nothing else changed.'))).be.true();
+    should(isNewsOnlyRequest(ask('review', 'FYI: migration completed'))).be.true();
+  });
+
+  it('should be false for a question, a choice word, or a title that is not news', () => {
+    should(isNewsOnlyRequest(ask('yesno', 'PR merged, ship it?'))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'Merged; should I release?'))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'Release v5', 'merged and done'))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'Need your approval: PR merged'))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'PR merged', 'Which login should carry on?'))).be.false();
+  });
+
+  it('should be false for a kind that carries options, input or a permission, and for a notice', () => {
+    for (const type of ['choice', 'form', 'input', 'permission', 'notice', 'task'])
+      should(isNewsOnlyRequest(ask(type, 'PR merged'))).be.false();
+  });
+
+  it('should say where news goes and how to close the ask', () => {
+    should(newsCoachMessage()).containEql('fy notify').and.containEql('fy agenda dismiss');
   });
 });

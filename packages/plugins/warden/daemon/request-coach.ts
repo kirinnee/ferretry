@@ -1,7 +1,9 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { findAll } from './ask-reads.ts';
 import { hasOpenQuestion } from './fleet.ts';
+import { isNewsOnlyRequest } from './lib/request-coaching.ts';
 import type { CoachLastWords, NudgeReceipt, RequestCoachPorts } from './lib/index.ts';
 
 /** How many events of the transcript's tail the coach reads: the last words are in the newest few. */
@@ -45,6 +47,16 @@ export async function sayNowOrTakeBack(
   return cancelled?.ok === true ? 'withdrawn' : 'sent';
 }
 
+/**
+ * The id of the ferret's own open Request that is only news, or `undefined`. Only an ask of the ferret's own is looked at, and only when
+ * there is exactly one candidate: two news-looking asks are not told apart, so the ferret is left alone. Throws when Asks cannot be read.
+ */
+export async function ferretNewsOnlyRequest(asks: AsksApiV2, ferret: FerretId): Promise<string | undefined> {
+  const open = await findAll(asks, { in: `ferret:${ferret}`, state: ['open'], type: ['yesno', 'review', 'reply'] });
+  const news = open.filter(ask => ask.raisedBy === 'agent' && ask.from === ferret && isNewsOnlyRequest(ask));
+  return news.length === 1 ? news[0]?.id : undefined;
+}
+
 /** The coach's ports over the Warden's host: Asks for the open Requests, Conversation for the words, the nudge for the word. */
 export function ferretRequestCoachPorts(
   host: {
@@ -55,12 +67,13 @@ export function ferretRequestCoachPorts(
     readonly ownerHold: RequestCoachPorts['ownerHold'];
     readonly nudge: RequestCoachPorts['nudge'];
   },
-  rest: Pick<RequestCoachPorts, 'memory' | 'record' | 'nowMs'>,
+  rest: Pick<RequestCoachPorts, 'memory' | 'kindMemory' | 'record' | 'nowMs'>,
 ): RequestCoachPorts {
   return {
     allowed: host.allowed,
     fleet: host.fleet,
     hasOpenRequest: async sessionId => await hasOpenQuestion(host.asks, sessionId as FerretId),
+    newsOnlyRequest: async sessionId => await ferretNewsOnlyRequest(host.asks, sessionId as FerretId),
     lastWords: async sessionId => await ferretLastWords(host.conversation, sessionId as FerretId),
     ownerHold: host.ownerHold,
     nudge: host.nudge,

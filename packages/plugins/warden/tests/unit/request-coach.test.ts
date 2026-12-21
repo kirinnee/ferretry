@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  COACH_KIND_KEEP,
   COACH_WITHDRAWN_PAUSE_MS,
   type CoachLastWords,
   type RequestCoachPorts,
@@ -19,14 +20,22 @@ const QUESTION = 'I have the fix ready.\n\nShall I open the PR now or wait for y
 const idle = (id = 'ryu', over: Partial<WardenSessionView['state']> = {}): WardenSessionView =>
   session({ id, state: { turnState: 'your-turn', turnStateAt: ENDED, ...over } });
 
+/** A ferret with an ask of its own open: the fleet view reads it as awaiting its question since the ask opened. */
+const asking = (id = 'ryu', at = ENDED): WardenSessionView =>
+  session({ id, status: 'awaiting_question', state: { turnState: 'needs-input', turnStateAt: at } });
+
 function stand(fleet: readonly WardenSessionView[] = [idle()]) {
   const world = {
     allowed: true,
     fleet,
     open: new Set<string>(),
+    /** Ferret → the id of its open Request that is only news. */
+    news: new Map<string, string>(),
+    kindUnreadable: false,
+    kindMemory: {} as Record<string, readonly string[]>,
     words: new Map<string, CoachLastWords | undefined>([['ryu', { text: QUESTION }]]),
     hold: undefined as string | undefined,
-    unreadable: undefined as 'open' | 'words' | 'hold' | 'fleet' | undefined,
+    unreadable: undefined as 'open' | 'words' | 'hold' | 'fleet' | 'news' | undefined,
     refuseSend: false,
     /** The word had to wait in the queue and was taken back. */
     withdraw: false,
@@ -49,6 +58,10 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     hasOpenRequest: async id => {
       if (world.unreadable === 'open') throw new Error('asks unreadable');
       return world.open.has(id);
+    },
+    newsOnlyRequest: async id => {
+      if (world.unreadable === 'news') throw new Error('asks unreadable');
+      return world.news.get(id);
     },
     lastWords: async id => {
       if (world.unreadable === 'words') throw new Error('transcript unreadable');
@@ -77,6 +90,15 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
         const moved = world.afterWrite;
         world.afterWrite = undefined;
         moved?.();
+      },
+    },
+    kindMemory: {
+      read: async () => {
+        if (world.kindUnreadable) throw new Error('state unreadable');
+        return world.kindMemory;
+      },
+      write: async next => {
+        world.kindMemory = { ...next };
       },
     },
     record: type => {
@@ -125,6 +147,97 @@ describe('the request coach', () => {
     should((await coach.look()).checked).eql(['ryu']);
     should(world.sent).have.length(0);
     should(world.memory.ryu).eql([ENDED, 'checked']);
+  });
+
+  it('should tell a ferret whose open Request is only news to send it to the Inbox, once per ask', async () => {
+    const { world, coach } = stand([asking()]);
+    world.open.add('ryu');
+    world.news.set('ryu', 'A1');
+    should((await coach.look()).coached).eql(['ryu']);
+    should(world.sent).have.length(1);
+    should(world.sent[0]?.message).containEql('fy notify');
+    should(world.sent[0]?.message).containEql('fy agenda dismiss');
+    should(world.kindMemory.A1).eql(['claimed']);
+    should(world.memory.ryu).eql([ENDED, 'coached']);
+    // Another turn, the same ask: not told again.
+    world.now = Date.parse(ENDED) + 20 * 60_000;
+    world.fleet = [asking('ryu', '2026-12-19T20:05:00.000Z')];
+    should((await coach.look()).checked).eql(['ryu']);
+    should(world.sent).have.length(1);
+    // A new news ask is told once more.
+    world.news.set('ryu', 'A2');
+    world.fleet = [asking('ryu', '2026-12-19T20:10:00.000Z')];
+    should((await coach.look()).coached).eql(['ryu']);
+    should(world.sent).have.length(2);
+  });
+
+  it('should leave a real Request alone: no news ask means nothing is said', async () => {
+    const { world, coach } = stand();
+    world.open.add('ryu');
+    should((await coach.look()).checked).eql(['ryu']);
+    should(world.sent).have.length(0);
+  });
+
+  it('should say nothing about the wrong kind when the told-asks memory cannot be read', async () => {
+    const { world, coach } = stand([asking()]);
+    world.open.add('ryu');
+    world.news.set('ryu', 'A1');
+    world.kindUnreadable = true;
+    should((await coach.look()).checked).eql(['ryu']);
+    should(world.sent).have.length(0);
+  });
+
+  it('should fail closed, unremembered, when the news read throws, and type nothing at a held ferret', async () => {
+    const broken = stand([asking()]);
+    broken.world.open.add('ryu');
+    broken.world.news.set('ryu', 'A1');
+    broken.world.unreadable = 'news';
+    await broken.coach.look();
+    should(broken.world.sent).have.length(0);
+    should(broken.world.memory).eql({});
+    should(broken.world.events).eql(['fleet.warden_request_coach_unread']);
+    const held = stand([asking()]);
+    held.world.open.add('ryu');
+    held.world.news.set('ryu', 'A1');
+    held.world.hold = 'someone has a terminal of it open';
+    await held.coach.look();
+    should(held.world.sent).have.length(0);
+    should(held.world.kindMemory).eql({});
+  });
+
+  it('should give the ask back when the word could not be typed, and not claim it when the claim cannot be written', async () => {
+    const taken = stand([asking()]);
+    taken.world.open.add('ryu');
+    taken.world.news.set('ryu', 'A1');
+    taken.world.withdraw = true;
+    await taken.coach.look();
+    should(taken.world.kindMemory).eql({});
+    const refused = stand([asking()]);
+    refused.world.open.add('ryu');
+    refused.world.news.set('ryu', 'A1');
+    refused.world.refuseWrite = true;
+    await refused.coach.look();
+    // Nothing is typed; a claim that stands is the quiet side (that ask is never told).
+    should(refused.world.sent).have.length(0);
+  });
+
+  it('should drop the word when the news ask was closed while the claim was written, and keep the told-asks memory bounded', async () => {
+    const closed = stand([asking()]);
+    closed.world.open.add('ryu');
+    closed.world.news.set('ryu', 'A1');
+    closed.world.afterWrite = () => closed.world.news.delete('ryu');
+    should((await closed.coach.look()).failed).eql(['ryu']);
+    should(closed.world.sent).have.length(0);
+    const full = stand([asking()]);
+    full.world.open.add('ryu');
+    full.world.news.set('ryu', 'new');
+    full.world.kindMemory = Object.fromEntries(
+      Array.from({ length: COACH_KIND_KEEP }, (_, at) => [`old${String(at)}`, ['claimed']]),
+    );
+    await full.coach.look();
+    should(Object.keys(full.world.kindMemory)).have.length(COACH_KIND_KEEP);
+    should(full.world.kindMemory.new).eql(['claimed']);
+    should(full.world.kindMemory.old0).be.undefined();
   });
 
   it('should not coach a ferret whose last words are not a question, nor one with none', async () => {

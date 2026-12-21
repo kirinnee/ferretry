@@ -193,3 +193,51 @@ describe('request coaching, through the real Warden', () => {
       w.stop();
     });
 });
+
+describe('the wrong kind of ask, through the real Warden', () => {
+  const raiseNews = async (w: ReturnType<typeof world>, title: string, kind: 'yesno' | 'choice' = 'yesno') => {
+    await w.store.view('f1').raise(
+      {
+        kind,
+        title,
+        why: 'for the record',
+        raisedBy: 'agent',
+        from: 'f1',
+        ...(kind === 'choice' ? { options: [{ label: 'a' }, { label: 'b' }] } : {}),
+      },
+      { requestId: `f1-${kind}-${String(title.length)}` },
+    );
+  };
+
+  it('should tell a ferret whose open ask is only news to send it to the Inbox, once', async () => {
+    const w = world({ text: 'All done.' });
+    await raiseNews(w, 'PR 9 merged');
+    await w.look(5);
+    const told = await w.told();
+    should(told).have.length(1);
+    should(told[0]).containEql('fy notify');
+    w.stop();
+  });
+
+  it('should leave a real ask alone', async () => {
+    const w = world({ text: 'All done.' });
+    await raiseNews(w, 'Merge PR 9?');
+    await raiseNews(w, 'PR 9 merged', 'choice');
+    await w.look(4);
+    should(await w.told()).eql([]);
+    w.stop();
+  });
+
+  for (const [what, options] of [
+    ['a ferret with a lead', { parent: 'boss' }],
+    ['a ferret someone has a terminal of open', { viewers: 1 }],
+    ['a Warden that may not nudge alone', { mayNudge: false }],
+  ] as const)
+    it(`should type nothing about a news ask at ${what}`, async () => {
+      const w = world({ text: 'All done.', ...options });
+      await raiseNews(w, 'PR 9 merged');
+      await w.look(4);
+      should(await w.told()).eql([]);
+      w.stop();
+    });
+});
