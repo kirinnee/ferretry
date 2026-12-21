@@ -46,5 +46,5 @@ export const FerretSettingsReceiptSchema = z.strictObject({
 });
 export type FerretSettingsReceipt = z.infer<typeof FerretSettingsReceiptSchema>;
 
-/** The header that makes a retried change one change (the route generates none: a retry without one is a second request). */
+/** The header that names a request (the route generates none). One still queued or in flight is refused: "still in progress; use a new id". */
 export const FERRET_SETTINGS_REQUEST_ID_HEADER = 'x-fy-request-id';

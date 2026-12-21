@@ -73,6 +73,12 @@ door: a ferret's `fast on` through the settings route, the `ferret_settings` too
 (`POST /v1/ferrets/:id/runtime`) is refused there (`409 runtime_control_refused`, a sentence naming the owner and the
 command) after the owner has been told; only a call with no ferret behind it applies it. The browser's own change is such a call.
 
+**A request id is one request, and it is never joined.** A call may name its request (`x-fy-request-id`). While any control
+of that id is queued, in flight, or its call is still running, the same id for the same ferret — identical or not — is refused
+at once with `request id <id> is still in progress; use a new id`, before anything is held, queued, noticed to the owner or
+waited for, and the original is untouched. A finished id may be used again. There is no retry-joining: a caller that is unsure
+whether its first call landed reads the ferret's state, or asks again under a new id.
+
 **Refusals use the harness's own words.** A model the runtime does not serve, a level the model does not take, a fast mode
 it does not have: refused `422 runtime_control_unsupported` with the catalog's reason, `fy` exits non-zero and the tool
 answers an error — and it is refused **before** it is queued, so a queued change is one that can be applied. A change that

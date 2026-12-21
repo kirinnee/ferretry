@@ -789,7 +789,7 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     expect(messageOf(second)).toContain('ferret stopped');
   });
 
-  it('two overlapping calls with one request id both get the outcome', async () => {
+  it('a second call with the id of one still being driven is refused at once, and the original is applied once', async () => {
     const ports = rig.ports();
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => {
@@ -800,23 +800,31 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
       ...ports,
       control: async (...args) => {
         calls += 1;
-        if (calls === 1) await gate;
+        await gate;
         await ports.control(...args);
       },
     });
     const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    await Promise.resolve();
-    const retry = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    // The retry joins the drive still typing: both are answered once that one drive returns.
+    await until(() => calls > 0);
+    const retry = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
+    expect(retry.status).toBe('rejected');
+    expect(messageOf(retry)).toBe('request id r1 is still in progress; use a new id');
     release();
-    const [a, b] = await Promise.all([settles(first), settles(retry)]);
-    expect(a.status).toBe('fulfilled');
-    expect(b.status).toBe('fulfilled');
-    if (a.status === 'fulfilled') expect(a.value.outcome).toBe('applied');
-    if (b.status === 'fulfilled') expect(b.value.outcome).toBe('applied');
+    const original = await settles(first);
+    expect(original.status === 'fulfilled' && original.value.outcome).toBe('applied');
+    expect(calls).toBe(1);
   });
 
-  it('every path settles: applied, queued, a failed predecessor, a retry', async () => {
+  it('two calls with one id in the same tick: one runs, the other is refused', async () => {
+    const results = await Promise.all([
+      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
+      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
+    ]);
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect(rig.controlled).toHaveLength(1);
+  });
+
+  it('every path settles: applied, queued, a failed predecessor, a reused finished id', async () => {
     const applied = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'p1'));
     expect(applied.status).toBe('fulfilled');
 
@@ -830,11 +838,10 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     expect(messageOf(behind)).not.toContain('hung');
     rig.applyRefuse.clear();
 
-    const retried = await Promise.all([
-      settles(service.change(SELF, 'f1', { effort: 'high' }, 'p4')),
-      settles(service.change(SELF, 'f1', { effort: 'high' }, 'p4')),
-    ]);
-    expect(retried.map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    // A finished id may be used again.
+    const again = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'p4'));
+    const reused = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'p4'));
+    expect([again.status, reused.status]).toEqual(['fulfilled', 'fulfilled']);
   });
 });
 
@@ -843,7 +850,7 @@ const until = async (done: () => boolean): Promise<void> => {
   for (let turn = 0; turn < 200 && !done(); turn += 1) await new Promise<void>(resolve => setTimeout(resolve, 0));
 };
 
-describe('FerretSettingsService: review round 4 (who hears, who joins, who records)', () => {
+describe('FerretSettingsService: review round 4 (who hears, who records)', () => {
   let rig: Rig;
   let service: FerretSettingsService;
   beforeEach(() => {
@@ -876,39 +883,6 @@ describe('FerretSettingsService: review round 4 (who hears, who joins, who recor
     expect(own.value.outcome).toBe('queued');
   });
 
-  it('a retry while the original drive is still running joins it: one drive, both callers see its success', async () => {
-    const ports = rig.ports();
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const inFlight = new Set<string>();
-    let drives = 0;
-    service = new FerretSettingsService({
-      ...ports,
-      control: async (caller, target, request, requestId) => {
-        // The runtime's effect ledger: a second drive of an id that is still being driven is `unsettled`.
-        if (inFlight.has(requestId)) throw new RuntimeControlError('failed', 'unsettled: the first drive is running');
-        inFlight.add(requestId);
-        drives += 1;
-        await gate;
-        await ports.control(caller, target, request, requestId);
-        inFlight.delete(requestId);
-      },
-    });
-    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    await until(() => drives > 0);
-    const retry = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    await until(() => drives > 1);
-    release();
-    const [a, b] = await Promise.all([settles(first), settles(retry)]);
-    expect(drives).toBe(1);
-    expect(a.status).toBe('fulfilled');
-    expect(b.status).toBe('fulfilled');
-    if (a.status === 'fulfilled') expect(a.value.outcome).toBe('applied');
-    if (b.status === 'fulfilled') expect(b.value.outcome).toBe('applied');
-  });
-
   it('a control a fold discards after its queued receipt went out leaves the reason in the ferret’s history', async () => {
     rig.busy = true;
     const first = await service.change(SELF, 'f1', { effort: 'low' }, 'rA');
@@ -934,7 +908,7 @@ describe('FerretSettingsService: review round 4 (who hears, who joins, who recor
   });
 });
 
-describe('FerretSettingsService: review round 5 (one id, one change)', () => {
+describe('FerretSettingsService: review round 5 (a live id is refused)', () => {
   let rig: Rig;
   let service: FerretSettingsService;
   beforeEach(() => {
@@ -943,7 +917,7 @@ describe('FerretSettingsService: review round 5 (one id, one change)', () => {
     service = new FerretSettingsService(rig.ports());
   });
 
-  it('a request id reused for a different change while its drive runs is refused at once, and the original is untouched', async () => {
+  it('a request id reused while its drive runs is refused at once, and the original is untouched', async () => {
     const ports = rig.ports();
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => {
@@ -960,10 +934,9 @@ describe('FerretSettingsService: review round 5 (one id, one change)', () => {
     });
     const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
     await until(() => drives > 0);
-    // The other change is refused while the first drive is still typing — it is not left to share the first outcome.
     const other = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'r1'));
     expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe('request id r1 is already in use for a different change');
+    expect(messageOf(other)).toBe('request id r1 is still in progress; use a new id');
     release();
     const original = await settles(first);
     expect(original.status).toBe('fulfilled');
@@ -975,46 +948,27 @@ describe('FerretSettingsService: review round 5 (one id, one change)', () => {
     expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
   });
 
-  it('a request id reused for a different change while its control is queued is refused, and the queue keeps the first', async () => {
+  it('a request id reused while its control is queued is refused, and the queue keeps the first', async () => {
     rig.busy = true;
     const first = await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
     expect(first.outcome).toBe('queued');
     const other = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'r1'));
     expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe('request id r1 is already in use for a different change');
+    expect(messageOf(other)).toBe('request id r1 is still in progress; use a new id');
     rig.busy = false;
     await service.turnEnded(SELF);
     expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
   });
 
-  it('the same id and the same change from two callers still share one outcome', async () => {
-    const results = await Promise.all([
-      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
-      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
-    ]);
-    expect(results.map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
-    expect(rig.controlled).toHaveLength(1);
-  });
-
-  it('a control a fold discards leaves its history row even when a retry of it is the one waiting', async () => {
+  it('the same id from another ferret is its own request', async () => {
     rig.busy = true;
-    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'rA')).outcome).toBe('queued');
-    // The retry of rA is being driven (the pane answers busy) when a later ask for another effort arrives and replaces it.
-    rig.onBusy = async () => {
-      rig.onBusy = undefined;
-      await service.change(undefined, 'f1', { effort: 'high' }, 'rB');
-    };
-    const retry = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'rA'));
-    expect(retry.status).toBe('rejected');
-    const rows = rig.rows().filter(row => row.event === 'control.settings_discarded');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.data.change).toEqual({ effort: 'low' });
-    expect(rows[0]?.data.by).toBe('f1');
-    expect(String(rows[0]?.data.reason)).toContain('replaced by a later request');
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    const other = await settles(service.change(HELPER, 'f3', { effort: 'low' }, 'r1'));
+    expect(other.status).toBe('fulfilled');
   });
 });
 
-describe('FerretSettingsService: review round 6 (the whole change is remembered)', () => {
+describe('FerretSettingsService: review round 6 (a split request keeps its id live)', () => {
   let rig: Rig;
   let service: FerretSettingsService;
   beforeEach(() => {
@@ -1043,14 +997,14 @@ describe('FerretSettingsService: review round 6 (the whole change is remembered)
     };
   }
 
-  it('a split request whose model applied and effort is queued refuses a same-id retry that changes only the model', async () => {
+  it('a split request whose model applied and effort is queued refuses a same-id ask that changes only the model', async () => {
     const pane = splitRig();
     const first = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
     expect(first.outcome).toBe('queued');
     expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([[{ action: 'model', model: 'haiku' }, 'r1:0']]);
     const other = await settles(service.change(SELF, 'f1', { model: 'opus', effort: 'low' }, 'r1'));
     expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe('request id r1 is already in use for a different change');
+    expect(messageOf(other)).toBe('request id r1 is still in progress; use a new id');
     // The refusal touched nothing: the queued effort is still there and the other model was never typed.
     pane.open();
     await service.turnEnded(SELF);
@@ -1060,11 +1014,9 @@ describe('FerretSettingsService: review round 6 (the whole change is remembered)
     ]);
   });
 
-  it('the same id with the same whole change is still one change, and a finished id may be used again', async () => {
+  it('a finished id may be used again', async () => {
     const pane = splitRig();
     await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
-    const retry = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
-    expect(retry.status).toBe('fulfilled');
     pane.open();
     await service.turnEnded(SELF);
     // Everything of r1 has settled: the id names a new change now.
