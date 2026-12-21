@@ -133,3 +133,11 @@ export function recordFieldsOf(value: unknown): RecordFields {
   if (sent.success && sent.data !== undefined) fields.sent = sent.data;
   return fields;
 }
+
+/**
+ * Whether a harness key is one of Ferretry's own (`ferretry-free`, `ferretry-strict`). Only their records can name an app or
+ * carry the call id an app pairs with: another harness's record never reaches an app, whatever it says. The `tail` half of the
+ * runner's record file reads this to decide which harness may use the format that names apps.
+ */
+export const isFerretryHarness = (harness: string): boolean =>
+  harness === 'ferretry-free' || harness === 'ferretry-strict';
