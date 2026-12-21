@@ -1,5 +1,7 @@
 import type { TailImplementation } from '@ferretry/kernel/contract';
 import type { ChannelKind } from './send.ts';
+import type { RowsHalf } from './rows.ts';
+import type { TailFile } from './tail-file.ts';
 import type { Translator } from './translator.ts';
 
 export * from './channel.ts';
@@ -9,6 +11,7 @@ export * from './feed.ts';
 export * from './link.ts';
 export * from './record-fields.ts';
 export * from './registers.ts';
+export * from './rows.ts';
 export * from './send.ts';
 export * from './send-wire.ts';
 export * from './tail-file.ts';
@@ -23,5 +26,12 @@ export * from './unified.ts';
 export type FerretTailImplementation = TailImplementation<Translator<unknown>> & {
   readonly translator: Translator<unknown>;
   readonly channels?: readonly ChannelKind[];
+  /**
+   * Set by a half that reads a record file of this format instead of a harness's own transcript ({@link TailFile.format}):
+   * it is found by this name alone, never by a harness's.
+   */
+  readonly format?: string;
+  /** Set by a half whose harness keeps its conversation in a database ({@link TailFile.session}): the Tail host reads it read-only. */
+  readonly rows?: RowsHalf;
 };
 export { HOST_START_GRAMMAR } from './start-wire.ts';

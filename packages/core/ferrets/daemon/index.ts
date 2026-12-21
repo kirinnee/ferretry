@@ -146,6 +146,8 @@ const ANNOUNCE_SLICE = 100;
 const RESERVATIONS_WORKER_URL = new URL('./workers/reservations.worker.ts', import.meta.url);
 /** The lineage index's database thread (`workers/lineage.worker.ts`; embedded in the binary by its declaration). */
 const LINEAGE_WORKER_URL = new URL('./workers/lineage.worker.ts', import.meta.url);
+/** The Tail host's reader of a harness's own database (`workers/tail-rows.worker.ts`; the Tail host's own program starts it, this only declares it so the binary embeds it and `fyd --check` probes it). */
+const TAIL_ROWS_WORKER_URL = new URL('./workers/tail-rows.worker.ts', import.meta.url);
 
 function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest> {
   const { kernel, hooks, needs } = ctx;
@@ -1250,6 +1252,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
 
 /** Ferrets' daemon half (§2.2). */
 export default implementDaemon(manifest, {
-  workers: { reservations: RESERVATIONS_WORKER_URL, lineage: LINEAGE_WORKER_URL },
+  workers: { reservations: RESERVATIONS_WORKER_URL, lineage: LINEAGE_WORKER_URL, 'tail-rows': TAIL_ROWS_WORKER_URL },
   build,
 });

@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { milliseconds } from '@ferretry/std';
 import type {
   BuildHash,
+  HostedProgramContext,
   HostedProgramFactory,
   ProcessEpoch,
   ProcessIdentity,
@@ -79,6 +80,8 @@ export interface TailsLinkPorts {
   readonly say: (line: string) => void;
   readonly programs: readonly HostedProgramFactory[];
   readonly halves: readonly TailImplementation[];
+  /** The worker threads this host may start (its program keeps a blocking read off its own loop). */
+  readonly workers?: NonNullable<HostedProgramContext['workers']>;
   /** The build this host runs: the daemon refuses any other (`host-build-mismatch`). */
   readonly build: BuildHash;
   /** This machine's consent, for the daemon a link is with; absent: nothing can start here. */
@@ -255,6 +258,7 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     identity,
     build: ports.build,
     halves: ports.halves,
+    ...(ports.workers === undefined ? {} : { workers: ports.workers }),
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
     ...(offered === undefined ? {} : { offer: offered }),
     ...(consent === undefined ? {} : { consent }),

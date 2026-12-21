@@ -143,6 +143,7 @@ describe('where a folder may not be allowed', () => {
       '/home/box/.ferretry/fleet/homes',
       '/home/box/.ferretry/state/copilot/agent-homes',
       '/home/box/.ferretry/state/kiro/agent-homes',
+      '/home/box/.ferretry/state/opencode/agent-homes',
       '/srv/claude',
     ]);
   });

@@ -35,6 +35,14 @@ function homeOf(roots: readonly string[], file: string): { root: string; rel: st
   for (const root of roots) {
     const base = root.endsWith(sep) ? root : `${root}${sep}`;
     if (!file.startsWith(base) || file.length === base.length) continue;
+    // A prefix is not a containment: `<home>/../elsewhere` starts with the home. Every part beneath it must be a plain name.
+    if (
+      file
+        .slice(base.length)
+        .split(sep)
+        .some(part => part === '' || part === '.' || part === '..')
+    )
+      continue;
     if (best === undefined || root.length > best.root.length) best = { root, rel: file.slice(base.length) };
   }
   return best;

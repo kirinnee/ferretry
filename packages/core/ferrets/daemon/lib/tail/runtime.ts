@@ -50,6 +50,7 @@ const checkpointSchema = z.object({
       offset: offsetSchema,
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
+      reader: z.string().max(4096).optional(),
       file: z.string().max(4096).optional(),
       discarding: z.boolean().optional(),
     }),
@@ -170,6 +171,10 @@ export interface TailRuntime<E> extends SendPort {
   position(file: string, identity?: string): number;
   /** The selected transcript in the saved checkpoint, recovered before following a different desired path. */
   currentFile(): string | undefined;
+  /** The translator cursor the checkpoint holds for a non-file source (`protocol`): where a rows tap reads from. */
+  cursor(source: 'protocol'): string | undefined;
+  /** What the tap that reads `protocol` input last saved beside the cursor (see `SourceInput.reader`): never part of the translator's cursor. */
+  reader(source: 'protocol'): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
   select(file: string): Promise<Result<void, IngestFailure>>;
   /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
@@ -462,6 +467,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       source.source === 'transcript'
         ? (source.identity ?? (source.lost?.why === 'source-unreadable' ? held?.identity : undefined))
         : undefined;
+    // What the tap that reads a protocol source keeps beside the cursor: the new one, or the one already saved.
+    const reader = source.source === 'protocol' ? (source.reader ?? held?.reader) : undefined;
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
     const previous = Object.entries(checkpoint.sources)
@@ -473,7 +480,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
-    const lost = source.source === 'transcript' ? source.lost : undefined;
+    const lost = source.source === 'pane' ? undefined : source.lost;
     if (
       source.source === 'transcript' &&
       lost?.why === 'line-too-large' &&
@@ -493,7 +500,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
                   : [],
               // Missing bytes or an unreadable source invalidate the harness's turn context. The explicit gap replaces it;
               // a fresh translator cursor avoids reporting the same omission again on the next complete line.
-              cursor: '',
+              cursor: source.source === 'protocol' ? (cursor ?? '') : '',
               consumed: lost.why === 'source-unreadable' ? 0 : lost.bytes,
             }
           : deps.translator.translate({ ...input, cursor });
@@ -515,6 +522,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           offset: end,
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
+          ...(reader === undefined ? {} : { reader }),
           ...(source.source === 'transcript' ? { file: source.file } : {}),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
@@ -560,7 +568,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const arrival = source.source === 'pane' ? source.at : instantFromEpochMs(deps.clock.nowMs());
     const changed = staged.apply(maskOps(deps.masker, out.registers), arrival);
     const anchor = JSON.stringify(
-      source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
+      source.source === 'transcript'
+        ? [key, identity ?? null, start]
+        : source.source === 'protocol' && source.incident !== undefined
+          ? [key, input.cursor ?? start, source.incident]
+          : [key, input.cursor ?? start],
     );
     // The send proof of this batch, by the record it shows: one record has at most one proof.
     const proofOf = new Map(out.proofs.map(proof => [proof.recordId, proof]));
@@ -603,7 +615,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       else duplicates += 1;
     }
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
-    if (fresh.length === 0 && merged.length === 0 && (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0) {
+    // An input that asks to be durable is the exception: it is saved before it is answered.
+    const durable = source.source === 'protocol' && source.durable === true;
+    if (
+      !durable &&
+      fresh.length === 0 &&
+      merged.length === 0 &&
+      (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0
+    ) {
       // Nothing changed (the same look again, a repeat of the turn): there is nothing to save, so nothing is written.
       const unchanged = changed.length === 0 && withoutLookCount(next) === withoutLookCount(checkpoint);
       table = staged;
@@ -655,6 +674,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       const ran = await runTranslate(signal => select(file, signal));
       return ran.ok ? ran.value : err(ran.error);
     },
+    cursor: source => checkpoint.sources[source]?.cursor,
+    reader: source => checkpoint.sources[source]?.reader,
     currentFile: () =>
       Object.entries(checkpoint.sources)
         .filter(([key]) => isTranscriptKey(key))
