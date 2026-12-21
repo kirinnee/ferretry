@@ -21,9 +21,9 @@ import type { KeptEntry, KeptOffer } from './kept.ts';
  * here knows about turns, ferrets or the engine.
  */
 
-/** Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). */
-const RATE_WINDOW_MS = 5_000;
-const RATE_LIMIT = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
+/** The backlog an uplink may hold: the nominal 125 units of a 5 s window, with a quarter of headroom (design §3.1). */
+const RATE_HEADROOM = 1.25;
+const RATE_LIMIT = Math.floor((5_000 / UNIT_MS) * RATE_HEADROOM);
 const ISSUED_KEPT = 32;
 /** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
 export const MAX_BUFFERED = 64 * 1024;
@@ -37,39 +37,27 @@ export const toInt16 = (samples: Float32Array): Int16Array => {
 };
 
 /**
- * How many uplink units arrived in the last 5 s: a stream that sends faster than real time is closed. The limit is the base's
- * rolling bound, and it holds as it was during normal operation. Every gap this process MEASURED between two receives (the
- * phone sends a unit every 40 ms, so a longer gap is this process not reading, a tunnel stalling, or the phone not sending) earns
- * catch-up credit for the honest backlog that then arrives at once: the units the gap held. The credits of ALL the gaps that
- * ended inside the window add up (a tunnel that stalls several times in 5 s delivers several honest bursts), and the sum is
- * capped at one window's worth, so the allowance never passes the base plus one window: a stream whose average over the window
- * is real time is never closed for bursts, and one that really sends faster than real time still is (its gaps cannot hold more
- * than it sent). A gap past `SILENT_PHONE_MS` closes the stream as a silent phone regardless.
+ * How fast the uplink may arrive: a stream that sends faster than real time is closed. The allowance is a BACKLOG, never a
+ * refilling pool. It starts at the base's rolling bound ({@link RATE_LIMIT}: one 5 s window of units plus a quarter of
+ * headroom), and it is EARNED only by time that really passed: the units a gap missed (the phone sends one every 40 ms, so a
+ * longer gap is this process not reading, a tunnel stalling, or the phone not sending) come back at the real-time rate, plus
+ * the quarter of headroom. Every admitted unit CONSUMES one, so a sender that sends ahead of real time spends its backlog and
+ * is closed, however its stalls are shaped (a 2.5 s stall delivered as a burst, over and over, is twice real time and runs dry
+ * in about 8 s). It never exceeds one window plus the headroom, and credit that is not used is not kept past that: a stream
+ * that averages real time is never closed for bursts, since the backlog a stall holds is never more than the stall (a gap
+ * past `SILENT_PHONE_MS` closes the stream as a silent phone regardless).
  */
 export class UplinkRate {
-  private readonly arrivals: number[] = [];
-  /** The gaps that ended inside the window, each with the units it held (oldest first). */
-  private readonly credits: { readonly at: number; readonly units: number }[] = [];
+  private backlog = RATE_LIMIT;
   private last: number | undefined;
 
   /** Records one arrival; `false` when the stream is past its allowance. */
   admit(now: number): boolean {
-    if (this.last !== undefined) this.earn(now, Math.floor((now - this.last) / UNIT_MS) - 1);
+    if (this.last !== undefined && now > this.last)
+      this.backlog = Math.min(RATE_LIMIT, this.backlog + ((now - this.last) / UNIT_MS) * RATE_HEADROOM);
     this.last = now;
-    this.arrivals.push(now);
-    while (this.arrivals.length > 0 && (this.arrivals[0] ?? now) <= now - RATE_WINDOW_MS) this.arrivals.shift();
-    while (this.credits.length > 0 && (this.credits[0]?.at ?? now) <= now - RATE_WINDOW_MS) this.credits.shift();
-    const credit = Math.min(
-      RATE_LIMIT,
-      this.credits.reduce((sum, each) => sum + each.units, 0),
-    );
-    return this.arrivals.length <= RATE_LIMIT + credit;
-  }
-
-  /** `missed` units' worth of silence just ended: it is credited for one window, whatever else is credited. */
-  private earn(now: number, missed: number): void {
-    const units = Math.min(missed, RATE_LIMIT);
-    if (units > 0) this.credits.push({ at: now, units });
+    this.backlog -= 1;
+    return this.backlog >= 0;
   }
 }
 

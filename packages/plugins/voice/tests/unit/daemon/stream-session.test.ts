@@ -717,7 +717,7 @@ describe('the voice stream: malformed is fatal', () => {
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
-  test('with no stall the bound is the base: the 157th unit in 5 s trips, however the time before it was spent', async () => {
+  test('with no stall the bound is the base: the 157th unit at once trips, however the time before it was spent', async () => {
     const r = await rig();
     r.start(test_);
     const unit = uplink('clean');
@@ -726,14 +726,16 @@ describe('the voice stream: malformed is fatal', () => {
     r.stream.fromClient(unit);
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
 
-    // Real-time cadence earns nothing: a 156-unit burst after a normal run of 40 ms units still trips at 157 in the window.
+    // Real-time cadence neither spends nor adds to it: after a normal run of 40 ms units the backlog is the base less the unit just sent, so 155 at once pass and the 156th trips.
     const steady = await rig();
     steady.start(test_);
     for (let index = 0; index < 50; index += 1) {
       await steady.clock.advance(40);
       steady.stream.fromClient(unit);
     }
-    for (let index = 0; index < 120; index += 1) steady.stream.fromClient(unit);
+    for (let index = 0; index < 155; index += 1) steady.stream.fromClient(unit);
+    expect(steady.closes).toEqual([]);
+    steady.stream.fromClient(unit);
     expect(steady.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
@@ -754,49 +756,64 @@ describe('the voice stream: malformed is fatal', () => {
     expect(r.closes).toEqual([]);
   });
 
-  test('the credit is every measured stall: the stalls inside one window add up, and the sum is capped at one window', async () => {
+  test('the credit is a backlog, not an allowance: a sender at twice real time is closed within 10 s, however its stalls are shaped', async () => {
     const unit = uplink('clean');
-    // A 4 s gap earns 99 units: the base 156 plus 99 is the most one window takes; one more trips.
-    const one = await rig();
-    one.start(test_);
-    one.stream.fromClient(unit);
-    await one.clock.advance(4_000);
-    for (let index = 0; index < 254; index += 1) one.stream.fromClient(unit);
-    expect(one.closes).toEqual([]);
-    one.stream.fromClient(unit);
-    expect(one.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+    // Reviewer probe (PR 4015 round 1): a stall of 2.5 s (62 units missed) delivered as a burst of 125 units, over and over (twice real time). Every
+    // gap earned credit that the burst's own base allowance never spent, so 6,000 of 6,000 units were accepted over two minutes.
+    const cycle = await rig();
+    cycle.start(test_);
+    cycle.stream.fromClient(unit);
+    let accepted = 0;
+    let elapsed = 0;
+    for (let round = 0; round < 48 && cycle.closes.length === 0; round += 1) {
+      await cycle.clock.advance(2_500);
+      elapsed += 2_500;
+      for (let index = 0; index < 125 && cycle.closes.length === 0; index += 1) {
+        cycle.stream.fromClient(unit);
+        if (cycle.closes.length === 0) accepted += 1;
+      }
+    }
+    expect(cycle.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+    expect(elapsed).toBeLessThanOrEqual(10_000);
+    expect(accepted).toBeLessThan(400);
 
-    // A second gap (1 s, 24 units) inside the same window ADDS to the 4 s one: the allowance is the base plus 99 plus 24.
-    const repeated = await rig();
-    repeated.start(test_);
-    repeated.stream.fromClient(unit);
-    await repeated.clock.advance(4_000);
-    for (let index = 0; index < 100; index += 1) repeated.stream.fromClient(unit);
-    await repeated.clock.advance(1_000);
-    for (let index = 0; index < 179; index += 1) repeated.stream.fromClient(unit);
-    expect(repeated.closes).toEqual([]);
-    repeated.stream.fromClient(unit);
-    expect(repeated.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+    // The plain shape: a unit every 20 ms, with no stall at all, is also closed within 10 s.
+    const plain = await rig();
+    plain.start(test_);
+    let sentFor = 0;
+    for (; sentFor < 12_000 && plain.closes.length === 0; sentFor += 20) {
+      await plain.clock.advance(20);
+      plain.stream.fromClient(unit);
+    }
+    expect(plain.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+    expect(sentFor).toBeLessThanOrEqual(10_000);
+  });
 
-    // The sum never passes one window's worth: two 4 s gaps (99 + 99) earn 156, so the window takes 156 + 156, not 156 + 198.
-    const capped = await rig();
-    capped.start(test_);
-    capped.stream.fromClient(unit);
-    await capped.clock.advance(4_000);
-    for (let index = 0; index < 100; index += 1) capped.stream.fromClient(unit);
-    await capped.clock.advance(4_000);
-    for (let index = 0; index < 212; index += 1) capped.stream.fromClient(unit);
-    expect(capped.closes).toEqual([]);
-    capped.stream.fromClient(unit);
-    expect(capped.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  test('the backlog is spent by what it admits: after a stall, the catch-up burst leaves nothing for a second burst', async () => {
+    const unit = uplink('clean');
+    // A 4 s stall holds 100 units; they arrive at once (honest), and the full base is not available a second time at once.
+    const r = await rig();
+    r.start(test_);
+    r.stream.fromClient(unit);
+    await r.clock.advance(4_000);
+    for (let index = 0; index < 100; index += 1) r.stream.fromClient(unit);
+    expect(r.closes).toEqual([]);
+    // 100 more with no time passed is a sender ahead of real time: the base 156 is spent by now.
+    for (let index = 0; index < 100 && r.closes.length === 0; index += 1) r.stream.fromClient(unit);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  });
 
-    // A gap earns at most one window's worth: a 4.9 s gap allows 156 + 121, not 156 + more.
-    const long = await rig();
-    long.start(test_);
-    long.stream.fromClient(unit);
-    await long.clock.advance(4_900);
-    for (let index = 0; index < 400; index += 1) long.stream.fromClient(unit);
-    expect(long.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  test('a backlog never passes one window and does not outlive it: a long quiet stretch earns no more than the base', async () => {
+    const unit = uplink('clean');
+    const r = await rig();
+    r.start(test_);
+    r.stream.fromClient(unit);
+    await r.clock.advance(4_900);
+    // The base 156 is the most a window ever takes in one burst, however long the stall before it: the 157th at once trips.
+    for (let index = 0; index < 156; index += 1) r.stream.fromClient(unit);
+    expect(r.closes).toEqual([]);
+    r.stream.fromClient(unit);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
   test('a tunnel that delivers in bursts but averages real time is never closed (owner call 2026-12-20: 1008 twice in 3 min)', async () => {
