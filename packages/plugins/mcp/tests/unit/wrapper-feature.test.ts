@@ -10,6 +10,7 @@ import {
 } from '../../contract/index.ts';
 import { wrappersFeature, type WrappersKeep } from '../../daemon/features/wrappers/index.ts';
 import { credentialDigest, upstreamDigest } from '../../daemon/lib/wrapper/digest.ts';
+import type { WrapperLaunch } from '../../daemon/lib/wrapper/launch.ts';
 import { FakeClock, FakeLauncher, settle } from '../support/wrapper-fakes.ts';
 
 /** Fake values only, built at run time. */
@@ -23,6 +24,7 @@ interface Options {
   readonly failList?: boolean;
   readonly failBound?: boolean;
   readonly unresolved?: boolean;
+  refused?: boolean;
 }
 
 function rig(options: Options = {}) {
@@ -59,7 +61,7 @@ function rig(options: Options = {}) {
     kernel: kernel as never,
     oauth: {
       renewAhead: async () => undefined,
-      signInRequired: async () => undefined,
+      signInRequired: async () => (options.refused === true ? 'Sign in again.' : undefined),
       accessExpiry: async () => undefined,
     } as never,
     vault: { mintedValue: async () => 'fake-token-a' } as never,
@@ -71,7 +73,11 @@ function rig(options: Options = {}) {
   const keep: WrappersKeep = {
     running: async () => {
       if (options.failList === true) throw new Error('ferrets down');
-      return running.map(id => ({ id, subject: { ferret: id, harness: 'claude-code', folder: `/w/${id}` } as never }));
+      return running.map(id => ({
+        id,
+        launchId: credentialDigest(id),
+        subject: { ferret: id, harness: 'claude-code', folder: `/w/${id}` } as never,
+      }));
     },
     wrappedBy: async subject => {
       if (options.failBound === true) throw new Error('catalog down');
@@ -90,10 +96,112 @@ function rig(options: Options = {}) {
 const behindEvents = (published: ReturnType<typeof rig>['published']) =>
   published.filter(entry => entry.event === McpFerretsBehind).map(entry => entry.payload);
 
-const ask = (feature: ReturnType<typeof rig>['feature'], ferret: string, server = 'a') =>
-  feature.wrappers.endpoint({ server, url: URL_A, access: `ACCESS_${server}`, ferret });
+const ask = async (feature: ReturnType<typeof rig>['feature'], ferret: string, server = 'a') => {
+  const attempt = 'test';
+  feature.wrappers.revokeGrant(server, ferret);
+  const url = await feature.wrappers.endpoint({ server, url: URL_A, access: `ACCESS_${server}`, ferret, attempt });
+  feature.wrappers.commit(ferret, attempt, credentialDigest(ferret));
+  return url;
+};
+
+test('only a matching durable launch commit replaces and persists the prepared grants', async () => {
+  const t = rig({ running: ['f1'] });
+  const subject = { ferret: 'f1', harness: 'claude-code', folder: '/w/f1' } as never;
+  let current: readonly WrapperLaunch[] = [{ id: 'f1', subject, launchId: 'old', launchedAt: 999_999 }];
+  t.feature.keep({ ...t.keep, running: async () => current });
+  await ask(t.feature, 'f1');
+  const attempt = await t.feature.launch.preparing!(subject);
+  await t.feature.launch.endpoint({ server: 'a', url: URL_A, access: 'ACCESS_a' as never, ferret: 'f1', attempt });
+  t.feature.launch.launched!('f1', new Set(['a']), attempt);
+  t.feature.launch.launched!('f1', new Set(['a']));
+  expect(t.feature.wrappers.grants()).toHaveLength(2);
+  await t.feature.committed('missing');
+  await t.feature.committed('f1');
+  expect(t.feature.wrappers.grants()).toHaveLength(2);
+  current = [{ id: 'f1', subject, launchId: 'b'.repeat(64), launchedAt: 1_000_001 }];
+  await t.feature.committed('f1');
+  expect(t.feature.wrappers.grants()).toHaveLength(1);
+  expect(t.feature.wrappers.snapshot().grants[0]?.launchId).toBe('b'.repeat(64));
+  expect(t.launcher.processes[0]!.ofType('revoke')).toHaveLength(1);
+  await t.feature.committed('f1');
+  expect(t.feature.wrappers.grants()).toHaveLength(1);
+  const cold = rig();
+  await cold.feature.launch.preparing!(subject);
+  await cold.feature.committed('f1');
+});
+
+test('a server omitted by preparation never becomes a committed holder, and its running ferret is caught up', async () => {
+  const t = rig({ running: ['f1'] });
+  const subject = { ferret: 'f1', harness: 'claude-code', folder: '/w/f1' } as never;
+  let current: readonly WrapperLaunch[] = [{ id: 'f1', subject, launchId: 'old', launchedAt: 999_999 }];
+  t.feature.keep({ ...t.keep, running: async () => current });
+  const attempt = await t.feature.launch.preparing!(subject);
+  t.launcher.failWith = new Error('cannot start');
+  expect(
+    await t.feature.launch.endpoint({ server: 'a', url: URL_A, access: 'ACCESS_a' as never, ferret: 'f1', attempt }),
+  ).toBeUndefined();
+  t.feature.launch.launched!('f1', new Set(), attempt);
+  current = [{ id: 'f1', subject, launchId: 'b'.repeat(64), launchedAt: 1_000_001 }];
+  await t.feature.committed('f1');
+  expect(t.feature.wrappers.snapshot().grants).toEqual([]);
+  expect(behindEvents(t.published)).toEqual([{ server: 'a', reason: 'moved', ferrets: ['f1'] }]);
+});
 
 describe('the sweep', () => {
+  test('a server whose upstream binding changed ends the old grant even when its name still binds', async () => {
+    const t = rig({ running: ['f1'] });
+    t.feature.keep({
+      ...t.keep,
+      resolve: async () => ({ url: 'https://replacement.example.test/mcp', access: 'NEW_ACCESS' }),
+    });
+    await ask(t.feature, 'f1');
+    await t.clock.advance(MCP_WRAPPER_SWEEP_MS);
+    await t.sweep();
+    expect(t.feature.wrappers.grants()).toEqual([]);
+  });
+
+  test('an absent server ends its grant; a failed server resolution supplies no evidence to end a working grant', async () => {
+    for (const fails of [false, true]) {
+      const t = rig({ running: ['f1'] });
+      t.feature.keep({
+        ...t.keep,
+        resolve: async () => {
+          if (fails) throw new Error('unreadable configuration');
+          return undefined;
+        },
+      });
+      await ask(t.feature, 'f1');
+      await t.clock.advance(MCP_WRAPPER_SWEEP_MS);
+      await t.sweep();
+      expect(t.feature.wrappers.grants()).toHaveLength(fails ? 1 : 0);
+    }
+  });
+  test('a sweep cannot revoke a replacement grant created while it reads launch bindings', async () => {
+    const t = rig({ running: ['f1'] });
+    let read!: () => void;
+    let release!: () => void;
+    t.feature.keep({
+      ...t.keep,
+      wrappedBy: async () => {
+        read();
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        return new Set();
+      },
+    });
+    await ask(t.feature, 'f1');
+    await t.clock.advance(MCP_WRAPPER_SWEEP_MS);
+    const reading = new Promise<void>(resolve => {
+      read = resolve;
+    });
+    const sweeping = t.sweep();
+    await reading;
+    await ask(t.feature, 'f1');
+    release();
+    await sweeping;
+    expect(t.feature.wrappers.grants()).toHaveLength(1);
+  });
   test('is a kernel job every 30 seconds', () => {
     const { jobs } = rig();
     expect(jobs).toHaveLength(1);
@@ -152,6 +260,52 @@ describe('the sweep', () => {
 });
 
 describe('boot', () => {
+  test('a restart between endpoint preparation and commit names the running ferret for catch-up', async () => {
+    const t = rig({ running: ['f1'] });
+    t.feature.keep(t.keep);
+    const subject = { ferret: 'f1', harness: 'claude-code', folder: '/w/f1' } as never;
+    const attempt = await t.feature.launch.preparing!(subject);
+    await t.feature.launch.endpoint({ server: 'a', url: URL_A, access: 'ACCESS_a' as never, ferret: 'f1', attempt });
+    t.feature.launch.launched!('f1', new Set(['a']), attempt);
+    expect(t.feature.wrappers.snapshot().grants).toEqual([]);
+    const restarted = rig({ running: ['f1'], saved: t.feature.wrappers.snapshot() });
+    restarted.feature.keep(restarted.keep);
+    await restarted.feature.boot();
+    expect(restarted.feature.wrappers.grants()).toEqual([]);
+    expect(behindEvents(restarted.published)).toEqual([{ server: 'a', reason: 'moved', ferrets: ['f1'] }]);
+  });
+  test('a saved grant is never restored to a superseded launch or an unbound server', async () => {
+    const saved: McpWrapperGrantsFile = {
+      format: 1,
+      ports: { a: 41000 },
+      grants: [
+        {
+          server: 'a',
+          ferret: 'f1',
+          upstreamDigest: upstreamDigest(URL_A),
+          grantDigest: credentialDigest(credentialOf(1)),
+          grantedAt: 5,
+          launchId: 'a'.repeat(64),
+        } as never,
+      ],
+    };
+    for (const launchId of ['b'.repeat(64), 'a'.repeat(64)]) {
+      const t = rig({ saved, bound: new Map([['f1', new Set()]]) });
+      t.feature.keep({
+        ...t.keep,
+        running: async () => [
+          {
+            id: 'f1',
+            launchId,
+            subject: { ferret: 'f1', harness: 'claude-code', folder: '/w/f1' } as never,
+          },
+        ],
+      });
+      await t.feature.boot();
+      await settle();
+      expect(t.launcher.processes).toHaveLength(0);
+    }
+  });
   const saved = (ferret = 'f1'): McpWrapperGrantsFile => ({
     format: 1,
     ports: { a: 40_100 },
@@ -160,6 +314,7 @@ describe('boot', () => {
         server: 'a',
         upstreamDigest: upstreamDigest(URL_A),
         ferret,
+        launchId: credentialDigest(ferret),
         grantDigest: credentialDigest(credentialOf(1)),
         grantedAt: 9,
       },
@@ -167,6 +322,7 @@ describe('boot', () => {
         server: 'gone',
         upstreamDigest: upstreamDigest(URL_A),
         ferret,
+        launchId: credentialDigest(ferret),
         grantDigest: credentialDigest(credentialOf(2)),
         grantedAt: 9,
       },
@@ -246,6 +402,64 @@ describe('boot', () => {
 });
 
 describe('ferrets behind', () => {
+  test('a pending replacement grant does not hide the running launch that still lacks this server', async () => {
+    const t = rig({ running: ['f1'] });
+    t.feature.keep(t.keep);
+    const subject = { ferret: 'f1', harness: 'claude-code', folder: '/w/f1' } as never;
+    const attempt = await t.feature.launch.preparing!(subject);
+    await t.feature.launch.endpoint({ server: 'a', url: URL_A, access: 'ACCESS_a' as never, ferret: 'f1', attempt });
+    t.feature.signInFinished('a');
+    await settle();
+    expect(behindEvents(t.published)).toEqual([{ server: 'a', reason: 'signed-in', ferrets: ['f1'] }]);
+  });
+  test('provider refusal survives token handover until the finished sign-in publishes catch-up', async () => {
+    const options: Options = { running: ['f1'], refused: true };
+    const t = rig(options);
+    t.feature.keep(t.keep);
+    await ask(t.feature, 'f1');
+    options.refused = false;
+    t.feature.signInChanged('a');
+    await settle();
+    t.feature.signInFinished('a');
+    await settle();
+    expect(behindEvents(t.published)).toEqual([{ server: 'a', reason: 'signed-in', ferrets: ['f1'] }]);
+    expect(t.feature.wrappers.grants()).toHaveLength(1);
+  });
+
+  test('catch-up acknowledges only the affected ferrets whose bindings could actually be read and published', async () => {
+    const options: Options = { running: ['f1', 'f2'], refused: true };
+    const t = rig(options);
+    await ask(t.feature, 'f1');
+    await ask(t.feature, 'f2');
+    t.feature.keep({
+      ...t.keep,
+      wrappedBy: async subject => {
+        if (subject.ferret === 'f2') throw new Error('unreadable');
+        return new Set(['a']);
+      },
+    });
+    options.refused = false;
+    t.feature.signInFinished('a');
+    await settle();
+    expect(behindEvents(t.published)).toEqual([{ server: 'a', reason: 'signed-in', ferrets: ['f1'] }]);
+    expect(t.feature.wrappers.holders('a').get('f2')?.refused).toBe(true);
+    t.feature.keep(t.keep);
+    await t.sweep();
+    expect(behindEvents(t.published).at(-1)).toEqual({ server: 'a', reason: 'signed-in', ferrets: ['f2'] });
+  });
+
+  test('explicit sign-out persists the end of every grant and the next sign-in catches up its holders', async () => {
+    const t = rig({ running: ['f1'] });
+    t.feature.keep(t.keep);
+    await ask(t.feature, 'f1');
+    await t.feature.signedOut('a', { component: 'a', signedOut: true } as never);
+    await settle();
+    expect(t.feature.wrappers.grants()).toEqual([]);
+    expect((t.written.at(-1) as McpWrapperGrantsFile).grants).toEqual([]);
+    t.feature.signInFinished('a');
+    await settle();
+    expect(behindEvents(t.published)).toEqual([{ server: 'a', reason: 'signed-in', ferrets: ['f1'] }]);
+  });
   test('a sign-in that FINISHES names the running ferrets that carry the server and hold no grant', async () => {
     const t = rig({ running: ['f1', 'f2', 'f3'], bound: new Map([['f3', new Set(['other'])]]) });
     t.feature.keep(t.keep);

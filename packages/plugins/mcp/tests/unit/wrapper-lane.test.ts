@@ -33,6 +33,13 @@ function rig(held: Awaited<ReturnType<WrapperTokens['current']>> = { token: 'fak
 }
 
 describe('a ferret’s address', () => {
+  test('a sign-in during an existing start joins that start instead of spawning a second wrapper', async () => {
+    const { lane, launcher } = rig();
+    const address = lane.endpoint('f1');
+    await lane.changed();
+    expect(await address).toBeDefined();
+    expect(launcher.processes).toHaveLength(1);
+  });
   test('starts the wrapper, tells it what to proxy, grants the ferret’s credential and hands it the token', async () => {
     const { lane, launcher } = rig();
     const url = await lane.endpoint('f1');
@@ -48,7 +55,8 @@ describe('a ferret’s address', () => {
   test('every launch gets its own address, the ferret’s earlier one stops opening, and one process serves them all', async () => {
     const { lane, launcher } = rig();
     expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
-    expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
+    expect(await lane.endpoint('f1', 'replacement')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
+    lane.commit('f1', 'replacement', credentialDigest('committed-launch'));
     expect(await lane.endpoint('f2')).toBe(`http://127.0.0.1:41000/w/${credentialOf(3)}`);
     expect(launcher.processes).toHaveLength(1);
     expect(lane.hasFerret('f2')).toBe(true);

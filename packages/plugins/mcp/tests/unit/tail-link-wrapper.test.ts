@@ -8,6 +8,8 @@ import {
   TOKEN_STAYS_HERE,
 } from '../../daemon/lib/tail/link-wrapper.ts';
 import { answered, type Call, linkRig, refusedBy } from '../support/tail-link-rig.ts';
+import { chosenWrapperLauncher } from '../../daemon/adapters/link-launcher.ts';
+import { FakeLauncher } from '../support/wrapper-fakes.ts';
 
 const TOKEN = 'invented-token-0123456789';
 const rig = linkRig;
@@ -26,6 +28,60 @@ const exitOf = (p: { exited: Promise<number | null | 'unconfirmed'> }) =>
   Promise.race([p.exited, Promise.resolve('pending' as const)]);
 
 describe('the wrapper launcher over the Tail host link', () => {
+  test('the daemon launcher exposes boot cleanup without requiring a restored or new grant', async () => {
+    const t = rig();
+    const chosen = chosenWrapperLauncher({
+      hosted: {
+        peer: () => t.link.peer(),
+        onState: (_kind: string, listener: Parameters<typeof t.link.onState>[0]) => t.link.onState(listener),
+      } as never,
+      clock: t.clock,
+      say: line => t.said.push(line),
+      fallback: new FakeLauncher(),
+    });
+    await chosen.boot?.();
+    expect(t.resets).toHaveLength(1);
+    expect(t.calls).toEqual([]);
+    chosen.close();
+    t.launcher.close();
+  });
+  test('boot ends leftovers even when there are no grants and no wrapper to warm', async () => {
+    const t = rig();
+    await t.launcher.boot();
+    expect(t.resets).toHaveLength(1);
+    expect(t.calls).toEqual([]);
+  });
+
+  test('a boot reset is retried without grants; only a positive reset releases a blocked wrapper', async () => {
+    const t = rig();
+    t.byMethod.set('mcp.wrapper.reset', () => refusedBy('busy'));
+    await t.launcher.boot();
+    const blocked = t.start();
+    await t.settle();
+    expect(await blocked.exited).toBe('unconfirmed');
+    expect(t.calls).toEqual([]);
+    t.byMethod.set('mcp.wrapper.reset', () => answered);
+    await t.clock.advance(1_000);
+    expect(await blocked.confirmed).toBeNull();
+    expect(t.calls).toEqual([]);
+    t.start();
+    await t.settle();
+    expect(methods(t.calls)).toEqual(['mcp.wrapper.start']);
+    t.launcher.close();
+  });
+
+  test('boot cleanup also runs when the host arrives later, and a closed launcher cancels its retry', async () => {
+    const t = rig({ state: 'stopped' });
+    await t.launcher.boot();
+    expect(t.resets).toEqual([]);
+    t.byMethod.set('mcp.wrapper.reset', () => Promise.reject(new Error('link lost')));
+    t.state('up');
+    await t.settle();
+    expect(t.resets).toHaveLength(1);
+    t.launcher.close();
+    await t.clock.advance(1_000);
+    expect(t.resets).toHaveLength(1);
+  });
   test('starts the wrapper in the host, feeds its commands in order, and hears its events and its exit', async () => {
     const t = rig();
     const process = t.start();
@@ -75,6 +131,8 @@ describe('the wrapper launcher over the Tail host link', () => {
     const running = t.start();
     await t.settle();
     t.state('draining');
+    expect(await exitOf(running)).toBe('pending');
+    t.state('restarting');
     expect(await running.exited).toBeNull();
     const waiting = t.start();
     expect(waiting).toBeDefined();
@@ -149,13 +207,13 @@ describe('the wrapper launcher over the Tail host link', () => {
     expect(t.calls).toEqual([]);
   });
 
-  test('a host that will not reset is said, does not stop the start, and is asked again at the next start', async () => {
+  test('a host that will not reset blocks the start and is asked again at the next start', async () => {
     const t = rig();
     t.byMethod.set('mcp.wrapper.reset', () => refusedBy('Busy.'));
     t.start();
     await t.settle();
     expect(t.said).toEqual(['the Tail host would not end the wrappers an earlier daemon left: Busy.']);
-    expect(methods(t.calls)).toEqual(['mcp.wrapper.start']);
+    expect(methods(t.calls)).toEqual([]);
     t.byMethod.set('mcp.wrapper.reset', () => answered);
     t.start();
     await t.settle();
@@ -169,7 +227,7 @@ describe('the wrapper launcher over the Tail host link', () => {
     t.byMethod.set('mcp.wrapper.reset', () => Promise.reject(new Error('link lost')));
     t.start();
     await t.settle();
-    expect(methods(t.calls)).toEqual(['mcp.wrapper.start']);
+    expect(methods(t.calls)).toEqual([]);
     t.byMethod.set('mcp.wrapper.reset', () => answered);
     t.start();
     await t.settle();
@@ -380,6 +438,17 @@ describe('where each start runs', () => {
   test('a host that is up but is not there is not available', () => {
     const t = rig({ noPeer: true });
     expect(t.launcher.available).toBe(false);
+  });
+
+  test('a draining host has not confirmed its old wrappers gone, so the fallback cannot replace one', () => {
+    const t = rig({ state: 'draining' });
+    const { fallback, started } = fallbackDouble();
+    const chosen = new HostOrSpawnLauncher(t.launcher, fallback);
+    expect(() => chosen.start(() => undefined)).toThrow('confirmed');
+    expect(started).toEqual([]);
+    t.state('stopped');
+    chosen.start(() => undefined);
+    expect(started).toEqual(['daemon']);
   });
 });
 
