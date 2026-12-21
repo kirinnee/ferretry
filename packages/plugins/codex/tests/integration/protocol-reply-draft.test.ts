@@ -16,7 +16,7 @@ async function until(predicate: () => boolean | Promise<boolean>): Promise<void>
   }
 }
 
-test('a refused resume bounds each draft read while the shared connection retries and later recovers', async () => {
+test('a refused protocol attachment bounds each draft read while the shared connection retries and later recovers', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'codex-draft-refused-'));
   const server = await FakeAppServer.start(join(dir, 'app.sock'));
   const proxy = fakeProxy(server);
@@ -28,10 +28,17 @@ test('a refused resume bounds each draft read while the shared connection retrie
     box.channel('protocol');
     const harness = box.build();
     const spec = { ...box.spec(), runtime: 'runtime' };
-    await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+    await harness.start(spec, box.runner, {} as RunSpec['env']);
     box.files.set(
       `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
-      JSON.stringify({ type: 'session_meta', payload: { id: threadId, cwd: spec.folder } }) + '\n',
+      JSON.stringify({
+        type: 'session_meta',
+        payload: {
+          id: threadId,
+          cwd: spec.folder,
+          runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`],
+        },
+      }) + '\n',
     );
     const signal = new AbortController().signal;
     let settled = false;
@@ -146,12 +153,16 @@ test('cold daemon recovery attaches a live launch but refuses its stopped record
   try {
     box.channel('protocol');
     const spec = { ...box.spec(), runtime: 'runtime' };
-    await box.build().resume(spec, box.runner, {} as RunSpec['env'], threadId);
+    await box.build().start(spec, box.runner, {} as RunSpec['env']);
     box.files.set(
       `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
       JSON.stringify({
         type: 'session_meta',
-        payload: { id: threadId, cwd: spec.folder },
+        payload: {
+          id: threadId,
+          cwd: spec.folder,
+          runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`],
+        },
       }) + '\n',
     );
     await box.stopDaemon();
@@ -173,7 +184,7 @@ test('cold daemon recovery attaches a live launch but refuses its stopped record
 }, 15_000);
 
 test.each(['stop', 'credential'] as const)(
-  '%s fences late draft reads, including cold recovery, and resume attaches a new launch',
+  '%s fences late draft reads, including cold recovery; a Normal resume never reattaches protocol',
   async how => {
     const dir = await mkdtemp(join(tmpdir(), 'codex-draft-release-'));
     const server = await FakeAppServer.start(join(dir, 'app.sock'));
@@ -185,13 +196,17 @@ test.each(['stop', 'credential'] as const)(
       box.channel('protocol');
       const harness = box.build() as CodexHarness;
       const spec = { ...box.spec(), runtime: 'runtime' };
-      const started = await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+      const started = await harness.start(spec, box.runner, {} as RunSpec['env']);
       expect(started.ok).toBe(true);
       box.files.set(
         `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
         JSON.stringify({
           type: 'session_meta',
-          payload: { id: threadId, cwd: spec.folder },
+          payload: {
+            id: threadId,
+            cwd: spec.folder,
+            runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`],
+          },
         }) + '\n',
       );
       const signal = new AbortController().signal;
@@ -214,8 +229,10 @@ test.each(['stop', 'credential'] as const)(
       expect(proxy.proxies).toHaveLength(1);
       box.live(true);
       await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
-      await harness.replyDraft!(spec.ferret, signal);
-      await until(() => proxy.proxies.length === 2 && server.resumed.length === 2);
+      expect(box.commands.at(-1)?.command).not.toContain('--remote');
+      expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
+      expect(proxy.proxies).toHaveLength(1);
+      expect(server.resumed).toHaveLength(1);
       await box.stopDaemon();
       await until(() => server.clients === 0);
     } finally {
@@ -242,12 +259,16 @@ test.each(['stop', 'credential'] as const)(
       box.channel('protocol');
       const harness = box.build() as CodexHarness;
       const spec = { ...box.spec(), runtime: 'runtime' };
-      await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+      await harness.start(spec, box.runner, {} as RunSpec['env']);
       box.files.set(
         `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
         JSON.stringify({
           type: 'session_meta',
-          payload: { id: threadId, cwd: spec.folder },
+          payload: {
+            id: threadId,
+            cwd: spec.folder,
+            runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`],
+          },
         }) + '\n',
       );
       held = box.holdNextRead();
@@ -266,9 +287,9 @@ test.each(['stop', 'credential'] as const)(
       expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
       expect(proxy.proxies).toHaveLength(0);
       await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
-      await harness.replyDraft!(spec.ferret, signal);
-      await until(() => server.resumed.includes(threadId));
-      expect(proxy.proxies).toHaveLength(1);
+      expect(box.commands.at(-1)?.command).not.toContain('--remote');
+      expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
+      expect(proxy.proxies).toHaveLength(0);
     } finally {
       held?.release();
       await box.stopDaemon();

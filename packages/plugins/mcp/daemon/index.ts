@@ -33,6 +33,7 @@ import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
 import { repoFilesFeature } from './features/repo-files/index.ts';
 import { adoptRoutes, withAddedServers } from './features/adopt/index.ts';
+import { storedRoutes } from './features/stored/index.ts';
 import { harnessFacts } from './features/harness-facts/index.ts';
 import { neutralMachine } from './features/neutral-launch/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
@@ -567,6 +568,7 @@ export default implementDaemon(manifest, {
         }),
         ...repoFilesRoutes(repoFiles.subsystem),
         ...adoptRoutes({ kernel, vault, runtimes, hostMcp, reach, inventory, documents, folders, realFolder, catalog }),
+        ...storedRoutes({ kernel, runtimes }),
         ...oauthRoutes({
           connections,
           start: (component, request) => oauth.start(component, request),

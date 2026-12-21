@@ -1,5 +1,32 @@
 import { z } from 'zod';
+import { isIP } from 'node:net';
 import type { PublicWebLimits } from '../../../contract/ports/public-web.ts';
+
+/** A declaration is a name, never a URL, port, IP, wildcard or trailing-dot spelling. */
+const allowedHostSchema = z
+  .string()
+  .min(1)
+  .max(253)
+  .transform((value, ctx) => {
+    try {
+      const parsed = new URL(`https://${value}/`);
+      const url = webUrl(parsed.href);
+      if (
+        /[/:*?#@\\\s]/u.test(value) ||
+        [...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+        parsed.hostname.endsWith('.') ||
+        url.hostname.length > 253 ||
+        url.pathname !== '/' ||
+        url.search !== '' ||
+        isIP(url.hostname) !== 0
+      )
+        throw new Error('not an exact DNS name');
+      return url.hostname;
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'an exact DNS host is required' });
+      return z.NEVER;
+    }
+  });
 
 const limitsSchema = z.strictObject({
   maxBytes: z
@@ -19,6 +46,7 @@ const limitsSchema = z.strictObject({
     .max(256)
     .regex(/^[\x20-\x7e]+$/u)
     .optional(),
+  allowedHosts: z.array(allowedHostSchema).max(16).optional(),
 });
 
 export function webLimits(limits: PublicWebLimits): PublicWebLimits {
