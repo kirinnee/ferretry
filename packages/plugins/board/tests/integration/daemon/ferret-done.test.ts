@@ -113,3 +113,21 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
     expect(after.laneId).toBe('done');
   });
 });
+
+describe('a done while the task’s PR is still open', () => {
+  test('is recorded and the task stays at work: only the PR’s end may finish it', async () => {
+    const { host, id, task, signalDone } = await claimed();
+    const linked = await host.request('POST', `/v1/board/tasks/${id}`, {
+      body: { action: 'link', pr: 'https://github.com/acme/widgets/pull/7' },
+      headers: as('ferret:helper'),
+    });
+    expect(linked.status === 200 ? 'ok' : linked.body).toBe('ok');
+
+    await signalDone('PR is up');
+
+    const after = await task();
+    expect(after.work.stage).toBe('work');
+    expect(after.laneId).not.toBe('done');
+    expect(after.work.doneSignalledAt).toBeDefined();
+  });
+});
