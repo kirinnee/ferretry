@@ -144,7 +144,7 @@ describe('the grant card’s list', () => {
     try {
       await settle();
       const kinds = seen.at(-1) ?? [];
-      expect(kinds).toHaveLength(3);
+      expect(kinds).toHaveLength(4);
       expect((await kinds[1]?.list())?.map(each => each.ask)).toEqual(['A7']);
     } finally {
       await mounted.unmount();

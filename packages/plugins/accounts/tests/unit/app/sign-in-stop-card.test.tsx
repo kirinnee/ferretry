@@ -131,7 +131,7 @@ describe('the stopped sign-in kind', () => {
     );
     try {
       await settle();
-      expect(seen.at(-1) ?? []).toHaveLength(3);
+      expect(seen.at(-1) ?? []).toHaveLength(4);
     } finally {
       await mounted.unmount();
     }
