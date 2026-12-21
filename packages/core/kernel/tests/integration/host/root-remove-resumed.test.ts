@@ -80,8 +80,11 @@ async function fixture(descriptorPath: boolean, foreign?: string, extra = 0, var
     if (!to.ok) throw new Error('bad fixture path');
     await root.quarantineRename!(found.value, to.value, identity, undefined, undefined, permit);
   };
-  const removeWith = async (options: { permit?: () => void; beforeDelete?: (relative?: string) => Promise<void> }) =>
-    await root.remove(found.value, { expectedIdentity: identity, ...options });
+  const removeWith = async (options: {
+    onlyIfEmpty?: boolean;
+    permit?: () => void;
+    beforeDelete?: (relative?: string) => Promise<void>;
+  }) => await root.remove(found.value, { expectedIdentity: identity, ...options });
   return { remove, removeWith, move, vetoed, tree: `${worktrees}/tree`, moved: `${worktrees}/.fy-remove-moved` };
 }
 
@@ -219,6 +222,29 @@ for (const [name, descriptorPath, variant] of [
       expect([existsSync(f.tree), existsSync(f.moved)]).toEqual([true, false]);
       await f.move(() => undefined);
       expect([existsSync(f.tree), existsSync(f.moved)]).toEqual([false, true]);
+    },
+  );
+}
+
+for (const descriptorPath of [true, false]) {
+  test.skipIf(process.platform !== 'linux')(
+    `removing an empty folder alone asks the permission last too (descriptor path ${descriptorPath})`,
+    async () => {
+      const f = await fixture(descriptorPath);
+      for (const name of NAMES) await rm(`${f.tree}/${name}`);
+      for (const name of ['a', 'b']) await rm(`${f.tree}/${name}`, { recursive: true });
+      const refused = new Error('no longer authorized');
+      await expect(
+        f.removeWith({
+          onlyIfEmpty: true,
+          permit: () => {
+            throw refused;
+          },
+        }),
+      ).rejects.toBe(refused);
+      expect(existsSync(f.tree)).toBe(true);
+      await f.removeWith({ onlyIfEmpty: true, permit: () => undefined });
+      expect(existsSync(f.tree)).toBe(false);
     },
   );
 }
