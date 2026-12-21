@@ -3349,3 +3349,6 @@ command is not on the list the value reaches the tool's own output with only the
 in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
+
+The closed passkey vocabulary declares both acts with this amendment. Part A builds the reveal routes;
+Part B supplies the export stages, route and sheet. Before Part B is installed, an export act gets no passkey options.

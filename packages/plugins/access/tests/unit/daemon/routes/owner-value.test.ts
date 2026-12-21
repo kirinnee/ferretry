@@ -83,3 +83,21 @@ test('a live staged reveal can receive passkey options', async () => {
   expect(answer.status).toBe(200);
   expect(JSON.parse(answer.body)).toEqual(options);
 });
+
+test('the export act is every-caller vocabulary already, but receives no options before its staged Part B exists', async () => {
+  const service = {
+    stepUpOptions: async () => {
+      throw new Error('no export stage exists');
+    },
+  } as unknown as StepUpService;
+  const routes = stepUpRoutes(service);
+  const answer = await respond(routes, 'POST /v1/step-up/options', {
+    device: phone,
+    body: JSON.stringify({
+      origin: 'https://app.example.test',
+      act: 'export-accounts',
+      subject: `ax_${'1'.repeat(64)}_${'2'.repeat(24)}`,
+    }),
+  });
+  expect(JSON.parse(answer.body).code).toBe('stage_not_found');
+});

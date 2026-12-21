@@ -116,6 +116,7 @@ describe('the owner value authority', () => {
   test('no proof and a proof for another subject are refused even on an unlocked device; a proof is single-use', async () => {
     const { stages, call } = world();
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.revealValue)).toBe(false);
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.exportAccounts)).toBe(false);
     const refused = await claimOwnerValue(call, stages, 'phone', target, 'fleet');
     expect(refused?.status).toBe(403);
     const subject = JSON.parse(refused?.body ?? '{}').demand.subject;

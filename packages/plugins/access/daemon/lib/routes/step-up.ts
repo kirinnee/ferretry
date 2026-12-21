@@ -346,6 +346,9 @@ export function stepUpRoutes(
             value => StepUpOptionsSchema.parse(value),
           );
         }
+        // Part B supplies export stages; until then the named act has no subject to prove.
+        if (body.act === STEP_UP_ACTS.exportAccounts)
+          return errorResponse(404, 'No export is waiting for confirmation.', 'stage_not_found');
         if (body.act === STEP_UP_ACTS.revealValue) {
           const device = sessionDevice(context)?.deviceId;
           const bound =
