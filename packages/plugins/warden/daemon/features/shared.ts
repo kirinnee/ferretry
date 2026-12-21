@@ -100,7 +100,7 @@ export interface WardenBindings {
   loop: WardenSweepLoop<WardenRunView>;
   stopCheck: WardenStopCheck;
   syncMachineReading: () => Promise<void>;
-  /** The one gate of every pass that could act: while an outage is open it skips its tick (`190-offline.feature.ts`). */
+  /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
   outage: OutageGate;
   /** Leaves a screen a rule knows how to leave (`080-prompts.feature.ts`): the hooks trust feature declines Codex's review screen through it, after it has asked. */
   dialogClear: WardenDialogClear;

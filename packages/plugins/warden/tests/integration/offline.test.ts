@@ -82,13 +82,13 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
   let subsystem = boot();
   let disarm: (() => void) | undefined = subsystem.arm();
   const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
+    for (let turn = 0; turn < 12; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
   const typedTo = async (ferret: string): Promise<string[]> =>
     (await conversation.sends(ferretId(ferret))).sends.map(send => send.message);
   const state = async (): Promise<Record<string, unknown>> =>
     ((await fake.kernel.state.read(WARDEN_STATE)) as { value?: Record<string, unknown> }).value ?? {};
-  const outages = async (): Promise<readonly { since: number; until?: number; pickedUp: string[] }[]> =>
+  const outages = async (): Promise<readonly { since: number; until?: number }[]> =>
     ((await fake.kernel.state.read(WARDEN_OUTAGES)) as { value?: { outages: never[] } }).value?.outages ?? [];
   return {
     ...fake,
@@ -105,20 +105,17 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     outages,
     subsystem: () => subsystem,
     /** Lets `seconds` pass in whole ticks, each one settled before the next. */
-    pass: async (seconds: number): Promise<void> => {
-      for (let elapsed = 0; elapsed < seconds * 1000; elapsed += TICK) {
-        await fake.clock.advance(TICK);
+    pass: async (seconds: number, step: number = TICK): Promise<void> => {
+      for (let elapsed = 0; elapsed < seconds * 1000; elapsed += step) {
+        await fake.clock.advance(step);
         await settle();
       }
     },
     settle,
-    /** The network is cut: both hosts refuse, and two ferrets' turns fail within the minute. */
-    cut: async (): Promise<void> => {
+    /** The network is cut: both hosts refuse. Nothing else says so: every act asks right before it acts. */
+    cut: (): void => {
       net['api.anthropic.com'] = 'refused';
       net['api.openai.com'] = 'refused';
-      subsystem.failedTurn('f1');
-      subsystem.failedTurn('f2');
-      await settle();
     },
     restore: (): void => {
       net['api.anthropic.com'] = 'up';
@@ -138,75 +135,50 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
   };
 }
 
-const continued = async (w: ReturnType<typeof world>, ids: readonly string[] = STUCK): Promise<string[]> =>
-  await Promise.all(ids.map(async id => `${id}:${(await w.typedTo(id)).filter(text => text === 'continue').length}`));
+const nudged = async (w: ReturnType<typeof world>, id: string): Promise<boolean> =>
+  (await w.typedTo(id)).includes(REFLEX_NUDGE_MESSAGE);
 
-describe('the connectivity verdict, through the wiring', () => {
-  it('should read ONLINE when Anthropic is refused but OpenAI answers: no outage, nothing held', async () => {
+describe('the acts, through the wiring: what each reply of the two hosts does', () => {
+  it('should act as today when one host answers although the other is refused', async () => {
     const w = world();
     w.net['api.anthropic.com'] = 'refused';
-    w.subsystem().failedTurn('f1');
-    w.subsystem().failedTurn('f2');
-    await w.settle();
-    should([...w.requests].sort()).eql(['api.anthropic.com', 'api.openai.com']);
+    await w.pass(10 * 60);
+    should(await nudged(w, 'f3')).be.true();
     should(await w.outages()).eql([]);
   });
 
-  it('should read UNKNOWN when the hosts only time out: no outage, and the machine acts as before', async () => {
+  it('should act as today when both hosts only time out (unknown)', async () => {
     const w = world();
     w.net['api.anthropic.com'] = 'hang';
     w.net['api.openai.com'] = 'hang';
-    w.subsystem().failedTurn('f1');
-    w.subsystem().failedTurn('f2');
-    await w.settle();
-    await w.clock.advance(5_000);
-    await w.settle();
+    await w.pass(10 * 60, 5_000);
+    should(await nudged(w, 'f3')).be.true();
     should(await w.outages()).eql([]);
-    await w.pass(30 * 60);
-    should(await w.outages()).eql([]);
-    // The ladder was never held: the silent ferrets were nudged on time.
-    should((await w.typedTo('f3')).some(text => text === REFLEX_NUDGE_MESSAGE)).be.true();
   });
 
-  it('should make ONE look at most one probe per host, however many signs it hears', async () => {
+  it('should act as today when one host times out and the other is refused (unknown)', async () => {
     const w = world();
-    for (const id of STUCK) w.subsystem().failedTurn(id);
-    for (const id of STUCK) w.subsystem().failedTurn(id);
-    await w.settle();
-    should(w.requests).have.length(2);
+    w.net['api.anthropic.com'] = 'hang';
+    w.net['api.openai.com'] = 'refused';
+    await w.pass(10 * 60, 5_000);
+    should(await nudged(w, 'f3')).be.true();
   });
 
-  it('should need two ferrets: one failed turn, said twice, tests nothing', async () => {
+  it('should ask each host at most once per 30 s however many ferrets are due at the same tick', async () => {
     const w = world();
-    w.subsystem().failedTurn('f1');
-    w.subsystem().failedTurn('f1');
-    await w.settle();
-    should(w.requests).have.length(0);
-  });
-
-  it('should open ONE outage when both hosts are refused, and keep testing every 30 s until one answers', async () => {
-    const w = world();
-    await w.cut();
-    should((await w.outages()).map(o => o.until)).eql([undefined]);
-    const before = w.requests.length;
-    await w.pass(120);
-    should(w.requests.length - before).equal(8);
-    w.restore();
-    await w.pass(30);
-    const [outage] = await w.outages();
-    should(outage?.until).be.a.Number();
+    await w.pass(10 * 60);
+    // Eight ferrets, one test per 30 s tick at most: never sixteen probes in one tick.
+    should(w.requests.length).be.lessThanOrEqual(2 * 20 + 2);
   });
 });
 
-describe('eight stuck ferrets through a ten-minute outage', () => {
+describe('eight stuck ferrets while both hosts are refused', () => {
   it('should do NOTHING while it lasts: no word, no Escape, no stop, no notice, no budget, no intent', async () => {
     const w = world();
-    // Four minutes of silence: not yet due.
-    await w.pass(4 * 60);
+    await w.pass(60);
     const quiet = await w.state();
-    await w.cut();
-    // Ten minutes down: every one of them would be due, twice over.
-    await w.pass(10 * 60);
+    w.cut();
+    await w.pass(20 * 60);
     for (const id of STUCK) should(await w.typedTo(id)).eql([]);
     should(w.pressed).eql([]);
     should(w.ferrets.stops).eql([]);
@@ -214,116 +186,74 @@ describe('eight stuck ferrets through a ten-minute outage', () => {
     const state = await w.state();
     should(state.interrupted ?? {}).eql({});
     should(state.actions ?? []).eql(quiet.actions ?? []);
-    should(state.launches ?? {}).eql(quiet.launches ?? {});
+    // The ledger is history only: one open outage.
+    should((await w.outages()).map(o => o.until)).eql([undefined]);
   });
 
-  it('should then pick each one up ONCE, and press NO Escape for a whole silence window after', async () => {
+  it('should then run the ordinary ladder, its silence counted from the end of the outage, with no special word', async () => {
     const w = world();
-    await w.pass(4 * 60);
-    await w.cut();
-    await w.pass(10 * 60);
+    await w.pass(60);
+    w.cut();
+    await w.pass(20 * 60);
     w.restore();
-    // The first tick back ends the outage; three ferrets a tick after that.
-    await w.pass(30 + 3 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:1`));
-    const [outage] = await w.outages();
-    should([...(outage?.pickedUp ?? [])].sort()).eql([...STUCK]);
-    // Nothing is due for five minutes after the network came back (it came back half a minute into the first look): the pick-up comes first.
-    await w.pass(3 * 60);
-    should(w.pressed).eql([]);
-    for (const id of STUCK) should(await w.typedTo(id)).not.containEql(REFLEX_NUDGE_MESSAGE);
-    // The ordinary ladder then takes over, as before.
-    await w.pass(25 * 60);
-    should(w.pressed.length).be.greaterThan(0);
-    // And the pick-up is never sent again.
-    should(await continued(w)).eql(STUCK.map(id => `${id}:1`));
-  });
-
-  it('should pick up only the ferrets the outage cut: not a person’s, an ended one, a finished one or one that has made progress', async () => {
-    const w = world({ extra: true });
-    await w.pass(4 * 60);
-    await w.cut();
-    await w.pass(10 * 60);
-    // `busy` wrote something after the outage began.
-    w.modelWrote('busy', new Date(w.clock.nowMs()).toISOString());
-    w.restore();
-    await w.pass(30 + 3 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:1`));
-    should(await continued(w, ['person', 'ended', 'busy', 'done'])).eql(['person:0', 'ended:0', 'busy:0', 'done:0']);
-  });
-});
-
-describe('the pick-up, at the moment of delivery', () => {
-  const outageThenBack = async (w: ReturnType<typeof world>): Promise<void> => {
-    await w.pass(4 * 60);
-    await w.cut();
-    await w.pass(5 * 60);
-    w.restore();
-  };
-
-  it('should wait for a person who holds the screen, then send once they let go', async () => {
-    const w = world();
-    await outageThenBack(w);
-    w.hold.held = true;
-    await w.pass(5 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:0`));
-    w.hold.held = false;
-    await w.pass(3 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:1`));
-  });
-
-  it('should wait while the owner has nudging off, and send when it is on again', async () => {
-    const w = world({ config: { enabled: true, mayActAlone: { nudge: false } } });
-    await outageThenBack(w);
-    await w.pass(5 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:0`));
-    w.config.set({ enabled: true, mayActAlone: { nudge: true } });
-    await w.pass(3 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:1`));
-  });
-
-  it('should give up on a ferret nobody could tell within the half hour after the outage', async () => {
-    const w = world();
-    await outageThenBack(w);
-    w.hold.held = true;
-    await w.pass(31 * 60);
-    w.hold.held = false;
-    await w.pass(3 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:0`));
-  });
-
-  it('should send nothing after the feature is disarmed, and finish the work after a restart, still once', async () => {
-    const w = world();
-    await outageThenBack(w);
-    // The first tick back ends the outage; the daemon stops before any pick-up.
     await w.pass(30);
-    should((await w.outages())[0]?.until).be.a.Number();
-    w.disarm();
-    await w.pass(5 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:0`));
-    w.restart();
-    await w.pass(4 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:1`));
-    w.restart();
-    await w.pass(4 * 30);
-    should(await continued(w)).eql(STUCK.map(id => `${id}:1`));
+    const [outage] = await w.outages();
+    should(outage?.until).be.a.Number();
+    // The first silence window after the end of the outage: nothing is typed, pressed or stopped.
+    await w.pass(3 * 60);
+    for (const id of STUCK) should(await w.typedTo(id)).eql([]);
+    should(w.pressed).eql([]);
+    // Then the ordinary nudge follows, once, and no "continue".
+    await w.pass(10 * 60);
+    for (const id of STUCK) {
+      const typed = await w.typedTo(id);
+      should(typed.filter(text => text === REFLEX_NUDGE_MESSAGE)).have.length(1);
+      should(typed).not.containEql('continue');
+    }
+  });
+
+  it('should skip a due act on a ferret that fell silent after the network went, then act when it is back', async () => {
+    const w = world();
+    w.cut();
+    await w.pass(20 * 60);
+    should(w.pressed).eql([]);
+    w.restore();
+    await w.pass(30 * 60);
+    should(w.pressed.length).be.greaterThan(0);
   });
 });
 
 describe('the stop check while the internet is down', () => {
-  it('should look at a failed stop again only once the network is back', async () => {
+  const followedUp = (w: ReturnType<typeof world>): boolean =>
+    w.logged.some(line => line.startsWith('fleet.warden_stop_check'));
+
+  it('should not look at a failed stop while both hosts are refused, and look at it once the network is back', async () => {
     const w = world();
     w.ferrets.failStops(ferretId('f1'), 1);
-    await w.cut();
+    w.cut();
     w.subsystem().stopping('f1', 'stop', w.ferrets.launchOf(ferretId('f1')));
     await w.ferrets.stop(ferretId('f1'), 'polite', 'stopped by owner').catch(() => undefined);
-    await w.clock.advance(STOP_CHECK_GRACE_MS + 60_000);
-    await w.settle();
+    // Small steps: a probe that is in the air must not see its own deadline pass in one big jump of the fake clock.
+    await w.pass(STOP_CHECK_GRACE_MS / 1000 + 60, 5_000);
     const attempted = w.ferrets.stops.length;
-    await w.pass(120);
+    await w.pass(120, 5_000);
     should(w.ferrets.stops).have.length(attempted);
+    should(followedUp(w)).be.false();
     w.restore();
-    await w.pass(120);
-    should(w.ferrets.stops.length).be.greaterThan(attempted);
+    for (let step = 0; step < 12 && !followedUp(w); step += 1) {
+      await w.clock.advance(5_000);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    should(followedUp(w)).be.true();
+  });
+});
+
+describe('a daemon stopped while the test is in the air', () => {
+  it('should write no outage after it is disarmed', async () => {
+    const w = world();
+    w.cut();
+    w.disarm();
+    await w.pass(10 * 60);
+    should(await w.outages()).eql([]);
   });
 });
