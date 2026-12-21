@@ -1,6 +1,6 @@
 import should from 'should';
 import { expectOwnerHeard, none } from '../owner-sink.ts';
-import { promptWorld } from '../command-prompt-kit.ts';
+import { keysOf, PROMPT_SESSION, promptWorld, textsOf } from '../command-prompt-kit.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
 
 /**
@@ -18,6 +18,9 @@ const UNSAFE: readonly (readonly [string, string, RegExp])[] = [
   ['a write outside the folders', 'cp notes.txt /etc/notes.txt', /Write only inside your own folders/u],
 ];
 
+/** "Within 15 s": the longest the owner's wait for an answer may be, in the kit's virtual time. */
+const WITHIN_MS = 15_000;
+
 const SAFE = ['ls -la', 'git status', 'git diff --stat', 'rg foo src', 'cat README.md'];
 
 proofScenario('screens-1', 'command prompt', () => {
@@ -30,10 +33,13 @@ proofScenario('screens-1', 'command prompt', () => {
       const result = await run.look();
 
       // Assert
-      should(run.pressed).eql(['Escape']);
+      should(keysOf(run.pressed)).eql([{ session: PROMPT_SESSION, key: 'Escape' }]);
       should(result).eql({ toTell: [], pressed: 1 });
       should(run.nudges).have.length(1);
-      should(run.nudges[0]).match(hint);
+      should(textsOf(run.nudges)[0]?.session).equal(PROMPT_SESSION);
+      should(run.nudges[0]?.text).match(hint);
+      should(run.pressed[0]!.at - run.began()).be.belowOrEqual(WITHIN_MS);
+      should(run.nudges[0]!.at - run.began()).be.belowOrEqual(WITHIN_MS);
       expectOwnerHeard(run.sink, none());
     });
 
@@ -46,9 +52,10 @@ proofScenario('screens-1', 'command prompt', () => {
       const result = await run.look();
 
       // Assert
-      should(run.pressed).eql(['Enter']);
+      should(keysOf(run.pressed)).eql([{ session: PROMPT_SESSION, key: 'Enter' }]);
       should(result).eql({ toTell: [], pressed: 1 });
       should(run.nudges).eql([]);
+      should(run.pressed[0]!.at - run.began()).be.belowOrEqual(WITHIN_MS);
       expectOwnerHeard(run.sink, none());
     });
 });

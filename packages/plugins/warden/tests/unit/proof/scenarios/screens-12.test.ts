@@ -1,6 +1,6 @@
 import should from 'should';
 import { expectOwnerHeard, none } from '../owner-sink.ts';
-import { promptWorld } from '../command-prompt-kit.ts';
+import { keysOf, PROMPT_SESSION, promptWorld, textsOf } from '../command-prompt-kit.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
 
 /**
@@ -21,9 +21,15 @@ proofScenario('screens-12', "prompt we can't read", () => {
     await run.look();
 
     // Assert
-    should(run.pressed).eql(['Escape', 'Escape']);
+    should(keysOf(run.pressed)).eql([
+      { session: PROMPT_SESSION, key: 'Escape' },
+      { session: PROMPT_SESSION, key: 'Escape' },
+    ]);
     should(run.nudges).have.length(2);
-    for (const nudge of run.nudges) should(nudge).match(/Send it again in plain commands/u);
+    for (const nudge of textsOf(run.nudges)) {
+      should(nudge.session).equal(PROMPT_SESSION);
+      should(nudge.text).match(/Send it again in plain commands/u);
+    }
     expectOwnerHeard(run.sink, none());
   });
 });

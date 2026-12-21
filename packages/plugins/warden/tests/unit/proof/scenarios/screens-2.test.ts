@@ -1,7 +1,7 @@
 import should from 'should';
 import { MAX_KEY_TRIES } from '../../../../daemon/lib/index.ts';
 import { expectOwnerHeard, none } from '../owner-sink.ts';
-import { promptWorld } from '../command-prompt-kit.ts';
+import { keysOf, PROMPT_SESSION, promptWorld } from '../command-prompt-kit.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
 
 /**
@@ -33,6 +33,9 @@ proofScenario('screens-2', 'one prompt, sixty cards', () => {
       should(episodes.size).equal(1);
       should(Object.keys(run.memory())).have.length(1);
       should(run.pressed.length).be.belowOrEqual(MAX_KEY_TRIES);
+      for (const sent of keysOf(run.pressed)) should(sent.session).equal(PROMPT_SESSION);
+      // The prompt is autonomous and unresolved: it is handed back to the real watch, which tells the LEAD exactly once (after the key failed MAX_KEY_TRIES times) and raises no card.
+      should(run.leads).eql([PROMPT_SESSION]);
       should(run.nudges).eql([]);
       expectOwnerHeard(run.sink, none());
     },
