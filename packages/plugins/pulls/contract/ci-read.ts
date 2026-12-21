@@ -32,7 +32,16 @@ export const CiCheckTimingSchema = z.strictObject({
   /** 1 for the first run; a re-run adds one. */
   attempt: z.number().int().positive(),
   status: z.enum(CI_STATUSES),
-  createdAt: Instant,
+  /**
+   * How many runs of this name the head has, in ANY state and from either list (workflow jobs and check runs): a check re-run on
+   * the same head, or one name from two lists, counts more than one. A wait watch judges a name only when this is 1.
+   */
+  runs: z.number().int().positive(),
+  /**
+   * When GitHub says the check's run was created. Absent for a check run of another CI that has not started: GitHub gave it no time,
+   * and the answer never puts its own clock here.
+   */
+  createdAt: Instant.optional(),
   start: Instant.optional(),
   end: Instant.optional(),
   /** `true` while the check runs: `runMs` then ends at the instant of the answer. */
@@ -63,9 +72,9 @@ export type CiRunsTarget = { readonly pr: number } | { readonly branch: string }
 const DID_NOT_RUN: ReadonlySet<CiStatus> = new Set<CiStatus>(['skipped', 'cancelled']);
 
 interface Candidate {
-  readonly timing: CiCheckTiming;
-  /** The instant the item began, else the run's creation: what "newer" means. */
-  readonly when: number;
+  readonly timing: Omit<CiCheckTiming, 'runs'>;
+  /** Which list the run came from: ids are only comparable inside one list. */
+  readonly list: 'job' | 'check' | 'run';
 }
 
 /** What an item's times are in this answer: a queued item has none and runs 0; a running one ends at the answer's own clock. */
@@ -92,20 +101,17 @@ const times = (made: ReturnType<typeof timed>) => ({
   ...(made.end === undefined ? {} : { end: made.end }),
 });
 
-const stamp = (text: string | undefined, fallback: number): number => {
-  const parsed = text === undefined ? Number.NaN : Date.parse(text);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
 function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
-  const created = stamp(run.createdAt, 0);
-  const tail = { attempt: run.attempt, createdAt: run.createdAt, ...(run.url === undefined ? {} : { url: run.url }) };
+  // A check run of another CI with no start has no creation time of its own: the run's `createdAt` is then this answer's clock.
+  const madeAt =
+    run.jobs.length === 0 && run.trigger === 'check' && run.start === undefined ? {} : { createdAt: run.createdAt };
+  const tail = { attempt: run.attempt, ...madeAt, ...(run.url === undefined ? {} : { url: run.url }) };
   // A run with no jobs is one bar: a non-Actions check run, or a workflow run whose jobs are not created yet.
   if (run.jobs.length === 0) {
     const made = timed(run, run.status, nowMs);
     return [
       {
-        when: stamp(made.start, created),
+        list: run.trigger === 'check' ? 'check' : 'run',
         timing: {
           name: run.name,
           runId: run.id,
@@ -122,7 +128,7 @@ function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
   return run.jobs.map(job => {
     const made = timed(job, job.status, nowMs);
     return {
-      when: stamp(made.start, created),
+      list: 'job' as const,
       timing: {
         name: job.name,
         workflow: run.name,
@@ -140,12 +146,19 @@ function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
   });
 }
 
-/** `true` when `a` should replace `b` as a name's result: a run that ran beats one that did not, then the later start, then the higher id. */
+const LIST_RANK = { job: 2, check: 1, run: 0 } as const;
+
+/**
+ * `true` when `a` should replace `b` as a name's result: a run that ran beats one that did not, then (inside one list) the
+ * higher id, which GitHub gives a job or a check run when it is created, so no time says which is newer. Ids of two lists are
+ * never compared: a job stands over a check run, and that over a workflow run with no jobs yet. A name with more than one run
+ * says so in its `runs`, and is not judged on this pick.
+ */
 function beats(a: Candidate, b: Candidate): boolean {
   const aRan = !DID_NOT_RUN.has(a.timing.status);
   const bRan = !DID_NOT_RUN.has(b.timing.status);
   if (aRan !== bRan) return aRan;
-  if (a.when !== b.when) return a.when > b.when;
+  if (a.list !== b.list) return LIST_RANK[a.list] > LIST_RANK[b.list];
   return (a.timing.jobId ?? a.timing.runId) > (b.timing.jobId ?? b.timing.runId);
 }
 
@@ -159,14 +172,17 @@ function beats(a: Candidate, b: Candidate): boolean {
 export function newestPerCheck(runs: readonly CiRun[], nowMs: number): readonly CiCheckTiming[] {
   const jobIds = new Set(runs.flatMap(run => run.jobs.map(job => job.id)));
   const newest = new Map<string, Candidate>();
+  const counts = new Map<string, number>();
   for (const run of runs) {
     if (run.jobs.length === 0 && run.trigger === 'check' && jobIds.has(run.id)) continue;
     for (const candidate of fromRun(run, nowMs)) {
-      const held = newest.get(candidate.timing.name);
-      if (held === undefined || beats(candidate, held)) newest.set(candidate.timing.name, candidate);
+      const name = candidate.timing.name;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+      const held = newest.get(name);
+      if (held === undefined || beats(candidate, held)) newest.set(name, candidate);
     }
   }
   return [...newest.values()]
-    .map(candidate => candidate.timing)
+    .map(candidate => ({ ...candidate.timing, runs: counts.get(candidate.timing.name) ?? 1 }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
