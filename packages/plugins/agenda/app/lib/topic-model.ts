@@ -3,7 +3,13 @@
  * agenda's action offers. Plain values in, plain values out: no read, no clock, no DOM.
  */
 
-import type { AgendaAction, AgendaReplyInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AgendaAction,
+  type AgendaReplyInput,
+  type ClosedCursor,
+  closedCursorBefore,
+  closedCursorOf,
+} from '@ferretry/core-asks/contract/v2';
 import type { AgendaSummaryRead, DecisionRanking } from './topic-read.ts';
 
 export const TOPIC_TABS = ['now', 'tasks', 'decisions', 'watches', 'log'] as const;
@@ -33,11 +39,38 @@ export const waitingAgendas = (agendas: readonly AgendaSummaryRead[]): readonly 
     .filter(isWaiting)
     .sort((left, right) => right.urgency - left.urgency || byTime(left, right) || left.id.localeCompare(right.id));
 
-/** The agendas that ended (answered, dismissed, archived), newest first. A parked one has not ended: it comes back to Decisions when its time does. */
+/** When an ended agenda ended: its closing time (an event of the topic's Log), else the time it was raised. */
+export const endedAt = (agenda: AgendaSummaryRead): string => agenda.closedAt ?? agenda.at;
+
+/** The place of an ended agenda in the closed list the Log shows (when it ended, then its id): what Asks pages the list by. */
+export const closedPlace = (agenda: AgendaSummaryRead): ClosedCursor => closedCursorOf(endedAt(agenda), agenda.id);
+
+/** How an agenda that closed without an answer reads in the Log: the word its writer closed it with, so an approved spec says "approved", never "dismissed". */
+const CLOSED_WORDS: Readonly<Record<string, string>> = {
+  approved: 'approved',
+  refused: 'refused',
+  'changes-asked': 'changes asked',
+  'not-now': 'not now',
+  withdrawn: 'withdrawn',
+  superseded: 'replaced',
+  'source-gone': 'no longer needed',
+  expired: 'expired',
+  dismissed: 'dismissed',
+};
+
+/** How an ended agenda ended, in words: an answered one says so; one closed without an answer names the reason it was closed with. */
+export const endedWords = (agenda: AgendaSummaryRead): string =>
+  agenda.closeReason === undefined ? agenda.state : (CLOSED_WORDS[agenda.closeReason] ?? agenda.state);
+
+/** The agendas that ended (answered, dismissed, archived), newest end first, ties by id number (the order Asks pages them in). A parked one has not ended: it comes back to Decisions when its time does. */
 export const endedAgendas = (agendas: readonly AgendaSummaryRead[]): readonly AgendaSummaryRead[] =>
   agendas
     .filter(agenda => agenda.state !== 'open')
-    .sort((left, right) => byTime(right, left) || right.id.localeCompare(left.id));
+    .sort((left, right) => {
+      // Asks' own order, from the same rule as its cursor: the later end first, a tie by the NUMBER in the id (A23 before A4, never string order).
+      const [a, b] = [closedPlace(left), closedPlace(right)];
+      return closedCursorBefore(a, b) ? 1 : closedCursorBefore(b, a) ? -1 : 0;
+    });
 
 /** One button on an agenda: its words, whether it is the writer's recommendation, and the reply it sends. */
 export interface AnswerChoice {

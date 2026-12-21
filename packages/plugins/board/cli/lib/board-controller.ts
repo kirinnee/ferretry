@@ -4,12 +4,10 @@ import {
   type TaskRef,
   type TaskResponse,
   formatTaskRef,
-  type LaneSet,
   taskWire,
 } from '../../contract/index.ts';
 import { mergeProgress, parseProgressFile, type ProgressParts } from './board-progress.ts';
 import { explainingRefusals } from './board-refusal.ts';
-import { laneGuide } from './lane-guide.ts';
 import {
   type BoardVerb,
   renderActed,
@@ -39,14 +37,11 @@ import {
   buildFileAction,
   buildFocusAction,
   buildLinkAction,
-  buildMoveAction,
   buildNoteAction,
   buildOrderAction,
   buildProgressAction,
   buildRefileAction,
-  buildReopenAction,
   buildReparentAction,
-  buildTriggerAction,
   buildUnblockAction,
   buildUndependAction,
   createPrLinks,
@@ -56,7 +51,7 @@ import { taskPatchDocument, composeTaskPatch, parseTaskPatch } from './task-patc
 import { queuedLines } from './clash-notes.ts';
 import { refuse } from './errors.ts';
 import { missingFacility } from './context.ts';
-import { resolveBoardProject } from './lane-request.ts';
+import { resolveBoardProject } from './project-board.ts';
 import { patchYaml } from './patch-document.ts';
 import type { BoardGateway, BoardOutput, FerretDirectoryEntry, TextFiles } from './ports.ts';
 import type { RelatedCheck } from './related.ts';
@@ -87,25 +82,6 @@ export function resolveFerretRef(typed: string, directory: readonly FerretDirect
   const found =
     directory.find(entry => entry.id === wanted) ?? directory.find(entry => entry.name?.toLowerCase() === folded);
   return found?.id ?? refuse(`no ferret "${wanted}"; use a name (see \`fy ferret list\`) or an id`);
-}
-
-/**
- * A typed lane, its id or its name, any case, to the lane's id, against the board's own lane set. `hint` is a
- * guide appended to the refusal when the lane is not the board's (`task move` passes the lane guide).
- */
-export function resolveLaneRef(laneSet: LaneSet | null, typed: string, hint?: string): string {
-  const wanted = typed.trim();
-  if (laneSet === null) return wanted;
-  const folded = wanted.toLowerCase();
-  const found =
-    laneSet.lanes.find(lane => lane.id === wanted) ?? laneSet.lanes.find(lane => lane.name.toLowerCase() === folded);
-  return (
-    found?.id ??
-    refuse(
-      `no lane "${wanted}" on this board; lanes: ${laneSet.lanes.map(lane => `${lane.id} (${lane.name})`).join(', ')}` +
-        (hint === undefined ? '' : `\n${hint}`),
-    )
-  );
 }
 
 // ─── options ───────────────────────────────────────────────────────────────────────────────────
@@ -219,7 +195,7 @@ export class BoardController {
   /** `fy task show <id>`: one task in full. */
   async show(idText: string, options: BoardCommonOptions & { readonly yaml?: boolean }): Promise<void> {
     const ref = requireTaskRef(idText);
-    const { card: task, laneSet } = await this.gateway.card(ref.id);
+    const { card: task } = await this.gateway.card(ref.id);
     if (options.yaml === true) {
       const shown = formatTaskRef(task);
       return this.deps.output.success(
@@ -235,9 +211,9 @@ export class BoardController {
         : (await this.gateway.board({ project: task.projectId, state: 'all', limit: BOARD_PAGE })).cards.filter(
             each => each.parent?.id === task.id,
           );
-    if (options.json === true) return this.deps.output.success(asJson({ task: task, laneSet, children }));
+    if (options.json === true) return this.deps.output.success(asJson({ task: task, children }));
     const names = ferretNames(await this.directory());
-    this.deps.output.success(renderTask(task, laneSet, children, names));
+    this.deps.output.success(renderTask(task, children, names));
   }
 
   // ─── writing ─────────────────────────────────────────────────────────────────────────────────
@@ -269,7 +245,7 @@ export class BoardController {
     options: BoardCommonOptions,
     request: TaskActionRequestInput,
   ): Promise<TaskResponse> {
-    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+    const response = await explainingRefusals(async () => {
       return await this.gateway.act(ref.id, request);
     });
     await this.print(verb, response, options);
@@ -279,7 +255,7 @@ export class BoardController {
   private async print(verb: BoardVerb, response: TaskResponse, options: BoardCommonOptions): Promise<void> {
     if (options.json === true) return this.deps.output.success(asJson(taskWire.card(response)));
     const names = ferretNames(await this.directory());
-    this.deps.output.success(renderActed(verb, response.card, response.laneSet, names));
+    this.deps.output.success(renderActed(verb, response.card, names));
     // A claim that clashed with another task's queued this one behind it (docs/design/clash-queue.md): say so.
     if (verb === 'file' || verb === 'create') {
       for (const line of queuedLines(response.card))
@@ -364,7 +340,7 @@ export class BoardController {
     if (await this.noteInsteadOfCreate(request, request.ask.text, options)) return;
     if (options.parent !== undefined && options.ask !== undefined && options.public !== true)
       this.deps.output.diagnostic(SUB_TASK_ASK_WARNING);
-    const created = await explainingRefusals({ binary: this.deps.binary, project: target?.name }, async () => {
+    const created = await explainingRefusals(async () => {
       return await this.gateway.create(request);
     });
     let latest = created;
@@ -385,21 +361,6 @@ export class BoardController {
     if (failed.length > 0) refuse(`${String(failed.length)} PR link(s) did not attach`);
   }
 
-  async move(idText: string, laneText: string, options: BoardCommonOptions & { readonly reason?: string }) {
-    const ref = requireTaskRef(idText);
-    const { laneSet } = await this.gateway.card(ref.id);
-    await this.perform(
-      'move',
-      ref,
-      options,
-      buildMoveAction(resolveLaneRef(laneSet, laneText, laneGuide(this.deps.binary)), options.reason),
-    );
-  }
-
-  async trigger(idText: string, event: string, options: BoardCommonOptions & { readonly reason?: string }) {
-    await this.perform('trigger', requireTaskRef(idText), options, buildTriggerAction(event, options.reason));
-  }
-
   async focus(idText: string, options: BoardCommonOptions) {
     await this.perform('focus', requireTaskRef(idText), options, buildFocusAction());
   }
@@ -411,7 +372,7 @@ export class BoardController {
   async skip(why: readonly string[], options: BoardCommonOptions) {
     const reason = why.join(' ').trim();
     if (reason === '') refuse(`say why this work needs no task: ${this.deps.binary} task skip "<why>"`);
-    const recorded = await explainingRefusals({ binary: this.deps.binary }, async () => {
+    const recorded = await explainingRefusals(async () => {
       return await this.gateway.skip({ reason });
     });
     if (options.json === true) return this.deps.output.success(asJson(recorded));
@@ -445,21 +406,6 @@ export class BoardController {
 
   async drop(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
     await this.perform('drop', requireTaskRef(idText), options, buildDropAction(options.reason));
-  }
-
-  async reopen(
-    idText: string,
-    options: BoardCommonOptions & {
-      readonly to?: string;
-      readonly ask?: string;
-      readonly source?: string;
-      readonly reason?: string;
-    },
-  ) {
-    const ref = requireTaskRef(idText);
-    const { laneSet } = await this.gateway.card(ref.id);
-    const to = options.to === undefined ? undefined : resolveLaneRef(laneSet, options.to);
-    await this.perform('reopen', ref, options, buildReopenAction({ ...options, ...(to === undefined ? {} : { to }) }));
   }
 
   async clarify(idText: string, text: readonly string[], options: BoardCommonOptions & { readonly source?: string }) {
@@ -567,22 +513,10 @@ export class BoardController {
     await this.perform('patch', ref, options, plan.request);
   }
 
-  async refile(
-    idText: string,
-    options: BoardCommonOptions & { readonly project?: string; readonly lane?: string; readonly reason?: string },
-  ) {
+  async refile(idText: string, options: BoardCommonOptions & { readonly project?: string; readonly reason?: string }) {
     const ref = requireTaskRef(idText);
     if (options.project === undefined) refuse('refile needs --project <name>: the board the task moves to');
     const target = resolveBoardProject(options.project, await this.gateway.projects());
-    const lane = options.lane === undefined ? undefined : resolveLaneRef(target.laneSet, options.lane);
-    await this.perform(
-      'refile',
-      ref,
-      options,
-      buildRefileAction(target.id, {
-        ...(lane === undefined ? {} : { lane }),
-        ...(options.reason === undefined ? {} : { reason: options.reason }),
-      }),
-    );
+    await this.perform('refile', ref, options, buildRefileAction(target.id, options.reason));
   }
 }

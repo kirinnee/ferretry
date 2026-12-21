@@ -3,6 +3,7 @@ import { literalMasker } from './masking.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { RegisterOp, UnifiedRecord } from '../../../../contract/index.ts';
 import {
+  correlationOf,
   createConversation,
   gapRecord,
   holdBack,
@@ -22,16 +23,52 @@ const record = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRec
 });
 
 describe('masking', () => {
+  const correlate = correlationOf('0123456789abcdef0123456789abcdef');
+  test('an app whose csp names only resource domains is masked without a connect list', () => {
+    const app = {
+      server: 'srv',
+      tool: 'show',
+      resourceUri: 'ui://page',
+      sha256: 'a'.repeat(64),
+      bytes: 10,
+      csp: { resourceDomains: ['cdn-sk-secret.test'] },
+    };
+    const masked = maskRecord(masker, record('app', { kind: 'tool-result', app }), correlate);
+    expect(masked.app?.csp).toEqual({ resourceDomains: ['cdn-***.test'] });
+  });
   test('transcript tool display names are masked like record text', () => {
     expect(
-      maskRecord(masker, record('tool', { kind: 'tool-call', tool: { name: 'run-sk-secret', id: 'call' } })),
-    ).toMatchObject({ tool: { name: 'run-***', id: 'call' } });
+      maskRecord(masker, record('tool', { kind: 'tool-call', tool: { name: 'run-sk-secret', id: 'call' } }), correlate),
+    ).toMatchObject({ tool: { name: 'run-***' } });
+  });
+  test('every tool call id is one opaque id on every row of the call, from its original id and the ferret’s salt', () => {
+    const raw = { name: 'run', id: 'call-sk-secret-1' };
+    const call = maskRecord(masker, record('a', { kind: 'tool-call', tool: raw }), correlate);
+    const result = maskRecord(masker, record('b', { kind: 'tool-result', tool: raw }), correlate);
+    expect(call.tool?.id).toBe(result.tool?.id);
+    expect(call.tool?.id).toMatch(/^[0-9a-f]{32}$/u);
+    expect(JSON.stringify(call)).not.toContain('secret');
+    const elm = correlationOf('fedcba9876543210fedcba9876543210');
+    expect(maskRecord(masker, record('c', { kind: 'tool-call', tool: raw }), elm).tool?.id).not.toBe(call.tool?.id);
+    // An id nothing hides is just as opaque, and a different one is a different id.
+    const plain = maskRecord(
+      masker,
+      record('d', { kind: 'tool-call', tool: { name: 'run', id: 'call-2' } }),
+      correlate,
+    );
+    expect(plain.tool?.id).toMatch(/^[0-9a-f]{32}$/u);
+    expect(plain.tool?.id).not.toBe(call.tool?.id);
   });
   test('a record text is masked and nothing else about it changes', () => {
     const tool = { name: 'bash', id: 't1' };
-    const masked = maskRecord(masker, record('r', { text: 'key sk-secret ok', tool, kind: 'tool-result' }));
-    expect(masked).toEqual({ recordId: 'r', kind: 'tool-result', text: 'key *** ok', tool });
-    expect(maskRecord(masker, record('r', { text: undefined }))).toEqual({
+    const masked = maskRecord(masker, record('r', { text: 'key sk-secret ok', tool, kind: 'tool-result' }), correlate);
+    expect(masked).toEqual({
+      recordId: 'r',
+      kind: 'tool-result',
+      text: 'key *** ok',
+      tool: { name: 'bash', id: correlate('t1') },
+    });
+    expect(maskRecord(masker, record('r', { text: undefined }), correlate)).toEqual({
       recordId: 'r',
       kind: 'assistant-text',
       text: undefined,

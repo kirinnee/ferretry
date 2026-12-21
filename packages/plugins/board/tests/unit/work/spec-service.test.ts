@@ -336,7 +336,11 @@ describe('SpecService.write', () => {
     const bounded = workWorld([atSpec(record)]);
     const unbounded = workWorld([atSpec(record)]);
 
-    const free = await bounded.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+    const free = await bounded.spec.write(
+      F1,
+      { markdown: spec(record, { Bound: 'Time: 2 hours\nMoney: none' }) },
+      LEAD,
+    );
     const asked = await unbounded.spec.write(F1, { markdown: spec(record, { Bound: 'none' }) }, LEAD);
 
     should(free.approval).containEql({ state: 'approved', approver: 'none' });
@@ -352,8 +356,8 @@ describe('SpecService.write', () => {
       },
     );
 
-    const first = await world.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
-    await world.spec.write(F2, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+    const first = await world.spec.write(F1, { markdown: spec(record, { Bound: 'Time: 2 hours' }) }, LEAD);
+    await world.spec.write(F2, { markdown: spec(record, { Bound: 'Time: 2 hours' }) }, LEAD);
 
     should(first.approval).containEql({ state: 'approved', approver: 'none' });
     should(stored(world, F1).work?.stage).equal('work');
@@ -368,7 +372,7 @@ describe('SpecService.write', () => {
       autonomyFails: 'Asks is down',
     });
 
-    const written = await world.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+    const written = await world.spec.write(F1, { markdown: spec(record, { Bound: 'Time: 2 hours' }) }, LEAD);
 
     should(written.approval).containEql({ state: 'approved', approver: 'none' });
     const note = stored(world, F1).history.at(-1);
@@ -439,6 +443,15 @@ describe('SpecService.approve', () => {
     should(task.work?.spec?.approved).containEql({ via: 'owner', by: 'owner' });
     should(task.history.map(event => event.type).slice(-2)).deepEqual(['spec-approved', 'staged']);
     should(world.raised.withdrawn).deepEqual(['spec:F1:v1']);
+  });
+
+  it('should close the question as APPROVED, never as withdrawn: the Log names how the agenda ended', async () => {
+    const record = triage();
+    const world = workWorld([waiting(record)]);
+
+    await world.spec.approve(F1, { version: 1 }, OWNER);
+
+    should(world.raised.closed).deepEqual([{ entry: 'spec:F1:v1', reason: 'approved' }]);
   });
 
   it('should go to plans when the spec says it splits', async () => {
@@ -694,7 +707,7 @@ describe('SpecService.supersede: what a change of mind carries over', () => {
         approved(
           record,
           { askedBy: 'agent' },
-          { stage: 'work', spec: stored1(spec(record, { Bound: '2 hours' }), 1, { via: 'none', at: NOW }) },
+          { stage: 'work', spec: stored1(spec(record, { Bound: 'Time: 2 hours' }), 1, { via: 'none', at: NOW }) },
         ),
       ],
       own,
@@ -702,15 +715,96 @@ describe('SpecService.supersede: what a change of mind carries over', () => {
 
     const answer = await world.spec.supersede(
       F1,
-      { words: 'it needs more time', markdown: spec(record, { Bound: '2 days' }) },
+      { words: 'it needs more time', markdown: spec(record, { Bound: 'Time: 40 hours' }) },
       OWNER,
     );
 
     should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['crossed-bound']);
     should(stored(world, F1).work?.spec).containEql({ version: 2, boundCrossed: true });
     // A rewrite of that version keeps the crossing until a yes settles it.
-    await world.spec.write(F1, { markdown: spec(record, { Bound: '2 days, 3 rounds' }) }, LEAD);
+    await world.spec.write(F1, { markdown: spec(record, { Bound: 'Time: 40 hours\nMoney: none' }) }, LEAD);
     should(stored(world, F1).work?.spec).containEql({ version: 3, boundCrossed: true });
+  });
+});
+
+describe('SpecService: ONE reader of the Bound section, at the service entry points', () => {
+  const own = { topics: { A7: { autonomy: 'own' as const, pinned: [] } } };
+  const fence = '```';
+  /** A find-out spec whose LAST section is `## Bound` holding `bound` (an unclosed fence there swallows nothing else). */
+  const boundLast = (record: TriageRecord, bound: string): string =>
+    `${spec(record, { Bound: 'Time: 1 minutes' }).replace(/## Bound\n[\s\S]*?\n\n(?=## )/u, '')}\n## Bound\n\n${bound}\n`;
+  const record = triage({ kind: 'find-out', discovery: null });
+  const approved = (over: Partial<Task>, work: Partial<WorkBlock>) =>
+    atSpec(record, over, { stage: 'built', milestones: { builtAt: NOW, provenAt: NOW }, ...work });
+
+  it('should ask the lead for a Bound that holds a fence on any line, even one opened after a comment, and run the strict one', async () => {
+    for (const bound of [
+      `<!-- sample --> ${fence}text\nTime: 20 minutes`,
+      `<!-- sample --> ${fence}\nTime: 20 minutes\n${fence}`,
+      `Time: 20 minutes\n<!-- sample --> ${fence}text`,
+      `${fence}\nTime: 20 minutes\n${fence}`,
+    ]) {
+      const world = workWorld([atSpec(record)]);
+      const answer = await world.spec.write(F1, { markdown: boundLast(record, bound) }, LEAD);
+      should([bound, answer.approval.state, answer.approval.approver]).deepEqual([bound, 'waiting-lead', 'lead']);
+      should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['discovery-no-bound']);
+    }
+    const strict = workWorld([atSpec(record)]);
+    const free = await strict.spec.write(F1, { markdown: boundLast(record, 'Time: 20 minutes') }, LEAD);
+    should(free.approval).containEql({ state: 'approved', approver: 'none' });
+  });
+
+  it('should hold a replacement that drops the cap behind a fence for the owner, and one that keeps it (a spelling of it) for no one', async () => {
+    const approvedAt = (bound: string) =>
+      approved(
+        { askedBy: 'agent' },
+        { stage: 'work', spec: stored1(spec(record, { Bound: bound }), 1, { via: 'none', at: NOW }) },
+      );
+    const replace = async (bound: string) => {
+      const world = workWorld([approvedAt('Time: 20 minutes')], own);
+      const answer = await world.spec.supersede(
+        F1,
+        { words: 'again', markdown: spec(record, { Bound: bound }) },
+        OWNER,
+      );
+      return { answer, world };
+    };
+
+    for (const moved of [
+      `${fence}\nTime: 20 minutes\n${fence}`,
+      `<!-- sample --> ${fence}text\nTime: 20 minutes\n${fence}`,
+      'as long as needed',
+      'Time: 20 minutes\nTime: 20 minutes',
+      'Time: 40 minutes',
+    ]) {
+      const { answer, world } = await replace(moved);
+      should([moved, answer.approval.state, answer.approval.reasons.map(reason => reason.code)]).deepEqual([
+        moved,
+        'waiting-owner',
+        ['crossed-bound'],
+      ]);
+      should(stored(world, F1).work?.spec).containEql({ version: 2, boundCrossed: true });
+    }
+    // the same cap, spelled again, is no crossing: the strict replacement runs on without a yes
+    const { answer, world } = await replace('time: 20 MINUTES\nMoney: none');
+    should(answer.approval).containEql({ state: 'approved', approver: 'none' });
+    should(stored(world, F1).work?.spec?.boundCrossed).equal(undefined);
+  });
+
+  it('should hold a supersede that removes the Bound section altogether for the owner', async () => {
+    const world = workWorld(
+      [
+        approved(
+          { askedBy: 'agent' },
+          { stage: 'work', spec: stored1(spec(record, { Bound: 'Time: 20 minutes' }), 1, { via: 'none', at: NOW }) },
+        ),
+      ],
+      own,
+    );
+
+    const markdown = spec(record).replace(/## Bound\n[\s\S]*?\n\n(?=## )/u, '');
+    // a spec with no Bound fails the find-out template: it is refused, never read as "no cap"
+    await refusal(world.spec.supersede(F1, { words: 'again', markdown }, OWNER));
   });
 });
 
@@ -733,6 +827,19 @@ describe('SpecService.change and park: the owner’s other answers, once per ans
     // No words is no colon; an answer that is a different request is a second note.
     await world.spec.change(F1, { version: 1 }, OWNER, 'answer-2');
     should((stored(world, F1).history.at(-1) as { text: string }).text).not.containEql(':');
+  });
+
+  it('should end the question as CHANGES ASKED on the owner’s change and as NOT NOW on Not now (never "answered")', async () => {
+    const record = triage();
+    const world = workWorld([waiting(record), atSpec(record, { id: F2 }, { spec: stored1(spec(record)) })]);
+
+    await world.spec.change(F1, { version: 1, text: 'smaller' }, OWNER, 'answer-1');
+    await world.spec.park(F2, { version: 1 }, OWNER, 'answer-2');
+
+    should(world.raised.closed).deepEqual([
+      { entry: specEntry(F1, 1), reason: 'changes-asked' },
+      { entry: specEntry(F2, 1), reason: 'not-now' },
+    ]);
   });
 
   it('should refuse an answer to a version that was replaced, or one that is not waiting, and write nothing', async () => {
@@ -827,6 +934,40 @@ describe('SpecService.approvalState: where the yes stands NOW, for a label and a
     const now = await world.spec.approvalState(F1, OWNER);
     should(now).containEql({ version: 2, stage: 'spec', state: 'waiting-owner', approver: 'owner', canApprove: true });
     should(now.reasons.length).be.above(0);
+  });
+
+  it('names the agenda that is the yes to the version the task holds now, and none once it is approved or no yes is awaited', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { stage: 'spec' })]);
+    should((await world.spec.approvalState(F1, OWNER)).agenda).be.undefined();
+    await world.spec.write(F1, { markdown: spec(record) }, OWNER);
+    const first = (await world.spec.approvalState(F1, OWNER)).agenda;
+    should(first).be.a.String();
+    // A new version is a new question: the agenda of version 1 is not the yes to version 2.
+    await world.spec.write(F1, { markdown: spec(record) }, OWNER);
+    const second = (await world.spec.approvalState(F1, OWNER)).agenda;
+    should(second).be.a.String();
+    should(second).not.equal(first);
+    await world.spec.approve(F1, { version: 2 }, OWNER);
+    should((await world.spec.approvalState(F1, OWNER)).agenda).be.undefined();
+  });
+
+  it('names no agenda while the yes is the lead’s to say: the owner has no question open', async () => {
+    const record = triage({ kind: 'find-out', discovery: null });
+    const world = workWorld([atSpec(record)]);
+    await world.spec.write(F1, { markdown: spec(record, { Bound: 'none' }) }, LEAD);
+    const now = await world.spec.approvalState(F1, OWNER);
+    should(now).containEql({ state: 'waiting-lead', approver: 'lead' });
+    should(now.agenda).be.undefined();
+  });
+
+  it('says no agenda, and still the state, when Asks cannot say which one is open', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { stage: 'spec' })], { openFails: 'asks is down' });
+    await world.spec.write(F1, { markdown: spec(record) }, OWNER);
+    const now = await world.spec.approvalState(F1, OWNER);
+    should(now).containEql({ state: 'waiting-owner', canApprove: true });
+    should(now.agenda).be.undefined();
   });
 
   it('offers no yes for a spec parked at version 1: the approve route would refuse it', async () => {
@@ -931,6 +1072,7 @@ describe('a revised spec keeps its branch, so it keeps that branch’s open PR (
       releasedIn: null,
       polledAt: NOW,
       specVersion: 1,
+      headRefName: 'feature/a',
       ...over,
     }) as never;
   const kept = (record: TriageRecord, pr: unknown, branch: string | null = 'feature/a') =>
@@ -992,6 +1134,7 @@ describe('re-association is one canonical PR, with no evidence carried over (r6)
       releasedIn: null,
       polledAt: NOW,
       specVersion: 1,
+      headRefName: 'feature/a',
       ...over,
     }) as never;
   const revised = async (pr: unknown) => {

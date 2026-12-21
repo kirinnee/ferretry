@@ -136,7 +136,7 @@ describe('the merged catalog', () => {
 
   test('two entries for the same server become one, whatever they are called: by address and by command with arguments', () => {
     const entries = merge({
-      repo: [repoServer('infra', 'docs', { type: 'http', url: 'https://docs.example.test/mcp/#frag' })],
+      repo: [repoServer('infra', 'docs', { type: 'http', url: 'https://docs.example.test/mcp#frag' })],
       personal: new Map([
         ['docs-too', { url: 'https://docs.example.test/mcp' }],
         ['lint', { command: 'npx', args: ['lint-mcp'] }],
@@ -216,9 +216,12 @@ describe('the merged catalog', () => {
     expect(originLabel({ layer: 'global' })).toBe('global');
   });
 
-  test('sameServerKey reads an address without its fragment or trailing slash, and survives one that does not parse', () => {
-    expect(sameServerKey({ url: 'https://a.example.test/x/' })).toBe(
-      sameServerKey({ url: 'https://a.example.test/x#y' }),
+  test('sameServerKey reads an address without its fragment, keeps a / at the end, and survives one that does not parse', () => {
+    expect(sameServerKey({ url: 'HTTPS://A.example.test:443/x#y' })).toBe(
+      sameServerKey({ url: 'https://a.example.test/x' }),
+    );
+    expect(sameServerKey({ url: 'https://a.example.test/x/' })).not.toBe(
+      sameServerKey({ url: 'https://a.example.test/x' }),
     );
     expect(sameServerKey({ url: 'not a url' })).toBe('url:not a url');
     expect(sameServerKey({})).toBe('cmd:');

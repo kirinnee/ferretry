@@ -211,7 +211,11 @@ const sessionCases: SchemaCase[] = [
     value: { id: 'tools', chars: 512 },
   },
   { name: 'launch instructions', schema: session.SessionLaunchInstructionsSchema, value: launchInstructions },
-  { name: 'outdated instructions', schema: session.SessionOutdatedSchema, value: { sections: ['tools', 'pack'] } },
+  {
+    name: 'outdated instructions',
+    schema: session.SessionOutdatedSchema,
+    value: { reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] },
+  },
   {
     name: 'revive verdict',
     schema: session.SessionReviveSchema,

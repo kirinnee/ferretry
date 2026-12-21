@@ -22,7 +22,7 @@ import { linkedUnder, prCoversSpec } from './work-lanes.ts';
 import type { WorkBlock } from './work-wire.ts';
 
 type WithLinks<Pr> = {
-  readonly work?: WorkBlock | undefined;
+  readonly work: WorkBlock;
   readonly links: { readonly prs: readonly Pr[] };
 };
 
@@ -52,12 +52,22 @@ const mergedBeforeRelink = (pr: {
 }): boolean =>
   pr.reassociatedAt !== undefined && pr.mergedAt !== null && !(Date.parse(pr.mergedAt) > Date.parse(pr.reassociatedAt));
 
-/** The PRs that speak for the spec that stands: linked under it, and (when linked again) not merged before that link. */
+/**
+ * Whether a row linked again for the spec that stands has not yet had its source branch confirmed: it was linked again with no head
+ * branch cached, so nothing says it is the kept branch's PR. It speaks for nothing (not live, no trigger) until a poll names the branch.
+ */
+export const provisionalPr = (pr: {
+  readonly reassociatedAt?: string | undefined;
+  readonly headRefName?: string | undefined;
+}): boolean => pr.reassociatedAt !== undefined && pr.headRefName === undefined;
+
+/** The PRs that speak for the spec that stands: linked under it, and (when linked again) not merged before that link, and its branch confirmed. */
 export const livePrs = <Pr extends object = PrLink>(task: WithLinks<Pr>): readonly Pr[] =>
   task.links.prs.filter(
     pr =>
       prCoversSpec(pr as { readonly specVersion?: number | undefined }, task.work) &&
-      !mergedBeforeRelink(pr as { readonly mergedAt: string | null; readonly reassociatedAt?: string | undefined }),
+      !mergedBeforeRelink(pr as { readonly mergedAt: string | null; readonly reassociatedAt?: string | undefined }) &&
+      !provisionalPr(pr as { readonly reassociatedAt?: string | undefined; readonly headRefName?: string | undefined }),
   );
 
 /** Whether a row is a re-association whose merge predates its link: it is dropped, with a note, the moment a poll shows it. */
@@ -84,7 +94,7 @@ export interface FreshPr {
  */
 export const reassociation = (
   task: {
-    readonly work?: WorkBlock | undefined;
+    readonly work: WorkBlock;
     readonly links: { readonly prs: readonly PrLink[]; readonly branch: string | null };
   },
   url: string,
@@ -134,6 +144,8 @@ export const reassociation = (
       mergeSha: null,
       releasedIn: null,
       polledAt: null,
+      // The branch GitHub just named, else the one the cache held: with neither the row is provisional until a poll names it.
+      ...(head === undefined ? {} : { headRefName: head }),
       reassociatedAt: now,
       ...linkedUnder(task.work),
     },

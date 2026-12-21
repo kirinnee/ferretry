@@ -143,10 +143,10 @@ export function reviewRows(entries: readonly RegistryReviewEntry[]): readonly Re
     const text = revealHidden(entry.text);
     const label = revealHidden(entry.label);
     const marked = holdsMarker(text);
-    if (entry.document && label.startsWith(SKILL_FILE_PREFIX))
+    if (entry.document)
       return {
         kind: 'file',
-        path: label.slice(SKILL_FILE_PREFIX.length),
+        path: label.startsWith(SKILL_FILE_PREFIX) ? label.slice(SKILL_FILE_PREFIX.length) : label,
         text,
         lines: lineCount(text),
         marked,
@@ -195,6 +195,9 @@ const WARNING_WORDS: Readonly<Record<RegistryInstallWarningCode, WarningWords>> 
   'edited-locally': { label: 'Edited on this machine', tone: 'danger', rank: 3 },
   'runs-on-its-own': { label: 'Runs on its own', tone: 'caution', rank: 4 },
   'carries-scripts': { label: 'Carries scripts', tone: 'caution', rank: 5 },
+  'tells-to-run': { label: 'Tells a ferret to run things', tone: 'caution', rank: 5 },
+  'looks-like-another': { label: 'Looks like another', tone: 'caution', rank: 3 },
+  'brand-new': { label: 'Brand new', tone: 'caution', rank: 4 },
   'unpinned-package': { label: 'No fixed version', tone: 'caution', rank: 6 },
   'package-registry': { label: 'Another package registry', tone: 'caution', rank: 7 },
   'network-url': { label: 'Runs on someone else’s computer', tone: 'caution', rank: 8 },

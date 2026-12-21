@@ -73,6 +73,16 @@ describe('the screens a Claude home pre-answers', () => {
     should('skipDangerousModePermissionPrompt' in auto).equal(false);
   });
 
+  it("should write NO auto-compact window of its own: the window is the launch's `compact` part (a resolved trigger, or 1M for a model known to hold it), never a fixed guess", () => {
+    for (const permissionMode of ['auto', 'skip'] as const) {
+      const layer = fixedLayer(permissionMode, '/w');
+      should(layer.settings).not.have.property('autoCompactWindow');
+      should(layer.overlay).not.have.property('autoCompactWindow');
+      should(JSON.parse(home(permissionMode).overlay)).not.have.property('autoCompactWindow');
+      should(JSON.parse(home(permissionMode).settings)).not.have.property('autoCompactWindow');
+    }
+  });
+
   it('should answer onboarding, the Chrome onboarding and the one-time nudges', () => {
     const json = JSON.parse(home('auto').claudeJson);
     should(json.hasCompletedOnboarding).equal(true);

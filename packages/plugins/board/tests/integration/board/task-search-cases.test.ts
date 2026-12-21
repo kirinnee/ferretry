@@ -32,8 +32,8 @@ const open = (): Database => {
   for (const statement of BOARD_DB_SCHEMA) db.run(statement);
   return db;
 };
-const put = (db: Database, task: Task, category: 'active' | 'closed' | undefined = 'active'): void => {
-  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, category, () => true)) as never);
+const put = (db: Database, task: Task): void => {
+  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, () => true)) as never);
 };
 const portOf = (db: Database) => ({
   page: async (sql: string, params?: readonly unknown[]) =>
@@ -252,7 +252,7 @@ describe('a write marks, the job indexes', () => {
     put(db, boardTask({ id: 'F1', title: 'Cobalt schedule' }));
     // A legacy row whose id no number can be cast from: it is an ordinary indexed task of its own.
     db.run(
-      "INSERT INTO tasks SELECT 'F1old', 'F1old', project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, 'Cobalt old', summary, created_at, updated_at, closed_at, archived_at, version, body, stage, topic FROM tasks WHERE id = 'F1'",
+      "INSERT INTO tasks SELECT 'F1old', 'F1old', project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, 'Cobalt old', summary, created_at, updated_at, closed_at, archived_at, version, body, stage, topic, intent FROM tasks WHERE id = 'F1'",
     );
     await indexedBy(db);
     expect(ftsIds(db)).toEqual(['F1', 'F1old']);
@@ -358,11 +358,14 @@ describe('the index holds the vault’s MASKED text only', () => {
 const legacyFile = (): { readonly db: Database; readonly tail: () => void } => {
   const db = new Database(':memory:');
   const at = BOARD_DB_SCHEMA.findIndex(statement => statement.includes('CREATE VIRTUAL TABLE tasks_fts'));
-  for (const statement of BOARD_DB_SCHEMA.slice(0, at)) db.run(statement);
+  // A task the store writes carries every column of the card row: the one column appended after the search schema (the open-intent flag)
+  // is part of the file this test builds, so the rows it puts through the store's own insert land; the rest of the tail is applied later.
+  const column = (statement: string): boolean => statement.includes('ADD COLUMN intent');
+  for (const statement of [...BOARD_DB_SCHEMA.slice(0, at), ...BOARD_DB_SCHEMA.filter(column)]) db.run(statement);
   return {
     db,
     tail: () => {
-      for (const statement of BOARD_DB_SCHEMA.slice(at)) db.run(statement);
+      for (const statement of BOARD_DB_SCHEMA.slice(at).filter(each => !column(each))) db.run(statement);
     },
   };
 };
@@ -937,7 +940,7 @@ describe('the search', () => {
   it('should filter by project, by state, and by the closed window and its other side', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'shared one' }));
-    put(db, boardTask({ id: 'F2', title: 'shared two' }), 'closed');
+    put(db, boardTask({ id: 'F2', title: 'shared two', laneId: 'done' }));
     db.run("UPDATE tasks SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = 'F2'");
     expect(await idsOf(db, 'shared', { state: 'open' })).toEqual(['F1']);
     expect(await idsOf(db, 'shared', { state: 'closed' })).toEqual(['F2']);
@@ -949,7 +952,7 @@ describe('the search', () => {
 
   it('should find a task by its id whatever its age, outside the window', async () => {
     const db = open();
-    put(db, boardTask({ id: 'F7', title: 'ancient decision' }), 'closed');
+    put(db, boardTask({ id: 'F7', title: 'ancient decision', laneId: 'done' }));
     db.run("UPDATE tasks SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'F7'");
     const since = '2026-01-01T00:00:00.000Z';
     expect(await idsOf(db, 'ancient', { closedSince: since })).toEqual([]);

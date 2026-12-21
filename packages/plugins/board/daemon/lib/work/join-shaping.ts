@@ -8,14 +8,12 @@ import {
   type WorkBlock,
 } from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
-import { taskCategory } from '../board/graph.ts';
 import { childFinished, holdsOf } from './holds.ts';
 import type { JoinBoard } from './join.ts';
 import { specFactsOf, stagedWork, trackedDiscovery } from './stage-rules.ts';
 import { isEligible, unitTasksOf } from './units.ts';
 
-export const joinFinished = (task: Task, board: JoinBoard): boolean =>
-  childFinished(task, taskCategory(task, board.laneSets) === 'closed');
+export const joinFinished = (task: Task): boolean => childFinished(task);
 
 const joinHolds = (task: Task, board: JoinBoard) => {
   const fanned = task.work?.discovery?.outcome;
@@ -25,7 +23,6 @@ const joinHolds = (task: Task, board: JoinBoard) => {
     board.index.children(task.id),
     ids,
     ids.flatMap(id => board.index.get({ id }) ?? []),
-    child => taskCategory(child, board.laneSets) === 'closed',
   );
 };
 
@@ -33,7 +30,7 @@ const joinHolds = (task: Task, board: JoinBoard) => {
 export const joinMembers = (intent: TaskId, board: JoinBoard): readonly TaskId[] => {
   const members = new Set([intent]);
   for (const id of members) for (const child of board.index.children(id)) members.add(child.id);
-  return [...members].filter(id => id === intent || !joinFinished(board.index.get({ id }) as Task, board));
+  return [...members].filter(id => id === intent || !joinFinished(board.index.get({ id }) as Task));
 };
 
 /** Where a completely shaped task will enter W2. Live waits still hold the real task at spec, and are reported separately. */

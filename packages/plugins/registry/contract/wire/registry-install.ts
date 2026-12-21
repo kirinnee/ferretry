@@ -168,6 +168,13 @@ export const RegistryInstallPreviewSchema = z.strictObject({
   mcpUse: RegistryMcpUseSchema.optional(),
   /** `replaceEdited` was asked for: what this machine's edits are that the install will overwrite. */
   edited: RegistryInstallEditedSchema.optional(),
+  /** When the offered version was published, when its source says so (RG-15). Left out when nothing tells. */
+  publishedAt: InstantSchema.optional(),
+  /**
+   * A PUBLIC item published under 3 days ago waits until this time (RG-15). Installing before it needs
+   * `installBeforeWait` on the apply, and the same confirm as any install.
+   */
+  waitsUntil: InstantSchema.optional(),
 });
 export type RegistryInstallPreview = z.infer<typeof RegistryInstallPreviewSchema>;
 
@@ -181,6 +188,8 @@ export type RegistryInstallPreview = z.infer<typeof RegistryInstallPreviewSchema
 export const RegistryInstallRequestSchema = z.strictObject({
   previewId: RegistryInstallPreviewIdSchema,
   secretBindings: RegistrySecretBindingsSchema,
+  /** The person chose "Download now" on an item that still waits (RG-15). Without it a waiting item is refused. */
+  installBeforeWait: z.literal(true).optional(),
 });
 export type RegistryInstallRequest = z.infer<typeof RegistryInstallRequestSchema>;
 
@@ -191,8 +200,14 @@ export const RegistryInstallSchema = z.strictObject({
   provenance: RegistryProvenanceSchema,
   target: RegistryInstallTargetSchema,
   destination: z.string().min(1),
+  /** Removed through its owning plugin. Uninstall now forgets this receipt without touching a replacement. */
+  removed: z.literal(true).optional(),
   /** Placeholder → the installer's own secret it was bound to, or `null` when left unbound. */
   secretBindings: RegistrySecretBindingsSchema,
+  /** The publisher withdrew this item. It keeps working and gets no updates; it cannot be installed again. */
+  withdrawn: z.literal(true).optional(),
+  /** It carries a code plugin: a withdrawn or blocked one is parked (stopped), not left running. */
+  codePlugin: z.literal(true).optional(),
   /** The person chose to stay on this version: the app does not ask about any update. */
   hold: z.literal(true).optional(),
   /** The person skipped this version number: the app does not ask about that one. */
@@ -255,6 +270,10 @@ export type RegistryInstallList = z.infer<typeof RegistryInstallListSchema>;
  *   overwritten until the person asks to replace the edits (`replaceEdited`); a file edited again after
  *   that review is refused the same way.
  * - `registry_install_unknown`: B has no install with that id (remove).
+ * - `registry_waiting`: a public item published under 3 days ago was applied before its wait ended without
+ *   `installBeforeWait`. Nothing was installed; the preview is kept so the same review can be applied with it.
+ * - `registry_item_withdrawn`: the publisher withdrew this item, so it cannot be installed again.
+ * - `registry_publisher_blocked`: the person blocked this publisher's code plugins on this machine.
  */
 export const REGISTRY_INSTALL_REFUSALS = [
   'registry_signature_invalid',
@@ -271,6 +290,9 @@ export const REGISTRY_INSTALL_REFUSALS = [
   'registry_install_conflict',
   'registry_install_edited',
   'registry_install_unknown',
+  'registry_waiting',
+  'registry_item_withdrawn',
+  'registry_publisher_blocked',
 ] as const;
 export const RegistryInstallRefusalSchema = z.enum(REGISTRY_INSTALL_REFUSALS);
 export type RegistryInstallRefusal = z.infer<typeof RegistryInstallRefusalSchema>;

@@ -6,12 +6,12 @@ import {
   FerretIdSchema,
 } from '@ferretry/core-ferrets/contract';
 import type { Task } from '../../contract/index.ts';
-import { taskCategory, type LaneSets } from '../lib/board/index.ts';
+import { taskCategory } from '../lib/board/index.ts';
 import { holdsFerretLive } from '../lib/steps/index.ts';
 
-/** What Board reads of itself to answer the archive: the open tasks as stored, with their boards' lanes (`snapshot`). */
+/** What Board reads of itself to answer the archive: the open tasks as stored (`snapshot`). */
 export interface BoardTaskSnapshot {
-  snapshot(scope: 'open'): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
+  snapshot(scope: 'open'): Promise<{ readonly cards: readonly Task[] }>;
 }
 
 /**
@@ -27,8 +27,7 @@ const ferretOf = (party: string | null): FerretId | undefined => {
 
 /**
  * One task as the archive's keep rule reads it: today's `sessionsOnOpenTasks` read `owner`, `assignee`, `dropped` and
- * `taskCategory(task, laneSets)` of every stored task. A lane Board cannot name stays `undefined`, which the rule
- * reads as "in flight" (when unsure, keep).
+ * `taskCategory(task)` of every stored task.
  *
  * Each party is parsed as a ferret id, and one that is not is LEFT OUT, so one odd stored task never makes the whole
  * answer unreadable (Ferrets parses the whole list, and one bad owner would stop every pass). The contract needs an
@@ -36,7 +35,7 @@ const ferretOf = (party: string | null): FerretId | undefined => {
  * owner (the rule keeps owner and assignee alike, so nothing is lost); a task with neither names no ferret and is left
  * out (`undefined`).
  */
-const taskStanding = (task: Task, laneSets: LaneSets): ArchiveTaskStanding | undefined => {
+const taskStanding = (task: Task): ArchiveTaskStanding | undefined => {
   const owner = ferretOf(task.owner);
   const assignee = ferretOf(task.assignee);
   const named = owner ?? assignee;
@@ -45,7 +44,7 @@ const taskStanding = (task: Task, laneSets: LaneSets): ArchiveTaskStanding | und
     owner: named,
     assignee: owner === undefined ? null : (assignee ?? null),
     dropped: task.dropped !== null,
-    category: taskCategory(task, laneSets),
+    category: taskCategory(task),
   };
 };
 
@@ -60,10 +59,10 @@ export const boardArchiveKeeps = (board: BoardTaskSnapshot): ArchiveKeepSource =
   kind: 'board',
   cards: async () => {
     // A closed or dropped task holds no ferret, so a card that is not in the answer holds none either.
-    const { cards: tasks, laneSets } = await board.snapshot('open');
+    const { cards: tasks } = await board.snapshot('open');
     // A step never keeps its ferret live (PLAN §2.2): only a task a person asked for does.
     const standings = tasks.filter(holdsFerretLive).flatMap(task => {
-      const standing = taskStanding(task, laneSets);
+      const standing = taskStanding(task);
       return standing === undefined ? [] : [standing];
     });
     ArchiveCardStandingsSchema.parse(standings);

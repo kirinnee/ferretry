@@ -60,6 +60,8 @@ export interface SealedSecret {
   readonly ciphertext: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** A ferret's secret the owner tapped Keep on: the one fact about an entry beside its seal, and it opens nothing. */
+  readonly kept?: true;
 }
 
 /** The whole vault document, exactly as it rests on disk. */

@@ -1,6 +1,6 @@
 import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort, HostRevoked } from '@ferretry/core-gate/contract';
-import { VaultPort } from '@ferretry/core-vault/contract';
+import { SecretScopes, VaultPort } from '@ferretry/core-vault/contract';
 import { type ConfigDef, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
@@ -97,7 +97,7 @@ export default definePlugin({
     // `sessions/*/environment.json` is each ferret's plaintext `fys_` credential (the kernel's own `sessions` root).
     private: ['tokens.json', 'sessions/*/environment.json'],
   },
-  workers: ['reservations', 'lineage'],
+  workers: ['reservations', 'lineage', 'tail-rows'],
   data: {
     // Generated from contract/state/*.state.ts: a state file is a new file there, never a line here.
     state: [...FERRETS_STATE],
@@ -136,7 +136,13 @@ export default definePlugin({
       { hook: FerretSignal },
       { hook: FerretWake },
     ],
-    takes: [{ hook: Bearers, key: 'ferret' }, { hook: AgendaContext, key: 'ferrets' }, { hook: SyncObjects }],
+    takes: [
+      { hook: Bearers, key: 'ferret' },
+      { hook: AgendaContext, key: 'ferrets' },
+      // The Vault asks which project a ferret was started in, to resolve project secrets for it (`SecretScopes`).
+      { hook: SecretScopes, key: 'ferrets' },
+      { hook: SyncObjects },
+    ],
   },
   // Moves and forks (copying today's reach): a harness home is read through the read-only `harness-history` root, a
   // pane's process tree through `ps` and procfs (tmux joins when the pane preflight is bound, through Terminals' runner).

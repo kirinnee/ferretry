@@ -3,6 +3,7 @@ import { homedir, hostname } from 'node:os';
 import { milliseconds } from '@ferretry/std';
 import pkg from '../../../package.json' with { type: 'json' };
 import { systemClock } from '../../adapters/clock.ts';
+import { bunWorkers } from '../../adapters/process.ts';
 import type { GeneratedHosted } from '../../generated-registry.ts';
 import { harnessTranscriptRoots, makePrivateFolder, releaseBuild } from '../../hosted/adapters/real.ts';
 import { WebCryptoSessionCrypto } from '../../session/adapters/web-crypto.ts';
@@ -62,6 +63,7 @@ export function realTailsLinkPorts(args: readonly string[], registry: GeneratedH
     say: line => void process.stderr.write(`fyd tails: ${line}\n`),
     programs: registry.hostedPrograms,
     halves: registry.tailHalves,
+    workers: bunWorkers(),
     build: releaseBuild(pkg.version),
     offer: async daemonId =>
       await hostOffer(

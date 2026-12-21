@@ -66,6 +66,8 @@ function subject(leadHeld = false) {
   const acted: string[] = [];
   const undelivered: string[] = [];
   const made = createWardenRemedies({
+    launchKey: async (id: string) => await ferrets.handle(id as never),
+    nowMs: () => Date.parse('2026-12-20T01:00:00Z'),
     ferrets,
     asks,
     conversation,
@@ -110,50 +112,171 @@ describe('the Warden stops a ferret', () => {
 });
 
 describe('the Warden interrupts a ferret', () => {
-  it('should press the harness stop key through Conversation and say it was done', async () => {
-    // Arrange
-    const { remedies, conversation, acted } = subject();
-    const pressed: string[] = [];
-    const asked: unknown[] = [];
-    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async (ferret, request) => {
-      pressed.push(ferret);
-      asked.push(request);
+  it('R4: refuses a permission dialog that appears during the queued confirmation despite a working record', async () => {
+    const { ferrets, remedies, acted } = subject();
+    ferrets.add({ id: ferretId('f1'), state: 'working' });
+    let dialog = false,
+      keys = 0;
+    Object.assign(ferrets, {
+      harness: async () => ({
+        observe: async () =>
+          ok({
+            alive: true,
+            dead: false,
+            activeWork: true,
+            promptReady: false,
+            ...(dialog ? { blockingPrompt: 'permission dialog' } : {}),
+          }),
+        form: {
+          keyOnly: async (_key: string, only: { confirm: () => Promise<boolean> }) => {
+            if (!(await only.confirm())) return err({ refused: 'confirmation_declined', reason: 'blocked' });
+            keys++;
+            return ok(undefined);
+          },
+        },
+      }),
+    });
+    should(
+      await remedies.interrupt('f1', {
+        launch: '%old',
+        confirm: async () => {
+          dialog = true;
+          return true;
+        },
+      }),
+    ).eql({ pressed: false });
+    should(keys).equal(0);
+    should(acted).eql([]);
+  });
+  it('presses only the captured launch through keyOnly, with a final confirmation', async () => {
+    const { ferrets, remedies, conversation, acted } = subject();
+    let keys = 0,
+      confirmed = 0,
+      ordinary = 0;
+    conversation.interrupt = async () => {
+      ordinary++;
       return ok({ pressed: true });
     };
-
-    // Act
-    const result = await remedies.interrupt('f1');
-
-    // Assert: confirmed pressed, and asked the unattended way (nothing is pressed at a prompt)
-    should(pressed).eql(['f1']);
-    should(asked).eql([{ refuseOverPrompt: true }]);
-    should(result).eql({ pressed: true });
+    Object.assign(ferrets, {
+      harness: async () => ({
+        observe: async () => ok({ alive: true, dead: false, activeWork: true, promptReady: false }),
+        form: {
+          keyOnly: async (
+            key: string,
+            only: { launch: string; confirm: () => Promise<boolean>; refuseOverPrompt?: true },
+          ) => {
+            should(key).equal('Escape');
+            should(only.launch).equal('%old');
+            should(only.refuseOverPrompt).equal(true);
+            should(await only.confirm()).equal(true);
+            keys++;
+            return ok(undefined);
+          },
+        },
+      }),
+    });
+    should(
+      await remedies.interrupt('f1', {
+        launch: '%old',
+        confirm: async () => {
+          confirmed++;
+          return true;
+        },
+      }),
+    ).eql({ pressed: true });
+    should(keys).equal(1);
+    should(confirmed).equal(1);
+    should(ordinary).equal(0);
     should(acted).eql(['f1 interrupt done']);
   });
-
-  it('should say the key was NOT pressed when Mailbox says ok and the harness withheld it', async () => {
-    // Arrange
-    const { remedies, conversation } = subject();
-    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () => ok({ pressed: false });
-
-    // Act
-    const result = await remedies.interrupt('f1');
-
-    // Assert
-    should(result).eql({ pressed: false });
+  it.each([
+    'question',
+    'startup',
+    'compacting',
+    'draft',
+    'typing',
+    'idle',
+    'dead',
+    'gone',
+    'refused',
+    'missing',
+    'throw',
+    'caller',
+    'ask',
+  ] as const)('R4: withholds a queued Escape when the immediate pane or question check says %s', async mode => {
+    const { ferrets, remedies, acted, store } = subject();
+    let keys = 0,
+      reads = 0;
+    if (mode === 'ask') await askQuestion(store, 'f1');
+    Object.assign(ferrets, {
+      harness: async () => ({
+        ...(mode === 'missing'
+          ? {}
+          : {
+              observe: async () => {
+                reads++;
+                if (mode === 'throw') throw Error('unreadable screen');
+                if (mode === 'refused') return err({ refused: 'no_pane' });
+                return ok({
+                  alive: mode !== 'gone',
+                  dead: mode === 'dead',
+                  activeWork: mode !== 'idle',
+                  promptReady: false,
+                  ...(mode === 'question' ? { blockingPrompt: 'a structured question' } : {}),
+                  ...(mode === 'startup' ? { startupParked: true } : {}),
+                  ...(mode === 'compacting' ? { compacting: true } : {}),
+                  ...(mode === 'draft' ? { draft: 'a person is typing' } : {}),
+                  ...(mode === 'typing' ? { typing: true } : {}),
+                });
+              },
+            }),
+        form: {
+          keyOnly: async (_key: string, only: { confirm: () => Promise<boolean> }) => {
+            if (!(await only.confirm())) return err({ refused: 'confirmation_declined', reason: 'blocked' });
+            keys++;
+            return ok(undefined);
+          },
+        },
+      }),
+    });
+    should(await remedies.interrupt('f1', { launch: '%old', confirm: async () => mode !== 'caller' })).eql({
+      pressed: false,
+    });
+    should(keys).equal(0);
+    should(acted).eql([]);
+    if (mode === 'caller' || mode === 'ask') should(reads).equal(0);
   });
-
-  it('should throw, and say it failed, when Mailbox refuses the interrupt', async () => {
-    // Arrange
-    const { remedies, conversation, acted } = subject();
-    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () =>
-      err({ code: 'unavailable', message: 'a question is open' } as never);
-
-    // Act
-    const refused = remedies.interrupt('f1');
-
-    // Assert
-    await should(refused).be.rejectedWith(/the interrupt was refused/u);
+  it('withholds Escape when keyOnly is absent or declines, without ordinary fallback', async () => {
+    for (const mode of ['absent', 'declined']) {
+      const { ferrets, remedies, conversation, acted } = subject();
+      let ordinary = 0;
+      conversation.interrupt = async () => {
+        ordinary++;
+        return ok({ pressed: true });
+      };
+      if (mode === 'declined')
+        Object.assign(ferrets, {
+          harness: async () => ({ form: { keyOnly: async () => err({ refused: 'launch_changed', reason: 'moved' }) } }),
+        });
+      should(await remedies.interrupt('f1', { launch: '%old', confirm: async () => true })).eql({ pressed: false });
+      should(ordinary).equal(0);
+      should(acted).eql([]);
+    }
+  });
+  it('records an uncertain keyOnly exception without falling back', async () => {
+    const { ferrets, remedies, acted } = subject();
+    Object.assign(ferrets, {
+      harness: async () => ({
+        form: {
+          keyOnly: async () => {
+            throw Error('key receipt lost');
+          },
+        },
+      }),
+    });
+    await should(remedies.interrupt('f1', { launch: '%old', confirm: async () => true })).be.rejectedWith(
+      /key receipt lost/u,
+    );
     should(acted).eql(['f1 interrupt failed']);
   });
 });

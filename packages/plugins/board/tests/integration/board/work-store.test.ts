@@ -42,7 +42,7 @@ describe('a Work task on board.sqlite', () => {
   it('should store the stage, the derived lane and the topic with the row, and read the block back', async () => {
     // Arrange
     const rig = await open();
-    const task = workTask({ stage: 'spec', topic: TOPIC, priority: 'high' }, { laneId: 'todo' });
+    const task = workTask({ stage: 'spec', topic: TOPIC, priority: 'high' }, { laneId: 'new' });
 
     // Act
     await rig.store.write('F1' as TaskId, async () => ({ task, result: null }));
@@ -96,39 +96,25 @@ describe('a Work task on board.sqlite', () => {
     // Assert
     should(rows.ok && rows.value.map(row => row.id)).deepEqual(['F1']);
   });
-
-  it('should leave a task from before the block’s lane and body alone', async () => {
-    // Arrange
-    const rig = await open();
-
-    // Act
-    await rig.store.write('F1' as TaskId, async () => ({ task: boardTask({ laneId: 'plan' }), result: null }));
-    const back = await rig.store.get('F1' as TaskId);
-
-    // Assert
-    should(await indexed(rig, 'F1')).deepEqual({ stage: null, topic: null, lane: 'plan', category: 'active' });
-    should(back?.work).equal(undefined);
-    should(back?.laneId).equal('plan');
-  });
 });
 
 describe('the appended columns on a file that already holds tasks', () => {
   // The statements E22 appended last: they are not part of the tail this test applies.
-  const SEARCH = TASK_SEARCH_SCHEMA.length;
+  const SEARCH_STATEMENTS = new Set(TASK_SEARCH_SCHEMA);
   // The statements E1 appended start at the stage column (later ones, the lane-count indexes, follow it).
-  const TAIL =
-    BOARD_DB_SCHEMA.length - SEARCH - BOARD_DB_SCHEMA.findIndex(statement => statement.includes('ADD COLUMN stage'));
-  const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => column !== 'stage' && column !== 'topic');
+  const FROM = BOARD_DB_SCHEMA.findIndex(statement => statement.includes('ADD COLUMN stage'));
+  const NEW_TAIL = BOARD_DB_SCHEMA.slice(FROM).filter(statement => !SEARCH_STATEMENTS.has(statement));
+  // the columns a later statement appended (E1: stage and topic; E6h-v2: intent) are not in a file built before it
+  const LATER_COLUMNS = new Set(['stage', 'topic', 'intent']);
+  const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => !LATER_COLUMNS.has(column));
 
   it('should apply to the existing rows without touching them, and index new ones', () => {
     // Arrange: a file built by the schema as it stood before E1, holding one pre-block task
     const db = new Database(':memory:');
-    for (const statement of BOARD_DB_SCHEMA.slice(0, -TAIL - SEARCH)) db.run(statement);
-    const unmarked = cardParams(cardRow(boardTask({ laneId: 'plan' }), 'active', () => true));
+    for (const statement of BOARD_DB_SCHEMA.slice(0, FROM)) db.run(statement);
+    const unmarked = cardParams(cardRow(boardTask({ laneId: 'plan' }), () => true));
     const keep = (row: readonly unknown[]) =>
-      row.filter(
-        (_, position) => COLUMN_LIST.split(', ')[position] !== 'stage' && COLUMN_LIST.split(', ')[position] !== 'topic',
-      );
+      row.filter((_, position) => !LATER_COLUMNS.has(COLUMN_LIST.split(', ')[position] as string));
     db.run(
       `INSERT INTO tasks (${OLD_COLUMNS.join(', ')}, version) VALUES (${[...OLD_COLUMNS, 'version'].map(() => '?').join(', ')})`,
       [...keep(unmarked), 1] as never,
@@ -136,16 +122,17 @@ describe('the appended columns on a file that already holds tasks', () => {
     const before = db.query('SELECT * FROM tasks WHERE id = ?').get('F1');
 
     // Act: the kernel runs only the new tail
-    for (const statement of BOARD_DB_SCHEMA.slice(-TAIL - SEARCH, -SEARCH)) db.run(statement);
+    for (const statement of NEW_TAIL) db.run(statement);
 
     // Assert
     const after = db.query('SELECT * FROM tasks WHERE id = ?').get('F1') as Record<string, unknown>;
-    should({ ...after, stage: undefined, topic: undefined }).deepEqual({
+    should({ ...after, stage: undefined, topic: undefined, intent: undefined }).deepEqual({
       ...(before as object),
       stage: undefined,
       topic: undefined,
+      intent: undefined,
     });
-    should([after.stage, after.topic]).deepEqual([null, null]);
+    should([after.stage, after.topic, after.intent]).deepEqual([null, null, null]);
     const index = db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tasks_topic'").get();
     should(index).not.equal(null);
     should(db.query("SELECT name FROM sqlite_master WHERE name = 'work_specs'").get()).not.equal(null);
@@ -207,7 +194,7 @@ describe('blocks on board.sqlite (Work wiring E4)', () => {
 
 describe('every spec version is kept as written (Work wiring E3′)', () => {
   const specTask = (version: number, markdown: string) =>
-    workTask({ stage: 'spec', spec: workSpecOf({ version, markdown }) }, { laneId: 'todo' });
+    workTask({ stage: 'spec', spec: workSpecOf({ version, markdown }) }, { laneId: 'new' });
   const versions = async (rig: BoardDbRig, id: string) => {
     const rows = await rig.db.read<{ version: number; markdown: string; at: string }>(
       'SELECT version, markdown, at FROM work_spec_versions WHERE task_id = ? ORDER BY version',
@@ -348,14 +335,15 @@ describe('every spec version is kept as written (Work wiring E3′)', () => {
     db.close();
   });
 
-  it('should be one CREATE appended at the END of the list, so a file built before it takes it and keeps every row', () => {
-    // Arrange: a file built by the list as it stood before this table, holding a task and its spec
+  it('should be one CREATE appended to the list, so a file built before it takes it and keeps every row', () => {
+    // Arrange: a file built by the list as it stood before this table (later features append after it), holding a task and its spec
     const db = new Database(':memory:');
-    const last = BOARD_DB_SCHEMA.at(-1) as string;
-    for (const statement of BOARD_DB_SCHEMA.slice(0, -1)) db.run(statement);
+    const at = BOARD_DB_SCHEMA.findIndex(statement => statement.startsWith('CREATE TABLE work_spec_versions'));
+    const last = BOARD_DB_SCHEMA[at] as string;
+    for (const statement of BOARD_DB_SCHEMA.slice(0, at)) db.run(statement);
     db.run("INSERT INTO work_specs (task_id, version, markdown) VALUES ('F1', 1, 'kept')");
 
-    // Act: the kernel runs only the new tail
+    // Act: the kernel runs the tail that starts with it
     db.run(last);
 
     // Assert

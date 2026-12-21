@@ -359,7 +359,7 @@ describe('the Log', () => {
       expect(root.querySelector('[data-asks-more]')).toBeNull();
     });
 
-    it('is absent, silently, on a machine without Board or one that refuses; “Show more” on a failed page ends the list', async () => {
+    it('is absent, silently, on a machine without Board or one that refuses; a failed LATER page keeps “Show more” and the next press reads it again', async () => {
       const { root } = await draw({ closed: [row(11, { state: 'answered', title: 'Spec approved' })] }, 'log');
       expect(titles(root, 'log')).toEqual(['Spec approved']);
       await mounted?.unmount();
@@ -368,14 +368,21 @@ describe('the Log', () => {
         setup.daemon.routes = {
           'GET /v1/board/history': () => {
             reads += 1;
-            return reads === 1
-              ? { v: 1, entries: [entry(1, 'first', '2026-12-09T10:40:00.000Z')], next: 'cursor-2' }
-              : Object.assign(new Error('refused'), { status: 500 });
+            if (reads === 1)
+              return { v: 1, entries: [entry(1, 'first', '2026-12-09T10:40:00.000Z')], next: 'cursor-2' };
+            return reads === 2
+              ? Object.assign(new Error('refused'), { status: 500 })
+              : { v: 1, entries: [entry(2, 'second', '2026-12-09T10:30:00.000Z')], next: null };
           },
         };
       });
       await click(later.root, '[data-asks-more]');
+      // The page was never read: the list keeps what it had, the continuation stays, and the failure is said.
       expect(titles(later.root, 'log')).toEqual(['Task 1']);
+      expect(later.root.querySelector('[data-asks-more]')).not.toBeNull();
+      expect(later.root.querySelector('[role="alert"]')).not.toBeNull();
+      await click(later.root, '[data-asks-more]');
+      expect(titles(later.root, 'log')).toEqual(['Task 1', 'Task 2']);
       expect(later.root.querySelector('[data-asks-more]')).toBeNull();
     });
   });

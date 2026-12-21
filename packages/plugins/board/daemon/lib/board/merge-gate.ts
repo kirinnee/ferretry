@@ -42,7 +42,7 @@ import {
 } from '../../../contract/index.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
-import { BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
+import { BoardIndex, blockedBy, blockerDone, taskCategory } from './graph.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 import { BoardError } from './errors.ts';
@@ -109,7 +109,7 @@ const clashWaits = (
   keys: ReadonlySet<string>,
   live: readonly Task[],
   units: ShippingUnits,
-  board: { readonly index: BoardIndex; readonly laneSets: LaneSets },
+  board: { readonly index: BoardIndex },
 ): readonly BoardMergeWait[] => {
   const inUnit = new Set(unit.map(task => task.id));
   const others = new Map<string, Task[]>();
@@ -128,7 +128,7 @@ const clashWaits = (
     // A Work task that failed, was dropped or superseded will never ship, so like a dropped one it holds nothing
     // (what DEPENDS on it still waits: `blockedBy` is unchanged).
     if (target === undefined || target.dropped !== null || endedUnbuilt(target)) return undefined;
-    return blockerDone(target, 'shipped', board.laneSets) ? undefined : target;
+    return blockerDone(target, 'shipped') ? undefined : target;
   };
   for (const [key, tasks] of others) {
     const target = holding(key);
@@ -179,7 +179,6 @@ export const mergeGateOf = (
   url: string,
   read: {
     readonly index: BoardIndex;
-    readonly laneSets: LaneSets;
     readonly unreadable: readonly string[];
     /** Each project's repo order (`owner/name`, first merges first); a project missing here has none, so its repos are told apart by name. */
     readonly repoOrders?: ReadonlyMap<string, readonly string[]>;
@@ -202,7 +201,7 @@ export const mergeGateOf = (
       : live.filter(task => ids.has(task.id) || [...units.rides(task)].some(key => keys.has(key)));
   const inUnit = new Set(unit.map(task => task.id));
   const added = unit.flatMap(task =>
-    blockedBy(task, board.index, board.laneSets).flatMap((on): BoardMergeWait[] => {
+    blockedBy(task, board.index).flatMap((on): BoardMergeWait[] => {
       // `get` answers only for a task on this machine, so a remote task that shares an id is never "inside".
       const blocker = board.index.get(on);
       if (blocker !== undefined && (inUnit.has(blocker.id) || linksPr(blocker))) return [];
@@ -215,28 +214,27 @@ export const mergeGateOf = (
   return {
     pr: url,
     unit: unit.map(task => ({ id: task.id })),
+    linking: linking.filter(task => taskCategory(task) !== 'closed').map(task => ({ id: task.id })),
     waits: [...added, ...clashes],
     repoWaits: [...repoWaitsOf(url, pr, linking, board.repoOrders ?? new Map())],
     unreadable: [...board.unreadable] as BoardMergeGateResponse['unreadable'],
   };
 };
 
-/** What the board gives one merge-gate read: its store, its machine, each project's lanes and repo order. */
+/** What the board gives one merge-gate read: its store, its machine, each project's repo order. */
 export interface GateReads {
   readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>;
   readonly machineId: string;
-  readonly laneSetsOf: (projects: readonly BoardProjectId[]) => Promise<LaneSets>;
-  readonly lanes: { repoOrder(project: BoardProjectId): Promise<readonly string[]> };
+  readonly projects: { repoOrder(project: BoardProjectId): Promise<readonly string[]> };
 }
 
 /** One read of the open board (a task that shipped holds nothing, a dropped one never held a merge), the gate answered on it, and the index it used. */
 export const readMergeGate = async (pr: string, reads: GateReads) => {
   const snapshot = await openWorking(reads.store);
-  const laneSets = await reads.laneSetsOf(snapshot.cards.map(task => task.projectId));
   const index = new BoardIndex(snapshot.cards, reads.machineId);
-  const repoOrders = await repoOrdersOf(snapshot.cards, async project => await reads.lanes.repoOrder(project));
+  const repoOrders = await repoOrdersOf(snapshot.cards, async project => await reads.projects.repoOrder(project));
   const unreadable = snapshot.quarantined.map(task => task.id);
-  const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
+  const answer = mergeGateOf(pr, { index, unreadable, repoOrders });
   if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
   return { answer, index };
 };

@@ -35,7 +35,9 @@ import {
 import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
 import { AccountDefaults, type SwitchRulePort } from './lib/account-defaults.ts';
-import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
+import { AccountVault, narrowAccountVault } from './lib/account-vault.ts';
+import { LoginStoreLock } from './lib/accounts.ts';
+import { narrowAccountHealth } from './lib/health.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
@@ -79,7 +81,9 @@ export interface AccountsCore {
   /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => Promise<AccountSwitch>;
+  /** Whether the account's rule reads Use automatically right now (synchronous; the fill's offer list reads it). */
+  readonly ruleInForce: (account: AccountId) => boolean;
   /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
   readonly bindSwitchRules: (rules: SwitchRulePort) => void;
   /** Before a rule is staged for Use automatically: refuses Never. Writes nothing. */
@@ -122,7 +126,7 @@ export function buildAccounts(
   const { sealed, cipher } = store;
   const lock = new LoginStoreLock();
   const vault = new AccountVault(index, sealed, cipher, { lock, clock: kernel.clock });
-  const narrowed = vault === undefined ? undefined : narrowAccountVault(vault);
+  const narrowed = narrowAccountVault(vault);
   const declared = ctx.manifest.data.config[0];
   if (declared?.shape !== 'file') throw new Error('accounts declares accounts.yaml as its one config file');
   const configDef = declared as ConfigFileDef<AccountsConfig>;
@@ -137,6 +141,8 @@ export function buildAccounts(
     inEffect,
     writer: new KernelAccountDefaultsWriter(kernel.config, configDef),
     listing: async () => await logins.accounts.list(),
+    archived: async () =>
+      new Set((await logins.accounts.listAll()).accounts.filter(each => each.archived === true).map(each => each.id)),
   });
   const logins: LoginDirectory = new LoginDirectory(index, sealed, cipher, kernel.clock, {
     hostName: machineName(),
@@ -238,6 +244,13 @@ export function buildAccounts(
 
   const routes = accountRoutes({
     accounts,
+    health: narrowAccountHealth(
+      index,
+      store,
+      kernel.clock,
+      lock,
+      async () => await kernel.clock.sleep(milliseconds(0)),
+    ),
     get recipes() {
       return recipes();
     },
@@ -359,7 +372,8 @@ export function buildAccounts(
     relink,
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
-    switchOf: account => defaults.switchOf(account),
+    switchOf: async account => await defaults.switchOf(account),
+    ruleInForce: account => defaults.ruleInForce(account),
     bindSwitchRules: rules => defaults.bindRules(rules),
     prepareAuto: async account => await defaults.prepareAuto(account),
     settleAuto: async account => await defaults.settleAuto(account),

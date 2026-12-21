@@ -81,12 +81,12 @@ G79	kept	gate	access	`asksStepUpPerAction` (`stepUpOnActions` only)	grants	G79
 G80	kept	gate	access	act `registry-install`	grants	G80
 G81	kept	gate	access	behaviour as written	grants	G81
 G82	kept	gate	access	behaviour as written	grants	G82
-G83	kept	gate	access	`add-2fa-key`, `approve-task-plan`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`, `approve-account-default`	grants	G83
+G83	kept	gate	access	`add-2fa-key`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`, `approve-account-default`	grants	G83
 G84	kept	gate	access	`st_…`, `tps_…`, `srs_…`, `prs_…`, `<id>@<hash>`	grants	G84
 G85	kept	gate	access	`STEP_UP_ACTS_STORED_PROOF`, `ClaimStoredProof`	grants	G85
 G86	kept	access	gate	behaviour as written	grants	G86
-G87	kept	gate	access	behaviour as written	grants	G87
-G88	kept	gate	access	behaviour as written	grants	G88
+G87	removed	gate	-	-	grants	-
+G88	removed	gate	-	-	grants	-
 G89	kept	vault	gate	behaviour as written	grants	G89
 G90	kept	accounts	vault,gate	behaviour as written	grants	G90
 G91	kept	gate	access	behaviour as written	grants	G91
@@ -126,7 +126,6 @@ G124	kept	gate	-	`mayGrant`	grants	G124
 G125	kept	gate	-	behaviour as written	grants	G125
 G126	kept	gate	-	behaviour as written	grants	G126
 G127	kept	gate	-	`narrowing: true` (`api/capability.ts`)	grants	G127
-G128a	kept	accounts	gate	behaviour as written	grants	G128a
 G128b	kept	accounts	gate	behaviour as written	grants	G128b
 G128c	kept	accounts	gate	behaviour as written	grants	G128c
 G128d	kept	accounts	gate	behaviour as written	grants	G128d
@@ -169,7 +168,7 @@ G159	kept	gate	-	behaviour as written	grants	G159
 G160	kept	gate	-	`GET /v1/grants/audit`, `fy daemon config history`	grants	G160
 G161	kept	ferrets	gate	`GET /v1/events` socket descriptor (`operator` minimum) + `FleetEventStreamService` live sampling and frame schema	grants	G161
 G162	kept	conversation	claude-code,codex	behaviour as written	grants	G162
-G163	kept	conversation	kernel,vault	`readerRoutes.logPage` (`plugins/conversation/daemon/reader/routes.ts`)	grants	G163
+G163	kept	conversation	kernel,vault	`olderRoutes` (`plugins/conversation/daemon/lib/tail/older-routes.ts`), masked current log-row, forward, around and whole-record reads	grants	G163
 G164	kept	conversation	kernel,vault	behaviour as written	grants	G164
 G165	kept	access	gate	behaviour as written	grants	G165
 G166	kept	access	-	behaviour as written	grants	G166
@@ -536,10 +535,10 @@ I211	kept	accounts	-	behaviour as written	input-requests	I211
 I212	kept	accounts	-	behaviour as written	input-requests	I212
 I213	kept	accounts	-	`SignInGrantLedger`	input-requests	I213
 I214	kept	accounts	-	behaviour as written	input-requests	I214
-I215	kept	accounts	-	`TASK_PLAN_MISS_AGENT_NOTE`, `grantMissLine`	input-requests	I215
+I215	kept	accounts	-	`grantMissLineFor`	input-requests	I215
 I216	kept	accounts	-	`grantFilledLineFor`	input-requests	I216
 I217	kept	browsers	vault	`inputArm`	input-requests	I217
-I218	kept	accounts	-	`task-plan-line-stopped`, `task-plan-line-failed`	input-requests	I218
+I218	kept	accounts	-	behaviour as written	input-requests	I218
 I219	removed	accounts	-	-	input-requests	-
 I220	kept	accounts	-	`sign-in-grants/rules.ts`, `sources.ts`	input-requests	I220
 I221	kept	accounts	-	behaviour as written	input-requests	I221

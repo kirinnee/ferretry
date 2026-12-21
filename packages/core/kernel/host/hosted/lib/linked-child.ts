@@ -33,6 +33,8 @@ export interface LinkedChildPorts {
   readonly build: BuildHash;
   readonly halves: readonly TailImplementation[];
   readonly environment: Readonly<Record<string, string>>;
+  /** The worker threads this process may start, handed to the program. */
+  readonly workers?: NonNullable<HostedProgramContext['workers']>;
   /** What this machine offers, handed to the program as its context's `offer`. */
   readonly offer?: NonNullable<HostedProgramContext['offer']>;
   /** What its owner allowed and asked to stop, handed to the program as its context's `consent`. */
@@ -97,6 +99,7 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     halves: ports.halves,
     environment: ports.environment,
     linked: true,
+    ...(ports.workers === undefined ? {} : { workers: ports.workers }),
     ...(ports.offer === undefined ? {} : { offer: ports.offer }),
     ...(ports.consent === undefined ? {} : { consent: ports.consent }),
     ...(ports.ferrets === undefined ? {} : { ferrets: ports.ferrets }),

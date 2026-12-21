@@ -101,7 +101,9 @@ export function cardRecord(
   const kind = KINDS[index % KINDS.length] ?? 'feature';
   const id = `${PREFIX[kind]}${String(Math.floor(index / KINDS.length) + 1)}`;
   const open = Math.floor(index / OPEN_EVERY) !== Math.floor((index + 1) / OPEN_EVERY);
-  const laneId = open ? (index % 2 === 0 ? 'todo' : 'implement') : 'closed';
+  // Every task has a work block (E18): an open one waits in New (triage) or Spec, a closed one is Done; the lane follows the stage.
+  const stage = open ? (index % 2 === 0 ? 'triage' : 'spec') : 'done';
+  const laneId = open ? (index % 2 === 0 ? 'new' : 'spec') : 'done';
   const at = iso(nowMs - (total - index) * 600_000);
   const owner = ferretIdOf(index % 10_000);
   const actor = { kind: 'ferret', name: `ferret ${String(index % 10_000)}`, ferret: owner } as const;
@@ -127,7 +129,7 @@ export function cardRecord(
     dependsOn: [],
     blocked: null,
     dropped: null,
-    workflow: 'design-first',
+    work: { kind: 'make', stage },
     links: { prs: [], branch: null, commits: [], docs: [] },
     files: [],
     order: null,

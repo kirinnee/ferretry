@@ -1,18 +1,18 @@
 /**
  * Accounts' wire (§2.1): the ids, places and views other subsystems and the app read, copied field for field from
  * today's `packages/protocol/src/lib/{account-ids,accounts,login-entries,secure-copy,agenda}.ts`. The full route body
- * schemas (sign-ins, 2FA keys, recipes, rules, copy plans, task plans) are copied by the port with the code that
+ * schemas (sign-ins, 2FA keys, recipes, rules, secure copies) are copied by the port with the code that
  * answers them.
  *
  * NO SAVED VALUE CROSSES THIS WIRE. A password or 2FA seed is sealed in the Vault under a sealed name and is typed by
  * the Vault into a verified target; Accounts holds the index, never the value.
  */
-import { SignInRuleStageIdSchema, TaskPlanStageIdSchema, TwoFactorStageIdSchema } from '@ferretry/core-gate/contract';
+import { SignInRuleStageIdSchema, TwoFactorStageIdSchema } from '@ferretry/core-gate/contract';
 import { SecretNameSchema } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
 import { LoginRecipeProposalIdSchema } from './routes/login-recipes.ts';
 
-export { SignInRuleStageIdSchema, TaskPlanStageIdSchema, TwoFactorStageIdSchema };
+export { SignInRuleStageIdSchema, TwoFactorStageIdSchema };
 
 // ─── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -46,6 +46,9 @@ export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOT
 export const PhoneApprovalIdSchema = z
   .string()
   .regex(/^pa_[0-9a-f]{24}$/u, 'a phone approval id is pa_ and 24 hex digits');
+/** A secure copy saved onto an account waits for the owner under this id (`cs_` and 24 hex digits). */
+export const CopySaveIdSchema = z.string().regex(/^cs_[0-9a-f]{24}$/u, 'a copy save id is cs_ and 24 hex digits');
+export type CopySaveId = z.infer<typeof CopySaveIdSchema>;
 /** A stopped sign-in's request (W1-17): `ss_` and 24 hex digits. */
 export const SignInStopIdSchema = z
   .string()
@@ -144,17 +147,16 @@ export const CopyHandleSchema = z
 // ─── the `sign-in-approval` ask source ────────────────────────────────────────────────────────────────────────────
 
 /**
- * What a sign-in approval card names, from today's agenda refs: a task plan or copy plan (answered by the plan's
- * own routes, with a passkey), a ferret's rule suggestion (opens the create sheet with NOTHING ticked), a suspended
+ * What a sign-in approval card names, from today's agenda refs: a ferret's rule suggestion (opens the create sheet with NOTHING ticked), a suspended
  * rule, an approve-on-phone push, or a staged 2FA seed. Each names an id only, never an account or a value; Asks' generic answer
  * creates nothing. Only the daemon raises one.
  */
 export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('task-plan'), planId: PlanIdSchema }),
-  z.strictObject({ kind: z.literal('copy-plan'), planId: PlanIdSchema }),
   z.strictObject({ kind: z.literal('rule-suggestion'), suggestion: SignInRuleSuggestionIdSchema }),
   z.strictObject({ kind: z.literal('rule-suspended'), rule: SignInRuleIdSchema }),
   z.strictObject({ kind: z.literal('phone-approval'), id: PhoneApprovalIdSchema }),
+  /** A secure copy a ferret asked to save onto an account (W2-4b): the owner's one Save. The id alone, never the account. */
+  z.strictObject({ kind: z.literal('copy-save'), id: CopySaveIdSchema }),
   /** A device code a terminal program printed, shown on the owner's card only (W3-2). */
   z.strictObject({ kind: z.literal('device-code'), id: DeviceCodeIdSchema }),
   z.strictObject({ kind: z.literal('recipe-proposal'), signIn: SignInIdSchema, proposal: LoginRecipeProposalIdSchema }),

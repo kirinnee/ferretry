@@ -46,7 +46,7 @@ const NOW_MS = Date.parse('2026-12-10T12:00:00.000Z');
 const FIRST = 'first-saved-secret-0123456789';
 const SECOND = 'second-saved-secret-9876543210';
 const TYPED = 'typedword4821';
-const noBoard = { snapshot: async () => ({ cards: [], laneSets: new Map() }) };
+const noBoard = { snapshot: async () => ({ cards: [] }) };
 const SCHEMA_CLOCK = { now: () => '2026-01-01T00:00:00.000Z' } as unknown as Clock;
 const clock = {
   now: () => '2030-01-01T00:00:00.000Z',
@@ -112,7 +112,7 @@ const boardDb = (): Database => {
   return db;
 };
 const put = (db: Database, task: Task): void => {
-  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, 'active', () => true)) as never);
+  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, () => true)) as never);
 };
 const mutateOf =
   (db: Database) =>
@@ -239,7 +239,6 @@ describe('a typed value is masked in the answer, with the live scope', () => {
         new BoardWorkSource(noBoard, {
           find: async request => await tasks.find(request),
           excerpts: async (ids, q, deadline) => await tasks.excerpts(ids, q, deadline),
-          laneSets: async () => new Map(),
         }),
       ],
       now: () => NOW_MS,
@@ -452,7 +451,6 @@ test('a staged seed changes no durable identity and answers are masked; saving i
       new BoardWorkSource(noBoard, {
         find: async request => await tasks.find(request),
         excerpts: async (ids, q, deadline) => await tasks.excerpts(ids, q, deadline),
-        laneSets: async () => new Map(),
       }),
     ],
     now: () => NOW_MS,

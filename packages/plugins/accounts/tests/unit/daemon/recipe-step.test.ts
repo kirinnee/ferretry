@@ -145,4 +145,15 @@ describe('the order a proposal would write (W1-16 part 2)', () => {
       ]),
     ).toBe('Signs in step by step: username, then password.');
   });
+
+  it('should propose new password limits on an existing step, preserve impossible minima, and leave recorded limits untouched', () => {
+    const recorded = [{ origin, kind: 'password' as const, limits: { maxLength: 24 } }];
+    const seen = [
+      { origin, kind: 'password' as const, limits: { minLength: 10000, maxLength: 12, classes: ['digit' as const] } },
+    ];
+    const proposed = RecipeStepsSchema.parse(proposedOrder(recorded, seen));
+    expect(proposed).toEqual(seen);
+    expect(recorded[0]?.limits.maxLength).toBe(24);
+    expect(proposedOrder(proposed, seen)).toBeUndefined();
+  });
 });

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { displayCallsign } from '../../../app/lib/callsign.ts';
 import { type DaemonId, THIS_MACHINE, pairingKey } from '../../../app/lib/machine.ts';
 import { navigateTo } from '../../../app/lib/navigate.ts';
-import { agendaAskPath, boardTaskPath, taskPagePath, ferretPath, projectLanesPath } from '../../../app/lib/paths.ts';
+import { agendaAskPath, boardTaskPath, taskPagePath, ferretPath } from '../../../app/lib/paths.ts';
 import { plainPreview } from '../../../app/lib/plain-label.ts';
 import { compareReleaseVersions } from '../../../app/lib/release-order.ts';
 
@@ -93,8 +93,6 @@ describe('card and lanes paths', () => {
     expect(boardTaskPath(undefined, 'F12', 'other box')).toBe('/d/other%20box/board/F12');
     expect(taskPagePath('F 12')).toBe('/d/box/task/F%2012');
     expect(taskPagePath('F12', 'other')).toBe('/d/other/task/F12');
-    expect(projectLanesPath('p 1')).toBe('/d/box/board/p%201?lanes=1');
-    expect(projectLanesPath('p1', 'other')).toBe('/d/other/board/p1?lanes=1');
   });
 });
 

@@ -3,6 +3,16 @@
 GitHub accounts connected to this machine, so ferrets can push, sign and use `gh` as them. The contract for tokens, keys and
 the `gh` seam is [docs/secrets.md](../../../docs/secrets.md) (sections "A Git account's token", "A project's SSH key").
 
+## Who runs the ssh-agents
+
+Each project key lives in an `ssh-agent` of its own, and **Accounts supervises it** (W3-3b): one supervisor implementation for the
+machine, lent through `SshAgentsPort` (`packages/plugins/accounts/contract/ssh-agents.ts`). This plugin passes its own
+`downloads` folder (so every socket path is what it always was), its pinned GitHub `known_hosts` text and its own refusal, and
+keeps the keys, the push check and the launch kit (`daemon/lib/key-agents.ts`). The loan is scoped to this plugin (it cannot
+see or stop another plugin's agents), and the agent names and the **boot sweep** of agents an unclean exit left behind are this
+plugin's own (`daemon/features/ssh-keys/`), so they run with Accounts off too. With Accounts off only a NEW agent cannot start,
+and a push says so.
+
 ## Two ways to connect one account
 
 | Way                     | Where                                                  | For                                                        |
@@ -57,17 +67,19 @@ An org may also restrict classic tokens by policy; then only an org owner can al
   the helper asks the daemon (`ssh/ask`), and without the owner's yes to those commits it ends the push: nothing reaches
   GitHub. The push does not wait: push again once he has answered. A command list it cannot read is refused too, and so is
   `git push --signed` (a signed push carries a certificate the helper does not read), always.
-  - **The default branch is read fast and kept.** The read waits 3 seconds, and an answer is kept 3 minutes per repository
-    and account (simultaneous pushes share one read). A default branch renamed on GitHub is protected under its new name
-    from the next read, up to 3 minutes later; until then the old name stays protected.
+  - **The default branch is read fresh for every push.** The daemon cannot tell an update from a create before the helper
+    reads the command list, so each push asks GitHub at that moment and never takes a kept answer: a default renamed on GitHub
+    (main to trunk) is protected under its new name on the very next push. The read waits 3 seconds (simultaneous pushes share
+    one read); its answer is still kept 3 minutes for any reader that does not ask for a fresh one.
   - **When GitHub cannot say, a push may only create branches.** A read that fails or runs out of time lets a ferret's push
     go on only if every command creates a ref (its old id is all zeros and its new one is not): a new branch cannot be the
     current default. An update or a delete of an existing ref is ended with a sentence. A 401, 403 or 404 is permanent (the
     token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
     try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).
     Fetches are not affected. Like the repository fence, this is the one place the check can stand; it is not a defence
-    against a ferret that runs ssh itself with the project's agent socket. The repository's own branch protection is the
-    second lock.
+    against a ferret that runs ssh itself. The ferret's own `SSH_AUTH_SOCK` is a signing-only proxy that refuses authentication, but the real agent is named to the managed helper, which runs as the same user.
+    **GAP:** a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account. The
+    repository's own branch protection is the second lock.
 
 ## Never
 

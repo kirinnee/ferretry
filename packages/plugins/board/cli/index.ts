@@ -8,11 +8,11 @@ import { boardTrains } from './lib/trains-command.ts';
 import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
-import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
+import { ClientBoardGateway, ClientProjectGateway } from './lib/gateway.ts';
 import { ClientTopicsGateway } from './lib/topics-gateway.ts';
 import { TopicsController } from './lib/topics-controller.ts';
 import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts';
-import { LaneController } from './lib/lane-controller.ts';
+import { ProjectController } from './lib/project-board.ts';
 import { ClientProjectHistoryGateway, ProjectHistoryCommand } from './lib/project-history.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
@@ -58,7 +58,7 @@ export default implementCli(manifest, {
     const extras = extrasOf(context, io);
     const output = outputOf(io);
     const gateway = new ClientBoardGateway(client);
-    const lanes = new LaneController(new ClientLaneGateway(client), output, BINARY);
+    const projects = new ProjectController(new ClientProjectGateway(client), output);
     const history = new ProjectHistoryCommand(new ClientProjectHistoryGateway(client), output, BINARY);
     const own = ownFerretOf(extras);
     const board = new BoardController({
@@ -138,35 +138,8 @@ export default implementCli(manifest, {
           });
         }),
         'board status': verb(async invocation => {
-          await lanes.status(target(invocation));
+          await projects.status(target(invocation));
         }),
-        'board lanes propose': verb(async invocation => {
-          await lanes.propose(target(invocation), {
-            template: text(invocation, 'template'),
-            rename: list(invocation, 'rename'),
-          });
-        }),
-        'board lanes show': verb(async invocation => {
-          await lanes.show(target(invocation));
-        }),
-        'board lanes edit': verb(async invocation => {
-          await lanes.edit(target(invocation), {
-            rename: list(invocation, 'rename'),
-            remove: list(invocation, 'remove'),
-            into: text(invocation, 'into'),
-          });
-        }),
-        'board workflow show': verb(async invocation => {
-          await lanes.workflow(target(invocation));
-        }),
-        'board workflow edit': verb(async invocation => {
-          await lanes.editWorkflow(target(invocation), {
-            lane: text(invocation, 'lane'),
-            gate: list(invocation, 'gate'),
-            auto: text(invocation, 'auto'),
-          });
-        }),
-
         'task new': verb(async invocation => {
           await board.create(invocation.args, {
             kind: text(invocation, 'kind') ?? text(invocation, 'k'),
@@ -181,14 +154,12 @@ export default implementCli(manifest, {
             briefFile: text(invocation, 'briefFile'),
             howToTest: text(invocation, 'howToTest'),
             howToTestFile: text(invocation, 'howToTestFile'),
-            workflow: text(invocation, 'workflow'),
             dependsOn: list(invocation, 'dependsOn'),
             parent: text(invocation, 'parent'),
             approval: text(invocation, 'approval'),
             thread: text(invocation, 'thread'),
             assignee: text(invocation, 'assignee'),
             project: text(invocation, 'project'),
-            lane: text(invocation, 'lane'),
             file: list(invocation, 'file'),
             pr: list(invocation, 'pr'),
             branch: text(invocation, 'branch'),
@@ -203,9 +174,6 @@ export default implementCli(manifest, {
         }),
         'task show': verb(async invocation => {
           await board.show(first(invocation), { json: json(invocation), yaml: on(invocation, 'yaml') });
-        }),
-        'task move': verb(async invocation => {
-          await board.move(first(invocation), invocation.args[1] ?? '', withReason(invocation));
         }),
         'task triage': verb(async invocation => {
           await work.triage(first(invocation), {
@@ -260,9 +228,6 @@ export default implementCli(manifest, {
             json: json(invocation),
           });
         }),
-        'task trigger': verb(async invocation => {
-          await board.trigger(first(invocation), invocation.args[1] ?? '', withReason(invocation));
-        }),
         'task focus': verb(async invocation => {
           await board.focus(first(invocation), withJson(invocation));
         }),
@@ -298,15 +263,6 @@ export default implementCli(manifest, {
         }),
         'task drop': verb(async invocation => {
           await board.drop(first(invocation), withReason(invocation));
-        }),
-        'task reopen': verb(async invocation => {
-          await board.reopen(first(invocation), {
-            json: json(invocation),
-            to: text(invocation, 'to'),
-            ask: text(invocation, 'ask'),
-            source: text(invocation, 'source'),
-            reason: text(invocation, 'reason'),
-          });
         }),
         'task clarify': verb(async invocation => {
           await board.clarify(first(invocation), rest(invocation), {
@@ -408,16 +364,15 @@ export default implementCli(manifest, {
           await board.refile(first(invocation), {
             json: json(invocation),
             project: text(invocation, 'project'),
-            lane: text(invocation, 'lane'),
             reason: text(invocation, 'reason'),
           });
         }),
         // The owner's switch (V-0091, V-0092).
         'board on': verb(async invocation => {
-          await lanes.turn(target(invocation), true);
+          await projects.turn(target(invocation), true);
         }),
         'board off': verb(async invocation => {
-          await lanes.turn(target(invocation), false);
+          await projects.turn(target(invocation), false);
         }),
       },
     };

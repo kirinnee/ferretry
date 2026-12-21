@@ -578,6 +578,91 @@ describe('performing the plan', () => {
     ]);
   });
 
+  describe('the harness question a typed command can raise (afterInject)', () => {
+    const MODEL: RuntimeControlRequest = { action: 'model', model: 'claude-sonnet-5-5' };
+    /** A harness that plans a Claude-style typed switch and records what it was asked to settle. */
+    const asking = (
+      settled: unknown[],
+      options: { reject?: boolean; awaiting?: string } = {},
+    ): SessionRuntimeControlPorts['harness'] => {
+      const base = harnessService();
+      return {
+        planSwitch: () => ({
+          kind: 'inject',
+          command: '/model claude-sonnet-5-5',
+          requestedModel: 'claude-sonnet-5-5',
+          claimsOutcome: true,
+        }),
+        recoverFromFailedDrive: async (session, failure) => await base.recoverFromFailedDrive(session, failure),
+        report: (quarantine, stop) => base.report(quarantine, stop),
+        afterInject: async plan => {
+          settled.push(plan);
+          if (options.reject === true) throw new Error('the pane is gone');
+          return options.awaiting === undefined ? undefined : { awaiting: options.awaiting };
+        },
+      };
+    };
+
+    it('should let the harness settle the typed command after it was typed, for the model asked for', async () => {
+      const settled: unknown[] = [];
+      const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
+      const { subject, injector } = subjectWith({ repository, harness: asking(settled) });
+
+      await subject.control('s1', MODEL, 'req-1');
+
+      should(injector.delivered).deepEqual([['fy-s1', '/model claude-sonnet-5-5']]);
+      should(settled).match([{ kind: 'inject', requestedModel: 'claude-sonnet-5-5' }]);
+    });
+
+    it('should ignore a harness that fails while settling: the switch was still typed', async () => {
+      const settled: unknown[] = [];
+      const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
+      const { subject } = subjectWith({ repository, harness: asking(settled, { reject: true }) });
+
+      await subject.control('s1', MODEL, 'req-1');
+
+      should(settled).have.length(1);
+    });
+
+    it('should report a confirm the harness left waiting as a failure, not as a done switch, and journal nothing', async () => {
+      const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
+      const { subject } = subjectWith({
+        repository,
+        harness: asking([], { awaiting: 'a Switch model? confirm is waiting on the screen' }),
+      });
+
+      should(await refusal(subject.control('s1', MODEL, 'req-1'))).match({
+        failure: 'failed',
+        message: 'a Switch model? confirm is waiting on the screen',
+      });
+      should(repository.calls.filter(call => call.kind === 'journal')).have.length(0);
+    });
+
+    it("should NOT settle a command whose typing failed: no Submit of ours went, so a person's own confirm is never answered", async () => {
+      const settled: unknown[] = [];
+      const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
+      const injector = new FakeRuntimeInjector();
+      injector.deliver = async () => {
+        throw new Error('a prompt came up before Enter');
+      };
+      const { subject } = subjectWith({ repository, injector, harness: asking(settled) });
+
+      should(await refusal(subject.control('s1', MODEL, 'req-1'))).match({ failure: 'failed' });
+      should(settled).have.length(0);
+    });
+
+    it('should NOT settle a command the harness read as a model turn: it is refused and nothing is answered', async () => {
+      const settled: unknown[] = [];
+      const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
+      const injector = new FakeRuntimeInjector();
+      injector.deliver = async () => 'turn-started';
+      const { subject } = subjectWith({ repository, injector, harness: asking(settled) });
+
+      should(await refusal(subject.control('s1', MODEL, 'req-1'))).match({ failure: 'failed' });
+      should(settled).have.length(0);
+    });
+  });
+
   it('should journal a compact as its own command rather than as a model switch', async () => {
     // Arrange
     const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });

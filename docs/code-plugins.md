@@ -232,6 +232,9 @@ answers `{ status?, headers?, json? | text? }`. Its console is its log (`fy plug
   is retried through the same durable approval and byte-snapshot gate, including publication of its routes and client bytes.
 - **Crashes.** A process that ends by itself restarts after a second. The third end in ten minutes **parks** the plugin with a
   sentence and a `plugin.parked` audit entry; it stays parked until the owner approves a newer version or removes it.
+- **Held on purpose.** A registry can hold a plugin whose publisher withdrew it or whom the owner blocked ([Pulled items](registry.md#pulled-items-rg-16)).
+  A hold is durable (`plugin-host/holds.json`), is shown as `parked` with its reason, and is **not** cleared by an approval: the
+  plugin does not start, at boot or after an approval, until the hold is released or the plugin is removed.
 - **At boot** every copy that will start (the proven one, then the approved one) is read back and must still hash to its name, hold
   no link and pass the review; one that does not is **never run** and the row says so. Each kept built file must hash to what was
   recorded, or that half is not run or served. Order and the reload semantics: [Approved is not running](#approved-is-not-running).
@@ -293,6 +296,80 @@ grants on every call. An added plugin never carries it: its calls stay under its
 `plugin.approved`, `plugin.rejected`, `plugin.removed` (each route's own record) and `plugin.parked` (written by Plugin Host)
 are in [audit.md](audit.md): plugin ids only, never source.
 
+## What an added plugin may do, and what nobody checks
+
+This section is the trust summary. Each line says **built** (on the base today) or **planned** (designed, not on the base), and
+names the section that owns the detail. The one boundary claim is [the principle](#the-principle-everything-here-holds-to); nothing
+below widens it.
+
+### What it may do
+
+| It may…                                                           | State                                                                      | Detail                                              |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------- |
+| Run a daemon half as its own Bun process, with the owner's rights | built                                                                      | [Own process](#own-process)                         |
+| Answer the routes its approved manifest declared, and no others   | built                                                                      | [Routes](#routes)                                   |
+| Offer a client half, served by hash and signed in the plugin list | built (the daemon side; the app screens that draw it are the app plugin's) | [The signed list](#the-signed-list)                 |
+| Be reloaded live; a failed version leaves the old one running     | built                                                                      | [Approved is not running](#approved-is-not-running) |
+| Add `fy x-<id> …` commands, ferret tools and background jobs      | **planned** (bridges, below)                                               | [Bridges and jobs](#bridges-and-jobs-planned)       |
+| Be limited by the OS (memory cap, only the folders it names)      | **planned**, off unless the owner turns it on for that plugin              | [OS limits](#os-limits-planned-and-off-by-default)  |
+
+### Approvals
+
+- **Every version needs the owner's yes before it loads**, whoever wrote it, a ferret included. The first load and every update wait;
+  until then the last approved version keeps running (built).
+- **Each yes needs its own fresh passkey**, bound to `<plugin id>@<hash>`, whatever the unlock settings; a ferret is refused before
+  any handler runs and there is no `fy plugin approve` (built; [Approval](#approval)).
+- The owner reads **What changed**, the files, the hook points, the programs it may start, the OS-limits request and the diff
+  first. The ask on the agenda may cut a long diff short; `fy plugin inspect <id> --diff` shows all of it. The approval screen
+  itself is not built yet ([Declared gaps](#declared-gaps)).
+- A save that is not approved changes nothing that runs. `fy plugin rm` forgets the approval, the refusals and the copies (built).
+
+### Bridges and jobs (planned)
+
+None of this is on the base yet: it is drafted and held, so treat it as the contract the code must meet, and correct this section
+the day it lands.
+
+- **What an approved running plugin may declare, as data only** (its manifest is read, never run): commands whose first word is
+  `x-<id>`, ferret tools whose names start `<id>_`, and background jobs (`{ id, everyMs }`, one second to one day). An added
+  command cannot alias or replace a built-in one, and a tool name another running plugin holds is refused.
+- **Bridges are fixed, not added.** Added plugins do not get routes, tools or verbs of their own in the daemon's tables. The
+  daemon gains **two fixed routes** (`GET /v1/plugins/commands`, `POST /v1/plugins/added/:id/command`) and **two fixed tools**
+  (`plugin_tools_list`, `plugin_tool_call`) that pass an approved plugin's declared name through to its child. The names are data;
+  they never become a new unguarded entry point.
+- **The governance is fixed too, and a plugin cannot loosen it:** a person or device at `authenticated` holding `fleet.use`, an
+  audit record `plugin.hook`, and the `secrets` guard. A ferret reaches a plugin tool only through the ordinary tool door.
+- **Approval is rechecked on every call, jobs included.** Before each command, tool call or job tick the supervisor re-reads the
+  durable approval for that hash and checks that the child is still the running process. A removed, replaced or no-longer-approved
+  version is refused, and its job timers are cancelled with it.
+- **A job never overlaps itself** (a second tick while one runs is refused), and a failing job is logged and tried again on its
+  schedule. A crash still parks the plugin after three in ten minutes.
+
+### OS limits (planned, and off by default)
+
+- Today `osLimits` is a manifest field the owner sees on the ask, and **it is enforced nowhere** (built: recorded; planned: the
+  enforcement).
+- The design: limits are **off by default** and are switched on **per plugin** by the owner (owner decision, 16 Dec). On, a plugin
+  would get a memory cap and see only the folders it declares, through cgroups and namespaces. Off, a plugin is a normal process
+  of the daemon's user, as it is now.
+- Until it is built, **do not read the field as a promise.** When it is built, this page says which platforms enforce it and what a
+  platform that cannot says on the ask.
+
+### What is NOT protected
+
+The same list as [Declared gaps](#declared-gaps) and [security.md](security.md#what-this-does-not-protect), said short:
+
+- **No jail.** An approved daemon half can read any file the owner can, **the secret store's files included**. "Use, never read"
+  is a promise about Ferretry's own tools, commands and API: none of them returns a secret value. It does not stop an added daemon
+  plugin, or a ferret with a shell that runs as the owner, from reading the store's files directly.
+- **A client half sees what its panel shows**, and can leak it.
+- **The source checks are advice.** A plugin that gets past the list of spellings is a gap in the list. The exact check is the
+  build's own list of inputs, and it bounds what is **built**, never what the built file does when it runs.
+- **Approval is not a boundary against a ferret that can write to `$FY_HOME` from a shell.** Boot checks the approved source copy
+  and the recorded hashes of the built files, but those records are files the owner can write: a ferret that writes a record and
+  matching files is believed at the next boot. Running ferrets as another user or in a jail is the only fix, and is not built.
+- **Limits do not bound a plugin that is not on yet**, and the bridges (planned) do not bound what an approved plugin does with the
+  rights it already has. They only make sure a call reaches an approved, running version.
+
 ## Hooks: where they are shown today
 
 A plugin may register menu rows and text changes for any target the contract names. The app draws them only where a call site exists;
@@ -352,3 +429,48 @@ arriving or on a row nobody has scrolled to. A message or notice a plugin change
 - A `Manifest` that is not data (anything computed) cannot be an added plugin; the starter and every built-in manifest are
   data already. The reader restates the builders: a builder added to the SDK is not available to an added plugin until the
   reader learns it (it is refused by name until then).
+
+## Signed registry installation
+
+Plugin Host provides Registry's `plugin` part provider. Its strict payload is an id and a bounded list of
+source files, as full UTF-8 text or canonical base64 for an accepted image or font, each with its byte
+size. Both `check` and `prepare` use the host's existing source, manifest and review rules. Every text
+file is shown in full; binary assets show their size, digest and exact base64 bytes. State, settings,
+secrets, dotfiles and dependencies cannot travel in a plugin package.
+
+A plugin part installs only on the whole machine, from a signed registry, always with a fresh passkey.
+That install writes source to `$FY_HOME/plugins/<id>/` and approves nothing. The ordinary plugin
+review and a separate owner passkey decide when the code may run. On update the approved copy keeps
+running while the new source waits. Removing the install follows Plugin Host's own stop and revoke
+path; a failed registry transaction restores the folder, approval and built copies.
+
+Whole folders are staged under `.registry-stage/`, moved with the existing fenced root handle, and
+never exposed as partial plugins. Plugin Host alone owns `plugin-sources`; that root permits rename
+for staged replacements but does not permit creating links. At startup a backup with no destination
+is restored before scanning; incomplete staging is removed. This is compensating rollback, not a
+transaction with the registry ledger: a crash after the new folder lands but before the registry ledger
+commits may leave an unapproved source folder. An exact retry recognizes that folder byte for byte and
+records the install without writing the folder again. An extra, missing or changed file still refuses.
+Nothing in that state grants code approval. Symbolic and hard links are refused. A local edit is never replaced
+unless the owner chooses Replace my edits in the held registry review; later edits invalidate it.
+
+A separate private origin file records only plugin id, publisher, item, version and digest before source lands.
+It also precedes source restored by a failed uninstall. Editing a downloaded plugin keeps that origin. Every
+removal road clears it; startup clears an origin only when both source and approval are absent. Registry receipts
+are checked against this live ownership record. Removing in Settings › Plugins leaves a receipt marked “Removed
+in Settings › Plugins”; uninstalling that receipt only forgets it and never touches a replacement local folder,
+even one with identical bytes. Approval, adoption and removal share a per-plugin turn.
+
+A conflicting folder during a swap keeps the original backup and refuses recovery instead of discarding it.
+The backup is discarded only after the staged replacement is proven to have landed. Removal captures and
+validates its source before runtime or approval cleanup, and deletes that captured folder; a new save at the
+original name stays intact. Staging paths and backups must be plain directories, with the same strict file reader.
+Every rename also checks its destination with lstat. A late link is removed without following it using
+nonrecursive removal. A nonempty local folder that replaces that name is kept, and the original is restored
+or retained as a safe backup. The operation refuses. Rename moves a leaf link, never its target; the
+scanner already treats a top-level link as absent. This needs no broader kernel rename permission.
+Startup origin cleanup and uninstall compensation take the same per-plugin mutation turn as installation.
+If a local folder wins the restore comparison, compensation removes its temporary origin marker and keeps
+that local folder, including when its bytes happen to match the removed installation.
+The folder adapter reports placement before stage cleanup. A cleanup failure after placement keeps the
+foreign origin, so restored registry code cannot become publishable as locally authored code.

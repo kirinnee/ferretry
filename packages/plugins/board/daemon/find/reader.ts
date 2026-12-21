@@ -18,7 +18,6 @@ import {
   type FindQuery,
   type HistoryPage,
   type HistoryQuery,
-  type LaneSet,
   type Task,
   type TaskId,
   type TaskView,
@@ -31,7 +30,6 @@ import {
   BoardError,
   type BoardStore,
   type LanePageCursor,
-  type LaneSets,
   inScope,
   passesFilters,
   taskCategory,
@@ -47,10 +45,7 @@ export interface FindPorts {
     BoardStore,
     'lanePage' | 'childPage' | 'ferretPage' | 'many' | 'version' | 'changesSince' | 'cardEvents'
   >;
-  readonly laneSetOf: (project: BoardProjectId) => Promise<LaneSet | null>;
-  readonly viewsOf: (
-    tasks: readonly Task[],
-  ) => Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }>;
+  readonly viewsOf: (tasks: readonly Task[]) => Promise<readonly TaskView[]>;
 }
 
 /** The query's own filters, in the board query's spelling, so one definition of "in this state / this PR state" serves both. */
@@ -89,11 +84,7 @@ export class FindReader {
 
   private async lanePage(query: FindQuery, version: number): Promise<FindPage> {
     const project = query.project as BoardProjectId;
-    const laneSet = await this.ports.laneSetOf(project);
-    // A Work task is stored under its Work lane (`doing`, `done`, ...), which no lane set names: those lanes are every board's.
-    const lane =
-      laneSet?.lanes.find(candidate => candidate.id === query.lane) ??
-      WORK_LANES.find(candidate => candidate.id === query.lane);
+    const lane = WORK_LANES.find(candidate => candidate.id === query.lane);
     if (lane === undefined)
       throw new BoardError('not-found', `there is no lane ${query.lane ?? ''} on the board of ${project}`);
     // A lane holds public tasks, or (a person asked to see them) private ones; never both in one page.
@@ -109,9 +100,9 @@ export class FindReader {
         { project, category: lane.category, lane: lane.id, visibility },
         { limit: query.limit - kept.length, ...(after === undefined ? {} : { after }) },
       );
-      const { views, laneSets } = await this.ports.viewsOf(rows.cards);
+      const views = await this.ports.viewsOf(rows.cards);
       for (const view of views) {
-        const scoped = { view, category: taskCategory(view, laneSets) ?? lane.category };
+        const scoped = { view, category: taskCategory(view) };
         if (inScope(filters, scoped) && passesFilters(filters, scoped)) kept.push(view);
       }
       next = rows.next;
@@ -124,7 +115,6 @@ export class FindReader {
       next: next === null ? null : encodeCursor(query, next),
       version,
       category: lane.category,
-      laneSet,
     };
   }
 
@@ -139,9 +129,9 @@ export class FindReader {
         query.parent !== undefined
           ? await this.ports.store.childPage(query.parent, wanted)
           : await this.ports.store.ferretPage(query.ferrets ?? [], wanted);
-      const { views, laneSets } = await this.ports.viewsOf(rows.cards);
+      const views = await this.ports.viewsOf(rows.cards);
       for (const view of views) {
-        const scoped = { view, category: taskCategory(view, laneSets) };
+        const scoped = { view, category: taskCategory(view) };
         if (inFindScope(query, view, 'all') && inScope(filters, scoped) && passesFilters(filters, scoped))
           kept.push(view);
       }
@@ -155,7 +145,6 @@ export class FindReader {
       next: next === null ? null : encodeCursor(query, next),
       version,
       category: null,
-      laneSet: null,
     };
   }
 
@@ -174,7 +163,7 @@ export class FindReader {
     const left = found.filter(
       task => !inside.includes(task) && (query.project === undefined || task.projectId === query.project),
     );
-    const { views } = await this.ports.viewsOf(inside);
+    const views = await this.ports.viewsOf(inside);
     return {
       v: 1,
       tasks: [...views],

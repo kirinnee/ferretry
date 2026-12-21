@@ -7,7 +7,7 @@ import {
   type TaskRef,
   workSpecOf,
 } from '../../../contract/index.ts';
-import { BoardIndex, blockedBy, danglingBy, type LaneSets } from '../../../daemon/lib/board/index.ts';
+import { BoardIndex, blockedBy, danglingBy } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import {
   INTEGRATION_BRANCH,
@@ -23,7 +23,6 @@ import {
 import { MACHINE, OTHER_PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
-const NO_LANES: LaneSets = new Map();
 const pr = (
   number: number,
   state: PrLink['state'] = 'open',
@@ -51,8 +50,6 @@ const index = (...tasks: Task[]): BoardIndex => new BoardIndex(tasks, MACHINE);
 const says = (upper: Task, repos: string): Task => ({
   ...upper,
   work: {
-    kind: 'make',
-    stage: 'work',
     ...upper.work,
     spec: workSpecOf({ version: 1, markdown: `# Make spec\n\n## Repos\n\n${repos}\n` }),
   },
@@ -232,7 +229,7 @@ describe('the row marker', () => {
 });
 
 describe('retargetBase', () => {
-  const lower = (...prs: PrLink[]) => ({ links: links('b', ...prs) });
+  const lower = (...prs: PrLink[]) => ({ links: links('b', ...prs), work: workTask({}).work! });
 
   test('is the base the merged PR really had, whatever the spec says now', () => {
     expect(retargetBase(lower(pr(1, 'merged', { base: 'release/1' })), 'o/r', 'main')).toBe('release/1');
@@ -437,7 +434,7 @@ describe('stackedOn is the one answer: the sweep’s add and its remove agree, a
   });
 
   const gateWaits = (...board: Task[]) =>
-    mergeGateOf(url(2), { index: index(...board), laneSets: NO_LANES, unreadable: [] })?.waits.map(wait => [
+    mergeGateOf(url(2), { index: index(...board), unreadable: [] })?.waits.map(wait => [
       wait.card.id,
       wait.on.id,
       wait.until,
@@ -495,9 +492,9 @@ describe('the stack is a stored wait, so the board reads it like any other', () 
   const upper = (): Task => task('F2', { links: links(null, pr(2)), dependsOn: [row('F1')] });
 
   test('blockedBy shows it while the task below has not merged, and not after', () => {
-    expect(blockedBy(upper(), index(lower(), upper()), NO_LANES)).toEqual([{ id: 'F1' }]);
+    expect(blockedBy(upper(), index(lower(), upper()))).toEqual([{ id: 'F1' }]);
     const merged = lower({ links: links('b', pr(1, 'merged')) });
-    expect(blockedBy(upper(), index(merged, upper()), NO_LANES)).toEqual([]);
+    expect(blockedBy(upper(), index(merged, upper()))).toEqual([]);
   });
 
   test('the merge gate holds the upper PR until the lower one merged: a three-task stack merges only bottom up', () => {
@@ -505,9 +502,11 @@ describe('the stack is a stored wait, so the board reads it like any other', () 
     const middle = task('F2', { links: links('b2', pr(2)), dependsOn: [row('F1')] });
     const top = task('F3', { links: links('b3', pr(3)), dependsOn: [row('F2')] });
     const waits = (url: string, ...board: Task[]) =>
-      mergeGateOf(url, { index: new BoardIndex(board, MACHINE), laneSets: NO_LANES, unreadable: [] })?.waits.map(
-        wait => [wait.card.id, wait.on.id, wait.until],
-      );
+      mergeGateOf(url, { index: new BoardIndex(board, MACHINE), unreadable: [] })?.waits.map(wait => [
+        wait.card.id,
+        wait.on.id,
+        wait.until,
+      ]);
     const url = (n: number): string => `https://github.com/o/r/pull/${String(n)}`;
     expect(waits(url(1), bottom, middle, top)).toEqual([]);
     expect(waits(url(2), bottom, middle, top)).toEqual([['F2', 'F1', STACK_KIND]]);
@@ -521,9 +520,9 @@ describe('the stack is a stored wait, so the board reads it like any other', () 
 
   test('a dropped task below makes the wait dangling, never silently open', () => {
     const dropped = lower({ dropped: { reason: 'gone', at: '2026-12-01T00:00:00.000Z' } as never });
-    expect(danglingBy(upper(), index(dropped, upper()), NO_LANES)).toEqual([{ id: 'F1' }]);
-    expect(blockedBy(upper(), index(dropped, upper()), NO_LANES)).toEqual([{ id: 'F1' }]);
-    expect(danglingBy(upper(), index(upper()), NO_LANES)).toEqual([{ id: 'F1' }]);
+    expect(danglingBy(upper(), index(dropped, upper()))).toEqual([{ id: 'F1' }]);
+    expect(blockedBy(upper(), index(dropped, upper()))).toEqual([{ id: 'F1' }]);
+    expect(danglingBy(upper(), index(upper()))).toEqual([{ id: 'F1' }]);
   });
 });
 

@@ -229,6 +229,8 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
   const pane = async (id: SessionId): Promise<TurnPaneEvidence | undefined> => {
     const record = ferretOf(id);
     if (record === undefined || record.state === 'stopped' || record.handle === undefined) return undefined;
+    // A ferret on a linked machine has no pane here: it names this machine's runner key, and a look would read THIS machine.
+    if (record.machine !== undefined) return undefined;
     const look = await deps
       .runner(record.id)
       ?.look?.(record.handle as RunnerHandle, record.id)
@@ -260,6 +262,8 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
   };
   const notFinished = async (ferret: FerretId): Promise<boolean> => !(await outcomeRecorded(ferret));
   const noticeGone = (record: FerretRecord): void => {
+    // Not on this machine: a pane that is not in this machine's tmux is no evidence about a ferret that never was (its end is the linked machine's to say).
+    if (record.machine !== undefined) return;
     const runner = deps.runner(record.id);
     const handle = record.handle;
     if (deps.settleGone === undefined || runner?.gone === undefined) return;

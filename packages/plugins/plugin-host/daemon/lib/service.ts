@@ -34,6 +34,7 @@ import { reviewAsk, type ReviewFacts } from './review.ts';
 import { sourceAdvice, sourceProblem } from './source-checks.ts';
 import { starterFiles, type StarterShape } from './starter.ts';
 import type { RuntimeStatus, Supervisor } from './supervisor.ts';
+import type { PluginHolds, PluginOrigins } from './registry/ports.ts';
 
 /** The plugin supervisor as the service uses it. */
 type PluginProcesses = Pick<Supervisor, 'activate' | 'stop' | 'stopAll' | 'status' | 'logs' | 'request'>;
@@ -42,6 +43,9 @@ export interface PluginHostDeps {
   readonly folders: SourceFolders;
   readonly copies: ApprovedCopies;
   readonly approvals: ApprovalRecord;
+  readonly origins?: PluginOrigins;
+  /** Plugins parked on purpose (a withdrawal, a blocked publisher). Without it the host cannot hold one. */
+  readonly holds?: PluginHolds;
   readonly bundler: HalfBundler;
   readonly asks: OwnerAsks;
   readonly processes: PluginProcesses;
@@ -157,9 +161,29 @@ export class PluginHost {
   /** The hashes the owner said no to, per plugin: read from the approval record, which is where they are kept. */
   #rejected: Readonly<Record<string, readonly string[]>> = {};
   #scanning: Promise<void> | undefined;
+  readonly #mutations = new Map<string, Promise<void>>();
+  /** Plugins parked on purpose, with the sentence the owner reads. Read from the hold record at boot. */
+  #held = new Map<string, string>();
 
   constructor(deps: PluginHostDeps) {
     this.#deps = deps;
+  }
+
+  /** Approval, registry adoption and removal of the same plugin cannot overlap. */
+  async mutate<T>(id: string, action: () => Promise<T>): Promise<T> {
+    const prior = this.#mutations.get(id);
+    let release!: () => void;
+    const turn = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    this.#mutations.set(id, turn);
+    await prior;
+    try {
+      return await action();
+    } finally {
+      release();
+      if (this.#mutations.get(id) === turn) this.#mutations.delete(id);
+    }
   }
 
   #entry(id: string): Entry {
@@ -381,6 +405,10 @@ export class PluginHost {
    * can change between the check and the copy. Only a person reaches this (`caller: 'person'` on the route).
    */
   async approve(id: string, hash: string): Promise<AddedPluginView> {
+    return await this.mutate(id, async () => await this.#approve(id, hash));
+  }
+
+  async #approve(id: string, hash: string): Promise<AddedPluginView> {
     const { files, hash: now } = await this.#current(id);
     const entry = this.#entry(id);
     if (now !== hash)
@@ -439,6 +467,8 @@ export class PluginHost {
    */
   async #bring(id: string, target: Approved, directory: FencedPath, readiness: Readiness): Promise<boolean> {
     const entry = this.#entry(id);
+    // A held plugin is never started, whatever was approved.
+    if (this.#held.has(id)) return false;
     target.problem = undefined;
     const kept = entry.running === undefined ? '' : `; version ${entry.running.version} keeps running`;
     const made: { client?: Extract<HalfResult, { ok: true }>; daemon?: Extract<HalfResult, { ok: true }> } = {};
@@ -565,15 +595,25 @@ export class PluginHost {
   }
 
   /** `fy plugin rm`: stops it, forgets its approval and copies and deletes its folder. */
-  async remove(id: string): Promise<void> {
+  async remove(id: string, captureSource?: () => Promise<boolean | void>): Promise<void> {
+    await this.mutate(id, async () => await this.#remove(id, captureSource));
+  }
+
+  async #remove(id: string, captureSource?: () => Promise<boolean | void>): Promise<void> {
     const entry = this.#entries.get(id);
     const known = entry?.approved !== undefined || (await this.#deps.folders.mark(id)) !== undefined;
+    // Registry removal captures and checks its folder before any runtime or approval awaits.
+    if ((await captureSource?.()) === false) return;
     if (!known) throw new PluginHostError(404, `there is no plugin ${id}`, PLUGIN_ERROR_CODES.notFound);
     await this.#deps.processes.stop(id);
     await this.#closeAsk(entry?.pending?.ask, 'source-gone', 'the plugin was removed');
     await this.#deps.approvals.delete(id);
     await this.#deps.copies.prune(id);
-    await this.#deps.folders.remove(id);
+    if (captureSource === undefined) await this.#deps.folders.remove(id);
+    await this.#deps.origins?.delete(id);
+    // A registry removal can still roll back, and a rolled-back plugin must not run: its hold is dropped by `discardHold`
+    // once the registry has written the removal down.
+    if (captureSource === undefined) await this.#dropHold(id);
     this.#entries.delete(id);
     this.#writers.delete(id);
     const { [id]: _forgotten, ...rest } = this.#rejected;
@@ -651,9 +691,12 @@ export class PluginHost {
    * version, is tried as an ordinary reload beside it. So a version that was approved but never started cannot take the place
    * of one that ran: a restart after a failed reload brings the old version back, and the failure shows on the row again.
    */
-  async boot(): Promise<void> {
+  async boot(only?: string): Promise<void> {
+    this.#held = new Map(Object.entries((await this.#deps.holds?.all()) ?? {}));
+    if (only === undefined) await this.#forgetOrphanHolds();
     const records = await this.#deps.approvals.all();
     for (const [id, record] of Object.entries(records)) {
+      if (only !== undefined && id !== only) continue;
       const entry = this.#entry(id);
       try {
         const proven = record.running;
@@ -693,6 +736,47 @@ export class PluginHost {
     this.#changed();
   }
 
+  /**
+   * Parks a plugin on purpose, or releases it (`reason` undefined). A held plugin stops at once and is never started, at any
+   * boot or approval, until it is released or removed; the reason is what its row says. The hold is durable.
+   */
+  async hold(id: string, reason: string | undefined): Promise<void> {
+    const holds = this.#deps.holds;
+    if (holds === undefined) throw new Error('this host cannot hold a plugin: it keeps no hold record');
+    await this.mutate(id, async () => {
+      if (reason === undefined) {
+        if (!this.#held.has(id)) return;
+        await holds.delete(id);
+        this.#held.delete(id);
+        await this.boot(id);
+        return;
+      }
+      await holds.set(id, reason);
+      this.#held.set(id, reason);
+      await this.#deps.processes.stop(id);
+      const entry = this.#entries.get(id);
+      if (entry !== undefined) entry.running = undefined;
+      this.#changed();
+    });
+  }
+
+  /** Forgets a hold for good. The registry calls it once the removal of the plugin it parked has been written down. */
+  async discardHold(id: string): Promise<void> {
+    await this.mutate(id, async () => await this.#dropHold(id));
+  }
+
+  async #dropHold(id: string): Promise<void> {
+    await this.#deps.holds?.delete(id);
+    this.#held.delete(id);
+  }
+
+  /** A hold whose plugin has no approval and no folder is a leftover of a removal whose last step did not run. */
+  async #forgetOrphanHolds(): Promise<void> {
+    const approved = await this.#deps.approvals.all();
+    for (const id of [...this.#held.keys()])
+      if (approved[id] === undefined && (await this.#deps.folders.mark(id)) === undefined) await this.#dropHold(id);
+  }
+
   /** Stops every plugin process (the daemon is stopping). */
   async stop(): Promise<void> {
     await this.#deps.processes.stopAll();
@@ -728,6 +812,7 @@ export class PluginHost {
 
   /** The client half this daemon serves: only the running version's, only at its own hash. */
   clientHalf(id: string, hash: string): Uint8Array | undefined {
+    if (this.#held.has(id)) return undefined;
     const client = this.#entries.get(id)?.running?.client;
     return client?.hash === hash ? client.bytes : undefined;
   }
@@ -735,9 +820,12 @@ export class PluginHost {
   // ── views ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   #stateOf(
+    id: string | undefined,
     entry: Entry | undefined,
     runtime: RuntimeStatus,
   ): { readonly state: PluginState; readonly reason?: string } {
+    const held = id === undefined ? undefined : this.#held.get(id);
+    if (held !== undefined) return { state: 'parked', reason: held };
     if (runtime.parked !== undefined) return { state: 'parked', reason: runtime.parked };
     const approved = entry?.approved;
     if (approved === undefined) {
@@ -773,7 +861,7 @@ export class PluginHost {
     return ids.map(id => {
       const entry = this.#entries.get(id);
       const runtime = this.#deps.processes.status(id);
-      const { state, reason } = this.#stateOf(entry, runtime);
+      const { state, reason } = this.#stateOf(id, entry, runtime);
       const manifest = entry?.running?.manifest ?? entry?.approved?.manifest ?? entry?.shown;
       const pending: PendingUpdate | undefined = entry?.pending;
       return {

@@ -30,10 +30,10 @@ export function renderRestartResult(result: RestartResult): readonly string[] {
 
 /** The outdated ferrets and the waiting restarts, for `fy restart` with nothing to restart named. */
 export function renderRestartStatus(status: RestartStatus): readonly string[] {
-  if (status.outdated.length === 0 && status.queued.length === 0) return ['Every running ferret is up to date.'];
+  if (status.outdated.length === 0 && status.queued.length === 0) return ['No running ferret needs a restart.'];
   return [
-    `Out of date: ${status.outdated.length}`,
-    ...status.outdated.map(entry => `  ${label(entry)}: ${entry.sections.join(', ')}`),
+    `Needs a restart: ${status.outdated.length}`,
+    ...status.outdated.map(entry => `  ${label(entry)}: ${entry.reasons.map(reason => reason.words).join('; ')}`),
     `Waiting to restart: ${status.queued.length}`,
     ...status.queued.map(entry => `  ${label(entry)}: ${WHY[entry.reason]}`),
     ...(status.outdated.length === 0 ? [] : ['Run `fy restart --outdated` to restart them.']),

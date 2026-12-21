@@ -9,7 +9,7 @@
  * it. This is `fleet-login/codex-link.ts`'s rule, for the same reason.
  */
 
-import { isLoopbackHost, MCP_OAUTH_CALLBACK_PATH } from '../../../contract/index.ts';
+import { isLoopbackHost, MCP_OAUTH_CALLBACK_PATH, type McpOAuthRedirectMode } from '../../../contract/index.ts';
 import { sameText } from './pkce.ts';
 
 /**
@@ -31,11 +31,17 @@ export function pwaRedirectUri(raw: string): string | undefined {
 
 /** What the callback is checked against: fields of the flow it claims to finish. */
 export interface CallbackExpectation {
+  /** How this sign-in returns: the flow's OWN mode, which decides the sentences — never the address's host (a PWA may be served on localhost). */
+  readonly mode: McpOAuthRedirectMode;
   readonly redirectUri: string;
   readonly state: string;
   readonly issuer: string;
   /** The provider advertised `authorization_response_iss_parameter_supported`: `iss` must be present. */
   readonly requireIss: boolean;
+  /** The MCP server's address: its site is a page a person may be stuck on (its own consent page). */
+  readonly serverUrl: string;
+  /** The page the sign-in link opens: its host is the provider's own. */
+  readonly authorizeUrl: string;
 }
 
 /** What became of a callback address: the code to redeem, or why not — never the address. */
@@ -52,12 +58,46 @@ const ERROR_KEYS: ReadonlySet<string> = new Set(['error', 'error_description', '
 /** An OAuth `code` or `state` is printable ASCII with no spaces. */
 const TOKEN_SHAPE = /^[\x21-\x7e]{1,2048}$/u;
 
-/** The provider's error codes this flow says something specific about (RFC 6749 §4.1.2.1). */
-const PROVIDER_ERRORS: Readonly<Record<string, string>> = {
-  access_denied: 'The sign-in was declined at the provider. Start again if that was a mistake.',
-  invalid_scope: 'The provider would not grant the access this server asks for.',
-  unauthorized_client: 'The provider does not let Ferretry sign in this way.',
+/**
+ * The provider's error codes this flow says something specific about (RFC 6749 §4.1.2.1). `pasteWay` is the mode the
+ * person is in: the sentence may only point at what THAT mode's sheet shows. THE HOSTED CALLBACK PAGE SPELLS THE KEYS
+ * TOO (`KNOWN_ERRORS` in `packages/app/public/oauth/mcp-callback.js`: it hands only these codes to the tab), and
+ * `tests/unit/app/mcp-callback-page.test.ts` fails if the two drift.
+ */
+const PROVIDER_ERRORS: Readonly<Record<string, (provider: string, pasteWay: boolean) => string>> = {
+  access_denied: () => 'The sign-in was declined at the provider. Start again if that was a mistake.',
+  invalid_scope: () => 'The provider would not grant the access this server asks for.',
+  unauthorized_client: (provider, pasteWay) =>
+    pasteWay
+      ? `${provider} does not let Ferretry sign in from an address on this computer either, so Ferretry cannot sign in to it.`
+      : `${provider} does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through an address on this computer.`,
 };
+
+const hostOf = (raw: string): string | undefined => (URL.canParse(raw) ? new URL(raw).hostname : undefined);
+
+/**
+ * What to say about an address that is not this flow's callback, when it is on an origin the sign-in passes through —
+ * the provider's page, or the MCP server's own origin (a consent page). A person who copied THAT page was stuck on it,
+ * so the sentence names the site and says what finishes the sign-in.
+ *
+ * THE ORIGINS ARE THE FLOW'S OWN, MATCHED EXACTLY (scheme, host and port), and the name comes from the flow's value,
+ * never from the pasted address: no suffix guessing, so two unrelated sites under `co.uk` are never one site, and no
+ * part of what was pasted is echoed. Any other address gets the generic refusal.
+ */
+function waypointRefusal(url: URL, expected: CallbackExpectation): CallbackCheck | undefined {
+  const known = [expected.authorizeUrl, expected.issuer, expected.serverUrl]
+    .filter(raw => URL.canParse(raw))
+    .map(raw => new URL(raw))
+    .find(origin => origin.origin === url.origin);
+  if (known === undefined) return undefined;
+  const after =
+    expected.mode === 'paste'
+      ? 'the page it ends on will fail to load — paste that page’s address here.'
+      : 'when it says done, it sends you back to Ferretry by itself.';
+  return refused(
+    `This is ${known.hostname}’s page, not the address Ferretry waits for. Finish signing in there; ${after}`,
+  );
+}
 
 /**
  * Check a pasted or delivered address against the flow, and answer the code.
@@ -74,7 +114,10 @@ export function checkCallback(pasted: string, expected: CallbackExpectation): Ca
   const url = new URL(value);
   const redirect = new URL(expected.redirectUri);
   if (url.origin !== redirect.origin || url.pathname !== redirect.pathname) {
-    return refused(`That address is not the one this sign-in is waiting for. It starts with ${expected.redirectUri}.`);
+    return (
+      waypointRefusal(url, expected) ??
+      refused(`That address is not the one this sign-in is waiting for. It starts with ${expected.redirectUri}.`)
+    );
   }
   if (url.username !== '' || url.password !== '' || url.hash !== '') {
     return refused('That address has parts a sign-in never has. Copy it again, exactly as the browser shows it.');
@@ -93,7 +136,11 @@ export function checkCallback(pasted: string, expected: CallbackExpectation): Ca
   if (error !== null) {
     if (!keys.every(key => ERROR_KEYS.has(key)))
       return refused('That address has parts a sign-in never has. Copy it again, exactly as the browser shows it.');
-    return refused(PROVIDER_ERRORS[error] ?? 'The provider says that sign-in did not finish. Start again.');
+    const said = Object.hasOwn(PROVIDER_ERRORS, error) ? PROVIDER_ERRORS[error] : undefined;
+    return refused(
+      said?.(hostOf(expected.authorizeUrl) ?? 'The provider', expected.mode === 'paste') ??
+        'The provider says that sign-in did not finish. Start again.',
+    );
   }
   if (!keys.every(key => CALLBACK_KEYS.has(key))) {
     return refused('That address has parts a sign-in never has. Copy it again, exactly as the browser shows it.');

@@ -26,7 +26,6 @@ import {
   BoardErrorCodeSchema,
   BoardIdsResponseSchema,
   type BoardProject,
-  type BoardProjectId,
   BoardProjectsResponseSchema,
   type BoardCountsResponse,
   BoardCountsResponseSchema,
@@ -46,10 +45,6 @@ import {
   type TaskId,
   type TaskResponse,
   type TaskStartResponse,
-  type LaneSetActionRequestInput,
-  LaneSetActionRequestSchema,
-  type LaneSetChangeResponse,
-  LaneSetChangeResponseSchema,
   readTask,
   readWorkSpec,
   type WorkSpecResponse,
@@ -79,16 +74,8 @@ export interface BoardWriteError {
   /** HTTP status, or `0` when the request never got an answer. */
   readonly status: number;
   readonly message: string;
-  /** The daemon's refusal (`reason-required`, `owner-gate`, `blocked-by`, …), when it named one. */
+  /** The daemon's refusal (`reason-required`, `blocked-by`, …), when it named one. */
   readonly boardCode: BoardErrorCode | null;
-}
-
-/** Why a lane-set change was not applied: the daemon's own `code` (`version-conflict`, `owner-only`, …) rides along. */
-export interface LaneWriteError {
-  /** HTTP status, or `0` when the request never got an answer. */
-  readonly status: number;
-  readonly message: string;
-  readonly code: string | null;
 }
 
 /** The daemon reads and writes the board needs, injected rather than imported. */
@@ -122,7 +109,7 @@ export interface BoardPort {
   agenda(daemon: DaemonConnection, ferret: string): Promise<AskListSnapshot | null>;
   /** Every task id on the machine. */
   ids(daemon: DaemonConnection): Promise<readonly TaskId[]>;
-  /** The projects with their lane sets. `press` marks a Try again / Reload a person pressed for. */
+  /** The projects. `press` marks a Try again / Reload a person pressed for. */
   projects(daemon: DaemonConnection, press?: ReadPress): Promise<readonly BoardProject[]>;
   /** The daemon's own version, or `null` when it cannot be read. */
   version(daemon: DaemonConnection): Promise<string | null>;
@@ -146,12 +133,6 @@ export interface BoardPort {
     daemon: DaemonConnection,
     request: TaskCreateRequestInput,
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
-  /** Proposes, edits or confirms one project's lanes. */
-  lanes(
-    daemon: DaemonConnection,
-    projectId: BoardProjectId,
-    request: LaneSetActionRequestInput,
-  ): Promise<BoardResult<LaneSetChangeResponse, LaneWriteError>>;
 }
 
 /** What the generated client throws for an answer that was not a success: a status, the sentence and the code. */
@@ -340,21 +321,6 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       },
       writeError,
       'the daemon answered with a task this app cannot read',
-    );
-  },
-  lanes: async (_daemon, projectId, request) => {
-    const checked = LaneSetActionRequestSchema.safeParse(request);
-    if (!checked.success) return boardErr({ status: 0, message: checked.error.message, code: 'invalid' });
-    return await write(
-      client,
-      'POST /v1/board/projects/:projectId/lanes',
-      { params: { projectId }, body: checked.data, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
-      answer => {
-        const parsed = LaneSetChangeResponseSchema.safeParse(answer);
-        return parsed.success ? parsed.data : undefined;
-      },
-      (status, message, code): LaneWriteError => ({ status, message, code: typeof code === 'string' ? code : null }),
-      'the daemon answered with lanes this app cannot read',
     );
   },
 });

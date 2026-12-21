@@ -35,9 +35,19 @@ describe("the chat's own stylesheet", () => {
     expect(rule(css, '.fy-transcript-shell')).toContain('flex-direction: column;');
   });
 
-  it("draws the Jump pill's own row and the top of the history", () => {
-    expect(rule(css, '.fy-jump-latest-shell')).toContain('display: flex;');
+  it('floats the Jump pill over the conversation, taking no layout space, and keeps the top of the history', () => {
+    const shell = rule(css, '.fy-jump-latest-shell');
+    expect(shell).toContain('position: absolute;');
+    expect(shell).toContain('bottom: var(--flow-2);');
+    expect(shell).toContain('pointer-events: none;');
     expect(rule(css, '.fy-transcript-history')).toContain('min-height: 40px;');
+  });
+
+  it('fades the conversation under the composer with a mask, never a gradient to a colour (that left a hard edge)', () => {
+    const scroller = rule(css, '.fy-transcript');
+    expect(scroller).toContain('mask-image: linear-gradient(to bottom, #000');
+    expect(scroller).toContain('transparent');
+    expect(scroller).not.toContain('--chat-ground');
   });
 
   it('keeps a send’s actions button 28px to look at and 44px to hit', () => {

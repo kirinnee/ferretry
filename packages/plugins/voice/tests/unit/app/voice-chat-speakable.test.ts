@@ -729,3 +729,14 @@ describe('speakableSegments: identifiers in code spans are named, not read (find
     expect(said(`Odd \`${'a1'.repeat(70)}\` span.`)).toEqual(['Odd a code snippet span.']);
   });
 });
+
+describe('voice mode says only a <voice> block (review 4015, round 1)', () => {
+  test('voiceOnly: a reply with no block says nothing, one with a block says only the block; without it a plain reply is still read', () => {
+    expect(speakableSegments('Plain words with no tag.', { voiceOnly: true }).segments).toEqual([]);
+    expect(speakableSegments('Plain words with no tag.').segments.length).toBeGreaterThan(0);
+    const mixed = 'Plain words.\n\n<voice>Only this is said.</voice>\n\nMore plain words.';
+    expect(speakableSegments(mixed, { voiceOnly: true }).segments.map(each => each.text)).toEqual([
+      'Only this is said.',
+    ]);
+  });
+});

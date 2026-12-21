@@ -44,6 +44,14 @@ const sourceAt = (version: 1 | 2, withList: boolean): UpdateSource => {
 
 describe('rowStatus', () => {
   const held = (change: Record<string, unknown>) => installedAtV1(fx, change);
+  it('shows a Settings removal and offers no update over a replacement local plugin', () => {
+    expect(rowStatus(held({ removed: true }), 2)).toEqual({
+      kind: 'removed',
+      text: 'Removed in Settings › Plugins',
+      buttons: [],
+      menu: [],
+    });
+  });
 
   it('says only "v1 installed" and offers nothing when the machine holds the listed version', () => {
     expect(rowStatus(held({}), 1)).toEqual({ kind: 'current', text: 'v1 installed', buttons: [], menu: [] });

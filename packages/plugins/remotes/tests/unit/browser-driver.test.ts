@@ -188,15 +188,16 @@ describe('where the browser program is', () => {
 
 describe('the hello offers a browser only where one can run', () => {
   const ports = (refusal: string | undefined, said: string[]) => ({
-    requested: ['browser', 'proxy'] as const,
+    requested: ['browser', 'ios'] as const,
+    appleCounts: async () => ({ counts: { ios: 1 } }),
     androidCount: async () => ({ count: 0 }),
     browserRefusal: () => refusal,
     say: (line: string) => void said.push(line),
   });
   test('offers it with a program, and leaves it out with one line saying why without', async () => {
     const said: string[] = [];
-    expect((await advertise(ports(undefined, said))).offers).toEqual(['browser', 'proxy']);
-    expect((await advertise(ports('no program', said))).offers).toEqual(['proxy']);
+    expect((await advertise(ports(undefined, said))).offers).toEqual(['browser', 'ios']);
+    expect((await advertise(ports('no program', said))).offers).toEqual(['ios']);
     expect(said).toEqual(['Not offering browser: no program']);
   });
 });
@@ -256,4 +257,70 @@ describe('a link’s bytes as a pipe', () => {
     expect(heard).toEqual([3]);
     expect(sent.at(-1)).toEqual(new Uint8Array([9]));
   });
+});
+
+test('a replacement link cannot start an identity whose earlier program is still stopping', async () => {
+  // Arrange: the live-process table belongs to the worker, across both links.
+  const identities = new Map<string, DriverChild>();
+  const child = fakeProgram(() => {});
+  let spawns = 0;
+  const ports = {
+    identities,
+    command: () => ['/bin/host'],
+    spawn: () => {
+      spawns++;
+      return child.child;
+    },
+    after: () => () => {},
+    say: () => {},
+  };
+  const [firstDaemon, firstWorker] = pipePair();
+  serveBrowserChannels(ports, firstWorker);
+  const first = new FrameLink<WorkerFrame, HostFrame>(firstDaemon, WorkerFrameSchema);
+  first.send(open(1, '{"identity":"agent"}'));
+  first.close();
+  const [nextDaemon, nextWorker] = pipePair();
+  serveBrowserChannels(ports, nextWorker);
+  const next = new FrameLink<WorkerFrame, HostFrame>(nextDaemon, WorkerFrameSchema);
+  const heard: WorkerFrame[] = [];
+  next.onFrame(frame => heard.push(frame));
+  // Act + assert
+  next.send(open(1, '{"identity":"agent"}'));
+  expect(heard.at(-1)).toMatchObject({ t: 'refused', sentence: expect.stringContaining('still stopping') });
+  expect(spawns).toBe(1);
+  child.exit(0);
+  await tick();
+  next.send(open(2, '{"identity":"agent"}'));
+  expect(spawns).toBe(2);
+  next.close();
+});
+
+test('live programs from a lost link still count toward the worker channel cap', () => {
+  // Arrange
+  const child = fakeProgram(() => {});
+  const identities = new Map(Array.from({ length: 8 }, (_, index) => [`old-${index}`, child.child]));
+  const [daemon, worker] = pipePair();
+  const close = serveBrowserChannels(
+    {
+      identities,
+      command: () => ['/bin/host'],
+      spawn: () => {
+        throw new Error('must not spawn beyond the cap');
+      },
+      after: () => () => {},
+      say: () => {},
+    },
+    worker,
+  );
+  const frames = new FrameLink<WorkerFrame, HostFrame>(daemon, WorkerFrameSchema);
+  const heard: WorkerFrame[] = [];
+  frames.onFrame(frame => heard.push(frame));
+  // Act
+  frames.send(open(1, '{"identity":"new"}'));
+  // Assert
+  expect(heard).toEqual([
+    { t: 'refused', ch: 1, sentence: 'This machine is already running as many browsers as it may.' },
+  ]);
+  close();
+  child.exit(0);
 });

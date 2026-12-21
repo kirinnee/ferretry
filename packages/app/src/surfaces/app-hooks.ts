@@ -1,5 +1,6 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { SurfaceEntry } from './registry.ts';
+import type { DeviceSync } from '../shell/device-sync.ts';
 
 /**
  * APP PROVIDE HOOKS (§5.2): a value one plugin's half OFFERS a name for and another plugin's half PROVIDES.
@@ -20,10 +21,14 @@ import type { SurfaceEntry } from './registry.ts';
  * - Outside a shell (a harness, a test) there is no hook.
  */
 
-/** What a provider's factory is given: its own client on one daemon, and that daemon. */
+/**
+ * What a provider's factory is given: its own client on one daemon, and that daemon. `deviceSync` asks for the machine's one
+ * Device Sync at the time of asking (`undefined` while it is not connected, and outside a shell): read it per use, never once.
+ */
 export interface AppHookContext {
   readonly client: PluginClient;
   readonly daemon: string;
+  readonly deviceSync?: () => DeviceSync | undefined;
 }
 
 /** One provider's factory for one hook name, built once per daemon (until that daemon's client is replaced). */
@@ -58,7 +63,14 @@ export class AppHookCache {
   readonly #byDaemon = new Map<string, Map<string, Built>>();
 
   /** The value `provide` gives on `daemon` over `client`, built on first ask; `undefined` when it threw. */
-  get(daemon: string, plugin: string, name: string, client: PluginClient, provide: AppHookProvider): unknown {
+  get(
+    daemon: string,
+    plugin: string,
+    name: string,
+    client: PluginClient,
+    provide: AppHookProvider,
+    deviceSync?: () => DeviceSync | undefined,
+  ): unknown {
     let built = this.#byDaemon.get(daemon);
     if (built === undefined) {
       built = new Map();
@@ -68,7 +80,7 @@ export class AppHookCache {
     let known = built.get(key);
     if (known === undefined) {
       try {
-        known = { value: provide({ client, daemon }) };
+        known = { value: provide({ client, daemon, ...(deviceSync === undefined ? {} : { deviceSync }) }) };
       } catch {
         known = { failed: true };
       }

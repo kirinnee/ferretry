@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { RegistryPublicProvenance, RegistryReviewItem } from '../../../contract/wire/index.ts';
 import { GOVERNANCE, STEP_UP, projectTarget, runtimeTarget, request, rig } from './service-support.ts';
-import { crypto, newIdentity, mcpItem, publish, skillItem } from '../../support/registry-fixtures.ts';
-import { canonicalJson } from '@ferretry/std';
+import { newIdentity, mcpItem, publish, skillItem } from '../../support/registry-fixtures.ts';
 import { RegistryInstallSchema } from '../../../contract/wire/registry-install.ts';
 
 const origin = (revision = '1.2.3'): RegistryPublicProvenance => ({
@@ -385,51 +384,29 @@ test('public skill review carries exact files through the same project writer', 
   expect(r.folders.folders.get('/work/app/.claude/skills/example')?.get('SKILL.md')).toBe('# Read all of this');
 });
 
-test.each(['untagged', 'old-names'])(
-  'a stored registry setup still updates after its origin spelling is read: %s',
-  async spelling => {
-    const identity = await newIdentity();
-    const r = rig();
-    const target = runtimeTarget();
-    const preview = await r.service.preview('runtime', await request(identity, mcpItem(identity.daemonId), target));
-    const installed = await r.service.apply(
-      'runtime',
-      { previewId: preview.previewId, secretBindings: { ACME_TOKEN: null } },
-      GOVERNANCE,
-    );
-    const stored = (await r.fleet.api.storedComponent('mcp', 'acme-mcp')) as Record<string, unknown>;
-    const origin = installed.install.provenance;
-    if (origin.source !== 'registry') throw new Error('expected signed registry');
-    const { source: _source, ...untagged } = origin;
-    const { registryId, registryName, ...same } = untagged;
-    const before = canonicalJson({
-      ...stored,
-      installedFrom: spelling === 'untagged' ? untagged : { ...same, catalogId: registryId, catalogName: registryName },
-    });
-    if (!before.ok) throw new Error('canonical fixture');
-    const hash = Array.from(await crypto.sha256(new TextEncoder().encode(before.text)), byte =>
-      byte.toString(16).padStart(2, '0'),
-    ).join('');
-    r.store.state = {
-      ...r.store.state,
-      installs: r.store.state.installs.map(record => ({ ...record, componentSha256: hash })),
-    };
-    const next = await r.service.preview(
+test('a registry setup updates while its stored entry is as installed, and refuses once it was edited', async () => {
+  const identity = await newIdentity();
+  const r = rig();
+  const target = runtimeTarget();
+  const preview = await r.service.preview('runtime', await request(identity, mcpItem(identity.daemonId), target));
+  const installed = await r.service.apply(
+    'runtime',
+    { previewId: preview.previewId, secretBindings: { ACME_TOKEN: null } },
+    GOVERNANCE,
+  );
+  const next = await r.service.preview(
+    'runtime',
+    await request(identity, mcpItem(identity.daemonId, { itemVersion: 2 }), target, { revision: 2 }),
+  );
+  expect(next.replaces?.installId).toBe(installed.install.installId);
+  const component = r.fleet.components.get('mcp')?.[0];
+  if (component === undefined) throw new Error('component missing');
+  if (typeof component.detail !== 'object' || component.detail === null) throw new Error('expected stored definition');
+  r.fleet.components.set('mcp', [{ ...component, detail: { ...component.detail, command: 'edited' } }]);
+  await expect(
+    r.service.preview(
       'runtime',
       await request(identity, mcpItem(identity.daemonId, { itemVersion: 2 }), target, { revision: 2 }),
-    );
-    expect(next.replaces?.installId).toBe(installed.install.installId);
-    // A real edit is still found even when the record has legacy origin metadata.
-    const component = r.fleet.components.get('mcp')?.[0];
-    if (component === undefined) throw new Error('component missing');
-    if (typeof component.detail !== 'object' || component.detail === null)
-      throw new Error('expected stored definition');
-    r.fleet.components.set('mcp', [{ ...component, detail: { ...component.detail, command: 'edited' } }]);
-    await expect(
-      r.service.preview(
-        'runtime',
-        await request(identity, mcpItem(identity.daemonId, { itemVersion: 2 }), target, { revision: 2 }),
-      ),
-    ).rejects.toThrow('Edited on this machine');
-  },
-);
+    ),
+  ).rejects.toThrow('Edited on this machine');
+});

@@ -28,6 +28,7 @@ export default implementDaemon(manifest, {
           await ready;
           return await list.status();
         },
+        offers: async () => await list.offers(),
         set: async value => {
           await ready;
           if (value === added) return;
