@@ -477,6 +477,37 @@ describe('a pass that cannot finish', () => {
   });
 });
 
+describe('a walk that throws', () => {
+  it('is unknown (never fine), said by the tool’s name, and the next tool is still walked', async () => {
+    const clock = fixedClock(START);
+    const warns: string[] = [];
+    let said = 0;
+    const group = new ToolRenewals({
+      tools: () => ({
+        list: async () =>
+          answerOf([
+            { tool: 'aws', timeLeft: ['t'] },
+            { tool: 'gcp', signedInAt: START_MS },
+          ]),
+        // not readable: the group then warns, and the first warning throws (a port that fell over)
+        runCommand: async () => ({ ran: true, exitCode: 1, signal: null, stdout: '', stderr: '', truncated: false }),
+      }),
+      clock,
+      warn: message => {
+        said += 1;
+        warns.push(message);
+        if (said === 1) throw new Error('the log fell over');
+      },
+    });
+    await group.pass(new AbortController().signal);
+    should(group.snapshot().map(status => [status.label, status.state])).eql([
+      ['aws · work', 'unknown'],
+      ['gcp · work', 'ok'],
+    ]);
+    should(warns.some(message => message.includes('could not be checked'))).be.true();
+  });
+});
+
 describe('the order: after the agent logins, in the same pass', () => {
   it('runs after an agent login was read, and its trouble stops nothing', async () => {
     const order: string[] = [];

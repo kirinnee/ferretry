@@ -11,7 +11,7 @@
  * - A tool with none of these has no entry to go by, so it is not renewed early (Warden catches its failure).
  */
 import { everyMs, type ExpiryRule } from '@ferretry/plugin-tools/contract';
-import { RENEW_LEAD_MS, renewalDueAt } from './renewal.ts';
+import { renewalDueAt } from './renewal.ts';
 
 /** A time-left answer longer than this many seconds (ten years) is not a time left. */
 export const MAX_SECONDS_LEFT = 10 * 365 * 24 * 60 * 60;
@@ -78,8 +78,6 @@ export function expiresAtOf(
  */
 export function toolDueAt(facts: Pick<ToolFacts, 'expiry'>, expiresAt: number): number {
   const life = facts.expiry === 'never' ? undefined : everyMs(facts.expiry.every);
-  return (
-    renewalDueAt({ expiresAt, ...(life === undefined ? {} : { issuedAt: expiresAt - life }) }) ??
-    expiresAt - RENEW_LEAD_MS
-  );
+  // `renewalDueAt` answers `undefined` only without an expiry, and there is one here.
+  return renewalDueAt({ expiresAt, ...(life === undefined ? {} : { issuedAt: expiresAt - life }) }) as number;
 }
