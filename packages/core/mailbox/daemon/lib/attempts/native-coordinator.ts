@@ -10,6 +10,7 @@ import { milliseconds } from '@ferretry/std';
 import {
   KeyedSerialExecutor,
   SendRefused,
+  harnessFamily,
   type LedgerRecord,
   type SendLedger,
   type SendResult,
@@ -188,7 +189,7 @@ export class NativeCoordinator implements TailRouting {
       consumedRecords: snapshot.consumedRecords ?? [],
       wordsUntrusted: snapshot.wordsUntrusted,
       aliases: id => graph.session.aliases(id),
-      harness: metadata.harness,
+      harness: harnessFamily(metadata.harness) ?? metadata.harness,
       now: this.deps.clock.now(),
     });
   };

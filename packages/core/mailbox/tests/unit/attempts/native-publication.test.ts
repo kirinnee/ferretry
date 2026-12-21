@@ -11,7 +11,7 @@ import {
 import { nativePublication } from '../../../daemon/lib/attempts/native-publication.ts';
 import type { SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 
-function world(harness = 'claude') {
+function world(harness = 'claude-code') {
   const ferret = parseSessionId('invented-recipient');
   const at = instantFromEpochMs(1_800_000_000_000);
   let row: LedgerRecord = {
@@ -124,7 +124,7 @@ test('each sender failure retains its original batch-member id in the existing d
 });
 
 test('an app-server proof never clears or marks the unrelated MCP channel', async () => {
-  const w = world();
+  const w = world('codex');
   await w.publisher.project(w.ferret, w.entry('proven', 'app-server'), w.context);
   expect(w.row().evidence?.kind).toBe('response_item');
   expect(w.trace).toEqual(['write delivered']);

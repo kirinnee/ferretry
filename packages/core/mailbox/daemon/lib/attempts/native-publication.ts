@@ -1,5 +1,11 @@
 import type { FerretsApi, SendProof } from '@ferretry/core-ferrets/contract';
-import type { ClaudeChannel, LedgerRecord, SendLedger, SessionId } from '../../../contract/index.ts';
+import {
+  harnessFamily,
+  type ClaudeChannel,
+  type LedgerRecord,
+  type SendLedger,
+  type SessionId,
+} from '../../../contract/index.ts';
 import { projectAttemptFate } from './fate-projection.ts';
 import { publishNativeAlias } from './native-aliases.ts';
 import type { NativeCoordinator } from './native-coordinator.ts';
@@ -31,7 +37,7 @@ export function nativePublication(deps: {
             throw new Error('the native verdict has no canonical receipt owner');
           return {
             key: last.recordId,
-            harness: metadata.harness,
+            harness: harnessFamily(metadata.harness) ?? metadata.harness,
             kind: last.channel === 'app-server' ? 'response_item' : 'chat.user',
             proof: 'normal-user-record',
             observedAt: last.at,
