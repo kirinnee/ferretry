@@ -46,7 +46,7 @@ export const lifecyclePart = (
     if (!found.found) return err('unavailable');
     // ONE read of the configuration per launch: the home, the argv and the record all describe the same settings, so a
     // reload between them cannot leave a record that differs from what the process runs on.
-    const inputs = await launchInputs(core, spec.runtime);
+    const inputs = await launchInputs(core, spec.runtime, spec.login);
     const tokenLogin = claudeTokenLogin(env);
     // Without /proc the pane would stop at its own check after the token reached it: refuse here, before anything is started.
     if (tokenLogin && !((await core.deps.hasProc?.()) ?? false)) return err('unavailable');

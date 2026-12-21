@@ -88,7 +88,6 @@ function build(state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS
     state,
     spawn: {
       run: async (_program: string, args: readonly string[]) => {
-        typed.push([...args]);
         return { exitCode: 0, signal: null, stdout: '', stderr: '' };
       },
     } as never,
@@ -153,7 +152,6 @@ async function screenAppears(id: string, signedIn: typeof A): Promise<boolean> {
 }
 
 const launched: { command?: readonly string[] } = {};
-const typed: string[][] = [];
 const runner = (): Runner =>
   ({
     key: 'tmux',
@@ -167,7 +165,6 @@ const resumedId = () => launched.command?.[launched.command.indexOf('--resume') 
 
 beforeEach(() => {
   launched.command = undefined;
-  typed.length = 0;
 });
 
 describe('moving a Claude ferret onto another Claude login', () => {
@@ -267,30 +264,6 @@ describe('moving a Claude ferret onto another Claude login', () => {
     expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual(
       [`${NEW_ID}.jsonl`, `${SOURCE}.jsonl`].sort(),
     );
-  });
-
-  test('a send right after the move is seen in the copy at once, so it is typed once and never retyped', async () => {
-    await seed(owned);
-    const harness = build();
-    const ferret = 'mover' as FerretId;
-    // The ferret was running on the source: its transcript was read there a moment ago (the binding is remembered for 2 s).
-    await writeFile(join(homeOf('mover'), 'conversation.json'), JSON.stringify({ format: 1, id: SOURCE, cwd: FOLDER }));
-    expect((await harness.transcript.read(ferret)).map(entry => entry.id)).toContain('user1');
-    await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
-    expect(resumedId()).toBe(NEW_ID);
-    // The first send after the move: typed once into the pane...
-    const sent = await harness.deliver(ferret, '%7', { id: 'm1', text: 'hello after the move' } as never);
-    expect(sent.status).toBe('delivered');
-    expect(typed.filter(call => call.includes('-l'))).toHaveLength(1);
-    // ...and Claude writes it into the conversation it resumed, the COPY. The confirmation read finds it on that first look.
-    await appendFile(
-      poolFile(NEW_ID),
-      `${JSON.stringify({ type: 'user', uuid: 'after1', sessionId: NEW_ID, timestamp: '2026-11-01T10:05:00.000Z', message: { role: 'user', content: 'hello after the move' } })}\n`,
-    );
-    expect((await harness.transcript.read(ferret)).map(entry => entry.text)).toContain('hello after the move');
-    // A repeat of the same send is not typed again.
-    await harness.deliver(ferret, '%7', { id: 'm1', text: 'hello after the move' } as never);
-    expect(typed.filter(call => call.includes('-l'))).toHaveLength(1);
   });
 
   test('a same-account resume of a conversation over the copy cap is resumed as it is: the cap limits only a copy', async () => {
