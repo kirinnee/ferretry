@@ -831,9 +831,25 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   makes its own authorized usage read once. A renewal that is refused or cannot be run is warned about **by login name only** — no token, no harness output, no error text.
 - **Credentials from a token file or an environment variable** have nothing to renew and are never read here: the surface says where
   they come from (the existing rule), as before.
-- **Order of groups**: agent logins first, then **tools** (part B), then **MCP servers** (later, behind the Warden gateway). The
-  groups run in that order in the same pass (`LoginHealthOptions.groups`, `RenewalGroup`); only agent logins exist today, and the slot is
-  there so the others join this loop. One group failing stops no other.
+- **Order of groups**: agent logins first, then **tools** (part B, below), then **MCP servers** (later, behind the Warden gateway). The
+  groups run in that order in the same pass (`LoginHealthOptions.groups`, `RenewalGroup`); agent logins and tools exist today, and the
+  slot is there so MCP servers join this loop. One group failing stops no other.
+- **Tools renewed ahead (part B, Registry REG-W4c)**: the second group walks the INSTALLED tools (`ToolsApi.list`, the `tools` port Logins
+  `uses`; a machine without Tools has none). Each tool's Registry entry (`packages/plugins/tools/contract/package.ts`) says how, and the
+  rules are pure (`daemon/lib/health/tool-renewal.ts`): a sign-in that is not `ok`, a `selfMaintaining` tool and `expiry: never` are
+  walked past, in that order. A tool with a `timeLeft` command runs it through the Registry's ONE shared runner
+  (`ToolsApi.runCommand`, REG-W4b: argv only, no shell, that one install's secrets in that child alone, masked output, `quiet`, 20 s, never a
+  ferret): there is no second runner. Its output is read **strictly** (one run of digits, at most ten years): anything else, a refusal, a
+  non-zero exit, a cut stream or a timeout is **unknown, never fine**. A tool with no command but an `every` rule is estimated from its
+  last sign-in; one with neither has no entry to go by and is not renewed early (Warden catches its failure). The due time is the same rule
+  as agent logins (80 % of the life or 10 minutes before the end; the issue time is the end minus `every`). **One run per installed tool per
+  minute at most, one at a time** (a kept reading serves the passes between, and its end is absolute so it never drifts); a pass has 40 s
+  and goes on from where it stopped. Only a number of seconds, an instant and a closed word (`skipped`, `ok`, `needs_you`, `unknown`) are
+  kept; a warning names the tool, never what its command printed.
+- **Every due tool is `needs_you` today (declared GAP).** A quiet renewal would need a non-interactive renew command in the Registry entry;
+  the entry has none (a tool signs in by `oauth` or a pasted `token`: a person's step). Nothing is faked: the tool is marked, and asking
+  ahead (W1-21) acts on it. When the Registry adds a renew command, only the group's `#due` changes. The group's `snapshot()` is what
+  W1-21 reads; no surface shows tool renewals yet.
 - **Status surface**: a login row carries `renewal: { nextAt?, last?: { at, result } }` (`renewed`, `no_change`, `failed`, `needs_you`; the
   schema is `contract/renewal-wire.ts`). The Sign-ins tab (card and login page) and `fy login ls` show it in one sentence
   (`contract/renewal-words.ts`): the next renewal, the last result, and for a due Claude login "Needs you to sign in again".
@@ -844,7 +860,7 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   harness refresh it starts re-reads the file before and after — both are inherited from before the refresher and are not changed here;
   Claude's issue time is inferred (above); a Codex renewal that "ran" but moved nothing is `no_change` and backs off
   (Codex renews only when it judges itself due: whether its app-server forces a refresh before that was not measured here); asking
-  early (W1-21) and the Registry's tool login field (part B) are not built.
+  early (W1-21) is not built; tool renewals have no row on a surface yet (the group's `snapshot()` is the seam).
 
 ## Appendix A: what this document does not propose
 

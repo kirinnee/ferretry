@@ -1,0 +1,519 @@
+/**
+ * The refresher's tools group (W1-20 part B) on a fake clock, fake installs and fake time-left outputs: the skip rules, a strictly
+ * parsed time left (ok, garbage, a refusal, a timeout), the estimate from the last sign-in, "renewal needs you" at 80 % / 10
+ * minutes, one run per tool per minute and one at a time, the order after the agent logins, and nothing of an answer in any
+ * log. Nothing here starts a program, opens a secret or touches a disk.
+ */
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { fixedClock } from '@ferretry/kernel/testing';
+import type { ToolCommand, ToolCommandResult, ToolListAnswer } from '@ferretry/plugin-tools/contract';
+import { type HealthLogin, LoginHealth, type LoginHealthPorts } from '../../../daemon/lib/health/health.ts';
+import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
+import {
+  MAX_SECONDS_LEFT,
+  parseSecondsLeft,
+  toolDueAt,
+  toolSkip,
+  expiresAtOf,
+} from '../../../daemon/lib/health/tool-renewal.ts';
+import {
+  TIME_LEFT_MIN_GAP_MS,
+  TIME_LEFT_RUN_MS,
+  TOOLS_BUDGET_MS,
+  ToolRenewals,
+  type ToolsRunner,
+} from '../../../daemon/lib/health/tools.ts';
+
+const SEC = 1_000;
+const MIN = 60 * SEC;
+const HOUR = 60 * MIN;
+const START = '2026-12-21T20:00:00.000Z';
+const START_MS = Date.parse(START);
+const SECRET_OUTPUT = 'AKIA-THE-ANSWER-VALUE';
+
+describe('parseSecondsLeft: strict', () => {
+  it('reads one run of digits, with one trailing newline allowed', () => {
+    should(parseSecondsLeft('3600')).equal(3600);
+    should(parseSecondsLeft('3600\n')).equal(3600);
+    should(parseSecondsLeft('3600\r\n')).equal(3600);
+    should(parseSecondsLeft('0')).equal(0);
+  });
+
+  it('reads anything else as nothing', () => {
+    for (const text of [
+      '',
+      '\n',
+      ' 3600',
+      '3600 ',
+      '3600\n\n',
+      '-5',
+      '+5',
+      '1.5',
+      '1e3',
+      '0x10',
+      'soon',
+      '3600 seconds',
+      '12\n34',
+      '1234567890',
+    ])
+      should(parseSecondsLeft(text)).be.undefined();
+  });
+
+  it('refuses more than ten years', () => {
+    should(parseSecondsLeft(String(MAX_SECONDS_LEFT))).equal(MAX_SECONDS_LEFT);
+    should(parseSecondsLeft(String(MAX_SECONDS_LEFT + 1))).be.undefined();
+  });
+});
+
+describe('the pure rule', () => {
+  it('skips a sign-in that is not ok, then a self-maintaining tool, then one that never expires, in that order', () => {
+    const every = { every: '12h' } as const;
+    should(toolSkip({ signIn: 'needed', selfMaintaining: true, expiry: 'never' })).equal('sign_in');
+    should(toolSkip({ signIn: 'skipped', selfMaintaining: false, expiry: every })).equal('sign_in');
+    should(toolSkip({ signIn: 'ok', selfMaintaining: true, expiry: 'never' })).equal('self_maintaining');
+    should(toolSkip({ signIn: 'ok', selfMaintaining: false, expiry: 'never' })).equal('never_expires');
+    should(toolSkip({ signIn: 'ok', selfMaintaining: false, expiry: every })).be.undefined();
+  });
+
+  it('a read time left wins; without one the end is the last sign-in plus `every`; neither is unknown', () => {
+    const facts = { expiry: { every: '12h' }, signedInAt: START_MS } as const;
+    should(expiresAtOf(facts, 600, START_MS + HOUR)).equal(START_MS + HOUR + 600 * SEC);
+    should(expiresAtOf(facts, undefined, START_MS + HOUR)).equal(START_MS + 12 * HOUR);
+    should(expiresAtOf({ expiry: { every: '12h' } }, undefined, START_MS)).be.undefined();
+    should(expiresAtOf({ expiry: 'never', signedInAt: START_MS }, undefined, START_MS)).be.undefined();
+  });
+
+  it('due at 80 % of the life or 10 minutes before the end, whichever is first', () => {
+    const end = START_MS + 12 * HOUR;
+    // 12 h life: 80 % is 9 h 36 min in; the 10-minute lead would be at 11 h 50 min
+    should(toolDueAt({ expiry: { every: '12h' } }, end)).equal(START_MS + 9 * HOUR + 36 * MIN);
+    // 30 min life: the lead (minute 20) comes before 80 % (minute 24)
+    should(toolDueAt({ expiry: { every: '30m' } }, START_MS + 30 * MIN)).equal(START_MS + 20 * MIN);
+  });
+});
+
+interface Install {
+  readonly tool: string;
+  readonly install?: string;
+  readonly project?: string;
+  readonly signIn?: 'needed' | 'ok' | 'skipped';
+  readonly signedInAt?: number;
+  readonly expiry?: 'never' | { readonly every: string };
+  readonly selfMaintaining?: boolean;
+  readonly timeLeft?: readonly string[];
+}
+
+const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
+  packages: [...new Set(installs.map(install => install.tool))].map(name => {
+    const first = installs.find(install => install.tool === name) as Install;
+    return {
+      name,
+      flake: { ref: `github:example/${name}`, lock: `sha256-${'A'.repeat(43)}=` },
+      setup: { kind: 'token' as const },
+      secrets: [],
+      expiry: first.expiry ?? { every: '12h' },
+      ...(first.timeLeft === undefined ? {} : { timeLeft: { command: [...first.timeLeft] } }),
+      selfMaintaining: first.selfMaintaining ?? false,
+      skillFiles: 1,
+      installs: installs.filter(install => install.tool === name).length,
+      pending: false,
+    };
+  }),
+  installs: installs.map(install => ({
+    project: { id: install.project ?? 'p1', name: 'proj' },
+    tool: install.tool,
+    install: install.install ?? 'work',
+    label: `${install.tool} · ${install.install ?? 'work'}`,
+    default: true,
+    signIn: install.signIn ?? 'ok',
+    addedAt: START as never,
+    ...(install.signedInAt === undefined ? {} : { signedInAt: new Date(install.signedInAt).toISOString() as never }),
+    setup: 'token' as const,
+    expiry: install.expiry ?? { every: '12h' },
+    selfMaintaining: install.selfMaintaining ?? false,
+    secrets: [],
+  })),
+});
+
+type Answer = string | ToolCommandResult | Error | 'hang';
+
+function build(installs: readonly Install[]) {
+  const clock = fixedClock(START);
+  const runs: ToolCommand[] = [];
+  const warns: string[] = [];
+  const answers = new Map<string, Answer>();
+  let listed: ToolListAnswer | Error | 'hang' = answerOf(installs);
+  const open: Array<(result: ToolCommandResult) => void> = [];
+  const runner: ToolsRunner = {
+    list: async () => {
+      if (listed === 'hang') return await new Promise<ToolListAnswer>(() => undefined);
+      if (listed instanceof Error) throw listed;
+      return listed;
+    },
+    runCommand: async command => {
+      runs.push(command);
+      const answer = answers.get(command.tool) ?? String(6 * 3600);
+      if (answer === 'hang') return await new Promise<ToolCommandResult>(resolve => open.push(resolve));
+      if (answer instanceof Error) throw answer;
+      if (typeof answer === 'string')
+        return { ran: true, exitCode: 0, signal: null, stdout: answer, stderr: '', truncated: false };
+      return answer;
+    },
+  };
+  let held: ToolsRunner | undefined = runner;
+  const group = new ToolRenewals({
+    tools: () => held,
+    clock,
+    warn: (message, fields) => {
+      warns.push(`${message} ${JSON.stringify(fields ?? {})}`);
+    },
+  });
+  const live = new AbortController();
+  return {
+    clock,
+    group,
+    runs,
+    warns,
+    answers,
+    open,
+    pass: async () => await group.pass(live.signal),
+    abort: () => live.abort(),
+    list: (next: ToolListAnswer | Error | 'hang') => {
+      listed = next;
+    },
+    away: () => {
+      held = undefined;
+    },
+    state: (key = 'p1/aws/work') => group.snapshot().find(status => status.key === key),
+  };
+}
+
+const tick = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+};
+
+describe('the walk: skip rules', () => {
+  it('walks past a sign-in that is not ok, a self-maintaining tool and a tool that never expires: no run, a closed word', async () => {
+    const h = build([
+      { tool: 'aws', signIn: 'needed', timeLeft: ['aws-time-left'] },
+      { tool: 'argo', selfMaintaining: true, timeLeft: ['argo-time-left'] },
+      { tool: 'ghx', expiry: 'never', timeLeft: ['ghx-time-left'] },
+      { tool: 'skp', signIn: 'skipped', timeLeft: ['skp-time-left'] },
+    ]);
+    await h.pass();
+    should(h.runs).eql([]);
+    should(h.group.snapshot().map(s => [s.label, s.state, s.skip])).eql([
+      ['argo · work', 'skipped', 'self_maintaining'],
+      ['aws · work', 'skipped', 'sign_in'],
+      ['ghx · work', 'skipped', 'never_expires'],
+      ['skp · work', 'skipped', 'sign_in'],
+    ]);
+  });
+
+  it('a tool with no time-left command and no sign-in time has no entry to go by: unknown, not renewed, nothing run', async () => {
+    const h = build([{ tool: 'aws' }]);
+    await h.pass();
+    should(h.runs).eql([]);
+    should(h.state()?.state).equal('unknown');
+  });
+
+  it('a machine without Tools has nothing to renew and says nothing', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['aws-time-left'] }]);
+    h.away();
+    await h.pass();
+    should(h.group.snapshot()).eql([]);
+    should(h.warns).eql([]);
+  });
+});
+
+describe('a time-left command, through the Registry’s shared runner', () => {
+  it('runs argv only, for ONE install, quiet, with a timeout and no ferret', async () => {
+    const h = build([{ tool: 'aws', install: 'work', project: 'p9', timeLeft: ['aws-time-left', '--seconds'] }]);
+    await h.pass();
+    should(h.runs).eql([
+      {
+        project: 'p9',
+        tool: 'aws',
+        install: 'work',
+        argv: ['aws-time-left', '--seconds'],
+        timeoutMs: TIME_LEFT_RUN_MS,
+        quiet: true,
+      },
+    ]);
+    should(Object.hasOwn(h.runs[0] as object, 'ferret')).be.false();
+  });
+
+  it('plenty left: ok, with the end and the due time from the reading', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', String(6 * 3600));
+    await h.pass();
+    const status = h.state('p1/aws/work');
+    should(status?.state).equal('ok');
+    should(status?.expiresAt).equal(START_MS + 6 * HOUR);
+    // 12 h life, 6 h left: 80 % of the life was at 9 h 36 min after (end − 12 h) = 3 h 36 min from now
+    should(status?.dueAt).equal(START_MS + 6 * HOUR - 12 * HOUR + 9 * HOUR + 36 * MIN);
+  });
+
+  it('past 80 % of the life: needs you', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', String(2 * 3600));
+    await h.pass();
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  it('inside the last 10 minutes of a short life: needs you (the lead comes first)', async () => {
+    const h = build([{ tool: 'aws', expiry: { every: '30m' }, timeLeft: ['t'] }]);
+    h.answers.set('aws', String(9 * 60));
+    await h.pass();
+    should(h.state()?.state).equal('needs_you');
+    h.answers.set('aws', String(11 * 60));
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    should(h.state()?.state).equal('ok');
+    h.answers.set('aws', String(10 * 60));
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    // exactly 10 minutes left: due at the lead
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  it('lapsed already (0 seconds): needs you', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', '0');
+    await h.pass();
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  const unreadable: ReadonlyArray<readonly [string, Answer]> = [
+    ['garbage', 'your session is fine'],
+    ['two lines', '100\n200'],
+    ['a float', '12.5'],
+    ['empty', ''],
+    ['a non-zero exit', { ran: true, exitCode: 2, signal: null, stdout: '3600', stderr: '', truncated: false }],
+    [
+      'a signal (the time ran out)',
+      { ran: true, exitCode: null, signal: 'SIGKILL', stdout: '', stderr: '', truncated: false },
+    ],
+    ['a cut stream', { ran: true, exitCode: 0, signal: null, stdout: '3600', stderr: '', truncated: true }],
+    ['a refusal', { ran: false, refused: 'aws · work waits for sign-in' }],
+    ['a thrown run', new Error('the runner fell over')],
+  ];
+  for (const [name, answer] of unreadable) {
+    it(`${name}: unknown, never fine`, async () => {
+      const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+      h.answers.set('aws', answer);
+      await h.pass();
+      should(h.state()?.state).equal('unknown');
+      should(h.state()?.expiresAt).be.undefined();
+    });
+  }
+
+  it('a tool that was fine and then cannot be read is unknown at once, and said once by its name', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    await h.pass();
+    should(h.state()?.state).equal('ok');
+    h.answers.set('aws', 'garbage');
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    should(h.state()?.state).equal('unknown');
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    should(h.warns.filter(warn => warn.includes('time left could not be read'))).have.length(1);
+    should(h.warns[0]).containEql('aws · work');
+  });
+
+  it('what a command printed is in no warning', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', {
+      ran: true,
+      exitCode: 0,
+      signal: null,
+      stdout: SECRET_OUTPUT,
+      stderr: SECRET_OUTPUT,
+      truncated: false,
+    });
+    await h.pass();
+    h.answers.set('aws', new Error(SECRET_OUTPUT));
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    should(h.warns.join('\n')).not.containEql(SECRET_OUTPUT);
+    should(JSON.stringify(h.group.snapshot())).not.containEql(SECRET_OUTPUT);
+  });
+});
+
+describe('an estimate from the last sign-in (no time-left command)', () => {
+  it('not yet at 80 % of 12 h: ok, with the end at sign-in + 12 h', async () => {
+    const h = build([{ tool: 'aws', signedInAt: START_MS - HOUR }]);
+    await h.pass();
+    should(h.runs).eql([]);
+    should(h.state()?.state).equal('ok');
+    should(h.state()?.expiresAt).equal(START_MS - HOUR + 12 * HOUR);
+  });
+
+  it('past 80 %: needs you; and a fresh sign-in puts it back to ok', async () => {
+    const h = build([{ tool: 'aws', signedInAt: START_MS - 10 * HOUR }]);
+    await h.pass();
+    should(h.state()?.state).equal('needs_you');
+    h.list(answerOf([{ tool: 'aws', signedInAt: START_MS }]));
+    await h.pass();
+    should(h.state()?.state).equal('ok');
+  });
+});
+
+describe('rate limit and single flight', () => {
+  it('one run per tool per minute: passes inside the minute use the kept reading, and the end stays right', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', String(4 * 3600));
+    await h.pass();
+    await h.clock.advance(30 * SEC);
+    await h.pass();
+    should(h.runs).have.length(1);
+    await h.clock.advance(30 * SEC);
+    await h.pass();
+    should(h.runs).have.length(2);
+    // the end is absolute: a kept reading never drifts with the clock
+    should(h.state()?.expiresAt).equal(START_MS + MIN + 4 * HOUR);
+  });
+
+  it('a failed run is kept for the minute too: a broken command is not retried inside it', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', 'garbage');
+    await h.pass();
+    await h.pass();
+    await h.pass();
+    should(h.runs).have.length(1);
+  });
+
+  it('two installs of one tool each have their own run and their own minute', async () => {
+    const h = build([
+      { tool: 'aws', install: 'work', timeLeft: ['t'] },
+      { tool: 'aws', install: 'home', timeLeft: ['t'] },
+    ]);
+    await h.pass();
+    should(h.runs.map(run => run.install).toSorted()).eql(['home', 'work']);
+  });
+
+  it('a run that is still going is joined, never doubled', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', 'hang');
+    const first = h.pass();
+    await tick();
+    const second = h.pass();
+    await tick();
+    should(h.runs).have.length(1);
+    for (const release of h.open)
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await Promise.all([first, second]);
+    should(h.runs).have.length(1);
+    should(h.state()?.state).equal('ok');
+  });
+});
+
+describe('a pass that cannot finish', () => {
+  it('no list in time: nothing is checked, and it is said', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.list('hang');
+    const pass = h.pass();
+    await tick();
+    await h.clock.advance(6 * SEC);
+    await pass;
+    should(h.runs).eql([]);
+    should(h.warns.some(warn => warn.includes('did not answer in time'))).be.true();
+  });
+
+  it('a list that throws reads like no list', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.list(new Error('Tools fell over'));
+    await h.pass();
+    should(h.runs).eql([]);
+    should(h.warns.some(warn => warn.includes('did not answer in time'))).be.true();
+  });
+
+  it('an aborted pass starts no further run', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.abort();
+    await h.pass();
+    should(h.runs).eql([]);
+  });
+
+  it('the budget ends the pass and the next one goes on from where it stopped', async () => {
+    const names = ['a1', 'a2', 'a3'];
+    const h = build(names.map(tool => ({ tool, timeLeft: ['t'] })));
+    // every run takes the whole budget on the fake clock
+    h.answers.set('a1', 'hang');
+    const first = h.pass();
+    await tick();
+    await h.clock.advance(TOOLS_BUDGET_MS);
+    for (const release of h.open.splice(0))
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await first;
+    should(h.runs.map(run => run.tool)).eql(['a1']);
+    h.answers.set('a1', '3600');
+    await h.pass();
+    should(h.runs.map(run => run.tool)).eql(['a1', 'a2', 'a3']);
+  });
+
+  it('a tool that is removed is forgotten, and a new install of the same name starts clean', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    await h.pass();
+    h.list(answerOf([]));
+    await h.pass();
+    should(h.group.snapshot()).eql([]);
+    h.list(answerOf([{ tool: 'aws', timeLeft: ['t'] }]));
+    await h.pass();
+    should(h.runs).have.length(2);
+  });
+
+  it('a package the list does not carry is not walked', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    const answer = answerOf([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.list({ ...answer, packages: [] });
+    await h.pass();
+    should(h.runs).eql([]);
+    should(h.group.snapshot()).eql([]);
+  });
+});
+
+describe('the order: after the agent logins, in the same pass', () => {
+  it('runs after an agent login was read, and its trouble stops nothing', async () => {
+    const order: string[] = [];
+    const clock = fixedClock(START);
+    const tools = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    const ports: LoginHealthPorts = {
+      logins: async () => {
+        order.push('logins');
+        return [{ id: 'cx', harness: 'claude-code' } as HealthLogin];
+      },
+      read: async () => {
+        order.push('read');
+        return undefined;
+      },
+      liveFerrets: async () => 0,
+      refresh: async () => 'advanced',
+      store: { load: async () => ({}), save: async () => undefined },
+      changed: () => undefined,
+      warn: () => undefined,
+    };
+    const group = new ToolRenewals({
+      tools: () => ({
+        list: async () => {
+          order.push('tools');
+          return answerOf([{ tool: 'aws', timeLeft: ['t'] }]);
+        },
+        runCommand: async () => {
+          order.push('time-left');
+          return { ran: true, exitCode: 0, signal: null, stdout: '3600', stderr: '', truncated: false };
+        },
+      }),
+      clock,
+      warn: () => undefined,
+    });
+    const health = new LoginHealth(ports, { clock, leases: new RefreshLeases(clock), groups: [group] });
+    await health.pass(new AbortController().signal);
+    should(order).eql(['logins', 'read', 'tools', 'time-left']);
+    should(tools.runs).eql([]);
+  });
+});

@@ -1,5 +1,6 @@
 import { StateLoginHealth } from '../adapters/credentials/state-login-health.ts';
 import { registerHealth } from '../lib/health/index.ts';
+import { ToolRenewals } from '../lib/health/tools.ts';
 import { type LoginsFeature, built } from './types.ts';
 
 /**
@@ -17,6 +18,14 @@ export default {
       renew: id => credentials.renewAhead(id),
       forgetLists: () => credentials.forgetKeptLists(),
       store: new StateLoginHealth(f.kernel.state),
+      // After the agent logins, in the same pass: the installed tools (W1-20 part B). MCP servers join here later.
+      groups: [
+        new ToolRenewals({
+          tools: () => f.uses.tools.current(),
+          clock: f.kernel.clock,
+          warn: (message, fields) => f.kernel.log.warn(message, fields),
+        }),
+      ],
     });
     return undefined;
   },

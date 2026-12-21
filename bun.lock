@@ -694,6 +694,7 @@
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-browsers": "workspace:*",
         "@ferretry/plugin-feed": "workspace:*",
+        "@ferretry/plugin-tools": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
         "react": "^19.0.0",
