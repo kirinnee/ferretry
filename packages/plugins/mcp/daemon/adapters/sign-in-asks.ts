@@ -1,6 +1,6 @@
 /**
  * The two ports of the "Sign in again" request (`lib/sign-in-asks`): the Asks port it is raised on (as the daemon, about the machine, the
- * way the evening ask is) and the state file its open episodes are kept in.
+ * way the evening ask is) and the recoverable index of request ids and generation suppressions.
  */
 import {
   ASK_STATES,
@@ -11,11 +11,11 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { EMPTY_MCP_SIGN_IN_ASKS, MCP_SIGN_IN_ASKS_STATE, type McpSignInAsksFile } from '../../contract/index.ts';
-import type { SignInAskPorts } from '../lib/sign-in-asks/service.ts';
+import { SIGN_IN_ASK_PREFIX, type SignInAskPorts, type SignInAskRow } from '../lib/sign-in-asks/service.ts';
 
-export class AsksSignIn implements Pick<SignInAskPorts, 'raise' | 'close' | 'recover'> {
+export class AsksSignIn implements Pick<SignInAskPorts, 'raise' | 'close' | 'recover' | 'open'> {
   /** `asks()` is the agenda's port (`undefined` stays a safe no-op: a machine without Asks asks nothing). */
-  constructor(private readonly asks: () => Pick<AsksApiV2, 'raise' | 'close' | 'find'> | undefined) {}
+  constructor(private readonly asks: () => Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'> | undefined) {}
 
   async raise(request: Parameters<SignInAskPorts['raise']>[0]): Promise<string | undefined> {
     const asks = this.asks();
@@ -54,13 +54,43 @@ export class AsksSignIn implements Pick<SignInAskPorts, 'raise' | 'close' | 'rec
     }
   }
 
-  async recover(key: string): Promise<string | null | undefined> {
+  async recover(key: string): Promise<SignInAskRow | null | undefined> {
     const asks = this.asks();
     if (asks === undefined) return undefined;
     const page = await asks
       .find({ key: RaiseKeySchema.parse(key), state: [...ASK_STATES], limit: 1 })
       .catch(() => undefined);
-    return page === undefined ? undefined : (page.rows[0]?.id ?? null);
+    if (page === undefined) return undefined;
+    const row = page.rows[0];
+    return row === undefined
+      ? null
+      : { key, id: row.id, suppressed: row.state !== 'open' || row.waiting === 'snoozed' };
+  }
+
+  async open(): Promise<readonly SignInAskRow[] | undefined> {
+    const asks = this.asks();
+    if (asks === undefined) return undefined;
+    try {
+      const rows: SignInAskRow[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await asks.find({
+          keyPrefix: SIGN_IN_ASK_PREFIX,
+          state: ['open'],
+          limit: 200,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        for (const row of page.rows) {
+          const full = await asks.show(row.id);
+          if (full?.raiseKey?.startsWith(SIGN_IN_ASK_PREFIX) === true)
+            rows.push({ key: full.raiseKey, id: row.id, suppressed: row.waiting === 'snoozed' });
+        }
+        cursor = page.next ?? undefined;
+      } while (cursor !== undefined);
+      return rows;
+    } catch {
+      return undefined;
+    }
   }
 }
 

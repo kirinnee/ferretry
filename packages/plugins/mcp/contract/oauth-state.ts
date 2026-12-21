@@ -36,8 +36,6 @@ const RecordSchema = z.strictObject({
   signedInAt: Text,
   /** The successful sign-in flow, distinguishing replacements even when the clock repeats. */
   generation: Text.optional(),
-  /** Durable notification outbox; removed only after the request ledger acknowledges it. */
-  signInNotification: z.enum(['refused', 'signed-in']).optional(),
   expiresAt: Text.optional(),
   renewable: z.boolean(),
   needsSignIn: z.boolean().optional(),
@@ -49,4 +47,6 @@ export const McpOAuthStateFileSchema = z.strictObject({
   format: z.literal(1),
   registrations: z.record(z.string(), z.array(RegistrationSchema)),
   connections: z.record(z.string(), RecordSchema),
+  /** Last successful generations survive sign-out; a suppressed initial unsigned request cannot suppress a later sign-out. */
+  generations: z.record(z.string(), Text).optional(),
 });

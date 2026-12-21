@@ -42,101 +42,65 @@ async function signIn(w: ReturnType<typeof world>) {
 
 describe('McpOAuthService', () => {
   describe('starting a sign-in', () => {
-    it('a late notification acknowledgement cannot erase a replacement sign-in or resurrect a sign-out', async () => {
-      for (const replacement of ['sign-in', 'sign-out']) {
-        let release = () => {};
-        const blocked = new Promise<void>(resolve => {
-          release = resolve;
-        });
-        let notified = 0;
-        const w = world(
-          { expiresIn: 10 },
-          undefined,
-          undefined,
-          async () => {
-            notified += 1;
-            await blocked;
-          },
-          async () => {
-            throw new Error('closing ledger unavailable');
-          },
-        );
+    it('sign-in callbacks are only nonblocking triggers, with no durable notification outbox', async () => {
+      for (const fail of ['throw', 'reject', 'hang']) {
+        const trigger = () => {
+          if (fail === 'throw') throw new Error('down');
+          return fail === 'reject' ? Promise.reject(new Error('down')) : new Promise<void>(() => {});
+        };
+        const w = world({ expiresIn: 10 }, undefined, undefined, trigger, trigger);
         await signIn(w);
-        w.clock.at += 20_000;
         w.provider.refreshError = 'invalid_grant';
+        w.clock.at += 20_000;
         await w.service.refreshForLaunch([NAMES.access]);
-        await w.service.reconcileSignInNotifications();
-        should(notified).equal(1);
-        if (replacement === 'sign-in') await signIn(w);
-        else await w.service.signOut('linear');
-        release();
-        await new Promise(resolve => setTimeout(resolve, 0));
-        if (replacement === 'sign-in') {
-          should(w.state.document.connections.linear?.signInNotification).equal('signed-in');
-          should(w.state.document.connections.linear?.needsSignIn).be.undefined();
-        } else should(w.state.document.connections.linear).be.undefined();
+        should(w.state.document.connections.linear?.needsSignIn).be.true();
       }
     });
 
-    it('retries a notification whose acknowledgement could not be saved, and never blocks boot on unreadable state', async () => {
-      let release = () => {};
-      const blocked = new Promise<void>(resolve => {
-        release = resolve;
-      });
-      let notified = 0;
-      const w = world({ expiresIn: 10 }, undefined, undefined, async () => {
-        notified += 1;
-        await blocked;
-      });
+    it('derives only bound current-generation needs, including missing access with no possible refresh', async () => {
+      const w = world({ expiresIn: 10 });
+      should(await w.service.signInNeeds(new Set())).eql([]);
+      const initial = await w.service.signInNeeds(new Set(['linear', 'plain', 'local']));
+      should(initial).have.length(1);
+      should(initial[0]?.reason).equal('no-token');
       await signIn(w);
-      w.clock.at += 20_000;
+      const firstGeneration = w.state.document.connections.linear?.generation;
+      should(await w.service.signInNeeds(new Set(['linear']))).eql([]);
+      await w.secrets.remove(NAMES.access);
+      should(await w.service.signInNeeds(new Set(['linear']))).eql([]);
+      await w.internal.remove(NAMES.refresh);
+      should((await w.service.signInNeeds(new Set(['linear'])))[0]?.reason).equal('no-token');
+      await signIn(w);
+      should(w.state.document.connections.linear?.generation).not.equal(firstGeneration);
       w.provider.refreshError = 'invalid_grant';
+      w.clock.at += 20_000;
       await w.service.refreshForLaunch([NAMES.access]);
-      w.state.failure = new Error('state unreadable');
-      release();
-      await new Promise(resolve => setTimeout(resolve, 0));
-      await w.service.reconcileSignInNotifications();
-      w.state.failure = undefined;
-      await w.service.reconcileSignInNotifications();
-      await new Promise(resolve => setTimeout(resolve, 0));
-      should(notified).equal(2);
-      should(w.state.document.connections.linear?.signInNotification).be.undefined();
-    });
-    it('a refused renewal does not hold a launch open while its request is unavailable', async () => {
-      let release = () => {};
-      const blocked = new Promise<void>(resolve => {
-        release = resolve;
-      });
-      const w = world({ expiresIn: 10 }, undefined, undefined, async () => await blocked);
-      await signIn(w);
-      w.provider.refreshError = 'invalid_grant';
-      w.clock.at += 20_000;
-      let finished = false;
-      const renewal = w.service.refreshForLaunch([NAMES.access]).then(() => {
-        finished = true;
-      });
-      await new Promise(resolve => setTimeout(resolve, 0));
-      const didNotWaitForAsks = finished;
-      release();
-      await renewal;
-      should(didNotWaitForAsks).be.true();
-    });
-    it('replays a completed sign-in whose request ledger could not acknowledge the close', async () => {
-      const w = world({}, undefined, undefined, undefined, async () => {
-        throw new Error('ledger down');
-      });
-      await signIn(w);
-      should(w.state.document.connections.linear?.signInNotification).equal('signed-in');
-      const closed: string[] = [];
-      const restarted = world({}, undefined, undefined, undefined, component => {
-        closed.push(component);
-      });
+      const refused = await w.service.signInNeeds(new Set(['linear']));
+      should(refused[0]?.reason).equal('refused');
+      const restarted = world();
       restarted.state.document = w.state.document;
-      await restarted.service.reconcileSignInNotifications();
-      should(closed).eql(['linear']);
-      should(restarted.state.document.connections.linear?.signInNotification).be.undefined();
-      await restarted.service.reconcileSignInNotifications();
-      should(closed).eql(['linear']);
+      should(await restarted.service.signInNeeds(new Set(['linear']))).eql(refused);
+      const record = w.state.document.connections.linear!;
+      w.state.document = { ...w.state.document, connections: { linear: { ...record, generation: undefined } } };
+      should((await w.service.signInNeeds(new Set(['linear'])))[0]?.generation).containEql(record.signedInAt);
+      w.servers = [{ component: 'linear', auth: 'oauth', url: 'https://moved.example.test/mcp' }];
+      const moved = await w.service.signInNeeds(new Set(['linear']));
+      should(moved[0]?.reason).equal('no-token');
+      should(moved[0]?.generation).not.equal(refused[0]?.generation);
+      w.servers = [];
+      should(await w.service.signInNeeds(new Set(['linear']))).eql([]);
+    });
+
+    it('a successful sign-in advances the generation even after sign-out removes its connection', async () => {
+      const w = world();
+      const initial = await w.service.signInNeeds(new Set(['linear']));
+      await signIn(w);
+      await w.service.signOut('linear');
+      const after = await w.service.signInNeeds(new Set(['linear']));
+      should(after[0]?.generation).not.equal(initial[0]?.generation);
+      const restarted = world();
+      restarted.state.document = w.state.document;
+      should(await restarted.service.signInNeeds(new Set(['linear']))).eql(after);
     });
 
     it('a transient recovery of a missing access secret is reported to the launch as retryable', async () => {
@@ -149,23 +113,6 @@ describe('McpOAuthService', () => {
       w.state.failure = new Error('state unreadable');
       should([...(await w.service.refreshForLaunch([NAMES.access]))]).eql([NAMES.access]);
     });
-    it('replays an unacknowledged refusal after a restart without another renewal', async () => {
-      const w = world({ expiresIn: 10 }, undefined, undefined, () => {
-        throw new Error('stopped before notification');
-      });
-      await signIn(w);
-      w.clock.at += 20_000;
-      w.provider.refreshError = 'invalid_grant';
-      await w.service.refreshForLaunch([NAMES.access]);
-      const told: string[] = [];
-      const restarted = world({}, undefined, undefined, component => {
-        told.push(component);
-      });
-      restarted.state.document = w.state.document;
-      await restarted.service.reconcileSignInNotifications();
-      should(told).eql(['linear']);
-    });
-
     it('ignores a late refusal from the sign-in replaced at the same address and clock tick', async () => {
       const told: string[] = [];
       const w = world({ expiresIn: 10 }, undefined, undefined, component => {
@@ -1031,19 +978,25 @@ describe('McpOAuthService', () => {
   });
 
   describe('signing out', () => {
-    it('should revoke the refresh token and delete every secret and record', async () => {
+    it('should revoke the refresh token and delete every credential and connection, retaining only the generation', async () => {
       // Arrange
       const w = world({ confidential: true });
       await signIn(w);
 
       // Act
+      const generation = w.state.document.connections.linear?.generation;
       const answer = await w.service.signOut('linear');
 
       // Assert
       should(answer).deepEqual({ component: 'linear', removed: true, revoked: true });
       should(w.provider.revoked).deepEqual([w.provider.issued[2]]);
       should(w.secrets.entries.size).equal(0);
-      should(w.state.document).deepEqual({ format: 1, registrations: {}, connections: {} });
+      should(w.state.document).deepEqual({
+        format: 1,
+        registrations: {},
+        connections: {},
+        generations: { linear: generation },
+      });
     });
 
     it('should revoke the access token when there is no refresh token, and still delete when revocation fails', async () => {

@@ -88,7 +88,11 @@ interface McpLaunchRenewal {
 
 export interface McpLaunchPartsDeps {
   readonly tokenBindings?: {
-    prepared(ferret: string, bindings: ReadonlyMap<string, SecretName>, attempt: string | undefined): void;
+    prepared(
+      ferret: string,
+      bindings: ReadonlyMap<string, SecretName>,
+      attempt: string | undefined,
+    ): void | Promise<void>;
     committed(subject: McpLaunchSubject): Promise<ReadonlyMap<string, SecretName>>;
   };
   /** Original identities for the servers actually handed to this launch, before their transport rewrite is forgotten. */
@@ -193,9 +197,10 @@ export class McpLaunchParts implements LaunchPartSource {
    */
   async wrappedServers(subject: McpLaunchSubject): Promise<ReadonlySet<string> | undefined> {
     // Gateway off: nothing says which grants still belong to a launch (the ones already handed out run until their ferrets end).
-    if (this.gatewayOff()) return undefined;
+    const gatewayOff = this.gatewayOff();
+    if (gatewayOff) return undefined;
     const wrapped = new Set<string>();
-    await this.compose(subject, false, wrapped);
+    await this.compose(subject, false, wrapped, undefined, false, gatewayOff);
     return wrapped;
   }
 
@@ -204,19 +209,16 @@ export class McpLaunchParts implements LaunchPartSource {
     return this.deps.wrappersEnabled?.() === false;
   }
 
-  /** Whether a signed-in server at this address goes through a wrapper: the gateway is on and it speaks streamable HTTP (a legacy `/sse` address does not). */
-  private wrapped(url: string): boolean {
-    return this.deps.wrappers !== undefined && !this.gatewayOff() && !isSseAddress(url);
-  }
-
   private async compose(
     spec: McpLaunchSubject,
     renew: boolean,
     wrapped?: Set<string>,
     attempt?: string,
     direct = false,
+    gatewayOff = this.gatewayOff(),
   ): Promise<readonly LaunchPart[]> {
-    const throughWrapper = (url: string): boolean => !direct && this.wrapped(url);
+    const throughWrapper = (url: string): boolean =>
+      !direct && !gatewayOff && this.deps.wrappers !== undefined && !isSseAddress(url);
     // A preparation cannot replace the running launch's grants or direct-token bindings until it commits.
     const given = renew ? new Set<string>() : wrapped;
     const live = await this.deps.catalog?.live({
@@ -254,7 +256,7 @@ export class McpLaunchParts implements LaunchPartSource {
         item.url !== undefined &&
         !bindsSignIn &&
         // An ACP harness is handed the plain server only while the gateway is on and the address is one it cannot wrap (a sign-in it cannot read is never written).
-        (!acp || this.gatewayOff()) &&
+        (!acp || gatewayOff) &&
         !throughWrapper(item.url)
       );
     });
@@ -335,6 +337,7 @@ export class McpLaunchParts implements LaunchPartSource {
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
       const server = repoSignedIn.get(entry.name);
+      if (gatewayOff && !bindsSignIn && server !== undefined) continue;
       if (server !== undefined && held.has(server.names.access) && throughWrapper(server.url)) {
         // Through its wrapper, as a machine server is: the repository's own headers and bearer variable are not written,
         // for the wrapper adds the token and nothing the repository declared crosses to the server.
@@ -389,7 +392,7 @@ export class McpLaunchParts implements LaunchPartSource {
         });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, repoServers));
-    if (renew) this.deps.tokenBindings?.prepared(spec.ferret, tokenBindingsOf(parts), attempt);
+    if (renew) await this.deps.tokenBindings?.prepared(spec.ferret, tokenBindingsOf(parts), attempt);
     if (renew) this.deps.wrappers?.launched?.(spec.ferret, given ?? new Set(), attempt);
     return parts;
   }
