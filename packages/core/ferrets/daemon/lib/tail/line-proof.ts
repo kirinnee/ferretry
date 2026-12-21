@@ -13,7 +13,7 @@ export interface LineProof {
 export const DIGEST_PATTERN = /^[0-9a-f]{64}$/u;
 
 /** The digest of one run of bytes. */
-export const digestOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+const digestOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 /** The proof of `consumed`, the bytes an ingest took up to the new offset: its last complete line, or the tail of a line still open. `undefined` for no bytes. */
 export function lineProof(consumed: Uint8Array): LineProof | undefined {
