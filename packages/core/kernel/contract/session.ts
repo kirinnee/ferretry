@@ -17,7 +17,7 @@ export type Protocol = typeof PROTOCOL;
  * imports no core contract; Gate re-exports it.
  */
 export interface SessionPrincipal {
-  readonly kind: 'device' | 'member' | 'link';
+  readonly kind: 'device' | 'member' | 'guest' | 'link';
   /** For a Registry member session: the member KEY id (SessionMember.keyId), for per-key tracking, unlock and revoke. */
   readonly holder: HolderId;
   readonly session: SessionId;
@@ -368,7 +368,9 @@ export interface ModeRedeemed {
  * refusal (R605) and the kernel's `endMode` closes every session it verified.
  */
 export interface SessionMode {
-  readonly principalKind: 'device' | 'member' | 'link' | 'none';
+  readonly principalKind: 'device' | 'member' | 'guest' | 'link' | 'none';
+  /** Admit a keyless guest to one public registry. Undefined or a throw is the one unknown-credential refusal. */
+  admit?(proof: ModeProof): Promise<{ readonly holder: HolderId } | undefined>;
   /** The holder a credential names and its key; `undefined` for unknown, revoked or expired, all one refusal. Asked again at every lease renewal. */
   holder?(proof: ModeProof): Promise<ModeHolder | undefined>;
   /**
