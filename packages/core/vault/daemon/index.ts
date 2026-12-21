@@ -117,7 +117,6 @@ export default implementDaemon(manifest, {
         paths: kernel.paths,
         spawn: kernel.spawn,
         daemonId: kernel.identity.daemonId,
-        now: () => kernel.clock.nowMs(),
       }),
     });
     const files = placedKeyFiles(sealedFiles, placement);

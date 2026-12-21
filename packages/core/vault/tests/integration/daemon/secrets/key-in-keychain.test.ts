@@ -5,6 +5,7 @@ import { defineSealedDocument, type SealedName, VaultFile, VaultKeyFile } from '
 import { FileSecretDocumentStore } from '../../../../daemon/adapters/secrets/file-secret-document-store.ts';
 import { KernelSealedDocuments } from '../../../../daemon/adapters/secrets/kernel-sealed-documents.ts';
 import { kernelSealedFiles } from '../../../../daemon/adapters/secrets/kernel-sealed-files.ts';
+import { keychainFinder } from '../../../../daemon/adapters/secrets/keychain-finder.ts';
 import { placedKeyFiles } from '../../../../daemon/adapters/secrets/placed-key-files.ts';
 import { FileSecretKey, WebCryptoSecretCipher } from '../../../../daemon/adapters/secrets/webcrypto-secret-cipher.ts';
 import { KeyPlacement } from '../../../../daemon/lib/secrets/key-placement.ts';
@@ -132,6 +133,47 @@ describe('the vault key born in a keychain', () => {
 });
 
 describe('shared first use and Accounts-only damage', () => {
+  test.each(['service starts', 'gjs installed'] as const)(
+    'doctor absence cannot choose a file key when %s before the first write',
+    async change => {
+      const w = world();
+      let ready = false;
+      let stored: string | undefined;
+      const raw = kernelSealedFiles(state.createStatePort({ home: HOME, pluginId: 'vault', fs: w.fs, files: FILES }));
+      const placement = new KeyPlacement({
+        files: raw,
+        keychain: keychainFinder({
+          paths: {
+            bindProgram: async path =>
+              path === '/usr/bin/gjs' && (ready || change === 'service starts')
+                ? { program: path, check: { argv: [], expected: '' }, verify: async () => true }
+                : undefined,
+          },
+          spawn: {
+            run: async (_program, args, options) => {
+              if (args[2] === 'create') stored = String(options?.stdin).trim();
+              const answer = !ready
+                ? { kind: 'service-absent' }
+                : args[2] === 'create'
+                  ? { kind: 'stored' }
+                  : stored === undefined
+                    ? { kind: 'empty' }
+                    : { kind: 'key', text: stored };
+              return { exitCode: 0, signal: null, stdout: JSON.stringify(answer), stderr: '' };
+            },
+          },
+          daemonId: 'doctor-first-write',
+        }),
+      });
+      expect((await placement.report()).location).toBe('file');
+      ready = true;
+      const keys = new FileSecretKey(placedKeyFiles(raw, placement));
+      await keys.ensure();
+      expect(stored).toBeString();
+      expect(at(w.fs, 'vault/vault.key')).toBeUndefined();
+      expect((await placement.report()).location).toBe('secret-service');
+    },
+  );
   test('overlapping first writes to distinct documents share exactly one key and both open after restart', async () => {
     const w = world();
     const first = w.start();

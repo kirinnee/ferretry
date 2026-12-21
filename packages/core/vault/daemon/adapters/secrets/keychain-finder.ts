@@ -7,28 +7,25 @@ import { SecretServiceKeySource } from './secret-service-key-source.ts';
 const MACOS_PROGRAMS = ['/usr/bin/security'] as const;
 const LINUX_PROGRAMS = ['/usr/bin/gjs', '/run/current-system/sw/bin/gjs', '/usr/local/bin/gjs'] as const;
 const ASK_TIMEOUT = seconds(10);
-export const NO_KEYCHAIN_FOR_MS = 5 * 60_000;
 
 const bound = async (
   paths: Pick<PathsPort, 'bindProgram'>,
   candidates: readonly string[],
 ): Promise<BoundProgram | undefined> => {
   for (const candidate of candidates) {
-    const found = await paths.bindProgram(candidate);
+    const found = await paths.bindProgram(candidate, { requireProof: true });
     if (found !== undefined) return found;
   }
   return undefined;
 };
 
-/** A failed lookup is unavailable, NEVER absence. Only confirmed absence is negatively cached. */
+/** Only usable sources are cached. Every absence is freshly proved, including after a doctor check. */
 export function keychainFinder(deps: {
   readonly paths: Pick<PathsPort, 'bindProgram'>;
   readonly spawn: Pick<SpawnPort, 'run'>;
   readonly daemonId: string;
-  readonly now: () => number;
 }): () => Promise<KeychainLookup> {
   let kept: KeychainLookup | undefined;
-  let askAgainAt = 0;
   let asking: Promise<KeychainLookup> | undefined;
   const commandOver =
     (program: BoundProgram): KeyCommand =>
@@ -68,15 +65,12 @@ export function keychainFinder(deps: {
     }
   };
   return async () => {
-    if (kept?.kind === 'usable' || (kept?.kind === 'absent' && deps.now() < askAgainAt)) return kept;
+    if (kept?.kind === 'usable') return kept;
     asking ??= look().finally(() => {
       asking = undefined;
     });
     const result = await asking;
-    if (result.kind !== 'unavailable') {
-      kept = result;
-      askAgainAt = deps.now() + NO_KEYCHAIN_FOR_MS;
-    }
+    if (result.kind === 'usable') kept = result;
     return result;
   };
 }

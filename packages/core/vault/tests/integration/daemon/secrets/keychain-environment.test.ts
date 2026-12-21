@@ -51,7 +51,6 @@ test('fyd childEnvironments -> realAdapters -> verified keychain helper carries 
     },
     spawn: adapters.spawn,
     daemonId: 'env-test',
-    now: () => 0,
   });
   const found = await find();
   expect(found.kind).toBe('usable');

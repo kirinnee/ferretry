@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { BoundProgram } from '@ferretry/kernel/contract';
-import { keychainFinder, NO_KEYCHAIN_FOR_MS } from '../../../../daemon/adapters/secrets/keychain-finder.ts';
+import { keychainFinder } from '../../../../daemon/adapters/secrets/keychain-finder.ts';
 import {
   KEYCHAIN_SERVICE,
   MacosKeychainKeySource,
@@ -108,7 +108,6 @@ describe('finding the keychain', () => {
   const finder = (options: {
     present: Record<string, BoundProgram>;
     answer?: (call: Call) => { exitCode: number | null; stdout?: string; stderr?: string };
-    now?: () => number;
     runs?: Call[];
   }) =>
     keychainFinder({
@@ -122,7 +121,6 @@ describe('finding the keychain', () => {
         },
       },
       daemonId: 'daemon-1',
-      now: options.now ?? (() => 0),
     });
   test('macOS and Linux bind only absolute trusted paths', async () => {
     const mac = await finder({ present: { '/usr/bin/security': bound('/usr/bin/security') } })();
@@ -141,24 +139,18 @@ describe('finding the keychain', () => {
       reason: 'install gjs to use the Secret Service',
     });
   });
-  test('a service positively absent is cached; failures are never cached as absence', async () => {
-    let at = 0;
+  test('absence and failures are rechecked immediately; only usable sources are cached', async () => {
     let mode = 'unavailable';
     const runs: Call[] = [];
     const get = finder({
       present: { '/usr/bin/gjs': bound('/usr/bin/gjs') },
       runs,
-      now: () => at,
       answer: () => json({ kind: mode }),
     });
     expect((await get()).kind).toBe('unavailable');
     mode = 'service-absent';
     expect((await get()).kind).toBe('absent');
     mode = 'empty';
-    at = NO_KEYCHAIN_FOR_MS - 1;
-    expect((await get()).kind).toBe('absent');
-    expect(runs.length).toBe(2);
-    at = NO_KEYCHAIN_FOR_MS;
     expect((await get()).kind).toBe('usable');
     expect((await get()).kind).toBe('usable');
     expect(runs.length).toBe(3);
@@ -183,7 +175,6 @@ describe('finding the keychain', () => {
           },
         },
         daemonId: 'd',
-        now: () => 0,
       })(),
     ).toMatchObject({ kind: 'unavailable' });
   });

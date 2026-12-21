@@ -936,8 +936,8 @@ async function bootLocked(
     const probe: ExecutableProbe = adapters.executable ?? (async () => false);
     return Object.freeze({
       ...ownerPaths,
-      bindProgram: async (path: string) =>
-        await bindProgram(adapters.fs, path, { executable: process.execPath, ...identityPort.binaries }),
+      bindProgram: async (path: string, options?: { readonly requireProof: boolean }) =>
+        await bindProgram(adapters.fs, path, { executable: process.execPath, ...identityPort.binaries }, options),
       locate: async (
         name: string,
         locateOptions: { readonly override: string; readonly directories?: readonly string[] },
