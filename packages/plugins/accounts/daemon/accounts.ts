@@ -254,6 +254,16 @@ export function buildAccounts(
 
   // SSH key accounts (W3-3b): the key service, a ferret's `ssh` plan, the Ask-first yes and the shim. Its routes join this half's.
   const ssh = buildSsh(ctx, { logins, vault, defaults });
+  const neverAccounts = (switches: Readonly<Record<string, string>> | undefined): readonly string[] =>
+    Object.entries(switches ?? {})
+      .filter(([, value]) => value === 'never')
+      .map(([id]) => id);
+  kernel.config.prepare(configDef, {
+    begin: () => ssh.beginReload(),
+    change: next => ssh.prepareNever(neverAccounts(next?.switches)),
+    unconfirmed: next => ssh.auditUnconfirmed(neverAccounts(next?.switches)),
+    end: () => ssh.endReload(neverAccounts(inEffect()?.switches)),
+  });
   // Observe the effective snapshot synchronously: even a Never followed immediately by Ask first retires the old yes.
   // The account switch route and external file edits share the same SSH teardown, alongside website-rule retirement.
   kernel.config.watch(configDef, () => {

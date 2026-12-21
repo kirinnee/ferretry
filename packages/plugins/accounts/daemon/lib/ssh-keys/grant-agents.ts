@@ -11,6 +11,8 @@ export interface GrantFolder {
   readonly path: string;
   publish(name: string, text: string): Promise<void>;
   destroy(): Promise<void>;
+  /** Remove the listening pathname immediately; existing connections still require confirmed process exit. */
+  disconnect?(): Promise<void>;
 }
 export interface GrantAgentKit {
   readonly socket: string;
@@ -22,6 +24,7 @@ type GrantAgentEvent = Pick<SshGrantLease, 'ferret' | 'account' | 'server'> &
     | { readonly kind: 'started' }
     | { readonly kind: 'ended'; readonly reason: string; readonly signatures: number | 'unknown' }
     | { readonly kind: 'refused'; readonly reason: string }
+    | { readonly kind: 'unconfirmed'; readonly pid: number }
   );
 interface Deps {
   readonly spawn: Pick<SpawnPort, 'start'>;
@@ -53,6 +56,8 @@ interface Entry {
   loaded: boolean;
   signatures: number;
   markerKnown: boolean;
+  exitConfirmed?: boolean;
+  disconnected?: Promise<void>;
 }
 const unavailable = () => new Error('The SSH grant is no longer live. Ask the owner to approve SSH again.');
 const names = (lease: SshGrantLease) => ({ ferret: lease.ferret, account: lease.account, server: lease.server });
@@ -61,6 +66,7 @@ export class GrantAgents {
   readonly #entries = new Map<string, Entry>();
   readonly #revoked = new Set<string>();
   readonly #ending = new Set<Promise<void>>();
+  readonly #retiring = new Set<Entry>();
   #stopped = false;
   constructor(private readonly deps: Deps) {}
 
@@ -218,22 +224,37 @@ export class GrantAgents {
     return { socket, publicKeyFile: `${folder.path}/key.pub`, knownHosts: `${folder.path}/known_hosts` };
   }
 
-  #end(entry: Entry, reason: string): Promise<void> {
+  #end(entry: Entry, reason: string, graceful = false): Promise<void> {
     if (entry.ending !== undefined) return entry.ending;
     entry.reason = reason;
     this.#revoked.add(entry.lease.id);
     this.deps.invalidate?.(entry.lease);
     entry.cancel?.();
     this.#entries.delete(entry.lease.id);
+    this.#retiring.add(entry);
     entry.ending = (async () => {
       if (entry.child !== undefined) {
         const child = entry.child;
+        const signal = (name: 'SIGTERM' | 'SIGKILL'): void => {
+          try {
+            child.kill(name);
+          } catch {
+            /* The exact child may already have exited. */
+          }
+        };
+        const cancelKill = graceful ? this.deps.clock.after(milliseconds(250), () => signal('SIGKILL')) : undefined;
+        signal(graceful ? 'SIGTERM' : 'SIGKILL');
+        entry.disconnected = entry.folder?.disconnect?.() ?? Promise.resolve();
+        void entry.disconnected.catch(() => undefined);
         try {
-          child.kill('SIGKILL');
+          await child.exited;
+          entry.exitConfirmed = true;
         } catch {
-          /* An agent that already exited needs no signal. */
+          /* A failed exit observation is not confirmed. */
+          signal('SIGKILL');
+        } finally {
+          cancelKill?.();
         }
-        await child.exited.catch(() => undefined);
         await entry.drain;
       }
       if (entry.loaded)
@@ -249,7 +270,11 @@ export class GrantAgents {
     })();
     const ending = entry.ending;
     this.#ending.add(ending);
-    void ending.then(() => this.#ending.delete(ending));
+    void ending.then(() => {
+      this.#ending.delete(ending);
+      // A rejected exit stays available for the bounded reload's names-and-pid audit.
+      if (entry.child === undefined || entry.exitConfirmed) this.#retiring.delete(entry);
+    });
     return entry.ending;
   }
 
@@ -262,6 +287,26 @@ export class GrantAgents {
     await Promise.all(
       [...this.#entries.values()].filter(e => e.lease.account === account).map(e => this.#end(e, reason)),
     );
+  }
+  /** Config preparation waits only for the authority cutoff, never card, audit, stream or folder cleanup. */
+  async prepareAccountEnd(account: string): Promise<void> {
+    const entries = [...new Set([...this.#entries.values(), ...this.#retiring])].filter(
+      entry => entry.lease.account === account,
+    );
+    for (const entry of entries) void this.#end(entry, 'switch-changed', true);
+    await Promise.all(
+      entries.map(async entry => {
+        if (entry.child !== undefined) await entry.child.exited;
+        await entry.disconnected;
+      }),
+    );
+  }
+
+  auditUnconfirmed(account: string): void {
+    for (const entry of this.#retiring) {
+      if (entry.lease.account !== account || entry.child === undefined || entry.exitConfirmed) continue;
+      void this.deps.audit({ kind: 'unconfirmed', ...names(entry.lease), pid: entry.child.pid }).catch(() => undefined);
+    }
   }
   async stopAll(): Promise<void> {
     this.#stopped = true;

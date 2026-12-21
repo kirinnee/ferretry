@@ -75,11 +75,31 @@ export type ConfigWriteOutcome =
       readonly sentences: readonly string[];
     };
 
+/** A bounded transition of one declared file. Callbacks receive copies, never the kernel's staged value. */
+export interface ConfigPreparation<Shape> {
+  /** Synchronous, before a reload's first IO, including reloads which do not change this file. */
+  begin(): void;
+  /** Only when the effective value changes: stage it and retire resources before it becomes readable. */
+  change(next: Shape | undefined): void | Promise<void>;
+  /** Synchronous, after publication or a failed reload. Release any start barrier under the value still in effect. */
+  end(): void;
+  /** The change failed or exceeded 2 seconds. Publication still proceeds; report names only. Never awaited. */
+  unconfirmed(next: Shape | undefined, reason: 'timeout' | 'failed'): void;
+}
+
 /** Its declared config files and collections, parsed, live (§7.2). */
 export interface ConfigPort {
   file<Shape>(def: ConfigFileDef<Shape>): Shape | undefined;
   collection<Shape>(def: ConfigCollectionDef<Shape>): ReadonlyMap<string, Shape>;
   watch(def: ConfigFileDef<any> | ConfigCollectionDef<any>, listener: () => void): Cancel;
+  /**
+   * Subscribe to reload preparation for an own file. The first load is a baseline. Each later reload calls begin
+   * before IO; changes are prepared concurrently within a shared 2-second bound before any snapshot is published.
+   * Failure or timeout calls unconfirmed and publishes anyway. end always runs, including after a failed reload.
+   * Reloads stay serialized; watch retains its synchronous, after-publication timing. Do not await a config write
+   * inside change: it would queue behind this reload. Cancel affects subsequent reloads only.
+   */
+  prepare<Shape>(def: ConfigFileDef<Shape>, hooks: ConfigPreparation<Shape>): Cancel;
   /**
    * Fires when one of THIS def's files moves on DISK or in state, which {@link watch} does not hear unless the version
    * in effect moved too: an edit written or held for the owner, a held edit confirmed or discarded, a file that broke

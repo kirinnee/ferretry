@@ -90,6 +90,7 @@ import {
 } from './write-all.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
+import { ConfigPreparations, type PreparationRun } from './prepare.ts';
 
 /** The most a configuration file may hold; a larger one is not read, and keeps its last good version. */
 export { CONFIG_FILE_MAX_BYTES };
@@ -400,6 +401,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   let reported = new Set<string>();
   let issues: readonly ConfigIssue[] = [];
   const listeners = new Map<ConfigDef, Set<() => void>>();
+  const preparations = new ConfigPreparations(options.clock, log);
   /** `ConfigPort.watchState`'s listeners, by def: a file of that def moved on disk or in state. */
   const stateListeners = new Map<ConfigDef, Set<(change: ConfigStateChange) => void>>();
   /** The host's feed of every move, for the `kernel.config-changed` bus event. */
@@ -578,9 +580,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   // ── load ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   const load = async (): Promise<void> => {
+    const preparation = loaded ? preparations.begin() : undefined;
     try {
-      await loadAll();
+      await loadAll(preparation);
     } finally {
+      preparation?.end();
       landing = [];
     }
   };
@@ -639,7 +643,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     );
   };
 
-  const loadAll = async (): Promise<void> => {
+  const loadAll = async (preparation?: PreparationRun): Promise<void> => {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
@@ -687,12 +691,23 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
     const previous = settled;
     const wasLoaded = loaded;
+    const changes = new Map<ConfigFileDef<any>, unknown>();
+    for (const path of new Set([...previous.keys(), ...next.keys()])) {
+      const left = previous.get(path);
+      const right = next.get(path);
+      const def = (right ?? left)?.slot.declaration.def;
+      if (def?.shape === 'file' && left?.evaluated.inEffect?.etag !== right?.evaluated.inEffect?.etag)
+        changes.set(def, right?.evaluated.value);
+    }
+    const prepared = preparation?.change(changes);
+    if (prepared !== undefined) await prepared;
     settled = next;
     loaded = true;
     // Only the files that are there keep their checks: one removed (or never written) is forgotten.
     checks.keepOnly(next);
     // Policy revocation must share the effective snapshot's synchronous turn, before diagnostic IO can yield.
     if (wasLoaded) announce(previous, next);
+    preparation?.end();
     const held = heldOf(next);
     // A folder that cannot be listed is a warning, not a failed load: the settled files above are already in effect, and
     // the listeners (the Gate's `policyChanged` among them) have already heard what moved.
@@ -786,6 +801,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         listeners.set(def, set);
         set.add(listener);
         return () => void set.delete(listener);
+      },
+      prepare(def, hooks): Cancel {
+        own(def);
+        return preparations.subscribe(def, hooks);
       },
       watchState(def, listener): Cancel {
         own(def);

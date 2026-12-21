@@ -52,6 +52,7 @@ export const AUDIT = {
   sshAgentStarted: auditKind('accounts.ssh-agent-started'),
   sshAgentEnded: auditKind('accounts.ssh-agent-ended'),
   sshAgentRefused: auditKind('accounts.ssh-agent-refused'),
+  sshAgentExitUnconfirmed: auditKind('accounts.ssh-agent-exit-unconfirmed'),
 } as const;
 
 export const SKIP_READ = { skip: 'a read: it changes nothing' } as const satisfies AuditDeclaration;

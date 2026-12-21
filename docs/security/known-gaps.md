@@ -11,6 +11,8 @@ while a grant lives, a same-user process can reach that grant's agent socket and
 
 [SSH key accounts](../secrets.md#an-ssh-key-for-any-server-w3-3b-accounts) declares the per-grant lifetime, authenticated loading and host-key/user destination restriction. Servers intentionally sharing a host key cannot be distinguished by the agent alone.
 
+On an accounts-file reload, new SSH grants stop at reload start; Never waits up to 2 seconds for the old agent's confirmed exit after TERM, socket unlink and KILL, then publishes anyway and audits names and pid if exit is unconfirmed. Only confirmed exit guarantees an in-flight signature cannot finish after Never is published.
+
 | Gap                                                                                                                                         | Where it is declared                                                             |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Another machine cannot link to a daemon yet: the host link has no relay dial, and the direct listener takes this machine only               | [pairing](../pairing.md#pairing-a-host)                                          |

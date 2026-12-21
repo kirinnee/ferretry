@@ -32,6 +32,8 @@ export interface SshGrantAsksPort {
 export interface SshGrantDeps {
   readonly asks: SshGrantAsksPort;
   readonly nowMs: () => number;
+  /** A reload starts refusing grants before it reads or stages any changed policy. */
+  readonly allowed?: (account: string) => boolean;
 }
 
 /** Who asks to use which server of which account. `target` is `user@host[:port]`. */
@@ -85,6 +87,11 @@ export class SshGrants {
 
   /** Whether `need` may go ahead now: a standing yes, or one card raised (and found again on a repeat). */
   need(need: SshGrantNeed): Promise<SshGrantVerdict> {
+    if (this.deps.allowed?.(need.account) === false)
+      return Promise.resolve({
+        kind: 'unavailable',
+        message: 'SSH grants are unavailable while account policy changes.',
+      });
     const key = keyOf(need);
     if ((this.#granted.get(key)?.expiresAt ?? 0) > this.deps.nowMs()) return Promise.resolve({ kind: 'clear' });
     this.#granted.delete(key);
@@ -110,7 +117,8 @@ export class SshGrants {
     if (!raised.ok) return { kind: 'unavailable', message: raised.message };
     if (
       (this.#epoch.get(need.ferret) ?? 0) !== generation ||
-      (this.#accountEpoch.get(need.account) ?? 0) !== accountGeneration
+      (this.#accountEpoch.get(need.account) ?? 0) !== accountGeneration ||
+      this.deps.allowed?.(need.account) === false
     ) {
       await this.deps.asks.close(raised.id, 'source-gone', 'The ferret stopped.');
       return { kind: 'unavailable', message: 'The ferret stopped, so nothing was asked.' };
@@ -141,6 +149,7 @@ export class SshGrants {
     const found = [...this.#cards].find(([, card]) => card.ask === ask);
     if (found === undefined) return 'no-card';
     const [key, card] = found;
+    if (this.deps.allowed?.(card.account) === false) return 'no-card';
     const generation = this.#epoch.get(card.ferret) ?? 0;
     const accountGeneration = this.#accountEpoch.get(card.account) ?? 0;
     const consumed = await this.deps.asks.closeIfRevision(
@@ -154,7 +163,8 @@ export class SshGrants {
     // A stop ran while the close was in flight: no grant.
     if (
       (this.#epoch.get(card.ferret) ?? 0) !== generation ||
-      (this.#accountEpoch.get(card.account) ?? 0) !== accountGeneration
+      (this.#accountEpoch.get(card.account) ?? 0) !== accountGeneration ||
+      this.deps.allowed?.(card.account) === false
     )
       return 'no-card';
     if (!yes) return 'declined';
@@ -170,6 +180,7 @@ export class SshGrants {
 
   /** Rechecked at the point where an agent is requested; a yes remembered before a stop or expiry grants nothing. */
   lease(need: SshGrantNeed): SshGrantLease | undefined {
+    if (this.deps.allowed?.(need.account) === false) return undefined;
     const lease = this.#granted.get(keyOf(need));
     return lease !== undefined && lease.expiresAt > this.deps.nowMs() ? lease : undefined;
   }

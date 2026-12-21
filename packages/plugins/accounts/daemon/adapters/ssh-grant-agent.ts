@@ -121,5 +121,6 @@ export async function createGrantFolder(parent: string): Promise<GrantFolder> {
       await writeFile(`${path}/${name}`, text, { mode: 0o600, flag: 'wx' });
     },
     destroy: async () => await rm(path, { force: true, recursive: true }),
+    disconnect: async () => await rm(`${path}/agent.sock`, { force: true }),
   };
 }

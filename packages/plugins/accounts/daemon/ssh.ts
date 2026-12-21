@@ -62,9 +62,12 @@ export function buildSsh(
   const tools = sshKeyTools(kernel.spawn, { keygen, keyscan });
 
   const asks = new SignInApprovalAsks(ctx.needs.asks);
+  let reloading = false;
+  let never = new Set<string>();
   const grants = new SshGrants({
     asks: new SshGrantAsksAdapter(asks, ctx.needs.asks),
     nowMs: () => kernel.clock.nowMs(),
+    allowed: account => !reloading && !never.has(account),
   });
 
   let markerKnown: Promise<boolean> | undefined;
@@ -93,9 +96,15 @@ export function buildSsh(
       const { kind, ferret, account, server, ...detail } = event;
       await ctx.needs.gate.audit({
         event:
-          kind === 'started' ? AUDIT.sshAgentStarted : kind === 'ended' ? AUDIT.sshAgentEnded : AUDIT.sshAgentRefused,
+          kind === 'started'
+            ? AUDIT.sshAgentStarted
+            : kind === 'ended'
+              ? AUDIT.sshAgentEnded
+              : kind === 'unconfirmed'
+                ? AUDIT.sshAgentExitUnconfirmed
+                : AUDIT.sshAgentRefused,
         actor: { kind: 'host' },
-        outcome: kind === 'refused' ? 'refused' : 'succeeded',
+        outcome: kind === 'refused' || kind === 'unconfirmed' ? 'refused' : 'succeeded',
         subject: ferret,
         detail: { account, server, ferret, ...detail },
       });
@@ -159,6 +168,21 @@ export function buildSsh(
   return {
     routes: sshKeyRoutes({ keys, use, grants }),
     launchParts,
+    beginReload: (): void => {
+      reloading = true;
+    },
+    endReload: (accounts: readonly string[]): void => {
+      never = new Set(accounts);
+      reloading = false;
+    },
+    prepareNever: async (accounts: readonly string[]): Promise<void> => {
+      never = new Set(accounts);
+      for (const account of accounts) void grants.accountEnded(account).catch(() => undefined);
+      await Promise.all(accounts.map(account => agents.prepareAccountEnd(account)));
+    },
+    auditUnconfirmed: (accounts: readonly string[]): void => {
+      for (const account of accounts) agents.auditUnconfirmed(account);
+    },
     /** A ferret stopped or is gone: its yeses end and its cards close. */
     ferretEnded: async (ferret: string): Promise<void> => {
       await Promise.all([grants.ferretEnded(ferret), agents.ferretEnded(ferret)]);

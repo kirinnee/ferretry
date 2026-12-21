@@ -3114,6 +3114,10 @@ StrictHostKeyChecking=yes -o UserKnownHostsFile=<the server's pinned file> -o Gl
   the pinned host keys, one user and destination, and a lifetime no longer than the grant. OpenSSH 8.9 or newer is required;
   an agent that rejects the destination extension fails closed, with no unconstrained fallback. The exact child is killed
   at expiry, ferret stop, archive, deletion, key/server/pin changes, explicit switch change and daemon stop.
+  A file reload refuses new grants from its start and stages Never until the old agent's exit is confirmed after TERM,
+  socket unlink and KILL (250 ms grace); after 2 seconds or an observation failure it publishes Never anyway and records
+  `accounts.ssh-agent-exit-unconfirmed` with account, server, ferret and pid only. Only confirmed exit guarantees an
+  in-flight signature cannot finish after publication; a rejected or failed reload restores grants under the effective policy.
 - **Consent.** SSH keys are Ask first / Never only. A website's automatic permission never skips the SSH grant. Website
   sign-ins cannot be added to SSH-key accounts; even an inherited automatic website rule still requires an SSH yes.
 - **Audit.** `accounts.ssh-plan-issued` records a plan, never a successful SSH connection. The agent records
