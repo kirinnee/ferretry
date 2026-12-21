@@ -169,6 +169,24 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     account: linked('pin'),
   },
   {
+    line: '2 (r5 blocker 2)',
+    name: 'a project rooted at a linked work tree keeps its `.` row’s pin, though the row lists no common directories',
+    // The root repository is the main checkout's (`/srv/demo/.git`), not the work tree's own `.git`. Broken: the row is matched only
+    // through the checkout's own `.git`, so the pin is lost and the project's first account is used.
+    projects: [
+      project('wt', '/work/demo-wt', {
+        accounts: ['first'],
+        git: { commonDirectory: '/srv/demo/.git' },
+        repos: [{ path: '.', account: 'pin' }],
+      }),
+    ],
+    folder: '/work/demo-wt/src',
+    commonDirectory: '/srv/demo/.git',
+    owner: 'wt',
+    via: 'root',
+    account: linked('pin'),
+  },
+  {
     line: '1 (r2 blocker 2)',
     name: 'a hand-made work tree of an attached repository inside a rooted project is the attached one, on the project’s first account',
     // Broken: the root's `.` row (by path) answers and its pin is used.

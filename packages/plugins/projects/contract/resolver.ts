@@ -128,13 +128,25 @@ export interface FolderQuestion<T extends OwningProject> {
   readonly home?: string | undefined;
 }
 
+/**
+ * Every common directory a project's scan row stands for. The project folder's own repository is the `.` row's, whether or not the
+ * scan recorded it: a project rooted at a linked work tree names the main repository through `git.commonDirectory`, so a
+ * `.` row (no `commonDirectories`, only the checkout's own `.git`) still stands for it and its pin is honoured.
+ */
+const rowCommonDirectories = (project: OwningProject, repo: ProjectRepo): readonly string[] => [
+  ...new Set([
+    ...repoCommonDirectories(project.path, repo),
+    ...(repo.path === '.' && project.git !== undefined ? [plain(project.git.commonDirectory)] : []),
+  ]),
+];
+
 /** The line (1-6, higher wins; 0 when it does not name C) a project names C on, with the rows that do. */
 const lineOf = (
   project: OwningProject,
   common: string,
   home: string | undefined,
 ): { readonly rank: number; readonly via: OwnershipVia; readonly rows: readonly ProjectRepo[] } => {
-  const rows = (project.repos ?? []).filter(repo => repoCommonDirectories(project.path, repo).includes(common));
+  const rows = (project.repos ?? []).filter(repo => rowCommonDirectories(project, repo).includes(common));
   if (
     (project.extraRepos ?? []).some(
       extra => plain(extra.commonDirectory) === common || gitOf(extra.path, '.') === common,
