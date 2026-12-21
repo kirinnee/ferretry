@@ -2,7 +2,7 @@
  * a later pathname replacement cannot redirect the private key. Linux SO_PEERCRED / Darwin LOCAL_PEERPID.
  */
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { Socket } from 'node:net';
+import { read, write } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AgentRestriction } from '../lib/ssh-keys/agent-wire.ts';
 import { constrainedIdentity } from '../lib/ssh-keys/agent-wire.ts';
@@ -22,11 +22,12 @@ const libc = dlopen(darwin ? 'libSystem.B.dylib' : 'libc.so.6', {
   socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   connect: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   getsockopt: { args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+  setsockopt: { args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   close: { args: [FFIType.i32], returns: FFIType.i32 },
 }).symbols;
 
-function authenticated(path: string, expectedPid: number): Socket {
+function authenticated(path: string, expectedPid: number): number {
   if (!Number.isSafeInteger(expectedPid) || expectedPid <= 0 || Buffer.byteLength(path) > 100)
     throw new AgentPeerMismatch();
   const fd = libc.socket(1, 1, 0);
@@ -49,7 +50,13 @@ function authenticated(path: string, expectedPid: number): Socket {
       credentials[0] !== expectedPid
     )
       throw new AgentPeerMismatch();
-    return new Socket({ fd, readable: true, writable: true });
+    const timeout = new BigInt64Array([5n, 0n]);
+    if (
+      libc.setsockopt(fd, darwin ? 0xffff : 1, darwin ? 0x1006 : 20, ptr(timeout), timeout.byteLength) !== 0 ||
+      libc.setsockopt(fd, darwin ? 0xffff : 1, darwin ? 0x1005 : 21, ptr(timeout), timeout.byteLength) !== 0
+    )
+      throw new AgentPeerMismatch();
+    return fd;
   } catch (error) {
     libc.close(fd);
     throw error;
@@ -62,44 +69,40 @@ export async function loadGrantKey(
   readKey: () => Promise<string | undefined>,
   restriction: AgentRestriction,
 ): Promise<void> {
-  const socket = authenticated(path, expectedPid);
-  // Read errors are handled from the instant the descriptor is adopted, even while the Vault is opening.
-  let failure: Error | undefined;
-  socket.on('error', error => {
-    failure = error;
-  });
+  const fd = authenticated(path, expectedPid);
   try {
     const privateKey = await readKey();
-    if (privateKey === undefined || failure !== undefined) throw new Error('The SSH key could not be opened');
+    if (privateKey === undefined) throw new Error('The SSH key could not be opened');
     const frame = constrainedIdentity(privateKey, restriction);
     try {
-      await new Promise<void>((resolve, reject) => {
-        let bytes = Buffer.alloc(0);
-        const failed = () =>
-          reject(new Error('The SSH agent did not accept the constrained key. OpenSSH 8.9 or newer is required.'));
-        socket.setTimeout(5_000, failed);
-        socket.once('error', failed);
-        socket.once('end', failed);
-        socket.on('data', chunk => {
-          bytes = Buffer.concat([bytes, typeof chunk === 'string' ? Buffer.from(chunk) : chunk]);
-          if (bytes.length > 5) {
-            failed();
-            return;
-          }
-          if (bytes.length === 5) {
-            if (bytes.readUInt32BE(0) === 1 && bytes[4] === 6) resolve();
-            else failed();
-          }
-        });
-        socket.write(frame, error => {
-          if (error !== null && error !== undefined) failed();
-        });
-      });
+      let sent = 0;
+      while (sent < frame.length) {
+        const count = await new Promise<number>((resolve, reject) =>
+          write(fd, frame, sent, frame.length - sent, null, (error, written) =>
+            error === null ? resolve(written) : reject(error),
+          ),
+        );
+        if (count === 0) throw new Error('The SSH agent closed the loading channel');
+        sent += count;
+      }
+      const reply = Buffer.alloc(5);
+      let received = 0;
+      while (received < reply.length) {
+        const count = await new Promise<number>((resolve, reject) =>
+          read(fd, reply, received, reply.length - received, null, (error, bytesRead) =>
+            error === null ? resolve(bytesRead) : reject(error),
+          ),
+        );
+        if (count === 0) throw new Error('The SSH agent closed the loading channel');
+        received += count;
+      }
+      if (reply.readUInt32BE(0) !== 1 || reply[4] !== 6)
+        throw new Error('The SSH agent did not accept the constrained key. OpenSSH 8.9 or newer is required.');
     } finally {
       frame.fill(0);
     }
   } finally {
-    socket.destroy();
+    libc.close(fd);
   }
 }
 

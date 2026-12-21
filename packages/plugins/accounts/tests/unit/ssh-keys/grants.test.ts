@@ -118,3 +118,53 @@ describe('the Ask-first yes for an SSH key', () => {
     expect(await grants.need(need)).toEqual({ kind: 'unavailable', message: 'asks is off' });
   });
 });
+
+test('leases are grant generations, revoked on archive, expiry and ferret stop', async () => {
+  const f = fakeAsks();
+  let now = 0;
+  const grants = new SshGrants({ asks: f.asks, nowMs: () => now });
+  expect(grants.lease(need)).toBeUndefined();
+  await grants.need(need);
+  await grants.answer('ask-0', 1, true);
+  const lease = grants.lease(need);
+  if (lease === undefined) throw new Error('missing grant');
+  expect(grants.isLive(lease)).toBe(true);
+  await grants.need({ ...need, server: 'other' });
+  await grants.need({ ...need, account: 'OTHER' });
+  await grants.accountEnded('DEPLOY');
+  expect(grants.isLive(lease)).toBe(false);
+  expect(grants.lease(need)).toBeUndefined();
+  expect((await grants.cards()).every(card => card.ask !== 'ask-1')).toBe(true);
+  await grants.need(need);
+  const card = (await grants.cards()).find(card => card.ferret === need.ferret && card.ask !== 'ask-2');
+  if (card === undefined) throw new Error('missing new card');
+  await grants.answer(card.ask, card.revision, true);
+  const renewed = grants.lease(need);
+  expect(renewed?.id).not.toBe(lease.id);
+  now = SSH_GRANT_CAP_MS + 1;
+  expect(grants.lease(need)).toBeUndefined();
+});
+
+test('archive invalidates a pending raise and an answer already in flight', async () => {
+  const f = fakeAsks();
+  const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+  await grants.need(need);
+  const close = f.asks.closeIfRevision;
+  f.asks.closeIfRevision = async (...args) => {
+    const consumed = await close(...args);
+    await grants.accountEnded('DEPLOY');
+    return consumed;
+  };
+  expect(await grants.answer('ask-0', 1, true)).toBe('no-card');
+  expect(grants.lease(need)).toBeUndefined();
+  const raising = fakeAsks();
+  const late = new SshGrants({ asks: raising.asks, nowMs: () => 0 });
+  const raise = raising.asks.raise;
+  raising.asks.raise = async (...args) => {
+    const result = await raise(...args);
+    await late.accountEnded('DEPLOY');
+    return result;
+  };
+  expect(await late.need(need)).toMatchObject({ kind: 'unavailable' });
+  expect(raising.closed).toEqual(['ask-0:source-gone']);
+});
