@@ -1,7 +1,6 @@
-import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { StateMachineMembers } from '../adapters/index.ts';
-import { ciRunsOf, openPulls } from '../ci-waits.ts';
+import { builderSender, ciRunsOf, openPulls } from '../ci-waits.ts';
 import { doneFresh } from '../done-check.ts';
 import { CI_WAITS_REF } from '../lib/ci-waits.ts';
 import { WardenCiWaits } from '../lib/ci-waits-service.ts';
@@ -34,14 +33,8 @@ function register({
     pulls: async () => (host.pulls?.() === undefined ? undefined : await openPulls(host.board())),
     ciRuns: ciRunsOf(() => host.pulls?.()),
     lead: async request => await late.leadTeller.tell(request),
-    // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds, under a stable id.
-    builder: async (id, message, sendId) => {
-      if ((await ladderHeld(id)) !== undefined) return 'held';
-      const sent = await conversation
-        .send(id as FerretId, { kind: 'warden' }, { message, sendId, label: 'action' })
-        .catch(() => undefined);
-      return sent?.ok === true ? 'sent' : 'refused';
-    },
+    // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds, never kept waiting.
+    builder: builderSender(conversation, ladderHeld),
     memory: new StateMachineMembers(kernel.state, CI_WAITS_REF),
     journal: { record: (type, data) => kernel.log.info(type, data) },
   });

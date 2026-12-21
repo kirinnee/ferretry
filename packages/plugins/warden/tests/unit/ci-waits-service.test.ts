@@ -62,7 +62,7 @@ interface Options {
   readonly enabled?: boolean;
   readonly outcome?: LeadOutcome;
   readonly mayNudge?: boolean;
-  readonly typing?: 'sent' | 'held' | 'refused';
+  readonly typing?: 'sent' | 'held' | 'refused' | 'unsure';
   readonly readFails?: boolean;
   readonly writeFails?: boolean;
 }
@@ -74,6 +74,8 @@ function world(options: Options = {}) {
   const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
   const asked: string[] = [];
   const typed: { id: string; message: string; sendId: string }[] = [];
+  /** What the memory held at the instant a notice was handed to a recipient, builder or lead. */
+  const storedWhenSent: (readonly string[])[] = [];
   const ports: CiWaitsPorts = {
     config: async () => ({ enabled: options.enabled ?? true, mayNudge: options.mayNudge ?? true }),
     fresh: async () => ('fleet' in options ? options.fleet : [view('boss'), view('worker', { parent: 'boss' })]),
@@ -87,10 +89,12 @@ function world(options: Options = {}) {
     },
     lead: async request => {
       told.push(request);
+      storedWhenSent.push(stored.told ?? []);
       return options.outcome ?? 'pending';
     },
     builder: async (id, message, sendId) => {
       typed.push({ id, message, sendId });
+      storedWhenSent.push(stored.told ?? []);
       return options.typing ?? 'sent';
     },
     memory: {
@@ -109,6 +113,7 @@ function world(options: Options = {}) {
     look: async () => await new WardenCiWaits(ports).look(),
     told,
     typed,
+    storedWhenSent,
     journal,
     asked,
     stored: () => stored,
@@ -739,15 +744,50 @@ describe('a conflict that stops CI', () => {
     should(w.told).eql([]);
   });
 
-  it('should send under the same id when the episode could not be written down, so a restart never doubles it', async () => {
-    const w = world({ reads: conflicting(), writeFails: true });
+  it('should write the episode down BEFORE it is typed or told, so a restart never tells a second recipient', async () => {
+    const builder = world({ reads: conflicting() });
+    const lead = world({ fleet: stopped, reads: conflicting() });
+
+    await builder.look();
+    await lead.look();
+
+    should(builder.storedWhenSent).eql([[KEY]]);
+    should(lead.storedWhenSent).eql([[KEY]]);
+  });
+
+  it('should send nothing when the episode cannot be written down, to the builder or to its lead', async () => {
+    const builder = world({ reads: conflicting(), writeFails: true });
+    const lead = world({ fleet: stopped, reads: conflicting(), writeFails: true });
+
+    await builder.look();
+    await lead.look();
+
+    should(builder.typed).eql([]);
+    should(lead.told).eql([]);
+    should(builder.types()).containEql('fleet.warden_ci_wait_failed');
+  });
+
+  it('should not tell the lead of an episode the builder was typed, even after the builder stopped and the daemon restarted', async () => {
+    const builder = world({ reads: conflicting() });
+    await builder.look();
+    const afterRestart = world({ fleet: stopped, reads: conflicting(), memory: builder.stored() });
+
+    await afterRestart.look();
+
+    should(builder.typed).have.length(1);
+    should(afterRestart.told).eql([]);
+    should(afterRestart.typed).eql([]);
+  });
+
+  it('should not type a builder again when its notice may still land and could not be taken back, and say so', async () => {
+    const w = world({ reads: conflicting(), typing: 'unsure' });
 
     await w.look();
     await w.look();
 
-    should(w.typed).have.length(2);
-    should(w.typed[1]?.sendId).equal(w.typed[0]?.sendId);
-    should(w.types()).containEql('fleet.warden_ci_wait_failed');
+    should(w.typed).have.length(1);
+    should(w.stored().told).eql([KEY]);
+    should(w.types()).eql(['fleet.warden_ci_unconfirmed']);
   });
 
   it('should end an episode only when GitHub says it is clean or CI began: an answer that is unknown keeps it', async () => {

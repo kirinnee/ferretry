@@ -1,5 +1,7 @@
 import { MAX_BOARD_PAGE, UNFILED_PROJECT_ID, type BoardApi } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { conflictStands, failsOnBase } from './lib/ci-waits.ts';
 import type { CiPull, CiWaitsPorts } from './lib/ci-waits-service.ts';
 import type { LeadStill } from './lib/lead-teller.ts';
@@ -78,4 +80,29 @@ export const ciRunsOf =
     return port === undefined
       ? { kind: 'unknown', why: 'Pulls is off' }
       : await port.ciRuns(pull.project, pull.repo, target);
+  };
+
+/**
+ * The ferret holding a conflicting pull request is typed to merge the base, and ONLY when the Mailbox types it now. A send that
+ * Mailbox accepts but keeps waiting (a hold on the screen, a busy pane, a revive) would be typed later, when the notice may no
+ * longer be true (the base moved, the head changed), and nothing here would check it again: so it is taken back. `held` when it
+ * was taken back with nothing left on the screen (tried again with a fresh read next look); `unsure` when it could not be, which
+ * is settled and never sent again: the notice may still land, and a second one is worse. Never throws.
+ */
+export const builderSender =
+  (
+    conversation: Pick<ConversationApi, 'send' | 'cancelSend'>,
+    ladderHeld: (id: string) => Promise<string | undefined>,
+  ): CiWaitsPorts['builder'] =>
+  async (id, message, sendId) => {
+    if ((await ladderHeld(id)) !== undefined) return 'held';
+    const sent = await conversation
+      .send(id as FerretId, { kind: 'warden' }, { message, sendId, label: 'action' })
+      .catch(() => undefined);
+    if (sent?.ok !== true) return 'refused';
+    if (sent.value.disposition === 'sent' || sent.value.disposition === 'delivered') return 'sent';
+    const back = await conversation.cancelSend(id as FerretId, sent.value.sendId ?? sendId).catch(() => undefined);
+    return back?.ok === true && (back.value.cancelEffect === 'cleared' || back.value.cancelEffect === 'not_in_pane')
+      ? 'held'
+      : 'unsure';
   };

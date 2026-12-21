@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardApi, PrLink, TaskPage, TaskView } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
-import { ciRunsOf, openPulls, stillTrueOf } from '../../daemon/ci-waits.ts';
+import { builderSender, ciRunsOf, openPulls, stillTrueOf } from '../../daemon/ci-waits.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
 import type { CiPull } from '../../daemon/lib/ci-waits-service.ts';
@@ -213,5 +213,96 @@ describe('whether a CI report is still true, at the moment of delivery', () => {
     should(await stillTrueOf(answering({ kind: 'unknown', why: 'paused' }))(conflictStill, [])).be.false();
     should(await stillTrueOf(answering(dirty()))(conflictStill, fleet('running'))).be.false();
     should(await stillTrueOf(() => undefined)(conflictStill, [])).be.false();
+  });
+});
+
+describe('typing a builder to merge the base: only a notice the Mailbox types NOW is told', () => {
+  type Sent = Awaited<ReturnType<Parameters<typeof builderSender>[0]['send']>>;
+  type Cancelled = Awaited<ReturnType<Parameters<typeof builderSender>[0]['cancelSend']>>;
+  const accepted = (disposition: string, sendId?: string): Sent =>
+    ({ ok: true, value: { ferret: 'worker', disposition, ...(sendId === undefined ? {} : { sendId }) } }) as never;
+  const cancelled = (cancelEffect: string | undefined): Cancelled =>
+    ({ ok: true, value: { fate: 'cancelled', ...(cancelEffect === undefined ? {} : { cancelEffect }) } }) as never;
+  const sender = (
+    send: () => Promise<Sent>,
+    cancelSend: (ferret: string, sendId: string) => Promise<Cancelled> = async () => cancelled('cleared'),
+    held: string | undefined = undefined,
+  ) => {
+    const cancels: string[] = [];
+    const port = builderSender(
+      {
+        send: async () => await send(),
+        cancelSend: async (ferret, sendId) => {
+          cancels.push(`${ferret}/${sendId}`);
+          return await cancelSend(ferret, sendId);
+        },
+      },
+      async () => held,
+    );
+    return { port, cancels };
+  };
+
+  it('should say sent for a notice typed now (or stored passively), and cancel nothing', async () => {
+    for (const disposition of ['sent', 'delivered']) {
+      const { port, cancels } = sender(async () => accepted(disposition, 's1'));
+      should(await port('worker', 'merge', 's1')).equal('sent');
+      should(cancels).eql([]);
+    }
+  });
+
+  it('should send nothing while a person holds the ferret, and say a refusal or a throw is refused', async () => {
+    let sends = 0;
+    const held = sender(
+      async () => {
+        sends += 1;
+        return accepted('sent');
+      },
+      undefined,
+      'a person holds it',
+    );
+    should(await held.port('worker', 'merge', 's1')).equal('held');
+    should(sends).equal(0);
+    should(
+      await sender(async () => ({ ok: false, error: { code: 'x', message: 'no' } }) as never).port('w', 'm', 's'),
+    ).equal('refused');
+    should(await sender(async () => Promise.reject(new Error('down'))).port('w', 'm', 's')).equal('refused');
+  });
+
+  it('should take back a notice the Mailbox keeps waiting, so it is never typed later when it may be stale', async () => {
+    for (const disposition of ['queued', 'queued-for-revive', 'revived']) {
+      for (const effect of ['cleared', 'not_in_pane']) {
+        const { port, cancels } = sender(
+          async () => accepted(disposition, 'minted'),
+          async () => cancelled(effect),
+        );
+        should(await port('worker', 'merge', 's1')).equal('held');
+        should(cancels).eql(['worker/minted']);
+      }
+    }
+    const unnamed = sender(async () => accepted('queued'));
+    await unnamed.port('worker', 'merge', 's1');
+    should(unnamed.cancels).eql(['worker/s1']);
+  });
+
+  it('should say unsure when a waiting notice cannot be taken back or was left where it may still be typed', async () => {
+    for (const effect of ['left_in_queue', 'left_in_composer', undefined])
+      should(
+        await sender(
+          async () => accepted('queued', 's1'),
+          async () => cancelled(effect),
+        ).port('w', 'm', 's1'),
+      ).equal('unsure');
+    should(
+      await sender(
+        async () => accepted('queued', 's1'),
+        async () => ({ ok: false, error: { code: 'x', message: 'n' } }) as never,
+      ).port('w', 'm', 's1'),
+    ).equal('unsure');
+    should(
+      await sender(
+        async () => accepted('queued', 's1'),
+        () => Promise.reject(new Error('down')),
+      ).port('w', 'm', 's1'),
+    ).equal('unsure');
   });
 });

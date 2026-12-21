@@ -57,9 +57,10 @@ export interface CiWaitsPorts {
   readonly lead: TellLead;
   /**
    * Type `message` to the ferret under a stable id: `sent` once it is stored for it, `held` while a person holds its screen
-   * (or that cannot be told), `refused` when the message was not taken. Never throws.
+   * (or that cannot be told), `refused` when the message was not taken, `unsure` when it may still land and cannot be taken
+   * back (settled, never sent again). Never throws.
    */
-  builder(sessionId: string, message: string, sendId: string): Promise<'sent' | 'held' | 'refused'>;
+  builder(sessionId: string, message: string, sendId: string): Promise<'sent' | 'held' | 'refused' | 'unsure'>;
   readonly memory: MachineMembersStore;
   readonly journal: { record(type: string, data: Readonly<Record<string, string | number | boolean>>): void };
 }
@@ -117,6 +118,11 @@ export class WardenCiWaits {
         memory = { ...memory, told: [...told] };
         await this.ports.memory.write(encodeCiMemory(memory));
       };
+      const forget = async (key: string): Promise<void> => {
+        told.delete(key);
+        memory = { ...memory, told: [...told] };
+        await this.ports.memory.write(encodeCiMemory(memory));
+      };
 
       for (const pull of watched) {
         const scope = `${repoOf(pull)}#${pull.number}`;
@@ -133,8 +139,15 @@ export class WardenCiWaits {
         const conflict = conflictKey(repoOf(pull), pull.number, answer);
         if (conflict !== undefined) {
           live.add(conflict);
-          if (!told.has(conflict) && (await this.tellConflict(pull, answer, conflict, running, config.mayNudge, byId)))
+          if (!told.has(conflict) && (!running || config.mayNudge)) {
+            // Written down BEFORE a recipient is chosen or anything is sent: a restart that lost the memory after a send would
+            // otherwise tell the OTHER recipient (the builder, then its lead once it stopped) of the same episode, and the
+            // Mailbox's send ledger keeps one id per ferret, not per episode. If the write fails nothing is sent; an untold
+            // episode is taken back out. A crash between the two loses the one notice (declared: a notice never doubles).
             await remember(conflict);
+            if (!(await this.tellConflict(pull, answer, conflict, running, config.mayNudge, byId)))
+              await forget(conflict);
+          }
         } else if (answer.pull?.mergeState !== 'clean' && answer.pull?.mergeState !== 'dirty') {
           // GitHub has not said whether it conflicts (or this was not a pull request's answer): that never ends an episode.
           for (const key of told) if (key.startsWith(`conflict|${scope}|`)) live.add(key);
@@ -178,7 +191,9 @@ export class WardenCiWaits {
       if (!mayNudge) return false;
       const sent = await this.ports.builder(pull.holder, conflictNotice(pull.url, base), ciSendId(key));
       if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
-      return sent === 'sent';
+      // `unsure`: it may still land and could not be taken back, so the episode stays written down and is never sent twice.
+      if (sent === 'unsure') this.ports.journal.record('fleet.warden_ci_unconfirmed', facts);
+      return sent === 'sent' || sent === 'unsure';
     }
     if (leadOf(pull.holder, byId) === undefined) {
       this.ports.journal.record('fleet.warden_ci_no_lead', facts);
