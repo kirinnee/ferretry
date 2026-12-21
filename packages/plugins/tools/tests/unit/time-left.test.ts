@@ -403,7 +403,7 @@ describe('the runner, round two', () => {
     await add(w);
     await add(w, 'waiting', { name: 'waiting', setup: { kind: 'token' } });
     await add(w, 'plain', { name: 'plain', timeLeft: undefined });
-    const expected = [{ id: `${ID_A}/aws/work`, name: 'aws · work', renewable: false, pending: true }];
+    const expected = [{ id: `${ID_A}/aws/work`, name: 'aws · work', renewable: false, pending: true as const }];
     expect(await w.watch.credentialTimes()).toEqual(expected);
     w.script.run = async () => ({ ran: false, transient: true, refused: 'building' });
     await w.watch.check();
