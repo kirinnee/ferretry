@@ -177,6 +177,7 @@ test('detach joins a coalesced checkpoint already waiting for its database retry
   writer = createTailLogWriter({
     clock: rig.time,
     db: {
+      read: rig.db.read,
       mutate: mutation => {
         if (fail && !timedOut) {
           timedOut = true;

@@ -151,9 +151,50 @@ describe('a batch is written whole or not at all', () => {
       return { ok: false, error: { kind: 'timeout' } };
     };
     const write = writer.append(entry({ n: 1 }));
-    expect(await until(time, write)).toEqual({ ok: true, value: { outcome: 'replayed' } });
+    expect(await until(time, write)).toEqual({
+      ok: true,
+      value: { outcome: 'replayed', head: { epoch: 1, seq: 1 } },
+    });
     expect(logRows(db)).toHaveLength(1);
   });
+
+  test('a replayed batch answers the head as it is NOW, so rows written since are in it', async () => {
+    const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    const mutate = db.mutate;
+    let first = true;
+    db.mutate = async mutation => {
+      const answer = await mutate(mutation);
+      if (!first) return answer;
+      first = false;
+      return { ok: false, error: { kind: 'timeout' } };
+    };
+    const write = writer.append(entry({ n: 1 }));
+    expect(await until(time, write)).toMatchObject({ ok: true, value: { outcome: 'replayed' } });
+    expect(await writer.append(entry({ n: 2 }))).toEqual({
+      ok: true,
+      value: { outcome: 'appended', head: { epoch: 1, seq: 2 } },
+    });
+  });
+
+  for (const [name, read] of [
+    ['cannot be read', { ok: false, error: { kind: 'timeout' } }],
+    ['is not there', { ok: true, value: [] }],
+  ] as const)
+    test(`a replayed batch whose head ${name} fails the batch: no stale head is ever answered`, async () => {
+      const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+      const mutate = db.mutate;
+      let first = true;
+      db.mutate = async mutation => {
+        const answer = await mutate(mutation);
+        if (!first) return answer;
+        first = false;
+        return { ok: false, error: { kind: 'timeout' } };
+      };
+      db.read = async () => read as never;
+      const result = await until(time, writer.append(entry({ n: 1 })));
+      expect(result.ok).toBe(false);
+      expect(logRows(db)).toHaveLength(1);
+    });
 
   test('a worker that stays busy answers the failure to every record of the batch, after two tries more', async () => {
     const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 2 });
