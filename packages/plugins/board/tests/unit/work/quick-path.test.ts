@@ -85,10 +85,11 @@ describe('a task nobody triaged takes the quick path', () => {
     const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
     const built = withPr(working, merged());
 
-    const fromWork = quickFinish(working, NOW);
+    const fromWork = quickFinish(working, NOW, true);
     const fromBuilt = quickFinish(
       { ...built, work: { ...built.work, stage: 'built', milestones: { builtAt: NOW } } },
       NOW,
+      true,
     );
 
     expect(fromWork?.map(step => step.to)).toEqual(['built', 'done']);
@@ -99,8 +100,10 @@ describe('a task nobody triaged takes the quick path', () => {
   it('should hold a quick task back while one of its PRs is open, and never finish a triaged one', () => {
     const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
 
-    expect(quickFinish(withPr(working, merged({ state: 'open', mergedAt: null, mergeSha: null })), NOW)).toBeNull();
-    expect(quickFinish(untriaged({ work: { kind: 'make', stage: 'work', triage: triage() } }), NOW)).toBeNull();
+    expect(
+      quickFinish(withPr(working, merged({ state: 'open', mergedAt: null, mergeSha: null })), NOW, true),
+    ).toBeNull();
+    expect(quickFinish(untriaged({ work: { kind: 'make', stage: 'work', triage: triage() } }), NOW, true)).toBeNull();
   });
 });
 
@@ -111,7 +114,7 @@ const closed = (): PrLink => merged({ state: 'closed', mergedAt: null, mergeSha:
 const signalledWhileOpen = (): Task => {
   const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
   const task = withPr(working, open());
-  const recorded = quickRecordDone(task, NOW);
+  const recorded = quickRecordDone(task, NOW, true);
   return { ...task, work: recorded as Task['work'] };
 };
 
@@ -120,23 +123,28 @@ describe('a done that arrives while a PR is still open is not lost', () => {
     const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
     const task = withPr(working, open());
 
-    const recorded = quickRecordDone(task, NOW);
+    const recorded = quickRecordDone(task, NOW, true);
 
     expect(recorded?.doneSignalledAt).toBe(NOW);
-    expect(quickRecordDone({ ...task, work: recorded as Task['work'] }, NOW)).toBeNull();
-    expect(quickRecordDone(working, NOW)).toBeNull();
-    expect(quickRecordDone(withPr(working, merged()), NOW)).toBeNull();
+    expect(quickRecordDone({ ...task, work: recorded as Task['work'] }, NOW, true)).toBeNull();
+    expect(quickRecordDone(working, NOW, true)).toBeNull();
+    expect(quickRecordDone(withPr(working, merged()), NOW, true)).toBeNull();
     expect(
       quickRecordDone(
         withPr({ ...working, dropped: { at: NOW, by: { kind: 'daemon' }, reason: 'x' } } as Task, open()),
         NOW,
+        true,
       ),
     ).toBeNull();
     expect(
-      quickRecordDone(withPr(untriaged({ work: { kind: 'make', stage: 'work', triage: triage() } }), open()), NOW),
+      quickRecordDone(
+        withPr(untriaged({ work: { kind: 'make', stage: 'work', triage: triage() } }), open()),
+        NOW,
+        true,
+      ),
     ).toBeNull();
     expect(
-      quickRecordDone(withPr({ ...working, work: { ...working.work, stage: 'spec' } } as Task, open()), NOW),
+      quickRecordDone(withPr({ ...working, work: { ...working.work, stage: 'spec' } } as Task, open()), NOW, true),
     ).toBeNull();
   });
 
@@ -193,7 +201,7 @@ describe('a done that arrives while a PR is still open is not lost', () => {
 
     expect(built.work.stage).toBe('built');
     expect(quickDoneOwed(built)).toBe(false);
-    expect(quickFinish(built, NOW)?.map(step => step.to)).toEqual(['done']);
+    expect(quickFinish(built, NOW, true)?.map(step => step.to)).toEqual(['done']);
   });
 
   it('should leave a triaged task alone: a recorded done is never read on it', async () => {
@@ -207,5 +215,39 @@ describe('a done that arrives while a PR is still open is not lost', () => {
     expect(quickDoneOwed(triaged)).toBe(false);
     expect(outcome.task).toBeNull();
     expect(outcome.declinedBuild).toBe(true);
+  });
+});
+
+const unpolled = (): PrLink =>
+  merged({ state: 'unknown', checks: 'none', checksRevision: null, mergedAt: null, mergeSha: null, polledAt: null });
+
+describe('a PR just linked, which GitHub has not answered for yet, holds the done like an open one', () => {
+  const working = () => ({ ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] });
+
+  it('should record the done and hold the task at work while the watch is on', () => {
+    const task = withPr(working(), unpolled());
+
+    expect(quickRecordDone(task, NOW, true)?.doneSignalledAt).toBe(NOW);
+    expect(quickFinish(task, NOW, true)).toBeNull();
+    expect(quickDoneOwed({ ...task, work: { ...task.work, doneSignalledAt: NOW } })).toBe(false);
+  });
+
+  it('should finish at once when the watch is off: nothing would ever resolve the row', () => {
+    const task = withPr(working(), unpolled());
+
+    expect(quickRecordDone(task, NOW, false)).toBeNull();
+    expect(quickFinish(task, NOW, false)?.map(step => step.to)).toEqual(['built', 'done']);
+    // A polled open PR still holds it, watch or no watch.
+    expect(quickFinish(withPr(working(), open()), NOW, false)).toBeNull();
+    expect(quickRecordDone(withPr(working(), open()), NOW, false)?.doneSignalledAt).toBe(NOW);
+  });
+
+  it('should go to Done when the first poll says merged green: link, signal done, poll', async () => {
+    const linked = withPr(working(), unpolled());
+    const recorded = { ...linked, work: quickRecordDone(linked, NOW, true) as Task['work'] };
+
+    const outcome = await githubMoved(withPr(recorded, merged()), { task: null, nudges: [] }, context, none);
+
+    expect(outcome.task?.work.stage).toBe('done');
   });
 });

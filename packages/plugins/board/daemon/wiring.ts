@@ -328,6 +328,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
     schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
+    githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
   const workPorts = {
