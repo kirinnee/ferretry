@@ -26,9 +26,19 @@ const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
 /** Words that are no limit at all: "until we know", "as needed", "open-ended", "unknown": the stop is left to nobody. */
 const VAGUE_BOUND =
   /\buntil\s+(?:we|i|you|they|it|someone|somebody)\s+(?:know|knows|learn|learns|find|finds|understand|understands|figure|figures|decide|decides|are|is|have|has|get|gets)\b|\b(?:as\s+(?:long|much|little)\s+as\s+(?:needed|necessary|required)|as\s+needed|when\s+(?:done|finished)|open[- ]ended|unknown|to\s+be\s+(?:decided|determined|defined)|whatever\s+it\s+takes|no\s+limit)\b/iu;
+/** A spelled number: one to nineteen, the tens, a hundred or a thousand, a dozen, a half, a single one, a couple. */
+const NUMBER_WORD =
+  'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|dozen|half|single|couple';
 /** A quantity: a digit, a spelled number, or money. */
-const QUANTITY =
-  /[0-9$€£]|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|dozen|half|single)\b/iu;
+const QUANTITY = new RegExp(`[0-9$€£]|\\b(?:${NUMBER_WORD})\\b`, 'iu');
+/** An explicit amount of something countable or timed: "5 minutes", "Fifteen minutes", "twenty-five rounds", "$20". */
+const AMOUNT = `(?:[0-9]+(?:[.,][0-9]+)?|(?:${NUMBER_WORD})(?:[ -](?:${NUMBER_WORD}))*)\\s*-?\\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|rounds?|tries|attempts?|steps?|questions?|sources?|files?|pages?|tokens?|dollars?|euros?|usd)\\b|[$€£]\\s*[0-9]`;
+/** A limit word then an amount, near each other: "at most 5 minutes", "up to two hours", "no more than 20 files". */
+const CAPPED = new RegExp(
+  `\\b(?:at\\s+most|up\\s+to|no\\s+more\\s+than|not\\s+more\\s+than|not\\s+(?:over|longer\\s+than)|max(?:imum)?(?:\\s+of)?|within|under|capped\\s+at|limit(?:ed)?\\s+(?:of|to)|(?:a\\s+)?(?:hard\\s+)?(?:cap|limit)\\s+of)\\b[^.;\\n]{0,24}?(?:${AMOUNT})`,
+  'iu',
+);
+const EXPLICIT_AMOUNT = new RegExp(AMOUNT, 'iu');
 /** A named stopping event: the bound ends when something concrete happens. */
 const STOP_EVENT = /\b(?:until|when|once|after|before|at)\s+(?:the|a|an|this|that|its|their|my|our)\s+\S+/iu;
 /** What an undo clause may hold and still say nothing: "TBD", "n/a", "unknown", "?", nothing at all. */
@@ -107,9 +117,57 @@ const boundValue = (line: string): string =>
     .replace(/^[A-Za-z][A-Za-z ]{0,24}[:=]\s*/u, '')
     .trim();
 
-/** One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". */
-const isRealLimit = (value: string): boolean =>
-  value !== '' && !NO_BOUND.test(value) && !VAGUE_BOUND.test(value) && (QUANTITY.test(value) || STOP_EVENT.test(value));
+/** A cap said the other way round: "do not exceed", "never go over", "no more than": it IS a cap, so it is read as "at most". */
+const CAP_BY_DENIAL =
+  /\b(?:(?:do(?:es)?|must|should|shall|will|can)(?:\s+not|n(?:'|’)t)|never|not)\s+(?:exceed|go\s+(?:over|past|beyond)|run\s+(?:over|past|longer\s+than)|spend\s+more\s+than|more\s+than|over|longer\s+than)\b|\bno\s+(?:more|longer|later)\s+than\b/giu;
+/** A word that takes a stated amount back: "cannot finish within 5 minutes", "we won't stop at 20 files", "without a limit". */
+const NEGATION =
+  /\b(?:cannot|can\s+not|can(?:'|’)?t|could\s+not|couldn(?:'|’)?t|won(?:'|’)?t|will\s+not|do\s+not|don(?:'|’)?t|does\s+not|doesn(?:'|’)?t|did\s+not|didn(?:'|’)?t|is\s+not|isn(?:'|’)?t|are\s+not|aren(?:'|’)?t|not|never|unable\s+to|without)\b/iu;
+/** A word that makes an amount a guess rather than a cap: "maybe 5 minutes", "may be extended", "unless it runs on". */
+const PROVISIONAL =
+  /\b(?:might|may|maybe|perhaps|possibly|probably|tentatively|provisionally|ideally|unless|extend(?:ed|s|ing)?|if\s+(?:needed|necessary|possible))\b/iu;
+/** The stated amount and the other stop are both firm only when the words say the SOONER one wins. */
+const WHICHEVER_FIRST = /\bwhichever\s+(?:\w+\s+)?(?:first|sooner|earlier)\b/iu;
+
+/**
+ * One sentence of a bound, read for what it commits to. A stated amount stops the work only when nothing in the sentence takes
+ * it back (a negation, a guess, an open-ended alternative with no sooner-wins word); anything ambiguous is NO limit, so the
+ * lead is asked.
+ */
+interface Clause {
+  /** The sentence is a real limit. */
+  readonly real: boolean;
+  /** The sentence leaves the stop open: vague words, a negation or a guess. */
+  readonly loose: boolean;
+}
+const clauseOf = (sentence: string): Clause => {
+  const text = sentence.replace(CAP_BY_DENIAL, 'at most');
+  const vague = VAGUE_BOUND.test(text);
+  const loose = vague || NEGATION.test(text) || PROVISIONAL.test(text);
+  const firm = !NEGATION.test(text) && !PROVISIONAL.test(text);
+  const capped =
+    CAPPED.test(text) || (WHICHEVER_FIRST.test(text) && (EXPLICIT_AMOUNT.test(text) || QUANTITY.test(text)));
+  const real =
+    text.trim() !== '' &&
+    !NO_BOUND.test(text.trim()) &&
+    firm &&
+    (capped || (!vague && (EXPLICIT_AMOUNT.test(text) || QUANTITY.test(text) || STOP_EVENT.test(text))));
+  return { real, loose };
+};
+
+/**
+ * One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". Every
+ * sentence that leaves the stop open must itself carry the cap ("Fifteen minutes or until we know, whichever comes first"): a cap
+ * in one sentence does not bound a later "then run as long as needed", and a cap that is denied ("we cannot finish within 5 minutes")
+ * or guessed bounds nothing.
+ */
+const isRealLimit = (value: string): boolean => {
+  const clauses = value
+    .split(/[.;!?\n]+/u)
+    .map(clauseOf)
+    .filter(clause => clause.real || clause.loose);
+  return clauses.some(clause => clause.real) && clauses.every(clause => !clause.loose || clause.real);
+};
 
 /**
  * The `Bound` section says a bound: at least one of its lines, read without list marker or label, is words that are not

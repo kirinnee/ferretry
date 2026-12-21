@@ -302,17 +302,21 @@ export class AsksOptIn {
 }
 
 /**
- * The asks a task may be made to carry out (`fy task new --thread`). Asks has no way to link an ask to a task, so a
- * thread reads as open and unlinked and the link is refused in words (GAP: an Asks link would close it).
+ * The asks a task may be made to carry out (`fy task new --thread`). An agenda's TOPIC is what links it to the task: it is read here
+ * (Asks' own `readAgenda`, a read-only entry point) and carried onto the new task, whose Work block is put on that topic at triage, so
+ * the owner's yes goes there. Asks keeps no link from an ask to a task, so a thread always reads as unlinked (GAP: one thread may carry
+ * more than one task until Asks can say which).
  */
 export class AsksThreads implements BoardThreads {
-  constructor(private readonly asks: Pick<AsksApiV2, 'show'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'show' | 'readAgenda'>) {}
 
   async open(_ferret: string, id: string): Promise<AskThread | undefined> {
     const ref = askIdOf(id);
     const ask = ref === undefined ? undefined : await this.asks.show(ref);
     if (ask === undefined || ask.state !== 'open') return undefined;
+    const topicId = ask.type === 'agenda' && ref !== undefined ? await this.topicOf(ref) : undefined;
     return {
+      ...(topicId === undefined ? {} : { topicId }),
       raisedBy: raisedByOf(ask),
       ...(ask.raisedBy === 'agent' && ask.from !== undefined ? { raisedByFerret: ask.from } : {}),
       gate: ask.raisedBy === 'daemon' && ask.about.kind === 'task',
@@ -322,11 +326,19 @@ export class AsksThreads implements BoardThreads {
     };
   }
 
-  async link(): Promise<{ readonly ok: false; readonly message: string }> {
-    return {
-      ok: false,
-      message: 'an ask cannot be linked to a task on this daemon yet; make the task without --thread',
-    };
+  /** The topic an agenda is on, when it is on one of its own (an old item names itself and is no topic). A read that fails is no topic. */
+  private async topicOf(agenda: AskId): Promise<string | undefined> {
+    try {
+      const read = await this.asks.readAgenda?.(agenda);
+      return read === undefined || read.topic === agenda ? undefined : read.topic;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The thread's topic was carried onto the task when it was made: there is nothing more to write in Asks. */
+  async link(): Promise<{ readonly ok: true }> {
+    return { ok: true };
   }
 }
 

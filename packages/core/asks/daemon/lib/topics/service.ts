@@ -466,6 +466,9 @@ export class TopicsService {
         const unfit = asked === undefined || lastAction === undefined ? undefined : roundProblem(asked, lastAction);
         if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
         const movesOn = answered && parsed.agenda.rounds.length > stored.rounds.length;
+        // A Request whose cause ended is terminal: a new round never brings it back into the owner's stack (it would stay there, ended).
+        if (movesOn && asked?.ended !== undefined)
+          throw new AskRefusedError(`that Request ended (${asked.ended.reason}): raise it again`, 'closed');
         // The owner's reply was to the agenda AS IT STOOD: whatever trusts an answered agenda (a gate that reads its title and links)
         // must read the same words the owner did. So an answered agenda changes only by adding the next round, which reopens it.
         if (answered && !movesOn) {

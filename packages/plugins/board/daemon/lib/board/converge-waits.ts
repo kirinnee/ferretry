@@ -1,5 +1,11 @@
 /** Retargeting preserves every independent hold. Implication comes from event facts, never event enumeration order. */
-import { isCardBlockEvent, isStoredUntil, type BoardDependency, type Task } from '../../../contract/index.ts';
+import {
+  isCardBlockEvent,
+  isShipWait,
+  isStoredUntil,
+  type BoardDependency,
+  type Task,
+} from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { freedEventOf } from '../work/open.ts';
 import { BoardError } from './errors.ts';
@@ -30,6 +36,7 @@ const conditionOf = (row: BoardDependency, target: Task | undefined): string => 
   }
   return freedEventOf(row.until, row.freedBy);
 };
+const waiver = (row: BoardDependency): boolean => row.override !== undefined && isShipWait(row.until);
 const ordered = (a: BoardDependency, b: BoardDependency): readonly BoardDependency[] =>
   JSON.stringify(a) <= JSON.stringify(b) ? [a, b] : [b, a];
 
@@ -48,13 +55,17 @@ export function convergeWaits(
     throw new BoardError('invalid', 'the convergence target must match its waits');
   const freeA = a.override !== undefined || a.freedAt !== undefined;
   const freeB = b.override !== undefined || b.freedAt !== undefined;
+  // The owner's override on a SHIP wait is the file queue's waiver (`merge-gate.ts` `waived`), a fact of its own beside whatever
+  // else the task waits on that target for: one row cannot hold both, so both stay and the caller refuses what it cannot keep.
+  if (freeA !== freeB && waiver(freeA ? a : b)) return ordered(a, b);
   if (freeA !== freeB) return [freeA ? b : a];
-  const pair = ordered(a, b);
-  if (freeA) return [pair[0]!];
+  const both = ordered(a, b);
+  // Two freed rows: the one that is the waiver stays (a row freed by a person's event or by a build is history).
+  if (freeA) return [waiver(a) ? a : waiver(b) ? b : both[0]!];
   const first = conditionOf(a, target),
     second = conditionOf(b, target);
   // Unknown/manual events free each row by hand, so matching labels alone do not imply matching holds.
-  if (first === second && isCardBlockEvent(first)) return [pair[0]!];
+  if (first === second && isCardBlockEvent(first)) return [both[0]!];
   const implies: Readonly<Record<string, readonly string[]>> =
     target === undefined
       ? {}
@@ -67,5 +78,5 @@ export function convergeWaits(
   const hasPr = target !== undefined && livePrs(target).length > 0;
   if (Object.hasOwn(implies, first) && implies[first]!.includes(second) && (second !== 'merged' || hasPr)) return [a];
   if (Object.hasOwn(implies, second) && implies[second]!.includes(first) && (first !== 'merged' || hasPr)) return [b];
-  return pair;
+  return both;
 }

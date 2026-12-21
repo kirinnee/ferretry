@@ -965,6 +965,7 @@ describe('a revised spec keeps its branch, so it keeps that branch’s open PR (
       releasedIn: null,
       polledAt: NOW,
       specVersion: 1,
+      headRefName: 'feature/a',
       ...over,
     }) as never;
   const kept = (record: TriageRecord, pr: unknown, branch: string | null = 'feature/a') =>
@@ -1026,6 +1027,7 @@ describe('re-association is one canonical PR, with no evidence carried over (r6)
       releasedIn: null,
       polledAt: NOW,
       specVersion: 1,
+      headRefName: 'feature/a',
       ...over,
     }) as never;
   const revised = async (pr: unknown) => {

@@ -1699,8 +1699,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
   **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
   `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
-  the normal way reaches the owner's inbox. DECLARED GAP: the topic of the request or agenda a task came from is not carried yet, because
-  Asks cannot link an ask or agenda to a task on this daemon (`AsksThreads.link` refuses); a build with no topics, or a topic that cannot
+  the normal way reaches the owner's inbox. **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own
+  read-only `readAgenda` names it, the task stores it (`topic`), and triage puts the top task's first Work block on it (`work.topic`),
+  so the owner's yes is asked there and not on the standing topic. DECLARED GAP: Asks keeps no link from an ask to a task, so one agenda
+  may carry more than one task (`AsksThreads.link` writes nothing). A build with no topics, or a topic that cannot
   be made, leaves a note and `fy task approve` as the owner says the yes. Raising is once per
   key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
   (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the

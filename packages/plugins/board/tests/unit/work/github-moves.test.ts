@@ -16,6 +16,7 @@ import { workTask, workWorld } from '../../support/work.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { shippedIn, targetEvents } from '../../../daemon/lib/board/graph.ts';
 import { triage } from './fixtures.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 
 const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
   try {
@@ -508,6 +509,7 @@ describe('the watcher write', () => {
         draft: false,
         checks,
         checksSha: HEAD,
+        headRef: 'feat/x',
         mergedAt: NOW,
         mergeSha: 'a'.repeat(40),
       },
@@ -697,6 +699,7 @@ describe('a revised spec is built by the kept branch’s PR, linked again for it
         draft: false,
         checks: 'passing' as const,
         checksSha: HEAD,
+        headRef: 'feat/x',
         mergedAt: NOW,
         mergeSha: 'a'.repeat(40),
       },
@@ -769,6 +772,7 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
         draft: false,
         checks: 'passing' as const,
         checksSha: HEAD,
+        headRef: 'feat/x',
         mergedAt,
         mergeSha: 'a'.repeat(40),
       },
@@ -795,6 +799,40 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
 
     await world.board.recordPullRequests('F1' as TaskId, observedMerge(later(0)));
 
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+  });
+
+  const headOf = (head: string | undefined) => {
+    const merge = observedMerge(later(0));
+    return { ...merge, observed: [{ ...merge.observed[0], headRef: head }] as never };
+  };
+
+  it("E3'f: a re-link with no cached head stays provisional: a merge that names no branch builds nothing, and one from ANOTHER branch is removed with the refusal said", async () => {
+    const unnamed = workWorld([revised(later(-60_000))]);
+    await unnamed.board.recordPullRequests('F1' as TaskId, headOf(undefined));
+    should(unnamed.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    should(livePrs(unnamed.store.cards.get('F1' as TaskId) as Task)).have.length(0);
+    should(unnamed.store.cards.get('F1' as TaskId)?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
+
+    const other = workWorld([revised(later(-60_000))]);
+    await other.board.recordPullRequests('F1' as TaskId, headOf('feature/other'));
+    const task = other.store.cards.get('F1' as TaskId) as Task;
+    should(task.work?.stage).equal('work');
+    // the older version's row is the record; the re-linked row is gone
+    should(task.links.prs.map(each => each.specVersion)).deepEqual([1]);
+    should(
+      task.history.some(
+        event =>
+          event.type === 'note' && /opened from feature\/other, not the task's kept branch feat\/x/u.test(event.text),
+      ),
+    ).be.true();
+  });
+
+  it("E3'f: a poll that names the kept branch confirms the re-link and the merge then builds", async () => {
+    const world = workWorld([revised(later(-60_000))]);
+    await world.board.recordPullRequests('F1' as TaskId, headOf(undefined));
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    await world.board.recordPullRequests('F1' as TaskId, headOf('feat/x'));
     should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
   });
 

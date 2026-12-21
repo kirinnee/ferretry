@@ -183,7 +183,28 @@ export const planClashes = (
   // A test seam, not a production switch: the one caller passes nothing, a test passes a view that counts its own reads.
   cycleOf: (index: BoardIndex) => CycleCheck = cycleCheck,
 ): ClashPlan => {
-  if (claimed.length === 0) return { waits: [], unqueued: [] };
+  const { waits, unqueued } = scanClashes(task, claimed, board, laneSets, cycleOf);
+  return { waits, unqueued };
+};
+
+/** The plan and, beside it, the clashes the task already SETTLES: it waits on the other task (the queue's own row, a person's, a spec's) or took it out of its queue on purpose. */
+export interface ClashScan extends ClashPlan {
+  readonly settled: readonly Clash[];
+}
+
+/**
+ * EVERY clash relationship of the claims, separately from which writes the queue needs: the ones it would write, the ones it cannot,
+ * and the ones the task already settles (a wait it holds, a waiver). A read that reports clashes (the join preview) reads this, so a
+ * claim the queue already wrote does not make its clash vanish.
+ */
+export const scanClashes = (
+  task: Task,
+  claimed: readonly string[],
+  board: BoardIndex,
+  laneSets: LaneSets,
+  cycleOf: (index: BoardIndex) => CycleCheck = cycleCheck,
+): ClashScan => {
+  if (claimed.length === 0) return { waits: [], unqueued: [], settled: [] };
   // The queue reads the board through the one view (`queue-view.ts`), as the gate does.
   const index = queueBoard(board);
   const units = new ShippingUnits(index);
@@ -194,6 +215,7 @@ export const planClashes = (
   const decided = new Set<string>();
   const waits: Clash[] = [];
   const unqueued: (Clash & { why: string })[] = [];
+  const settled: Clash[] = [];
   let edges: Map<string, Set<string>> | undefined;
   const cycleOfTask = cycleOf(index);
   let room = MAX_BOARD_DEPENDENCIES - task.dependsOn.length;
@@ -214,13 +236,15 @@ export const planClashes = (
       decided.add(target.id);
       // The gate's own order decides who goes first: a unit that claimed AFTER this one is not ahead of it.
       if (!ranks.wentBefore(key, units.rides(task))) continue;
-      if (alreadyWaits(task, target, index, laneSets)) continue;
-      if (releasedOnPurpose(task, target, index)) continue;
       const clash: Clash = {
         card: { id: target.id },
         ...(target.id === other.id ? {} : { via: { id: other.id } }),
         ...pair,
       };
+      if (alreadyWaits(task, target, index, laneSets) || releasedOnPurpose(task, target, index)) {
+        settled.push(clash);
+        continue;
+      }
       edges ??= unitWaits(index, laneSets, units);
       const cycle = cycleOfTask(task.id, clash.card);
       if (cycle !== null) {
@@ -237,7 +261,7 @@ export const planClashes = (
       }
     }
   }
-  return { waits, unqueued };
+  return { waits, unqueued, settled };
 };
 
 const quoted = (path: string): string =>
@@ -290,7 +314,10 @@ export const queueBehindClashes = (task: Task, claimed: readonly string[], conte
       ...queued,
       // A row the target's own event freed (or an older build marked freed) is history: the claim wait replaces it.
       dependsOn: [
-        ...queued.dependsOn.filter(dependency => dependency.task.id !== clash.card.id),
+        // The row of THAT local task only: a hold on the task of the same id on another machine is a different wait and stays.
+        ...queued.dependsOn.filter(
+          dependency => !(context.index.isLocal(dependency.task) && dependency.task.id === clash.card.id),
+        ),
         { task: clash.card, until: 'shipped' },
       ],
     };

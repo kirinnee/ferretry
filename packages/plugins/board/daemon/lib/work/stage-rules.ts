@@ -113,6 +113,10 @@ export const triagedWork = (
   const kind = origin === undefined ? record.kind : ORIGIN_KIND[origin.kind];
   const work: WorkBlock = {
     ...(task.work === undefined ? {} : withoutTriageFacts(task.work)),
+    // A task made for an agenda of a topic is put on that topic when it first gets its Work block (a child reads its top task's).
+    ...(task.work?.topic === undefined && task.topic !== undefined && task.parent === null
+      ? { topic: task.topic }
+      : {}),
     kind,
     stage: 'triage',
     triage: { ...record, kind },

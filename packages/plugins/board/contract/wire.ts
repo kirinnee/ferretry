@@ -627,6 +627,12 @@ const TaskShape = {
    */
   approval: AskRefSchema.optional(),
   /**
+   * The topic of the agenda this task was made for (`fy task new --thread`), carried onto the task when it is made: the Work block it
+   * gets at triage is put on THIS topic, so the owner's yes to its spec is asked there and not on the project's standing approvals
+   * topic. Absent on every task not made for an agenda of a topic.
+   */
+  topic: AskRefSchema.optional(),
+  /**
    * What the task model keeps about it (kind, stage, triage, spec, priority, deadline, topic): see `work-wire.ts`.
    * Absent on a task stored before it existed, which reads as a legacy Work task and is never rewritten for it.
    */

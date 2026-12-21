@@ -240,6 +240,8 @@ export interface NewTaskFacts {
   readonly index: BoardIndex;
   /** The owner's Yes the task rests on, when that is what let a ferret make it. */
   readonly approval?: AskRef;
+  /** The topic of the agenda the task is made for, when it is made for one. */
+  readonly topic?: AskRef;
 }
 
 /** The closed-card count the page's header shows: the cards its query scopes (state and activity aside). */
