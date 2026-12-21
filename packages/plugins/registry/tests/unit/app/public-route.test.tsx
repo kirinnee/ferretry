@@ -1,6 +1,8 @@
 import { afterEach, beforeAll, expect, it, spyOn } from 'bun:test';
 import { deviceViewHarness, ensureDom, interact, mount, settleUntil } from '@ferretry/app/testing';
 import { type ComponentType, Suspense } from 'react';
+import { useEffect } from 'react';
+import { useFragment } from '@ferretry/app';
 import half from '../../../app/index.ts';
 import { PublicRegistryController } from '../../../app/features/public/public-registry.ts';
 
@@ -56,3 +58,40 @@ for (const address of ['/registry', '/registry/', '/app/registry', '/r%65gistry'
       list.mockRestore();
     }
   });
+
+it('shows the unavailable page when a held public fragment was already taken', async () => {
+  const harness = deviceViewHarness({
+    plugin: 'registry',
+    fragments: half.shell.fragments ?? [],
+    href: `/registry${fragment}`,
+    screens: [{ id: 'registry', path: '/registry' }],
+  });
+  const { createPublicRegistryScreen } = await import('../../../app/views/public-registry-view.tsx');
+  const Screen = createPublicRegistryScreen({
+    daemons: { subscribe: () => () => {}, snapshot: () => snapshot },
+  } as never);
+  function TakeFirst() {
+    const { take } = useFragment('registry');
+    useEffect(() => {
+      take();
+    }, [take]);
+    return null;
+  }
+  const view = await mount(
+    <harness.Harness place="daemonless" screen="registry">
+      <TakeFirst />
+      <Screen
+        navigate={() => {}}
+        chooseDaemon={async () => undefined}
+        params={{}}
+        location={() => 'https://app.example.test/registry'}
+      />
+    </harness.Harness>,
+  );
+  await settleUntil(
+    () => document.body.textContent?.includes('This registry is not available.') === true,
+    'the unavailable public page',
+    interact,
+  );
+  await view.unmount();
+});

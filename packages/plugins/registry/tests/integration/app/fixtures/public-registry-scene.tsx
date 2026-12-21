@@ -32,7 +32,10 @@ const guests = new PublicRegistryController({
   now: () => new Date(),
   store: {
     listGuests: () => store.listGuests(),
-    forgetGuest: (daemon, registry) => store.forgetGuest(daemon, registry),
+    forgetGuest: (daemon, registry) =>
+      params.get('state') === 'forget-failed'
+        ? Promise.reject(new Error('not removed'))
+        : store.forgetGuest(daemon, registry),
     saveGuest: sub =>
       params.get('state') === 'follow-failed' ? Promise.reject(new Error('not saved')) : store.saveGuest(sub),
   },
@@ -51,17 +54,23 @@ const guests = new PublicRegistryController({
     close: () => {},
   }),
 });
-let registry = ownedRegistry({ visibility: params.get('state') === 'public' ? 'public' : 'members' });
+let registry = ownedRegistry({
+  visibility: ['public', 'stop-failed'].includes(params.get('state') ?? '') ? 'public' : 'members',
+});
 const client = fakeClient({
   'GET /v1/registries': () => ({ registries: [registry] }),
   'GET /v1/registry-links': () => ({ links: [] }),
   [`PUT /v1/registries/${registry.id}/visibility`]: body => {
     if (params.get('state') === 'publish-failed') throw new Error('Use your passkey to make this registry public.');
+    if (params.get('state') === 'stop-failed') throw new Error('Public sharing could not be stopped. Try again.');
     registry = { ...registry, visibility: (body as { visibility: 'members' | 'public' }).visibility };
     return registry;
   },
   [`GET /v1/registries/${registry.id}/public-link`]: () => ({
-    link: `https://app.example.test/registry${fragment}`,
+    link:
+      params.get('state') === 'qr-failed'
+        ? `https://app.example.test/registry#${'r'.repeat(1000)}`
+        : `https://app.example.test/registry${fragment}`,
     notice:
       'If this link uses the relay, the relay sees this machine’s fingerprint, the person’s IP address, when they connect and how much is sent. It can tell someone opened the link. It cannot read the registry or its items.',
   }),
@@ -84,7 +93,9 @@ function Scene() {
         connection={connection}
         createClient={client.factory}
         onClose={() => setClosed(true)}
-        copyText={async () => {}}
+        copyText={async () => {
+          if (params.get('state') === 'copy-failed') throw new Error('clipboard unavailable');
+        }}
       />
     );
   if (params.get('screen') === 'subscriptions')

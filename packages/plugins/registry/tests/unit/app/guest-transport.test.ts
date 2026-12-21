@@ -109,3 +109,29 @@ it('reopens a guest lease once for a GET without creating or signing a browser k
   expect(builds).toBe(2);
   client.close();
 });
+
+it('uses the offered guest carriers and fails closed when the shell offers none', async () => {
+  const app = await import('@ferretry/app');
+  const { spyOn } = await import('bun:test');
+  const { currentGuestClient } = await import('../../../app/lib/member-transport.ts');
+  const seed = {
+    daemonId: `fy_daemon_${'a'.repeat(43)}`,
+    daemonUrl: 'https://publisher.example.test',
+    registryId: 'public-one',
+  };
+  await expect(currentGuestClient(seed)).rejects.toThrow();
+  const carriers: MemberCarriers = {
+    rendezvous: async () => undefined,
+    dial: () => {
+      throw new Error('not dialled until a read');
+    },
+    drive: async options => await options.settled,
+  };
+  const offered = spyOn(app, 'memberCarriers').mockReturnValue(carriers);
+  try {
+    const client = await currentGuestClient(seed);
+    client.close();
+  } finally {
+    offered.mockRestore();
+  }
+});

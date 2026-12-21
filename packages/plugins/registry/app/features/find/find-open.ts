@@ -33,7 +33,8 @@ export async function openSharedItem(
   const guest = (await guests.list().catch(() => [])).find(
     sub => sub.daemonId === target.publisher && sub.registryId === target.registryId,
   );
-  if (guest !== undefined) {
+  const guestOr = async (fallback: Opening): Promise<Opening> => {
+    if (guest === undefined) return fallback;
     const browsed = await guests.browse(guest);
     if (browsed.kind !== 'ok') return { kind: 'sentence', sentence: 'This registry is not available.' };
     const entry = browsed.value.manifest?.items.find(item => item.itemId === target.itemId);
@@ -42,18 +43,19 @@ export async function openSharedItem(
     return opened.kind === 'ok'
       ? { kind: 'sheet', shown: opened.value, publisherLabel: guest.ownLabel }
       : { kind: 'sentence', sentence: 'This registry is not available.' };
-  }
+  };
   const subscription = (await members.list()).find(sub => sub.daemonId === target.publisher);
-  if (subscription === undefined) return { kind: 'sentence', sentence: REGISTRY_NOT_JOINED };
+  if (subscription === undefined) return guestOr({ kind: 'sentence', sentence: REGISTRY_NOT_JOINED });
   const browsed = await members.browse(subscription);
-  if (browsed.kind === 'refused') return { kind: 'sentence', sentence: REGISTRY_LOCKED };
-  if (browsed.kind === 'failed') return { kind: 'sentence', sentence: browsed.problem.sentence };
+  if (browsed.kind === 'refused') return guestOr({ kind: 'sentence', sentence: REGISTRY_LOCKED });
+  if (browsed.kind === 'failed') return guestOr({ kind: 'sentence', sentence: browsed.problem.sentence });
   const view = browsed.value.registries.find(registry => registry.registryId === target.registryId);
   const entry = view?.manifest?.items.find(candidate => candidate.itemId === target.itemId);
-  if (view === undefined || entry === undefined) return { kind: 'sentence', sentence: REGISTRY_NO_LONGER_LISTS };
+  if (view === undefined || entry === undefined)
+    return guestOr({ kind: 'sentence', sentence: REGISTRY_NO_LONGER_LISTS });
   const opened = await members.openItem(subscription, view, entry);
-  if (opened.kind === 'refused') return { kind: 'sentence', sentence: REGISTRY_LOCKED };
-  if (opened.kind === 'failed') return { kind: 'sentence', sentence: opened.problem.sentence };
+  if (opened.kind === 'refused') return guestOr({ kind: 'sentence', sentence: REGISTRY_LOCKED });
+  if (opened.kind === 'failed') return guestOr({ kind: 'sentence', sentence: opened.problem.sentence });
   return { kind: 'sheet', shown: opened.value, publisherLabel: subscription.ownLabel };
 }
 

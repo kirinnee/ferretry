@@ -130,6 +130,19 @@ describe('public registry app', () => {
           await tab.locator('[data-public-confirm]').click();
           await tab.getByRole('alert').waitFor();
           await capture(tab, `${name}-publish-failed`);
+          await open('owner', 'stop-failed');
+          await tab.locator('[data-public-control] button').click();
+          await tab.getByRole('alert').waitFor();
+          await capture(tab, `${name}-stop-failed`);
+          await open('sheet', 'copy-failed');
+          await tab.locator('[data-public-confirm]').click();
+          await tab.locator('[data-public-copy]').click();
+          await tab.getByRole('alert').waitFor();
+          await capture(tab, `${name}-copy-failed`);
+          await open('sheet', 'qr-failed');
+          await tab.locator('[data-public-confirm]').click();
+          await tab.getByText('The QR could not be drawn. Copy the link instead.').waitFor();
+          await capture(tab, `${name}-qr-failed`);
           for (const state of ['loading', 'unavailable', 'empty', 'follow-failed', 'item-failed', '']) {
             await open('guest', state);
             if (state === 'loading') await tab.getByText('Reading public registry…').waitFor();
@@ -179,6 +192,10 @@ describe('public registry app', () => {
           await open('subscriptions');
           await tab.locator('[data-public-store]').waitFor();
           await capture(tab, `${name}-subscriptions`);
+          await open('subscriptions', 'forget-failed');
+          await tab.getByRole('button', { name: 'Stop following', exact: true }).click();
+          await tab.getByRole('alert').waitFor();
+          await capture(tab, `${name}-forget-failed`);
           expect(errors).toEqual([]);
         } finally {
           await context.close();

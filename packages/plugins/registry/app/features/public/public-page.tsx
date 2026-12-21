@@ -52,7 +52,7 @@ export function PublicRegistryPage({
   );
 }
 
-export function PublicRegistryStore({
+function PublicRegistryStore({
   seed,
   registries,
   machines,

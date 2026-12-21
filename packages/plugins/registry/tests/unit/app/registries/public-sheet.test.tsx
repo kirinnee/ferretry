@@ -104,3 +104,64 @@ it('does not publish again if reading the link fails, and reports clipboard fail
   expect(document.body.textContent).toContain('The link could not be copied.');
   await view.unmount();
 });
+
+it('offers a copy when a public link is too long for a QR', async () => {
+  const registry = { ...ownedRegistry(), visibility: 'public' as const };
+  const fake = fakeClient({
+    [`GET /v1/registries/${registry.id}/public-link`]: () => ({
+      link: `https://app.example.test/registry#${'r'.repeat(1000)}`,
+      notice: 'The relay passes sealed messages.',
+    }),
+  });
+  const view = await mount(
+    <PublicRegistrySheet
+      registry={registry}
+      connection={daemonConnection({ daemonId: 'alpha' })}
+      createClient={fake.factory}
+      onClose={() => {}}
+    />,
+  );
+  await click(document.querySelector('[data-public-confirm]'));
+  await settle();
+  expect(document.body.textContent).toContain('The QR could not be drawn. Copy the link instead.');
+  expect(document.querySelector('[data-public-copy]')).not.toBeNull();
+  await view.unmount();
+});
+
+it('opens and closes the owner row sheet, and keeps the public state visible when stopping fails', async () => {
+  const { PublicRegistryControl } = await import('../../../../app/features/public/public-sheet.tsx');
+  const registry = ownedRegistry();
+  const fake = fakeClient({
+    [`PUT /v1/registries/${registry.id}/visibility`]: () => {
+      throw new Error('This machine did not answer.');
+    },
+  });
+  let view = await mount(
+    <PublicRegistryControl
+      registry={registry}
+      connection={daemonConnection({ daemonId: 'alpha' })}
+      createClient={fake.factory}
+      onChanged={() => {}}
+    />,
+  );
+  await click(document.querySelector('[data-public-control] button'));
+  await settle();
+  expect(document.querySelector('[data-public-confirm]')).not.toBeNull();
+  await click(document.querySelector('[aria-label="Close public sharing"]'));
+  await settle();
+  expect(document.querySelector('[data-public-confirm]')).toBeNull();
+  await view.unmount();
+  view = await mount(
+    <PublicRegistryControl
+      registry={{ ...registry, visibility: 'public' }}
+      connection={daemonConnection({ daemonId: 'alpha' })}
+      createClient={fake.factory}
+      onChanged={() => {}}
+    />,
+  );
+  await click(document.querySelector('[data-public-control] button'));
+  await settle();
+  expect(document.body.textContent).toContain('This machine did not answer.');
+  expect(document.body.textContent).toContain('Stop sharing publicly');
+  await view.unmount();
+});

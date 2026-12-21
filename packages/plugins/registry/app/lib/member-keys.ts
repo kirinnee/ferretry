@@ -76,7 +76,7 @@ export interface GuestSubscriptionStore {
 
 const guestKey = (daemonId: string, registryId: string): string => `guest:${daemonId}:${registryId}`;
 
-export const readGuestSubscription = (value: unknown): GuestSubscription | undefined => {
+const readGuestSubscription = (value: unknown): GuestSubscription | undefined => {
   if (typeof value !== 'object' || value === null) return undefined;
   const record = value as Record<string, unknown>;
   if (
