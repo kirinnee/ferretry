@@ -117,6 +117,17 @@ describe('the project that owns the checkout is chosen before the account', () =
         });
     });
 
+    test('the scan that holds the main checkout owns it even with no linked account: the folder gets none, never the home project’s', async () => {
+      const OUT = '/srv/w/app/.git';
+      const listing = home({ repos: [{ path: 'wt/app-fix', commonDirectories: [OUT] }] });
+      const unlinked = project('srv', '/srv/w', { repos: [{ path: 'app', commonDirectories: [OUT] }] });
+      for (const projects of [
+        [listing, unlinked],
+        [unlinked, listing],
+      ])
+        expect(await decideAccountForFolder(TREE, projects, exists, async () => OUT)).toBeUndefined();
+    });
+
     test('a plain checkout in the home project itself still answers with the home project', async () => {
       expect(await decideAccountForFolder(CHECKOUT, [home(), box], exists, ofCheckout)).toMatchObject({
         project: 'home',

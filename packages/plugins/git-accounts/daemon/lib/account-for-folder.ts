@@ -5,6 +5,7 @@
 import { join } from 'node:path';
 import {
   type ProjectInfo,
+  projectCommonDirectories,
   projectOwningCommon,
   repoCommonDirectories,
   repoIsIncomplete,
@@ -119,6 +120,19 @@ export async function decideAccountForFolder(
   }
   // A real holder beats a scan listing, and a holder that names no account leaves the folder with none.
   if ([...holders].some(holder => !matched.has(holder))) return undefined;
+  // Ownership is decided among EVERY project that lists the repository, before any account is looked up: the owner the shared
+  // rule names (the same in either listing order) with no account of its own leaves the folder with none, so it pushes on the
+  // owner's own Git setup and never on the identity of a broader project whose scan only lists a work tree of it.
+  if (holders.size <= 1) {
+    const listing = projects.filter(project => projectCommonDirectories(project).has(common));
+    const decided = listing.length > 1 ? projectOwningCommon(listing, common) : undefined;
+    if (
+      decided !== undefined &&
+      !matched.has(decided.id) &&
+      projectOwningCommon([...listing].reverse(), common)?.id === decided.id
+    )
+      return undefined;
+  }
   const standing = holders.size === 0 ? matches : matches.filter(match => holders.has(match.project));
   const claimants = [...new Set(standing.flatMap(match => sources.get(match) ?? []))];
   const names = (claiming: readonly ProjectInfo[]): readonly string[] => claiming.map(project => project.name);
