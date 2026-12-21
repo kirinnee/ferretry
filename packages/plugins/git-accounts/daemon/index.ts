@@ -24,6 +24,7 @@ import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
+import { mergeOrderVia } from './features/gh-run/merge-order.ts';
 import { ghLocator } from './lib/gh-locator.ts';
 import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
@@ -244,7 +245,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ...folderDeps,
         consent,
         poke: async request => await pulls.current()?.poke(request),
-        mergeOrder: async (repo, number) => await pulls.current()?.mergeOrder(repo, number),
+        // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
+        mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
         help: args => service.help(args),
         audit: async draft => await needs.gate.audit(draft),
       });

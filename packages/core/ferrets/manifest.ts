@@ -12,6 +12,7 @@ import {
   FerretStopIntent,
   FerretStopping,
   FerretStarted,
+  FerretDone,
   FerretSignal,
   FerretWake,
   FerretsChanged,
@@ -134,6 +135,7 @@ export default definePlugin({
       { hook: FerretStopIntent },
       { hook: FerretStarted },
       { hook: FerretSignal },
+      { hook: FerretDone },
       { hook: FerretWake },
     ],
     takes: [

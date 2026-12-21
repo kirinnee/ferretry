@@ -76,13 +76,18 @@ export async function decideResume(
  * A START's answer from `start.decide`, with one downgrade: a taker that cannot VERIFY fast mode for the model
  * (`fast_unverified`) does not fail the start. It is asked again with fast explicitly off, the request records that, and the
  * taker's sentence comes back as `notice` for the start's answer to show. Any other refusal, and a start that did not ask
- * for fast, is exactly the taker's answer.
+ * for fast, is exactly the taker's answer. The task the start NAMES (`options.card`) is asked here too, so the task's owner
+ * plugin can refuse the start before anything is written or launched.
  */
-export async function decideStart<R extends { readonly options?: { readonly fast?: boolean } }>(
+export async function decideStart<
+  R extends { readonly options?: { readonly fast?: boolean; readonly card?: StartDecideInput['card'] } },
+>(
   decide: (input: StartDecideInput) => Promise<HookDecision>,
-  input: StartDecideInput,
+  given: StartDecideInput,
   request: R,
 ): Promise<{ readonly decision: HookDecision; readonly request: R; readonly notice?: string }> {
+  const card = request.options?.card;
+  const input: StartDecideInput = card === undefined ? given : { ...given, card };
   const first = await decide(input);
   if (first.allow || first.code !== 'fast_unverified') return { decision: first, request };
   return {

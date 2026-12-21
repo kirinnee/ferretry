@@ -136,6 +136,8 @@ interface Parts {
   readonly artifacts: FakeArtifacts;
   readonly terminal: FakeTerminal;
   readonly serial: RecordingSerial;
+  /** What the service told about a completion. */
+  readonly completed: Array<{ id: SessionId; message: string | undefined }>;
 }
 
 function parts(
@@ -160,16 +162,68 @@ function build(
   const artifacts = new FakeArtifacts();
   const terminal = new FakeTerminal();
   const serial = new RecordingSerial();
+  const completed: Array<{ id: SessionId; message: string | undefined }> = [];
   return {
-    service: new SessionSignalService({ repository, artifacts, terminal, serial, clock: clockAt(instant) }),
+    service: new SessionSignalService({
+      repository,
+      artifacts,
+      terminal,
+      serial,
+      clock: clockAt(instant),
+      completed: (id, message) => void completed.push({ id, message }),
+    }),
     repository,
     artifacts,
     terminal,
     serial,
+    completed,
   };
 }
 
 describe('a session signalling that it is done', () => {
+  it('should tell a completion once, with the words it gave, after the verdict is recorded', async () => {
+    const { service, completed, repository } = parts();
+    await service.signal({ id: ID, kind: 'done', message: 'shipped the port' });
+    should(completed).deepEqual([{ id: ID, message: 'shipped the port' }]);
+    should(repository.events).deepEqual(['session.completed']);
+  });
+
+  for (const status of ['stopped', 'completed'] as const)
+    it(`should treat a done on a ${status} record as a replay: nothing written, nobody told`, async () => {
+      const { service, completed, repository, artifacts, terminal } = parts(target({ status }));
+      const result = await service.signal({ id: ID, kind: 'done', message: 'again' });
+      should(result.status).equal(status);
+      should(completed).be.empty();
+      should(artifacts.calls).be.empty();
+      should(terminal.calls).be.empty();
+      should(repository.transitions).be.empty();
+    });
+
+  it('should tell one completion for a retry, and a second for a new launch of the same session', async () => {
+    const { service, completed, repository } = parts();
+    await service.signal({ id: ID, kind: 'done', message: 'first' });
+    await service.signal({ id: ID, kind: 'done', message: 'retry' });
+    should(completed).deepEqual([{ id: ID, message: 'first' }]);
+    // The same session starts again: its record runs, so its own done is a new completion.
+    await repository.transition(ID, {
+      event: 'session.waiting_cleared',
+      status: 'running',
+      reason: 'a new launch',
+    });
+    await service.signal({ id: ID, kind: 'done', message: 'second' });
+    should(completed).deepEqual([
+      { id: ID, message: 'first' },
+      { id: ID, message: 'second' },
+    ]);
+  });
+
+  it('should not tell a completion that failed to be written', async () => {
+    const { service, completed, artifacts } = parts();
+    artifacts.failure = new Error('disk full');
+    await service.signal({ id: ID, kind: 'done' }).catch(() => undefined);
+    should(completed).be.empty();
+  });
+
   it('should write its evidence before it touches the pane, then record the completion', async () => {
     // THE ORDERING IS THE TEST. The summary and the turn-certified marker are the only account of the
     // work that survives the kill; a completion that closed the pane first and then died would leave
