@@ -209,4 +209,19 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
     expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nUntil we know the answer.\n')).toBe('lead');
     expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nTwo hours of reading, no code.\n')).toBe('none');
   });
+
+  test('E3\'f: an explicit duration is a bound however it is spelled, and a cap beside "until we know" still caps', () => {
+    for (const real of [
+      'Fifteen minutes of reading.',
+      'At most 5 minutes or until we know the answer, whichever comes first.',
+      'Up to two hours, then report.',
+      'Twenty-five rounds.',
+      'No more than 20 files.',
+    ])
+      expect(boundStatedIn(`## Bound\n\n${real}\n`)).toBe(true);
+    // with no cap word an explicit time beside a vague alternative is not a limit: either may end it
+    for (const vague of ['5 minutes or as long as needed', 'As long as needed', 'a few days, unknown'])
+      expect(boundStatedIn(`## Bound\n\n${vague}\n`)).toBe(false);
+    expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nFifteen minutes of reading.\n')).toBe('none');
+  });
 });

@@ -26,9 +26,19 @@ const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
 /** Words that are no limit at all: "until we know", "as needed", "open-ended", "unknown": the stop is left to nobody. */
 const VAGUE_BOUND =
   /\buntil\s+(?:we|i|you|they|it|someone|somebody)\s+(?:know|knows|learn|learns|find|finds|understand|understands|figure|figures|decide|decides|are|is|have|has|get|gets)\b|\b(?:as\s+(?:long|much|little)\s+as\s+(?:needed|necessary|required)|as\s+needed|when\s+(?:done|finished)|open[- ]ended|unknown|to\s+be\s+(?:decided|determined|defined)|whatever\s+it\s+takes|no\s+limit)\b/iu;
+/** A spelled number: one to nineteen, the tens, a hundred or a thousand, a dozen, a half, a single one, a couple. */
+const NUMBER_WORD =
+  'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|dozen|half|single|couple';
 /** A quantity: a digit, a spelled number, or money. */
-const QUANTITY =
-  /[0-9$€£]|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|dozen|half|single)\b/iu;
+const QUANTITY = new RegExp(`[0-9$€£]|\\b(?:${NUMBER_WORD})\\b`, 'iu');
+/** An explicit amount of something countable or timed: "5 minutes", "Fifteen minutes", "twenty-five rounds", "$20". */
+const AMOUNT = `(?:[0-9]+(?:[.,][0-9]+)?|(?:${NUMBER_WORD})(?:[ -](?:${NUMBER_WORD}))*)\\s*-?\\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|rounds?|tries|attempts?|steps?|questions?|sources?|files?|pages?|tokens?|dollars?|euros?|usd)\\b|[$€£]\\s*[0-9]`;
+/** A limit word then an amount, near each other: "at most 5 minutes", "up to two hours", "no more than 20 files". */
+const CAPPED = new RegExp(
+  `\\b(?:at\\s+most|up\\s+to|no\\s+more\\s+than|not\\s+more\\s+than|not\\s+(?:over|longer\\s+than)|max(?:imum)?(?:\\s+of)?|within|under|capped\\s+at|limit(?:ed)?\\s+(?:of|to)|(?:a\\s+)?(?:hard\\s+)?(?:cap|limit)\\s+of)\\b[^.;\\n]{0,24}?(?:${AMOUNT})`,
+  'iu',
+);
+const EXPLICIT_AMOUNT = new RegExp(AMOUNT, 'iu');
 /** A named stopping event: the bound ends when something concrete happens. */
 const STOP_EVENT = /\b(?:until|when|once|after|before|at)\s+(?:the|a|an|this|that|its|their|my|our)\s+\S+/iu;
 /** What an undo clause may hold and still say nothing: "TBD", "n/a", "unknown", "?", nothing at all. */
@@ -109,7 +119,11 @@ const boundValue = (line: string): string =>
 
 /** One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". */
 const isRealLimit = (value: string): boolean =>
-  value !== '' && !NO_BOUND.test(value) && !VAGUE_BOUND.test(value) && (QUANTITY.test(value) || STOP_EVENT.test(value));
+  value !== '' &&
+  !NO_BOUND.test(value) &&
+  // An explicit cap is read on its own: "at most 5 minutes or until we know the answer" stops at 5 minutes whatever the rest says.
+  (CAPPED.test(value) ||
+    (!VAGUE_BOUND.test(value) && (EXPLICIT_AMOUNT.test(value) || QUANTITY.test(value) || STOP_EVENT.test(value))));
 
 /**
  * The `Bound` section says a bound: at least one of its lines, read without list marker or label, is words that are not

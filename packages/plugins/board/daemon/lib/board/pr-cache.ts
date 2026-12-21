@@ -38,7 +38,7 @@ import {
 import { lastSentBackMs, mergedBefore } from './lane-facts.ts';
 import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
-import { prHistory, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
+import { prHistory, provisionalPr, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
 
 /**
  * How often an unchanged OPEN PR's `polledAt` is rewritten. A poll that learns nothing new does not write the
@@ -306,6 +306,25 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   // A row linked again for the spec that stands whose PR GitHub says merged BEFORE that link is the older version's merge: it is
   // dropped (the older row keeps the record), never counted as the revised spec's build.
   const allChanges = polled.filter(change => {
+    // A row linked again for the revised spec must come from the branch the task keeps: a poll that names another branch removes it
+    // (the older version's row stays as the record), so that PR's merge or checks never reach this spec's build.
+    const kept = next.links.branch;
+    if (
+      change.link.reassociatedAt !== undefined &&
+      change.link.headRefName !== undefined &&
+      kept !== null &&
+      change.link.headRefName !== kept
+    ) {
+      next = withEvent(
+        next,
+        {
+          type: 'note',
+          text: `PR #${String(change.link.number)} was opened from ${change.link.headRefName}, not the task's kept branch ${kept}: it is not linked again for spec version ${String(next.work?.spec?.version ?? 1)}`,
+        },
+        context,
+      );
+      return false;
+    }
     if (!staleRelink(change.link)) return true;
     next = withEvent(
       next,
@@ -319,7 +338,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   });
   const prs = allChanges.map(change => change.link);
   // Every row is kept fresh (it is the record), but only the PRs of the spec that stands nudge, trigger and move the task.
-  const changes = allChanges.filter(change => prCoversSpec(change.link, next.work));
+  const changes = allChanges.filter(change => prCoversSpec(change.link, next.work) && !provisionalPr(change.link));
   const linksChanged = prs.length !== prHistory(next).length || prs.some((pr, index) => pr !== prHistory(next)[index]);
   if (linksChanged) next = { ...next, links: { ...next.links, prs } };
   const nudges: PrNudge[] = [];
