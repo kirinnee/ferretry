@@ -164,8 +164,8 @@ export class CiReader {
         raw => {
           const entry = classifyCheckRun(raw);
           if (entry.kind === 'bad') return undefined;
-          // A GitHub Actions job's own check run is dropped on purpose: its job is read from the run.
-          return entry.kind === 'actions' ? { id: entry.id } : { id: entry.check.id, item: entry.check };
+          // A GitHub Actions job's own check run is kept: it is a run the head has (`newestPerCheck` counts it once with its job).
+          return { id: entry.check.id, item: entry.check };
         },
       ),
     ]);

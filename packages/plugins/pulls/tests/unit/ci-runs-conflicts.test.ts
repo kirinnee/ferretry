@@ -116,6 +116,16 @@ describe('ciRuns says what a pull request’s own answer holds about its base', 
     });
   });
 
+  test('a GitHub Actions check run is seen too, even when the workflow run list names nothing', async () => {
+    const actions = seeded('dirty', {
+      runs: [],
+      checks: [ghCheck({ id: 5, name: 'unit', app: 'github-actions', status: 'queued', conclusion: null })],
+    });
+    expect(await (await boot(actions)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { seen: true } });
+    const onlyListed = seeded('dirty', { runs: [ghRun({ id: 3, created: 100, started: null })], checks: [] });
+    expect(await (await boot(onlyListed)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { seen: true } });
+  });
+
   test('a check run of another CI is seen whether it began or is still waiting', async () => {
     const began = seeded('dirty', { runs: [], checks: [ghCheck({ id: 5, name: 'ext', start: 3, end: 9 })] });
     const waiting = seeded('dirty', {

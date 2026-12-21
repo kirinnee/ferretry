@@ -119,19 +119,18 @@ export function readJob(raw: unknown): ActionsJobInput | undefined {
   };
 }
 
-/** What one entry of a check-run list is: unreadable, a GitHub Actions job's own check run (dropped on purpose), or another CI's. */
+/** What one entry of a check-run list is: unreadable, a GitHub Actions job's own check run, or another CI's (each with what it says). */
 export type CheckRunEntry =
   | { readonly kind: 'bad' }
-  | { readonly kind: 'actions'; readonly id: number }
+  | { readonly kind: 'actions'; readonly check: CheckRunInput }
   | { readonly kind: 'check'; readonly check: CheckRunInput };
 
 export function classifyCheckRun(raw: unknown): CheckRunEntry {
   const parsed = CheckPayload.safeParse(raw);
   if (!parsed.success) return { kind: 'bad' };
   const check = parsed.data;
-  if (check.app?.slug === 'github-actions') return { kind: 'actions', id: check.id };
   return {
-    kind: 'check',
+    kind: check.app?.slug === 'github-actions' ? 'actions' : 'check',
     check: {
       id: check.id,
       name: check.name,
