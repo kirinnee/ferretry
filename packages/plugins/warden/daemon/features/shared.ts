@@ -154,6 +154,7 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     resume: automaticResume,
     stopIf,
+    endSurvivor,
     startStopped,
   } = createWardenRemedies({
     ferrets,
@@ -265,6 +266,7 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     automaticResume,
     stopIf,
+    endSurvivor,
     startStopped,
     launches,
     launchKey,

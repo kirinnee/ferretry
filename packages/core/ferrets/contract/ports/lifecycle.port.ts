@@ -310,6 +310,17 @@ export interface StopOnly {
   readonly confirm?: () => Promise<boolean>;
 }
 
+/**
+ * What {@link LifecycleApi.endSurvivor} found, judged inside the ferret's own queue:
+ *
+ * - `gone`: nothing of that launch is alive for this ferret (the common answer), or no runner reads it;
+ * - `moved`: the ferret is live again (a new life); nothing was touched;
+ * - `declined`: the caller's `confirm` said no, threw or was too slow; nothing was touched;
+ * - `stopped`: the pane was alive, was stopped, and is gone now;
+ * - `survived`: the pane was stopped and is STILL alive.
+ */
+export type SurvivorOutcome = 'gone' | 'moved' | 'declined' | 'stopped' | 'survived';
+
 /** Starting, stopping, resuming, adopting and moving a ferret: the lifecycle the Ferrets service owns. */
 export interface LifecycleApi {
   /**
@@ -332,6 +343,19 @@ export interface LifecycleApi {
    * CONDITIONAL, decided inside the ferret's own queue right before anything is done ({@link StopOnly}).
    */
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
+  /**
+   * Ends the pane of a ferret whose stop FINISHED (the record is `stopped` and holds no pane handle) but whose pane is
+   * still alive. `launch` is the pane handle the caller saw (`ferret.stop_intent`'s `launch`). Judged inside the ferret's
+   * own queue; the pane must be alive FOR THIS FERRET (another ferret's pane behind a reused id is `gone`), and `confirm`
+   * is asked only once a live pane is proved. Writes no cause, changes no record, starts nothing ({@link SurvivorOutcome}).
+   * Rejects when the runner cannot say.
+   */
+  endSurvivor(
+    ferret: FerretId,
+    launch: string,
+    reason: string,
+    confirm?: () => Promise<boolean>,
+  ): Promise<SurvivorOutcome>;
   /**
    * Revives a stopped ferret with its conversation. `message` is recorded in its history; delivering it into the
    * conversation is the Conversation's.

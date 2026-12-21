@@ -13,8 +13,11 @@
  * was attempted. A stop settles the ferret `stopped` only after its harness has been stopped, so a stop Ferrets REJECTED
  * (the harness or runner failed, nothing was killed) leaves exactly a ferret the registry still shows live.
  *
- * OUT OF SCOPE (a declared GAP, follow-up in Ferrets): a stop that REPORTS SUCCESS while its pane survives. Ferrets has no
- * positive proof of the end to read, so this piece covers the failure Ferrets itself reported and nothing else.
+ * A STOP THAT ONLY LOOKS FINISHED. A stop that REPORTED SUCCESS settles the record `stopped` and drops its pane handle, so
+ * the registry cannot say the pane lived on. The watch keeps the launch (the pane handle), and when the registry says
+ * `ended` the check asks Ferrets once to end THAT pane (`endSurvivor`): Ferrets proves, inside the ferret's own queue,
+ * that the pane is alive FOR THIS FERRET (a pane id another ferret now holds reads as gone), asks `confirm` only then,
+ * stops it and reads it again. Every refusal below holds for this path too; `gone` (the common answer) is silent.
  *
  * WHAT IT NEVER DOES, each a refusal with its own test:
  *
@@ -45,6 +48,8 @@ export const STOP_CHECK_GRACE_MS = 30_000;
 
 /** The reason the second stop is recorded with. */
 export const STOP_CHECK_REASON = 'still running after its stop';
+/** The reason a pane a finished stop left alive is ended with. */
+export const STOP_CHECK_SURVIVOR_REASON = 'its pane was still alive after its stop finished';
 
 /** The most stops watched at once; the oldest is forgotten past it (a watch is only ever a reason to look). */
 const MAX_WATCHES = 200;
@@ -69,13 +74,24 @@ export interface StopCheckPorts {
    * Why a person's hands are on the ferret (so it must not be stopped), or `undefined`. A check that cannot be made, a
    * surface that cannot be read and a read that takes too long all answer a reason (fail closed).
    */
-  held(ferret: string): Promise<string | undefined>;
+  held(ferret: string, stopped: boolean): Promise<string | undefined>;
   /**
    * The Warden's stop through Ferrets, recorded as a Warden act, ONLY while the ferret is still in `launch`: `confirm` is
    * asked inside Ferrets' queue for that ferret right before the stop, and a `false` leaves the ferret untouched.
    * Rejects when Ferrets rejected the stop.
    */
   stopIf(ferret: string, launch: string, reason: string, confirm: () => Promise<boolean>): Promise<StopCheckStopped>;
+  /**
+   * Ends the pane of a ferret whose stop FINISHED but whose pane may still be alive (`gone`: it is not; `moved`: the ferret
+   * is live again; `declined`: `confirm` said no; `stopped`/`survived`: the pane was alive and was stopped, and is gone
+   * or still there). `confirm` is asked inside Ferrets' queue, only once a live pane is proved. Rejects when Ferrets cannot say.
+   */
+  endSurvivor(
+    ferret: string,
+    launch: string,
+    reason: string,
+    confirm: () => Promise<boolean>,
+  ): Promise<'gone' | 'moved' | 'declined' | 'stopped' | 'survived'>;
   /** Tell the lead (or the owner's quiet notice): once per cause key. */
   lead(request: LeadRequest): Promise<LeadOutcome>;
   journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
@@ -159,7 +175,9 @@ export class WardenStopCheck {
 
   private async one(ferret: string, watch: Watch, flight: Flight): Promise<void> {
     if (!(await this.ports.allowed().catch(() => false))) return;
-    if ((await this.ports.look(ferret)) !== 'live' || this.ports.launchedSince(ferret, watch.at)) return;
+    const seen = await this.ports.look(ferret);
+    if ((seen !== 'live' && seen !== 'ended') || this.ports.launchedSince(ferret, watch.at)) return;
+    if (seen === 'ended') return await this.survivor(ferret, watch, flight);
     // Everything above awaited. The stop is CONDITIONAL on the launch the original stop was of, and Ferrets asks `confirm`
     // inside that ferret's own queue right before acting: everything is judged again there, with nothing able to
     // complete in between.
@@ -203,15 +221,64 @@ export class WardenStopCheck {
   }
 
   /**
+   * A stop that finished: is its pane still alive? Ferrets answers, and asks `confirm` only for a pane it proved alive for
+   * this ferret. Quiet unless a person holds the screen, the pane was ended (journal) or it would not end (the lead is told).
+   */
+  private async survivor(ferret: string, watch: Watch, flight: Flight): Promise<void> {
+    const said: { verdict?: Verdict; asked: boolean } = { asked: false };
+    const confirm = async (): Promise<boolean> => {
+      said.asked = true;
+      said.verdict = await this.again(ferret, watch, flight, 'ended');
+      return said.verdict === undefined;
+    };
+    let outcome: 'gone' | 'moved' | 'declined' | 'stopped' | 'survived' | undefined;
+    let failure: string | undefined;
+    try {
+      outcome = await this.ports.endSurvivor(ferret, watch.launch, STOP_CHECK_SURVIVOR_REASON, confirm);
+    } catch (error) {
+      failure = reasonOf(error);
+    }
+    flight.superseded = true;
+    // A yes that was dropped (a deadline, a throw inside Ferrets) ended nothing: the launch is not spent.
+    const approved = said.asked && said.verdict === undefined;
+    if (!approved) this.spent.delete(ferret);
+    if (failure !== undefined) {
+      this.ports.journal.record('fleet.warden_stop_check_failed', { sessionId: ferret, why: failure });
+      if (approved) await this.tell(ferret, watch.at, { code: 'failed', reason: failure });
+      return;
+    }
+    if (outcome === 'moved') this.ports.journal.record('fleet.warden_stop_check_moved', { sessionId: ferret });
+    else if (outcome === 'declined') {
+      if (said.verdict?.kind === 'held') {
+        this.ports.journal.record('fleet.warden_stop_check_held', { sessionId: ferret, why: said.verdict.why });
+        await this.tell(ferret, watch.at, { code: 'held', reason: said.verdict.why });
+      }
+    } else if (outcome === 'stopped' && approved)
+      this.ports.journal.record('fleet.warden_stop_check_survivor_ended', { sessionId: ferret });
+    else if (outcome === 'survived' && approved) {
+      const reason = 'its pane was still alive after the Warden ended it';
+      this.ports.journal.record('fleet.warden_stop_check_unfinished', { sessionId: ferret, why: reason });
+      await this.tell(ferret, watch.at, { code: 'failed', reason });
+    }
+  }
+
+  /**
    * The last look, inside Ferrets' queue: `undefined` means go ahead (and the launch is then spent, so the stop this makes
    * is never watched). Anything unproved is a no.
    */
-  private async again(ferret: string, watch: Watch, flight: Flight): Promise<Verdict | undefined> {
+  private async again(
+    ferret: string,
+    watch: Watch,
+    flight: Flight,
+    expected: StopCheckLook = 'live',
+  ): Promise<Verdict | undefined> {
     if (flight.superseded) return { kind: 'quiet' };
     if (!(await this.ports.allowed().catch(() => false))) return { kind: 'quiet' };
-    if ((await this.ports.look(ferret)) !== 'live' || this.ports.launchedSince(ferret, watch.at))
+    if ((await this.ports.look(ferret)) !== expected || this.ports.launchedSince(ferret, watch.at))
       return { kind: 'quiet' };
-    const held = await this.ports.held(ferret).catch(() => 'whether a person holds it could not be checked');
+    const held = await this.ports
+      .held(ferret, expected === 'ended')
+      .catch(() => 'whether a person holds it could not be checked');
     if (held !== undefined) return { kind: 'held', why: held };
     // A newer stop or a launch may have been heard while the reads above awaited.
     if (flight.superseded) return { kind: 'quiet' };

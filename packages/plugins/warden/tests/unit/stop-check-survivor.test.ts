@@ -1,0 +1,275 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { LeadRequest } from '../../daemon/lib/index.ts';
+import { STOP_CHECK_GRACE_MS, STOP_CHECK_SURVIVOR_REASON, WardenStopCheck } from '../../daemon/lib/index.ts';
+
+const START = Date.parse('2026-12-21T12:00:00.000Z');
+
+type Outcome = 'gone' | 'moved' | 'declined' | 'stopped' | 'survived';
+
+/**
+ * A stop that FINISHED (the registry says `ended`) whose pane may still be alive, over a fake Ferrets that judges the pane
+ * the way the real `endSurvivor` does: the ferret first, then whether the pane is alive, then the caller's own `confirm`.
+ */
+function subject(options: { readonly pane?: 'alive' | 'gone' | 'stubborn' } = {}) {
+  const world = {
+    now: START,
+    allowed: true,
+    look: 'ended' as 'ended' | 'live' | 'unknown',
+    pane: options.pane ?? 'alive',
+    relaunchedAt: undefined as number | undefined,
+    hold: undefined as string | undefined,
+    holdFails: false,
+    ferretsFails: false,
+    leadFails: false,
+    answers: undefined as Outcome | undefined,
+    asked: [] as { ferret: string; launch: string; reason: string }[],
+    holdsRead: [] as { ferret: string; stopped: boolean }[],
+    confirmed: [] as boolean[],
+    told: [] as LeadRequest[],
+    journal: [] as string[],
+    secondStops: 0,
+    /** Runs inside Ferrets' queue once the pane is proved alive, before `confirm` is asked. */
+    inQueue: undefined as (() => void) | undefined,
+  };
+  const check: WardenStopCheck = new WardenStopCheck({
+    allowed: async () => world.allowed,
+    look: async () => world.look,
+    launchedSince: (_ferret, ms) => (world.relaunchedAt ?? Number.NEGATIVE_INFINITY) > ms,
+    held: async (ferret, stopped) => {
+      world.holdsRead.push({ ferret, stopped });
+      if (world.holdFails) throw new Error('unreadable');
+      return world.hold;
+    },
+    endSurvivor: async (ferret, launch, reason, confirm) => {
+      world.asked.push({ ferret, launch, reason });
+      if (world.ferretsFails) throw new Error('the runner cannot say');
+      if (world.answers !== undefined) return world.answers;
+      if (world.pane === 'gone') return 'gone';
+      world.inQueue?.();
+      const yes = await confirm();
+      world.confirmed.push(yes);
+      if (!yes) return 'declined';
+      world.secondStops += 1;
+      // Ferrets announces `ferret.stop_intent` for a stop; the survivor stop says none, so nothing is watched again.
+      return world.pane === 'stubborn' ? 'survived' : 'stopped';
+    },
+    stopIf: async () => {
+      throw new Error('a finished stop is never stopped again through the live-ferret path');
+    },
+    lead: async request => {
+      if (world.leadFails) throw new Error('mailbox down');
+      world.told.push(request);
+      return 'lead';
+    },
+    journal: { record: type => world.journal.push(type) },
+    nowMs: () => world.now,
+  });
+  const pass = (ms: number) => {
+    world.now += ms;
+  };
+  return { world, check, pass };
+}
+
+describe('the stop check after a stop that only looks finished', () => {
+  it('should end a pane that is still alive once, naming the launch it was of', async () => {
+    // Arrange
+    const { world, check, pass } = subject();
+    check.stopping('a', 'stop', 'pane-7');
+
+    // Act
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    // Assert
+    should(world.asked).deepEqual([{ ferret: 'a', launch: 'pane-7', reason: STOP_CHECK_SURVIVOR_REASON }]);
+    should(world.secondStops).equal(1);
+    should(world.holdsRead).deepEqual([{ ferret: 'a', stopped: true }]);
+    should(world.journal).containEql('fleet.warden_stop_check_survivor_ended');
+    should(world.told).deepEqual([]);
+  });
+
+  it('should say nothing at all when the pane is gone, which is the usual case', async () => {
+    const { world, check, pass } = subject({ pane: 'gone' });
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.asked).have.length(1);
+    should(world.holdsRead).deepEqual([]);
+    should(world.journal).deepEqual([]);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should not ask before the grace has run out', async () => {
+    const { world, check, pass } = subject();
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS - 1);
+    await check.check();
+    should(world.asked).deepEqual([]);
+    should(check.watching).equal(1);
+  });
+
+  it('should tell the lead once when the pane will not end, and never try a third time', async () => {
+    const { world, check, pass } = subject({ pane: 'stubborn' });
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+    // The survivor stop is not itself watched: a later tick finds nothing owed.
+    pass(STOP_CHECK_GRACE_MS * 3);
+    await check.check();
+
+    should(world.secondStops).equal(1);
+    should(world.journal).containEql('fleet.warden_stop_check_unfinished');
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'failed', reason: 'its pane was still alive after the Warden ended it' },
+    });
+  });
+
+  it('should leave a pane a person holds, and tell the lead once', async () => {
+    const { world, check, pass } = subject();
+    world.hold = 'someone has a terminal of it open';
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.journal).containEql('fleet.warden_stop_check_held');
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'held', reason: 'someone has a terminal of it open' },
+    });
+  });
+
+  it('should leave a pane whose hold could not be checked, saying so', async () => {
+    const { world, check, pass } = subject();
+    world.holdFails = true;
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'held', reason: 'whether a person holds it could not be checked' },
+    });
+  });
+
+  it('should do nothing while the Warden is off or may not stop alone', async () => {
+    const { world, check, pass } = subject();
+    world.allowed = false;
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+    should(world.asked).deepEqual([]);
+  });
+
+  it('should do nothing when the ferret launched again after its stop', async () => {
+    const { world, check, pass } = subject();
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    world.relaunchedAt = world.now;
+    await check.check();
+    should(world.asked).deepEqual([]);
+  });
+
+  it('should do nothing when the ferret cannot be read', async () => {
+    const { world, check, pass } = subject();
+    world.look = 'unknown';
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+    should(world.asked).deepEqual([]);
+  });
+
+  it('should not end a pane whose ferret became live again while Ferrets looked', async () => {
+    const { world, check, pass } = subject();
+    // The registry flips to live after the first look and before Ferrets asks `confirm`: the last look says no, quietly.
+    world.inQueue = () => {
+      world.look = 'live';
+    };
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.confirmed).deepEqual([false]);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should be quiet but journal a ferret that moved to another launch', async () => {
+    const { world, check, pass } = subject();
+    world.answers = 'moved';
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+    should(world.journal).deepEqual(['fleet.warden_stop_check_moved']);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should journal and tell nobody when Ferrets cannot say whether the pane lives', async () => {
+    const { world, check, pass } = subject();
+    world.ferretsFails = true;
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+    should(world.journal).deepEqual(['fleet.warden_stop_check_failed']);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should tell the lead when the pane was approved for ending but Ferrets then failed', async () => {
+    const { world, pass } = subject();
+    // confirm said yes, then the stop itself rejects.
+    const throwing = new WardenStopCheck({
+      allowed: async () => true,
+      look: async () => 'ended',
+      launchedSince: () => false,
+      held: async () => undefined,
+      endSurvivor: async (_ferret, _launch, _reason, confirm) => {
+        await confirm();
+        throw new Error('the runner refused');
+      },
+      stopIf: async () => 'stopped',
+      lead: async request => {
+        world.told.push(request);
+        return 'lead';
+      },
+      journal: { record: type => world.journal.push(type) },
+      nowMs: () => world.now,
+    });
+    throwing.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await throwing.check();
+    should(world.journal).deepEqual(['fleet.warden_stop_check_failed']);
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'failed', reason: 'the runner refused' },
+    });
+  });
+
+  it('should keep the launch unspent after a yes Ferrets dropped, so a later stop of it is watched again', async () => {
+    const { world, check, pass } = subject();
+    world.answers = 'declined';
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+    should(world.told).deepEqual([]);
+    check.stopping('a', 'stop', 'pane-7');
+    should(check.watching).equal(1);
+  });
+
+  it('should not watch the same launch again once its pane was ended', async () => {
+    const { world, check, pass } = subject();
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+    should(world.secondStops).equal(1);
+    check.stopping('a', 'stop', 'pane-7');
+    should(check.watching).equal(0);
+  });
+});

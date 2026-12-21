@@ -90,6 +90,7 @@ import type {
   StartRequest,
   StartReservation,
   StopOnly,
+  SurvivorOutcome,
 } from '../port.ts';
 import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
@@ -1135,6 +1136,40 @@ export class FakeFerrets implements FerretsApi {
       throw new Error('the harness could not stop the ferret');
     }
     this.setState(ferret, 'stopped');
+  }
+  /** The panes still alive after a finished stop (TEST ONLY: see {@link leavePane}), by ferret. */
+  readonly #panes = new Map<FerretId, { readonly launch: string; stubborn: boolean }>();
+  /** Every pane `endSurvivor` stopped, in order. */
+  readonly survivorStops: { readonly ferret: FerretId; readonly reason: string }[] = [];
+  /**
+   * TEST ONLY: the ferret's last stop finished but its pane is still alive. `stubborn` means a stop of the pane leaves it
+   * alive (it `survived`).
+   */
+  leavePane(ferret: FerretId, options: { readonly stubborn?: boolean } = {}): void {
+    this.#panes.set(ferret, { launch: this.launchOf(ferret), stubborn: options.stubborn === true });
+  }
+  /** TEST ONLY: whether the pane left by {@link leavePane} is still alive. */
+  paneAlive(ferret: FerretId): boolean {
+    return this.#panes.has(ferret);
+  }
+  async endSurvivor(
+    ferret: FerretId,
+    launch: string,
+    reason: string,
+    confirm?: () => Promise<boolean>,
+  ): Promise<SurvivorOutcome> {
+    return await this.exclusive(ferret, async () => {
+      const current = this.#ferrets.get(ferret);
+      if (current === undefined) return 'gone';
+      if (current.state !== 'stopped') return 'moved';
+      const pane = this.#panes.get(ferret);
+      if (pane === undefined || pane.launch !== launch) return 'gone';
+      if (confirm !== undefined && (await confirm().catch(() => false)) !== true) return 'declined';
+      this.survivorStops.push({ ferret, reason });
+      if (pane.stubborn) return 'survived';
+      this.#panes.delete(ferret);
+      return 'stopped';
+    });
   }
   async resume(
     ferret: FerretId,

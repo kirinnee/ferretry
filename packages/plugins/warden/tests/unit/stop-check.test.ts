@@ -104,6 +104,7 @@ function subject(ferrets: readonly string[] = ['a']) {
       if (!world.ignores.has(ferret)) world.states.set(ferret, 'ended');
       return 'stopped';
     },
+    endSurvivor: async () => 'gone',
     lead: async request => {
       if (world.leadFails) throw new Error('mailbox down');
       world.told.push(request);

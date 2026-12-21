@@ -10,11 +10,15 @@ function register({
   ferrets,
   nowMs,
   stopIf,
+  endSurvivor,
   ladderHeld,
   boundedHold,
   currentConfig,
   late,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'ladderHeld' | 'boundedHold' | 'currentConfig'> & {
+}: Pick<
+  WardenContext,
+  'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'endSurvivor' | 'ladderHeld' | 'boundedHold' | 'currentConfig'
+> & {
   readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop'>;
 }) {
   const stopCheck = new WardenStopCheck({
@@ -29,7 +33,8 @@ function register({
     },
     launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
-    held: async ferret => await boundedHold(ladderHeld(ferret)),
+    held: async (ferret, stopped) => await boundedHold(ladderHeld(ferret, stopped)),
+    endSurvivor: async (ferret, launch, reason, confirm) => await endSurvivor(ferret, launch, reason, confirm),
     stopIf: async (ferret, launch, reason, confirm) => await stopIf(ferret, launch, reason, confirm),
     lead: async request => await late.leadTeller.tell(request),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },

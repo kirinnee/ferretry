@@ -16,6 +16,7 @@ import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
 import { InstallReadings } from './install-readings.ts';
 import type { FerretsService } from './service.ts';
 import { stopOnly } from './stop-only.ts';
+import { endSurvivor } from './survivor-stop.ts';
 import type { StartGate } from './start-gate.ts';
 
 /**
@@ -82,6 +83,7 @@ const NOT_A_MOVER = 'a move names who moved it as owner, session:<ferret id> or 
 const NO_ORIGIN = 'a launch must say who it is for: its origin is missing or not one of person, daemon or agent';
 const NOT_THE_WARDEN = 'only the Warden is recorded as the Warden';
 const NOT_THE_WARDEN_REPLACE = 'only the Warden replaces a live pane';
+const NOT_THE_WARDEN_SURVIVOR = 'only the Warden ends a pane a finished stop left alive';
 const NOT_THE_WARDEN_LABEL = 'only the Warden starts a ferret under its own label';
 /** A plugin's start never runs code on another computer: only an admitted person's own request (the route) holds the authority for that. */
 const NOT_A_PLUGINS_MACHINE_START =
@@ -249,6 +251,30 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
         launch,
         ...(confirm === undefined ? {} : { confirm: confirm as () => Promise<boolean> }),
       });
+    },
+    // The Warden's alone: it ends a pane a FINISHED stop left alive. Like a stop, it is recorded as the caller's own act and
+    // can never weaken an earlier stop (it writes no cause); the pane is judged for THIS ferret inside its own queue.
+    endSurvivor: async (ferret, launch, reason, confirm) => {
+      if (!warden) throw new ApiError(403, NOT_THE_WARDEN_SURVIVOR, 'forbidden');
+      if (typeof launch !== 'string' || launch === '' || (confirm !== undefined && typeof confirm !== 'function'))
+        throw new ApiError(
+          400,
+          'a survivor stop names a launch and, optionally, a confirm function',
+          'invalid_request',
+        );
+      return await endSurvivor(
+        {
+          exclusive: (id, work) => service.exclusive(id, work),
+          get: id => service.get(id),
+          runner: id => service.core.ports.runner(id),
+          withinDeadline: (answer, late) => service.withinDeadline(answer, late, 2_000),
+          history: async (id, type, data) => await service.core.ports.history?.(id, type, data),
+        },
+        ferret,
+        launch,
+        reason,
+        confirm,
+      );
     },
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.
