@@ -6,6 +6,13 @@ import { chromium, type Browser } from 'playwright-core';
 import should from 'should';
 import { loginEvidenceSource, recogniseLogin } from '../../../daemon/challenges/recognise.ts';
 import { OriginFence, type FenceSession } from '../../../daemon/worker/origin-fence.ts';
+import { inputLocatorOf } from '../../../daemon/worker/adapters/input-locator.ts';
+import {
+  InputFrameSessions,
+  observeInputFields,
+  typeInputFields,
+  type InputSubject,
+} from '../../../daemon/target/lib/fields.ts';
 
 let browser: Browser;
 let trap: ReturnType<typeof Bun.serve>;
@@ -90,11 +97,70 @@ describe('password origin fence in real Chrome', () => {
         [session('octo'), [0]],
         [`<main><p>octo</p><p>Signed in as <span>octo</span></p></main>${session('other-person')}`, []],
         [`${session('octo')}${session('other-person')}`, []],
+        [`${session('octo')}<nav aria-label="Session"><p>Signed in as other-person</p></nav>`, []],
         ['<p>octo</p><a href="/logout">Sign out</a>', []],
       ] as const) {
         await page.setContent(markup);
         const answer = await page.evaluate(`(${loginEvidenceSource(['octo'])})()`);
         should(recogniseLogin(answer)?.accounts).eql(expected);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  it('rechecks the approved identity in the worker write after the same document changes accounts', async () => {
+    const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(approved);
+      const cdp = await context.newCDPSession(page);
+      for (const identity of ['octo', 'other-person', 'ambiguous']) {
+        await page.setContent(
+          '<nav aria-label="Account"><p>Signed in as <span id="identity">octo</span></p><a href="/logout">Sign out</a></nav><form onsubmit="event.preventDefault(); document.body.dataset.submitted = \'yes\'"><input id="next" type="password" autocomplete="new-password"><button>Save</button></form>',
+        );
+        const subject: InputSubject = {
+          pageId: 'change',
+          page: {
+            locator: selector => inputLocatorOf(page.locator(selector)),
+            isClosed: () => page.isClosed(),
+            url: () => page.url(),
+            title: () => page.title(),
+            mainFrame: () => page.mainFrame(),
+            frames: () => page.frames(),
+          },
+          cdp: {
+            page: async () => cdp as never,
+            frame: async () => {
+              throw new Error('no child frames');
+            },
+          },
+          sessions: new InputFrameSessions(),
+          wait: async ms => await Bun.sleep(ms),
+        };
+        const seen = await observeInputFields(subject, [
+          { id: 'next', target: { kind: 'selector', selector: '#next' } },
+        ]);
+        if (!seen.ok) throw new Error('the fixture field was not observed');
+        // Keep the document, field node and destination unchanged; only the account evidence changes while the write queues.
+        if (identity === 'other-person')
+          await page.locator('#identity').evaluate(node => {
+            node.textContent = 'other-person';
+          });
+        if (identity === 'ambiguous')
+          await page.locator('body').evaluate(node => {
+            node.insertAdjacentHTML('beforeend', '<nav aria-label="Session"><p>Signed in as other-person</p></nav>');
+          });
+        const expected = { ...seen.facts, sessionAccount: 'octo' };
+        const result = await typeInputFields(
+          subject,
+          expected,
+          [{ field: 'next', text: 'throwaway-fixture-value' }],
+          true,
+        );
+        should(result).equal(identity === 'octo' ? 'typed' : 'target_changed');
+        should(await page.locator('#next').inputValue()).equal(identity === 'octo' ? 'throwaway-fixture-value' : '');
+        should(await page.locator('body').getAttribute('data-submitted')).equal(identity === 'octo' ? 'yes' : null);
       }
     } finally {
       await context.close();
