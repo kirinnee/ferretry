@@ -17,8 +17,8 @@ export const ASK_AHEAD_MS = 30 * 60 * 1_000;
 export const BUZZ_AT_MS = 10 * 60 * 1_000;
 
 /** The refresher's three groups, in the order they are walked and listed. */
-export const ASK_GROUPS = ['agent', 'tool', 'mcp'] as const;
-export type AskGroup = (typeof ASK_GROUPS)[number];
+const ASK_GROUPS = ['agent', 'tool', 'mcp'] as const;
+type AskGroup = (typeof ASK_GROUPS)[number];
 
 /** One renewal that needs a person: names and instants only, never a token or a command's output. */
 export interface AskItem {
