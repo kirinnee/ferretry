@@ -1,28 +1,29 @@
-# Claude on Amazon Bedrock: global 5.6 ids and US cross-region 5.5 inference profiles.
+# Claude on Amazon Bedrock, through the US cross-region inference profiles (us.anthropic.…).
 # In another geography, override this file in config/models/amazon-bedrock.yaml with the eu., au., jp. or global. ids.
 label: Amazon Bedrock
 docs: https://code.claude.com/docs/en/amazon-bedrock
 verified: '2026-12-21'
 unverified:
-  - "The 5.6 prices are Anthropic's published global list prices; this cloud provider's own 5.6 price table and regional availability have not been verified."
-  - The 5.5 ids are the us. inference profiles; a login whose AWS_REGION is outside the US needs the matching eu., au., jp. or global. prefix.
+  - 'Opus 5.6 requires up to 30-day prompt and response retention with aws_review unless AWS or Anthropic confirms zero-retention eligibility; Bedrock rejects requests when neither applies.'
+  - "The 5.6 prices apply Anthropic's documented 10% regional premium to its verified global list prices; AWS's own 5.6 price table and regional availability have not been verified."
+  - The ids are the us. inference profiles; a login whose AWS_REGION is outside the US needs the matching eu., au., jp. or global. prefix.
   - 'Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.'
-  - "The 5.5 prices are Bedrock's US regional ones (10% above its global endpoint), matching the us. ids."
+  - "The prices are Bedrock's US regional ones (10% above its global endpoint), matching the us. ids."
 customIds: true
 claude:
   tiers:
-    opus: global.anthropic.claude-opus-5-6
+    opus: us.anthropic.claude-opus-5-6
     sonnet: us.anthropic.claude-sonnet-5-5
     haiku: us.anthropic.claude-haiku-5-5
   models:
-    - id: global.anthropic.claude-opus-5-6
+    - id: us.anthropic.claude-opus-5-6
       price:
         provider: anthropic
-        input: 4
-        output: 20
-        cacheRead: 0.2
-        cacheWrite5m: 5
-        cacheWrite1h: 8
+        input: 4.4
+        output: 22
+        cacheRead: 0.22
+        cacheWrite5m: 5.5
+        cacheWrite1h: 8.8
         source: https://platform.claude.com/docs/en/about-claude/pricing
         verified: '2026-12-21'
       label: Opus 5.6
@@ -61,14 +62,14 @@ claude:
       context: 1000000
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: high
-    - id: global.anthropic.claude-sonnet-5-6
+    - id: us.anthropic.claude-sonnet-5-6
       price:
         provider: anthropic
-        input: 2
-        output: 10
-        cacheRead: 0.1
-        cacheWrite5m: 2.5
-        cacheWrite1h: 4
+        input: 2.2
+        output: 11
+        cacheRead: 0.11
+        cacheWrite5m: 2.75
+        cacheWrite1h: 4.4
         source: https://platform.claude.com/docs/en/about-claude/pricing
         verified: '2026-12-21'
       label: Sonnet 5.6

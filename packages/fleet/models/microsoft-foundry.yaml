@@ -19,7 +19,7 @@ claude:
         cacheWrite1h: 8
         source: https://platform.claude.com/docs/en/about-claude/pricing
         verified: '2026-10-20'
-      label: Opus 5.6 (your Opus deployment)
+      label: Opus (your Opus deployment)
       tier: best
       context: 1000000
       efforts: [low, medium, high, xhigh, max]

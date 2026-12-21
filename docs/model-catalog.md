@@ -155,7 +155,7 @@ Codex, run both:
 
 The Anthropic catalog defaults to **Opus 5.6** (`claude-opus-5-6`), with 1M context, `medium`
 default effort and `low`, `medium`, `high`, `xhigh`, `max` efforts. Sonnet 5.6 is listed with the same
-context and efforts, but the Sonnet tier stays on 5.5. Opus 5.5 and Fable 5.2 remain selectable.
+context and efforts, but the Sonnet tier stays on 5.5. Opus 5.5 stays selectable, and Fable 5.2 is also listed.
 The [model overview](https://platform.claude.com/docs/en/models/overview) and
 [effort guide](https://platform.claude.com/docs/en/build-with-claude/effort) confirm these facts
 (checked December 21, 2026). Mantle keeps Opus 5.5 because its model list does not yet name a 5.6 id;
@@ -392,6 +392,5 @@ changes nothing.
 - **Mantle, Vertex regional and Azure Data Zone premiums** are not in the prices (`unverified:` says which).
 - **A browser tab older than this daemon cannot read its pricing view.** The view is strict and now carries
   `modelCatalogRates`; the hosted app deploys before any release does, so this is a stale tab — reload it.
-- **Bedrock's 5.6 ids use the global inference profiles; its 5.5 ids use US profiles** (`us.anthropic.…`).
-  A login whose `AWS_REGION` is outside the US needs matching `eu.`, `au.`, `jp.` or `global.` ids for
-  those older models, in `config/models/amazon-bedrock.yaml`.
+- **Bedrock ids are the US inference profiles** (`us.anthropic.…`). A login whose `AWS_REGION` is outside
+  the US needs the `eu.`, `au.`, `jp.` or `global.` ids, in `config/models/amazon-bedrock.yaml`.
