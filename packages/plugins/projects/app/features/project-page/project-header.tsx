@@ -56,7 +56,7 @@ export function ProjectHeader({
         />
         <HeaderFacts project={project} />
       </div>
-      <div className="flex flex-wrap items-start gap-md">
+      <div className="flex min-w-0 max-w-full flex-wrap items-start gap-md">
         <button
           className="kt-btn kt-btn--sm"
           type="button"
@@ -75,7 +75,7 @@ export function ProjectHeader({
             Edit lanes
           </button>
         )}
-        <div className="grid shrink-0 justify-items-start gap-1">
+        <div className="grid min-w-0 max-w-full justify-items-start gap-1">
           <button
             className="kt-btn min-h-[44px] max-w-full justify-center"
             style={{ height: 'auto' }}
