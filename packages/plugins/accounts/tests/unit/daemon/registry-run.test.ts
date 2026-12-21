@@ -193,6 +193,7 @@ describe('constrained npm account use', () => {
       NPM_CONFIG_USERCONFIG: '/scratch/run1/npmrc',
       NPM_CONFIG_GLOBALCONFIG: '/scratch/run1/global-npmrc',
       NPM_CONFIG_IGNORE_SCRIPTS: 'true',
+      NPM_CONFIG_FETCH_RETRIES: '0',
       NPM_CONFIG_REGISTRY: 'https://registry.npmjs.org/',
       NPM_TOKEN_0: TOKEN,
     });

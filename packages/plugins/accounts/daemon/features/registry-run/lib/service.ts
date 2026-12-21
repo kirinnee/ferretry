@@ -102,6 +102,8 @@ export class RegistryRunService {
         NPM_CONFIG_USERCONFIG: `${folder.path}/npmrc`,
         NPM_CONFIG_GLOBALCONFIG: `${folder.path}/global-npmrc`,
         NPM_CONFIG_IGNORE_SCRIPTS: 'true',
+        // npm retries unknown transport errors; a boundary refusal must surface immediately, without retry delays.
+        NPM_CONFIG_FETCH_RETRIES: '0',
         NPM_CONFIG_REGISTRY: `https://${registry}/`,
         [npmTokenVariable(0)]: token,
       };
