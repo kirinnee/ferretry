@@ -558,6 +558,7 @@ export function snippetOf(text: string, at: number, length: number): string {
  * secrets known NOW (the way the chat's own rows are masked) and only then decides: a row is a hit only if the words are in the
  * MASKED text, so searching for a secret's value finds nothing, and no snippet holds one.
  */
+// read-scoped: none — masks every candidate row through maskedRecord before it matches or builds a snippet, so no unmasked text is read or shown
 export async function searchOf(
   deps: OlderDeps,
   ferret: string,

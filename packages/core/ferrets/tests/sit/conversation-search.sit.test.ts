@@ -3,11 +3,11 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { systemClock } from '@ferretry/kernel/host';
 import { openLocalWorkerDb } from '@ferretry/kernel/worker-db';
-import { createTailLogWriter } from '../../../../core/ferrets/daemon/lib/tail-log/writer.ts';
-import { TAIL_LOG_SCHEMA } from '../../../../core/ferrets/daemon/lib/tail-log/schema.ts';
-import { systemClock } from '../../../../core/kernel/host/adapters/clock.ts';
-import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
+import { createTailLogWriter } from '../../daemon/lib/tail-log/writer.ts';
+import { TAIL_LOG_SCHEMA } from '../../daemon/lib/tail-log/schema.ts';
+import { testDaemon } from '../../../kernel/testing/test-daemon.ts';
 
 setDefaultTimeout(120_000);
 

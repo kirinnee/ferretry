@@ -35,6 +35,7 @@ export default {
         after: async (ferret, after, max) => (await f.ferrets.tailAfter?.(ferret as FerretId, after, max)) ?? absent,
         around: async (ferret, place, before, after) =>
           (await f.ferrets.tailAround?.(ferret as FerretId, place, before, after)) ?? absent,
+        // read-scoped: none — forwards the query to the Tail port and returns what it answers; reads no text
         search: async (ferret, query) => (await f.ferrets.tailSearch?.(ferret as FerretId, query)) ?? absent,
       },
       exists: async ferret => {

@@ -173,6 +173,7 @@ export function olderRoutes({ reads, redaction, exists }: OlderRoutesDeps): {
       if (!answer.ok) throw failed(answer);
       return jsonResponse(answer.value);
     },
+    // read-scoped: none — the route only parses the query and delegates to searchOf, which masks every row before it matches
     search: async call => {
       const q = queryValue(call.request, 'q') ?? '';
       if (q.trim() === '' || q.length > MAX_QUERY)

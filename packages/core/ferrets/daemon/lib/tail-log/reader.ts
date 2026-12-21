@@ -91,6 +91,7 @@ export const SEARCH_HITS = 50;
  * and JSON-escaped. SQLite folds ASCII case only, so a query with other letters is narrowed by its longest run of 3 or more ASCII
  * characters, or by nothing. It can only keep too many rows, never drop a real hit.
  */
+// read-scoped: none — a pure narrowing of the query to a prefilter string; it reads no stored text
 export function searchNeedle(text: string): string | undefined {
   // The runs of ASCII characters of the query, in order (a code unit above 127 ends one).
   const runs: string[] = [];
@@ -249,6 +250,7 @@ export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLo
       const limit = Math.max(1, Math.min(PAGE_RECORDS, Math.floor(max)));
       return await rowsAbove(db, ferret, after, limit);
     },
+    // read-scoped: none — hands raw rows to the Conversation daemon, which masks every one before it matches or shows text; the host reader never shows text
     search: async (ferret, query) => {
       const at = query.before ?? { epoch: TOP, seq: TOP };
       const window = await db.read<unknown>(WINDOW_SQL, [ferret, at.epoch, at.seq]);
