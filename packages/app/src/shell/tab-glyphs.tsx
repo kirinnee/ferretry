@@ -93,7 +93,10 @@ const STATUS: Readonly<Record<TabStatusKind, { readonly Mark: Icon; readonly wor
 /** The word for a status, for a tooltip or a screen reader. */
 export const statusWord = (status: TabStatusKind): string => STATUS[status].word;
 
-/** The trailing mark: its shape and colour for the status, and the word as its accessible name. */
+/**
+ * The trailing mark: its shape and colour for the status. It is drawn, not read: the tab's own button carries the word
+ * (`aria-description`), so a tab's accessible NAME stays its title ("dev", never "dev Idle") for a screen reader, a test and a voice command.
+ */
 export function TabStatus({ tab }: { readonly tab: PhoneTab }) {
   const status = statusOf(tab);
   const { Mark, word, tone } = STATUS[status];
@@ -101,9 +104,8 @@ export function TabStatus({ tab }: { readonly tab: PhoneTab }) {
     <span
       className="inline-flex shrink-0 items-center"
       data-tab-status={status}
-      role="img"
-      aria-label={word}
-      title={word}
+      data-status-word={word}
+      aria-hidden="true"
     >
       <Mark aria-hidden="true" size={12} className={tone} />
     </span>

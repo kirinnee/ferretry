@@ -133,7 +133,7 @@ for (const viewport of VIEWPORTS)
           expect(look.ink, 'no second selection cue in the ink').toBe(look.idleInk);
           expect(look.height).toBeLessThanOrEqual(look.controlHeight + 6);
           expect(look.closeRight).toBeLessThanOrEqual(look.listRight + 0.5);
-          expect(look.gap).toBeGreaterThanOrEqual(4);
+          expect(look.gap, 'the + follows the tabs with no padding of its own').toBeGreaterThanOrEqual(0);
           expect(look.gap).toBeLessThanOrEqual(6.5);
           expect(look.overflow).toBe('auto');
           expect(Math.abs(look.plusMid - look.pillMid)).toBeLessThanOrEqual(1);

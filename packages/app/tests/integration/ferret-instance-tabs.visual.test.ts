@@ -95,7 +95,7 @@ describe('T6 instance tabs', () => {
         const facts = await tab.evaluate(() => ({
           pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
           rowHeight: (document.querySelector('[data-side-tab-row]') as HTMLElement).getBoundingClientRect().height,
-          ended: document.querySelector('[data-tab-status="ended"]')?.getAttribute('aria-label') ?? '',
+          ended: document.querySelector('[data-tab-status="ended"]')?.getAttribute('data-status-word') ?? '',
           inUse: document.querySelectorAll('[data-tab-status="working"]').length,
           pills: document.querySelectorAll('[data-instance-pill]').length,
         }));

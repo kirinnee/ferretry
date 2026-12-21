@@ -71,7 +71,10 @@ describe('what a tab says it is doing', () => {
         'terminals.terminals:z',
       ].map(key => {
         const found = must(mark(key), key);
-        return [found.getAttribute('aria-label'), found.querySelector('svg')?.getAttribute('class')?.split(' ')[1]];
+        return [
+          found.getAttribute('data-status-word'),
+          found.querySelector('svg')?.getAttribute('class')?.split(' ')[1],
+        ];
       });
       expect(shapes.map(([word]) => word)).toEqual(['Working', 'Needs you', 'Error', 'Idle', 'Ended']);
       // five different icons: the word never rests on colour alone
@@ -97,6 +100,18 @@ describe('what a tab says it is doing', () => {
           ?.getAttribute('data-tab-glyph'),
         'a panel’s own tab draws its panel’s icon',
       ).toBe('files');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('keeps a tab’s accessible name its title and says the status in its description', async () => {
+    const view = await mount(render());
+    try {
+      const tab = must(view.container.querySelector('[data-phone-chip="browsers.browser:b"]'), 'tab');
+      expect(tab.getAttribute('aria-description')).toBe('Needs you');
+      expect(tab.querySelector('[data-tab-status]')?.getAttribute('aria-hidden')).toBe('true');
+      expect(tab.textContent).toBe('Claims');
     } finally {
       await view.unmount();
     }

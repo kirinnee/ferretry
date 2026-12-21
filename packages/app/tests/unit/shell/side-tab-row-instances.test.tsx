@@ -32,9 +32,10 @@ describe('instance tabs in the tab row', () => {
       const ended = must(view.container.querySelector('[data-phone-chip="terminals.terminals:b"]'), 'ended tab');
       // Assert
       expect(used.getAttribute('title')).toBe('dev · Working · Opened by Kit · in use');
-      expect(used.querySelector('[data-tab-status="working"]')?.getAttribute('aria-label')).toBe('Working');
+      expect(used.querySelector('[data-tab-status="working"]')?.getAttribute('data-status-word')).toBe('Working');
+      expect(used.getAttribute('aria-description')).toBe('Working · Opened by Kit · in use');
       expect(ended.getAttribute('title')).toBe('build · Ended · ended');
-      expect(ended.querySelector('[data-tab-status="ended"]')?.getAttribute('aria-label')).toBe('Ended');
+      expect(ended.querySelector('[data-tab-status="ended"]')?.getAttribute('data-status-word')).toBe('Ended');
     } finally {
       await view.unmount();
     }

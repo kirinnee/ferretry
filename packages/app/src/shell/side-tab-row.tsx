@@ -159,6 +159,9 @@ export function SideTabRow({
                   title={[tab.label, instance ? statusWord(statusOf(tab)) : '', note]
                     .filter(part => part !== '')
                     .join(' · ')}
+                  {...(instance
+                    ? { 'aria-description': [statusWord(statusOf(tab)), note].filter(part => part !== '').join(' · ') }
+                    : {})}
                   onClick={() => onSelect(tab.key)}
                   onKeyDown={onKeyDown}
                   ref={element => {
