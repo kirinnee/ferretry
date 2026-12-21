@@ -318,7 +318,10 @@ export function reflexAssess(
     ages.counterAdvance,
     subprocessRunning ? 0 : Number.POSITIVE_INFINITY,
   );
-  const quietSeconds = Math.min(strongQuietSeconds, ages.paneChange);
+  // The screen counts as moving only when the WORK on it moved (`lastMeaningfulPaneAt`): a retry or a nudge repainting the
+  // composer or the status line is no life sign. A look with no screen text falls back to the raw digest.
+  const paneAge = track.meaningfulPaneKey === undefined ? ages.paneChange : ages.meaningfulPane;
+  const quietSeconds = Math.min(strongQuietSeconds, paneAge);
   const nudged = track.nudgedAt !== undefined || !nudgeAllowed;
   if (nudged && strongQuietSeconds >= settings.frozenAfterSeconds)
     return { verdict: 'frozen', quietSeconds, strongQuietSeconds };
