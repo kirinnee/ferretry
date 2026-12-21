@@ -125,10 +125,17 @@ export function recordSamples(
     const key = historyKey(repo, check.name);
     const held = next[key] ?? [];
     const id = `${check.jobId ?? check.runId}.${check.attempt}`;
-    if (held.some(sample => sample.id === id)) continue;
-    next[key] = [...held, { id, run: check.runMs, queued: check.queuedMs, ended }]
-      .sort((a, b) => a.ended - b.ended)
-      .slice(-MAX_SAMPLES);
+    const sample = { id, run: check.runMs, queued: check.queuedMs, ended };
+    const known = held.find(each => each.id === id);
+    if (
+      known !== undefined &&
+      known.run === sample.run &&
+      known.queued === sample.queued &&
+      known.ended === sample.ended
+    )
+      continue;
+    // A run GitHub reports again with other times (an updated check run) replaces what was kept of it.
+    next[key] = [...held.filter(each => each.id !== id), sample].sort((a, b) => a.ended - b.ended).slice(-MAX_SAMPLES);
   }
   return next;
 }
@@ -153,20 +160,31 @@ export function githubNow(checks: readonly CiCheckTiming[]): number | undefined 
   return parsed.length === 0 ? undefined : Math.max(...parsed);
 }
 
-/** The checks of one head that are hung or queued past their usual, each with its episode key. */
+/**
+ * How an episode names a repository: by the GitHub id the pull request answer gives (a rename or a transfer keeps it, so one pull
+ * request is one episode whatever it is called), and by its lower-cased name only when the answer does not say.
+ */
+export const episodeRepo = (repo: string, answer: Extract<CiRunsRead, { kind: 'read' }>): string =>
+  answer.pull?.repoId === undefined ? repo : `id:${answer.pull.repoId}`;
+
+/**
+ * The checks of one head that are hung or queued past their usual, each with its episode key. `repo` names the samples;
+ * `keyRepo` names the repository in the key ({@link episodeRepo}).
+ */
 export function waitsOf(
   repo: string,
   number: number,
   sha: string,
   checks: readonly CiCheckTiming[],
   history: CiMemory['history'],
+  keyRepo: string = repo,
 ): readonly CiWait[] {
   const waits: CiWait[] = [];
   const now = githubNow(checks);
   if (now === undefined) return waits;
   for (const check of checks) {
     const samples = history[historyKey(repo, check.name)];
-    const key = (kind: string): string => `${kind}|${repo}#${number}|${sha}|${check.name}`;
+    const key = (kind: string): string => `${kind}|${keyRepo}#${number}|${sha}|${check.name}`;
     if (check.status === 'running') {
       // Hung is said only of the ONLY run of its name on the head (any state, either list): with a re-run or another copy there
       // is no telling which one this is, and no verdict is late, never early. No GitHub start, no verdict either.
@@ -206,7 +224,7 @@ export function conflictKey(
   number: number,
   answer: Extract<CiRunsRead, { kind: 'read' }>,
 ): string | undefined {
-  return conflicting(answer) ? `conflict|${repo}#${number}|${answer.sha}` : undefined;
+  return conflicting(answer) ? `conflict|${episodeRepo(repo, answer)}#${number}|${answer.sha}` : undefined;
 }
 
 /**

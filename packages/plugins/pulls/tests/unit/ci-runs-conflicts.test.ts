@@ -94,6 +94,27 @@ describe('ciRuns says what a pull request’s own answer holds about its base', 
     expect(await (await boot(seeded('clean'))).ciRuns(PROJECT, REPO, { pr: 7 })).not.toHaveProperty('pull.open');
   });
 
+  test('the repository id the answer gives (a rename keeps it); none, or not a positive integer, is left out (r19)', async () => {
+    const github = seeded('clean');
+    github.set(`${BASE}/pulls/7`, {
+      number: 7,
+      head: { sha: SHA },
+      base: { ref: 'main', repo: { id: 42 } },
+      mergeable_state: 'clean',
+    });
+    expect(await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { repoId: 42 } });
+    for (const repo of [undefined, { id: 'x' }, { id: 0 }]) {
+      const odd = seeded('clean');
+      odd.set(`${BASE}/pulls/7`, {
+        number: 7,
+        head: { sha: SHA },
+        base: { ref: 'main', repo },
+        mergeable_state: 'clean',
+      });
+      expect(await (await boot(odd)).ciRuns(PROJECT, REPO, { pr: 7 })).not.toHaveProperty('pull.repoId');
+    }
+  });
+
   test('a base the answer does not name is left out', async () => {
     const github = seeded('dirty');
     github.set(`${BASE}/pulls/7`, { number: 7, head: { sha: SHA }, mergeable_state: 'dirty', base: {} });

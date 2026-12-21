@@ -38,7 +38,7 @@ describe('the usual time of a check', () => {
     should(usualOf(samples(1, 2, 3, 4, 5, 6), 'queued')).equal(3);
   });
 
-  it('should learn only from a check that passed and has ended, once per run and attempt', () => {
+  it('should learn only from a check that passed and has ended, once per run and attempt, as GitHub last told it (r19)', () => {
     // Arrange
     const reads = [
       passed('integration', 10 * MIN, { jobId: 7 }),
@@ -56,7 +56,7 @@ describe('the usual time of a check', () => {
 
     // Assert
     should(history['h|o/r|integration']).eql([
-      { id: '7.1', run: 10 * MIN, queued: 0, ended: Date.parse(at(10 * MIN)) },
+      { id: '7.1', run: 99 * MIN, queued: 0, ended: Date.parse(at(10 * MIN)) },
     ]);
     should(history['h|o/r|lint']).eql([{ id: '4.2', run: 2 * MIN, queued: 0, ended: Date.parse(at(10 * MIN)) }]);
   });

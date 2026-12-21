@@ -31,6 +31,7 @@ import {
   conflictNotice,
   decodeCiMemory,
   encodeCiMemory,
+  episodeRepo,
   failedNames,
   historyKey,
   recordSamples,
@@ -99,10 +100,11 @@ const standing = (session: WardenSessionView | undefined): session is WardenSess
   session.config.label !== WARDEN_LABEL &&
   session.config.wardenLineage !== true;
 
-/** What one pull request's read gave: its checks that failed, for the base rule. */
+/** What one pull request's read gave: its checks that failed, for the base rule, and how an episode names its repository. */
 interface Failing {
   readonly pull: CiPull;
   readonly names: ReadonlySet<string>;
+  readonly repoKey: string;
 }
 
 /** A pull request as Board's `prIdentity` names it: one spelling of its repository, and its number. */
@@ -254,8 +256,15 @@ export class WardenCiWaits {
         // A pull request whose ferret has ended has no wait to name but the conflict: nobody is stuck on its checks.
         if (!running) continue;
         memory = { ...memory, history: recordSamples(memory.history, repoOf(pull), answer.checks) };
-        failing.push({ pull, names: failedNames(answer.checks) });
-        for (const wait of waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, memory.history)) {
+        failing.push({ pull, names: failedNames(answer.checks), repoKey: episodeRepo(repoOf(pull), answer) });
+        for (const wait of waitsOf(
+          repoOf(pull),
+          pull.number,
+          answer.sha,
+          answer.checks,
+          memory.history,
+          episodeRepo(repoOf(pull), answer),
+        )) {
           if (told.has(wait.key)) continue;
           const facts = {
             kind: wait.kind,
@@ -373,9 +382,14 @@ export class WardenCiWaits {
       const read = await view.read(each, { pr: each.number });
       if (read.kind === 'read' && openOn(read)) history = recordSamples(history, repoOf(each), read.checks);
     }
-    const wait = waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, history).find(
-      each => each.kind === 'hung' && each.key === key,
-    );
+    const wait = waitsOf(
+      repoOf(pull),
+      pull.number,
+      answer.sha,
+      answer.checks,
+      history,
+      episodeRepo(repoOf(pull), answer),
+    ).find(each => each.kind === 'hung' && each.key === key);
     if (wait === undefined) return undefined;
     return {
       sessionId: pull.holder,
@@ -418,13 +432,15 @@ export class WardenCiWaits {
     for (const entries of groups.values()) {
       const candidates = widelyFailing(entries.map(entry => entry.names));
       const reader = entries[0]?.pull;
-      if (reader === undefined || reader.base === undefined || candidates.length === 0) continue;
+      const repoKey = entries[0]?.repoKey;
+      if (reader === undefined || repoKey === undefined || reader.base === undefined || candidates.length === 0)
+        continue;
       const base = reader.base;
       const answer = await view.read(reader, { branch: base });
       if (answer.kind !== 'read') continue;
       const onBase = failedNames(answer.checks);
       for (const check of candidates.filter(name => onBase.has(name))) {
-        const key = `base|${repoOf(reader)}|${base}|${answer.sha}|${check}`;
+        const key = `base|${repoKey}|${base}|${answer.sha}|${check}`;
         if (told.has(key)) continue;
         const facts = { kind: 'base_broken', repo: repoOf(reader), check };
         spent(
@@ -454,12 +470,19 @@ export class WardenCiWaits {
       if (answer.kind !== 'read' || !openOn(answer)) continue;
       if (answer.pull?.base !== undefined && answer.pull.base !== base) continue;
       const names = failedNames(answer.checks);
-      entries.push({ pull, names, evidence: { ...evidenceOf(pull, answer, check), fails: names.has(check) } });
+      entries.push({
+        pull,
+        names,
+        repoKey: episodeRepo(repoOf(pull), answer),
+        evidence: { ...evidenceOf(pull, answer, check), fails: names.has(check) },
+      });
     }
     const reader = entries[0]?.pull;
-    if (reader === undefined || !widelyFailing(entries.map(entry => entry.names)).includes(check)) return undefined;
+    const repoKey = entries[0]?.repoKey;
+    if (reader === undefined || repoKey === undefined) return undefined;
+    if (!widelyFailing(entries.map(entry => entry.names)).includes(check)) return undefined;
     const onBase = await view.read(reader, { branch: base });
-    if (onBase.kind !== 'read' || `base|${repo}|${base}|${onBase.sha}|${check}` !== key) return undefined;
+    if (onBase.kind !== 'read' || `base|${repoKey}|${base}|${onBase.sha}|${check}` !== key) return undefined;
     const failed = onBase.checks.find(each => each.name === check && each.status === 'failed');
     if (failed === undefined) return undefined;
     const qualifying = entries.filter(entry => entry.names.has(check)).map(entry => entry.pull);

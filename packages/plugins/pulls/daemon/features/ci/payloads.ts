@@ -169,6 +169,14 @@ export function openOf(body: unknown): boolean | undefined {
   return typeof state === 'string' && state !== '' ? state === 'open' : undefined;
 }
 
+/** The GitHub id of the repository a pull request answer merges into (`base.repo.id`), which a rename or transfer keeps. */
+export function repoIdOf(body: unknown): number | undefined {
+  const base = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).base : undefined;
+  const repo = typeof base === 'object' && base !== null ? (base as Record<string, unknown>).repo : undefined;
+  const id = typeof repo === 'object' && repo !== null ? (repo as Record<string, unknown>).id : undefined;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
 /** The base branch a pull request answer names (`base.ref`), or `undefined`. */
 export function baseRefOf(body: unknown): string | undefined {
   const base = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).base : undefined;

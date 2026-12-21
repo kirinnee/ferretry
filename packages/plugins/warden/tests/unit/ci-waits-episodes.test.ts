@@ -806,3 +806,74 @@ describe('the message itself is compared, byte for byte, before it is sent', () 
     should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
   });
 });
+
+describe('a past run GitHub corrects, and a repository renamed (r19)', () => {
+  it('should drop a hung report when a run its usual time came from is reported again with another end', async () => {
+    const passing = (duration: number): CiRunsRead => ({
+      kind: 'read',
+      sha: 'b'.repeat(40),
+      checks: [
+        check('integration', 'passed', {
+          runId: 100,
+          start: clock(0).start,
+          end: clock(duration).end,
+          runMs: duration,
+        }),
+      ],
+    });
+    const build = (cachedDuration: number) => {
+      const m = machine();
+      const history = samples(10 * MIN)
+        .slice(0, 4)
+        .map((sample, index) => (index < 2 ? sample : { ...sample, run: 60 * MIN }));
+      m.state.ciMemory = encodeCiMemory({
+        history: {
+          'h|o/r|integration': [
+            ...history,
+            { id: '100.1', run: cachedDuration, queued: 0, ended: Date.parse(clock(cachedDuration).end ?? '') },
+          ],
+        },
+        told: [],
+      });
+      m.state.pulls = [pull(6), pull(7)];
+      m.state.reads = {
+        'pr:6': passing(10 * MIN),
+        'pr:7': {
+          kind: 'read',
+          sha: SHA,
+          checks: [check('integration', 'running', { runId: 101, start: clock(0).start, live: true }), clock(25 * MIN)],
+        },
+      };
+      return m;
+    };
+    // The control: with the corrected run read from the start, nothing is hung.
+    const control = build(60 * MIN);
+    control.state.reads['pr:6'] = passing(60 * MIN);
+    await control.look();
+    should(control.mailbox.committed).have.length(0);
+
+    const m = build(10 * MIN);
+    m.state.beforeLead = () => {
+      m.state.reads['pr:6'] = passing(60 * MIN);
+    };
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+  });
+
+  it('should tell one conflict of one pull request and head once, after its repository was renamed', async () => {
+    const m = machine();
+    const read = dirty();
+    const withId: CiRunsRead =
+      read.kind === 'read' && read.pull !== undefined ? { ...read, pull: { ...read.pull, repoId: 42 } } : read;
+    m.state.reads = { 'pr:7': withId };
+    await m.look();
+    should(m.mailbox.committed.map(row => row.ferret)).eql(['worker']);
+
+    m.stop('worker');
+    m.state.pulls = [{ ...pull(7), repo: { owner: 'o', name: 'renamed' }, url: 'https://github.com/o/renamed/pull/7' }];
+    await m.look();
+
+    should(m.mailbox.committed.map(row => row.ferret)).eql(['worker']);
+  });
+});

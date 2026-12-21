@@ -7,6 +7,7 @@ import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts'
 import {
   baseRefOf,
   openOf,
+  repoIdOf,
   classifyCheckRun,
   headShaOf,
   mergeStateOf,
@@ -64,6 +65,8 @@ export interface CiHead {
   readonly base?: string;
   /** For a pull request: whether its answer says it is open (closed and merged are not); absent when it does not say. */
   readonly open?: boolean;
+  /** For a pull request: the GitHub id of its repository (a rename keeps it); absent when the answer does not say. */
+  readonly repoId?: number;
 }
 
 export class CiReader {
@@ -90,12 +93,14 @@ export class CiReader {
     if (sha === undefined) return err(wrong());
     const baseRef = baseRefOf(read.value.body);
     const open = openOf(read.value.body);
+    const repoId = repoIdOf(read.value.body);
     return ok({
       sha,
       ...(isPull
         ? {
             mergeState: mergeStateOf(read.value.body),
             ...(open === undefined ? {} : { open }),
+            ...(repoId === undefined ? {} : { repoId }),
             ...(baseRef === undefined ? {} : { base: baseRef }),
           }
         : {}),
