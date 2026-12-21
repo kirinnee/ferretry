@@ -80,8 +80,6 @@ export class BrowserCapture {
     makeCompositor: () => Promise<Page>,
     private readonly deadline: <T>(work: Promise<T>) => Promise<T>,
     private readonly now: () => number,
-    /** The scale a page is drawn at (1 unless a screen watches it sharply): an agent's clipped screenshot is asked for at CSS size regardless. */
-    private readonly scaleOf: (page: Page) => number = () => 1,
   ) {
     this.pixels = new CapturePixels(makeCompositor);
   }
@@ -323,13 +321,7 @@ export class BrowserCapture {
         fromSurface: true,
         captureBeyondViewport:
           clip.x < 0 || clip.y < 0 || clip.x + clip.w > viewport.clientWidth || clip.y + clip.h > viewport.clientHeight,
-        clip: {
-          x: clip.x + viewport.pageX,
-          y: clip.y + viewport.pageY,
-          width: clip.w,
-          height: clip.h,
-          scale: 1 / this.scaleOf(page),
-        },
+        clip: { x: clip.x + viewport.pageX, y: clip.y + viewport.pageY, width: clip.w, height: clip.h, scale: 1 },
       });
       const after = await fields.scan();
       const stable =
@@ -366,14 +358,9 @@ export class BrowserCapture {
     await this.cleanFrame(page);
   }
 
-  /** `shoot`, when given, runs INSIDE the turn after the epoch is read and before the scan: the picture and its guard share one turn, so no input write interleaves. */
-  private async cleanFrame<T = undefined>(
-    page: Page,
-    event?: { renderedAt: unknown },
-    shoot?: () => Promise<T>,
-  ): Promise<T | undefined> {
+  private async cleanFrame(page: Page, event?: { renderedAt: unknown }): Promise<void> {
     const context = page.context();
-    return await this.pixelTurn(context, async () => {
+    await this.pixelTurn(context, async () => {
       if (this.failedContexts.has(context)) throw new Error('browser capture state unavailable');
       this.watchContext(context);
       const epoch = this.contextEpochs.get(context);
@@ -393,36 +380,9 @@ export class BrowserCapture {
         if (epoch !== this.contextEpochs.get(context) || this.protectedContexts.has(context))
           throw new Error('browser context changed during capture');
       };
-      const taken = await shoot?.();
       if (event === undefined) await window.prime(scan);
       else await window.check(event.renderedAt, scan);
-      return taken;
     });
-  }
-
-  /**
-   * A frame drawn at the page's device scale. Chrome's screencast always sends CSS pixels, whatever the page is emulated at
-   * (measured: 390x700 at 1, 2 and 3), so a sharp frame is a screenshot taken when the screencast says the page changed.
-   * It is held to the same guard as a native frame: a clean field scan must already cover the moment BEFORE the picture was
-   * asked for, and a second one must complete AFTER it came back (`renderedAt` is that earlier moment, the scan runs later).
-   * A page that holds a sensitive field takes the frozen, masked path below, exactly as a native frame does.
-   */
-  /** A page with a filled sensitive field, or a protected one, is always drawn from the guard's own screenshot (at its real scale), never from a screencast frame. */
-  paintsOwnPixels(page: Page): boolean {
-    const context = page.context();
-    return this.sensitiveContexts.has(context) || this.protectedContexts.has(context);
-  }
-
-  async sharpFrame(page: Page): Promise<string> {
-    if (this.paintsOwnPixels(page)) return await this.frame(page, '');
-    const session = await this.session(page);
-    const asked = { renderedAt: 0 as unknown };
-    const shot = await this.cleanFrame(page, asked, async () => {
-      asked.renderedAt = this.now() / 1000;
-      return await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
-    });
-    if (shot === undefined) throw new Error('the sharp frame was not taken');
-    return shot.data;
   }
 
   async frame(page: Page, nativePixels: string, renderedAt?: unknown): Promise<string> {
