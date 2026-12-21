@@ -296,7 +296,6 @@ export class CodexTranscriptParser implements TranscriptParser {
         events.push({
           ...codexMetadata(record, payload, 'system', context),
           kind: 'settings',
-          ...(recordType === 'turn_context' ? {} : { checkpoint: true as const }),
           settings: { model, reasoningEffort, ...(serviceTier === undefined ? {} : { serviceTier }) },
         });
       }

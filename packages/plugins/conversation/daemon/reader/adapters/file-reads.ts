@@ -255,10 +255,7 @@ export class FileTranscriptReads
       const tail = await readTranscriptTail(where.source, where.token, ferret, limit, DEFAULT_MAX_STEP_BYTES).catch(
         () => undefined,
       );
-      if (tail === undefined) return { kind: 'unreadable' };
-      // The file's own conversation id comes with the read: a caller that proves a position in a file proves it is THAT file.
-      const conversation = await this.#conversation(ferret, where);
-      return conversation === undefined ? { kind: 'read', ...tail } : { kind: 'read', ...tail, conversation };
+      return tail === undefined ? { kind: 'unreadable' } : { kind: 'read', ...tail };
     }
     return await this.#tail(ferret, where, limit);
   }

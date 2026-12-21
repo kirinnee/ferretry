@@ -89,8 +89,7 @@ function world(manualDeadlines = false) {
     hooksNow: async () => [],
     ensureHome: async () => {},
     poolHistory: async () => undefined,
-    rollouts: { launched: async () => true, committedLength: async () => undefined },
-    uncommitted: new Set<string>(),
+    rollouts: { launched: async () => {} },
     options: {},
   } as unknown as HarnessContext);
   const spec = { ferret: 'f1', folder: '/work', home: '/home/f1', parts: [] } as unknown as LaunchSpec;

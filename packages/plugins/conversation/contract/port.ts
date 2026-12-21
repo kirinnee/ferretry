@@ -78,8 +78,7 @@ export interface ConversationApi extends MailboxApi {
    * The ONE shell tool call the ferret is waiting on (its Claude permission prompt), read from the tail of its own
    * transcript: id, tool and `command`, masked. `undefined` when none is waiting, when it cannot be told which one (two
    * waiting, or the waiting one is not the newest call) or when the transcript cannot be read. The Warden's alone
-   * (`conversationFor`); the only way Warden reads a tool call's input, and never a whole tail. Optional (additive). A Codex PANE
-   * ferret is answered too (by turn, for an `exec_command` call; `pendingToolUseIn`); a protocol ferret is not read from here.
+   * (`conversationFor`); the only way Warden reads a tool call's input, and never a whole tail. Optional (additive).
    */
   pendingToolUse?(ferret: FerretId): Promise<PendingToolUse | undefined>;
   /**

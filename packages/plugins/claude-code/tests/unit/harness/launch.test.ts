@@ -16,11 +16,7 @@ import {
   API_KEY_SEED_SHELL,
 } from '../../../daemon/lib/harness/api-key-seed.ts';
 import { parseEntries, parseEntry, parseUsage } from '../../../daemon/lib/harness/transcript.ts';
-import {
-  CLAUDE_AUTO_COMPACT_WINDOW,
-  CLAUDE_PROMPTS_SEEN,
-  fixedLayer,
-} from '../../../daemon/lib/harness/fixed-layer.ts';
+import { CLAUDE_PROMPTS_SEEN, fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { CLAUDE_COMPACTION_HOOKS } from '../../../daemon/lib/harness/compaction.ts';
 import { withSignalHooks } from '../../../daemon/lib/harness/signal-hook.ts';
 import { readdirSync } from 'node:fs';
@@ -113,7 +109,6 @@ describe('homeText', () => {
       should(overlay).eql({
         permissions: { defaultMode: mode },
         remoteControlAtStartup: false,
-        autoCompactWindow: CLAUDE_AUTO_COMPACT_WINDOW,
         ...(permissionMode === 'skip'
           ? { skipDangerousModePermissionPrompt: true }
           : { skipAutoPermissionPrompt: true }),
