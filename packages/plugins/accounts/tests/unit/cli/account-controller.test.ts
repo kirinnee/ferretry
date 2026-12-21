@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { AccountController } from '../../../cli/lib/account-controller.ts';
 import { FyHttpError } from '../../../cli/shell.ts';
+import { IMPORT_MAX_BYTES, IMPORT_TOO_LARGE_WORDS } from '../../../contract/routes/index.ts';
 import { DAMAGED, LIST, accountPorts, rejection, type RigOptions } from './accounts-rig.ts';
 
 const PASSWORD = 'correct horse battery';
@@ -399,6 +400,20 @@ describe('AccountController and a damaged store', () => {
 });
 
 describe('AccountController importFile', () => {
+  it('should request a bounded read and refuse an oversized file before staging it', async () => {
+    const { ports, gateway } = rig();
+    const reads: unknown[] = [];
+    const controller = new AccountController({
+      ...ports,
+      readRecipe: async (path, limit) => {
+        reads.push([path, limit]);
+        return 'x'.repeat(IMPORT_MAX_BYTES + 1);
+      },
+    });
+    await should(controller.importFile('export.csv')).be.rejectedWith(IMPORT_TOO_LARGE_WORDS);
+    should(reads).eql([['export.csv', IMPORT_MAX_BYTES + 1]]);
+    should(gateway.calls).eql([]);
+  });
   it('should read the file here, stage its text, and list the logins without any value, pointing at the app to save', async () => {
     const { controller, gateway, said, reads } = rig({
       recipeFiles: { 'export.csv': 'name,url,username,password\nGitHub,github.com,octo,pw-github-1234' },

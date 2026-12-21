@@ -13,6 +13,7 @@ import {
   type ImportId,
   type ImportPreview,
   ImportPreviewSchema,
+  ImportListSchema,
   type ImportResult,
   ImportResultSchema,
   StageImportRequestSchema,
@@ -251,6 +252,11 @@ export async function stageImport(client: AccountsClient, text: string): Promise
   return await ask(client, 'POST /v1/accounts/imports', ImportPreviewSchema, {
     body: StageImportRequestSchema.parse({ text }),
   });
+}
+
+/** Waiting imports include files staged on the host by fy; a paired phone needs no second copy of the file. */
+export async function listImports(client: AccountsClient): Promise<readonly ImportPreview[]> {
+  return (await ask(client, 'GET /v1/accounts/imports', ImportListSchema)).imports;
 }
 
 export async function cancelImport(client: AccountsClient, id: ImportId): Promise<void> {

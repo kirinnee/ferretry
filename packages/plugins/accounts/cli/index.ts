@@ -35,7 +35,7 @@ export default implementCli(manifest, {
       out,
       prompt,
       interactive: io.isTty,
-      readRecipe: recipeReader(ctx as typeof ctx & { readText?: (path: string) => Promise<string> }),
+      readRecipe: recipeReader(ctx),
     };
     const controllers = () => ({
       accounts: new AccountController(ports),

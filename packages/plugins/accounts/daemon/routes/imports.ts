@@ -64,7 +64,7 @@ function mapped(error: unknown): never {
 }
 
 /** The commit's refusal without a proof: the ordinary step-up demand, bound to this selection. */
-function proofDemand(call: Call, subject: `imp_${string}`): ApiResponse {
+function proofDemand(call: Call, subject: `imp_${string}`, summary: string): ApiResponse {
   if (call.governance?.governed !== true)
     return jsonResponse(
       {
@@ -78,7 +78,7 @@ function proofDemand(call: Call, subject: `imp_${string}`): ApiResponse {
     {
       error: 'saving these logins needs a passkey confirmation for exactly this selection',
       code: STEP_UP_REQUIRED_CODE,
-      demand: { capability: 'secrets', axis: 'configure', act: 'import-accounts', subject },
+      demand: { capability: 'secrets', axis: 'configure', act: 'import-accounts', subject, summary },
     } satisfies StepUpRequiredBody,
     403,
   );
@@ -132,7 +132,7 @@ export function importRoutes(imports: AccountImports) {
         );
         return jsonResponse(ImportResultSchema.parse(result));
       } catch (error) {
-        if (error instanceof ImportProofMissing) return proofDemand(call, error.subject);
+        if (error instanceof ImportProofMissing) return proofDemand(call, error.subject, error.summary);
         return mapped(error);
       }
     },

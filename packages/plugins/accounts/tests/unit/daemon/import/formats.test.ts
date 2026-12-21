@@ -45,15 +45,42 @@ describe('csv', () => {
       ['last', '', ''],
     ]);
   });
-  it('should end the last row without a final line break and let an unclosed quote run to the end', () => {
-    should(parseCsv('a,b\n1,"2')).eql([
+  it('should refuse unclosed, embedded and trailing quotes without quoting a cell', () => {
+    for (const text of ['a,b\n1,"private', 'a,b\n1,pri"vate', 'a,b\n1,"private"extra'])
+      should(() => parseCsv(text)).throw(/quot/u);
+    should(parseCsv('a,b\n1,""')).eql([
       ['a', 'b'],
-      ['1', '2'],
+      ['1', ''],
     ]);
   });
 });
 
 describe('readImportFile', () => {
+  it('should reject malformed quoting, duplicate normalized headers and short or wide rows before mapping', () => {
+    for (const text of [
+      'name,url,username,password\nMail,a.example,u,"private',
+      'name,url,username,password, Password \nMail,a.example,u,private,other',
+      'name,url,username,password\nMail,a.example,u',
+      'name,url,username,password\nMail,a.example,u,private,extra',
+      'name,url,username,password,\nMail,a.example,u,private,x',
+    ]) {
+      try {
+        readImportFile(text, 10);
+        should.fail('expected refusal');
+      } catch (error) {
+        should(error).be.instanceOf(ImportFileRefused);
+        should((error as ImportFileRefused).code).equal('malformed_import');
+        should((error as Error).message).not.containEql('private');
+      }
+    }
+  });
+
+  it('should narrow the advertised format to KeePassXC and refuse the unsupported KeePass 1.x header', () => {
+    should(UNKNOWN_FORMAT_WORDS).containEql('KeePassXC CSV');
+    should(() => readImportFile('Account,Login Name,Password,Web Site,Comments\nMail,u,private,a.example,n', 10)).throw(
+      ImportFileRefused,
+    );
+  });
   for (const [format, lines] of Object.entries(FILES)) {
     it(`should tell a ${format} export by its header and map two logins`, () => {
       const file = readImportFile(lines.join('\n'), 100);

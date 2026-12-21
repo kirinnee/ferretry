@@ -72,5 +72,5 @@ export interface AccountPorts {
   readonly prompt: IAccountPrompt;
   /** Whether stdin and stdout are a terminal a person is typing at. */
   readonly interactive: boolean;
-  readonly readRecipe: (file: string) => Promise<string>;
+  readonly readRecipe: (file: string, limitBytes?: number) => Promise<string>;
 }

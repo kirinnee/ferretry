@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AccountIdSchema } from './account-ids.ts';
+import { AccountIdSchema, AccountKeySchema } from './account-ids.ts';
 import { oneLine } from './login-entries.ts';
 
 /**
@@ -19,10 +19,11 @@ export const IMPORT_FORMAT_WORDS: Readonly<Record<ImportFormat, string>> = {
   bitwarden: 'Bitwarden CSV',
   chrome: 'Chrome passwords CSV',
   apple: 'Apple Passwords CSV',
-  keepass: 'KeePass or KeePassXC CSV',
+  keepass: 'KeePassXC CSV',
 };
 
 export const IMPORT_MAX_BYTES = 2 * 1024 * 1024;
+export const IMPORT_TOO_LARGE_WORDS = 'That file is larger than 2 MiB: split the export and import the parts.';
 export const IMPORT_MAX_ROWS = 2_000;
 /** How long a staged import waits in the daemon's memory. */
 export const IMPORT_TTL_MS = 10 * 60 * 1_000;
@@ -37,13 +38,22 @@ export const IMPORT_ERROR_CODES = {
   unknownImport: 'unknown_import',
   badSelection: 'invalid_import_selection',
   stagesFull: 'import_stages_full',
+  stalePreview: 'stale_import_preview',
 } as const;
 
 export const ImportIdSchema = z.string().regex(/^ims_[0-9a-f]{24}$/u, 'an import id is ims_ and 24 hex digits');
 export type ImportId = z.infer<typeof ImportIdSchema>;
 
 /** Why a row cannot be saved, in a fixed word (never a quote of the row). */
-export const ImportRowProblemSchema = z.enum(['password_unusable', 'username_too_long', 'name_missing']);
+export const ImportRowProblemSchema = z.enum([
+  'password_unusable',
+  'username_too_long',
+  'name_missing',
+  'name_too_long',
+  'note_too_long',
+  'seed_unusable',
+  'site_unusable',
+]);
 export type ImportRowProblem = z.infer<typeof ImportRowProblemSchema>;
 
 /** One login in the file, as the owner sees it: names, hosts and flags. No password, no note text, no seed. */
@@ -57,6 +67,8 @@ export const ImportPreviewRowSchema = z.strictObject({
   hasSeed: z.boolean(),
   /** An account with this host and username already exists. */
   duplicateOf: AccountIdSchema.optional(),
+  /** Immutable identity of the account shown, bound to the replacement's passkey. */
+  duplicateKey: AccountKeySchema.optional(),
   problem: ImportRowProblemSchema.optional(),
 });
 export type ImportPreviewRow = z.infer<typeof ImportPreviewRowSchema>;
@@ -82,7 +94,11 @@ export type StageImportRequest = z.infer<typeof StageImportRequestSchema>;
 export const CommitImportRequestSchema = z.strictObject({
   items: z
     .array(
-      z.strictObject({ row: z.number().int().min(0).max(IMPORT_MAX_ROWS), replacePassword: z.boolean().optional() }),
+      z.strictObject({
+        row: z.number().int().min(0).max(IMPORT_MAX_ROWS),
+        replacePassword: z.boolean().optional(),
+        duplicateKey: AccountKeySchema.optional(),
+      }),
     )
     .min(1)
     .max(IMPORT_MAX_ROWS),

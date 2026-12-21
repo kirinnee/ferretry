@@ -41,13 +41,26 @@ export function requestOf(
     choice.ticked.has(row.row) && row.duplicateOf === undefined
       ? [{ row: row.row }]
       : choice.replace.has(row.row) && row.duplicateOf !== undefined
-        ? [{ row: row.row, replacePassword: true }]
+        ? [{ row: row.row, replacePassword: true, duplicateKey: row.duplicateKey }]
         : [],
   );
-  const seeds = choice.seeds
-    ? preview.rows.filter(row => row.hasSeed && items.some(item => item.row === row.row)).length
-    : 0;
-  return { request: { items, seeds: choice.seeds }, accounts: items.length, seeds };
+  const known = new Set<string>();
+  let accounts = 0;
+  let seeds = 0;
+  for (const row of preview.rows) {
+    if (!items.some(item => item.row === row.row)) continue;
+    if (row.duplicateOf !== undefined) {
+      accounts += 1;
+      continue;
+    }
+    const identity =
+      row.host === undefined ? undefined : JSON.stringify([row.host, (row.username ?? '').toLowerCase()]);
+    if (identity !== undefined && known.has(identity)) continue;
+    if (identity !== undefined) known.add(identity);
+    accounts += 1;
+    if (choice.seeds && row.hasSeed) seeds += 1;
+  }
+  return { request: { items, seeds: choice.seeds }, accounts, seeds };
 }
 
 /** The line above the Save button: what the passkey will cover, in the bound summary's own words. */
@@ -57,6 +70,11 @@ export const PROBLEM_WORDS: Readonly<Record<ImportRowProblem, string>> = {
   password_unusable: 'Its password is too short to save here.',
   username_too_long: 'Its username is too long to save here.',
   name_missing: 'It has no name.',
+  name_too_long: 'Its name is too long to save here. Shorten it in the export and try again.',
+  note_too_long:
+    'Its private note is over 4,000 characters. Shorten it in the export and try again; it will never be cut.',
+  seed_unusable: 'Its code seed cannot be imported. Fix or remove that field in the export and try again.',
+  site_unusable: 'Its site cannot be imported. Fix or remove that field in the export and try again.',
 };
 
 export const IMPORT_INTRO =

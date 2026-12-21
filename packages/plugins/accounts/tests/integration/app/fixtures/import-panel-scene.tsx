@@ -34,6 +34,7 @@ const PREVIEW = {
       hasNote: false,
       hasSeed: false,
       duplicateOf: 'OLD',
+      duplicateKey: 'L000000000000000000000001',
     },
     { row: 3, name: 'Short', hasPassword: true, hasNote: false, hasSeed: false, problem: 'password_unusable' },
   ],
@@ -41,6 +42,7 @@ const PREVIEW = {
 
 const client = {
   call: async (route: string) => {
+    if (route === 'GET /v1/accounts/imports') return { v: 1, imports: [PREVIEW] };
     if (route === 'POST /v1/accounts/imports') return PREVIEW;
     if (route === 'DELETE /v1/accounts/imports/:id') return { id: PREVIEW.id, cancelled: true };
     throw new Error(`the picture asks nothing of ${route}`);

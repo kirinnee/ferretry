@@ -25,14 +25,11 @@ import {
   type PromptOrigin,
 } from '@ferretry/app';
 import {
-  PasteRuleStageIdSchema,
-  SignInRuleStageIdSchema,
   STEP_UP_REQUIRED_CODE,
   STEP_UP_ACTS,
+  STEP_UP_SUBJECTS,
   StepUpActSchema,
   StepUpRequiredBodySchema,
-  TaskPlanStageIdSchema,
-  TwoFactorStageIdSchema,
   UNLOCK_REQUIRED_CODE,
 } from '@ferretry/core-gate/contract';
 import { useCallback, useSyncExternalStore } from 'react';
@@ -66,15 +63,16 @@ import { type DaemonConnection, type DaemonId, daemonConnection } from './shell-
 export const PASSKEY_UNREACHABLE =
   'This device cannot reach this machine right now, so it cannot confirm with a passkey.';
 
-/** The staged thing a bound passkey is for, re-read from the shell's plain string (today's stage id schemas). */
-const SubjectSchema = z.union([
-  TwoFactorStageIdSchema,
-  TaskPlanStageIdSchema,
-  SignInRuleStageIdSchema,
-  PasteRuleStageIdSchema,
-]);
-const subjectFor = (act: unknown, subject: unknown) =>
-  (act === STEP_UP_ACTS.loosenConfig ? z.string().min(1).max(256) : SubjectSchema).safeParse(subject);
+/** Each act reads its own subject through Gate's shared contract, never another act's stage. */
+const subjectFor = (act: unknown, subject: unknown) => {
+  const schema =
+    act === STEP_UP_ACTS.loosenConfig
+      ? z.string().min(1).max(256)
+      : typeof act === 'string' && Object.hasOwn(STEP_UP_SUBJECTS, act)
+        ? STEP_UP_SUBJECTS[act as keyof typeof STEP_UP_SUBJECTS]
+        : z.never();
+  return schema.safeParse(subject);
+};
 
 /** The refusal's machine code, read from a copy of its body; anything else reads as none. */
 const codeOf = (body: unknown): unknown =>
@@ -100,7 +98,7 @@ export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
     const { demand } = named.data;
     return {
       kind: 'step-up',
-      act: stepUpAct(demand),
+      act: demand.summary === undefined ? stepUpAct(demand) : `${stepUpAct(demand)}. ${demand.summary}`,
       ...(demand.act === undefined ? {} : { actId: demand.act }),
       ...(demand.subject === undefined ? {} : { subject: demand.subject }),
     };
@@ -192,6 +190,7 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       const connection = connectionOf(daemon);
       if (need.kind === 'unlock') return await unlockGate.require(connection, undefined, gateOrigin(origin));
       const actId = need.actId === undefined ? undefined : StepUpActSchema.safeParse(need.actId);
+      if (actId?.success === false || (actId === undefined && need.subject !== undefined)) return false;
       const subject = need.subject === undefined ? undefined : subjectFor(actId?.data, need.subject);
       if (subject?.success === false) return false;
       return await stepUp.require(

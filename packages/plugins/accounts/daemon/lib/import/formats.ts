@@ -1,5 +1,6 @@
 import {
   type ImportFormat,
+  type ImportRowProblem,
   IMPORT_FORMAT_WORDS,
   IMPORT_FORMATS,
   loginHintSite,
@@ -23,6 +24,7 @@ export interface ImportRow {
   readonly note?: string;
   /** The code seed's own text (an `otpauth://` link or a bare key), still to be parsed when the owner ticks seeds. */
   readonly totp?: string;
+  readonly problem?: ImportRowProblem;
 }
 
 export interface ImportFile {
@@ -33,7 +35,7 @@ export interface ImportFile {
 /** A file that cannot be read, with the sentence the owner is told. */
 export class ImportFileRefused extends Error {
   constructor(
-    readonly code: 'unknown_import_format' | 'import_empty' | 'import_too_many_rows',
+    readonly code: 'unknown_import_format' | 'import_empty' | 'import_too_many_rows' | 'malformed_import',
     message: string,
   ) {
     super(message);
@@ -111,8 +113,26 @@ const oneLine = (value: string | undefined): string | undefined => present(value
 
 /** Reads an export file's text: the format by its header, then one {@link ImportRow} per login row. */
 export function readImportFile(text: string, maxRows: number): ImportFile {
-  const table = parseCsv(text);
+  let table: ReturnType<typeof parseCsv>;
+  try {
+    table = parseCsv(text);
+  } catch {
+    throw new ImportFileRefused(
+      'malformed_import',
+      'The CSV has invalid or unclosed quoting. Export it again and try again.',
+    );
+  }
   const header = (table[0] ?? []).map(cell => cell.trim().toLowerCase());
+  if (new Set(header).size !== header.length || header.some(cell => cell === ''))
+    throw new ImportFileRefused(
+      'malformed_import',
+      'The CSV has duplicate or empty column names. Export it again and try again.',
+    );
+  if (table.slice(1).some(cells => cells.length !== header.length))
+    throw new ImportFileRefused(
+      'malformed_import',
+      'A CSV row has the wrong number of columns. Export it again and try again.',
+    );
   const format = formatOfHeader(header);
   if (format === undefined) throw new ImportFileRefused('unknown_import_format', UNKNOWN_FORMAT_WORDS);
   const columns = COLUMNS[format];
@@ -142,17 +162,17 @@ export function readImportFile(text: string, maxRows: number): ImportFile {
     const host = url === undefined ? undefined : loginHintSite(url);
     const username = oneLine(cell(index.username));
     const name = oneLine(cell(index.name)) ?? host ?? username;
-    if (name === undefined) continue;
     const password = cells[index.password] === '' ? undefined : cells[index.password];
-    const note = cell(index.note);
+    const note = index.note < 0 || cells[index.note] === '' ? undefined : cells[index.note];
     const totp = cell(index.totp);
     rows.push({
-      name,
+      name: name ?? '',
       ...(host === undefined ? {} : { host }),
       ...(username === undefined ? {} : { username }),
       ...(password === undefined || index.password < 0 ? {} : { password }),
       ...(note === undefined ? {} : { note }),
       ...(totp === undefined ? {} : { totp }),
+      ...(url !== undefined && host === undefined ? { problem: 'site_unusable' as const } : {}),
     });
   }
   if (rows.length === 0)

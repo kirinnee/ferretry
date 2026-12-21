@@ -5,7 +5,14 @@
  */
 import { Button } from '@ferretry/app/ui';
 import { type ReactNode, useId, useState } from 'react';
-import { IMPORT_FORMAT_WORDS, type ImportPreview, type ImportResult } from '../../../contract/routes/index.ts';
+import {
+  IMPORT_ERROR_CODES,
+  IMPORT_FORMAT_WORDS,
+  IMPORT_MAX_BYTES,
+  IMPORT_TOO_LARGE_WORDS,
+  type ImportPreview,
+  type ImportResult,
+} from '../../../contract/routes/index.ts';
 import {
   IMPORT_INTRO,
   IMPORT_SEED_NOTE,
@@ -18,7 +25,7 @@ import {
   type ImportChoice,
 } from '../../lib/account-import.ts';
 import { Check, Plus } from '../../shell.tsx';
-import { cancelImport, commitImport, stageImport, type AccountsClient } from './accounts-api.ts';
+import { cancelImport, commitImport, listImports, stageImport, type AccountsClient } from './accounts-api.ts';
 
 type Phase =
   | { readonly kind: 'closed' }
@@ -47,11 +54,21 @@ export function ImportPanel({
   readonly onSaved: () => void;
 }): ReactNode {
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' });
+  const [waiting, setWaiting] = useState<readonly ImportPreview[]>([]);
   const fileId = useId();
+  const open = async (): Promise<void> => {
+    setPhase({ kind: 'pick' });
+    try {
+      setWaiting(await listImports(client));
+    } catch (cause) {
+      setPhase({ kind: 'pick', failure: importFailureWords(cause) });
+    }
+  };
 
   const choose = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return;
     try {
+      if (file.size > IMPORT_MAX_BYTES) throw new Error(IMPORT_TOO_LARGE_WORDS);
       const preview = await stageImport(client, await file.text());
       setPhase({ kind: 'ticking', preview, choice: initialChoice(preview) });
     } catch (cause) {
@@ -62,12 +79,7 @@ export function ImportPanel({
   if (phase.kind === 'closed')
     return (
       <div className="mt-2">
-        <button
-          className="kt-btn min-h-[44px]"
-          data-accounts-import-open=""
-          onClick={() => setPhase({ kind: 'pick' })}
-          type="button"
-        >
+        <button className="kt-btn min-h-[44px]" data-accounts-import-open="" onClick={() => void open()} type="button">
           <Plus aria-hidden="true" size={14} /> Import logins
         </button>
       </div>
@@ -108,6 +120,49 @@ export function ImportPanel({
       >
         <p className="m-0 text-cell text-muted">{IMPORT_INTRO}</p>
         <p className="m-0 text-meta text-faint">Reads {Object.values(IMPORT_FORMAT_WORDS).join(', ')}.</p>
+        {waiting.length === 0 ? null : (
+          <div className="flex min-w-0 flex-col gap-2" data-accounts-import-waiting="">
+            <p className="m-0 text-cell font-medium text-fg">Waiting imports</p>
+            {waiting.map(preview => (
+              <div className="flex min-w-0 flex-wrap items-center gap-2" key={preview.id}>
+                <span className="min-w-0 break-words text-meta text-muted">
+                  {IMPORT_FORMAT_WORDS[preview.format]} · {String(preview.rows.length)} logins · {preview.id}
+                </span>
+                <button
+                  className="kt-btn min-h-[44px]"
+                  data-accounts-import-resume=""
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const fresh = (await listImports(client)).find(item => item.id === preview.id);
+                      if (fresh === undefined) throw new Error('That import is gone. Choose the file again.');
+                      setPhase({ kind: 'ticking', preview: fresh, choice: initialChoice(fresh) });
+                    } catch (cause) {
+                      setPhase({ kind: 'pick', failure: importFailureWords(cause) });
+                    }
+                  }}
+                >
+                  Open preview
+                </button>
+                <button
+                  className="kt-btn min-h-[44px]"
+                  data-accounts-import-cancel-waiting=""
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await cancelImport(client, preview.id);
+                      setWaiting(await listImports(client));
+                    } catch (cause) {
+                      setPhase({ kind: 'pick', failure: importFailureWords(cause) });
+                    }
+                  }}
+                >
+                  Cancel import
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg" htmlFor={fileId}>
           Export file
           <input
@@ -136,9 +191,13 @@ export function ImportPanel({
   const anySeed = preview.rows.some(row => row.hasSeed);
   const set = (next: ImportChoice): void => setPhase({ kind: 'ticking', preview, choice: next });
 
-  const cancel = (): void => {
-    void cancelImport(client, preview.id).catch(() => undefined);
-    setPhase({ kind: 'closed' });
+  const cancel = async (): Promise<void> => {
+    try {
+      await cancelImport(client, preview.id);
+      setPhase({ kind: 'closed' });
+    } catch (cause) {
+      setPhase({ kind: 'ticking', preview, choice, failure: importFailureWords(cause) });
+    }
   };
   const save = async (): Promise<void> => {
     setPhase({ kind: 'saving', preview, choice });
@@ -147,6 +206,27 @@ export function ImportPanel({
       setPhase({ kind: 'done', result });
       onSaved();
     } catch (cause) {
+      if (
+        typeof cause === 'object' &&
+        cause !== null &&
+        'code' in cause &&
+        cause.code === IMPORT_ERROR_CODES.stalePreview
+      ) {
+        try {
+          const fresh = (await listImports(client)).find(item => item.id === preview.id);
+          if (fresh !== undefined) {
+            setPhase({
+              kind: 'ticking',
+              preview: fresh,
+              choice: initialChoice(fresh),
+              failure: importFailureWords(cause),
+            });
+            return;
+          }
+        } catch {
+          /* Keep the refusal visible if the machine cannot refresh the preview. */
+        }
+      }
       setPhase({ kind: 'ticking', preview, choice, failure: importFailureWords(cause) });
     }
   };
@@ -252,7 +332,7 @@ export function ImportPanel({
         >
           Save with passkey
         </Button>
-        <button className="kt-btn min-h-[44px]" disabled={saving} onClick={cancel} type="button">
+        <button className="kt-btn min-h-[44px]" disabled={saving} onClick={() => void cancel()} type="button">
           Cancel
         </button>
       </div>

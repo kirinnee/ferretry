@@ -8,6 +8,7 @@ import {
   ImportProofMissing,
   ImportRefused,
   importSubject,
+  type ImportPorts,
 } from '../../../../daemon/lib/import/stages.ts';
 
 const SEED_LINK = 'otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub';
@@ -30,7 +31,7 @@ class FlakyCipher extends FakeSecretCipher {
   }
 }
 
-function world(options: { failSeal?: () => boolean } = {}) {
+function world(options: { failSeal?: () => boolean; schedule?: ImportPorts['schedule'] } = {}) {
   const index = new MemoryLoginIndex();
   const sealed = new MemorySecretDocuments();
   const cipher = options.failSeal === undefined ? new FakeSecretCipher() : new FlakyCipher(options.failSeal);
@@ -46,6 +47,7 @@ function world(options: { failSeal?: () => boolean } = {}) {
   const imports = new AccountImports({
     directory,
     clock: { now: () => nowMs },
+    ...(options.schedule === undefined ? {} : { schedule: options.schedule }),
     importId: () => `ims_${String(++id).padStart(24, '0')}` as ImportId,
   });
   return {
@@ -67,6 +69,24 @@ const refusalOf = async (work: Promise<unknown>): Promise<ImportRefused | undefi
   )) as ImportRefused | undefined;
 
 describe('the preview', () => {
+  it('should flag every unusable field without showing its value or silently truncating a save', async () => {
+    const { imports } = world();
+    for (const [line, problem] of [
+      [`Mail,a.example,u,pw-long-enough,bad-seed,0,0,,`, 'seed_unusable'],
+      [`Mail,a.example,u,pw-long-enough,,0,0,,${'n'.repeat(4001)}`, 'note_too_long'],
+      [`${'n'.repeat(81)},a.example,u,pw-long-enough,,0,0,,`, 'name_too_long'],
+      [`Mail,a.example,${'u'.repeat(257)},pw-long-enough,,0,0,,`, 'username_too_long'],
+      [',,,pw-long-enough,,0,0,,', 'name_missing'],
+      ['Mail,not a site,u,pw-long-enough,,0,0,,', 'site_unusable'],
+    ]) {
+      const preview = await imports.stage(`${HEADER}\n${line}`);
+      should(preview.rows[0]?.problem).equal(problem);
+      should(
+        (await refusalOf(imports.commit(preview.id, { items: [{ row: 0 }], seeds: true }, () => true)))?.code,
+      ).equal('invalid_import_selection');
+      imports.cancel(preview.id);
+    }
+  });
   it('should list names, hosts, usernames and flags, and never a password, a note or a seed', async () => {
     const { imports } = world();
     const preview = await imports.stage(FILE);
@@ -119,6 +139,82 @@ describe('the preview', () => {
 });
 
 describe('the commit', () => {
+  it('should count only seeds actually saved, excluding password-only replacements and later duplicates in a file', async () => {
+    const { imports, directory } = world();
+    await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });
+    await directory.addSignIn('GITHUB', { place: { kind: 'site', domains: ['github.com'], match: [] } });
+    const preview = await imports.stage(FILE);
+    const request = {
+      items: [{ row: 0, replacePassword: true, duplicateKey: preview.rows[0]?.duplicateKey }],
+      seeds: true,
+    };
+    const { subject, seeds } = await imports.subjectOf(preview.id, request);
+    should(seeds).equal(0);
+    const missing = (await imports
+      .commit(preview.id, request, () => false)
+      .catch((error: unknown) => error)) as ImportProofMissing;
+    should(missing.summary).equal('Save 1 login');
+    should((await imports.commit(preview.id, request, proves(subject))).seeds).equal(0);
+    const fresh = await imports.stage(
+      [
+        HEADER,
+        `Mail,new.example,u,pw-new-password,${SEED_LINK},0,0,,`,
+        `Other,new.example,U,pw-other-password,${SEED_LINK},0,0,,`,
+      ].join('\n'),
+    );
+    const two = { items: [{ row: 0 }, { row: 1 }], seeds: true };
+    const proof = await imports.subjectOf(fresh.id, two);
+    should(proof.seeds).equal(1);
+    should((await imports.commit(fresh.id, two, proves(proof.subject))).seeds).equal(1);
+  });
+
+  it('should reject a reviewed replacement when the handle now names a different immutable account', async () => {
+    const { imports, directory, index } = world();
+    await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });
+    await directory.addSignIn('GITHUB', { place: { kind: 'site', domains: ['github.com'], match: [] } });
+    const preview = await imports.stage(FILE);
+    const request = {
+      items: [{ row: 0, replacePassword: true, duplicateKey: preview.rows[0]?.duplicateKey }],
+      seeds: false,
+    };
+    const proof = await imports.subjectOf(preview.id, request);
+    // Simulate removal/recreation at the same handle while the owner has the passkey sheet open.
+    const old = index.accounts.accounts.GITHUB!;
+    const nextKey = 'LFFFFFFFFFFFFFFFFFFFFFFFF';
+    index.accounts.accounts.GITHUB = { ...old, key: nextKey };
+    for (const [id, signIn] of Object.entries(index.accounts.signIns))
+      index.accounts.signIns[id] = { ...signIn, account: nextKey };
+    let claims = 0;
+    should(
+      (
+        await refusalOf(
+          imports.commit(preview.id, request, subject => {
+            claims += 1;
+            return subject === proof.subject;
+          }),
+        )
+      )?.code,
+    ).equal('stale_import_preview');
+    should(claims).equal(0);
+    const refreshed = await imports.view(preview.id);
+    should(refreshed.rows[0]?.duplicateKey).equal(nextKey);
+    const next = { ...request, items: [{ ...request.items[0]!, duplicateKey: refreshed.rows[0]?.duplicateKey }] };
+    should((await imports.subjectOf(preview.id, next)).subject).not.equal(proof.subject);
+  });
+
+  it('should reject a new row that became a duplicate and unreviewed replacement requests', async () => {
+    const { imports, directory } = world();
+    const preview = await imports.stage(FILE);
+    should(
+      (await refusalOf(imports.subjectOf(preview.id, { items: [{ row: 0, replacePassword: true }], seeds: false })))
+        ?.code,
+    ).equal('invalid_import_selection');
+    await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });
+    await directory.addSignIn('GITHUB', { place: { kind: 'site', domains: ['github.com'], match: [] } });
+    should(
+      (await refusalOf(imports.commit(preview.id, { items: [{ row: 0 }], seeds: false }, () => true)))?.code,
+    ).equal('stale_import_preview');
+  });
   it('should save only the ticked rows as logins that ask first, sealing the password and the note', async () => {
     const { imports, directory, index, vault } = world();
     const { id } = await imports.stage(FILE);
@@ -197,12 +293,13 @@ describe('the commit', () => {
     await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });
     await directory.addSignIn('GITHUB', { place: { kind: 'site', domains: ['github.com'], match: [] } });
     const plain = await imports.stage(FILE);
-    const skip = { items: [{ row: 0 }, { row: 1 }], seeds: false };
+    const duplicateKey = plain.rows[0]?.duplicateKey;
+    const skip = { items: [{ row: 0, duplicateKey }, { row: 1 }], seeds: false };
     const skipped = await imports.commit(plain.id, skip, proves((await imports.subjectOf(plain.id, skip)).subject));
     should(skipped).match({ created: ['PLAIN'], replaced: [], skippedDuplicates: 1 });
     should([...(await vault.values()).values()]).containEql('pw-old-password');
     const again = await imports.stage(FILE);
-    const replace = { items: [{ row: 0, replacePassword: true }], seeds: false };
+    const replace = { items: [{ row: 0, replacePassword: true, duplicateKey }], seeds: false };
     const replaced = await imports.commit(
       again.id,
       replace,
@@ -270,6 +367,35 @@ describe('the commit', () => {
 });
 
 describe('what is held', () => {
+  it('should zero an idle file at scheduled expiry without a further import operation', async () => {
+    let expire: (() => void) | undefined;
+    let cancelled = 0;
+    const { imports } = world({
+      schedule: (work, delay) => {
+        should(delay).equal(IMPORT_TTL_MS);
+        expire = work;
+        return () => {
+          cancelled += 1;
+        };
+      },
+    });
+    await imports.stage(FILE);
+    const original = Buffer.prototype.fill;
+    const zeroed: number[] = [];
+    Buffer.prototype.fill = function (this: Buffer, ...args: Parameters<Buffer['fill']>) {
+      if (args[0] === 0) zeroed.push(this.length);
+      return original.apply(this, args);
+    } as Buffer['fill'];
+    try {
+      should(expire).be.a.Function();
+      expire?.();
+    } finally {
+      Buffer.prototype.fill = original;
+    }
+    should(zeroed).eql([Buffer.byteLength(FILE)]);
+    should(cancelled).equal(1);
+    should(await imports.list()).eql([]);
+  });
   it('should drop a staged import at its time to live and when cancelled', async () => {
     const { imports, advance } = world();
     const first = await imports.stage(FILE);
