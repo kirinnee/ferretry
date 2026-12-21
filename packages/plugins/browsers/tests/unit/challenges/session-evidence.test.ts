@@ -53,6 +53,47 @@ it('refuses conflicting identities in named session areas even with one shared s
   should(accounts(`${session('octo')}<nav aria-label="Account"><p>Signed in as octo</p></nav>`)).eql([]);
 });
 
+for (const area of [
+  'section',
+  'nav',
+  'header',
+  'aside',
+  'form',
+  'div role="region"',
+  'div role="navigation"',
+  'div role="menu"',
+])
+  for (const naming of ['aria-label="Session"', 'aria-labelledby="session-title session-kind"'])
+    it(`refuses a conflicting identity in a native or explicit ${area} with ${naming}`, () => {
+      const tag = area.split(' ')[0];
+      const title = '<h2 id="session-title">User</h2><span id="session-kind">account</span>';
+      should(accounts(`${session('octo')}${title}<${area} ${naming}><p>Signed in as other-person</p></${tag}>`)).eql(
+        [],
+      );
+    });
+
+it('uses aria-labelledby before aria-label and refuses unresolved accessible names', () => {
+  should(
+    accounts(
+      `${session('octo')}<h2 id="title">Session</h2><section aria-label="Help" aria-labelledby="title"><p>Signed in as other-person</p></section>`,
+    ),
+  ).eql([]);
+  should(
+    accounts(
+      '<nav aria-label="Account" aria-labelledby="missing"><p>Signed in as octo</p><a href="/logout">Sign out</a></nav>',
+    ),
+  ).eql([]);
+});
+
+it('keeps editable and unrelated form text outside identity proof', () => {
+  for (const extra of [
+    '<form aria-label="Session"><p contenteditable="true">Signed in as other-person</p></form>',
+    '<form aria-label="Help"><p>Signed in as other-person</p></form>',
+    '<nav aria-label="Session"><form><p>Signed in as other-person</p></form></nav>',
+  ])
+    should(accounts(`${session('octo')}${extra}`)).eql([0]);
+});
+
 it('keeps unrelated, hidden and editable statements outside conflicting session evidence', () => {
   for (const extra of [
     '<article><p>Signed in as other-person</p></article>',
