@@ -705,7 +705,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       const sent =
         answer.outcome === 'replayed'
           ? answer.sent
-          : answer.outcome === 'appended'
+          : answer.outcome === 'appended' && proofOf.has(entry.recordId)
             ? (JSON.parse(entry.body) as UnifiedRecord).sent
             : undefined;
       if (sent !== undefined) durableProofs.set(entry.recordId, { ...sent, recordId: entry.recordId });

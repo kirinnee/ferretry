@@ -284,7 +284,12 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     return ok({ epoch: row.epoch, seq: row.v });
   };
 
-  const recoverEntry = async (entry: TailEntry, batch: string, head: TailVersion): Promise<DbResult<TailAppended>> => {
+  const recoverEntry = async (
+    entry: TailEntry,
+    batch: string,
+    head: TailVersion,
+    replay: boolean,
+  ): Promise<DbResult<TailAppended>> => {
     const read = await deps.db.read<{ body: string; batch: string | null }>(
       'SELECT CAST(l.body AS TEXT) AS body, p.batch FROM tail_log l LEFT JOIN tail_pending p USING (ferret, record_id) WHERE l.ferret = ? AND l.record_id = ? LIMIT 1',
       [entry.ferret, entry.recordId],
@@ -299,7 +304,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
       const { seenVia: _originalVia, ...originalBody } = original;
       const { seenVia: _offeredVia, ...offeredBody } = offered;
       const changed = requestDigest(originalBody) !== requestDigest(offeredBody);
-      const owns = row.batch === batch;
+      const owns = replay && row.batch === batch;
       return ok({
         outcome: owns ? 'replayed' : 'duplicate',
         head,
@@ -360,7 +365,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
         outcomes.push({ outcome: 'appended', head });
         continue;
       }
-      const recovered = await recoverEntry(entry, mutation.request.requestId, head);
+      const recovered = await recoverEntry(entry, mutation.request.requestId, head, replay);
       if (!recovered.ok) {
         reject(recovered.error);
         return;

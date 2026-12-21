@@ -1,87 +1,8 @@
-/**
- * Train 17 round 6 of PR 4052, over a REAL SQLite log: a committed batch whose reply was lost must leave the runtime's head
- * current (an incident anchors on it), and a send proof the runtime owes must be told, never lost: not on a refused checkpoint with
- * more rows than any buffer holds, not on a rebuilt runtime, not on a batch the store answers `replayed`.
- */
+/** Real SQLite regressions for receipt recovery, proof delivery and gap head fencing. */
 import { expect, test } from 'bun:test';
-import type { DbResult, Mutation, MutationAnswer } from '@ferretry/kernel/worker-db';
-import { err } from '@ferretry/std';
-import type { SendProof, TranslatorInput, TranslatorOutput, UnifiedRecord } from '../../../contract/index.ts';
+import type { SendProof } from '../../../contract/index.ts';
 import { createTailRuntime } from '../../../daemon/lib/tail/runtime.ts';
-import { createTailLogWriter } from '../../../daemon/lib/tail-log/writer.ts';
-import { clock, ferret, logRows, sqliteDouble } from '../../unit/daemon/tail-log/support.ts';
-import { literalMasker } from '../../unit/daemon/tail/masking.ts';
-
-const subject = (output: (input: TranslatorInput<never>) => Partial<TranslatorOutput>) => {
-  const db = sqliteDouble();
-  const time = clock();
-  /** The next `n` batches that carry a row are COMMITTED, and then their reply is lost (a timeout): the writer retries, and is told `replayed`. */
-  const lose = { replies: 0, checkpoints: 0, heads: 0 };
-  const lossy = {
-    read: (async (sql, params) => {
-      if (lose.heads > 0 && sql.startsWith('SELECT epoch, v')) {
-        lose.heads -= 1;
-        return err({ kind: 'timeout' });
-      }
-      return db.read(sql, params);
-    }) as typeof db.read,
-    mutate: async (mutation: Mutation): Promise<DbResult<MutationAnswer>> => {
-      const answer = await db.mutate(mutation);
-      if (
-        lose.replies > 0 &&
-        mutation.request.requestId.startsWith('tail-') &&
-        !mutation.request.requestId.includes('checkpoint')
-      ) {
-        lose.replies -= 1;
-        // The commit is real; only this ONE answer is lost (the receipt answers the retry `replayed`).
-        return err({ kind: 'timeout' });
-      }
-      return answer;
-    },
-  };
-  const writer = createTailLogWriter({
-    db: lossy,
-    clock: { after: time.after, sleep: async () => undefined },
-    limits: { events: 1, bytes: 1 << 20, delayMs: 100 },
-  });
-  const log = {
-    head: writer.head,
-    append: writer.append,
-    checkpoint: async (saved: Parameters<typeof writer.checkpoint>[0]) => {
-      if (lose.checkpoints <= 0) return writer.checkpoint(saved);
-      lose.checkpoints -= 1;
-      return err<{ kind: 'failed'; message: string }>({ kind: 'failed', message: 'disk' });
-    },
-  };
-  const deps = {
-    ferret: ferret('oak'),
-    boot: 'first',
-    clock: time,
-    log,
-    masker: literalMasker(),
-    channel: { deliver: async () => ({ result: 'refused' as const, reason: 'invented' }) },
-    translator: {
-      harness: 'invented',
-      translate: (input: TranslatorInput<never>): TranslatorOutput => ({
-        records: [],
-        registers: [],
-        gaps: [],
-        proofs: [],
-        cursor: 'position',
-        consumed: 1,
-        ...output(input),
-      }),
-    },
-  };
-  return { db, lose, deps };
-};
-
-const user = (n: number): UnifiedRecord => ({ recordId: `u${n}`, kind: 'user', text: `say ${n}` });
-const proofOf = (n: number): SendProof => ({ key: `k${n}`, recordId: `u${n}`, via: 'transcript' });
-const ids = (rig: ReturnType<typeof subject>, prefix: string): string[] =>
-  logRows(rig.db)
-    .map(row => row.record_id)
-    .filter(id => id.startsWith(prefix));
+import { subject, user, proofOf, ids } from '../../unit/daemon/tail/receipt-support.ts';
 
 test('a committed incident whose reply was lost leaves the head current: the next incident is a second gap row', async () => {
   const rig = subject(() => ({ gaps: [{ reason: 'source-rotated' as const }] }));
@@ -216,6 +137,92 @@ test('a refused replay head read cannot hide the next fresh session gap', async 
     gap = true;
     expect((await runtime.ingest(fresh('session-C'))).ok).toBe(true);
     expect(runtime.reader('protocol')).toBe('session-C');
+    expect(ids(rig, 'gap:')).toHaveLength(2);
+  } finally {
+    rig.db.raw.close();
+  }
+});
+
+test('a changed receipt keeps its ORIGINAL proof/body, appends the suffix, and announces one gap across failed checkpoints', async () => {
+  let changed = false;
+  const rig = subject(() => ({
+    records: changed ? [{ ...user(1), text: 'a longer replacement' }, user(2)] : [user(1)],
+    proofs: changed ? [{ ...proofOf(1), key: 'replacement-key' }, proofOf(2)] : [proofOf(1)],
+  }));
+  const runtime = createTailRuntime<never>(rig.deps);
+  const heard: SendProof[] = [];
+  runtime.onProof(proof => heard.push(proof));
+  const input = { input: { source: 'protocol' as const, events: [] } };
+  try {
+    rig.lose.checkpoints = 1;
+    expect((await runtime.ingest(input)).ok).toBe(false);
+    changed = true;
+    rig.lose.checkpoints = 1;
+    expect((await runtime.ingest(input)).ok).toBe(false);
+    expect(heard).toEqual([]);
+    expect(ids(rig, 'u')).toEqual(['u1', 'u2']);
+    expect(ids(rig, 'gap:')).toHaveLength(1);
+    expect(await runtime.ingest(input)).toMatchObject({ ok: true, value: { proofs: 2, gaps: 1 } });
+    expect(heard).toEqual([proofOf(1), proofOf(2)]);
+    expect(ids(rig, 'gap:')).toHaveLength(1);
+    const row = rig.db.raw.query("SELECT CAST(body AS TEXT) AS body FROM tail_log WHERE record_id = 'u1'").get() as {
+      body: string;
+    };
+    expect(JSON.parse(row.body)).toMatchObject({ text: 'say 1', sent: { key: 'k1', via: 'transcript' } });
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(heard).toHaveLength(2);
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
+  } finally {
+    rig.db.raw.close();
+  }
+});
+
+test('a completed insertion stays a duplicate after a runtime restart and a lost replay reply', async () => {
+  const rig = subject(() => ({ records: [user(1)], proofs: [proofOf(1)] }));
+  const input = { input: { source: 'protocol' as const, events: [] } };
+  try {
+    expect((await createTailRuntime<never>(rig.deps).ingest(input)).ok).toBe(true);
+    rig.lose.replies = 1;
+    const rebuilt = createTailRuntime<never>({ ...rig.deps, boot: 'second' });
+    const heard: SendProof[] = [];
+    rebuilt.onProof(proof => heard.push(proof));
+    expect(await rebuilt.ingest(input)).toMatchObject({ ok: true, value: { proofs: 0, duplicates: 1 } });
+    expect(heard).toEqual([]);
+  } finally {
+    rig.db.raw.close();
+  }
+});
+
+test('an empty retry remains refused while the committed incident head is unreadable', async () => {
+  let gap = true;
+  const rig = subject(() => ({ gaps: gap ? [{ reason: 'too-large' as const }] : [] }));
+  const runtime = createTailRuntime<never>(rig.deps);
+  const fresh = (reader: string) => ({ input: { source: 'protocol' as const, events: [], reader }, cursor: '' });
+  try {
+    rig.lose.replies = 1;
+    rig.lose.heads = 2;
+    expect((await runtime.ingest(fresh('B'))).ok).toBe(false);
+    gap = false;
+    expect((await runtime.ingest(fresh('B'))).ok).toBe(false);
+    expect(runtime.reader('protocol')).toBeUndefined();
+    expect((await runtime.ingest(fresh('B'))).ok).toBe(true);
+    gap = true;
+    expect((await runtime.ingest(fresh('C'))).ok).toBe(true);
+    expect(ids(rig, 'gap:')).toHaveLength(2);
+  } finally {
+    rig.db.raw.close();
+  }
+});
+
+test('the next fresh incident recovers the committed head even without an intervening empty retry', async () => {
+  const rig = subject(() => ({ gaps: [{ reason: 'too-large' as const }] }));
+  const runtime = createTailRuntime<never>(rig.deps);
+  const fresh = (reader: string) => ({ input: { source: 'protocol' as const, events: [], reader }, cursor: '' });
+  try {
+    rig.lose.replies = 1;
+    rig.lose.heads = 1;
+    expect((await runtime.ingest(fresh('B'))).ok).toBe(false);
+    expect((await runtime.ingest(fresh('C'))).ok).toBe(true);
     expect(ids(rig, 'gap:')).toHaveLength(2);
   } finally {
     rig.db.raw.close();

@@ -387,3 +387,125 @@ test('a checkpoint interrupted after provenance writes rolls back the entire tra
   expect(actual.ok).toBe(true);
   expect(db.raw.query('SELECT src_offset FROM tail_log').get()).toEqual({ src_offset: 900 });
 });
+
+describe('durable ownership of unfinished insertions', () => {
+  const sent = { key: 'original-key', via: 'transcript' as const };
+  const proved = (n: number, text = 'original') =>
+    entry({ n, body: JSON.stringify({ recordId: `r${n}`, text, sent }) });
+  const saved = (recordId: string) => ({
+    ferret: ferret('oak'),
+    sourceOffset: 100,
+    registers: '{}',
+    cursors: '{}',
+    records: [{ recordId }],
+  });
+
+  test('a conflicting body returns the ORIGINAL proof, announces the changed body, and leaves the original row alone', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      await writer.append(proved(1));
+      expect(await writer.append(proved(1, 'a longer replacement'))).toEqual({
+        ok: true,
+        value: {
+          outcome: 'replayed',
+          head: { epoch: 1, seq: 1 },
+          sent,
+          changed: true,
+        },
+      });
+      expect(logRows(db)).toHaveLength(1);
+      const body = db.raw.query('SELECT CAST(body AS TEXT) AS body FROM tail_log').get() as { body: string };
+      expect(JSON.parse(body.body)).toEqual({ recordId: 'r1', text: 'original', sent });
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a failed checkpoint preserves the pending proof; a successful checkpoint consumes it durably', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      await writer.append(proved(1));
+      db.fail.push({ kind: 'failed', message: 'disk' });
+      expect((await writer.checkpoint(saved('r1'))).ok).toBe(false);
+      expect(await writer.append(proved(1))).toMatchObject({ ok: true, value: { outcome: 'replayed', sent } });
+      expect((await writer.checkpoint(saved('r1'))).ok).toBe(true);
+      expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
+      expect(await writer.append(proved(1))).toEqual({
+        ok: true,
+        value: { outcome: 'duplicate', head: { epoch: 1, seq: 1 } },
+      });
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a lost mixed-batch reply recovers only the row that THIS batch inserted', async () => {
+    const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    try {
+      const old = writer.append(proved(1));
+      await writer.flush();
+      await old;
+      // r1 is still pending, but belongs to a DIFFERENT batch. This batch must never claim its proof.
+      const mutate = db.mutate;
+      let lose = true;
+      db.mutate = async mutation => {
+        const answer = await mutate(mutation);
+        if (!lose) return answer;
+        lose = false;
+        return { ok: false, error: { kind: 'timeout' } };
+      };
+      const writes = Promise.all([writer.append(proved(1)), writer.append(proved(2))]);
+      expect(await until(time, writes)).toEqual([
+        { ok: true, value: { outcome: 'duplicate', head: { epoch: 1, seq: 2 } } },
+        { ok: true, value: { outcome: 'replayed', head: { epoch: 1, seq: 2 }, sent } },
+      ]);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('retention removes pending ownership with its row; a reused row id has no stale owner', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      await writer.append(proved(1));
+      expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 1 });
+      db.raw.run('DELETE FROM tail_log');
+      expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a head read flushes queued rows and distinguishes no log from an invalid head', async () => {
+    const { db, writer } = rig();
+    try {
+      expect(await writer.head(ferret('oak'))).toEqual({ ok: true, value: undefined });
+      const write = writer.append(proved(1));
+      expect(await writer.head(ferret('oak'))).toEqual({ ok: true, value: { epoch: 1, seq: 1 } });
+      await write;
+      db.read = async () => ({ ok: true, value: [{ epoch: 1.5, v: 1 }] }) as never;
+      expect(await writer.head(ferret('oak'))).toMatchObject({ ok: false, error: { kind: 'failed' } });
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  for (const problem of ['timeout', 'missing', 'invalid'] as const) {
+    test(`a replay with a ${problem} row refuses the batch instead of guessing a proof`, async () => {
+      const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+      try {
+        await writer.append(proved(1));
+        const read = db.read;
+        db.read = async (sql, params) => {
+          if (!sql.includes('FROM tail_log l')) return read(sql, params);
+          if (problem === 'timeout') return { ok: false, error: { kind: 'timeout' } };
+          return { ok: true, value: problem === 'missing' ? [] : [{ body: 'null', batch: '' }] } as never;
+        };
+        expect((await writer.append(proved(1))).ok).toBe(false);
+        expect(logRows(db)).toHaveLength(1);
+      } finally {
+        db.raw.close();
+      }
+    });
+  }
+});

@@ -141,6 +141,7 @@ test('a refused desired selection cannot be announced as physically drained', as
   const desired = '/invented/refused.jsonl';
   const rig: ReturnType<typeof tailRig> = tailRig({
     writer: {
+      head: id => rig.writer.head(id),
       ensureFormat: id => rig.writer.ensureFormat(id),
       append: (entry, group) => rig.writer.append(entry, group),
       checkpoint: saved => {
