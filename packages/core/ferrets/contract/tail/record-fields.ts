@@ -135,31 +135,9 @@ export function recordFieldsOf(value: unknown): RecordFields {
 }
 
 /**
- * The id a harness gives the entry for an MCP App (`<s|t><n>:app[+<k>]`, made by the harness's own `identify`, never by an agent or
- * a tool). A tool result of any other harness, whatever its content says, never names an app.
- */
-export const APP_ENTRY_ID = /^[st]\d+:app(\+\d+)?$/u;
-
-/**
  * Whether a harness key is one of Ferretry's own (`ferretry-free`, `ferretry-strict`). Only their records can name an app or
- * carry the call id an app pairs with: another harness's record never reaches an app, whatever it says.
+ * carry the call id an app pairs with: another harness's record never reaches an app, whatever it says. The `tail` half of the
+ * runner's record file reads this to decide which harness may use the format that names apps.
  */
 export const isFerretryHarness = (harness: string): boolean =>
   harness === 'ferretry-free' || harness === 'ferretry-strict';
-
-/**
- * THE ONE RULE for whether a tool result IS an MCP App's entry (the old reader's marker and the Tail's `app` field both take it
- * from here): a Ferretry harness's own, with an app entry's id, whose content is an object. Returns that object's `app` and `call`
- * as they stand, for the caller's strict schema to accept or refuse; `undefined` for anything else. What a tool's text merely claims
- * is never trusted: only a result whose harness and id say so is looked into at all.
- */
-export function appEntryOf(
-  harness: string,
-  entryId: string | undefined,
-  content: unknown,
-): { readonly app: unknown; readonly call: unknown } | undefined {
-  if (!isFerretryHarness(harness) || !APP_ENTRY_ID.test(entryId ?? '')) return undefined;
-  if (typeof content !== 'object' || content === null || Array.isArray(content)) return undefined;
-  const { app, call } = content as Record<string, unknown>;
-  return { app, call };
-}

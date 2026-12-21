@@ -16,6 +16,8 @@ import {
   type DeliverEventWire,
   type FerretId,
   type ProofEventWire,
+  type RowsDescriptor,
+  type RowsHalf,
   type SettledEventWire,
   type Translator,
   SendRequestSchema,
@@ -33,10 +35,14 @@ import {
   AttachSchema,
   type DetachWire,
   FerretOnlySchema,
+  AfterSchema,
+  AroundSchema,
   type HeadWire,
   LOOK_MAX_AGE_MS,
   LookSchema,
+  PageSchema,
   ReadSchema,
+  RecordRequestSchema,
   type RegistersWire,
   type ResumeWire,
   type TailHandler,
@@ -45,6 +51,7 @@ import {
 } from './api.ts';
 import { createDelivery, routeChannels } from './channels.ts';
 import { createTailSync, type TailSync } from './sync.ts';
+import { createRowsTap, rowsFile, rowsSession, rowsTarget, type RowsSource } from './rows-tap.ts';
 import { type Tap, type TranscriptFiles, createTap } from './taps.ts';
 
 /** How often every tap is looked at whether or not its file said anything (S4, "Keep a 1 s sweep behind inotify"). */
@@ -61,13 +68,32 @@ export interface TailHostDeps {
   readonly reader: TailLogReader;
   readonly retention?: Pick<TailLogRetention, 'sweepAll'>;
   readonly files: TranscriptFiles;
-  /** The translator of a harness this host knows, or `undefined`. */
-  readonly translators: (harness: string) => Translator<never> | undefined;
+  /**
+   * The translator of a file this host can read, or `undefined`: by the `format` when the file names one, else the harness's
+   * own transcript's.
+   */
+  readonly translators: (harness: string, format?: string) => Translator<never> | undefined;
+  /**
+   * The format that is REALLY read when `harness` names `format`: a format only some harnesses may use is read as another for the
+   * rest (the same file, a different reader). A tail is kept and restored by it, never by the name that was asked for.
+   */
+  readonly readerFormat?: (harness: string, format: string | undefined) => string | undefined;
   readonly masker: Masker;
   /** A ferret's registers changed. */
   readonly emit: (event: RegistersWire) => void;
-  /** The channels a harness is sent through, in the order its plugin names them. None: every send is refused (S-3). */
-  readonly channelsOf?: (harness: string) => readonly ChannelKind[];
+  /**
+   * The channels a harness (or, when its file names a `format`, that format's half) is sent through, in the order its plugin
+   * names them. None: every send is refused (S-3).
+   */
+  readonly channelsOf?: (harness: string, format?: string) => readonly ChannelKind[];
+  /**
+   * What a ferret whose tail file is a DATABASE is read with: the half's rows (which tables, which events) and one source per
+   * database (a read-only connection on a worker thread). Absent: such a ferret is refused.
+   */
+  readonly rows?: {
+    readonly of: (harness: string, format?: string) => RowsHalf | undefined;
+    readonly source: (file: string, descriptor: RowsDescriptor) => RowsSource;
+  };
   /** What came of a send: the channel's one answer for an attempt, and a proof the harness's own record gave. */
   readonly send: {
     /** Announces one attempt for the daemon's channel to carry. `false`: it was not announced (nothing left). */
@@ -95,11 +121,34 @@ interface Tail {
   readonly runtime: TailRuntime<never>;
   readonly tap: Tap;
   file: string;
+  /** Which translator this tail was built with: another one needs another tail. */
+  readonly reads: string;
   /** The registers last announced, as saved text: a change is told once. */
   told: string;
   /** Ends what tells the daemon about this tail's sends. */
   readonly unhook: readonly Cancel[];
 }
+
+/** Who reads a file: the harness's own translator, or the half of the format it names. */
+interface Route {
+  readonly harness: string;
+  readonly format: string | undefined;
+}
+const FORMAT_READS = 'format:';
+const HARNESS_READS = 'harness:';
+const readsOf = ({ harness, format }: Route): string =>
+  format === undefined ? `${HARNESS_READS}${harness}` : `${FORMAT_READS}${format};${HARNESS_READS}${harness}`;
+/** Which reader a tail was built with, as it is kept: a database tail is another tail than a transcript one of the same harness. */
+const tailReads = (route: Route, rows: RowsHalf | undefined): string =>
+  rows === undefined ? readsOf(route) : `${readsOf(route)}:rows`;
+/** A named reader's eligibility belongs to its saved harness, never to the harness attaching after a restart. */
+const routeOf = (reads: string | undefined): Route | undefined => {
+  if (reads?.startsWith(HARNESS_READS)) return { harness: reads.slice(HARNESS_READS.length), format: undefined };
+  const split = reads?.lastIndexOf(`;${HARNESS_READS}`) ?? -1;
+  return reads?.startsWith(FORMAT_READS) && split > FORMAT_READS.length
+    ? { format: reads.slice(FORMAT_READS.length, split), harness: reads.slice(split + HARNESS_READS.length + 1) }
+    : undefined;
+};
 
 const refused = (reason: string): BusResult<never> => ({
   ok: false,
@@ -148,17 +197,65 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     deps.emit({ ferretId: ferret, registers });
   };
 
-  const attach = async (ferret: string, harness: string, file: string): Promise<BusResult<HeadWire | null>> => {
+  const attach = async (
+    ferret: string,
+    harness: string,
+    file: string,
+    format: string | undefined,
+    session: string | undefined,
+    unsettled: boolean,
+  ): Promise<BusResult<HeadWire | null>> => {
     outcomes.delete(ferret);
-    const held = tails.get(ferret);
+    // Who reads this file is the EFFECTIVE reader: a live reattach by another harness of a format that is not its own changes it.
+    const asked: Route = { harness, format: deps.readerFormat?.(harness, format) ?? format };
+    const rows = session === undefined ? undefined : deps.rows?.of(harness, asked.format);
+    if (session !== undefined && rows === undefined) return refused('unknown-harness');
+    // What the tap is told it follows: a transcript file, or a database and the session of it.
+    const target = session === undefined ? file : rowsTarget(file, session);
+    let held = tails.get(ferret);
+    // The file is now read by another translator (another harness, or another kind of file): the old one drains what it
+    // still holds and is let go, so no byte is read by the wrong one. An unknown one leaves the old tail as it is.
+    if (held !== undefined && held.reads !== tailReads(asked, rows)) {
+      if (deps.translators(harness, asked.format) === undefined) return refused('unknown-harness');
+      if (!(await letGo(ferret, held, unsettled))) return refused('transcript-unreadable');
+      held = undefined;
+    }
     if (held !== undefined) {
-      if (!(await held.tap.follow(file))) return refused('transcript-unreadable');
+      if (!(await held.tap.follow(target, unsettled))) return refused('transcript-unreadable');
       held.file = file;
       // A log that did not answer is not an empty one: the daemon is told so and asks again.
       const head = await sync.head(ferret);
       return head.ok ? { ok: true, value: recordHead(head.value) } : refused('log-unreadable');
     }
-    const translator = deps.translators(harness);
+    return await open(ferret, asked, file, true, unsettled, session);
+  };
+
+  /** Ends a tail whose translator is changing, once all it can read of its file (or the gap for the rest) is in the log. */
+  const letGo = async (ferret: string, tail: Tail, unsettled = false): Promise<boolean> => {
+    if (!(await tail.tap.retire(unsettled))) return false;
+    await detach(ferret);
+    outcomes.delete(ferret);
+    return true;
+  };
+
+  /**
+   * A new tail on `file`. `dealWithOld`: the log may say another translator was on the saved file (a host that died around a
+   * route switch); that rest is then read by ITS translator first, never by this one.
+   */
+  const open = async (
+    ferret: string,
+    asked: Route,
+    file: string,
+    dealWithOld: boolean,
+    unsettled = false,
+    session?: string,
+  ): Promise<BusResult<HeadWire | null>> => {
+    const { harness, format } = asked;
+    const reads = readsOf(asked);
+    const rows = session === undefined ? undefined : deps.rows?.of(harness, format);
+    if (session !== undefined && rows === undefined) return refused('unknown-harness');
+    const target = session === undefined ? file : rowsTarget(file, session);
+    const translator = deps.translators(harness, format);
     if (translator === undefined) return refused('unknown-harness');
     const id = ferret as FerretId;
     if (!(await deps.writer.ensureFormat(id))) return refused('log-unreadable');
@@ -168,6 +265,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     const masker = deps.masker.forFerret?.(ferret) ?? deps.masker;
     let runtime: TailRuntime<never>;
     let restoredFile: string | undefined;
+    let old: Route | undefined;
+    let said = false;
     let prepared = false;
     try {
       if (
@@ -180,56 +279,96 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         ferret: id,
         boot: deps.boot,
         translator,
+        reads,
         masker,
         log: deps.writer,
-        channel: routeChannels(delivery.channels(ferret, deps.channelsOf?.(harness) ?? [])),
+        channel: routeChannels(delivery.channels(ferret, deps.channelsOf?.(harness, format) ?? [])),
         clock: deps.clock,
         ...(resume.value === undefined ? {} : { resumeAt: resume.value.sourceOffset }),
         ...(head.value === undefined
           ? {}
           : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
       });
-      restoredFile = runtime.currentFile();
-      if (restoredFile === undefined) {
-        const selected = await runtime.select(file);
-        if (!selected.ok) {
-          await runtime.flush();
-          return refused(selected.error.kind === 'masks-unavailable' ? 'masks-unavailable' : 'log-unreadable');
+      restoredFile = rows === undefined ? runtime.currentFile() : undefined;
+      const saved = rows === undefined ? runtime.currentReads() : undefined;
+      const taken = restoredFile !== undefined && saved !== reads;
+      if (taken && dealWithOld) {
+        const before = routeOf(saved);
+        if (before !== undefined && deps.translators(before.harness, before.format) !== undefined) old = before;
+        else {
+          // Nothing can read the rest of that file any more: one gap says so.
+          const gap = await runtime.ingest({
+            input: {
+              source: 'transcript',
+              file: restoredFile as string,
+              from: runtime.position(restoredFile as string),
+              bytes: new Uint8Array(),
+              lost: { why: 'source-unreadable' },
+            },
+          });
+          if (!gap.ok) return refused(gap.error.kind === 'masks-unavailable' ? 'masks-unavailable' : 'log-unreadable');
+          said = true;
         }
       }
-      prepared = true;
+      if (old === undefined) {
+        // A file another translator was on is never followed from: what could be read of it has been.
+        if (rows === undefined && (restoredFile === undefined || taken)) {
+          const selected = await runtime.select(file);
+          if (!selected.ok) {
+            await runtime.flush();
+            return refused(selected.error.kind === 'masks-unavailable' ? 'masks-unavailable' : 'log-unreadable');
+          }
+          restoredFile = file;
+        }
+        prepared = true;
+      }
     } finally {
       masker.done?.();
       // Refused preparation never owns a live tail either.
       if (!prepared) deps.masker.releaseFerret?.(ferret);
     }
+    if (old !== undefined) {
+      const earlier = await open(ferret, old, restoredFile as string, true);
+      if (!earlier.ok) return earlier;
+      // The old file's producer may not have been said to be done (the attach that timed out is this one): that is a gap, never silence.
+      if (!(await letGo(ferret, tails.get(ferret) as Tail, unsettled))) return refused('transcript-unreadable');
+      return await open(ferret, asked, file, false, false, session);
+    }
     sync.attach(ferret, recordHead(head.value?.version) ?? undefined);
     const previousFile = restoredFile ?? file;
+    const onIngest = (): void => {
+      const held = tails.get(ferret);
+      if (held !== undefined) announce(ferret, held);
+      // Never rejects: a log that does not answer leaves the ferret stale, and the sweep below tries it again.
+      void sync.refresh(ferret);
+    };
     const tail: Tail = {
       runtime,
       file: previousFile,
+      reads: tailReads(asked, rows),
       told: savedRegisters(runtime.registers()),
       unhook: [
         runtime.onSettled(settled => deps.send.settled(wireOfSettled(ferret, settled))),
         runtime.onProof(proof => deps.send.proof(wireOfProof(ferret, proof))),
       ],
-      tap: createTap({
-        file: previousFile,
-        files: deps.files,
-        runtime,
-        clock: deps.clock,
-        onIngest: () => {
-          const held = tails.get(ferret);
-          if (held !== undefined) announce(ferret, held);
-          // Never rejects: a log that does not answer leaves the ferret stale, and the sweep below tries it again.
-          void sync.refresh(ferret);
-        },
-      }),
+      tap:
+        rows === undefined || deps.rows === undefined
+          ? createTap({ file: previousFile, files: deps.files, runtime, clock: deps.clock, onIngest })
+          : createRowsTap({
+              target,
+              open: at => (deps.rows as NonNullable<typeof deps.rows>).source(rowsFile(at), rows.descriptor),
+              session: rowsSession,
+              half: rows,
+              runtime,
+              clock: deps.clock,
+              onIngest,
+            }),
     };
     tails.set(ferret, tail);
+    if (said) void sync.refresh(ferret);
     if (previousFile === file) tail.tap.poke();
     else {
-      if (!(await tail.tap.follow(file))) return refused('transcript-unreadable');
+      if (!(await tail.tap.follow(file, unsettled))) return refused('transcript-unreadable');
       tail.file = file;
     }
     return { ok: true, value: recordHead(head.value?.version) };
@@ -248,7 +387,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       tail.tap.stop();
       await tail.tap.settled();
       await tail.runtime.flush();
-      rememberOutcome(ferret, unread);
+      // A database connection that was not confirmed let go is reported as an incomplete detach, never as a clean one.
+      rememberOutcome(ferret, unread || tail.tap.unreleased?.() === true);
       for (const stop of tail.unhook) stop();
       sync.detach(ferret);
       deps.masker.releaseFerret?.(ferret);
@@ -292,7 +432,9 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const handlers: Record<string, TailHandler> = {
     'tails.attach': handle(AttachSchema, body =>
       serial(body.ferretId, 'attach', () =>
-        stopped ? Promise.resolve(refused('stopped')) : attach(body.ferretId, body.harness, body.file),
+        stopped
+          ? Promise.resolve(refused('stopped'))
+          : attach(body.ferretId, body.harness, body.file, body.format, body.session, body.unsettled === true),
       ),
     ),
     'tails.detach': handle(FerretOnlySchema, body => serial(body.ferretId, 'detach', () => detach(body.ferretId))),
@@ -339,6 +481,32 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       announce(body.ferretId, tail);
       void sync.refresh(body.ferretId);
       return { ok: true, value: null };
+    }),
+    // The rows before a version, read from the log alone: it needs no tail, so an ended ferret answers as a live one does.
+    'tails.page': handle(PageSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const page = await sync.page(body.ferretId, body.before ?? undefined, body.max);
+      if (page === 'unknown-row') return refused('unknown-row');
+      return page === undefined ? refused('log-unreadable') : { ok: true, value: page };
+    }),
+    // The mirror image: the rows after a version, from the same log.
+    'tails.after': handle(AfterSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const later = await sync.after(body.ferretId, body.after, body.max);
+      if (later === 'unknown-row') return refused('unknown-row');
+      return later === undefined ? refused('log-unreadable') : { ok: true, value: later };
+    }),
+    // The rows around the line of a transcript that STARTS at a place: found by (identity, start), never by an offset alone.
+    'tails.around': handle(AroundSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const found = await sync.around(body.ferretId, body.identity, body.offset, body.before, body.after);
+      return found === undefined ? refused('log-unreadable') : { ok: true, value: found };
+    }),
+    'tails.record': handle(RecordRequestSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const found = await sync.record(body.ferretId, body.recordId);
+      if (found === 'too-large') return refused('record-too-large');
+      return found === undefined ? refused('log-unreadable') : { ok: true, value: found };
     }),
     'tails.read': handle(ReadSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');

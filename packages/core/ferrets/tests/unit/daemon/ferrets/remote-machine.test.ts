@@ -1,27 +1,33 @@
 import { describe, expect, test } from 'bun:test';
+import { ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { ApiError } from '@ferretry/kernel/contract';
+import { mintLinkedAuthority } from '../../../../daemon/lib/ferrets/linked-authority.ts';
 import { PERSON_ORIGIN, type FerretRecord } from '../../../../contract/index.ts';
-import { REMOTE_START_REFUSAL } from '../../../../daemon/lib/remote/index.ts';
-import type { RemoteFerrets, RemoteOutcome } from '../../../../daemon/lib/remote/index.ts';
+import { type BoundRemote, REMOTE_RESUME_REFUSAL } from '../../../../daemon/lib/remote/machine-acts.ts';
+import type { RemoteOutcome } from '../../../../daemon/lib/remote/index.ts';
 import { fixture } from '../../../support/daemon/last-snapshot-stop-fixture.ts';
+
+const AUTHORITY = mintLinkedAuthority(ownerStanding('ui'));
+/** What the route admits a person's start with. */
+const admitted = () => (AUTHORITY === undefined ? {} : { linked: AUTHORITY });
 
 /** A ferret recorded as living on machine `h1`, idle, with a remote that answers `outcome` and says what it was asked. */
 function onMachine(outcome: RemoteOutcome | undefined) {
   const f = fixture();
   const asked: string[] = [];
   const base = f.registry.get(f.id) as FerretRecord;
-  f.registry.put({ ...base, machine: 'h1', state: 'idle' });
+  const { folder: _folder, ...rest } = base;
+  f.registry.put({ ...rest, machine: 'h1', machineFolder: 'work', state: 'idle' });
   if (outcome !== undefined)
-    f.service.bindRemote({
-      stop: async (ferret: string, how: string) => {
-        asked.push(`stop ${ferret} ${how}`);
-        return outcome;
-      },
-      restart: async (ferret: string) => {
-        asked.push(`restart ${ferret}`);
-        return outcome;
-      },
-    } as unknown as RemoteFerrets);
+    f.service.bindRemote(
+      () =>
+        ({
+          end: async (record: FerretRecord, how: string) => {
+            asked.push(`stop ${record.id} ${how}`);
+            return outcome;
+          },
+        }) as unknown as BoundRemote,
+    );
   return { ...f, asked };
 }
 
@@ -99,53 +105,53 @@ describe('stop of a ferret on another machine', () => {
   });
 });
 
-describe('restart of a ferret on another machine', () => {
-  test('asks its machine and records the ferret as starting', async () => {
+describe('a stop that was not answered in time', () => {
+  test('says it may still happen there, and leaves the ferret as it was', async () => {
+    const f = onMachine({ outcome: 'late' });
+    const error = (await f.service.stop(f.id, 'now').catch((caught: unknown) => caught)) as ApiError;
+    expect(error.status).toBe(503);
+    expect(error.message).toBe('that machine did not answer in time; it may still stop it, so look again');
+    expect(f.registry.get(f.id)?.state).toBe('idle');
+  });
+});
+
+describe('resume of a ferret on another machine', () => {
+  test('is refused in words: nothing is asked of its machine and no local pane is touched', async () => {
     const f = onMachine({ outcome: 'done' });
     const result = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
-    expect(result).toEqual({ ok: true, value: f.id });
-    expect(f.asked).toEqual([`restart ${f.id}`]);
-    expect(f.registry.get(f.id)?.state).toBe('starting');
+    expect(result).toEqual({ ok: false, error: { code: 'refused', reason: REMOTE_RESUME_REFUSAL } });
+    expect(f.asked).toEqual([]);
     expect(f.events).toEqual([]);
-  });
-
-  test('an unreachable machine refuses with since', async () => {
-    const f = onMachine({ outcome: 'unreachable', since: '2026-11-06T09:00:00.000Z' as never });
-    const result = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
-    expect(result).toEqual({
-      ok: false,
-      error: {
-        code: 'refused',
-        reason: 'that machine is unreachable since 2026-11-06T09:00:00.000Z; nothing was restarted',
-      },
-    });
-  });
-
-  test('a removed machine cannot restart it', async () => {
-    const f = onMachine({ outcome: 'removed' });
-    const result = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
-    expect(result).toEqual({
-      ok: false,
-      error: { code: 'refused', reason: 'that machine was removed, so this ferret cannot be restarted' },
-    });
-  });
-
-  test('a machine that says no gives its reason', async () => {
-    const f = onMachine({ outcome: 'refused', reason: 'that machine cannot run or stop ferrets yet' });
-    const result = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
-    expect(result).toEqual({
-      ok: false,
-      error: { code: 'refused', reason: 'that machine cannot run or stop ferrets yet' },
-    });
+    expect(f.registry.get(f.id)?.state).toBe('idle');
   });
 });
 
 describe('start on another machine', () => {
-  test('is refused with a plain sentence until the host runs ferrets', async () => {
+  test('goes to the linked machine acts with the request and who asked, and nothing starts here', async () => {
     const f = fixture();
-    const result = await f.service.start({ folder: '/work', by: 'owner', machine: 'h1' }, PERSON_ORIGIN);
-    expect(result).toEqual({ ok: false, error: { code: 'refused', reason: REMOTE_START_REFUSAL } });
-    expect(REMOTE_START_REFUSAL).toBe('starting a ferret on another machine is not available yet');
+    const seen: unknown[] = [];
+    f.service.bindRemote(
+      () =>
+        ({
+          start: async (...args: unknown[]) => {
+            seen.push(args);
+            return { ok: true, value: f.id };
+          },
+        }) as unknown as BoundRemote,
+    );
+    const request = { folder: 'work', by: 'owner', machine: 'h1' } as const;
+    expect(await f.service.start(request, PERSON_ORIGIN, admitted())).toEqual({ ok: true, value: f.id });
+    expect(seen).toEqual([[request, PERSON_ORIGIN]]);
+    expect(f.events).toEqual([]);
+  });
+
+  test('a daemon with no remote ferrets says so, and starts nothing on this machine instead', async () => {
+    const f = fixture();
+    const error = await f.service
+      .start({ folder: 'work', by: 'owner', machine: 'h1' }, PERSON_ORIGIN, admitted())
+      .catch((caught: unknown) => caught);
+    expect((error as ApiError).code).toBe('plugin_unavailable');
+    expect(f.events).toEqual([]);
   });
 });
 
@@ -159,12 +165,15 @@ describe('a remote ferret is stopped by the same service as a local one', () => 
         return true;
       },
     } as never;
-    f.service.bindRemote({
-      stop: async () => {
-        order.push('machine');
-        return { outcome: 'done' };
-      },
-    } as unknown as RemoteFerrets);
+    f.service.bindRemote(
+      () =>
+        ({
+          end: async () => {
+            order.push('machine');
+            return { outcome: 'done' };
+          },
+        }) as unknown as BoundRemote,
+    );
     await f.service.stop(f.id, 'now', 'because');
     expect(order).toEqual(['cause', 'machine']);
   });

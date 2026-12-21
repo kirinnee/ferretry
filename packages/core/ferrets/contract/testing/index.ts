@@ -1114,7 +1114,7 @@ export class FakeFerrets implements FerretsApi {
   }
   async workFolder(ferret: FerretId): Promise<{ readonly folder: string } | undefined> {
     const summary = this.#ferrets.get(ferret);
-    return summary === undefined ? undefined : { folder: summary.folder };
+    return summary?.folder === undefined ? undefined : { folder: summary.folder };
   }
   readonly #handles = new Map<FerretId, RunnerHandle>();
   async attach(ferret: FerretId, handle: RunnerHandle): Promise<Result<FerretId, StartFailure>> {

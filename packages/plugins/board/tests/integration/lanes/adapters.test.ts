@@ -142,6 +142,22 @@ describe('FerretsProjectFacts', () => {
     should(await facts.parentOf('nobody')).be.undefined();
   });
 
+  it('should read nothing of a ferret on a linked machine (no folder here) or of one Ferrets cannot read', async () => {
+    const facts = new FerretsProjectFacts(
+      {
+        get: async id => {
+          if (id === 'broken') throw new Error('gone');
+          return { id, machine: 'h1', machineFolder: 'api' } as never;
+        },
+      },
+      new FerretProjectStamps(),
+    );
+
+    should(await facts.read('far')).equal(null);
+    should(await facts.read('broken')).equal(null);
+    should(await facts.parentOf('broken')).be.undefined();
+  });
+
   it('should keep a stamp on a real board: only an Unfiled ferret moves', async () => {
     const stamps = new FerretProjectStamps();
     await stamps.stamp('koen', 'unfiled');

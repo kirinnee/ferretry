@@ -51,6 +51,7 @@ const half = implementApp(manifest, {
           createElement(QuotaPanel, {
             store: usage,
             ...(typeof props.login === 'string' ? { login: props.login } : {}),
+            ...(typeof props.minPercent === 'number' ? { minPercent: props.minPercent } : {}),
           }),
         'composer-quota': (props: PanelProps & Partial<ComposerToolsProps>) =>
           createElement(ComposerQuotaPanel, {

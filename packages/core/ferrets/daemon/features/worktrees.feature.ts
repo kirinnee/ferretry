@@ -5,6 +5,7 @@ import { liveTerminalRoots, withTerminalRemoval } from '../lib/worktrees/termina
 import { refuse } from '../lib/runtime/mounts/worktrees.ts';
 import { buildWorktrees } from '../modules/worktrees.ts';
 import {
+  hasLocalFolder,
   GuardedWorktreeRemovalRequestSchema,
   ProjectWorktreeRemovalRequestSchema,
   LAUNCH_ROOTS_KEY,
@@ -22,7 +23,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const hostInputs = {
     worktrees: kernel.roots.root('worktrees'),
     work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
-    ferrets: () => registry.list().map(ferret => ({ id: ferret.id, folder: ferret.folder })),
+    ferrets: () =>
+      registry
+        .list()
+        .filter(hasLocalFolder)
+        .map(ferret => ({ id: ferret.id, folder: ferret.folder })),
     spawn: kernel.spawn,
   };
   const worktreeIo = createKernelWorktreeHostIo(hostInputs);
@@ -58,13 +63,16 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     sessions: async () => {
       await ready();
       // A ferret standing in a folder, as today's session directory reported it: stopped ferrets are finished.
-      return registry.list().map(ferret => ({
-        id: ferret.id,
-        cwd: ferret.folder,
-        status: ferret.state === 'stopped' ? ('stopped' as const) : ('running' as const),
-        ...(ferret.state === 'stopped' ? {} : { activity: ferret.state }),
-        ...(ferret.state === 'stopped' ? { finishedAt: ferret.stateAt } : {}),
-      }));
+      return registry
+        .list()
+        .filter(hasLocalFolder)
+        .map(ferret => ({
+          id: ferret.id,
+          cwd: ferret.folder,
+          status: ferret.state === 'stopped' ? ('stopped' as const) : ('running' as const),
+          ...(ferret.state === 'stopped' ? {} : { activity: ferret.state }),
+          ...(ferret.state === 'stopped' ? { finishedAt: ferret.stateAt } : {}),
+        }));
     },
     terminalRoots: async () => await liveTerminalRoots(hooks.contributions(TerminalRoots).map(entry => entry.item)),
     withFerretMove: async (path, move) => {

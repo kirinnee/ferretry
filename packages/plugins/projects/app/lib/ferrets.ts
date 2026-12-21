@@ -17,7 +17,8 @@ const FerretRowSchema = z.looseObject({
   id: z.string().min(1),
   name: z.string(),
   harness: z.string(),
-  folder: z.string(),
+  /** Absent for a ferret on a linked machine: it is in no project here. */
+  folder: z.string().optional(),
   state: z.enum(FERRET_STATES),
   stateAt: z.string(),
 });
@@ -30,7 +31,7 @@ export const readFerrets = async (client: ProjectsClient): Promise<readonly Ferr
 export const projectFerrets = (projectPath: string, ferrets: readonly FerretRow[]): readonly FerretRow[] => {
   const root = normalizeProjectPath(projectPath);
   return ferrets
-    .filter(ferret => normalizeProjectPath(ferret.folder) === root)
+    .filter(ferret => ferret.folder !== undefined && normalizeProjectPath(ferret.folder) === root)
     .toSorted((left, right) => (Date.parse(right.stateAt) || 0) - (Date.parse(left.stateAt) || 0));
 };
 

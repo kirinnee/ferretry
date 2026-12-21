@@ -20,7 +20,9 @@ export async function boundConversation(
   harness: Harness | undefined,
 ): Promise<BoundConversation> {
   const id = record.harnessConversation ?? (await harness?.provedConversation?.(record.id).catch(() => undefined))?.id;
-  if (id === undefined || harness?.hasConversation === undefined) return { id, present: undefined };
+  // A ferret on a linked machine keeps its conversation there: nothing here can say whether it is present.
+  if (id === undefined || harness?.hasConversation === undefined || record.folder === undefined)
+    return { id, present: undefined };
   const home = await harness.homeFor(record.id).catch(() => undefined);
   if (home === undefined) return { id, present: undefined };
   // The harness reads where the conversation lives from the home and the folder; nothing of a launch is needed to ask.

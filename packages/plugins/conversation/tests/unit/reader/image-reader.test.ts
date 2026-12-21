@@ -26,6 +26,20 @@ const refusal = async (promise: Promise<unknown>): Promise<TranscriptImageFailur
 const BIG = pngBase64(100_000);
 
 describe('TranscriptImageReader', () => {
+  it('refuses an earlier file before reading the same coordinates of the current file', async () => {
+    const transcript = new MemoryTranscript([claudeUserImage(1, [pngBase64()])]);
+    const handle = transcript.handle(0);
+    const error = await transcript
+      .reader()
+      .lookupAt('s1', handle, { file: 'fedcba9876543210', harness: 'claude' })
+      .catch(error => error);
+    should(error).be.instanceof(TranscriptImageError);
+    should(error.failure).equal('image_source_changed');
+    should(error.message).equal('This picture is in an earlier file of this conversation.');
+    should(transcript.reads).equal(0);
+    const found = await transcript.reader().lookupAt('s1', handle, { file: '0123456789abcdef', harness: 'claude' });
+    should((await found.download()).base64).equal(pngBase64());
+  });
   it('G162 should serve the image a handle names, parsed again from the record, with its real type and size', async () => {
     // Arrange
     const transcript = new MemoryTranscript([claudeText(1), claudeUserImage(2, [pngBase64(), jpegBase64()])]);
@@ -45,7 +59,7 @@ describe('TranscriptImageReader', () => {
     it('should prove an image of a transcript the caller already located, asking no locator', async () => {
       // Arrange: a transcript the locator knows nothing of
       const transcript = new MemoryTranscript([claudeText(1), claudeUserImage(2, [pngBase64()])], 'claude', false);
-      const target = { file: '/transcripts/one.jsonl', harness: 'claude' } as const;
+      const target = { file: '0123456789abcdef', harness: 'claude' } as const;
 
       // Act
       const found = await transcript.reader().lookupAt('s1', transcript.handle(1), target);
@@ -62,7 +76,7 @@ describe('TranscriptImageReader', () => {
 
       // Act
       const actual = await refusal(
-        transcript.reader().lookupAt('s1', 'nonsense', { file: '/transcripts/one.jsonl', harness: 'claude' }),
+        transcript.reader().lookupAt('s1', 'nonsense', { file: '0123456789abcdef', harness: 'claude' }),
       );
 
       // Assert
@@ -250,7 +264,7 @@ describe('TranscriptImageReader', () => {
       ['a range that begins past the end of the file', `${String(transcript.bytes.byteLength + 1000)}.10.0`],
     ])('should refuse %s as no such image', async (_name, handle) => {
       // Act
-      const actual = await refusal(transcript.reader().lookup('s1', handle));
+      const actual = await refusal(transcript.reader().lookup('s1', `0123456789abcdef@${handle}`));
 
       // Assert
       should(actual).equal('image_not_found');

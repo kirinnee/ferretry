@@ -1,7 +1,7 @@
 import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { FerretId, HarnessKey, RunnerLook } from '../../contract/index.ts';
+import type { FerretId, HarnessKey, RunnerLook, TailFileHarness } from '../../contract/index.ts';
 import type { TailApi } from '../../contract/ports/tail.port.ts';
 import type manifest from '../../manifest.ts';
 import type { TailsApi } from '../../tail/lib/api.ts';
@@ -22,7 +22,7 @@ export interface TailsDeps {
   readonly registry: Pick<FerretRegistry, 'list' | 'get'>;
   readonly harnessOf: (key: HarnessKey) =>
     | {
-        readonly tailFile?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
+        readonly tailFile?: TailFileHarness['tailFile'];
         readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
       }
     | undefined;
@@ -57,8 +57,9 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
       const record = registry.get(ferret as FerretId);
       const harness = record === undefined ? undefined : harnessOf(record.harness);
       // A harness that names its tail file apart from the live readout is asked that first; the rest name the file they prove.
-      const named = (harness?.tailFile ?? harness?.transcriptStamp)?.call(harness, ferret as FerretId);
-      return (await named)?.file;
+      if (harness?.tailFile !== undefined) return await harness.tailFile(ferret as FerretId);
+      const stamp = await harness?.transcriptStamp?.(ferret as FerretId);
+      return stamp === undefined ? undefined : { file: stamp.file };
     },
   });
   let requests = 0;
@@ -72,7 +73,7 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     newId,
     attached: ferret => {
       const item = roster.list().find(held => held.ferretId === ferret);
-      return item === undefined ? undefined : `${item.harness}\0${item.file}`;
+      return item === undefined ? undefined : `${item.harness}\0${item.file}\0${item.format ?? ''}`;
     },
   });
   const stopRoster = roster.onChange(() => looks.keep(new Set(roster.list().map(item => item.ferretId))));
@@ -80,14 +81,17 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     newId,
     stopped: ferret => registry.get(ferret as FerretId)?.state === 'stopped',
   });
+  // Old rows stay on the host that owns the ferret's log, including a linked machine's log.
   const mirror = createTailMirror({
     newId,
     clock: kernel.clock,
     onDrained: (ferret, file) => sends.drained(ferret, file),
+    onThisMachine: ferret => registry.get(ferret as FerretId)?.machine === undefined,
   });
   // A tail send: the Tail host announces an attempt and this puts it on the channel (the Mailbox registers how).
   const delivery = createTailDeliveryListener({ newId });
   const supervisor = createTailSupervisor({
+    clock: kernel.clock,
     mirror,
     roster,
     peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,
@@ -119,6 +123,10 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
       tailFeed: mirror.feed,
       tailView: ferret => mirror.view(ferret),
       tailSend: ferret => (mirror.view(ferret) === undefined ? undefined : sends.port(ferret)),
+      tailPage: (ferret, before, max) => mirror.page(ferret, before, max),
+      tailAfter: (ferret, after, max) => mirror.after(ferret, after, max),
+      tailAround: (ferret, place, before, after) => mirror.around(ferret, place, before, after),
+      tailRecord: (ferret, recordId) => mirror.record(ferret, recordId),
       registerTailDelivery: handler => delivery.register(handler),
     },
   };

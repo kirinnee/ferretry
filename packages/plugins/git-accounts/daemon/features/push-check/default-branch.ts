@@ -14,7 +14,7 @@ const USABLE = /^[^\0\s]{1,250}$/u;
 
 /** How long a push waits for GitHub to name the default branch before it is refused (the API's own wait is a minute). */
 export const DEFAULT_BRANCH_TIMEOUT_MS = 3_000;
-/** How long one answer is kept per repository. A rename of the default branch is unprotected for at most this long. */
+/** How long one answer is kept per repository for a read that does not ask for `fresh` (a push always does). */
 export const DEFAULT_BRANCH_TTL_MS = 3 * 60_000;
 /** The answers that will not change by asking again: the token expired (401), cannot see the repository (403, 404). */
 const PERMANENT_STATUS: ReadonlySet<number> = new Set([401, 403, 404]);
@@ -32,7 +32,16 @@ type UnreadForGood = typeof UNREAD_FOR_GOOD;
 export type DefaultBranchRead = string | undefined | UnreadForGood;
 
 export interface DefaultBranchDeps {
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
+  readonly defaultBranch: (
+    account: GitAccount['id'],
+    repository: string,
+    options?: DefaultBranchReadOptions,
+  ) => Promise<DefaultBranchRead>;
+}
+
+/** `fresh`: ask GitHub now; a kept answer, however young, is not good enough. */
+export interface DefaultBranchReadOptions {
+  readonly fresh?: boolean;
 }
 
 /**
@@ -53,7 +62,9 @@ export async function defaultBranchRefs(
   account: GitAccount['id'],
   repository: string,
 ): Promise<DefaultBranchRefs> {
-  const named = await deps.defaultBranch(account, repository).catch(() => undefined);
+  // A push may update or delete an existing ref, and the daemon cannot tell which before the helper reads the pushed refs,
+  // so the answer is read from GitHub at this moment: a kept one still protects the branch that WAS the default after a rename.
+  const named = await deps.defaultBranch(account, repository, { fresh: true }).catch(() => undefined);
   if (named === UNREAD_FOR_GOOD) return { kind: 'unknown', forGood: true };
   if (typeof named !== 'string' || !USABLE.test(named)) return { kind: 'unknown', forGood: false };
   return { kind: 'protect', refs: [`refs/heads/${named}`] };
@@ -73,7 +84,8 @@ export interface DefaultBranchReaderDeps {
  * The repository's default branch as GitHub says it, quickly: a read that outlasts `timeoutMs` is "cannot say", and a good
  * answer is kept for `ttlMs` per account and repository. Only an answer GitHub gave is kept; a failure is asked again next
  * push. Simultaneous pushes to one repository share one read. A kept answer protects the branch that WAS the default at
- * the last read, which is never less than the unread state.
+ * the last read; a read that asks for `fresh` skips it (and still refreshes it), because a renamed default is only
+ * protected by the new name.
  */
 export class DefaultBranchReader {
   readonly #kept = new Map<string, { readonly branch: string; readonly until: number }>();
@@ -81,11 +93,15 @@ export class DefaultBranchReader {
 
   constructor(private readonly deps: DefaultBranchReaderDeps) {}
 
-  read = async (account: GitAccount['id'], repository: string): Promise<DefaultBranchRead> => {
+  read = async (
+    account: GitAccount['id'],
+    repository: string,
+    options: DefaultBranchReadOptions = {},
+  ): Promise<DefaultBranchRead> => {
     const key = `${account}\0${repository.toLowerCase()}`;
     const now = this.deps.nowMs();
     const kept = this.#kept.get(key);
-    if (kept !== undefined && kept.until > now) return kept.branch;
+    if (options.fresh !== true && kept !== undefined && kept.until > now) return kept.branch;
     const running = this.#reading.get(key);
     if (running !== undefined) return await running;
     const asked = this.#ask(account, repository)

@@ -1,4 +1,5 @@
 import type { FerretId } from '../../../contract/index.ts';
+import type { LinkedStartAuthority } from './linked-authority.ts';
 
 /**
  * What the port that admitted a start tells the service about it (internal, not a contract; the route passes none):
@@ -10,4 +11,6 @@ export interface StartAdmission {
   readonly notInWardenTree?: true;
   readonly conversationInPool?: true;
   readonly ferret?: FerretId;
+  /** The authority to run the ferret on a linked machine, minted from an admitted person's call (`mintLinkedAuthority`); the plugin port never sets it. */
+  readonly linked?: LinkedStartAuthority;
 }

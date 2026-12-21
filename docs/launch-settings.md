@@ -162,26 +162,39 @@ so the next message queues nothing. The Instructions row then shows the new size
   on switches and on the routing prompt. The Settings row's "Running with older settings — Restart to apply"
   still covers every change, because the wrapper that carries all the sections is part of its digest.
 
-## Restarting ferrets whose instructions are out of date
+## Restart only when it is needed
 
-The live note above reaches only the four always-on sections. Everything else a launch hands a ferret
-(Hypermedia, Pack mode, Agenda mode, Learning, and the wrapper around them) changes only at a restart. A
-ferret that has not had one is **outdated**: the instructions it would get if it were launched now differ
-from those it launched with, and the live note has not already delivered the difference.
+Owner: "what's the restart for? restart should only be if we truly need to, like the underlying harness upgrade."
+
+A ferret is **outdated** (the mark, `fy restart --outdated`, "Restart outdated (N)") only while a restart is the one
+thing that can apply something, and the daemon says WHICH in words. There are exactly these reasons:
+
+| Reason     | When                                                                                                                 | Words                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `harness`  | the harness version installed now differs from the one the CLI was started from (the old binary runs until relaunch) | "Claude Code was upgraded (2.1.4 → 2.1.9)"         |
+| `runtime`  | the ferret's runtime is not the one it was launched with                                                             | "runtime changed to work"                          |
+| `login`    | the ferret's login is not the one it was launched with                                                               | "login changed to spare"                           |
+| `model`    | the model the ferret is set to launch with is not the one it was launched with                                       | "model changed to sonnet"                          |
+| `settings` | the harness says its own launch settings the person edits (permission mode, settings, hooks) drifted                 | "launch settings changed (permission mode, hooks)" |
+
+**Never a reason: Ferretry's own instructions.** A Ferretry build rewording its prompt, adding or dropping a section, or a
+switch the live note already delivers does NOT mark a ferret, and neither does the harness's `fixed-layer` (Ferretry's
+tools and words): after an update of Ferretry no ferret shows the mark. The always-on sections still reach a running
+ferret live (the instructions-updated note above); the per-ferret ones (Hypermedia, Pack mode, Agenda mode, Learning)
+reach it at its next restart for any reason, and **Info › Runtime › Settings** still says "Running with older settings —
+Restart to apply" for every launch difference (it is a read on its own, not a mark).
 
 ### What "outdated" means
 
-The daemon asks the very renderer a launch uses (`launchInstructions` in `@ferretry/fleet`) what a
-relaunch would hand this ferret now, with the environment a relaunch would build, and compares that with
-the ferret's launch record (`packages/daemon/src/lib/session/launch/outdated.ts`). A section differs when
-it is on in one and not the other, or its fingerprint changed. A section the live note already told is
-re-recorded, so it does not count. Every section carries a fingerprint, not only the always-on four; a
-record made before fingerprints compares sizes, and a ferret with no record is never outdated, because
-nothing says what it has.
+Every launch records what the CLI ran on (`state/ferrets/<ferret>/launch-basis.json`: the harness version and the runtime,
+login and model it was started with; never the words of any instruction). The daemon compares that with the machine as it
+is now (`packages/core/ferrets/daemon/lib/ferrets/launch-basis.ts`, a pure function). **No proof, no mark**: a ferret with
+no record (launched before it was kept, or a damaged one), a fact either side could not read, a stopped ferret, or a read that
+fails is never marked, and a queued outdated-only restart whose check cannot be read is dropped.
 
-The result is `outdated: { sections: [ids] }` on the session view (`SessionOutdatedSchema`). It is absent on
-a current ferret, never an empty list. It is computed daemon-side and cached for a few seconds; the PWA only
-counts the marks, it never re-derives the comparison.
+The result is `outdated: { reasons: [{ kind, words }] }` on the ferret's summary and view (`SessionOutdatedSchema`). It is
+absent on a ferret that is fine, never an empty list. It is computed daemon-side and cached for a few seconds; the page only
+counts the marks and shows the daemon's words, it never re-derives the comparison. `GET /v1/restarts` lists the same reasons.
 
 ### Restarting is never forced
 
@@ -228,8 +241,8 @@ moment (its turn is the owner's, or it declared a wait), once the inventory agre
 `POST`, `GET` and `DELETE /v1/restarts` (operator scope, as the migrate it drives is).
 
 ```text
-fy restart                       # show what is out of date and what is waiting
-fy restart --outdated            # restart every ferret whose instructions are out of date
+fy restart                       # show who needs a restart, and why, and what is waiting
+fy restart --outdated            # restart every ferret that truly needs one
 fy restart --all                 # restart every running ferret
 fy restart <id|callsign>...      # restart these
 fy restart --cancel              # clear the restarts that are waiting
@@ -239,7 +252,7 @@ Each prints what restarted now, then what is queued and why. `--json` prints the
 
 ### In the app
 
-An **Outdated** mark sits on the ferret list's row and in **Info › Overview**, beside Restart, of every outdated ferret (a reader who may not restart it still sees it), and a
+A **restart-needed** mark (its tooltip is the reason: "Needs a restart: Claude Code was upgraded (2.1.4 → 2.1.9)") sits on the ferret list's row and in **Info › Overview**, beside Restart, of every outdated ferret (a reader who may not restart it still sees it), and a
 **Restart outdated (N)** row in the ferret list's **⋯** menu (the ⋯ wears the count as a badge while any ferret is outdated, so it is found without hunting) offers the restart. It sends the same request as `fy restart
 --outdated` and shows the same result, restarted now and queued, until it is dismissed. Nothing restarts
 automatically: a restart interrupts a ferret, so the owner presses it.

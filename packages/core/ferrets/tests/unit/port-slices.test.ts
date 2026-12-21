@@ -137,6 +137,10 @@ interface FerretsApiAtBase {
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
   readonly tailSend?: TailApi['tailSend'];
+  readonly tailPage?: TailApi['tailPage'];
+  readonly tailAfter?: TailApi['tailAfter'];
+  readonly tailAround?: TailApi['tailAround'];
+  readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }

@@ -85,8 +85,53 @@ describe('returned', () => {
   });
 });
 
+describe('start', () => {
+  const wanted = { ferretId: 'f-1', launch: 1 } as never;
+  const failing = (code: string) => rig(() => ({ ok: false, error: { code, sentence: `said ${code}` } as never }));
+
+  test("sends the named choices and answers the host's own answer", async () => {
+    const { bus: host, seen } = rig(() => ({ ok: true, value: { answer: 'running', prompt: 'unknown' } }));
+    expect(await host.start('h1', wanted)).toEqual({ answer: 'running', prompt: 'unknown' });
+    expect(seen).toEqual([{ id: 'ask-1', method: 'tails.start', body: wanted, options: { deadlineMs: 90_000 } }]);
+  });
+
+  test('is unknown whenever it cannot be told that nothing was started', async () => {
+    for (const code of ['timeout', 'closed', 'cancelled', 'failed', 'parked', 'refused'])
+      expect(await failing(code).bus.start('h1', wanted)).toEqual({ answer: 'unknown' });
+    const unread = rig(() => ({ ok: true, value: { answer: 'perhaps' } }));
+    expect(await unread.bus.start('h1', wanted)).toEqual({ answer: 'unknown' });
+  });
+
+  test('is refused only where the request never reached the method, and not available where there is none', async () => {
+    for (const code of ['busy', 'too-large', 'not-granted', 'conflict', 'unfenced', 'stale-fence'])
+      expect(await failing(code).bus.start('h1', wanted)).toEqual({ answer: 'refused', reason: `said ${code}` });
+    expect(await failing('unknown-method').bus.start('h1', wanted)).toEqual({ answer: 'not-available' });
+    expect(await rig().bus.start('nobody', wanted)).toEqual({
+      answer: 'refused',
+      reason: 'that machine is not linked',
+    });
+  });
+});
+
+describe('held', () => {
+  const told = { ledger: 'L1', launches: [{ ferretId: 'f-1', launch: 1, state: 'running' }] };
+
+  test("reads the ledger's id and what it holds from `tails.resume`", async () => {
+    const { bus: host, seen } = rig(() => ({ ok: true, value: { boot: 'b', ferrets: [], ...told } }));
+    expect(await host.held('h1')).toEqual(told as never);
+    expect(seen[0]?.method).toBe('tails.resume');
+    expect(seen[0]?.options).toEqual({ deadlineMs: 10_000 });
+  });
+
+  test('says nothing for an error, an answer it cannot read, or a host that is not there', async () => {
+    expect(await rig(() => ({ ok: false, error: { code: 'closed', sentence: 'x' } })).bus.held('h1')).toBeUndefined();
+    expect(await rig(() => ({ ok: true, value: { boot: 'b', ferrets: [] } })).bus.held('h1')).toBeUndefined();
+    expect(await rig().bus.held('nobody')).toBeUndefined();
+  });
+});
+
 describe('control', () => {
-  const stop = { ferretId: 'f-1', how: 'now' } as const;
+  const stop = { ferretId: 'f-1', how: 'now', ledger: 'L1', launch: 1 } as const;
 
   test("done and refused are the host's own answers", async () => {
     const done = rig(() => ({ ok: true, value: { answer: 'done' } }));
@@ -94,7 +139,7 @@ describe('control', () => {
     expect(done.seen[0]?.method).toBe('tails.stop');
     expect(done.seen[0]?.options).toEqual({ deadlineMs: 30_000 });
     const no = rig(() => ({ ok: true, value: { answer: 'refused', reason: 'busy' } }));
-    expect(await no.bus.control('h1', 'tails.restart', { ferretId: 'f-1' })).toEqual({
+    expect(await no.bus.control('h1', 'tails.stop', stop)).toEqual({
       outcome: 'refused',
       reason: 'busy',
     });
@@ -121,7 +166,12 @@ describe('control', () => {
     });
   });
 
-  test('a closed bus, a timeout or a host that is not there is unreachable', async () => {
+  test('sent and not answered in time is late, never "nothing was done"', async () => {
+    const late = rig(() => ({ ok: false, error: { code: 'timeout', sentence: 'late' } }));
+    expect(await late.bus.control('h1', 'tails.stop', stop)).toEqual({ outcome: 'late' });
+  });
+
+  test('a closed bus or a host that is not there is unreachable', async () => {
     const closed = rig(() => ({ ok: false, error: { code: 'closed', sentence: 'ended' } }));
     expect(await closed.bus.control('h1', 'tails.stop', stop)).toEqual({ outcome: 'unreachable' });
     expect(await rig().bus.control('nobody', 'tails.stop', stop)).toEqual({ outcome: 'unreachable' });

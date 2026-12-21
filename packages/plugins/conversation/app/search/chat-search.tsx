@@ -11,7 +11,6 @@ import {
   matchLabel,
   occurrences,
   rowAnchors,
-  rowForOffset,
   stepMatch,
   withResults,
 } from './chat-search-model.ts';
@@ -48,10 +47,11 @@ const highlights = (): { set(name: string, value: unknown): void; delete(name: s
 const rowsStaged = (root: HTMLElement): boolean => root.querySelector(`.${STAGED_MARKER_CLASS}`) !== null;
 
 /** The transcript's rows that say where they begin, in order: only those on screen, never a page still held back. */
-const placedRows = (root: HTMLElement): { readonly offset: number; readonly row: HTMLElement }[] =>
+const placedRows = (root: HTMLElement, identity: string): { readonly offset: number; readonly row: HTMLElement }[] =>
   rowAnchors(
     [...root.querySelectorAll<HTMLElement>('[data-transcript-offset]')]
       .filter(row => {
+        if (row.dataset.transcriptIdentity !== identity) return false;
         const content = row.closest('.fy-transcript-content');
         return content === null || !isStaged(row, content);
       })
@@ -192,8 +192,13 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
         let frames = 0;
         const look = (): void => {
           if (!live) return;
-          const rows = placedRows(root);
-          const drawn = reached && (rows[0]?.offset ?? Number.POSITIVE_INFINITY) <= match.offset;
+          root
+            .querySelector('.fy-transcript')
+            ?.dispatchEvent(
+              new CustomEvent('conversation-reveal', { detail: { identity: file, offset: match.offset } }),
+            );
+          const rows = placedRows(root, file);
+          const drawn = reached && rows.some(row => row.offset === match.offset);
           if (!drawn && reached && frames < ROW_WAIT_FRAMES) {
             // A page held back until its rows are read (`transcript-staging.ts`) is waited for without counting: it is shown
             // within its own patience.
@@ -201,7 +206,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
             requestAnimationFrame(look);
             return;
           }
-          const row = rowForOffset(rows, match.offset);
+          const row = reached ? rows.find(row => row.offset === match.offset)?.row : undefined;
           const scroller = root.querySelector<HTMLElement>('.fy-transcript');
           if (row !== undefined && scroller !== null) reveal(scroller, row);
           paint(root, state.query.trim(), row);
@@ -265,38 +270,40 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
           type="search"
           value={state.query}
         />
-        <span aria-live="polite" className="fy-chat-search__count" data-search-status={state.status}>
-          {label}
-        </span>
-        <button
-          aria-label="Previous match (older)"
-          className="fy-chat-search__button"
-          disabled={none}
-          onClick={() => step('older')}
-          title="Previous match (Enter)"
-          type="button"
-        >
-          <ChevronUp aria-hidden="true" size={16} />
-        </button>
-        <button
-          aria-label="Next match (newer)"
-          className="fy-chat-search__button"
-          disabled={none}
-          onClick={() => step('newer')}
-          title="Next match (Shift+Enter)"
-          type="button"
-        >
-          <ChevronDown aria-hidden="true" size={16} />
-        </button>
-        <button
-          aria-label="Close search"
-          className="fy-chat-search__button"
-          onClick={onClose}
-          title="Close (Esc)"
-          type="button"
-        >
-          <X aria-hidden="true" size={16} />
-        </button>
+        <div className="fy-chat-search__navigation">
+          <span aria-live="polite" className="fy-chat-search__count" data-search-status={state.status}>
+            {label}
+          </span>
+          <button
+            aria-label="Previous match (older)"
+            className="fy-chat-search__button"
+            disabled={none}
+            onClick={() => step('older')}
+            title="Previous match (Enter)"
+            type="button"
+          >
+            <ChevronUp aria-hidden="true" size={16} />
+          </button>
+          <button
+            aria-label="Next match (newer)"
+            className="fy-chat-search__button"
+            disabled={none}
+            onClick={() => step('newer')}
+            title="Next match (Shift+Enter)"
+            type="button"
+          >
+            <ChevronDown aria-hidden="true" size={16} />
+          </button>
+          <button
+            aria-label="Close search"
+            className="fy-chat-search__button"
+            onClick={onClose}
+            title="Close (Esc)"
+            type="button"
+          >
+            <X aria-hidden="true" size={16} />
+          </button>
+        </div>
       </div>
       <div className="fy-chat-search__filters">
         <fieldset className="fy-chat-search__who">

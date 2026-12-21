@@ -788,6 +788,8 @@ describe('the row contract: a row says where its line is and what else it holds'
     const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
     await runtime.ingest(ofFile(IDENTITY));
     expect(bodyOf(log).source).toEqual({ via: 'transcript', identity: IDENTITY, offset: 40, length: 90 });
+    // The log's own columns (what a search hit or a fork finds the row by): the file and the byte the LINE starts at.
+    expect(log.entries[0]?.place).toEqual({ identity: IDENTITY, start: 40 });
   });
 
   test('an identity that is not sixteen lowercase hex characters is no proof: the place stays, the identity does not', async () => {
@@ -795,6 +797,7 @@ describe('the row contract: a row says where its line is and what else it holds'
       const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
       await runtime.ingest(ofFile(identity));
       expect(bodyOf(log).source).toEqual({ via: 'transcript', offset: 40, length: 90 });
+      expect(log.entries[0]?.place).toEqual({ start: 40 });
     }
   });
 
@@ -802,6 +805,7 @@ describe('the row contract: a row says where its line is and what else it holds'
     const { runtime, log } = rig(scripted(out({ records: [rec('p', { source: place })] })));
     await runtime.ingest(protocol('e'));
     expect(bodyOf(log).source).toBeUndefined();
+    expect(log.entries[0]?.place).toBeUndefined();
   });
 
   test('a place that is not a whole non-negative count is dropped, and the row is kept', async () => {
@@ -956,5 +960,26 @@ describe('the send proof on the stored row (`sent`)', () => {
     await runtime.ingest(ofFile());
     expect(bodies(log)).toHaveLength(1);
     expect(bodies(log)[0].sent).toBeUndefined();
+  });
+});
+
+describe('the row contract: every list of an app is masked', () => {
+  test('both csp lists and the digest go through the masks', async () => {
+    const app = {
+      server: 's',
+      tool: 't',
+      resourceUri: 'ui://s/t',
+      sha256: 'a'.repeat(64),
+      serverDigest: 'digest-demo-1',
+      bytes: 1,
+      csp: { connectDomains: ['api.demo.test'], resourceDomains: ['cdn.demo.test'] },
+    };
+    const masker: Masker = { mask: text => text.replaceAll('demo', '****'), longest: 4 };
+    const { runtime, log } = rig(scripted(out({ records: [rec('r1', { kind: 'tool-result', app })] })), { masker });
+    await runtime.ingest({ input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' } });
+    expect(JSON.parse(log.entries[0]!.body).app).toMatchObject({
+      serverDigest: 'digest-****-1',
+      csp: { connectDomains: ['api.****.test'], resourceDomains: ['cdn.****.test'] },
+    });
   });
 });

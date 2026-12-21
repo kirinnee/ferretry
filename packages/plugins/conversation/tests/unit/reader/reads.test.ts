@@ -233,6 +233,21 @@ describe('TranscriptReadService.logs', () => {
 describe('TranscriptReadService.messages', () => {
   const five = [row(10), row(20), row(30), row(40), row(50)];
 
+  it('names only a proved opaque file identity, never a path', async () => {
+    const reads = service({
+      rows: five,
+      context: {
+        ...CONTEXT,
+        provenance: {
+          ...CONTEXT.provenance,
+          file: '0123456789abcdef',
+        },
+      },
+    });
+    should((await reads.messages('s1', undefined, 2)).identity).equal('0123456789abcdef');
+    should((await service({ rows: five }).messages('s1', undefined, 2)).identity).be.undefined();
+  });
+
   it('should serve the first page from the start and hand back a continuation', async () => {
     // Arrange
     const reads = service({ rows: five });

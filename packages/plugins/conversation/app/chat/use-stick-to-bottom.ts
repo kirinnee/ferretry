@@ -66,6 +66,8 @@ export interface StickToBottom {
    * tail never toggles it). A host renders the pill from this and keeps its box the same either way.
    */
   readonly jumpShown: boolean;
+  /** A virtual piece changed its measured layout without changing the rows. Preserve follow before paint. */
+  readonly layoutChanged: () => void;
   readonly onScroll: () => void;
   readonly jumpToLatest: () => void;
   /** Move the viewport for a reason of the host's own (a prepend), recorded so it is never read as the reader. */
@@ -112,6 +114,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   /** A saved reading position still waiting for content tall enough to hold it. */
   const pendingRestore = useRef<number | null>(opening.current?.top ?? null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const layoutFrame = useRef<number | undefined>(undefined);
 
   /** Writes where the reader is, once the movement settles. */
   const record = useCallback((element: HTMLElement) => {
@@ -231,7 +234,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const mark = (): void => {
       intentAt.current = performance.now();
     };
-    const down = (): void => {
+    const down = (event: Event): void => {
+      if (!(event.target instanceof Node) || !element.contains(event.target)) return;
       pointerHeld.current = true;
       mark();
     };
@@ -239,8 +243,9 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     // selection may only materialise just after the finger lifts, and a pin then would land in the
     // very gesture that was about to produce a highlight.
     const up = (): void => {
+      const wasHeld = pointerHeld.current;
       pointerHeld.current = false;
-      mark();
+      if (wasHeld) mark();
       if (repinTimer.current !== null) clearTimeout(repinTimer.current);
       repinTimer.current = setTimeout(() => {
         repinTimer.current = null;
@@ -254,15 +259,18 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
     };
     const passive = { passive: true } as const;
+    const capture = { passive: true, capture: true } as const;
     const presses = ['touchstart', 'pointerdown'] as const;
     const moves = ['wheel', 'touchmove'] as const;
     const releases = ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'blur'] as const;
-    for (const type of presses) element.addEventListener(type, down, passive);
+    // A descendant's capture handler can commit layout before the event reaches this viewport.
+    // Latch at the window first, so that commit cannot pin under the reader's finger.
+    for (const type of presses) view.addEventListener(type, down, capture);
     for (const type of moves) element.addEventListener(type, mark, passive);
     for (const type of releases) view.addEventListener(type, up, passive);
     view.addEventListener('keydown', key, passive);
     return () => {
-      for (const type of presses) element.removeEventListener(type, down);
+      for (const type of presses) view.removeEventListener(type, down, true);
       for (const type of moves) element.removeEventListener(type, mark);
       for (const type of releases) view.removeEventListener(type, up);
       view.removeEventListener('keydown', key);
@@ -341,5 +349,33 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     lastScrollTop.current = element.scrollTop;
   }, []);
 
-  return { viewportRef, contentRef, following, gap, detached, jumpShown, onScroll, jumpToLatest: follow, scrollTo };
+  const layoutChanged = useCallback(() => {
+    if (following.current) pin();
+    else restore(false);
+    // A virtual piece's measured spacer can settle after this commit's first layout. As on opening,
+    // pin once more next frame, checking the gesture and follow guards at that time.
+    if (layoutFrame.current !== undefined) globalThis.cancelAnimationFrame(layoutFrame.current);
+    layoutFrame.current = globalThis.requestAnimationFrame?.(() => {
+      layoutFrame.current = undefined;
+      if (following.current) pin();
+    });
+  }, [pin, restore]);
+  useEffect(
+    () => () => {
+      if (layoutFrame.current !== undefined) globalThis.cancelAnimationFrame(layoutFrame.current);
+    },
+    [],
+  );
+  return {
+    viewportRef,
+    contentRef,
+    following,
+    gap,
+    detached,
+    jumpShown,
+    onScroll,
+    jumpToLatest: follow,
+    scrollTo,
+    layoutChanged,
+  };
 }

@@ -240,6 +240,12 @@ export interface StateFileDef<Name extends string = string, Shape = unknown> {
    */
   readonly maxBytes?: number;
   /**
+   * `jsonl` only: `StatePort.pathOf` answers this file's path, so that reader can follow it from outside the port. It is
+   * safe for a file that reader only READS, that is only appended to (a line counts at its newline) and whose every record is
+   * masked before it is written; no other file's path leaves the port this way.
+   */
+  readonly outsideReader?: 'tail';
+  /**
    * How a file written in the PREVIOUS format (`format - 1`) becomes this one (CORE-76), or why it never does. One step
    * per file, forward only: the next `format` bump REPLACES it, and a file two formats behind is damaged `too_old`,
    * never wiped. Absent on a def whose `format` is 1, and on a store that cannot have one.
@@ -343,6 +349,7 @@ export function defineState<const Name extends string, Shape = unknown>(spec: {
   readonly required?: true;
   readonly mode?: number;
   readonly maxBytes?: number;
+  readonly outsideReader?: 'tail';
   readonly upgrade?: StateUpgrade;
 }): StateFileDef<Name, Shape> {
   if (!Number.isInteger(spec.format) || spec.format < 1) throw new TypeError(`state ${spec.name}: format starts at 1`);

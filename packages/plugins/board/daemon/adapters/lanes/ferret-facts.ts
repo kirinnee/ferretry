@@ -34,7 +34,8 @@ export class FerretsProjectFacts implements FerretProjectFactSource, FerretParen
 
   async read(ferretId: string): Promise<FerretProjectFacts | null> {
     const ferret = await this.ferrets.get(ferretId as FerretId).catch(() => undefined);
-    if (ferret === undefined) return null;
+    // A ferret on a linked machine stands in no project of this machine's.
+    if (ferret?.folder === undefined) return null;
     const projectId = this.stamps.of(ferretId);
     return {
       folder: ferret.folder,
