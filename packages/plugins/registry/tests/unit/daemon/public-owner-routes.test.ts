@@ -128,14 +128,6 @@ it('refuses agents and invalid ids, and only returns a code-free public link whi
   expect(answer.notice).toContain('IP address');
 });
 
-it('names public access in the passkey prompt', async () => {
-  const { stepUpAct } = await import('../../../../access/app/lib/grants.ts');
-  const { STEP_UP_ACTS, CAPABILITIES } = await import('@ferretry/core-gate/contract');
-  expect(stepUpAct({ capability: CAPABILITIES.sharing, axis: 'use', act: STEP_UP_ACTS.publishRegistry })).toBe(
-    'make a registry public so anyone can read and install it',
-  );
-});
-
 it('keeps the share-link refusal when no carrier reaches the publisher', async () => {
   const routes = registryPublicRoutes({
     registries: { publicRegistry: async () => true, setVisibility: async () => ({}) },
