@@ -1,0 +1,318 @@
+import { describe, expect, it } from 'bun:test';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
+import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
+import { readWaitList, StateWaitList } from '../../daemon/adapters/wait-list.ts';
+import { WARDEN_STATE } from '../../contract/state.ts';
+import { StateMachineMembers, StateWardenStateStore } from '../../daemon/adapters/state-store.ts';
+import { WardenWaitList } from '../../daemon/lib/wait-list-service.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { createWardenSubsystem } from '../../daemon/subsystem.ts';
+import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+import { daemonNotices, wardenAsks } from '../support/asks.ts';
+
+const SINCE = '2026-12-20T00:00:00.000Z';
+const START = '2026-12-20T00:45:00.000Z';
+const fleet = ['a', 'b', 'top'].map(id => ({
+  config: { id, mode: 'auto' },
+  state: { status: 'running', turnState: 'your-turn' },
+  hasLiveMonitor: true,
+})) as readonly WardenSessionView[];
+const card = (id = 'F1', owner = 'a'): TaskView =>
+  ({
+    id,
+    owner,
+    machineId: 'local',
+    dependsOn: [{ task: { id: 'F2' }, until: 'build-after', since: SINCE }],
+    blockedBy: [{ id: 'F2' }],
+  }) as TaskView;
+
+function boardWorld() {
+  let cards = [card()];
+  let target: TaskView | undefined = { ...card('F2', 'b'), dependsOn: [], blockedBy: [] };
+  let pages = 0;
+  const board = {
+    cardsPage: async () => {
+      pages++;
+      return { cards, nextCursor: null };
+    },
+    card: async () => target,
+  } as unknown as BoardApi;
+  return {
+    board,
+    pages: () => pages,
+    set: (next: TaskView[]) => {
+      cards = next;
+    },
+    target: (next: TaskView | undefined) => {
+      target = next;
+    },
+  };
+}
+
+describe('board wait reader through its existing port', () => {
+  it('reads all pages and follows the board-derived blockedBy, preserving the wait instant', async () => {
+    const w = boardWorld();
+    w.board.cardsPage = async query =>
+      query.cursor === undefined ? { cards: [], nextCursor: 'second' } : { cards: [card()], nextCursor: null };
+    const found = await readWaitList(w.board, fleet);
+    expect(found!.waits).toHaveLength(1);
+    expect(found!.waits[0]).toMatchObject({ from: 'a', to: 'b', card: 'F1', on: 'F2', since: Date.parse(SINCE) });
+    expect(found!.fleet).toBe(fleet);
+  });
+  it('refuses an unavailable board or broken pagination', async () => {
+    expect(await readWaitList(undefined, fleet)).toBeUndefined();
+    const w = boardWorld();
+    w.board.cardsPage = async () => ({ cards: [], nextCursor: 'again' });
+    expect(await readWaitList(w.board, fleet)).toBeUndefined();
+    w.board.cardsPage = async () => {
+      throw new Error('unreadable');
+    };
+    await expect(readWaitList(w.board, fleet)).rejects.toThrow('unreadable');
+  });
+  it('ignores unowned cards, self waits, remote, freed, overridden and satisfied dependencies', async () => {
+    const w = boardWorld();
+    for (const source of [
+      card('F1', 'owner'),
+      { ...card(), dependsOn: [{ task: { id: 'F2', machineId: 'remote' }, until: 'build-after', since: SINCE }] },
+      { ...card(), dependsOn: [{ task: { id: 'F2' }, until: 'build-after' }] },
+      { ...card(), dependsOn: [{ task: { id: 'F2' }, until: 'build-after', since: SINCE, freedAt: SINCE }] },
+      {
+        ...card(),
+        dependsOn: [
+          {
+            task: { id: 'F2' },
+            until: 'build-after',
+            since: SINCE,
+            override: { by: 'owner', reason: 'waived', at: SINCE },
+          },
+        ],
+      },
+      { ...card(), blockedBy: [] },
+      { ...card(), blockedBy: [{ id: 'F3' }, { id: 'F2', machineId: 'remote' }] },
+      { ...card(), dependsOn: [{ task: { id: 'F2' }, until: 'custom', since: 'unreadable' }] },
+    ] as TaskView[]) {
+      w.set([source]);
+      expect((await readWaitList(w.board, fleet))!.waits).toEqual([]);
+    }
+    w.set([card()]);
+    for (const target of [
+      undefined,
+      card('F2', 'a'),
+      card('F2', 'owner'),
+      { ...card('F2', 'b'), machineId: 'remote' },
+    ]) {
+      w.target(target);
+      expect((await readWaitList(w.board, fleet))!.waits).toEqual([]);
+    }
+  });
+  it('accepts explicit local machine refs and excludes non-live owners', async () => {
+    const w = boardWorld();
+    w.set([
+      {
+        ...card(),
+        dependsOn: [
+          { task: { id: 'F2', machineId: 'local' }, until: 'custom', freedBy: 'done', since: SINCE } as never,
+        ],
+      },
+    ]);
+    expect((await readWaitList(w.board, fleet))!.waits).toHaveLength(1);
+    expect((await readWaitList(w.board, []))!.waits).toEqual([]);
+    w.board.card = async () => {
+      throw new Error('target unreadable');
+    };
+    await expect(readWaitList(w.board, fleet)).rejects.toThrow('target unreadable');
+  });
+});
+
+function subsystemWorld() {
+  const config = wardenConfig({ enabled: true });
+  const k = fakeKernel({ start: START, config });
+  const ferrets = new FakeFerrets();
+  ferrets.add({ id: ferretId('a'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
+  ferrets.add({ id: ferretId('b'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
+  ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'idle', stateAt: SINCE as never });
+  const conversation = fakeConversation();
+  const w = boardWorld();
+  const { asks, store } = wardenAsks();
+  let held = false;
+  let accounts = true;
+  const host = {
+    kernel: k.kernel,
+    ferrets,
+    conversation,
+    asks,
+    usage: () => undefined,
+    board: () => w.board,
+    accounts: () => (accounts ? ({ ownerHold: () => held } as never) : undefined),
+    terminals: () => fakeTerminals(),
+  };
+  const build = () => createWardenSubsystem(host).arm();
+  let stop = build();
+  return {
+    ...w,
+    k,
+    host,
+    conversation,
+    config,
+    ferrets,
+    store,
+    asks,
+    hold: (value: boolean) => {
+      held = value;
+    },
+    accounts: (value: boolean) => {
+      accounts = value;
+    },
+    restart: () => {
+      stop();
+      stop = build();
+    },
+    stop: () => stop(),
+    tick: async () => {
+      await k.clock.advance(30_000);
+      for (let count = 0; count < 12; count++) await new Promise(resolve => setTimeout(resolve, 2));
+    },
+    sent: async (id: string) => (await conversation.sends(ferretId(id))).sends,
+  };
+}
+
+describe('wait list in the armed Warden', () => {
+  it('nudges the idle blocker at fifteen minutes and tells its lead at forty-five, once across restart', async () => {
+    const w = subsystemWorld();
+    await w.tick();
+    w.restart();
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    expect(await w.sent('top')).toHaveLength(1);
+    expect(JSON.stringify(await w.sent('b'))).toContain('a on &F1 waits for b on &F2');
+    expect(await daemonNotices(w.asks)).toEqual([]);
+    w.stop();
+  });
+  it('tells the shared lead about a ferret loop even though Board forbids card loops', async () => {
+    const w = subsystemWorld();
+    const first = card();
+    const second = {
+      ...card('F3', 'b'),
+      dependsOn: [{ task: { id: 'F4' }, until: 'custom', since: SINCE }],
+      blockedBy: [{ id: 'F4' }],
+    } as TaskView;
+    w.set([first, second]);
+    w.board.card = async id => (id === 'F2' ? card('F2', 'b') : card('F4', 'a'));
+    await w.tick();
+    w.restart();
+    await w.tick();
+    const told = JSON.stringify(await w.sent('top'));
+    expect(told).toContain('Warden wait loop');
+    expect(told).toContain('a on &F1');
+    expect(told).toContain('b on &F3');
+    expect((await w.sent('top')).filter(send => JSON.stringify(send).includes('Warden wait loop'))).toHaveLength(1);
+    w.stop();
+  });
+  it('waits when held or Accounts is unknown, and resumes when proved clear', async () => {
+    const w = subsystemWorld();
+    w.hold(true);
+    await w.tick();
+    w.hold(false);
+    w.accounts(false);
+    await w.tick();
+    expect(await w.sent('b')).toEqual([]);
+    expect(await w.sent('top')).toEqual([]);
+    w.accounts(true);
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    w.stop();
+  });
+  it('fails closed on disabled acts, overload, unreadable board and a recipient that stops', async () => {
+    const w = subsystemWorld();
+    w.config.set({ enabled: true, mayActAlone: { nudge: false } });
+    await w.tick();
+    w.config.set({ enabled: false });
+    await w.tick();
+    w.config.set({ enabled: true });
+    const page = w.board.cardsPage;
+    w.board.cardsPage = async () => {
+      throw new Error('board unavailable');
+    };
+    await w.tick();
+    w.board.cardsPage = page;
+    const get = w.ferrets.get.bind(w.ferrets);
+    w.ferrets.get = async id => (id === 'b' ? undefined : await get(id));
+    await w.tick();
+    expect(await w.sent('b')).toEqual([]);
+    expect(await w.sent('top')).toEqual([]);
+    w.stop();
+  });
+  it('persists wait receipts beside a concurrent sweep write', async () => {
+    const w = subsystemWorld();
+    await w.tick();
+    const store = new StateWardenStateStore(w.k.kernel.state);
+    await store.write({});
+    w.restart();
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    const memory = new StateMachineMembers(w.k.kernel.state, 'wait-list');
+    expect(Object.keys(await memory.read())).toHaveLength(1);
+    w.stop();
+  });
+  it('Mailbox deduplicates an interrupted receipt write with the durable episode id', async () => {
+    const w = subsystemWorld();
+    w.stop();
+    const memory = new StateMachineMembers(w.k.kernel.state, 'wait-list');
+    let crash = true;
+    const make = () =>
+      new WardenWaitList({
+        read: async () =>
+          await readWaitList(w.board, [
+            { ...fleet[0]!, config: { ...fleet[0]!.config, parent: 'top' } },
+            { ...fleet[1]!, config: { ...fleet[1]!.config, parent: 'top' } },
+            fleet[2]!,
+          ]),
+        allowed: async () => true,
+        held: async () => undefined,
+        mask: async message => message,
+        memory: {
+          read: () => memory.read(),
+          write: async value => {
+            if (crash && Object.values(value).some(entry => entry.includes('done:nudge')))
+              throw new Error('receipt crash');
+            await memory.write(value);
+          },
+        },
+        token: () => 'durable-token',
+        nowMs: () => Date.parse(START),
+        send: async (id, message, sendId) => {
+          const receipt = await w.conversation.send(
+            ferretId(id),
+            { kind: 'warden', delivery: 'live-lead' },
+            { message, sendId, label: 'action' },
+          );
+          return receipt.ok && receipt.value.fate === 'delivered';
+        },
+      });
+    await expect(make().look()).rejects.toThrow('receipt crash');
+    crash = false;
+    await make().look();
+    expect(await w.sent('b')).toHaveLength(1);
+    expect(await w.sent('top')).toHaveLength(1);
+  });
+  it('refuses damaged wait memory and preserves other state namespaces', async () => {
+    const w = subsystemWorld();
+    w.stop();
+    const memory = new StateWaitList(w.k.kernel.state);
+    expect(await memory.read()).toEqual({});
+    await w.k.kernel.state.write(WARDEN_STATE, { format: 1, machineNotices: { other: { a: ['kept'] } } });
+    expect(await memory.read()).toEqual({});
+    await memory.write({ edge: ['episode', 'done:nudge'] });
+    expect(await memory.read()).toEqual({ edge: ['episode', 'done:nudge'] });
+    expect(await new StateMachineMembers(w.k.kernel.state, 'other').read()).toEqual({ a: ['kept'] });
+    await w.k.kernel.state.write(WARDEN_STATE, { format: 1, machineNotices: 'damaged' });
+    await expect(memory.read()).rejects.toThrow();
+    const broken = {
+      ...w.k.kernel.state,
+      read: async () => ({ ok: false, error: { sentence: 'disk damaged' } }),
+    } as never;
+    await expect(new StateWaitList(broken).read()).rejects.toThrow('disk damaged');
+  });
+});

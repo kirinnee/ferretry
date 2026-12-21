@@ -1,0 +1,57 @@
+import { randomUUID } from 'node:crypto';
+import { milliseconds } from '@ferretry/std';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { readWaitList, StateWaitList } from '../adapters/wait-list.ts';
+import { sendToLead } from '../lib/lead-teller.ts';
+import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { WardenWaitList } from '../lib/wait-list-service.ts';
+import { scalars } from './shared.ts';
+import type { WardenFeature } from './types.ts';
+
+/** People cases 1 and 5: passive Mailbox receipts only; never a remedy or an owner notice. */
+export default {
+  id: 'wait-list',
+  register: ({ host, kernel, fleetNow, boundedHold, ladderHeld, currentConfig, conversation, nowMs }) => {
+    const journal = {
+      record: (type: string, data: Readonly<Record<string, unknown>>) => kernel.log.info(type, scalars(data)),
+    };
+    const waitList = new WardenWaitList({
+      read: async () => await readWaitList(host.board(), await fleetNow()),
+      allowed: async () => {
+        if (kernel.loop?.machineHold?.().shedOptional === true) return false;
+        const config = await currentConfig();
+        return config.enabled && config.mayActAlone.nudge;
+      },
+      held: async id => await boundedHold(ladderHeld(id)),
+      mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
+      send: async (lead, message, sendId) =>
+        await sendToLead(
+          {
+            journal,
+            nudge: async () => {
+              if ((await boundedHold(ladderHeld(lead))) !== undefined) throw new Error('wait recipient held');
+              const sent = await conversation.send(
+                lead as FerretId,
+                { kind: 'warden', delivery: 'live-lead' },
+                { message, sendId, label: 'action' },
+              );
+              if (!sent.ok || sent.value.fate !== 'delivered') throw new Error('wait notice has no passive receipt');
+            },
+          },
+          { sessionId: lead, lead, message, sendId, anomalyKind: 'wait_list' },
+        ),
+      memory: new StateWaitList(kernel.state),
+      token: randomUUID,
+      nowMs,
+    });
+    return {
+      lifecycleOrder: 5,
+      arm: stopped => ({
+        stopTick: kernel.clock.every(milliseconds(30_000), () => {
+          if (stopped()) return;
+          void waitList.look().catch(error => kernel.log.warn('warden.wait_list_unreadable', { error: String(error) }));
+        }),
+      }),
+    };
+  },
+} satisfies WardenFeature;
