@@ -432,6 +432,27 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     expect(reply.text).not.toContain(VALUE);
   });
 
+  it('password-change inputType: remembers guarded values before the page can erase them', async () => {
+    const { field, reflected, raw } = await opened('type="text"');
+    await raw.locator('body').evaluate(node => {
+      node.insertAdjacentHTML(
+        'beforeend',
+        '<nav aria-label="Account"><p>Signed in as octo</p><a href="/logout">Sign out</a></nav>',
+      );
+    });
+    const observed = await client.inputObserve(pageId, [{ id: 'value', target: FIELD }]);
+    if (!observed.ok) throw new Error('the synthetic field was not observed');
+    const expected = { ...observed.facts, sessionAccount: 'octo' };
+    expect(await client.inputType(pageId, expected, [{ field: 'value', text: VALUE }], false)).toBe('typed');
+    await expectInserted(field, reflected);
+    await field.evaluate(node => {
+      (node as HTMLInputElement).value = '';
+    });
+    const reply = await client.read(pageId);
+    expect(reply.text).toContain(SIGNAL);
+    expect(reply.text).not.toContain(VALUE);
+  });
+
   it('PDF: refuses binary export while a filled secret is on the page', async () => {
     await fill();
     await expect(client.pdf(pageId)).rejects.toThrow(/secret|private|sensitive/iu);
