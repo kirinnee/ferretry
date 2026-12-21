@@ -219,6 +219,37 @@ test('trash journal precedes the retained move, retry is idempotent, and purge j
   expect(w.state.worktrees[0]!.removedAt).toBeDefined();
   expect(w.state.worktrees[0]!.trash).toBeUndefined();
 });
+test('a purge journalled pending but not yet deleting is listed held, restores, and is carried on by the next purge', async () => {
+  const w = world();
+  await w.guard.trash(request, yes);
+  w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  const purge = w.deps.disk.purge;
+  w.deps.disk.purge = async (_entry, check, record) => {
+    await check();
+    await record(identity, 'purge-pending');
+    throw new Error('permission gone before the first delete');
+  };
+  await w.guard.purge(yes);
+  expect(w.state.worktrees[0]!.trash!.phase).toBe('purge-pending');
+  expect((await w.guard.list())[0]!.phase).toBe('held');
+  // Nothing was deleted: a later purge picks the pending row up again.
+  w.deps.disk.purge = purge;
+  await w.guard.purge(yes);
+  expect(w.deletes).toBe(1);
+  // And a pending row restores like a held one.
+  const other = world();
+  await other.guard.trash(request, yes);
+  other.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  other.deps.disk.purge = async (_entry, check, record) => {
+    await check();
+    await record(identity, 'purge-pending');
+    throw new Error('permission gone before the first delete');
+  };
+  await other.guard.purge(yes);
+  await other.guard.restore(initial.path);
+  expect(other.restores).toBe(1);
+  expect(other.state.worktrees[0]!.trash).toBeUndefined();
+});
 test('restore records its obligation before acting; restart retries a failed restore and clears only after success', async () => {
   const w = world();
   await w.guard.trash(request, yes);
