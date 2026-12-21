@@ -6,17 +6,23 @@
  * and a press sends the etag of the read that drew the button (a rewrite since is refused and read again, never answered blind). A choice shows
  * its options with the writer's recommendation marked and its reason. A form is answered with the CLI's `--values` (no field is drawn here yet).
  * An OLD ask read as this topic's own agenda is answered where it always was: it gets a link to it, never buttons that would answer 404.
+ * An agenda about tasks also offers the slot `agenda.decision-action` (Board's spec gate: the version and an Approve in place): a panel there
+ * may claim some of the agenda's own options as its own, and the row then draws the rest. With no panel installed the row is the agenda's alone.
+ * What a panel's press came to (a refusal) is kept by THIS TAB, keyed to the agenda and the task: a live refresh can close the agenda (and
+ * drop its row, the panel with it) while the press is in flight, and the sentence must still be read. It shows under its row, or, when the row is
+ * gone, under the list.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { MoreOpen } from '../../hooks/use-open-agendas.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
-import { Button, RouteLink, useOptionalRouter, WorkProse } from '../../shell.ts';
+import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
 
 type Phase =
   | { readonly kind: 'idle' }
@@ -27,18 +33,60 @@ type Phase =
 
 const IDLE: Phase = { kind: 'idle' };
 
+/** What a panel said a press came to, kept at the tab: the agenda it was pressed on, the task, the sentence. */
+interface Outcome {
+  readonly agenda: string;
+  readonly task: string;
+  readonly sentence: string;
+}
+
+/** The tab's outcomes after a panel told one (a `null` sentence clears it): one per agenda and task, the newest last. */
+const withOutcome = (
+  current: readonly Outcome[],
+  agenda: string,
+  task: string,
+  sentence: string | null,
+): readonly Outcome[] => {
+  const rest = current.filter(each => each.agenda !== agenda || each.task !== task);
+  return sentence === null ? rest : [...rest, { agenda, task, sentence }];
+};
+
+function Outcomes({ outcomes }: { readonly outcomes: readonly Outcome[] }) {
+  return (
+    <>
+      {outcomes.map(each => (
+        <p
+          className="fy-topic__error"
+          data-decision-outcome={each.agenda}
+          data-task={each.task}
+          key={`${each.agenda} ${each.task}`}
+          // A refusal that lands below the fold on a phone is brought into view: the button then reads as refused.
+          ref={node => node?.scrollIntoView?.({ block: 'nearest' })}
+          role="alert"
+        >
+          {each.sentence}
+        </p>
+      ))}
+    </>
+  );
+}
+
 const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that answer.';
 
 function Decision({
   runtime,
+  topic,
   summary,
   stamp,
   frees,
   openIt,
+  outcomes,
+  onOutcome,
   onAnswered,
 }: {
   readonly runtime: AgendaRuntime;
+  readonly topic: string;
   readonly summary: AgendaSummaryRead;
   /** Changes whenever the topic read did: the agenda's round is read again on it. */
   readonly stamp: string;
@@ -46,11 +94,18 @@ function Decision({
   readonly frees: number | undefined;
   /** Where an OLD ask is answered (and how to get there); absent for an agenda of the new kind. */
   readonly openIt: { readonly to: string; readonly go: (to: string) => void } | undefined;
+  /** What the panels said about presses on this agenda (kept by the tab). */
+  readonly outcomes: readonly Outcome[];
+  readonly onOutcome: (agenda: string, task: string, sentence: string | null) => void;
   readonly onAnswered: () => void;
 }) {
   const [read, setRead] = useState<AgendaOpenRead | null>(null);
   const [raw, setPhase] = useState<Phase>(IDLE);
   const [turn, setTurn] = useState(0);
+  // The options a panel in the decision slot answers itself (Board's Approve): the row draws no button of its own for them.
+  const [claimed, setClaimed] = useState<readonly string[]>([]);
+  const claim = useCallback((ids: readonly string[]) => setClaimed(ids), []);
+  const hasPanel = useSlotHasUsablePanels(runtime.connection.daemonId, AGENDA_DECISION_ACTION_SLOT);
   const pressing = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` and `turn` re-read the agenda: the topic moved, or a refusal said the round did
   useEffect(() => {
@@ -67,7 +122,9 @@ function Decision({
   const phase = raw.kind === 'sent' && raw.etag !== read?.etag ? IDLE : raw;
   // The controls are the current round's. Until the read of a rewritten agenda lands, an action the summary no longer shows draws none.
   const choices =
-    read === null || openIt !== undefined || read.action.type !== summary.action ? [] : answerChoices(read.action);
+    read === null || openIt !== undefined || read.action.type !== summary.action
+      ? []
+      : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
   const press = async (key: string): Promise<void> => {
     const choice = choices.find(each => each.key === key);
     if (read === null || choice === undefined || pressing.current) return;
@@ -115,6 +172,25 @@ function Decision({
           </RouteLink>
         </p>
       )}
+      {hasPanel && openIt === undefined && read !== null && read.agenda.links.tasks.length > 0 ? (
+        <PanelSlot
+          daemon={runtime.connection.daemonId}
+          props={
+            {
+              agenda: summary.id,
+              topic,
+              tasks: read.agenda.links.tasks,
+              stamp,
+              claim,
+              onDone: onAnswered,
+              outcome: (task, sentence) => onOutcome(summary.id, task, sentence),
+            } satisfies AgendaDecisionSlotProps
+          }
+          slot={AGENDA_DECISION_ACTION_SLOT}
+          subject={summary.id}
+        />
+      ) : null}
+      <Outcomes outcomes={outcomes} />
       <div className="fy-topic__answers">
         {choices.map(choice => (
           <Button
@@ -171,6 +247,14 @@ export function TopicDecisions({
   const router = useOptionalRouter();
   const daemon = runtime.connection.daemonId;
   const waiting = rankedWaiting(agendas, ranking);
+  const [outcomes, setOutcomes] = useState<readonly Outcome[]>([]);
+  const onOutcome = useCallback(
+    (agenda: string, task: string, sentence: string | null) =>
+      setOutcomes(current => withOutcome(current, agenda, task, sentence)),
+    [],
+  );
+  // An outcome whose agenda has left the list (a live refresh closed it while the press was in flight) is read under the list.
+  const gone = outcomes.filter(each => !waiting.some(row => row.id === each.agenda));
   const note =
     more === 'none' ? null : (
       <p className="fy-topic__muted" data-more-open={more} role="status">
@@ -187,6 +271,7 @@ export function TopicDecisions({
             Nothing on this topic waits for you.
           </p>
         )}
+        <Outcomes outcomes={gone} />
         {note}
       </>
     );
@@ -199,6 +284,8 @@ export function TopicDecisions({
             frees={ranking.frees.get(summary.id)}
             key={summary.id}
             onAnswered={onAnswered}
+            onOutcome={onOutcome}
+            outcomes={outcomes.filter(each => each.agenda === summary.id)}
             openIt={
               isOldAsk(summary, topic)
                 ? {
@@ -210,9 +297,11 @@ export function TopicDecisions({
             runtime={runtime}
             stamp={stamp}
             summary={summary}
+            topic={topic}
           />
         ))}
       </ol>
+      <Outcomes outcomes={gone} />
     </>
   );
 }

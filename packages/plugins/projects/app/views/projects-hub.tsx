@@ -423,7 +423,7 @@ export function ProjectsHub({
                       // Ferrets were read from THIS machine: a copy on another machine claims no count.
                       !here || ferrets === null || ferrets === undefined
                         ? 0
-                        : activeProjectFerrets(projectFerrets(project.path, ferrets)).length
+                        : activeProjectFerrets(projectFerrets(project, projects ?? [], ferrets)).length
                     }
                     daemon={group === undefined ? daemon : group.primary.daemon}
                     href={rowHref(group, project.id, projectHref)}

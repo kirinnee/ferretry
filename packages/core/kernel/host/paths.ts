@@ -16,6 +16,7 @@ export async function bindProgram(
   fs: Pick<HostFs, 'realpath' | 'identity' | 'writable'>,
   path: string,
   install?: { readonly executable: string; readonly client: string; readonly daemon: string },
+  options?: { readonly requireProof: boolean },
 ) {
   const trusted = async (named: string, ownClient = false) => {
     if (!isAbsolute(named)) return undefined;
@@ -65,8 +66,21 @@ export async function bindProgram(
     return { real, file };
   };
   try {
+    if (options?.requireProof) {
+      // Judge absence before the trust walk. ENOENT later in the walk is a change, never proof of absence.
+      try {
+        await fs.realpath(path);
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === 'ENOENT' && (await fs.identity(path)) === undefined)
+          return undefined;
+        throw error;
+      }
+    }
     const bound = await trusted(path, true);
-    if (bound === undefined) return undefined;
+    if (bound === undefined) {
+      if (options?.requireProof) throw new Error(`Cannot prove the installed program: ${path}`);
+      return undefined;
+    }
     const file = { ...bound.file };
     const expected = [
       file.device,
@@ -120,7 +134,8 @@ process.stdout.write([s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs, s.uid, s.mode 
         }
       },
     };
-  } catch {
+  } catch (error) {
+    if (options?.requireProof) throw error;
     return undefined;
   }
 }

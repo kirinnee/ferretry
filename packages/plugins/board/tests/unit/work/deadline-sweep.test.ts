@@ -64,7 +64,6 @@ describe('the independent deadline sweep', () => {
         write: async (id, decide) => {
           if (id === 'F1') {
             if (changed === 'deleted') r.store.cards.delete(id);
-            else if (changed === 'legacy') r.store.cards.set(id, { ...named(id), work: undefined });
             else r.store.cards.set(id, named(id, { deadline: changed === 'removed' ? undefined : LATER }));
           }
           return await r.store.write(id, decide);

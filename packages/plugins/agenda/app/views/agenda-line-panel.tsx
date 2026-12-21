@@ -6,6 +6,7 @@
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
+import { harnessCardShowsAsk } from '@ferretry/core-asks/contract/v2';
 import { useEffect, useState } from 'react';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { readSessionAgenda } from '../lib/agenda-api.ts';
@@ -15,7 +16,7 @@ import { ferretQuery } from '../lib/ask-find.ts';
 import { chatLineMode } from '../lib/chat-line-mode.ts';
 import { groupAsks } from '../lib/group-asks.ts';
 import { needsYouFerrets } from '../lib/needs-you-rows.ts';
-import { RouteLink, useRouter } from '../shell.ts';
+import { RouteLink, useHarnessPromptCards, useRouter } from '../shell.ts';
 
 /**
  * Whether this ferret works in agenda mode; a read that fails says no, so the chat never draws a line it cannot back.
@@ -48,16 +49,23 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
     chatLineMode.report(daemon, ferret, modeRead);
     return () => chatLineMode.forget(daemon, ferret);
   }, [daemon, ferret, modeRead]);
+  // The harness's own card for a ferret's wait on a permission prompt or a dialog, while it is shown in this chat, says what the
+  // line would, so the line does not count that wait a second time; the Inbox and the Agenda tab keep it. A card that is not
+  // shown (its plugin off or blocked, the prompt unreadable) leaves the wait counted: the line is then the owner's only notice.
+  const cards = useHarnessPromptCards(ferret);
   if (modeRead !== true || list.held) return null;
-  const waiting = needsYouFerrets(list.rows)[0];
-  const open = groupAsks(list.rows).length;
+  const rows = list.rows.filter(
+    row => !harnessCardShowsAsk({ kind: row.harnessPromptKind, id: row.harnessPromptId }, cards),
+  );
+  const waiting = needsYouFerrets(rows)[0];
+  const open = groupAsks(rows).length;
   if (open === 0) return null;
   return (
     <RouteLink
       className="fy-agenda-line"
       data-agenda-line=""
       onNavigate={to => navigate(to)}
-      to={links.ask(daemon, ferret, waiting?.first ?? list.rows[0]?.id ?? '')}
+      to={links.ask(daemon, ferret, waiting?.first ?? rows[0]?.id ?? '')}
     >
       Agenda ·{' '}
       {waiting === undefined ? `${open} open` : `${waiting.count} ${waiting.count === 1 ? 'needs' : 'need'} you`}

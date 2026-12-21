@@ -128,6 +128,7 @@ export const joinReservation = (n: number, memberN: number): JoinReservation => 
   memberId: memberId(memberN),
   memberLabel: `Member ${String(memberN)}`,
   registryIds: [],
+  entry: 'first-browser',
 });
 
 /** A probe with the plain equality compare; every field can be overridden. */

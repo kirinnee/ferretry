@@ -16,6 +16,7 @@ import {
 } from '../../contract/index.ts';
 import { shellCommandOf } from './peer-delivery.ts';
 import { isSoleClientCommand } from './slot-command.ts';
+import { ConversationBodyContext, type ConversationBodyControl } from './conversation-rest.tsx';
 import type { ToolCall, TranscriptEntry } from './transcript-entries.ts';
 
 export interface RowSlotPlace {
@@ -52,9 +53,12 @@ export function RowSlotProvider({
  * script and the text of its answer, from the same redacted reading, and nothing of any other tool or script. Nothing
  * else of the row (the send, the ledger record, the peer, the other tools' inputs) leaves this file.
  */
-export function rowSlotEntry(entry: TranscriptEntry): ConversationRowEntry | null {
+export function rowSlotEntry(
+  entry: TranscriptEntry,
+  control?: Pick<ConversationBodyControl, 'load' | 'cancel'> | null,
+): ConversationRowEntry | null {
   if (entry.kind === 'ledger') return null;
-  const tools = rowSlotTools(entry);
+  const tools = rowSlotTools(entry, control);
   return {
     id: entry.id,
     kind: entry.kind,
@@ -71,7 +75,7 @@ export function rowSlotEntry(entry: TranscriptEntry): ConversationRowEntry | nul
 /** The tools whose input IS a command line; only these are ever offered (never a Write, Edit or Read input). */
 const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'exec_command', 'shell', 'local_shell']);
 
-/** The program name a ferret runs to reach the product; the name `transcriptEntriesFromLog` reads peer sends by. */
+/** The program name a ferret runs to reach the product; the name the conversation projection reads peer sends by. */
 const CLIENT_NAME = 'fy';
 
 /** The text a tool result carries, as the transcript reads it: `text`, else a string `content`. Never an image. */
@@ -86,7 +90,10 @@ const resultText = (result: NonNullable<ToolCall['result']>): string =>
  * redirect — is left out, so neither the script nor what it printed leaves Conversation; an answer is cut at
  * {@link ROW_TOOL_TEXT_LIMIT} characters.
  */
-function rowSlotTools(entry: TranscriptEntry): readonly ConversationRowToolCall[] {
+function rowSlotTools(
+  entry: TranscriptEntry,
+  control?: Pick<ConversationBodyControl, 'load' | 'cancel'> | null,
+): readonly ConversationRowToolCall[] {
   if (entry.kind !== 'tool' || entry.sent !== undefined || entry.tools === undefined) return [];
   const offered: ConversationRowToolCall[] = [];
   for (const call of entry.tools) {
@@ -94,6 +101,8 @@ function rowSlotTools(entry: TranscriptEntry): readonly ConversationRowToolCall[
     if (call.orphanResult === true || name === undefined || !SHELL_TOOLS.has(name.toLowerCase())) continue;
     const command = shellCommandOf(call);
     if (command === undefined || !isSoleClientCommand(command, CLIENT_NAME)) continue;
+    const recordId = typeof call.result?.recordId === 'string' ? call.result.recordId : undefined;
+    const owner = Symbol('row-consumer');
     offered.push({
       key: call.key,
       name,
@@ -105,7 +114,14 @@ function rowSlotTools(entry: TranscriptEntry): readonly ConversationRowToolCall[
             result: {
               text: resultText(call.result).slice(0, ROW_TOOL_TEXT_LIMIT),
               ...(call.result.isError === true ? { isError: true } : {}),
+              ...(typeof call.result.omitted === 'number' ? { omitted: call.result.omitted } : {}),
             },
+          }),
+      ...(recordId === undefined || control === undefined || control === null
+        ? {}
+        : {
+            loadResult: () => control.load(recordId, owner),
+            cancelResult: () => control.cancel?.(recordId, owner),
           }),
     });
   }
@@ -149,7 +165,13 @@ export function RowBodySlot({
 /** Every panel contributed to `slot`, for this row; none for a row that is only on this device. */
 export function RowSlot({ slot, entry }: { readonly slot: ConversationSlot; readonly entry: TranscriptEntry }) {
   const place = useContext(RowSlotContext);
-  const offered = rowSlotEntry(entry);
+  const control = useContext(ConversationBodyContext);
+  const load = control?.load;
+  const cancel = control?.cancel;
+  const offered = useMemo(
+    () => rowSlotEntry(entry, load === undefined ? undefined : { load, ...(cancel === undefined ? {} : { cancel }) }),
+    [entry, load, cancel],
+  );
   if (place === null || offered === null) return null;
   const props: ConversationRowProps = { entry: offered };
   return <PanelSlot daemon={place.daemon} props={{ ...props }} slot={slot} subject={place.ferret} />;

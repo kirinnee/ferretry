@@ -131,9 +131,11 @@ describe('ciRuns through the pulls port', () => {
     hung(github);
     const port = await boot(github);
     const byPr = await port.ciRuns(PROJECT, REPO, { pr: 7 });
-    expect(await port.ciRuns(PROJECT, REPO, { branch: 'feature/x' })).toEqual(byPr);
+    // The pull request's own answer adds what only it holds (`pull`); the checks and the head are the same.
+    const { pull: _pull, ...sameChecks } = byPr as CiRunsRead & { pull?: unknown };
+    expect(await port.ciRuns(PROJECT, REPO, { branch: 'feature/x' })).toEqual(sameChecks);
     const before = github.seen.length;
-    expect(await port.ciRuns(PROJECT, REPO, { sha: SHA.toUpperCase() })).toEqual(byPr);
+    expect(await port.ciRuns(PROJECT, REPO, { sha: SHA.toUpperCase() })).toEqual(sameChecks);
     // A commit id needs no head read: only the run list, the check list and each run's jobs.
     const paths = github.seen.slice(before).map(call => call.path);
     expect(paths.some(path => path.includes('/pulls/') || path.includes('/branches/'))).toBe(false);
@@ -144,7 +146,7 @@ describe('ciRuns through the pulls port', () => {
     const github = new FakeGithub();
     seedCi(github, { pr: 7, runs: [] });
     const read = await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 });
-    expect(read).toEqual({ kind: 'read', sha: SHA, checks: [] });
+    expect(read).toEqual({ kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'unknown', seen: false } });
   });
 
   test('a queued run whose jobs are not created yet is one live, queued check that has not started', async () => {

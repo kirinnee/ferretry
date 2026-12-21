@@ -9,6 +9,7 @@ import { SkillsItemSchema } from '@ferretry/plugin-skills/contract';
 import { RegistryProvenanceSchema } from '../../contract/wire/index.ts';
 
 const parsedOrigin = RegistryProvenanceSchema.parse({
+  source: 'registry',
   publisher: `fy_daemon_${'A'.repeat(43)}`,
   publisherName: 'studio-mac',
   registryId: `cat_${'A'.repeat(22)}`,
@@ -21,10 +22,6 @@ const parsedOrigin = RegistryProvenanceSchema.parse({
 });
 if (parsedOrigin.source !== 'registry') throw new Error('expected the registry sample');
 const SENT = parsedOrigin;
-const { registryId: catalogId, registryName: catalogName, ...same } = SENT;
-/** The same origin as a file from before the rename, or from 4.x, spells it. */
-const BEFORE = { ...same, catalogId, catalogName };
-
 const STORED = [
   ['a skills item', (installedFrom: unknown) => SkillsItemSchema.parse({ items: ['pdf-tools'], installedFrom })],
   ['an MCP item', (installedFrom: unknown) => McpItemSchema.parse({ command: 'run', installedFrom })],
@@ -32,12 +29,10 @@ const STORED = [
 
 describe('where an item came from', () => {
   for (const [what, read] of STORED) {
-    test(`${what} takes exactly what Registry sends, and an older file's names`, () => {
+    test(`${what} takes exactly what Registry sends`, () => {
       expect(read(SENT).installedFrom).toEqual(SENT as never);
-      expect(read(BEFORE).installedFrom).toEqual(SENT as never);
       expect(read(undefined).installedFrom).toBeUndefined();
       expect(() => read({ ...SENT, extra: true })).toThrow();
-      expect(() => read({ ...same, registryId: SENT.registryId })).toThrow();
     });
   }
 
@@ -111,9 +106,9 @@ for (const [name, schema] of [
     ])
       expect(schema.safeParse({ ...link, ...extra }).success).toBe(false);
   });
-  test(`${name} reads a stored setup without a source tag as registry`, () => {
-    const { source: _source, ...legacy } = registry;
-    expect<unknown>(schema.parse(legacy)).toEqual(registry);
+  test(`${name} refuses a setup with no source tag`, () => {
+    const { source: _source, ...untagged } = registry;
+    expect(schema.safeParse(untagged).success).toBe(false);
   });
   test(`${name} refuses unknown sources, hybrid claims and public code plugins`, () => {
     for (const value of [

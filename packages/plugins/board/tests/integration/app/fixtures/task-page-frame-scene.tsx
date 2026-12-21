@@ -11,7 +11,7 @@ import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createSurfaces } from '../../../../app/views/surfaces.tsx';
-import { boardTask, laneSetFor } from '../../../unit/app/board-support.ts';
+import { boardTask } from '../../../unit/app/board-support.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -19,7 +19,8 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const LEAD = 'mvuc7tsf-0c3d50df';
 const task = boardTask('F3', {
   title: 'Rich CI cache summary',
-  laneId: 'plan',
+  laneId: 'spec',
+  lane: 'spec',
   owner: LEAD,
   premise: 'The CI summary lists every cache miss.',
   context: '- The cache key hashes the lockfile.',
@@ -27,7 +28,7 @@ const task = boardTask('F3', {
 });
 
 const answers: Readonly<Record<string, unknown>> = {
-  'GET /v1/board/tasks/:taskId': { card: task, laneSet: laneSetFor() },
+  'GET /v1/board/tasks/:taskId': { card: task },
   'GET /v1/board/projects': { projects: [] },
   'GET /v1/board/ids': { ids: ['F3'] },
   'GET /v1/ferrets': [],

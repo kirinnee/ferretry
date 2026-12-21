@@ -12,6 +12,7 @@ import type { HarnessHistorySource } from '../../contract/history.ts';
 import type { FerretState, FerretSummary, HarnessKey, PackId } from '../../contract/ids.ts';
 import type { ConversationImport, HarnessFacts, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
 import type { LaunchOrigin } from '../../contract/launch-origin.ts';
+import type { LaunchRecord } from '../../contract/state/launch-record.state.ts';
 import type { RelocatedFile, RelocationSource } from '../../contract/ports/reads.port.ts';
 import type {
   RepoWorktreeListResponse,
@@ -44,6 +45,7 @@ import type {
   StartCall,
   StartFailure,
   StartRequest,
+  StartReservation,
   StopOnly,
 } from '../../contract/port.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
@@ -79,6 +81,8 @@ interface FerretsApiAtBase {
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
+  reservationOf(requestId: string): Promise<StartReservation | undefined>;
+  reservationsWith(prefix: string): Promise<readonly StartReservation[]>;
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
   resume(
     ferret: FerretId,
@@ -134,16 +138,34 @@ interface FerretsApiAtBase {
     to: { readonly daemonId: string; readonly ferretId: string; readonly machine: string },
   ): Promise<void>;
   forks?: ForksApi['forks'];
+  launchRecord?(ferret: FerretId): Promise<LaunchRecord | undefined>;
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly tailPage?: TailApi['tailPage'];
+  readonly tailAfter?: TailApi['tailAfter'];
+  readonly tailAround?: TailApi['tailAround'];
+  readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
+  readonly tailProcess?: TailApi['tailProcess'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** Preserve the pre-split surface; the approved trashPaths addition is exercised by the safe-trash tests. */
-const composedIsTheBaseInterface: Equal<FerretsApiAtBase, Omit<FerretsApi, 'trashPaths'>> = true;
+/** Pins the pre-split interface, excluding the additive trash methods (`trashPaths` is exercised by the safe-trash tests). */
+const composedIsTheBaseInterface: Equal<
+  FerretsApiAtBase,
+  Omit<
+    FerretsApi,
+    | 'trashPaths'
+    | 'worktreeTrashCandidates'
+    | 'checkWorktreeTrash'
+    | 'trashWorktree'
+    | 'listTrashed'
+    | 'restoreWorktree'
+    | 'purgeTrashed'
+  >
+> = true;
 
 test('FerretsApi is the interface it was before it was split into slices', () => {
   expect(composedIsTheBaseInterface).toBe(true);

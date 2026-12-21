@@ -91,6 +91,8 @@ export type ProxiesFile = z.infer<typeof ProxiesFileSchema>;
 /** What `GET /v1/proxies` and `fy proxies` say: addresses, names and whether a proxy can sign in. Never a value. */
 export const ProxiesStatusSchema = z.strictObject({
   machine: MachineSwitchSchema,
+  approvalProblem: z.string().optional(),
+  workers: z.array(z.strictObject({ id: z.string(), name: z.string(), approved: z.array(z.string()) })).optional(),
   pool: z.array(
     z.strictObject({
       name: z.string(),

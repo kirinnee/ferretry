@@ -720,3 +720,26 @@ test('an owned Codex login whose file cannot be read or has a second name is nev
     await host.stop();
   }
 });
+
+test('the account ids are read from the account file ALONE: both uuids or nothing, never a token beside them', async () => {
+  const f = await fixture();
+  const store = new OwnedLoginStore(f.root, () => NOW);
+  const catalog = store.catalog(() => new Map([['claude', { harness: 'claude-code', store: 'ferretry' }]]));
+  const entry = await catalog.entry('claude');
+  const source = catalog.emailSource(entry);
+  if (source === undefined) throw new Error('no source');
+
+  expect(await store.accountIds(source)).toBeUndefined();
+  await f.put('claude/sign-in/.claude.json', {
+    oauthAccount: { emailAddress: 'a@example.test', accountUuid: ' acct-1 ', organizationUuid: 'org-1' },
+    primaryApiKey: 'sk-ant-must-never-be-read',
+  });
+  expect(await store.accountIds(source)).toEqual({ accountUuid: 'acct-1', organizationUuid: 'org-1' });
+  await f.put('claude/sign-in/.claude.json', { oauthAccount: { accountUuid: 'acct-1' } });
+  expect(await store.accountIds(source)).toBeUndefined();
+  await f.put('claude/sign-in/.claude.json', { oauthAccount: { organizationUuid: 'org-1' } });
+  expect(await store.accountIds(source)).toBeUndefined();
+  await writeFile(join(f.base, 'claude/sign-in/.claude.json'), '{', { mode: 0o600 });
+  expect(await store.accountIds(source)).toBeUndefined();
+  expect(await store.accountIds({ harness: 'codex', resolution: entry.resolution as never })).toBeUndefined();
+});

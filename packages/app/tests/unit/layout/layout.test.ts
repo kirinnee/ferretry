@@ -46,6 +46,7 @@ const surfaces = [
     screens: [{ id: 'insights', path: 'insights' }],
     panels: [
       { id: 'usage', slot: 'ferret.side', order: 65 },
+      { id: 'context', slot: 'ferret.side', order: 66 },
       { id: 'insights', slot: 'ferret.side', order: 70 },
     ],
   }),
@@ -64,7 +65,12 @@ const surfaces = [
   plugin('browsers', { panels: [{ id: 'browser', slot: 'ferret.side', order: 30 }] }),
   plugin('devices', { panels: [{ id: 'phones', slot: 'ferret.side', order: 35 }] }),
   plugin('mcp', { panels: [{ id: 'mcp-servers', slot: 'ferret.side', order: 40 }] }),
-  plugin('packs', { panels: [{ id: 'helpers', slot: 'ferret.side', order: 40 }] }),
+  plugin('packs', {
+    panels: [
+      { id: 'helpers', slot: 'ferret.side', order: 40 },
+      { id: 'pack', slot: 'ferret.side', order: 41 },
+    ],
+  }),
   plugin('skills', { panels: [{ id: 'skills', slot: 'ferret.side', order: 50 }] }),
   plugin('ferrets-instructions', { panels: [{ id: 'instructions', slot: 'ferret.side', order: 41 }] }),
   plugin('ferrets-info', {
@@ -320,11 +326,13 @@ describe('the frame plan', () => {
       'ferret-warden',
       'mcp-servers',
       'helpers',
+      'pack',
       'skills',
       'instructions',
       'ferret-info',
       'ferret-runtime',
       'usage',
+      'context',
       'insights',
     ]);
     expect(plan.panels('composer.tools').map(p => p.id)).toEqual([
@@ -356,10 +364,12 @@ describe('the frame plan', () => {
       'mcp-servers',
       'helpers',
       'instructions',
+      'pack',
       'ferret-info',
       'ferret-runtime',
       'skills',
       'usage',
+      'context',
       'insights',
     ]);
   });

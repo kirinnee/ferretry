@@ -56,6 +56,13 @@ const REMOVED: RemovedWorktree = {
 
 /** A subsystem that answers with fixtures and records what the routes asked of it. */
 class FakeWorktrees implements WorktreeSubsystem {
+  async listTrashed() {
+    if (this.failure) throw this.failure;
+    return [];
+  }
+  async restoreWorktree(_path: string): Promise<void> {
+    if (this.failure) throw this.failure;
+  }
   readonly moves: MoveProjectWorktreeRequest[] = [];
   readonly nestedProjectListings: string[] = [];
   async moveProject(request: MoveProjectWorktreeRequest): Promise<{ from: string; to: string }> {
@@ -132,6 +139,50 @@ const thrownBy = async (work: Promise<unknown>): Promise<unknown> =>
   );
 
 describe('the managed-worktree mount', () => {
+  it('should list retained trash, or an empty list when no checkout is retained', async () => {
+    const rows = [
+      {
+        path: PATH,
+        branch: 'feat/one',
+        phase: 'held' as const,
+        trashedAt: '2026-08-04T00:00:00.000Z',
+        expiresAt: '2026-08-11T00:00:00.000Z',
+      },
+    ];
+    const worktrees = Object.assign(new FakeWorktrees(), { listTrashed: async () => rows });
+    should(jsonOf(await call(worktrees, 'GET /v1/worktrees/trash'))).eql(rows);
+    should(jsonOf(await call(new FakeWorktrees(), 'GET /v1/worktrees/trash'))).eql([]);
+  });
+
+  it('should restore the named checkout once and return success only after completion', async () => {
+    const restored: string[] = [];
+    const worktrees = Object.assign(new FakeWorktrees(), {
+      restoreWorktree: async (path: string) => {
+        restored.push(path);
+      },
+    });
+    const response = await call(worktrees, 'POST /v1/worktrees/restore', { body: { path: PATH } });
+    should(response.status).equal(200);
+    should(jsonOf(response)).eql({ restored: true });
+    should(restored).eql([PATH]);
+    for (const body of [{}, { path: '' }, { path: PATH, force: true }])
+      should(await refusalOf(call(worktrees, 'POST /v1/worktrees/restore', { body }))).match({ status: 400 });
+    should(restored).eql([PATH]);
+  });
+
+  it('should preserve the domain refusal from either retained-trash route', async () => {
+    const refuseTrash = async (): Promise<never> => {
+      throw new WorktreeError('unsafe_remove', 'the trash identity changed');
+    };
+    const worktrees = Object.assign(new FakeWorktrees(), { listTrashed: refuseTrash, restoreWorktree: refuseTrash });
+    for (const key of ['GET /v1/worktrees/trash', 'POST /v1/worktrees/restore'] as const)
+      should(await thrownBy(call(worktrees, key, { body: { path: PATH } }))).match({
+        status: 409,
+        code: 'unsafe_remove',
+        message: 'the trash identity changed',
+      });
+  });
+
   it('should parse one reviewed move without accepting client paths, force flags or missing identity', async () => {
     const worktrees = new FakeWorktrees();
     const body = { project: 'p1', worktreeId: 'tracked-1', reviewedIdentity: 'a'.repeat(64) };
@@ -228,6 +279,8 @@ describe('the managed-worktree mount', () => {
     // Assert
     should(Object.keys(routes)).eql([...WORKTREE_ROUTE_KEYS]);
     should(Object.keys(routes)).eql([
+      'GET /v1/worktrees/trash',
+      'POST /v1/worktrees/restore',
       'POST /v1/worktrees/move',
       'POST /v1/worktrees/adopt',
       'GET /v1/worktrees/removal',
@@ -489,6 +542,8 @@ describe('the managed-worktree mount', () => {
   it('should let an error that is not this domain answer as the defect it is', async () => {
     // Arrange
     const worktrees: WorktreeSubsystem = {
+      listTrashed: async () => [],
+      restoreWorktree: async () => {},
       moveProject: async () => ({ from: PATH, to: '/managed/project/checkout' }),
       list: async () => {
         throw new Error('the disk fell off');
@@ -508,4 +563,23 @@ describe('the managed-worktree mount', () => {
     should(thrown).be.instanceOf(Error);
     should(thrown).not.be.instanceOf(ApiError);
   });
+});
+
+it('the current module without a managed root refuses both trash routes', async () => {
+  const { buildWorktrees } = await import('../../../../../daemon/modules/worktrees.ts');
+  const { fixedClock, MemoryStateFolder } = await import('@ferretry/kernel/testing');
+  const { WorktreesFile } = await import('../../../../../contract/index.ts');
+  const built = buildWorktrees({
+    state: new MemoryStateFolder().port([WorktreesFile]),
+    clock: fixedClock('2026-11-16T00:00:00.000Z'),
+    sessions: async () => [],
+    terminalRoots: async () => [],
+    newId: () => 'unused',
+  });
+  await should(built.routes['GET /v1/worktrees/trash']({} as never)).be.rejectedWith({ code: 'no_managed_root' });
+  await should(
+    built.routes['POST /v1/worktrees/restore']({
+      request: { text: async () => JSON.stringify({ path: PATH }) },
+    } as never),
+  ).be.rejectedWith({ code: 'no_managed_root' });
 });

@@ -49,6 +49,11 @@ export class FakeTmuxServer implements TmuxCommandPort {
   /** Local-command mode: Enter consumes the payload without starting a turn. */
   localCommand = false;
   /**
+   * Runs right after Enter submitted a payload, so a test can make the harness answer it the way the real one does (a
+   * command that raises a confirm: set `modal`, which takes the composer's place when `modalReplacesComposer` is set).
+   */
+  onSubmit: ((payload: string) => void) | undefined = undefined;
+  /**
    * What an EMPTY composer draws, with the cursor parked at its start — Codex's rotating
    * `Ask Codex to do anything`, whose words a short message can be made of.
    */
@@ -167,6 +172,14 @@ export class FakeTmuxServer implements TmuxCommandPort {
       return result('');
     }
     const key = String(argv.at(-1));
+    // Claude's send-now chord: one send-keys of `C-x C-s` submits what the composer holds and cuts the running turn.
+    if (argv.length === 5 && argv[3] === 'C-x' && key === 'C-s' && this.modal === undefined) {
+      if (this.composer.length > 0) {
+        this.submitted.push(this.pastedPayloads.get(this.composer) ?? this.composer.trim());
+        this.composer = '';
+      }
+      return result('');
+    }
     if (this.modal !== undefined) {
       // Arrow keys move within the modal; Enter is what answers it.
       if (key === 'Enter' && this.modalsToClear > 0) {
@@ -184,9 +197,11 @@ export class FakeTmuxServer implements TmuxCommandPort {
     }
     if (key === 'Enter' && this.composer.length > 0) {
       // What the pane RECEIVED, which for a collapsed paste is the payload rather than its placeholder.
-      this.submitted.push(this.pastedPayloads.get(this.composer) ?? this.composer.trim());
+      const payload = this.pastedPayloads.get(this.composer) ?? this.composer.trim();
+      this.submitted.push(payload);
       this.composer = '';
       this.working = !this.localCommand;
+      this.onSubmit?.(payload);
     }
     return result('');
   }

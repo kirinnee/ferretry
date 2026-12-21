@@ -142,12 +142,9 @@ export const useBoard = (
         machine: name,
         version: slice.version,
         cards: [...slice.cards.values()],
-        laneSets: slice.laneSets,
         counts: slice.counts,
         quarantined: slice.quarantined,
         laneCounts: slice.laneCounts,
-        snoozedCounts: slice.snoozedCounts,
-        droppedCounts: slice.droppedCounts,
         moreLanes: slice.moreLanes,
         readLanes: slice.readLanes,
       });

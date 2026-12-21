@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { BoardConfigSchema, type RoundRolesSource, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { boardTell, workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { MemoryBoardStore, MACHINE, PROJECT, lanes } from '../../support/board.ts';
+import { MemoryBoardStore, MACHINE } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -36,8 +36,6 @@ const world = (
       log: { warn: () => undefined },
       events: { publish: () => undefined },
     } as never,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) },
-    obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [] },
     machineId: () => MACHINE,
     config: () => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(extra.config as object | undefined) } }),
@@ -46,11 +44,34 @@ const world = (
     roundRoles: () => extra.roles ?? [],
     zone: 'UTC',
   };
+  /** The start reservations Ferrets keeps for the board: a request id is one ferret, and a live roster says whether it still runs. */
+  const reserved = new Map<string, string>();
   const dispatch: WorkDispatchNeeds = {
     ferrets: {
+      reservationOf: async (key: string) =>
+        reserved.has(key)
+          ? {
+              requestId: key,
+              ferret: reserved.get(key) as string,
+              state: (extra.live ?? ['lead']).includes(reserved.get(key) as string) ? 'launched' : 'gone',
+            }
+          : undefined,
+      reservationsWith: async (prefix: string) =>
+        [...reserved]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, ferret]) => ({ requestId: key, ferret, state: 'launched' as const })),
       list: async () => (extra.live ?? ['lead']).map(id => ({ id })) as never,
-      start: async (...args: unknown[]) => (said.starts.push(args), { ok: true, value: 'h-1' }) as never,
-      resume: async (...args: unknown[]) => (said.resumes.push(args), { ok: true, value: 'lead' }) as never,
+      start: async (...args: unknown[]) => {
+        said.starts.push(args);
+        reserved.set((args[2] as { requestId: string }).requestId, 'h-1');
+        extra.live?.push('h-1');
+        return { ok: true, value: 'h-1' } as never;
+      },
+      resume: async (...args: unknown[]) => {
+        said.resumes.push(args);
+        extra.live?.push('lead');
+        return { ok: true, value: 'lead' } as never;
+      },
       stop: async (...args: unknown[]) => void said.stops.push(args),
       // every ferret that is not live finished with its own `signal done`
       get: async (id: string) => ({ id, state: 'stopped', cause: { kind: 'completed' } }) as never,
@@ -75,7 +96,7 @@ test('the wired job starts a helper under the lead of the topic its TOP task car
   const [request, origin, call] = r.said.starts[0] as [Record<string, unknown>, unknown, unknown];
   expect(request).toMatchObject({ folder: '/work/p', parent: 'lead', role: 'helper', by: 'board' });
   expect(origin).toEqual({ kind: 'agent', ferret: 'lead' });
-  expect(call).toEqual({ requestId: 'work:F2:0' });
+  expect(call).toEqual({ requestId: 'work:F2:1' });
   expect(r.store.cards.get('F2')?.assignee).toBe('h-1');
   expect(r.said.focus).toEqual([['h-1', expect.objectContaining({ id: 'F2' })]]);
 });
@@ -86,9 +107,12 @@ test('a helper that finished with its own signal done is read from Ferrets: the 
     named('F2', {}, { parent: { id: 'F1' } as never, assignee: 'h-gone' }),
   ]);
   const out = await r.job.tick();
-  expect(out.dispatch?.handedBack).toEqual([{ task: 'F2', why: 'finished' }]);
+  expect(out.dispatch?.started).toEqual([]);
   expect(r.said.starts).toEqual([]);
-  expect(r.said.told[0]?.[0]).toBe('lead');
+  // the planner wrote the hand-back in its own chain: the task is parked, nobody's, with a note saying why (the lead reads it there)
+  expect(r.store.cards.get('F2')?.assignee).toBeNull();
+  expect(r.store.cards.get('F2')?.work?.stage).toBe('parked');
+  expect(r.store.cards.get('F2')?.history.at(-1)).toMatchObject({ text: expect.stringContaining('finished') });
 });
 
 test('the wired switch: OFF (the default, and an absent file) starts nothing and still runs the sweep; ON starts', async () => {
@@ -104,7 +128,6 @@ test('the wired switch: OFF (the default, and an absent file) starts nothing and
     const job = workPlanner({ ...needs, ferrets: r.dispatch.ferrets }, r.dispatch);
     const out = await job.tick();
     expect(out.failed).toEqual(['F2']);
-    expect(out.dispatch?.held).toBe('dispatch off');
     expect(out.dispatchMode).toBe('off');
     expect(r.said.starts).toEqual([]);
     expect(r.said.stops).toEqual([]);
@@ -196,7 +219,7 @@ test('a lead is told through the board’s own words, and a helper’s stop goes
     ),
   ]);
   await r.job.tick();
-  expect(r.said.told[0]).toEqual(['lead', expect.stringContaining('gave you task &F1'), 'work-lead:work:F1:0']);
+  expect(r.said.told[0]).toEqual(['lead', expect.stringContaining('gave you task &F1'), 'work-lead:F1:1']);
   await r.dispatch.ferrets.stop('h-1' as never, 'polite', 'why');
   expect(r.said.stops).toEqual([['h-1', 'polite', 'why']]);
 });

@@ -482,8 +482,8 @@ export interface RootHandle {
     options?: {
       readonly onlyIfEmpty?: boolean;
       readonly expectedIdentity?: RootIdentity;
-      /** Veto before each unlink/rmdir, after any directory preflight. Throwing preserves remaining entries. */
-      readonly beforeDelete?: () => Promise<void>;
+      /** Veto before each unlink/rmdir. Name relative to the removed tree, '' for its root; omitted only by partial test doubles. Throwing preserves remaining entries. */
+      readonly beforeDelete?: (relativePath?: string) => Promise<void>;
     },
   ): Promise<void | 'deleted' | 'already_missing'>;
   /**
@@ -492,9 +492,18 @@ export interface RootHandle {
    * with an exclusive move when possible, otherwise preserved at `to`, and refused `changed`; it is never deleted.
    * The caller durably records the identity and destination before calling, then removes with `expectedIdentity`.
    * `beforeRename` vetoes after asynchronous preflight, immediately before either rename syscall.
-   * Optional for test doubles; every production handle supplies it (other roots refuse `read_only`).
+   * Retained trash sets `requireExclusive`: without an atomic non-overwriting inverse, it must stay in place.
+   * Optional only for partial test doubles; every production handle supplies it. Other roots refuse `read_only`.
    */
   quarantineRename?(
+    from: FencedPath,
+    to: FencedPath,
+    expectedIdentity: RootIdentity,
+    beforeRename?: () => Promise<void>,
+    requireExclusive?: true,
+  ): Promise<void>;
+  /** Undo a quarantine into its original sibling, identity bound, exclusively (never overwrites). No copy fallback. */
+  quarantineRestore?(
     from: FencedPath,
     to: FencedPath,
     expectedIdentity: RootIdentity,

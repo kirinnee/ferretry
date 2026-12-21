@@ -9,6 +9,9 @@
  * module scope and every function takes the client it speaks through.
  */
 import {
+  EVERY_TERMINAL_PAUSED,
+  EVERY_TERMINAL_WARNING,
+  EveryTerminalAnswerSchema,
   PutSecretBodySchema,
   RemovedSecretSchema,
   type PutSecretLimitsBody,
@@ -25,6 +28,9 @@ import type { VaultClient } from '../../shell.tsx';
 const LIST_ROUTE = 'GET /v1/secrets';
 const PUT_ROUTE = 'POST /v1/secrets';
 const REMOVE_ROUTE = 'DELETE /v1/secrets/:name';
+const EVERY_TERMINAL_ON = 'PUT /v1/secrets/:name/every-terminal';
+const EVERY_TERMINAL_OFF = 'DELETE /v1/secrets/:name/every-terminal';
+const KEEP_ROUTE = 'POST /v1/secrets/:name/keep';
 const LIMITS_ROUTE = 'PUT /v1/secrets/:name/limits';
 
 /** `pressed`: the owner pressed for this read (a retry after a cancelled passkey prompt), so it may ask again. */
@@ -37,20 +43,42 @@ export async function putSecret(client: VaultClient, name: string, value: string
   return SecretSummarySchema.parse(await client.call(PUT_ROUTE, { body: PutSecretBodySchema.parse({ name, value }) }));
 }
 
-/** Sets a secret's limits: narrowing applies at once, a widening is held for the owner (the answer lists what waits). */
+/** `key` is the machine name, or a scoped key (`project:<id>:NAME`) for a project's or a ferret's secret. */
+export async function removeSecret(client: VaultClient, key: string): Promise<void> {
+  RemovedSecretSchema.parse(await client.call(REMOVE_ROUTE, { params: { name: key } }));
+}
+
+/** Keeps a ferret's secret after the ferret ends. The owner's word about the entry; nothing is read. */
+export async function keepSecret(client: VaultClient, key: string): Promise<void> {
+  await client.call(KEEP_ROUTE, { params: { name: key } });
+}
+
+/**
+ * Sets a secret's limits: narrowing applies at once, a widening is held for the owner (the answer lists what waits).
+ * `key` is the STORED key (the machine's plain name, or `project:<id>:NAME` / `ferret:<id>:NAME`): limits belong to
+ * the one scoped secret a row shows, never to a wider same-named secret it hides.
+ */
 export async function putSecretLimits(
   client: VaultClient,
-  name: string,
+  key: string,
   body: PutSecretLimitsBody,
 ): Promise<SecretLimitsResult> {
   return SecretLimitsResultSchema.parse(
-    await client.call(LIMITS_ROUTE, { params: { name }, body: PutSecretLimitsBodySchema.parse(body) }),
+    await client.call(LIMITS_ROUTE, { params: { name: key }, body: PutSecretLimitsBodySchema.parse(body) }),
   );
 }
 
-export async function removeSecret(client: VaultClient, name: string): Promise<void> {
-  RemovedSecretSchema.parse(await client.call(REMOVE_ROUTE, { params: { name } }));
+/**
+ * Marks a secret "In every terminal", or takes the mark off. Turning it ON asks a governed device for a passkey (the plugin
+ * client carries the prompt); turning it OFF asks nothing. Neither answers a value.
+ */
+export async function setEveryTerminal(client: VaultClient, name: string, on: boolean): Promise<void> {
+  EveryTerminalAnswerSchema.parse(await client.call(on ? EVERY_TERMINAL_ON : EVERY_TERMINAL_OFF, { params: { name } }));
 }
+
+/** Said beside every "In every terminal" switch, verbatim from the design: the owner reads it BEFORE turning one on. */
+export const EVERY_TERMINAL_LABEL = 'In every terminal';
+export { EVERY_TERMINAL_PAUSED, EVERY_TERMINAL_WARNING };
 
 /**
  * What the screen renders for a value. It is a constant rather than a length-derived run of dots: the length of a

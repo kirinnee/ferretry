@@ -1,6 +1,7 @@
 /** U16: Actions offers a move to an available target, or source-only recovery when none is available. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { FC } from 'react';
+import type { FC, ReactNode } from 'react';
+import { ScreenHrefProvider, type ScreenHrefOf } from '@ferretry/app';
 import {
   deviceViewHarness,
   ensureDom,
@@ -26,6 +27,11 @@ afterEach(async () => {
   mounted = undefined;
 });
 
+/** The addresses of plugin screens where a test has no shell. */
+function Hrefs({ hrefs, children }: { readonly hrefs: ScreenHrefOf | undefined; readonly children: ReactNode }) {
+  return hrefs === undefined ? <>{children}</> : <ScreenHrefProvider href={hrefs}>{children}</ScreenHrefProvider>;
+}
+
 const client = { call: async () => ({ moved: {} }) } as unknown as PluginClient;
 
 async function mountRow(
@@ -34,6 +40,7 @@ async function mountRow(
   refused?: string,
   capability = 'fleet',
   store = createMovedStore(client),
+  hrefs?: ScreenHrefOf,
 ) {
   noteClientDaemon(client, 'alpha');
   const harness = deviceViewHarness({ plugin: 'relocate', fragments: [] });
@@ -55,17 +62,60 @@ async function mountRow(
   await interact(async () => {
     mounted = await mount(
       <harness.Harness place="daemon">
-        <Panel
-          ferret="f1"
-          name="Marin"
-          canControl={canControl}
-          offer={(id: string, row: ActionsRowOffer | null) => offers.push([id, row])}
-        />
+        <Hrefs hrefs={hrefs}>
+          <Panel
+            ferret="f1"
+            name="Marin"
+            canControl={canControl}
+            offer={(id: string, row: ActionsRowOffer | null) => offers.push([id, row])}
+          />
+        </Hrefs>
       </harness.Harness>,
     );
   });
   return offers;
 }
+
+describe('a ferret that moved away', () => {
+  const BETA = `fy_daemon_${'B'.repeat(43)}`;
+  const hrefs = (daemon: string, _plugin: string, _screen: string, params?: Readonly<Record<string, string>>) =>
+    `/d/${daemon}/chat/${params?.ferret ?? ''}`;
+  const movedStore = (): MovedStore => {
+    const ledger = MovedDocumentSchema.parse({
+      moved: { f1: { daemonId: BETA, ferretId: 'g9', at: '2026-11-27T00:00:00.000Z' } },
+    });
+    return { snapshot: () => ledger, subscribe: () => () => undefined, refresh: async () => undefined };
+  };
+  it('offers "Open on <machine>" as a row of the ⋯ menu, the way there that is always reachable', async () => {
+    const offers = await mountRow(['alpha', BETA], true, undefined, 'fleet', movedStore(), hrefs);
+    const open = offers.filter(([id]) => id === 'open-moved').at(-1)?.[1];
+    expect(open?.label).toBe(`Open on ${BETA}-box`);
+    expect(open?.kind).toBe('run');
+  });
+  it('draws the mark in a fleet row as text only: a link on a clipped line would be a focusable nobody can see', async () => {
+    noteClientDaemon(client, 'alpha');
+    const harness = deviceViewHarness({ plugin: 'relocate', fragments: [] });
+    harness.setRows([
+      { ...fakeReachRow({ daemon: 'alpha', client, machine: 'alpha-box' }) },
+      { ...fakeReachRow({ daemon: BETA, client, machine: 'beta-box' }) },
+    ]);
+    const { MovedMark } = await import('../../../app/features/moved-mark.tsx');
+    await interact(async () => {
+      mounted = await mount(
+        <harness.Harness place="daemon">
+          <MovedMark ferret="f1" inRow store={movedStore()} />
+        </harness.Harness>,
+      );
+    });
+    const mark = must(document.querySelector('[data-moved-to]'), 'the mark');
+    expect(mark.tagName).toBe('SPAN');
+    expect(document.querySelector('a')).toBeNull();
+    // An icon whose accessible name is the words, and the words apart: the line hides the words where they do not fit and the icon stays.
+    expect(mark.getAttribute('role')).toBe('img');
+    expect(mark.getAttribute('aria-label')).toContain('Moved to beta-box');
+    expect(document.querySelector('[data-moved-to-text]')?.textContent).toBe('Moved to beta-box');
+  });
+});
 
 describe('the move-machine row', () => {
   it('keeps the open move dialog mounted when its ledger becomes a stub, until Close is pressed', async () => {

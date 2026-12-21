@@ -121,10 +121,12 @@ export function seedCi(
     total_count: seed.runs.length,
     workflow_runs: seed.runs,
   });
-  github.set(`${BASE}/commits/${SHA}/check-runs`, {
-    total_count: (seed.checks ?? []).length,
-    check_runs: seed.checks ?? [],
-  });
+  // The runs screen reads the latest run of each check; the complete read (`ciRuns`) asks for every one with `filter=all`.
+  for (const query of [``, `?filter=all`])
+    github.set(`${BASE}/commits/${SHA}/check-runs${query}`, {
+      total_count: (seed.checks ?? []).length,
+      check_runs: seed.checks ?? [],
+    });
   for (const run of seed.runs) {
     github.set(`${BASE}/actions/runs/${run.id}`, run);
     const jobs = seed.jobs?.[run.id] ?? [];

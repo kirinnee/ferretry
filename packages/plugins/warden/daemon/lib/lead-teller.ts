@@ -15,6 +15,11 @@
  *
  * Action paths record the masked outbox only. A separate bounded drain delivers, outside the recording lock.
  * It never throws at the caller: telling is a courtesy that must not stop a revive or a move.
+ *
+ * AN EPISODE IS TOLD ONCE, BY THE MAILBOX ({@link WardenLeadTeller.tellEpisode}). A finding about the world that must reach at most
+ * one ferret ever (a CI wait) is not an incident of this outbox: it is sent once, now, to the live lead, under a Mailbox EPISODE
+ * the Mailbox claims before it commits, so no lead, ancestor or builder is told of it twice whatever this teller remembers. It is
+ * never kept, retried, handed on or put on the owner's list here.
  */
 
 import { createHash } from 'node:crypto';
@@ -46,7 +51,7 @@ export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
  * pending and is tried again every {@link LEAD_ONLY_RETRY_MS}, at most {@link LEAD_ONLY_TRIES} times, and is then recorded as unheard.
  * It never falls back to the owner's agenda, and an unread notice is never probed for one.
  */
-const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set(['lead_prompt_stuck', 'lead_ci_wait']);
+const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set(['lead_prompt_stuck']);
 const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
 const leadOnly = (payload: { readonly anomalyKind: string }): boolean => LEAD_ONLY_KINDS.has(payload.anomalyKind);
@@ -64,7 +69,6 @@ interface LeadPayload {
   readonly from?: string;
   readonly status?: string;
   readonly diedAt?: string;
-  readonly still?: LeadStill;
 }
 
 /** The durable delivery attempt/receipt for an incident. */
@@ -97,14 +101,15 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
     if (!isRecord(entry) || typeof entry.at !== 'string') continue;
     if (entry.to !== 'lead' && entry.to !== 'owner' && entry.to !== 'unsent') continue;
     const p = entry.payload;
+    // A CI wait is an episode the Mailbox tells once (`tellEpisode`), never a row here: one stored by an earlier build is dropped.
+    if (isRecord(p) && p.anomalyKind === 'lead_ci_wait') continue;
     const payload =
       isRecord(p) &&
       ['sessionId', 'message', 'subject', 'why', 'sourceRef', 'anomalyKind'].every(
         field => typeof p[field] === 'string',
       ) &&
       typeof p.unresolved === 'boolean' &&
-      (p.from === undefined || typeof p.from === 'string') &&
-      (p.still === undefined || isStill(p.still))
+      (p.from === undefined || typeof p.from === 'string')
         ? (p as unknown as LeadPayload)
         : undefined;
     memory[key] = {
@@ -135,29 +140,6 @@ export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMe
   );
 }
 
-/**
- * What must still be true at the moment a report is delivered: a check failing on THIS head of a base, read again then. A base that
- * moved on, is green or cannot be read drops the report.
- */
-export interface LeadStill {
-  readonly project: string;
-  readonly repo: { readonly owner: string; readonly name: string };
-  readonly base: string;
-  /** The base head the report was written about. */
-  readonly sha: string;
-  readonly check: string;
-}
-
-const isStill = (value: unknown): value is LeadStill =>
-  isRecord(value) &&
-  typeof value.project === 'string' &&
-  isRecord(value.repo) &&
-  typeof value.repo.owner === 'string' &&
-  typeof value.repo.name === 'string' &&
-  typeof value.base === 'string' &&
-  typeof value.sha === 'string' &&
-  typeof value.check === 'string';
-
 /** What a service asks the teller to say. */
 export interface LeadRequest {
   readonly sessionId: string;
@@ -170,9 +152,36 @@ export interface LeadRequest {
   readonly ownerItem?: string;
   /** A committed answer replaces the earlier proposal, including a pending or handoff report. */
   readonly supersedesOwnerItem?: string;
-  /** Checked at delivery, every attempt: not true (or not readable) then, the report is dropped and never sent. */
-  readonly still?: LeadStill;
 }
+
+/** One episode's report: whose lead hears it, what it says, and under which Mailbox episode. */
+interface EpisodeMessage {
+  /** The ferret the finding is about: its live autonomous lead is told. */
+  readonly sessionId: string;
+  readonly cause: LeadCause;
+  /** The Mailbox episode: a stable name of the finding, never anything that moves between looks. */
+  readonly episode: string;
+}
+
+/** A finding told at most once, ever, to whoever leads `sessionId` now (see {@link WardenLeadTeller.tellEpisode}). */
+export interface EpisodeRequest extends EpisodeMessage {
+  /**
+   * The same report built AGAIN from fresh reads (GitHub, the board, and `fleet`, the fleet the teller just read), asked as the
+   * very last step before the send; `undefined` when there is no such report now. It is sent only when the rebuilt one is the
+   * same message: the same recipient, the same episode and byte for byte the same text, rendered by the same code. Anything
+   * else, or a throw, sends nothing and spends nothing (`later`): no fact the message shows can be stale.
+   */
+  readonly rebuild?: (fleet: readonly WardenSessionView[]) => Promise<EpisodeMessage | undefined>;
+}
+
+/**
+ * What telling an episode came to: `sent` (the Mailbox took it), `told` (the Mailbox already held a message of this episode, to
+ * any ferret: nothing was sent), `later` (nothing was sent and the episode is not spent: no live lead, a held surface, a refusal).
+ */
+export type EpisodeOutcome = 'sent' | 'told' | 'later';
+
+/** The way a service tells an episode: one request, nothing thrown. */
+export type TellEpisode = (request: EpisodeRequest) => Promise<EpisodeOutcome>;
 
 /** The quiet notice the owner gets when no ferret leads this one. */
 interface LeadOwnerNotice {
@@ -187,8 +196,11 @@ export interface WardenLeadTellerPorts {
   fleet(): Promise<readonly WardenSessionView[]>;
   /** Store through Mailbox’s passive live-lead route using the incident’s id. Only a confirmed inbox receipt succeeds. */
   nudge(lead: string, message: string, sendId?: string): Promise<void>;
-  /** Whether `still` holds right now. Absent, failing or false: a report that carries one is dropped. */
-  stillTrue?(still: LeadStill): Promise<boolean>;
+  /**
+   * One passive live-lead receipt under a Mailbox EPISODE (`MailboxCaller`'s `episode`): `sent`, `told` when the Mailbox already
+   * holds a message of the episode for any ferret, `later` when nothing was sent (a held surface, a refusal). Never throws.
+   */
+  episodeNudge?(lead: string, message: string, sendId: string, episode: string): Promise<EpisodeOutcome>;
   /** Whether the lead has read a notice stored under `sendId`. Absent or failing counts as unknown: nothing falls back. */
   passiveRead?(lead: string, sendId: string): Promise<'read' | 'unread' | 'absent'>;
   /** Vault masking at the notification boundary. A failure sends and stores nothing unmasked. */
@@ -247,6 +259,7 @@ const unresolvedCause = (cause: LeadCause): boolean =>
     : cause.kind !== 'unanswered' &&
       cause.kind !== 'finished' &&
       cause.kind !== 'stop_unfinished' &&
+      cause.kind !== 'tool_loop' &&
       cause.kind !== 'prompt_stuck' &&
       cause.kind !== 'ci_wait';
 
@@ -256,6 +269,10 @@ const leadSendId = (key: string, lead: string): string =>
   createHash('sha256')
     .update(JSON.stringify([key, lead]))
     .digest('hex');
+
+/** The id an episode's receipt is stored under, for any lead: a repeat to the same lead is the same message. */
+const episodeSendId = (episode: string): string =>
+  'warden-episode-' + createHash('sha256').update(episode).digest('hex');
 
 /** A short stable word for a cause key, so each cause has its own notice on the owner's agenda. */
 function wordOf(text: string): string {
@@ -288,6 +305,8 @@ export class WardenLeadTeller {
   }
 
   private async once(request: LeadRequest): Promise<LeadOutcome> {
+    // A CI wait is an episode: told once through `tellEpisode`, never recorded here (where it could be handed on or retried).
+    if (request.cause.kind === 'ci_wait') return this.unsent(request, 'episode');
     const nowMs = this.ports.nowMs();
     let memory: LeadToldMemory;
     let fleet: readonly WardenSessionView[];
@@ -327,20 +346,7 @@ export class WardenLeadTeller {
     let payload: LeadPayload;
     try {
       const byId = new Map(fleet.map(session => [session.config.id, session]));
-      const maskFields = async (fields: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> =>
-        Object.fromEntries(
-          await Promise.all(
-            Object.entries(fields).map(async ([name, value]) => [
-              name,
-              typeof value === 'string'
-                ? await this.ports.mask(value)
-                : isRecord(value)
-                  ? await maskFields(value)
-                  : value,
-            ]),
-          ),
-        );
-      const cause = (await maskFields(request.cause)) as unknown as LeadCause;
+      const cause = (await this.maskFields(request.cause)) as unknown as LeadCause;
       const report = buildLeadReport(
         { id: request.sessionId, name: byId.get(request.sessionId)?.config.teammate ?? request.sessionId },
         cause,
@@ -353,7 +359,6 @@ export class WardenLeadTeller {
         why: await this.ports.mask(notice.why),
         sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
-        ...(request.still === undefined ? {} : { still: request.still }),
         anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
@@ -362,8 +367,8 @@ export class WardenLeadTeller {
           : request.cause.kind === 'unanswered' ||
               request.cause.kind === 'finished' ||
               request.cause.kind === 'stop_unfinished' ||
-              request.cause.kind === 'prompt_stuck' ||
-              request.cause.kind === 'ci_wait'
+              request.cause.kind === 'tool_loop' ||
+              request.cause.kind === 'prompt_stuck'
             ? {}
             : { from: await this.ports.mask(request.cause.from) }),
       };
@@ -387,6 +392,80 @@ export class WardenLeadTeller {
     } catch {
       return this.unsent(request, 'remember');
     }
+  }
+
+  /**
+   * Tell an EPISODE once, now: the live autonomous lead of `request.sessionId` gets one passive receipt under the Mailbox episode,
+   * which the Mailbox commits at most once to any ferret, ever. Nothing is kept here: no outbox row, no retry, no hand-on to the
+   * next lead, no owner notice. No live lead, a masking failure or a refusal is `later` (nothing was sent; the caller asks
+   * again at its next look, when the Mailbox answers `told` if a message did commit). Never throws.
+   */
+  async tellEpisode(request: EpisodeRequest): Promise<EpisodeOutcome> {
+    const anomalyKind = `lead_${request.cause.kind}`;
+    try {
+      const nudge = this.ports.episodeNudge;
+      if (nudge === undefined) return 'later';
+      const fleet = await this.ports.fleet();
+      const byId = new Map(fleet.map(session => [session.config.id, session]));
+      const lead = leadOf(request.sessionId, byId);
+      if (lead === undefined) return 'later';
+      /** The exact text the Mailbox would be handed for a report, rendered against the one fleet just read. */
+      const render = async (told: EpisodeMessage): Promise<string> =>
+        await this.ports.mask(
+          leadMessage(
+            buildLeadReport(
+              { id: told.sessionId, name: byId.get(told.sessionId)?.config.teammate ?? told.sessionId },
+              (await this.maskFields(told.cause)) as unknown as LeadCause,
+            ),
+          ),
+        );
+      const message = await render(request);
+      // Built AGAIN, from fresh reads, as the LAST step before the send, and rendered by the same code: anything the message says
+      // that changed during this look (a fixed conflict, a green base, a pull request off the board) sends nothing.
+      const again = request.rebuild === undefined ? request : await request.rebuild(fleet).catch(() => undefined);
+      const same =
+        again !== undefined &&
+        again.episode === request.episode &&
+        leadOf(again.sessionId, byId) === lead &&
+        (await render(again)) === message;
+      if (!same) {
+        this.ports.journal.record('fleet.warden_lead_dropped', { sessionId: request.sessionId, anomalyKind });
+        return 'later';
+      }
+      const sent = await nudge(lead, message, episodeSendId(request.episode), request.episode).catch(
+        (): EpisodeOutcome => 'later',
+      );
+      if (sent !== 'told')
+        this.ports.journal.record(sent === 'sent' ? 'fleet.warden_lead_told' : 'fleet.warden_lead_unreached', {
+          sessionId: request.sessionId,
+          lead,
+          anomalyKind,
+        });
+      return sent;
+    } catch {
+      this.ports.journal.record('fleet.warden_lead_unsent', {
+        sessionId: request.sessionId,
+        anomalyKind,
+        why: 'episode',
+      });
+      return 'later';
+    }
+  }
+
+  /** Every string of a cause masked, at any depth: nothing unmasked is stored or sent. */
+  private async maskFields(fields: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
+    return Object.fromEntries(
+      await Promise.all(
+        Object.entries(fields).map(async ([name, value]) => [
+          name,
+          typeof value === 'string'
+            ? await this.ports.mask(value)
+            : isRecord(value)
+              ? await this.maskFields(value)
+              : value,
+        ]),
+      ),
+    );
   }
 
   /** Drain at most eight reports; a slow recipient never holds the recording lock or a remedy. */
@@ -543,15 +622,6 @@ export class WardenLeadTeller {
     const attempts = attempt === undefined ? {} : { tries: attempt, last: at };
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
-      // A report that says something about the world is true when it is sent, or it is never sent: read again, not at the sweep that wrote it.
-      if (payload.still !== undefined && !(await this.ports.stillTrue?.(payload.still).catch(() => false))) {
-        this.ports.journal.record('fleet.warden_lead_dropped', {
-          sessionId: payload.sessionId,
-          anomalyKind: payload.anomalyKind,
-        });
-        await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
-        return 'unsent';
-      }
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);

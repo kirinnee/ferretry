@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Log } from '@ferretry/kernel/contract';
 import { createConfigFiles } from '../../../../core/kernel/host/config/service.ts';
@@ -29,17 +30,23 @@ const transcriptOf = (messages: { role: 'user' | 'assistant'; text: string; time
   transcript: async () => ({ ok: true as const, value: { messages } }),
 });
 
+/** A fixture ferret, which has a folder (only a ferret on a linked machine has none). */
+const local = <T extends { readonly folder?: string | undefined }>(ferret: T): T & { readonly folder: string } => {
+  if (!hasLocalFolder(ferret)) throw new Error('this fixture has no folder');
+  return ferret;
+};
+
 describe('lessonSessionFacts', () => {
   it('reads a lead as interactive and a helper as automatic, carrying the helper’s name as its teammate', () => {
     const ferrets = new FakeFerrets();
     const lead = ferrets.add({ id: ferretId('lead') });
     const helper = ferrets.add({ id: ferretId('helper'), parent: ferretId('lead'), name: 'Reviewer' });
 
-    expect(lessonSessionFacts(lead)).toMatchObject({ mode: 'interactive', harness: 'claude', running: true });
-    expect(lessonSessionFacts(lead).teammate).toBeUndefined();
+    expect(lessonSessionFacts(local(lead))).toMatchObject({ mode: 'interactive', harness: 'claude', running: true });
+    expect(lessonSessionFacts(local(lead)).teammate).toBeUndefined();
     // …but the lead's own name still reaches the directory, so the Learning tab never shows its raw id
-    expect(lessonSessionFacts(lead).name).toBe(lead.name);
-    expect(lessonSessionFacts(helper)).toMatchObject({ mode: 'auto', teammate: 'Reviewer' });
+    expect(lessonSessionFacts(local(lead)).name).toBe(lead.name);
+    expect(lessonSessionFacts(local(helper))).toMatchObject({ mode: 'auto', teammate: 'Reviewer' });
   });
 
   it('names a codex ferret, a stopped ferret, a recorded conversation and the scan’s own miner', () => {
@@ -52,9 +59,9 @@ describe('lessonSessionFacts', () => {
     } as never);
     const miner = ferrets.add({ id: ferretId('miner'), name: LESSONS_MINER_NAME });
 
-    expect(lessonSessionFacts(codex)).toMatchObject({ harness: 'codex', running: false, hasTranscript: true });
-    expect(lessonSessionFacts(miner)).toMatchObject({ label: 'ferretry-lessons', hasTranscript: false });
-    expect(lessonSessionFacts(codex).label).toBeUndefined();
+    expect(lessonSessionFacts(local(codex))).toMatchObject({ harness: 'codex', running: false, hasTranscript: true });
+    expect(lessonSessionFacts(local(miner))).toMatchObject({ label: 'ferretry-lessons', hasTranscript: false });
+    expect(lessonSessionFacts(local(codex)).label).toBeUndefined();
   });
 });
 

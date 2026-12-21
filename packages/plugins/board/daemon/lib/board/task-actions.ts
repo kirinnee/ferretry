@@ -1,24 +1,17 @@
 /**
  * THE CARD RULES: what each request does to one task, as pure functions of the task, the request and the
- * facts the service gathered first (lanes, the board graph, the caller's standing).
+ * facts the service gathered first (the board graph, the caller's standing).
  *
  * Every rule that refuses throws a {@link BoardError} whose message says what to do instead. The rules
  * that matter most, from `board-design.md`:
  *
  * - **Authority** (§2.5) is checked first, by {@link requireStanding}.
- * - **A move back needs a reason**, and **a move back by the owner is a reopen** (§2.9): one write records
- *   the `reopened` event and appends the owner's words to the clarifications, and the service then
- *   delivers it to the task's ferret.
- * - **Gates** (§2.3): only the owner passes an owner-gated lane (`needsOwner`), so only the owner closes.
- * - **Files ride a reopen only**: an owner's move back may carry the files the owner attached ("Not good"),
- *   which the service resolved first; the `reopened` event names them and the delivery carries them on.
  * - **Dependencies** (§2.7): a task with unfinished blockers cannot move to a later CATEGORY; only the
  *   owner overrides a dependency, and the override is recorded. Cycles are refused.
  */
 import {
   type TaskActor,
   taskRevision,
-  type BoardAttachment,
   type BoardClarification,
   type BoardEditableField,
   type Progress,
@@ -30,54 +23,39 @@ import {
   type TaskCreateRequest,
   type TaskEvent,
   type TaskId,
-  categoryOf,
   EXTERNAL_WAIT_KIND,
-  firstLaneOfCategory,
   formatTaskRef,
-  gateOptions,
-  isBackwardMove,
   isShipWait,
   isStoredUntil,
   kindOfUntil,
-  LANE_CATEGORIES,
-  type Lane,
-  type LaneSet,
   applyEvent,
   factsFromHistory,
   factsOf,
-  type LaneTrigger,
-  laneForTrigger,
-  laneOf,
-  laneStage,
-  moveReasonProblem,
-  needsOwner,
   type PrLink,
   prUrlParts,
-  type BoardReopenAttachments,
   type TaskRef,
-  variantLanes,
   linkedUnder,
+  type WorkBlock,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
-import { refuseLaneEdit, stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
+import { type QuickChange, quickStart, quickStartRefusal } from '../work/quick-path.ts';
+import { stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
   type BoardCaller,
   type BoardOperation,
   type BoardStanding,
-  type TaskAudience,
   claimRefusalMessage,
   effectiveAssignee,
   mayDo,
-  mayPassGate,
   OPERATION_STANDINGS,
   refusalMessage,
 } from './authority.ts';
 import { queueHolds, settleClashes } from './clash-queue.ts';
 import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
-import { type BoardIndex, blockedBy, type LaneSets, parentLoop } from './graph.ts';
+import { type BoardIndex, blockedBy, parentLoop } from './graph.ts';
 import {
   blockCycle,
-  cycleCheck,
   freeDependency,
   freeWorldBlock,
   putExternalWait,
@@ -85,11 +63,8 @@ import {
   requireEventPossible,
   waitsOnExternal,
 } from '../work/blocks-service.ts';
-import { holdersOf } from '../work/holds.ts';
-import { laneFromFacts } from './lane-facts.ts';
-import { closedLaneOf, shippedCloseReason, SUB_TASK_SHIPPED_REASON } from './sub-task-close.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
-import { livePrs, prHistory, reassociation } from '../../../contract/pr-selection.ts';
+import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
 
 /** The facts every rule may consult, gathered by the service before it calls one. */
 export interface TaskContext {
@@ -103,42 +78,13 @@ export interface TaskContext {
   readonly claimedFrom?: string;
   /** The ended owner ferret a live lead may ADOPT the task from (the service judged the orphan: `orphanedOwnerOf`). */
   readonly adoptedFrom?: string;
-  /** The lanes of the task's own board. */
-  readonly laneSet: LaneSet;
   readonly index: BoardIndex;
-  readonly laneSets: LaneSets;
-  /** The version this daemon runs, for `release.running`; absent or `null` when it is not known. */
-  readonly runningVersion?: string | null;
-  /**
-   * Who the task's gates ask (`TaskAudience`): an internal task's owner ferret and leads pass its gates themselves.
-   * Absent reads as `external`, the strict reading: only the owner passes a gate.
-   */
-  readonly audience?: TaskAudience;
-  /**
-   * The files the request carries, as the service found them in the attachment store; absent when it carries
-   * none. Only a reopen takes them.
-   */
-  readonly attachments?: {
-    readonly request: BoardReopenAttachments;
-    readonly files: readonly BoardAttachment[];
-  };
 }
 
 /** What a rule decided. `task: null` changes nothing on the task. */
 export interface TaskOutcome {
   readonly task: Task | null;
-  /** Set when the task was sent back with someone's words: the service delivers it to its ferret. */
-  readonly reopened?: {
-    readonly from: string;
-    readonly to: string;
-    readonly reason: string;
-    /** The files to carry to the ferret with it. */
-    readonly attachments?: BoardReopenAttachments;
-  };
 }
-
-/** The source recorded with an owner's words when they arrived as a move on the board. */
-export const OWNER_MOVE_SOURCE = 'owner (board move)';
 
 type NewEvent = TaskEvent extends infer E ? (E extends TaskEvent ? Omit<E, 'seq' | 'at' | 'actor'> : never) : never;
 
@@ -151,6 +97,18 @@ export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext
     actor: context.actor,
   } as TaskEvent;
   return { ...task, history: [...task.history, next], facts: applyEvent(factsOf(task), next) };
+};
+
+/**
+ * THE dependency admission of a task a ferret starts on (every path that hands a task to a ferret asks it, inside its write): a task
+ * nobody triaged and that waits on a dependency is refused with the stage rules' own `blocked-by` sentence and nothing is written;
+ * otherwise the quick start it takes (`null` when it is not untriaged). It reads the same index every stage rule reads.
+ */
+export const admitQuickStart = (task: Task, context: Pick<TaskContext, 'now' | 'index'>): QuickChange | null => {
+  const waiting = blockedBy(task, context.index).map(ref => ({ ref }));
+  const refused = quickStartRefusal(task, context.now, waiting);
+  if (refused !== null) throw new BoardError(refused.code, refused.message);
+  return quickStart(task, context.now, waiting);
 };
 
 export const requireStanding = (
@@ -173,427 +131,10 @@ const requireAssign = (standing: BoardStanding, task: Pick<Task, 'id' | 'owner' 
   throw new BoardError('forbidden', message, OPERATION_STANDINGS.assign);
 };
 
-const laneNames = (laneSet: LaneSet): string => laneSet.lanes.map(lane => lane.id).join(', ');
-
-/** A lane of this board, or the refusal that lists the lanes it has. */
-const requireLane = (laneSet: LaneSet, laneId: string): Lane => {
-  const lane = laneOf(laneSet, laneId);
-  if (!lane.ok) {
-    throw new BoardError(
-      'unknown-lane',
-      `there is no lane "${laneId}" on this board; its lanes are ${laneNames(laneSet)}`,
-    );
-  }
-  return lane.value;
-};
-
-const rank = (laneSet: LaneSet, laneId: string): number => {
-  const category = categoryOf(laneSet, laneId);
-  return category.ok ? LANE_CATEGORIES.indexOf(category.value) : -1;
-};
-
-const isBackward = (laneSet: LaneSet, from: string, to: string): boolean => {
-  const backward = isBackwardMove(laneSet, from, to);
-  return backward.ok && backward.value;
-};
-
 const requireOpen = (task: Task, doing: string): void => {
   if (task.dropped !== null) {
-    throw new BoardError('invalid', `${formatTaskRef(task)} is dropped; reopen it before you ${doing} it`);
+    throw new BoardError('invalid', `${formatTaskRef(task)} is dropped; a dropped task cannot be ${doing}ed`);
   }
-};
-
-/**
- * Only the owner enters an owner-gated closed lane — or, on an internal task moved, its owner ferret or a lead
- * (`mayPassGate`): the refusal for anyone else.
- */
-const requireOwnerForClosed = (
-  lane: Lane,
-  standing: BoardStanding,
-  task: Pick<Task, 'id'>,
-  audience: TaskAudience = 'external',
-): void => {
-  if (lane.category === 'closed' && lane.ownerGate === true && !mayPassGate(standing, audience)) {
-    throw new BoardError(
-      'owner-gate',
-      `only the owner closes a task; move ${formatTaskRef(task)} to the lane before ${lane.name} and the owner closes it`,
-      ['owner-human'],
-    );
-  }
-};
-
-// ---------------------------------------------------------------------------------------------------
-// Gates: the one stopping point (docs/board.md § Tasks show progress)
-// ---------------------------------------------------------------------------------------------------
-
-const isGate = (lane: Lane): boolean => laneStage(lane).kind === 'gate';
-
-/**
- * The gate lanes the task's variant walks strictly between its lane and `target`, in order. Entering a gate is not
- * passing it, so `target` never counts; a move back passes none.
- */
-export const gatesBetween = (laneSet: LaneSet, task: Pick<Task, 'laneId' | 'workflow'>, target: Lane): Lane[] => {
-  const at = (id: string): number => laneSet.lanes.findIndex(lane => lane.id === id);
-  // A variant naming a lane the set lacks cannot say what is walked, so every lane is.
-  const walked = variantLanes(laneSet, task.workflow);
-  return (walked.ok ? walked.value : laneSet.lanes).filter(
-    lane => at(lane.id) > at(task.laneId) && at(lane.id) < at(target.id) && isGate(lane),
-  );
-};
-
-// ---------------------------------------------------------------------------------------------------
-// Moves
-// ---------------------------------------------------------------------------------------------------
-
-const move = (task: Task, to: string, reason: string | undefined, context: TaskContext): TaskOutcome => {
-  requireStanding('move', context.standing, task);
-  requireOpen(task, 'move');
-  refuseLaneEdit(task, 'moved');
-  const ref = formatTaskRef(task);
-  if (to === task.laneId) throw new BoardError('invalid', `${ref} is already in ${to}`);
-  const target = requireLane(context.laneSet, to);
-  const from = requireLane(context.laneSet, task.laneId);
-  if (!moveReasonProblem(context.laneSet, task.laneId, to, reason).ok) {
-    throw new BoardError('reason-required', `moving ${ref} back from ${from.name} to ${target.name} needs a reason`);
-  }
-  const gated = needsOwner(context.laneSet, task.laneId, to);
-  const audience = context.audience ?? 'external';
-  const forward = !isBackward(context.laneSet, task.laneId, to);
-  // Leaving a gate is `needsOwner`'s; a gate on the way is passed too, and entering one is fine.
-  const passed = forward ? gatesBetween(context.laneSet, task, target)[0] : undefined;
-  if (((gated.ok && gated.value) || passed !== undefined) && !mayPassGate(context.standing, audience)) {
-    requireOwnerForClosed(target, context.standing, task, audience);
-    const gate = passed ?? from;
-    const where = gate.id === from.id ? `on from ${from.name}` : `past ${gate.name}`;
-    throw new BoardError(
-      'owner-gate',
-      audience === 'internal'
-        ? `only its owner ferret or a lead above it moves ${ref} ${where}`
-        : `only the owner moves ${ref} ${where}: the daemon asks them in the Inbox, so raise no ask for it`,
-      audience === 'internal' ? ['owner-human', 'owner', 'ancestor'] : ['owner-human'],
-    );
-  }
-  if (rank(context.laneSet, to) > rank(context.laneSet, task.laneId)) {
-    const blockers = blockedBy(task, context.index, context.laneSets);
-    if (blockers.length > 0) {
-      throw new BoardError(
-        'blocked-by',
-        `${ref} is blocked by ${blockers.map(formatTaskRef).join(', ')}: it can move sideways or back, but not on to ${target.name} until they ship (only the owner may override a dependency)`,
-      );
-    }
-  }
-  const backward = isBackwardMove(context.laneSet, task.laneId, to);
-  const isBack = backward.ok && backward.value;
-  if (isBack && context.standing === 'owner-human') {
-    return reopenTo(task, to, reason ?? '', { text: reason ?? '', source: OWNER_MOVE_SOURCE }, context);
-  }
-  if (context.attachments !== undefined) {
-    throw new BoardError('invalid', `files ride only the owner's move back; ${ref} is not being sent back`);
-  }
-  return {
-    task: {
-      ...withEvent(task, { type: 'moved', from: task.laneId, to, backward: isBack, reason: reason ?? null }, context),
-      laneId: to,
-    },
-  };
-};
-
-/** The reopen itself: the owner's words become a clarification, then the task goes to `to` (§2.9). */
-const reopenTo = (
-  task: Task,
-  to: string,
-  reason: string,
-  ask: { readonly text: string; readonly source: string },
-  context: TaskContext,
-): TaskOutcome => {
-  const clarification: BoardClarification = {
-    text: ask.text,
-    source: ask.source,
-    at: context.now,
-    by: context.actor,
-  };
-  const files = context.attachments;
-  const reopened = withEvent(
-    task,
-    {
-      type: 'reopened',
-      from: task.laneId,
-      to,
-      reason,
-      ask,
-      ...(files === undefined ? {} : { attachments: [...files.files] }),
-    },
-    context,
-  );
-  return {
-    task: { ...reopened, laneId: to, dropped: null, clarifications: [...task.clarifications, clarification] },
-    reopened: { from: task.laneId, to, reason, ...(files === undefined ? {} : { attachments: files.request }) },
-  };
-};
-
-const reopen = (
-  task: Task,
-  action: Extract<TaskActionRequest, { action: 'reopen' }>,
-  context: TaskContext,
-): TaskOutcome => {
-  requireStanding('reopen', context.standing, task);
-  refuseLaneEdit(task, 'reopened');
-  const ref = formatTaskRef(task);
-  const target = requireLane(context.laneSet, action.to);
-  if (target.category === 'closed') {
-    throw new BoardError('invalid', `a reopen opens a task; to close ${ref}, move it to ${target.name}`);
-  }
-  if (task.dropped === null) {
-    const backward = isBackwardMove(context.laneSet, task.laneId, action.to);
-    if (!(backward.ok && backward.value)) {
-      throw new BoardError(
-        'invalid',
-        `a reopen goes back to an earlier lane; ${ref} is in ${task.laneId}, so move it on instead`,
-      );
-    }
-  } else if (
-    action.to !== task.laneId &&
-    !isBackward(context.laneSet, task.laneId, action.to) &&
-    !mayPassGate(context.standing, context.audience ?? 'external')
-  ) {
-    // A dropped task comes back where it was dropped, or earlier: a drop is no way past a gate.
-    const from = requireLane(context.laneSet, task.laneId);
-    throw new BoardError(
-      'owner-gate',
-      `only the owner reopens ${ref} past ${from.name}, where it was dropped; reopen it there or earlier`,
-      ['owner-human'],
-    );
-  }
-  // A dropped child holds nothing; reopening it brings back the holds recorded on its holders. The one cycle rule (`blockCycle`).
-  if (task.dropped !== null) {
-    const cycleOf = cycleCheck(context.index);
-    for (const holder of holdersOf(task, context.index)) {
-      const cycle = cycleOf(holder.id, { id: task.id });
-      if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
-    }
-  }
-  return reopenTo(task, action.to, action.reason, action.ask, context);
-};
-
-/**
- * A daemon move on a real signal (§3.1): into the lane the trigger names for the task's workflow. It
- * never goes backwards (a fact never pulls a task back, see {@link laneFromFacts})
- * and never moves a dropped task, and it is NOT stopped by dependencies, because
- * reality wins over the rule; the history says what it was blocked by. `null` when nothing moves.
- *
- * IT NEVER PASSES A GATE (docs/board.md § Tasks show progress): a task waiting at one stays there, whatever the
- * signal, and a move that would pass one on the way stops in it. Only the owner's own report (`passGates`) goes on.
- */
-export const triggerMove = (
-  task: Task,
-  trigger: LaneTrigger,
-  reason: string | undefined,
-  context: TaskContext,
-  passGates = false,
-): Task | null => {
-  requireStanding('trigger', context.standing, task);
-  if (task.dropped !== null || task.work !== undefined) return null;
-  const lane = laneForTrigger(context.laneSet, task.workflow, trigger);
-  if (!lane.ok || lane.value === null || lane.value.id === task.laneId) return null;
-  if (lane.value.category === 'closed' && lane.value.ownerGate === true) return null;
-  const movesBack = isBackwardMove(context.laneSet, task.laneId, lane.value.id);
-  if (!movesBack.ok || movesBack.value) return null;
-  if (!passGates && isGate(requireLane(context.laneSet, task.laneId))) return null;
-  const stop = passGates ? undefined : gatesBetween(context.laneSet, task, lane.value)[0];
-  const to = stop ?? lane.value;
-  const blockers = blockedBy(task, context.index, context.laneSets);
-  const note = blockers.length === 0 ? null : `${trigger} while blocked by ${blockers.map(formatTaskRef).join(', ')}`;
-  const held = stop === undefined ? null : `stopped at ${stop.name}, which waits for the owner`;
-  const said = [reason, note, held].filter(part => part !== undefined && part !== null).join('; ');
-  return {
-    ...withEvent(
-      task,
-      {
-        type: 'moved',
-        from: task.laneId,
-        to: to.id,
-        backward: false,
-        reason: said === '' ? null : said,
-        auto: true,
-        trigger,
-      },
-      context,
-    ),
-    laneId: to.id,
-  };
-};
-
-/**
- * The first gate a move from the task's lane to `target` would pass: the task's own lane, else a lane of its
- * variant strictly between the two (`laneStage`, so a stored or a derived gate). Entering a gate is not passing
- * it, so `target` itself never counts, nor does a gate the task's variant skips. `undefined` when it passes
- * none, a backward target included. Throws `unknown-lane` for a task in a lane the set lacks.
- */
-export const gateOnTheWay = (
-  laneSet: LaneSet,
-  task: Pick<Task, 'laneId' | 'workflow'>,
-  target: Lane,
-): Lane | undefined => {
-  const from = requireLane(laneSet, task.laneId);
-  return isGate(from) ? from : gatesBetween(laneSet, task, target)[0];
-};
-
-/**
- * An external trigger somebody reported (the task action `trigger`): something Ferretry cannot see happened —
- * a deploy finished, a reviewer approved — so the task moves the way that trigger moves it. The move is the
- * daemon's, through {@link triggerMove}, so it is recorded `auto` with the trigger and `reportedBy` names
- * the caller. Never backward and never into an owner-gated closed lane; the report of a non-owner never closes a
- * task at all (a fact may close a set with no verify lane; a caller's word may not), never moves a blocked task on
- * to a later category (as a move does not), and never passes a gate the owner has not answered: neither the task's own lane nor one its variant walks on the way
- * ({@link gateOnTheWay}). Already there, or past it, is no change.
- */
-const report = (
-  task: Task,
-  action: Extract<TaskActionRequest, { action: 'trigger' }>,
-  context: TaskContext,
-): TaskOutcome => {
-  requireStanding('report', context.standing, task);
-  requireOpen(task, 'report an event on');
-  const ref = formatTaskRef(task);
-  const found = laneForTrigger(context.laneSet, task.workflow, action.event);
-  if (!found.ok || found.value === null) {
-    throw new BoardError(
-      'invalid',
-      `no lane of this board enters on ${action.event} for ${task.workflow} work, so it does not move ${ref}; its lanes are ${laneNames(context.laneSet)}`,
-    );
-  }
-  const target = found.value;
-  if (target.id === task.laneId) return { task: null };
-  // Only the owner closes on a report: a fact may close a set with no verify lane, a caller's word may not.
-  if (target.category === 'closed' && (target.ownerGate === true || context.standing !== 'owner-human')) {
-    throw new BoardError(
-      'owner-gate',
-      target.ownerGate === true
-        ? `${action.event} would close ${ref} in ${target.name}, which only the owner's own move enters`
-        : `${action.event} would close ${ref} in ${target.name}, and only the owner closes a task on a report`,
-      ['owner-human'],
-    );
-  }
-  const from = requireLane(context.laneSet, task.laneId);
-  const back = isBackwardMove(context.laneSet, task.laneId, target.id);
-  if (!back.ok || back.value) return { task: null };
-  const gate = context.standing === 'owner-human' ? undefined : gateOnTheWay(context.laneSet, task, target);
-  if (gate !== undefined) {
-    throw new BoardError(
-      'owner-gate',
-      gate.id === from.id
-        ? `${ref} waits in ${from.name} for the owner; a report does not pass that gate, the owner's answer does`
-        : `${ref} would pass ${gate.name}, which waits for the owner; a report does not pass that gate, the owner's answer does`,
-      ['owner-human'],
-    );
-  }
-  // A dependency holds a caller's word as it holds a move: only a fact, or the owner, moves a blocked task on.
-  const blockers =
-    context.standing !== 'owner-human' && rank(context.laneSet, target.id) > rank(context.laneSet, task.laneId)
-      ? blockedBy(task, context.index, context.laneSets)
-      : [];
-  if (blockers.length > 0) {
-    throw new BoardError(
-      'blocked-by',
-      `${ref} is blocked by ${blockers.map(formatTaskRef).join(', ')}: a report does not move it on to ${target.name} until they ship (only the owner may override a dependency)`,
-    );
-  }
-  const moved = triggerMove(
-    task,
-    action.event,
-    action.reason,
-    { ...context, actor: { kind: 'daemon' }, standing: 'daemon' },
-    context.standing === 'owner-human',
-  );
-  // Never null by now: every case triggerMove declines was answered above.
-  return { task: moved === null ? null : reportedBy(moved, context) };
-};
-
-/** The move just made, with who reported the trigger beside the daemon that made it. */
-const reportedBy = (moved: Task, context: Pick<TaskContext, 'actor'>): Task => ({
-  ...moved,
-  history: moved.history.map((event, index) =>
-    index === moved.history.length - 1 && event.type === 'moved' ? { ...event, reportedBy: context.actor } : event,
-  ),
-});
-
-/**
- * Catches a task up to its own PR facts ({@link laneFromFacts}): the daemon's automatic move, recorded with the
- * trigger and the fact that moved it. It stops at a gate like every daemon move ({@link triggerMove}): facts move a
- * task into one, never out of or past it — not on, and not back for an open PR. `null` when the facts
- * put the task where it already is, or have no opinion. Whoever asked for the write, the move is the
- * daemon's: a task the facts moved was moved by no one.
- */
-export const reconcileFacts = (task: Task, context: TaskContext): Task | null => {
-  const move = laneFromFacts(task, context.laneSet, task.workflow, {
-    prs: livePrs(task),
-    runningVersion: context.runningVersion ?? null,
-  });
-  const moved =
-    move === null
-      ? null
-      : triggerMove(task, move.trigger, move.reason, { ...context, actor: { kind: 'daemon' }, standing: 'daemon' });
-  // A sub-card that ships does not wait for the owner to try it: its parent carries the test.
-  const reason = shippedCloseReason(moved ?? task, context.laneSet);
-  return reason === null ? moved : (closeAsDaemon(moved ?? task, reason, context) ?? moved);
-};
-
-/** What a close is recorded as: the release or merge that shipped a sub-card, else the helper's own done. */
-const closeTrigger = (task: Task, reason: string): LaneTrigger =>
-  reason !== SUB_TASK_SHIPPED_REASON
-    ? 'signal.done'
-    : livePrs(task).some(pr => pr.releasedIn !== null)
-      ? 'release.published'
-      : 'pr.merged';
-
-/**
- * The daemon's automatic move of a task into the board's closed lane, with the reason beside it. It is for a sub-card
- * that shipped or whose helper finished ({@link sub-card-close}); the owner's own Done is a verdict, not this.
- */
-export const closeAsDaemon = (task: Task, reason: string, context: TaskContext): Task | null => {
-  const target = closedLaneOf(context.laneSet);
-  if (target === undefined || target.id === task.laneId) return null;
-  return {
-    ...withEvent(
-      task,
-      {
-        type: 'moved',
-        from: task.laneId,
-        to: target.id,
-        backward: false,
-        reason,
-        auto: true,
-        trigger: closeTrigger(task, reason),
-      },
-      { ...context, actor: { kind: 'daemon' } },
-    ),
-    laneId: target.id,
-  };
-};
-
-/**
- * THE ONE PLACE THE DAEMON PASSES A GATE (docs/board.md § Tasks show progress; their asks ride the agenda). A task at a
- * TRY-IT lane with nothing to try is moved by the daemon into the board's closed lane, reason beside it, so nobody is
- * asked to tap Done on it. Only the daemon (the `trigger` standing), only out of a lane whose gate has a reopen option
- * (a try-it), only into the closed lane. Everything else about a gate stays the owner's: a ferret's move past one is
- * still refused by `move`, and nothing on the wire reaches this. `null` when the task is not at such a gate, is
- * dropped, or the board has no closed lane: nothing is written.
- */
-export const closeNothingToTry = (task: Task, reason: string, context: TaskContext): Task | null => {
-  requireStanding('trigger', context.standing, task);
-  if (task.dropped !== null || task.work !== undefined) return null;
-  const from = laneOf(context.laneSet, task.laneId);
-  if (!from.ok || !gateOptions(from.value).some(option => option.outcome.kind === 'reopen-with-ask')) return null;
-  const target = closedLaneOf(context.laneSet);
-  if (target === undefined || target.id === task.laneId) return null;
-  return {
-    ...withEvent(
-      task,
-      { type: 'moved', from: task.laneId, to: target.id, backward: false, reason, auto: true, trigger: 'signal.done' },
-      { ...context, actor: { kind: 'daemon' } },
-    ),
-    laneId: target.id,
-  };
 };
 
 // ---------------------------------------------------------------------------------------------------
@@ -851,7 +392,7 @@ const link = (
         : logged),
       links: { ...links, prs: [...prHistory(task), row] },
     };
-    return { task: reconcileFacts(linked, context) ?? linked };
+    return { task: linked };
   }
   if (action.branch !== undefined) {
     if (links.branch === action.branch) already(action.branch);
@@ -1001,139 +542,32 @@ const file = (
   };
 };
 
-/**
- * Where a refiled task lands on the other board when its PR facts say nothing ({@link factsLandingLane}):
- * the named lane, else the first lane there of the category it is in now, else that board's first backlog
- * lane. A closed task stays closed: it lands in a closed lane of the other board even when its workflow does
- * not walk one, rather than being reopened.
- */
-const refileLane = (task: Task, from: LaneSet, target: LaneSet, laneId: string | undefined): Lane => {
-  if (laneId !== undefined) return requireLane(target, laneId);
-  const category = categoryOf(from, task.laneId);
-  const same = category.ok ? firstLaneOfCategory(target, task.workflow, category.value) : undefined;
-  if (same?.ok === true) return same.value;
-  const closed = category.ok && category.value === 'closed' ? target.lanes.find(isClosedLane) : undefined;
-  return closed ?? entryLane(target, task.workflow);
-};
-
-const isClosedLane = (lane: Lane): boolean => lane.category === 'closed';
-
-/**
- * Where an open task lands on the other board when its PR facts have a say there: the last active lane its
- * variant walks (where work resumes), for {@link reconcileFacts} to move on with the fact in its history.
- * Landing by category instead would put a task merged but not released, sitting in the Unfiled board's To
- * test, into a Released · to test lane, and facts never move a task back. `undefined` when the facts say
- * nothing, so the task lands by category.
- */
-const factsLandingLane = (task: Task, target: LaneSet, context: TaskContext): Lane | undefined => {
-  const lanes = variantLanesOf(target, task.workflow);
-  const resume = lanes.findLast(lane => lane.category === 'active') ?? entryLane(target, task.workflow);
-  const move = laneFromFacts({ ...task, laneId: resume.id }, target, task.workflow, {
-    prs: livePrs(task),
-    runningVersion: context.runningVersion ?? null,
-  });
-  return move === null ? undefined : resume;
-};
-
-const variantLanesOf = (laneSet: LaneSet, workflow: Task['workflow']): readonly Lane[] => {
-  const lanes = variantLanes(laneSet, workflow);
-  return lanes.ok ? lanes.value : laneSet.lanes;
-};
-
-/** The first backlog lane a workflow walks, else its first lane: where a new task goes. */
-const entryLane = (laneSet: LaneSet, workflow: Task['workflow']): Lane => {
-  const backlog = firstLaneOfCategory(laneSet, workflow, 'backlog');
-  return backlog.ok ? backlog.value : (laneSet.lanes[0] as Lane);
-};
-
+/** Moves a task to another project's board. Its stage, and so its lane, are untouched: a refile changes the board only. */
 const refile = (
   task: Task,
   action: Extract<TaskActionRequest, { action: 'refile' }>,
-  target: LaneSet | null,
   context: TaskContext,
 ): TaskOutcome => {
   requireStanding('refile', context.standing, task);
   const ref = formatTaskRef(task);
   if (action.projectId === task.projectId) throw new BoardError('invalid', `${ref} is already on that board`);
-  if (target === null) {
-    throw new BoardError(
-      'no-lane-set',
-      `that project has no lanes yet; propose them with \`fy board lanes propose\` first`,
-    );
-  }
-  // A refile keeps the task's state. The owner already closed a task that is closed here, so carrying it
-  // into the other board's closed lane is no closing; the gate is for a task that is not closed yet.
-  const source = categoryOf(context.laneSet, task.laneId);
-  const alreadyClosed = source.ok && source.value === 'closed';
-  // Its facts land it where work resumes there, and move it on from there only as far as the first gate.
-  const atGate = task.dropped === null && !alreadyClosed && isGate(requireLane(context.laneSet, task.laneId));
-  const byFacts =
-    action.laneId === undefined && !alreadyClosed && task.dropped === null
-      ? factsLandingLane(task, target, context)
-      : undefined;
-  const landing = byFacts ?? refileLane(task, context.laneSet, target, action.laneId);
-  if (!(alreadyClosed && isClosedLane(landing))) requireOwnerForClosed(landing, context.standing, task);
-  const lane =
-    alreadyClosed || mayPassGate(context.standing, context.audience ?? 'external')
-      ? landing
-      : refileGateLanding(task, {
-          from: context.laneSet,
-          target,
-          lane: landing,
-          named: action.laneId !== undefined,
-          atGate,
-        });
   const fromProject: BoardProjectId = task.projectId;
-  const refiled: Task = {
-    ...withEvent(
-      task,
-      { type: 'refiled', fromProject, toProject: action.projectId, toLane: lane.id, reason: action.reason ?? null },
-      context,
-    ),
-    projectId: action.projectId,
-    laneId: lane.id,
+  return {
+    task: {
+      ...withEvent(
+        task,
+        {
+          type: 'refiled',
+          fromProject,
+          toProject: action.projectId,
+          toLane: task.laneId,
+          reason: action.reason ?? null,
+        },
+        context,
+      ),
+      projectId: action.projectId,
+    },
   };
-  return { task: reconcileFacts(refiled, { ...context, laneSet: target }) ?? refiled };
-};
-
-/**
- * Where a refile lands for anyone who may not pass a gate (docs/board.md § Tasks show progress): never past a gate of
- * the other board's variant — a landing with one before it stops in that gate, and a lane NAMED past one is refused —
- * and a task waiting at a gate never lands in a later stage than that gate's, nor leaves it for a lane that is not a
- * gate. Throws `owner-gate` naming the gate.
- */
-const refileGateLanding = (
-  task: Task,
-  facts: {
-    readonly from: LaneSet;
-    readonly target: LaneSet;
-    readonly lane: Lane;
-    readonly named: boolean;
-    readonly atGate: boolean;
-  },
-): Lane => {
-  const ref = formatTaskRef(task);
-  const source = requireLane(facts.from, task.laneId);
-  const stage = (lane: Lane): number => LANE_CATEGORIES.indexOf(lane.category);
-  if (
-    facts.atGate &&
-    (stage(facts.lane) > stage(source) || (!isGate(facts.lane) && stage(facts.lane) === stage(source)))
-  ) {
-    throw new BoardError(
-      'owner-gate',
-      `${ref} waits in ${source.name} for the owner; only the owner moves it on, to this board or another`,
-      ['owner-human'],
-    );
-  }
-  const entry = entryLane(facts.target, task.workflow);
-  const passed = gatesBetween(facts.target, { laneId: entry.id, workflow: task.workflow }, facts.lane)[0];
-  if (passed === undefined) return facts.lane;
-  if (!facts.named) return passed;
-  throw new BoardError(
-    'owner-gate',
-    `${ref} would land past ${passed.name} on that board, which waits for the owner; refile it without --lane, or to ${passed.name}`,
-    ['owner-human'],
-  );
 };
 
 const sameParent = (left: TaskRef | null, right: TaskRef | null): boolean =>
@@ -1202,10 +636,9 @@ export const applyAction = (
   task: Task,
   action: TaskActionRequest,
   context: TaskContext,
-  refileTarget: LaneSet | null = null,
   parentStanding: BoardStanding | null = null,
 ): TaskOutcome => {
-  const outcome = applyOne(task, action, context, refileTarget, parentStanding);
+  const outcome = applyOne(task, action, context, parentStanding);
   // ONE invariant, enforced here for every write that touches a task's waits or claims (`writesDependencyGraph`): the clash queue
   // runs again for the task, so every wait the merge gate holds is a stored row. The service settles the tasks it reaches.
   return outcome.task === null || !writesDependencyGraph(action)
@@ -1217,13 +650,10 @@ const applyOne = (
   task: Task,
   action: TaskActionRequest,
   context: TaskContext,
-  refileTarget: LaneSet | null,
   parentStanding: BoardStanding | null,
 ): TaskOutcome => {
   const ref = formatTaskRef(task);
   switch (action.action) {
-    case 'move':
-      return move(task, action.to, action.reason, context);
     case 'focus':
       requireStanding('focus', context.standing, task);
       return { task: null };
@@ -1263,8 +693,6 @@ const applyOne = (
           dropped: { reason: action.reason, at: context.now },
         }),
       };
-    case 'reopen':
-      return reopen(task, action, context);
     case 'clarify': {
       requireStanding('clarify', context.standing, task);
       const clarification: BoardClarification = {
@@ -1282,8 +710,6 @@ const applyOne = (
     }
     case 'link':
       return link(task, action, context);
-    case 'trigger':
-      return report(task, action, context);
     case 'assign':
       if (context.handsDown !== true) requireAssign(context.standing, task);
       if (action.assignee === task.assignee) throw new BoardError('invalid', `${ref} is already assigned that way`);
@@ -1310,15 +736,26 @@ const applyOne = (
         throw new BoardError('forbidden', claimRefusalMessage(task, caller));
       }
       const claimer = actor.ferret;
+      const claimed: Task = {
+        ...withEvent(
+          task,
+          { type: 'assigned', from: task.assignee, to: claimer, claimedFrom: context.claimedFrom },
+          context,
+        ),
+        assignee: claimer,
+      };
+      // A claim is work starting: a task nobody triaged takes the quick path (the smallest true triage, then work).
+      // The same dependency rule as an explicit move to work: a task that waits on something is not claimed (nothing is written).
+      const quick = admitQuickStart(claimed, context);
       return {
-        task: {
-          ...withEvent(
-            task,
-            { type: 'assigned', from: task.assignee, to: claimer, claimedFrom: context.claimedFrom },
-            context,
-          ),
-          assignee: claimer,
-        },
+        task:
+          quick === null
+            ? claimed
+            : withEvent(
+                { ...claimed, work: quick.work, laneId: quick.lane },
+                { type: 'staged', from: quick.from, to: quick.to, reason: quick.reason, lane: quick.lane },
+                context,
+              ),
       };
     }
     case 'adopt': {
@@ -1366,21 +803,8 @@ const applyOne = (
           order: action.order,
         },
       };
-    case 'snooze':
-      requireStanding('snooze', context.standing, task);
-      if (action.until === null) {
-        if (task.snoozed == null) throw new BoardError('invalid', `${ref} is not snoozed`);
-      } else if (Date.parse(action.until) <= Date.parse(context.now)) {
-        throw new BoardError('invalid', `${ref} can only be snoozed to a time that has not passed`);
-      }
-      return {
-        task: {
-          ...withEvent(task, { type: 'snoozed', until: action.until }, context),
-          snoozed: action.until === null ? null : { until: action.until, laneId: task.laneId },
-        },
-      };
     case 'refile':
-      return refile(task, action, refileTarget, context);
+      return refile(task, action, context);
     case 'reparent':
       return reparent(task, action, context, parentStanding);
     case 'visibility':
@@ -1401,25 +825,24 @@ export interface NewTaskContext {
   /** The accountable ferret: the creating session, or the assignee the owner named. */
   readonly owner: string;
   readonly projectId: BoardProjectId;
-  readonly laneSet: LaneSet;
   readonly index: BoardIndex;
 }
 
-/** A new task, before the store has it: in its variant's first backlog lane unless one is named. */
+/** The Work block every task is born with: stage `triage`, whose sizing decides the path (a quick task skips the spec step). */
+const BORN_WORK: WorkBlock = { kind: 'make', stage: 'triage' };
+
+/** A new task, before the store has it: at stage `triage`, in the lane that stage shows (`new`). */
 export const newTask = (request: TaskCreateRequest, context: NewTaskContext): Task => {
-  const lane =
-    request.laneId === undefined
-      ? entryLane(context.laneSet, request.workflow)
-      : requireLane(context.laneSet, request.laneId);
-  requireOwnerForClosed(lane, context.standing, { id: context.id });
-  const created: TaskEvent = { seq: 1, at: context.now, actor: context.actor, type: 'created', laneId: lane.id };
+  const laneId = workLaneOfTask({ work: BORN_WORK, assignee: request.assignee });
+  const created: TaskEvent = { seq: 1, at: context.now, actor: context.actor, type: 'created', laneId };
   for (const dependency of request.dependsOn) requireLocalTask(context.index, dependency.task, 'dependency');
   return {
     format: 1,
     id: context.id,
     machineId: context.machineId,
     projectId: context.projectId,
-    laneId: lane.id,
+    laneId,
+    work: BORN_WORK,
     kind: request.kind,
     title: request.title,
     summary: request.summary,
@@ -1437,7 +860,6 @@ export const newTask = (request: TaskCreateRequest, context: NewTaskContext): Ta
     dependsOn: request.dependsOn.map(dependency => ({ task: { id: dependency.task.id }, until: dependency.until })),
     blocked: null,
     dropped: null,
-    workflow: request.workflow,
     links: { prs: [], branch: request.branch ?? null, commits: [], docs: request.docs },
     files: request.files,
     order: null,

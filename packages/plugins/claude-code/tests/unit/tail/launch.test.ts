@@ -39,6 +39,15 @@ describe('a Claude Code launch on a linked machine', () => {
     expect(argv.join(' ')).not.toContain('bypassPermissions');
   });
 
+  test('reads no setting of the project: user-only setting sources, as the local isolated launch does', async () => {
+    const argv = await command();
+    expect(argv).toContain('--setting-sources=user');
+    expect(argv.filter(word => word.startsWith('--add-dir') || word.startsWith('--plugin-dir'))).toEqual([]);
+    expect(argv).toContain('--strict-mcp-config');
+    const config = argv.indexOf('--mcp-config');
+    expect(argv[config + 1]).toBe('/state/homes/f1/mcp.json');
+  });
+
   test('a resume names the conversation, and an auto ferret asks as much as any other', async () => {
     const argv = await command({ mode: 'auto', conversation: { kind: 'resume', id: ID } });
     expect(argv.join(' ')).toContain(`--resume ${ID}`);

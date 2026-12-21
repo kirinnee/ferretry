@@ -28,6 +28,7 @@ export function ownedRegistry(
     name: 'Team skills',
     description: '',
     publisherName: 'kirin-box',
+    role: 'collection',
     visibility: 'members',
     revision: 4,
     issuedAt: AT,
@@ -39,6 +40,7 @@ export function ownedRegistry(
         name: 'pdf-tools',
         summary: 'Split, merge and OCR PDFs',
         source: { kind: 'skill', path: '/home/k/.claude/skills/pdf-tools/SKILL.md' },
+        current: 2,
         versions: [
           { version: 1, digest: DIGEST, size: 100, publishedAt: AT },
           { version: 2, digest: DIGEST, size: 120, publishedAt: AT },
@@ -72,6 +74,7 @@ export function installPreview(change: Record<string, unknown> = {}) {
     previewId: PREVIEW_ID,
     expiresAt: AT,
     provenance: {
+      source: 'registry',
       publisher: PUBLISHER,
       publisherName: 'kirin-box',
       registryId: REGISTRY,

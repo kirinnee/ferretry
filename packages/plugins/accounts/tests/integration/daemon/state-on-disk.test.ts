@@ -173,6 +173,56 @@ describe('the paste rules on disk', () => {
   });
 });
 
+describe('a rules file that is not a rules document', () => {
+  it('should refuse a body with no rules list, whatever shape it has, rather than read it as empty', async () => {
+    // Arrange
+    const { port } = await disk();
+    const file = fileOf('copy-rules');
+    const store = new FilePasteRuleStore(kernelStateDocument(port, file));
+    await port.write(file, { v: 1, settings: { allowProfileTargets: true } });
+    const missing = await store.read().catch((error: unknown) => error);
+
+    // Act
+    await port.write(file, { v: 1, rules: 'none', settings: { allowProfileTargets: true } });
+    const notAList = await store.read().catch((error: unknown) => error);
+
+    // Assert
+    should(missing).be.instanceOf(Error);
+    should(notAList).be.instanceOf(Error);
+  });
+});
+
+describe('a paste rule a task plan once wrote (plans are gone)', () => {
+  it('should drop it on read, count it, and keep the owner’s own rules and settings', async () => {
+    // Arrange
+    const { port } = await disk();
+    const file = fileOf('copy-rules');
+    const store = new FilePasteRuleStore(kernelStateDocument(port, file));
+    const GH = { kind: 'command', program: 'gh' } as const;
+    const mine = {
+      id: 'a'.repeat(32),
+      from: GH,
+      to: { kind: 'terminal', program: 'vercel' },
+      used: 0,
+      createdAt: '2026-10-31T00:00:00.000Z',
+      createdBy: { kind: 'host' },
+    };
+    await port.write(file, {
+      v: 1,
+      rules: [mine, { ...mine, id: 'b'.repeat(32), sessionId: 's1', remaining: 1, plan: 'c'.repeat(32) }],
+      settings: { allowProfileTargets: true },
+    });
+
+    // Act
+    const read = await store.read();
+
+    // Assert
+    should(read?.rules).eql([mine]);
+    should(read?.settings).eql({ allowProfileTargets: true });
+    should(read?.leftoverPlanRules).equal(1);
+  });
+});
+
 describe('the identity links on disk', () => {
   it('should read an empty graph for a home that never recorded an edge, and the same document after a write', async () => {
     // Arrange

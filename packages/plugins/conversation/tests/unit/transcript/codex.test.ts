@@ -186,7 +186,10 @@ describe('CodexTranscriptParser', () => {
         type: 'event_msg',
         payload: {
           type: 'token_count',
-          info: { last_token_usage: { input_tokens: 0, output_tokens: 0 }, model_context_window: 128_000 },
+          info: {
+            last_token_usage: { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, reasoning_output_tokens: 0 },
+            model_context_window: 128_000,
+          },
         },
       }),
     ];

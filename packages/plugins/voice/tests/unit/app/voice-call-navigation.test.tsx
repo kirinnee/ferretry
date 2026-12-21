@@ -1,0 +1,459 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
+import { ScreenHrefProvider } from '@ferretry/app';
+import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
+import {
+  CONVERSATION_FOLLOW_FERRET_HOOK,
+  type ConversationAboveComposerProps,
+  type ConversationRowEntry,
+} from '@ferretry/plugin-conversation/contract';
+import type { ReactElement } from 'react';
+import type { StreamSnapshot } from '../../../contract/index.ts';
+import { CallBar } from '../../../app/features/call/call-bar.tsx';
+import { createCallBoard } from '../../../app/features/call/call-board.ts';
+import { ResumeFerretButton } from '../../../app/components/resume-ferret-button.tsx';
+import { CallHost } from '../../../app/features/call/call-host.tsx';
+import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
+import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
+import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
+import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
+import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
+import { createSpeechSynthesisSpeaker } from '../../../app/lib/voice-chat/speech-synthesis.ts';
+import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
+import { voiceSurfaces } from '../../../app/surfaces.tsx';
+import { interact, type Mounted, mount, must } from '../../support/app/dom.ts';
+import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
+import { downUnit, micUnit, sentUnit, PANEL_CLASS } from '../../support/app/stream-wire.ts';
+
+/**
+ * A voice call belongs to the ferret it started with and goes on across the app (owner 2026-12-21): the call host, outside
+ * every page, runs it; the ferret's chat is a view of it; every other page draws the call bar.
+ */
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const A = 'ferret-a';
+const B = 'ferret-b';
+const AT = Date.UTC(2026, 11, 21, 3, 0, 0);
+const NONCE = 'aaaaaaaaaaaaaaaa';
+
+const row = (id: string, kind: ConversationRowEntry['kind'], text: string, ms: number): ConversationRowEntry => ({
+  id,
+  kind,
+  text,
+  at: AT + ms,
+});
+
+const chat = (rows: readonly ConversationRowEntry[]): ConversationAboveComposerProps => ({
+  rows,
+  turn: { state: 'working', at: new Date(AT + 500).toISOString(), live: true },
+  needsInput: {},
+  sends: [],
+});
+
+const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => downUnit({ nonce: NONCE, ...patch }, [], PANEL_CLASS);
+
+const rig = () => {
+  const sent: (string | Uint8Array)[] = [];
+  const closes: (number | undefined)[] = [];
+  let listeners!: PluginSocketListeners;
+  let onUnit: ((unit: MicUnit) => void) | undefined;
+  let micStops = 0;
+  let opened = 0;
+  const followed: string[] = [];
+  let unfollowed = 0;
+  let push: ((chat: ConversationAboveComposerProps) => void) | undefined;
+  let leave: (() => void) | undefined;
+  const socket: PluginSocket = { send: frame => void sent.push(frame), close: code => void closes.push(code) };
+  /** The machine's next answers about its speech, in order; after them it is ready. A promise holds its asker. */
+  const engine: Promise<string>[] = [];
+  const client = {
+    call: async (route: string) => {
+      if (route !== 'GET /v1/voice/engine') return {};
+      const state = await (engine.shift() ?? 'ready');
+      return { state, machine: 'desk', label: 'Speech', sizeBytes: 1, doneBytes: 1, loaded: true };
+    },
+    socket: (route: string, _params: unknown, given: PluginSocketListeners) => {
+      expect(route).toBe(VOICE_STREAM_ROUTE);
+      opened += 1;
+      listeners = given;
+      return socket;
+    },
+  };
+  const mic: MicSource = {
+    start: async next => {
+      onUnit = next;
+    },
+    resume: async () => undefined,
+    setMuted: () => undefined,
+    setLocalOnly: () => undefined,
+    stop: () => {
+      micStops += 1;
+    },
+  };
+  const synth = new FakeSynth([voice('Samantha', 'en-US', { isDefault: true })]);
+  const speaker = createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
+  const reader = createReadAloud({ speaker, language: () => 'en-US' });
+  const board = createCallBoard(createVoiceModeStore());
+  const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
+  const surfaces = voiceSurfaces(client as never, { board });
+  const session = {
+    createMic: () => mic,
+    createPlayer: () => {
+      throw new Error('no audio here');
+    },
+    deviceSpeaker: () => speaker,
+  };
+  const follow = {
+    follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void, gone?: () => void) => {
+      followed.push(ferretId);
+      push = listener;
+      leave = gone;
+      return () => {
+        unfollowed += 1;
+      };
+    },
+  };
+  /** The app with `open` on screen: the call host outside the page, and that ferret's chat (or no chat: another page). */
+  const app = (open: string | null): ReactElement => (
+    <WithAppHooks provided={{ [CONVERSATION_FOLLOW_FERRET_HOOK]: follow }}>
+      <LiveVoiceSettingsProvider store={settings}>
+        <ReadAloudProvider controller={reader}>
+          <CallHost board={board} daemon="" session={session} />
+          {open === null ? (
+            <p data-page="" />
+          ) : (
+            <div data-chat={open} key={open}>
+              <surfaces.AutoReadPanel subject={open} {...chat([])} />
+              <surfaces.VoiceModePanel
+                fallback={<textarea data-composer="" />}
+                subject={open}
+                turn={{ state: 'working', live: true }}
+              />
+              <surfaces.VoiceModeButtonPanel subject={open} />
+            </div>
+          )}
+        </ReadAloudProvider>
+      </LiveVoiceSettingsProvider>
+    </WithAppHooks>
+  );
+  return {
+    app,
+    board,
+    store: board.voiceMode,
+    synth,
+    reader,
+    engine,
+    gone: () => interact(() => leave?.()),
+    sent,
+    closes,
+    followed,
+    opened: () => opened,
+    micStops: () => micStops,
+    unfollowed: () => unfollowed,
+    listeners: () => listeners,
+    client,
+    session,
+    chat: (rows: readonly ConversationRowEntry[]) => interact(() => push?.(chat(rows))),
+    /** The ferret ends its turn on a question: read aloud by the end-of-turn reading. */
+    ask: () =>
+      interact(() =>
+        push?.({
+          ...chat(history),
+          turn: { state: 'needs-input', at: new Date(AT + 2_000).toISOString(), live: true },
+          needsInput: {
+            question: { questions: [{ question: '<voice>Which one?</voice>', options: [{ label: 'Alpha' }] }] },
+          },
+        }),
+      ),
+    pcm: () => interact(() => onUnit?.(micUnit(900))),
+    uplinks: () => sent.filter(frame => typeof frame !== 'string').length,
+    lastControl: () => sentUnit(sent.at(-1) as Uint8Array, PANEL_CLASS).control,
+  };
+};
+
+const settle = async (): Promise<void> => {
+  await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+};
+const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
+const click = async (selector: string): Promise<void> => {
+  await interact(() => (must(q(selector) ?? document.querySelector(selector), selector) as HTMLElement).click());
+  await settle();
+};
+
+const history = [row('u1', 'user', 'fix it', 0), row('a1', 'assistant', '<voice>On it.</voice>', 100)];
+
+/** A call with ferret A, locked to the person's voice, its chat on screen. */
+const onCall = async () => {
+  const r = rig();
+  mounted = await mount(r.app(A));
+  await interact(() => r.store.start(A, 'desk'));
+  await interact(() => r.listeners().onOpen?.());
+  await interact(() => r.listeners().onFrame(unit({ speaker: { lock: 'locked' } })));
+  await r.chat(history);
+  await settle();
+  return r;
+};
+
+describe('a voice call goes on when the person opens another page', () => {
+  test('on another conversation the stream stays, the mic still sends, the lock holds and A’s next reply is spoken', async () => {
+    const r = await onCall();
+    expect(r.followed).toEqual([A]);
+    expect(q('[data-call-bar]')).toBeNull();
+    const before = r.synth.spoken.length;
+
+    await mounted?.render(r.app(B));
+    await settle();
+    expect(r.store.get(A).active).toBe(true);
+    expect(r.closes).toEqual([]);
+    expect(r.micStops()).toBe(0);
+    expect(r.opened()).toBe(1);
+    expect(r.unfollowed()).toBe(0);
+    expect(q(`[data-call-bar="${A}"]`)).not.toBeNull();
+
+    const units = r.uplinks();
+    await r.pcm();
+    expect(r.uplinks()).toBe(units + 1);
+
+    // A tap on the other page is the person using it, not asking for quiet.
+    await r.chat([...history, row('a2', 'assistant', '<voice>Still here.</voice> More to come.', 1_000)]);
+    await interact(() => document.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    await settle();
+    expect(r.synth.spoken.slice(before).map(u => u.text)).toEqual(['Still here.']);
+
+    // Back on A: the live chat, the same stream, and the lock as it was with no new word from the machine.
+    await mounted?.render(r.app(A));
+    await settle();
+    expect(q('[data-call-bar]')).toBeNull();
+    expect(q('[data-speaker-mark="locked"]')).not.toBeNull();
+    expect(r.opened()).toBe(1);
+    expect(r.closes).toEqual([]);
+  });
+
+  test('a tap or a key that navigates never stops a question being read, on the call’s own chat too', async () => {
+    const r = await onCall();
+    await r.ask();
+    await interact(() => new Promise(resolve => setTimeout(resolve, 700)));
+    expect(r.reader.getState().status).toBe('reading');
+    expect(q('[data-auto-read]')?.textContent).toContain('Speak, or press Stop.');
+    expect(q('[data-auto-read]')?.textContent).not.toContain('Tap anywhere');
+    // The capture handlers run while this chat is still the page on screen: the press that leaves it.
+    await interact(() => document.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    await interact(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(r.reader.getState().status).toBe('reading');
+    await mounted?.render(r.app(B));
+    await settle();
+    expect(r.reader.getState().status).toBe('reading');
+  });
+
+  test('on a page with no chat the call bar mutes and ends it', async () => {
+    const r = await onCall();
+    await mounted?.render(r.app(null));
+    await settle();
+    expect(q('.fy-call-bar__state')?.textContent).not.toBe('');
+    await click('[data-call-bar-mute]');
+    expect(r.store.get(A).muted).toBe(true);
+    expect(q('.fy-call-bar__state')?.textContent).toBe('Muted');
+    await click('[data-call-bar-end]');
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.lastControl()).toBe('end');
+    expect(r.closes).toEqual([1000]);
+    expect(r.micStops()).toBe(1);
+    expect(r.unfollowed()).toBe(1);
+    expect(q('[data-call-bar]')).toBeNull();
+  });
+
+  test('Talk on another ferret asks first; Cancel keeps the call, End starts the new one', async () => {
+    const r = await onCall();
+    await mounted?.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(document.querySelector('[data-call-ask]')).not.toBeNull();
+    expect(r.store.get(B).active).toBe(false);
+    await click('[data-call-ask-cancel]');
+    expect(r.store.get(A).active).toBe(true);
+    await click('[data-voice-mode-start]');
+    await click('[data-call-ask-confirm]');
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.store.get(B).active).toBe(true);
+    expect(r.followed).toEqual([A, B]);
+  });
+
+  test('a call whose machine’s host leaves ends with it', async () => {
+    const r = await onCall();
+    await mounted?.unmount();
+    mounted = null;
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.micStops()).toBe(1);
+  });
+
+  test('one call at a time even when a second one starts with no question', async () => {
+    const r = await onCall();
+    r.board.seat(B, { daemon: '', client: r.client as never });
+    await interact(() => r.store.start(B, 'desk'));
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.board.live()?.ferretId).toBe(B);
+  });
+});
+
+describe('Retry and Resume while another call is on', () => {
+  test('ask first, exactly as Talk does', async () => {
+    for (const [key, kept] of [
+      ['[data-voice-mode-retry]', 'retry'],
+      ['[data-voice-mode-ferret-resume]', 'stopped'],
+    ] as const) {
+      const r = await onCall();
+      // B was left with a notice from an earlier failed Talk.
+      await interact(() =>
+        r.store.end(B, 'Your machine cannot be reached.', undefined, kept === 'retry', kept === 'stopped'),
+      );
+      await mounted?.render(r.app(B));
+      await settle();
+      await click(key);
+      expect(document.querySelector('[data-call-ask]')).not.toBeNull();
+      expect(r.store.get(A).active).toBe(true);
+      expect(r.store.get(B).active).toBe(false);
+      await click('[data-call-ask-cancel]');
+      expect(r.store.get(A).active).toBe(true);
+      await click(key);
+      await click('[data-call-ask-confirm]');
+      expect(r.store.get(A).active).toBe(false);
+      expect(r.store.get(B).active).toBe(true);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+});
+
+describe('a call whose ferret goes away', () => {
+  test('ends, releases the microphone and says why in the bar, until it is dismissed', async () => {
+    const r = await onCall();
+    await mounted?.render(r.app(B));
+    await settle();
+    await r.gone();
+    await settle();
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.micStops()).toBe(1);
+    expect(r.closes).toEqual([1000]);
+    expect(r.unfollowed()).toBe(1);
+    expect(q(`[data-call-ended="${A}"]`)?.textContent).toContain('This ferret is gone, so the call ended.');
+    await click('[data-call-ended-dismiss]');
+    expect(q('[data-call-ended]')).toBeNull();
+  });
+
+  test('on its own chat the composer says it, and the bar does not say it twice', async () => {
+    const r = await onCall();
+    await r.gone();
+    await settle();
+    expect(q('[data-voice-mode-notice]')?.textContent).toContain('This ferret is gone');
+    expect(q('[data-call-ended]')).toBeNull();
+    await mounted?.render(r.app(B));
+    await settle();
+    expect(q('[data-call-ended]')).not.toBeNull();
+  });
+});
+
+describe('a start that finishes late', () => {
+  test('never ends the newer call: the latest press wins', async () => {
+    const r = rig();
+    let release: (state: string) => void = () => undefined;
+    r.engine.push(new Promise(resolve => (release = resolve)));
+    mounted = await mount(r.app(A));
+    await click('[data-voice-mode-start]');
+    await mounted.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(r.store.get(B).active).toBe(true);
+    await interact(() => release('ready'));
+    await settle();
+    expect(r.store.get(B).active).toBe(true);
+    expect(r.store.get(A).active).toBe(false);
+  });
+
+  test('whatever the late answer is (installing, a failure), the newer call, its stream and its microphone stay', async () => {
+    for (const late of ['installing', 'refused'] as const) {
+      const r = rig();
+      let settleFirst: () => void = () => undefined;
+      r.engine.push(
+        new Promise<string>((resolve, reject) => {
+          settleFirst = () => (late === 'installing' ? resolve('installing') : reject(new Error('unreachable')));
+        }),
+      );
+      mounted = await mount(r.app(A));
+      await click('[data-voice-mode-start]');
+      // Away and back: the button is new, and Talk is pressed again while the first check is still out.
+      await mounted.render(r.app(B));
+      await mounted.render(r.app(A));
+      await settle();
+      await click('[data-voice-mode-start]');
+      await interact(() => r.listeners().onOpen?.());
+      expect(r.store.get(A).active).toBe(true);
+      await interact(settleFirst);
+      await settle();
+      expect(r.store.get(A).active).toBe(true);
+      expect(r.store.get(A).notice).toBeNull();
+      expect(r.closes).toEqual([]);
+      expect(r.micStops()).toBe(0);
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
+
+  test('a Resume that is refused after a newer start leaves that call alone', async () => {
+    const r = rig();
+    let refuse: () => void = () => undefined;
+    const resumed = new Promise((_resolve, reject) => {
+      refuse = () => reject(new Error('no'));
+    });
+    mounted = await mount(
+      <ResumeFerretButton
+        client={{ call: (() => resumed) as never, socket: r.client.socket as never }}
+        createPlayer={r.session.createPlayer}
+        ferretId={A}
+        store={r.store}
+      />,
+    );
+    await click('[data-voice-mode-ferret-resume]');
+    await interact(() => r.store.start(A, 'desk'));
+    await interact(refuse);
+    await settle();
+    expect(r.store.get(A).active).toBe(true);
+  });
+
+  test('speech that finishes installing for an older press does not end the newer call', async () => {
+    const r = rig();
+    r.engine.push(Promise.resolve('installing'));
+    mounted = await mount(r.app(A));
+    await click('[data-voice-mode-start]');
+    expect(r.store.get(A).offer).toBeDefined();
+    await mounted.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(r.store.get(B).active).toBe(true);
+    // Back on A: its notice reads the machine again, finds speech ready, and must not take the call from B.
+    await mounted.render(r.app(A));
+    await interact(() => new Promise(resolve => setTimeout(resolve, 1_300)));
+    expect(q('[data-voice-mode-notice]')?.textContent).toContain('Speech is ready on desk. Press Talk to start.');
+    expect(r.store.get(B).active).toBe(true);
+    expect(r.store.get(A).active).toBe(false);
+  });
+});
+
+describe('the call bar', () => {
+  test('a tap goes back to the call’s conversation', async () => {
+    const board = createCallBoard(createVoiceModeStore());
+    mounted = await mount(
+      <RouterProvider>
+        <ScreenHrefProvider href={(daemon, _plugin, _screen, params) => `/d/${daemon}/ferrets/${params?.['ferret']}`}>
+          <CallBar board={board} call={{ ferretId: A, daemon: 'desk', client: {} as never }} />
+        </ScreenHrefProvider>
+      </RouterProvider>,
+    );
+    await click('[data-call-bar-back]');
+    expect(window.location.pathname).toBe(`/d/desk/ferrets/${A}`);
+  });
+});

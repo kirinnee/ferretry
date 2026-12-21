@@ -1,7 +1,7 @@
 /** @ferretry/plugin-conversation/contract/testing — the contract's fake and conformance suite (§7.8). */
 import { describe, expect, test } from 'bun:test';
 import { err, type Instant, ok } from '@ferretry/std';
-import { type QueuedMessage, type SendRecord } from '@ferretry/core-mailbox/contract';
+import { EPISODE_TOLD, type QueuedMessage, type SendRecord } from '@ferretry/core-mailbox/contract';
 import {
   type ConversationApi,
   conversationFor,
@@ -35,6 +35,8 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
   const questions = new Map<FerretId, string>();
   const events = new Map<FerretId, readonly TranscriptEvent[]>();
   const said = new Map<FerretId, string[]>();
+  /** The Warden episodes a message was committed for: one message per episode, to any ferret (`MailboxCaller`'s `episode`). */
+  const episodes = new Set<string>();
   let counter = 0;
   const queueOf = (ferret: FerretId) => queues.get(ferret) ?? queues.set(ferret, []).get(ferret) ?? [];
   const sendsOf = (ferret: FerretId) => sends.get(ferret) ?? sends.set(ferret, []).get(ferret) ?? [];
@@ -55,6 +57,11 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
       if (kept !== undefined) {
         const waiting = queueOf(ferret).some(item => item.id === sendId && item.state === 'queued');
         return ok({ ferret, disposition: waiting ? 'queued' : 'delivered', sendId, fate: kept.fate });
+      }
+      const episode = caller.kind === 'warden' ? caller.episode : undefined;
+      if (episode !== undefined) {
+        if (episodes.has(episode)) return refuse(EPISODE_TOLD, 'the Mailbox already holds a message of this episode');
+        episodes.add(episode);
       }
       if (caller.kind === 'owner') (said.get(ferret) ?? said.set(ferret, []).get(ferret))?.push(request.message);
       const busy = turns.has(ferret);
@@ -150,7 +157,7 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
       return ok({ v: 1, ferret, log: tail.map(event => JSON.stringify(event)).join('\n') });
     },
     ownerWords: async ferret => ok({ v: 1, ferret, words: [...new Set(said.get(ferret) ?? [])] }),
-    logPage: async ferret => ok({ v: 2, ferret, log: '', start: 0, end: 0, file: 'fake' }),
+
     logSearch: async (ferret, query) => ok({ v: 1, ferret, query, file: 'fake', matches: [], truncated: false }),
 
     question: async ferret => {
@@ -250,6 +257,18 @@ export function conversationConformance(
       const record = await api.sendRecord(ferret, sent.value.sendId);
       expect(record?.message).toBe('ledger');
       expect((await api.sends(ferret)).sends).toHaveLength(1);
+    });
+
+    test('a Warden episode is one message, to any ferret: a second send of it is refused episode_told', async () => {
+      const api = make();
+      const other = 'f2' as FerretId;
+      const first = await api.send(ferret, { kind: 'warden', episode: 'ep' }, { message: 'once', sendId: 'a' });
+      // A consumer that may not speak as the Warden is refused before any episode is read.
+      if (!first.ok && first.error.code === 'forbidden') return;
+      const again = await api.send(other, { kind: 'warden', episode: 'ep' }, { message: 'once', sendId: 'b' });
+      expect(first.ok).toBe(true);
+      expect(again.ok ? undefined : again.error.code).toBe(EPISODE_TOLD);
+      expect((await api.sends(other)).sends).toHaveLength(0);
     });
 
     test('the same send id twice is one message', async () => {

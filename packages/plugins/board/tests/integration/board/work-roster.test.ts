@@ -4,25 +4,17 @@
  * assignees; a roster that cannot be read whole plans nothing. Spend: unknown is never zero.
  */
 import { afterEach, describe, it } from 'bun:test';
-import type { StateFileDef } from '@ferretry/kernel/contract';
-import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import should from 'should';
 import {
   type BoardConfig,
-  type BoardProjectId,
   BoardConfigSchema,
   type Task,
   type TaskId,
   type WorkBlock,
 } from '../../../contract/index.ts';
-import { type BoardFile, BoardFiles, LaneSetFiles } from '../../../daemon/adapters/lanes/index.ts';
-import manifest from '../../../manifest.ts';
-import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
-import { storedCategory } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import { workHeldSql } from '../../../daemon/adapters/store/work-held.ts';
 import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -67,17 +59,6 @@ const world = async (
       events: { publish: () => undefined },
     } as never,
     store: rig.store,
-    service: {
-      // only the projects ASKED for: a lane set nobody asked for is not there to read
-      laneSetsFor: async (projects: readonly string[]) =>
-        new Map(
-          [
-            [PROJECT, lanes(PROJECT)],
-            [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-          ].filter(([project]) => projects.includes(project as string)) as never,
-        ),
-    } as never,
-    obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [...live].map(id => ({ id })) as never },
     machineId: () => MACHINE,
     config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
@@ -182,25 +163,6 @@ describe('a ferret keeps its slot until it stops, whatever became of its task', 
 });
 
 describe('the roster read by assignee', () => {
-  it('should answer one Work task per assigned ferret, skip legacy and unassigned tasks, and ignore what a ferret only owns', async () => {
-    const { rig } = await world(
-      [
-        named('F1', { stage: 'done' }, { assignee: 'a' }),
-        named('F2', {}, { assignee: 'a' }),
-        named('F3', {}, { owner: 'b' }),
-        named('F4', {}, { assignee: 'c' }),
-        { ...named('F5'), work: undefined, assignee: 'd' } as Task,
-      ],
-      {},
-      new Set(),
-    );
-
-    const held = await rig.store.workHeldBy(['a', 'b', 'c', 'd', 'a']);
-
-    should(held.map(task => task.id)).deepEqual(['F1', 'F4']);
-    should(await rig.store.workHeldBy([])).deepEqual([]);
-  });
-
   it('should answer a roster of more than one chunk of ferrets, one task each', async () => {
     const tasks = Array.from({ length: 60 }, (_, n) => named(`F${n + 1}`, {}, { assignee: `f${n % 30}` }));
     const { rig } = await world(tasks, {}, new Set());
@@ -616,36 +578,6 @@ describe('a stall or a resume commits only while the board is at the counter its
   });
 });
 
-describe("a dependency is read in ITS project's lanes, whatever that project is", () => {
-  const dependency = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
-  const inQ = (task: Task): Task => ({ ...task, projectId: OTHER_PROJECT as never });
-
-  it('should assign F2 in P when it waits done-after on a closed LEGACY task in Q (no Work there)', async () => {
-    const legacy = { ...inQ(named('F1')), work: undefined, laneId: 'closed' } as Task;
-    const { planner } = await world([legacy, named('F2', {}, { dependsOn: dependency })], caps(2), new Set());
-
-    const preview = await planner.preview();
-    const tick = await planner.tick();
-
-    should(preview.plan?.assign).deepEqual([{ card: 'F2', to: 'helper' }]);
-    should(tick.plan?.assign).deepEqual([{ card: 'F2', to: 'helper' }]);
-  });
-
-  it("should still fail a late F2 whose legacy dependency in Q is done, deciding again in Q's lanes inside the write", async () => {
-    const legacy = { ...inQ(named('F1')), work: undefined, laneId: 'closed' } as Task;
-    const { planner, rig } = await world(
-      [legacy, named('F2', { deadline: NOW }, { dependsOn: dependency })],
-      {},
-      new Set(),
-    );
-
-    const report = await planner.tick();
-
-    should(report.failed).deepEqual(['F2']);
-    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('failed');
-  });
-});
-
 describe("the roster picks a ferret's task and reads it in ONE statement", () => {
   const inQ = (task: Task): Task => ({ ...task, projectId: OTHER_PROJECT as never });
 
@@ -727,124 +659,6 @@ describe("the roster picks a ferret's task and reads it in ONE statement", () =>
     const refused = await rig.store.workHeldBy(['a']).catch((error: unknown) => error);
 
     should((refused as { detail?: string }).detail).containEql('too large to read');
-  });
-});
-
-describe('the lane sets a plan used never decide a fail', () => {
-  const dependency = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
-  const FILE = manifest.data.state.find(file => file.name === 'boards') as StateFileDef<string, BoardFile>;
-  const inQ = (task: Task): Task => ({ ...task, projectId: OTHER_PROJECT as never });
-
-  /** Real lane-set files for P and Q: the planner reads them through the same files an owner's edit writes. */
-  const lanesWorld = async () => {
-    const folder = new MemoryStateFolder();
-    const files = new BoardFiles(folder.port([FILE]), FILE);
-    const store = new LaneSetFiles(files);
-    for (const project of [PROJECT, OTHER_PROJECT])
-      await store.transact(project as BoardProjectId, () => ({ next: lanes(project as BoardProjectId), result: null }));
-    const edit = async (project: string) =>
-      await store.transact(project as BoardProjectId, current => ({
-        // the owner keeps F1's lane id, makes it Verify and adds a new closed lane: nothing moves, the version rises
-        next: {
-          ...current!,
-          version: current!.version + 1,
-          lanes: [
-            ...current!.lanes.map(lane => (lane.id === 'closed' ? { ...lane, category: 'verify' as const } : lane)),
-            { id: 'finished', name: 'Finished', category: 'closed' as const, ownerGate: true },
-          ],
-          doneLane: 'finished',
-        },
-        result: null,
-      }));
-    const laneSetsFor = async (projects: readonly string[]) =>
-      new Map(
-        (
-          await Promise.all(
-            projects.map(async project => [project, await store.read(project as BoardProjectId)] as const),
-          )
-        ).filter(([, set]) => set !== null) as never,
-      );
-    return { files, folder, edit, over: { service: { laneSetsFor } as never } };
-  };
-
-  const legacyDone = (): Task => ({ ...inQ(named('F1')), work: undefined, laneId: 'closed' }) as Task;
-
-  it("should fail an overdue task whose dependency's lane set was edited after the plan read it, and a lane file damaged then (GPT #3 probe)", async () => {
-    const { edit, folder, over } = await lanesWorld();
-    const { rig, needs } = await world(
-      [legacyDone(), named('F2', { deadline: NOW }, { dependsOn: dependency }), named('F3', { deadline: NOW })],
-      {},
-      new Set(),
-      over,
-    );
-    // the owner edits Q's lanes, and P's file is damaged, after the plan and before the commits
-    let raced = false;
-    const store = racing(rig.store, async () => {
-      if (raced) return;
-      raced = true;
-      await edit(OTHER_PROJECT);
-      folder.plant(FILE, '{ not json', PROJECT);
-    });
-
-    const report = await workPlanner({ ...needs, store }).tick();
-
-    should(report.failed).deepEqual(['F2', 'F3']);
-    should(report.refused).deepEqual([]);
-    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('failed');
-  });
-
-  it('should plan on beside a project whose lane file is DAMAGED: P fails its overdue task, Q is left alone, fails its own and is named once', async () => {
-    const { folder, over } = await lanesWorld();
-    folder.plant(FILE, '{ not json', OTHER_PROJECT);
-    const { planner, rig, warnings } = await world(
-      [named('F1', { deadline: NOW }), inQ(named('F9', { deadline: NOW })), inQ(named('F7'))],
-      {},
-      new Set(),
-      over,
-    );
-
-    const report = await planner.tick();
-
-    should(report.failed).deepEqual(['F1', 'F9']);
-    should(report.problem).equal(undefined);
-    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('failed');
-    should((await rig.store.get('F9' as TaskId))?.work?.stage).equal('failed');
-    should((await rig.store.get('F7' as TaskId))?.work?.stage).equal('work');
-    should(report.closed.map(each => each.project)).deepEqual([OTHER_PROJECT]);
-    should(report.plan?.assign).deepEqual([]);
-    should(warnings.filter(line => line.includes(OTHER_PROJECT))).have.length(1);
-  });
-
-  it('should fail a running F2 and a merely waiting F3 whose LEGACY dependency sits in a damaged project', async () => {
-    const { folder, over } = await lanesWorld();
-    folder.plant(FILE, '{ not json', OTHER_PROJECT);
-    const running = named('F2', { deadline: NOW }, { assignee: 'a', dependsOn: dependency });
-    const waiting = named('F3', { deadline: NOW }, { dependsOn: dependency });
-    const { planner, rig } = await world([legacyDone(), running, waiting], {}, new Set(['a']), over);
-
-    const report = await planner.tick();
-
-    should(report.failed).deepEqual(['F2', 'F3']);
-    should(report.refused).deepEqual([]);
-    should((await rig.store.get('F3' as TaskId))?.work?.stage).equal('failed');
-  });
-
-  it('should keep the slot of a damaged project: an emergency in P is stalled, not given the slot Q holds (Opus probe A on real files)', async () => {
-    const { folder, over } = await lanesWorld();
-    folder.plant(FILE, '{ not json', OTHER_PROJECT);
-    const { planner, rig } = await world(
-      [named('F1', { emergency: true }), inQ(named('F9', {}, { assignee: 'a' }))],
-      { capacity: { machine: { maxRunning: 1 } } },
-      new Set(['a']),
-      over,
-    );
-
-    const report = await planner.tick();
-
-    should(report.plan?.assign).deepEqual([]);
-    should(report.plan?.preempt).deepEqual([]);
-    should(report.stalled).deepEqual(['F1']);
-    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('stalled');
   });
 });
 
@@ -999,85 +813,21 @@ describe('a roster of more than one batch is one snapshot', () => {
   });
 });
 
-describe('a deadline fail on the ASSEMBLED store and the real files (GPT r9 #1-#4)', () => {
-  const FILE = manifest.data.state.find(file => file.name === 'boards') as StateFileDef<string, BoardFile>;
-  const down = (what: string) => async (): Promise<never> => {
-    throw new Error(`${what} down`);
-  };
-
-  /**
-   * The store as the daemon assembles it: the SAME category function the wiring installs (`storedCategory`), reading the project's
-   * lane set from real lane-set files that a test can damage, over the rig's real sqlite file.
-   */
+describe('what a failed read or a lapsed deadline does to a task', () => {
   const assembled = async (
     tasks: readonly Task[],
     config: unknown,
     live: Set<string>,
     over: Partial<WorkPlannerNeeds> = {},
   ) => {
-    const folder = new MemoryStateFolder();
-    const laneFiles = new LaneSetFiles(new BoardFiles(folder.port([FILE]), FILE));
-    for (const project of [PROJECT, OTHER_PROJECT])
-      await laneFiles.transact(project as BoardProjectId, () => ({
-        next: lanes(project as BoardProjectId),
-        result: null,
-      }));
-    const base = await world(tasks, config, live);
-    const store = new SqliteTaskStore({
-      db: base.rig.db,
-      serial: new KeyedSerial(),
-      diagnostics: { warn: () => undefined },
-      machineId: () => MACHINE,
-      now: () => LATER,
-      categoryOf: async task => await storedCategory(task, async project => await laneFiles.read(project)),
-    });
-    const laneSetsFor = async (projects: readonly string[]) =>
-      new Map(
-        (
-          await Promise.all(
-            projects.map(async project => [project, await laneFiles.read(project as BoardProjectId)] as const),
-          )
-        ).filter(([, set]) => set !== null) as never,
-      );
-    const needs: WorkPlannerNeeds = { ...base.needs, store, service: { laneSetsFor } as never, ...over };
-    const damage = (project: string) => folder.plant(FILE, '{ not json', project);
-    return { ...base, store, needs, damage, planner: workPlanner(needs) };
+    const base = await world(tasks, config, live, over);
+    return { ...base, store: base.rig.store, planner: workPlanner(base.needs) };
   };
-  const stageIn = async (store: SqliteTaskStore, id: string) => (await store.get(id as TaskId))?.work?.stage;
-
-  it('should fail an overdue F1 whose OWN project lane file was already damaged', async () => {
-    const { planner, store, damage } = await assembled([named('F1', { deadline: NOW })], {}, new Set());
-    damage(PROJECT);
-
-    const report = await planner.tick();
-
-    should(report.failed).deepEqual(['F1']);
-    should(report.refused).deepEqual([]);
-    should(await stageIn(store, 'F1')).equal('failed');
-  });
-
-  it('should fail an overdue F1 whose own lane file is damaged BETWEEN the plan and the commit', async () => {
-    const { needs, store, damage } = await assembled([named('F1', { deadline: NOW })], {}, new Set());
-    const racingStore = racing(store as never, async () => damage(PROJECT));
-
-    const report = await workPlanner({ ...needs, store: racingStore as never }).tick();
-
-    should(report.failed).deepEqual(['F1']);
-    should(report.refused).deepEqual([]);
-    should(await stageIn(store, 'F1')).equal('failed');
-  });
-
-  it('should still read a lane set for a task with no work block: a damaged file refuses ITS write', async () => {
-    const { store, damage } = await assembled([], {}, new Set());
-    damage(PROJECT);
-    const legacy = { ...named('F5'), work: undefined } as Task;
-
-    const refused = await store
-      .write('F5' as TaskId, async () => ({ task: legacy, result: null }))
-      .catch((e: unknown) => e);
-
-    should(refused).be.an.Error();
-  });
+  const stageIn = async (store: { get(id: TaskId): Promise<Task | undefined> }, id: string) =>
+    (await store.get(id as TaskId))?.work.stage;
+  const down = (what: string) => async (): Promise<never> => {
+    throw new Error(`${what} is down`);
+  };
 
   it('should fail F1 when ONLY the roster read (ferrets.list) throws', async () => {
     const { planner, store } = await assembled([named('F1', { deadline: NOW }), named('F2')], caps(1), new Set(['a']), {
@@ -1090,18 +840,6 @@ describe('a deadline fail on the ASSEMBLED store and the real files (GPT r9 #1-#
     should(report.failed).deepEqual(['F1']);
     should(await stageIn(store, 'F1')).equal('failed');
     should(await stageIn(store, 'F2')).equal('work');
-  });
-
-  it('should fail F1 when ONLY the asks read throws', async () => {
-    const { planner, store } = await assembled([named('F1', { deadline: NOW })], {}, new Set(), {
-      obligations: { openAll: down('asks') },
-    });
-
-    const report = await planner.tick();
-
-    should(report.plan).equal(null);
-    should(report.failed).deepEqual(['F1']);
-    should(await stageIn(store, 'F1')).equal('failed');
   });
 
   it('should fail F1 when the holding scan (workHeldBy) fails', async () => {
@@ -1161,56 +899,5 @@ describe('a deadline fail on the ASSEMBLED store and the real files (GPT r9 #1-#
     const note = ((await store.get('F1' as TaskId)) as Task).history.at(-1) as { text: string };
     should(note.text.length).be.belowOrEqual(2048);
     should(note.text).equal(`Deadline ${NOW} passed; failed as of ${LATER}.`);
-  });
-});
-
-describe('a closed project holds its slots and lends none (GPT r9 #5, on the real store and files)', () => {
-  const FILE = manifest.data.state.find(file => file.name === 'boards') as StateFileDef<string, BoardFile>;
-  const inQ = (task: Task): Task => ({ ...task, projectId: OTHER_PROJECT as never });
-  const lanesFor = async (damagedQ: boolean) => {
-    const folder = new MemoryStateFolder();
-    const store = new LaneSetFiles(new BoardFiles(folder.port([FILE]), FILE));
-    for (const project of [PROJECT, OTHER_PROJECT])
-      await store.transact(project as BoardProjectId, () => ({ next: lanes(project as BoardProjectId), result: null }));
-    if (damagedQ) folder.plant(FILE, '{ not json', OTHER_PROJECT);
-    return {
-      service: {
-        laneSetsFor: async (projects: readonly string[]) =>
-          new Map(
-            (
-              await Promise.all(
-                projects.map(async project => [project, await store.read(project as BoardProjectId)] as const),
-              )
-            ).filter(([, set]) => set !== null) as never,
-          ),
-      } as never,
-    };
-  };
-  // Q's live lead a holds parent F9; P's F1 is an emergency child of F9 that already waits (stalled, back to work); the machine holds ONE
-  const cross = () => [
-    named('F1', { emergency: true, stage: 'stalled', resumeTo: 'work' }, { parent: { id: 'F9' } as never }),
-    inQ(named('F9', {}, { assignee: 'a' })),
-  ];
-  const capOne = { capacity: { machine: { maxRunning: 1 } } };
-
-  it('should keep the emergency child of a CLOSED project lead stalled under cap 1: no assign, no resume, no pause', async () => {
-    const { planner, rig } = await world(cross(), capOne, new Set(['a']), await lanesFor(true));
-
-    const report = await planner.tick();
-
-    should(report.plan?.assign).deepEqual([]);
-    should(report.plan?.preempt).deepEqual([]);
-    should(report.resumed).deepEqual([]);
-    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('stalled');
-  });
-
-  it('should still lend the lead slot when Q is open: the emergency child starts and is resumed', async () => {
-    const { planner, rig } = await world(cross(), capOne, new Set(['a']), await lanesFor(false));
-
-    const report = await planner.tick();
-
-    should(report.plan?.assign).deepEqual([{ card: 'F1', to: 'helper' }]);
-    should(report.resumed).deepEqual(['F1']);
-    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('work');
   });
 });

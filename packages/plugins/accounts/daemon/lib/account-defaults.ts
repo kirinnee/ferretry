@@ -68,6 +68,14 @@ export class AccountSwitchUnknown extends Error {
   }
 }
 
+/** The switch is for an archived account: unarchive it first. */
+export class AccountSwitchArchived extends Error {
+  constructor(readonly account: string) {
+    super(`${account} is archived, so ferrets never use it; unarchive it first`);
+    this.name = 'AccountSwitchArchived';
+  }
+}
+
 /** Use automatically is turned on only by the account's rule and its passkey; the switch write alone never does it. */
 export class AccountSwitchNeedsRule extends Error {
   constructor(readonly account: string) {
@@ -91,7 +99,10 @@ export class AccountSwitchIsNever extends Error {
 export interface SwitchRulePort {
   state(
     account: AccountId,
-  ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined;
+  ):
+    | { readonly kind: 'auto'; readonly codes: boolean }
+    | { readonly kind: 'paused'; readonly because: SignInRuleSuspension }
+    | undefined;
   /** Ends the account's rule at once (no passkey: it only takes away). Rejects when it cannot. */
   retire(account: AccountId): Promise<void>;
 }
@@ -135,6 +146,8 @@ export interface AccountDefaultsDeps {
   readonly listing: () => Promise<AccountListing>;
   /** The registered board projects, to say which `projects:` line names none or more than one. */
   readonly projects?: () => Promise<readonly ProjectInfo[]>;
+  /** The handles of ARCHIVED accounts (W3-1): they read as Never whatever the file says. Absent: none is archived. */
+  readonly archived?: () => Promise<ReadonlySet<AccountId>>;
 }
 
 export class AccountDefaults {
@@ -167,8 +180,10 @@ export class AccountDefaults {
    * Gate's judge holds the write without it; turning it down is never held.
    */
   async setSwitch(account: AccountId, value: AccountSwitch): Promise<AccountSwitchesView> {
-    if (!(await this.deps.listing()).accounts.some(each => each.id === account))
+    if (!(await this.deps.listing()).accounts.some(each => each.id === account)) {
+      if ((await this.archivedSet()).has(account)) throw new AccountSwitchArchived(account);
       throw new AccountSwitchUnknown(account);
+    }
     // Use automatically is the account's rule, made with its own passkey (`stageForAccount`): never a bare write.
     if (value === 'auto') throw new AccountSwitchNeedsRule(account);
     // Ending the rule comes FIRST: if it cannot end, nothing is written and the switch still reads what it did.
@@ -257,7 +272,11 @@ export class AccountDefaults {
   /** Every account's switch in effect (the owner's entry, else Ask first), by handle. */
   async switches(): Promise<AccountSwitchesView> {
     const handles = (await this.deps.listing()).accounts.map(each => each.id);
-    const switches = Object.fromEntries(handles.map(handle => [handle, this.switchOf(handle)]));
+    const switches = Object.fromEntries(
+      await Promise.all(handles.map(async handle => [handle, await this.switchOf(handle)] as const)),
+    );
+    // An archived account is not listed but still reads Never.
+    for (const handle of await this.archivedSet()) switches[handle] = 'never';
     const file = this.#fileOrUndefined();
     const paused = Object.fromEntries(
       handles.flatMap(handle => {
@@ -270,11 +289,44 @@ export class AccountDefaults {
         return [];
       }),
     );
-    return { switches, ...(Object.keys(paused).length === 0 ? {} : { paused }) };
+    // Codes made here: read from the rule only (never a file field), and only while the switch itself reads Use automatically.
+    const codes = Object.fromEntries(
+      handles.flatMap(handle => {
+        const rule = this.#rules?.state(handle);
+        return switches[handle] === 'auto' && rule?.kind === 'auto' && rule.codes ? [[handle, true as const]] : [];
+      }),
+    );
+    return {
+      switches,
+      ...(Object.keys(paused).length === 0 ? {} : { paused }),
+      ...(Object.keys(codes).length === 0 ? {} : { codes }),
+    };
   }
 
-  /** The switch in effect for one account: what the just-in-time matcher consults. Total: an unreadable file is Ask first. */
-  switchOf(account: AccountId): AccountSwitch {
+  /**
+   * Whether the account's rule is in force RIGHT NOW (synchronous, for the fill's offer list): an active, unpaused rule and
+   * no Ask first / Never entry. Archiving ends the account's rule ({@link stepDown}), so an archived account has none.
+   */
+  ruleInForce(account: AccountId): boolean {
+    try {
+      const entry = this.deps.inEffect()?.switches?.[account];
+      return this.#rules?.state(account)?.kind === 'auto' && entry !== 'ask-first' && entry !== 'never';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The switch in effect for one account: what the just-in-time matcher consults. An ARCHIVED account is Never whatever
+   * the file says, and one the store cannot be read for is Never too (nothing could be filled from it anyway). Total:
+   * an unreadable file is Ask first.
+   */
+  async switchOf(account: AccountId): Promise<AccountSwitch> {
+    try {
+      if ((await this.archivedSet()).has(account)) return 'never';
+    } catch {
+      return 'never';
+    }
     try {
       const entry = this.deps.inEffect()?.switches?.[account];
       if (entry === 'never') return 'never';
@@ -285,6 +337,22 @@ export class AccountDefaults {
     } catch {
       return 'ask-first';
     }
+  }
+
+  private async archivedSet(): Promise<ReadonlySet<AccountId>> {
+    return (await this.deps.archived?.()) ?? new Set();
+  }
+
+  /**
+   * Archiving or unarchiving an account never leaves it Use automatically: an explicit Use automatically is written down
+   * to Ask first (a tightening, so never held, no passkey). Archive does it so no path keeps the account automatic;
+   * unarchive does it again so the account comes back to Ask first, and re-enabling automatic is the owner's passkey act.
+   */
+  async stepDown(account: AccountId): Promise<void> {
+    // Use automatically now lives in the account's rule: end it first (no passkey, it only takes away).
+    await this.#rules?.retire(account);
+    if (this.deps.inEffect()?.switches?.[account] !== 'auto') return;
+    await this.deps.writer.amend(file => withAccountSwitch(file, account, 'ask-first'), 'refuse');
   }
 
   #fileOrUndefined(): AccountDefaultsFile | undefined {

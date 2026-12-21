@@ -233,7 +233,6 @@ const openPanel = async (page: HTMLElement, label: string): Promise<void> => {
     [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
       node => node.textContent?.trim() === name,
     );
-  if (label === 'Note') await interact(() => item('More panels…')?.click());
   await interact(() => item(label)?.click());
   await settle();
 };

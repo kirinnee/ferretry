@@ -8,6 +8,7 @@ import {
   type MailboxApi,
   type MailboxHost,
   type MailboxQueueApi,
+  type SerialExecutor,
   QueueChanged,
   QueueRefused,
 } from '../contract/index.ts';
@@ -45,6 +46,7 @@ export default implementDaemon(manifest, {
           readonly host: MailboxHost;
           readonly queue: SessionQueueService;
           readonly store: NotifyingSessionQueueStore;
+          readonly rows: SerialExecutor;
           readonly api: MailboxQueueApi;
         }
       | undefined;
@@ -56,10 +58,11 @@ export default implementDaemon(manifest, {
           await kernel.events.publish(QueueChanged, { ferret: id, message: data.messageId, change: data.change });
         },
       });
+      const rows = new KeyedSerialExecutor();
       const queue = new SessionQueueService({
         store,
         clock: { now: () => kernel.clock.now() },
-        serial: new KeyedSerialExecutor(),
+        serial: rows,
       });
       const refusal = (error: unknown) => {
         if (error instanceof QueueRefused) return err({ code: error.refusal, message: error.message });
@@ -82,7 +85,7 @@ export default implementDaemon(manifest, {
           }
         },
       };
-      queued = { host, queue, store, api };
+      queued = { host, queue, store, rows, api };
       return queued;
     };
     let made:
@@ -102,12 +105,13 @@ export default implementDaemon(manifest, {
     });
     const parts = () => {
       if (made !== undefined) return made;
-      const { host, queue, store, api: queueApi } = queueParts();
+      const { host, queue, store, rows, api: queueApi } = queueParts();
       const send = buildSendHalf({
         kernel,
         ferrets: needs.ferrets,
         queue,
         queueStore: store,
+        queueRows: rows,
         clock: { now: () => kernel.clock.now() },
         ledger: host.ledger,
         channel: host.channel,

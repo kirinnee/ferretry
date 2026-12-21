@@ -10,7 +10,7 @@ import {
 } from '../../../contract/index.ts';
 import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts';
 import { resolveRepo } from '../detail/resolve.ts';
-import { CiReader, isIncomplete } from './reader.ts';
+import { CiReader, isIncomplete, type CiHead } from './reader.ts';
 
 export interface CiRunsPortDeps {
   readonly github: Pick<GithubClient, 'get'>;
@@ -60,19 +60,31 @@ export const ciRunsPort = (deps: CiRunsPortDeps): Pick<PullsApi, 'ciRuns'> => {
         const resolved = await resolveRepo(deps.projects, projectId, repo);
         if (!resolved.ok) return unknown('that project, repository or account cannot be resolved');
         const scope = { project: resolved.project.id, account: resolved.account, repo: resolved.repo };
-        let sha: string;
-        if ('sha' in wanted) sha = wanted.sha;
+        let head: CiHead = { sha: '' };
+        if ('sha' in wanted) head = { sha: wanted.sha };
         else {
-          const head = await reader.headSha(scope, wanted);
-          if (!head.ok) return failed('head commit', head.error);
-          sha = head.value;
+          const found = await reader.head(scope, wanted);
+          if (!found.ok) return failed('head commit', found.error);
+          head = found.value;
         }
-        const runs = await reader.runs(scope, sha);
+        const runs = await reader.runs(scope, head.sha);
         if (!runs.ok) return failed('run list', runs.error);
         const checks = newestPerCheck(runs.value, deps.nowMs());
         if (checks.length > MAX_CI_CHECKS)
           return unknown(`the head has more than ${MAX_CI_CHECKS} checks, more than this reads`);
-        return { kind: 'read', sha, checks };
+        const pull =
+          head.mergeState === undefined
+            ? {}
+            : {
+                pull: {
+                  mergeState: head.mergeState,
+                  ...(head.base === undefined ? {} : { base: head.base }),
+                  ...(head.open === undefined ? {} : { open: head.open }),
+                  ...(head.repoId === undefined ? {} : { repoId: head.repoId }),
+                  seen: runs.value.length > 0,
+                },
+              };
+        return { kind: 'read', sha: head.sha, checks, ...pull };
       } catch {
         return unknown('the CI read failed');
       }

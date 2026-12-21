@@ -419,3 +419,33 @@ describe('send path: the composer acts keep their bounds', () => {
     await expect(acts.heldAt('a message that was never typed here at all')).rejects.toThrow(/runs past/);
   });
 });
+
+describe('send path: a busy pane is sent to with the harness’s send-now chord', () => {
+  const CHORD = ['C-x', 'C-s'] as const;
+
+  it('types the text and presses the chord as one send-keys, through the guarded binding, never Enter', async () => {
+    const world = subject();
+    world.server.working = true;
+
+    const outcome = await world.runner.queue(world.handle, 'read the brief', undefined, { sendNow: CHORD });
+
+    expect(outcome).toBe('left');
+    expect(world.server.submitted).toEqual(['read the brief']);
+    const chords = world.server.calls.filter(call => call[0] === 'send-keys' && call.includes('C-x'));
+    expect(chords).toEqual([['send-keys', '-t', '%7', 'C-x', 'C-s']]);
+    expect(keys(world)).not.toContain('Enter');
+    expect(world.acts.length).toBeGreaterThan(0);
+  });
+
+  it('is still refused by a hold: nothing is typed and no chord is pressed', async () => {
+    const world = subject();
+    world.server.working = true;
+    world.hold();
+
+    await expect(
+      world.runner.queue(world.handle, 'read the brief', undefined, { sendNow: CHORD }),
+    ).rejects.toBeDefined();
+    expect(world.server.submitted).toEqual([]);
+    expect(world.server.calls.filter(call => call[0] === 'send-keys')).toEqual([]);
+  });
+});

@@ -13,6 +13,7 @@ import {
   InputSensitivitySchema,
   InputSubmitModeSchema,
 } from './inputs.ts';
+import { SecretScopeSchema } from './secret-scopes.ts';
 import { MIN_SECRET_VALUE_LENGTH, SecretNameSchema } from './secrets.ts';
 import {
   INPUT_MAX_FIELDS,
@@ -36,7 +37,7 @@ import {
  * and dropped by the handler the moment it has been typed. A saved login is named in it (`entry`); the DAEMON resolves
  * its value inside the use boundary, so a saved value never reaches an app.
  *
- * What the daemon keeps from the neighbours' wire (accounts, sign-ins, 2FA keys, secure copies, task-plan lines) is the
+ * What the daemon keeps from the neighbours' wire (accounts, sign-ins, 2FA keys, secure copies) is the
  * part an input card carries; it is declared once, here, because a core contract may import no plugin's.
  */
 
@@ -61,8 +62,8 @@ export const oneLine = (maximum: number) =>
     .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'must be one line with no control characters');
 
 /**
- * WHY A PRE-APPROVAL DID NOT FILL, or why a line can't be pre-approved at all. Each has one fixed sentence
- * ({@link grantMissWords}); the ferret is never told which ({@link TASK_PLAN_MISS_AGENT_NOTE}).
+ * WHY A PRE-APPROVAL DID NOT FILL. Each has one fixed sentence ({@link grantMissWords}); the ferret is told nothing
+ * about which.
  */
 export const GRANT_MISS_REASONS = [
   'expired',
@@ -100,10 +101,6 @@ export const GRANT_MISS_REASONS = [
   'code-without-sign-in',
   'scripted-origin',
   'program-changed',
-  // At propose time only: the line is `unavailable`.
-  'not-in-accounts',
-  'via-provider',
-  'tool-not-covered',
 ] as const;
 
 export const GrantMissReasonSchema = z.enum(GRANT_MISS_REASONS);
@@ -122,7 +119,7 @@ export const SignInRuleIdSchema = z
   .regex(/^sr_[0-9a-f]{24}$/u, 'a standing sign-in rule is sr_ and 24 hex digits');
 
 /**
- * A 2FA key's id: `tf_` and 12 lowercase hex digits. Immutable and never shown to people (the CLI and plan lines
+ * A 2FA key's id: `tf_` and 12 lowercase hex digits. Immutable and never shown to people (the CLI
  * only): a card names a key by its owner-written label. Random on add.
  */
 export const TwoFactorIdSchema = z.string().regex(/^tf_[0-9a-f]{12}$/u, 'a 2FA key id is tf_ and 12 hex digits');
@@ -142,19 +139,6 @@ export const BrowserRefSchema = z
 
 /** A standing rule's revision: 1 when created, one more on each resume, renew or widen. Part of the signed bytes. */
 export const SignInRuleRevisionSchema = z.number().int().min(1).max(1_000_000);
-
-/** A plan card: at most this many planned pastes, each said in at most this many characters, waiting this long. */
-const COPY_PLAN_MAX_ITEMS = 10;
-
-/** Most lines on one plan. */
-const TASK_PLAN_MAX_LINES = COPY_PLAN_MAX_ITEMS;
-
-/** A line of a plan, numbered from 0 (the owner reads it from 1). */
-export const TaskPlanLineNumberSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(TASK_PLAN_MAX_LINES - 1);
 
 /** The fields an entry can hold, and which of them are secret. */
 export const LOGIN_FIELD_ROLES = ['username', 'password', 'totp'] as const;
@@ -477,7 +461,21 @@ export const CopyOriginSchema = z.strictObject({
 
 export type CopyOrigin = z.infer<typeof CopyOriginSchema>;
 
-export const CopyPlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u, 'a 128-bit hex id');
+/**
+ * The host of a page origin the DAEMON observed whole (`http(s)://host[:port]`), or nothing: a missing origin, the browser's
+ * opaque `null`, another scheme and an empty host all give none, never a literal host.
+ */
+export function pageHostOf(origin: string | undefined): string | undefined {
+  if (origin === undefined) return undefined;
+  try {
+    const url = new URL(origin);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.host !== ''
+      ? url.host.toLowerCase()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export const AgendaIdSchema = z.string().regex(/^A[1-9][0-9]*$/u);
 export type AgendaId = z.infer<typeof AgendaIdSchema>;
@@ -539,8 +537,6 @@ export const InputActorSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('device'), deviceId: boundedLine(128) }),
   /** A paste the owner approved IN ADVANCE: the daemon delivered it under this pre-approval rule (docs/secure-copy.md). */
   z.strictObject({ kind: z.literal('rule'), ruleId: z.string().regex(/^[0-9a-f]{32}$/u) }),
-  /** A sign-in the owner approved IN ADVANCE on a task plan: the daemon filled it under this plan line (task-plan.ts). */
-  z.strictObject({ kind: z.literal('plan'), planId: CopyPlanIdSchema, line: TaskPlanLineNumberSchema }),
   /**
    * A sign-in the owner approved IN ADVANCE with a standing rule: the daemon filled it under this rule, at this revision
    * (sign-in-rules.ts). Not `rule`: that is a paste rule, with its own 32-hex id.
@@ -611,18 +607,11 @@ export const PreapprovalOutcomeShape = {
 };
 
 /**
- * A PRE-APPROVAL tried on a card, by its source: a task plan's line (`by: 'plan'`) or a standing sign-in rule at one
- * revision (`by: 'rule'`). Only one that did not apply says why. A source this build does not know is refused, never
+ * A PRE-APPROVAL tried on a card: a standing sign-in rule at one revision (`by: 'rule'`). Only one that did not apply says why. A source this build does not know is refused, never
  * read as another.
  */
 export const InputPreapprovalSchema = z
   .discriminatedUnion('by', [
-    z.strictObject({
-      by: z.literal('plan'),
-      plan: CopyPlanIdSchema,
-      line: TaskPlanLineNumberSchema,
-      ...PreapprovalOutcomeShape,
-    }),
     z.strictObject({
       by: z.literal('rule'),
       rule: SignInRuleIdSchema,
@@ -675,9 +664,8 @@ export const InputRequestSchema = z.strictObject({
   state: InputRequestStateSchema,
   outcome: InputOutcomeSchema.optional(),
   /**
-   * The task plan line or standing rule that filled this card, or that was tried and did not apply (task-plan.ts,
-   * sign-in-rules.ts). The owner's view only: the card draws one line from `grantMissLineFor(preapproval)`, and none
-   * for `not-here`. The ferret is told one sentence for every plan reason and nothing at all about a rule, so a reason
+   * The standing rule that filled this card, or that was tried and did not apply (sign-in-rules.ts). The owner's view only: the card draws one line from `grantMissLineFor(preapproval)`, and none
+   * for `not-here`. The ferret is told nothing at all about a rule, so a reason
    * never says which secret fields an account holds, or which sign-ins have rules.
    */
   preapproval: InputPreapprovalSchema.optional(),
@@ -734,6 +722,17 @@ export const InputDeliverBodySchema = z
     factor: TwoFactorIdSchema.optional(),
     /** Allow a paste: the daemon types the secure copy the request names (`request.source`), never one the body names. */
     sealed: z.literal(true).optional(),
+    /**
+     * A paste into the secret store, saved under another NAME and/or at another SCOPE than the card showed (the suggested
+     * name is a suggestion, docs/secure-copy.md › The name is a suggestion). Only with `sealed`, only for a store target.
+     * Which project or ferret is never a field: the Vault resolves `project` and `ferret` itself. An edited place only
+     * ever ADDS: a name that already holds a value there refuses the save, so the owner never replaces what the card did
+     * not show them.
+     */
+    place: z
+      .strictObject({ name: SecretNameSchema.optional(), scope: SecretScopeSchema.optional() })
+      .refine(place => place.name !== undefined || place.scope !== undefined, 'name a new name, a scope, or both')
+      .optional(),
     /** Press Enter / submit after typing. */
     submit: z.boolean(),
     /**
@@ -776,6 +775,13 @@ export const InputDeliverBodySchema = z
         code: 'custom',
         message: 'a 2FA key is one of a saved account: send it with entry',
         path: ['factor'],
+      });
+    }
+    if (body.place !== undefined && body.sealed !== true) {
+      context.addIssue({
+        code: 'custom',
+        message: 'a place is where a secure copy is saved: send it with sealed',
+        path: ['place'],
       });
     }
     if (body.sealed === true && (body.padded !== undefined || body.entry !== undefined || body.fields !== undefined)) {

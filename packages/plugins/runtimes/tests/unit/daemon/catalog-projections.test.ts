@@ -63,6 +63,7 @@ const documentOf = (patch: Partial<AccountModelDocument> = {}): AccountModelDocu
       pinned: {
         command: 'pinned-bin',
         installedFrom: {
+          source: 'registry',
           publisher: 'pub',
           publisherName: 'Publisher',
           registryId: 'cat',
@@ -314,35 +315,6 @@ describe('componentCatalog', () => {
     });
     should(component('skills/sk')).match({ editNote: 'Nothing uses it yet.', remove: { available: true } });
     should(component('skills/sk').clonedFrom).be.undefined();
-  });
-
-  it('should read an install origin under its names from before the rename, in a server and in a skills item', () => {
-    // Arrange
-    const same = {
-      publisher: 'pub',
-      publisherName: 'Publisher',
-      itemId: 'item',
-      name: 'old',
-      version: 1,
-      digest: DIGEST,
-    };
-    const today = { ...same, source: 'registry', registryId: 'cat', registryName: 'Team' };
-    const before = { ...same, catalogId: 'cat', catalogName: 'Team' };
-    // Act
-    const read = (installedFrom: object) =>
-      parseAccountModel({
-        version: 1,
-        components: {
-          mcp: { old: { command: 'run', installedFrom: { ...installedFrom, kind: 'mcp' } } },
-          skills: { old: { items: ['old'], installedFrom: { ...installedFrom, kind: 'skill' } } },
-        },
-      }).components;
-    // Assert
-    for (const spelled of [today, before]) {
-      should(read(spelled).mcp.old?.installedFrom).deepEqual({ ...today, kind: 'mcp' });
-      should(read(spelled).skills.old?.installedFrom).deepEqual({ ...today, kind: 'skill' });
-    }
-    should(() => read({ ...before, extra: true })).throw();
   });
 
   it('should carry what a catalog install pinned, a harness, and the scope word the wire spells', () => {

@@ -119,19 +119,18 @@ export function readJob(raw: unknown): ActionsJobInput | undefined {
   };
 }
 
-/** What one entry of a check-run list is: unreadable, a GitHub Actions job's own check run (dropped on purpose), or another CI's. */
+/** What one entry of a check-run list is: unreadable, a GitHub Actions job's own check run, or another CI's (each with what it says). */
 export type CheckRunEntry =
   | { readonly kind: 'bad' }
-  | { readonly kind: 'actions'; readonly id: number }
+  | { readonly kind: 'actions'; readonly check: CheckRunInput }
   | { readonly kind: 'check'; readonly check: CheckRunInput };
 
 export function classifyCheckRun(raw: unknown): CheckRunEntry {
   const parsed = CheckPayload.safeParse(raw);
   if (!parsed.success) return { kind: 'bad' };
   const check = parsed.data;
-  if (check.app?.slug === 'github-actions') return { kind: 'actions', id: check.id };
   return {
-    kind: 'check',
+    kind: check.app?.slug === 'github-actions' ? 'actions' : 'check',
     check: {
       id: check.id,
       name: check.name,
@@ -148,6 +147,41 @@ export function classifyCheckRun(raw: unknown): CheckRunEntry {
 export function readCheckRun(raw: unknown): CheckRunInput | undefined {
   const entry = classifyCheckRun(raw);
   return entry.kind === 'check' ? entry.check : undefined;
+}
+
+/**
+ * What a pull request answer says of mergeability: GitHub's `mergeable_state` is `dirty` when it conflicts with its base; any
+ * other word is `clean` for this purpose (it names no conflict); `unknown`, no word, or no answer is `unknown`: GitHub works it out later.
+ */
+export function mergeStateOf(body: unknown): 'dirty' | 'clean' | 'unknown' {
+  const state =
+    typeof body === 'object' && body !== null ? (body as Record<string, unknown>).mergeable_state : undefined;
+  return state === 'dirty'
+    ? 'dirty'
+    : typeof state === 'string' && state !== '' && state !== 'unknown'
+      ? 'clean'
+      : 'unknown';
+}
+
+/** Whether a pull request answer says it is open: `state` `open` is, any other state (closed, merged) is not, and none is `undefined`. */
+export function openOf(body: unknown): boolean | undefined {
+  const state = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).state : undefined;
+  return typeof state === 'string' && state !== '' ? state === 'open' : undefined;
+}
+
+/** The GitHub id of the repository a pull request answer merges into (`base.repo.id`), which a rename or transfer keeps. */
+export function repoIdOf(body: unknown): number | undefined {
+  const base = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).base : undefined;
+  const repo = typeof base === 'object' && base !== null ? (base as Record<string, unknown>).repo : undefined;
+  const id = typeof repo === 'object' && repo !== null ? (repo as Record<string, unknown>).id : undefined;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+/** The base branch a pull request answer names (`base.ref`), or `undefined`. */
+export function baseRefOf(body: unknown): string | undefined {
+  const base = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).base : undefined;
+  const ref = typeof base === 'object' && base !== null ? (base as Record<string, unknown>).ref : undefined;
+  return typeof ref === 'string' && ref !== '' ? ref : undefined;
 }
 
 /** The list a wrapper object holds under `key` (`workflow_runs`, `jobs`, `check_runs`), or none. */

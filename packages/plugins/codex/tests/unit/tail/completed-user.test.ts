@@ -92,14 +92,11 @@ test('the response-item copy and other completed item kinds never duplicate the 
   expect(out.proofs.map(proof => proof.key)).toEqual(['turn-demo']);
 });
 
-test('image-only, empty, missing-id and malformed items emit neither a user record nor a proof', () => {
+test('empty, missing-id and malformed items emit neither a user record nor a proof (an image-only one is a row with no text)', () => {
   const out = read(
     bytesOf(
       completed('empty', '', 'client-empty'),
       completed('bad id', 'Invented.', 'client-bad'),
-      event('item_completed', {
-        item: { type: 'UserMessage', id: 'image', content: [{ type: 'image', url: 'demo' }] },
-      }),
       event('item_completed', { item: { type: 'UserMessage', content: [{ type: 'text', text: 'Invented.' }] } }),
       event('item_completed', { item: null }),
       event('item_completed', { item: { type: 'UserMessage', id: 'missing-content' } }),

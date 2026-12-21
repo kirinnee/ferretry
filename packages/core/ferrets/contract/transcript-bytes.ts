@@ -9,6 +9,17 @@ export type TranscriptBytesRoot = Pick<RootHandle, 'openBytes'>;
 const TOKEN_LENGTH = 22;
 
 /**
+ * The Tail's source id and a byte handle's file token name the same path/opened-object digest. The Tail holds the full
+ * digest, byte handles expose its first 22 hex characters, and rows carry 16. Keep their common representation here:
+ * callers supply a proved digest/token, never a pathname. A source id already carried by a row is unchanged.
+ */
+export function transcriptSourceIdentity(proof: string | undefined): string | undefined {
+  return proof !== undefined && /^(?:[0-9a-f]{16}|[0-9a-f]{22}|[0-9a-f]{64})$/u.test(proof)
+    ? proof.slice(0, 16)
+    : undefined;
+}
+
+/**
  * How long an UNUSED handle keeps its descriptor. Every call renews it; the single consumer closes the handle when it is
  * done, and this is the backstop for one that never does (a descriptor is a scarce thing, and nothing finalises one).
  */

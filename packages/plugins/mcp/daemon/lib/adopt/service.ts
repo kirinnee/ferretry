@@ -12,7 +12,7 @@ import { createHmac } from 'node:crypto';
 import { cap, type CallerGovernance } from '@ferretry/core-gate/contract';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
-import { ITEM_NAME_PATTERN } from '@ferretry/std';
+import { ITEM_NAME_PATTERN, mcpServerAddress } from '@ferretry/std';
 import {
   checkIdOfItem,
   MCP_ADOPT_PROFILES_MAX,
@@ -106,7 +106,7 @@ const definitionOf = (item: McpItem): string =>
     command: item.command ?? null,
     args: item.args ?? [],
     env: item.env ?? {},
-    url: item.url ?? null,
+    url: item.url === undefined ? null : mcpServerAddress(item.url),
     auth: item.auth ?? null,
     oauth: item.oauth ?? null,
   });

@@ -19,10 +19,10 @@ import { boardTask, ferretActor, MACHINE } from '../../support/board.ts';
 
 /** The lanes of the bench board: id, the category the rig's `categoryOf` gives it, and its share of the live cards. */
 export const LANES: readonly { readonly lane: string; readonly category: LaneCategory; readonly share: number }[] = [
-  { lane: 'todo', category: 'backlog', share: 0.3 },
+  { lane: 'new', category: 'backlog', share: 0.3 },
   { lane: 'doing', category: 'active', share: 0.2 },
-  { lane: 'review', category: 'active', share: 0.1 },
-  { lane: 'closed', category: 'closed', share: 0.4 },
+  { lane: 'spec', category: 'active', share: 0.1 },
+  { lane: 'done', category: 'closed', share: 0.4 },
 ];
 const FERRETS = 2_000;
 /** The lane a draw in [0, 1) lands in, by each lane's share of the live cards. */
@@ -54,7 +54,7 @@ function template(lane: string, parent: boolean): Task {
   const at = iso(BASE_MS);
   return boardTask({
     id: PLACEHOLDER as Task['id'],
-    laneId: lane,
+    laneId: lane as never,
     title: 'T',
     summary: 'A summary of what the card is for: '.repeat(10).slice(0, 140),
     brief: 'The brief says what to build and how it is checked. '.repeat(20),
@@ -93,13 +93,13 @@ export function seedCards(path: string, from: number, count: number, archived: b
     const insertEvent = db.prepare(INSERT_EVENT_SQL);
     const closed = LANES.find(lane => lane.category === 'closed') as (typeof LANES)[number];
     const kinds = new Map<string, { readonly row: CardRow; readonly events: readonly (readonly unknown[])[] }>();
-    const kindOf = (lane: string, category: LaneCategory, step: boolean) => {
+    const kindOf = (lane: string, step: boolean) => {
       const key = `${lane}|${String(step)}`;
       let found = kinds.get(key);
       if (found === undefined) {
         const task = template(lane, step);
         found = {
-          row: cardRow(task, category, () => true),
+          row: cardRow(task, () => true),
           events: (archived ? task.history.slice(0, 1) : task.history).map(event => eventParams(PLACEHOLDER, event)),
         };
         kinds.set(key, found);
@@ -113,7 +113,7 @@ export function seedCards(path: string, from: number, count: number, archived: b
       const pick = next();
       const lane = archived ? closed : laneAt(pick);
       const step = !archived && n % 100 === 99;
-      const { row, events } = kindOf(lane.lane, lane.category, step);
+      const { row, events } = kindOf(lane.lane, step);
       if (firstOfLane[lane.lane] === undefined) firstOfLane[lane.lane] = number;
       const owner = `s${String(number % FERRETS)}`;
       const created = BASE_MS + number * 1_000;

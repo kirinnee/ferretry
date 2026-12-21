@@ -4,8 +4,8 @@ import { buildLeadReport, causeDetail, githubText, leadMessage, type LeadCause }
 import {
   parseLeadToldMemory,
   WardenLeadTeller,
+  type EpisodeRequest,
   type LeadRequest,
-  type LeadStill,
   type LeadToldMemory,
   type WardenLeadTellerPorts,
 } from '../../daemon/lib/lead-teller.ts';
@@ -13,7 +13,6 @@ import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
 
 const NOW = Date.parse('2026-12-21T18:00:00.000Z');
-const SWEEP = 5 * 60_000;
 const WREN = { id: 'wren-1', name: 'wren' };
 
 const HUNG: LeadCause = {
@@ -30,27 +29,29 @@ const view = (id: string, parent?: string): WardenSessionView => {
   return { ...base, config: { ...base.config, ...(parent === undefined ? {} : { parent }) } };
 };
 
-const STILL: LeadStill = {
-  project: 'p',
-  repo: { owner: 'o', name: 'r' },
-  base: 'main',
-  sha: 'b'.repeat(40),
-  check: 'unit',
-};
+type Answer = 'sent' | 'told' | 'later' | 'throws';
 
-function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 'none' | boolean | 'throws' = 'none') {
-  const nudges: { lead: string; message: string; sendId?: string }[] = [];
+/** A teller whose episode sends are answered by `answers` in turn (the last one repeats), and what it sent. */
+function teller(fleet: readonly WardenSessionView[], answers: readonly Answer[] = ['sent'], wired = true) {
+  const sent: { lead: string; message: string; sendId: string; episode: string }[] = [];
+  const nudges: string[] = [];
   const notes: unknown[] = [];
   const journal: string[] = [];
   let stored: unknown;
-  let now = NOW;
   const ports: WardenLeadTellerPorts = {
-    mask: async text => text,
+    mask: async text => text.replaceAll('secret', '***'),
     fleet: async () => fleet,
-    nudge: async (lead, message, sendId) => {
-      if (nudgeFails) throw new Error('refused');
-      nudges.push({ lead, message, ...(sendId === undefined ? {} : { sendId }) });
-    },
+    nudge: async lead => void nudges.push(lead),
+    ...(wired
+      ? {
+          episodeNudge: async (lead: string, message: string, sendId: string, episode: string) => {
+            const answer = answers[Math.min(sent.length, answers.length - 1)] ?? 'sent';
+            sent.push({ lead, message, sendId, episode });
+            if (answer === 'throws') throw new Error('port down');
+            return answer;
+          },
+        }
+      : {}),
     noteOwner: async notice => {
       notes.push(notice);
       return 'created';
@@ -62,28 +63,28 @@ function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 
       },
     },
     journal: { record: type => journal.push(type) },
-    nowMs: () => now,
-    ...(still === 'none'
-      ? {}
-      : {
-          stillTrue: async () => {
-            if (still === 'throws') throw new Error('unreadable');
-            return still;
-          },
-        }),
+    nowMs: () => NOW,
   };
   const instance = new WardenLeadTeller(ports);
   return {
+    episode: async (request: Partial<EpisodeRequest> = {}) =>
+      await instance.tellEpisode({
+        sessionId: 'child',
+        cause: HUNG,
+        episode: 'warden-ci:hung|o/r#7|a|integration',
+        ...request,
+      }),
     tell: async (request: Partial<LeadRequest> = {}) =>
       await instance.tell({ sessionId: 'child', cause: HUNG, causeKey: 'hung|o/r#7|a|integration', ...request }),
     reconcile: async () => await instance.reconcile(),
+    seed: (memory: unknown) => {
+      stored = memory;
+    },
+    stored: () => stored,
+    sent,
     nudges,
     notes,
     journal,
-    records: () => Object.values(parseLeadToldMemory(stored)),
-    advance: (ms: number) => {
-      now += ms;
-    },
   };
 }
 
@@ -133,128 +134,147 @@ describe('what a lead is told about CI', () => {
     should(report.happened).not.containEql('stop every ferret');
   });
 
+  it('should say a stopped builder holds a pull request that conflicts with its base, and offer to start it again', () => {
+    const named = buildLeadReport(WREN, {
+      kind: 'ci_wait',
+      why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'main' },
+    });
+    const unnamed = buildLeadReport(WREN, {
+      kind: 'ci_wait',
+      why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7' },
+    });
+    should(named.happened).equal(
+      'The pull request https://github.com/o/r/pull/7 of wren conflicts with its base, and no CI run has been seen for its head, and wren is stopped.',
+    );
+    should(named.fromGithub).equal('base "main"');
+    should(unnamed.fromGithub).be.undefined();
+    should(unnamed.happened).equal(named.happened);
+    should(named.options.flatMap(option => option.commands)).eql(['fy resume wren-1']);
+  });
+
   it('should tell one cause from another by its facts', () => {
     should(causeDetail(HUNG)).eql(HUNG.kind === 'ci_wait' ? HUNG.why : undefined);
   });
 });
 
-describe('a CI notice is for the lead only', () => {
-  it('should reach the lead once, under a stable send id, and never be probed for a read', async () => {
-    const t = teller([view('child', 'boss'), view('boss')]);
+describe('a CI notice is an episode, told once, now, to the lead only', () => {
+  const line = [view('lead'), view('child', 'lead')];
 
-    await t.tell();
-    await t.reconcile();
-    const again = await t.tell();
-    await t.reconcile();
+  it('should send ONE passive receipt to the live lead under the episode, keeping no outbox row', async () => {
+    const t = teller(line);
 
-    should(again).equal('already');
-    should(t.nudges.map(sent => sent.lead)).eql(['boss']);
-    should(t.nudges[0]?.sendId).match(/^warden-lead-[0-9a-f]{64}$/u);
-    should(t.records()[0]?.payload?.anomalyKind).equal('lead_ci_wait');
-    should(t.records()[0]?.payload?.unresolved).equal(false);
-    should(t.notes).eql([]);
+    should(await t.episode()).equal('sent');
+
+    should(t.sent).have.length(1);
+    should(t.sent[0]?.lead).equal('lead');
+    should(t.sent[0]?.episode).equal('warden-ci:hung|o/r#7|a|integration');
+    should(t.sent[0]?.sendId).match(/^warden-episode-[0-9a-f]{64}$/u);
+    should(t.sent[0]?.message).containEql('integration');
+    should(t.stored()).be.undefined();
+    should(t.journal).eql(['fleet.warden_lead_told']);
   });
 
-  it('should never reach the owner when nobody leads the ferret: it stays pending, is tried at a bounded pace, then recorded unheard', async () => {
+  it('should mask every word of the cause before it is sent', async () => {
+    const t = teller(line);
+
+    await t.episode({
+      cause: { kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'secret' } },
+    });
+
+    should(t.sent[0]?.message).not.containEql('secret');
+  });
+
+  it('should send nothing, and spend nothing, when the report built again from fresh reads is gone or unreadable (r14)', async () => {
+    for (const rebuild of [async () => undefined, async () => Promise.reject(new Error('unread'))]) {
+      const t = teller(line);
+      should(await t.episode({ rebuild })).equal('later');
+      should(t.sent).eql([]);
+      should(t.journal).eql(['fleet.warden_lead_dropped']);
+    }
+  });
+
+  it('should send only a rebuilt message that is the same, byte for byte, to the same lead, under the same episode', async () => {
+    const report = { sessionId: 'child', cause: HUNG, episode: 'warden-ci:hung|o/r#7|a|integration' };
+    const other: LeadCause = { kind: 'ci_wait', why: { ...HUNG.why, runMin: 21 } as typeof HUNG.why };
+    for (const changed of [
+      { ...report, cause: other },
+      { ...report, episode: 'warden-ci:hung|o/r#7|b|integration' },
+      { ...report, sessionId: 'lead' },
+    ]) {
+      const t = teller(line);
+      should(await t.episode({ rebuild: async () => changed })).equal('later');
+      should(t.sent).eql([]);
+    }
+    const seen: string[][] = [];
+    const t = teller(line);
+    should(
+      await t.episode({
+        rebuild: async fleet => {
+          seen.push(fleet.map(each => each.config.id));
+          return { ...report, cause: { ...HUNG, why: { ...HUNG.why } } };
+        },
+      }),
+    ).equal('sent');
+    should(seen).eql([['lead', 'child']]);
+  });
+
+  it('should be told, and say nothing, when the Mailbox already holds a message of the episode', async () => {
+    const t = teller(line, ['told']);
+
+    should(await t.episode()).equal('told');
+    should(t.journal).eql([]);
+  });
+
+  it('should be later, sending nothing, when nobody leads the ferret: never the owner, never kept for later', async () => {
     const t = teller([view('child')]);
 
-    await t.tell({ cause: BROKEN, causeKey: 'base|o/r|main|unit|top' });
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      await t.reconcile();
-      t.advance(SWEEP);
-    }
+    should(await t.episode()).equal('later');
+    await t.reconcile();
 
+    should(t.sent).eql([]);
     should(t.notes).eql([]);
     should(t.nudges).eql([]);
-    should(t.journal.filter(type => type === 'fleet.warden_lead_unheard')).have.length(1);
-    should(t.records()[0]).containDeep({ to: 'unsent' });
-    should(t.records()[0]?.pending).be.undefined();
+    should(t.stored()).be.undefined();
   });
 
-  it('should keep it for the lead when the send fails, and never turn to the owner', async () => {
-    const failing = teller([view('child', 'boss'), view('boss')], true);
-
-    await failing.tell();
-    await failing.reconcile();
-
-    should(failing.notes).eql([]);
-    should(failing.records()[0]).containDeep({ pending: true, tries: 1 });
-  });
-});
-
-describe('a CI report that must still be true when it is delivered', () => {
-  const base = (cause: Partial<LeadRequest> = {}) => ({
-    cause: BROKEN,
-    causeKey: 'base|o/r|main|abc|unit',
-    still: STILL,
-    ...cause,
-  });
-
-  it('should be sent when the base still fails at delivery', async () => {
-    const t = teller([view('child', 'boss'), view('boss')], false, true);
-
-    await t.tell(base());
-    await t.reconcile();
-
-    should(t.nudges.map(sent => sent.lead)).eql(['boss']);
-    should(t.records()[0]?.payload?.still).eql(STILL);
-  });
-
-  it('should be dropped, never sent and never put on the owner list, when the base is green, unreadable or not asked at delivery', async () => {
-    for (const still of [false, 'throws', 'none'] as const) {
-      const t = teller([view('child', 'boss'), view('boss')], false, still);
-
-      await t.tell(base());
-      await t.reconcile();
-      const again = await t.tell(base());
-      await t.reconcile();
-
-      should(t.nudges).eql([]);
-      should(t.notes).eql([]);
-      should(t.journal).containEql('fleet.warden_lead_dropped');
-      should(t.records()[0]).containDeep({ to: 'unsent' });
-      should(t.records()[0]?.pending).be.undefined();
-      should(again).equal('already');
+  it('should be later on a refusal, a throw, or no episode route, and never fall back to anybody', async () => {
+    for (const each of [teller(line, ['later']), teller(line, ['throws']), teller(line, ['sent'], false)]) {
+      should(await each.episode()).equal('later');
+      should(each.notes).eql([]);
+      should(each.nudges).eql([]);
     }
   });
 
-  it('should not read the base while nobody leads the ferret: there is nobody to send to', async () => {
-    const t = teller([view('child')], false, 'throws');
+  it('should refuse a CI wait through the outbox: it is an episode, never a row a drain could hand on or retry', async () => {
+    const t = teller(line);
 
-    await t.tell(base());
+    should(await t.tell()).equal('unsent');
     await t.reconcile();
 
-    should(t.journal).not.containEql('fleet.warden_lead_dropped');
-    should(t.records()[0]?.pending).equal(true);
+    should(t.stored()).be.undefined();
+    should(t.nudges).eql([]);
   });
 
-  it('should read a stored report with a damaged check as no report at all', () => {
-    const record = (still: unknown) => ({
-      k: {
-        at: '2026-12-21T18:00:00.000Z',
-        to: 'unsent',
-        payload: {
-          sessionId: 's',
-          message: 'm',
-          subject: 's',
-          why: 'w',
-          sourceRef: 'r',
-          anomalyKind: 'lead_ci_wait',
-          unresolved: false,
-          still,
-        },
-      },
+  it('should drop a CI row an earlier build stored, pending or not, and never deliver it (r8 #2)', async () => {
+    const t = teller(line);
+    const payload = {
+      sessionId: 'child',
+      message: 'old',
+      subject: 's',
+      why: 'w',
+      sourceRef: 'r',
+      anomalyKind: 'lead_ci_wait',
+      unresolved: false,
+      still: { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'b', check: 'unit' },
+    };
+    t.seed({
+      pending: { at: '2026-12-21T17:00:00.000Z', to: 'unsent', pending: true, payload },
+      settled: { at: '2026-12-21T17:00:00.000Z', to: 'lead', lead: 'lead', payload },
     });
-    should(parseLeadToldMemory(record(STILL)).k?.payload?.still).eql(STILL);
-    for (const damaged of [
-      'x',
-      { ...STILL, project: 1 },
-      { ...STILL, repo: 'o/r' },
-      { ...STILL, repo: { owner: 1, name: 'r' } },
-      { ...STILL, repo: { owner: 'o', name: 1 } },
-      { ...STILL, base: 1 },
-      { ...STILL, check: 1 },
-    ])
-      should(parseLeadToldMemory(record(damaged)).k?.payload).be.undefined();
+
+    await t.reconcile();
+
+    should(parseLeadToldMemory(t.stored())).eql({});
+    should(t.nudges).eql([]);
   });
 });

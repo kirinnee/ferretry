@@ -139,13 +139,15 @@ export function fakeFerrets(known: readonly FerretSummary[] = [ferretSummary()])
     harnessFacts: () => undefined,
     start: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
     reserve: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
+    reservationOf: async () => undefined,
+    reservationsWith: async () => [],
     stop: async () => undefined,
     resume: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
     attach: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
     handle: async () => undefined,
     workFolder: async id => {
       const ferret = known.find(ferret => ferret.id === id);
-      return ferret === undefined ? undefined : { folder: ferret.folder };
+      return ferret?.folder === undefined ? undefined : { folder: ferret.folder };
     },
     agentControl: async id => (known.some(ferret => ferret.id === id) ? DEFAULT_AGENT_CONTROL : NO_AGENT_CONTROL),
     turnUsage: async () => undefined,

@@ -15,10 +15,10 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { StackKeeper } from '../../../daemon/lib/work/stack-keeper.ts';
 import { INTEGRATION_BRANCH, STACK_ROW_NOTE } from '../../../daemon/lib/work/stack.ts';
-import { FakeLanes, MACHINE, world } from '../../support/board.ts';
+import { MACHINE, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -68,7 +68,6 @@ const open = async () => {
   const service = new BoardService(
     world({
       store: rig.store as never,
-      lanes: new FakeLanes(),
       serial: new KeyedSerial(),
       stack: { reconcile: async (id, board) => await keeper?.reconcile(id, board) },
     }),
@@ -76,7 +75,7 @@ const open = async () => {
   const kept = new StackKeeper({
     store: rig.store,
     machineId: () => MACHINE,
-    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, requestId),
     diagnostics: { warn: message => warnings.push(message) },
   });
   keeper = kept;

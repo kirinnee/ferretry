@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import { StateMachineMembers } from '../adapters/index.ts';
-import { ciRunsOf, openPulls } from '../ci-waits.ts';
+import { builderSender, ciRunsOf, openPulls } from '../ci-waits.ts';
 import { doneFresh } from '../done-check.ts';
 import { CI_WAITS_REF } from '../lib/ci-waits.ts';
 import { WardenCiWaits } from '../lib/ci-waits-service.ts';
@@ -13,21 +13,28 @@ export const WARDEN_CI_TICK_SECONDS = 120;
 function register({
   kernel,
   ferrets,
+  conversation,
   host,
   fleetNow,
+  ladderHeld,
   currentConfig,
   late,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'host' | 'fleetNow' | 'currentConfig'> & {
+}: Pick<WardenContext, 'kernel' | 'ferrets' | 'conversation' | 'host' | 'fleetNow' | 'ladderHeld' | 'currentConfig'> & {
   readonly late: Pick<WardenBindings, 'leadTeller'>;
 }) {
   // ── CI waits (piece 33): a check hung at twice its usual time, or a base broken, said to the lead (`ci-waits.ts`) ────
-  // Not a sweep step: its own tick, one look at a time, and a telling the teller records before it is delivered.
+  // Not a sweep step: its own tick, one look at a time. Every notice goes under its Mailbox episode: told once, to anyone, ever.
   const ciWaits = new WardenCiWaits({
-    config: async () => ({ enabled: (await currentConfig()).enabled }),
+    config: async () => {
+      const config = await currentConfig();
+      return { enabled: config.enabled, mayNudge: config.mayActAlone.nudge };
+    },
     fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
     pulls: async () => (host.pulls?.() === undefined ? undefined : await openPulls(host.board())),
     ciRuns: ciRunsOf(() => host.pulls?.()),
-    lead: async request => await late.leadTeller.tell(request),
+    lead: async request => await late.leadTeller.tellEpisode(request),
+    // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds.
+    builder: builderSender(conversation, ladderHeld),
     memory: new StateMachineMembers(kernel.state, CI_WAITS_REF),
     journal: { record: (type, data) => kernel.log.info(type, data) },
   });

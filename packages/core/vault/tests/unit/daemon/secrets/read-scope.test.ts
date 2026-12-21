@@ -254,11 +254,15 @@ describe('what the types refuse', () => {
     // Assert — the directory a route holds can list, write and remove; nothing on it opens ciphertext.
     const methods = Object.getOwnPropertyNames(SecretDirectory.prototype).filter(name => name !== 'constructor');
     should(methods.filter(name => !name.startsWith('#')).sort()).deepEqual(
-      // `putIdentified` and `writeIdentity` answer a write's random seal nonce (a mint ledger's identity), never a value.
+      // `putIdentified` and `writeIdentity` answer a write's random seal nonce (a mint ledger's identity), never a value;
+      // `keep` and `dropFerret` change a scoped entry's life without opening it, and `listAll` names scopes, never values.
       [
         'document',
+        'dropFerret',
         'inTurn',
+        'keep',
         'list',
+        'listAll',
         'put',
         'putIdentified',
         'putIf',
@@ -306,6 +310,9 @@ describe('what the types refuse', () => {
       'kernel secret resolver': /secretResolver:\s*SecretResolver\s*=\s*\{[\s\S]*?\bvault\.values\(\)/u,
       // A minted secret's send reads the entry once (`openEntry`), so the ledger authorizes exactly what is sent.
       'minted secret send': /await\s+vault\.openEntry\(/u,
+      // "In every terminal": the marks are handed ONE entry opener (never the vault), and open only the names the owner marked.
+      'every-terminal marks':
+        /new\s+EveryTerminalMarks\([\s\S]*?async\s+name\s*=>\s*\(isPlainName\(name\)\s*\?\s*await\s+vault\.openEntry\(name\)/u,
     };
 
     // Assert — one vault, built in one place, handed only to the allowlist. A new holder adds a use and fails here.

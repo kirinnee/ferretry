@@ -1,5 +1,6 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { RegistryParts } from '@ferretry/plugin-registry/contract';
 import { ADDED_HOOK_ROUTES, ADDED_HOOK_TOOLS } from './manifest/added-hooks.ts';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
@@ -10,6 +11,8 @@ import {
   PLUGIN_AUDIT,
   PluginListChanged,
   PLUGIN_APPROVED,
+  PLUGIN_HOLDS,
+  PLUGIN_REGISTRY_ORIGINS,
   SKIP_PROXY,
   SKIP_READ,
   SKIP_STARTER,
@@ -72,6 +75,7 @@ export default definePlugin({
   kinds: ['command', 'view'],
 
   needs: { gate: GatePort, asks: AsksPortV2 },
+  hooks: { takes: [{ hook: RegistryParts, key: 'plugin' }] },
 
   actions: {
     agentTools: ADDED_HOOK_TOOLS,
@@ -171,7 +175,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [PLUGIN_APPROVED],
+    state: [PLUGIN_APPROVED, PLUGIN_REGISTRY_ORIGINS, PLUGIN_HOLDS],
     publishes: [PluginListChanged],
   },
 

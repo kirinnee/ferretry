@@ -65,7 +65,7 @@ export function RegistrySheet({
       panelClassName={`mx-auto max-w-[720px]${touchControls ? ' [&_button]:min-h-11 [&_button]:min-w-11 [&_summary]:min-h-11' : ''}`}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-registry-sheet={name}>
-        <div className="flex min-w-0 shrink-0 flex-col gap-0.5 px-panel pt-panel">
+        <div className="flex min-w-0 shrink-0 flex-col gap-0.5 px-panel pb-xs pt-panel">
           <h3 id={titleId} className="m-0 break-words text-row font-semibold text-fg">
             {title}
           </h3>
@@ -73,7 +73,8 @@ export function RegistrySheet({
         </div>
         <div
           ref={bodyRef}
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto p-panel"
+          data-registry-sheet-body={name}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto border-t border-border-soft p-panel"
           onFocusCapture={event => {
             if (!hasFooter) return;
             const target = event.target;

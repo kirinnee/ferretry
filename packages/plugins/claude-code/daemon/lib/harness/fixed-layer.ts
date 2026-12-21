@@ -109,7 +109,11 @@ export function fixedLayer(
   };
   return {
     settings,
-    overlay: { ...settings, hooks: withSignalHooks(claudeCompactionHooks(compaction)) },
+    // No `autoCompactWindow` here: it rides in the `--settings` overlay ONLY and only from the launch's `compact` part (launch.ts), never in `settings.json`.
+    overlay: {
+      ...settings,
+      hooks: withSignalHooks(claudeCompactionHooks(compaction)),
+    },
     claudeJson: {
       hasCompletedOnboarding: true,
       hasCompletedClaudeInChromeOnboarding: true,

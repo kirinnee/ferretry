@@ -1278,18 +1278,20 @@ test('successful stops retire detached IDs without requiring another resume', as
 });
 
 describe('the tail mirror: evidence that a detached transcript was drained', () => {
+  const SOURCE = 'aaaaaaaaaaaaaaa1';
   const rig = async (head = 1) => {
-    const drained: { ferret: string; file: string | undefined }[] = [];
+    const drained: { ferret: string; source: string }[] = [];
     const mirror = createTailMirror({
       newId: nextId,
       clock: fixedClock(),
-      onDrained: (ferret, file) => drained.push({ ferret, file }),
+      onDrained: (ferret, source) => drained.push({ ferret, source }),
     });
     const log = logs({ oak: head }, 1);
     const answers: Record<string, Answer> = {
       'tails.resume': resumed([]),
       'tails.attach': () => okay({ epoch: 1, seq: log.head.oak ?? 0 }),
       'tails.read': log.read,
+      'tails.detach': () => okay({ head: null, source: SOURCE }),
     };
     const host = fakePeer(answers);
     await mirror.link(host.peer);
@@ -1303,7 +1305,23 @@ describe('the tail mirror: evidence that a detached transcript was drained', () 
     log.head.oak = 3;
     await mirror.detach('oak');
     expect(log.reads.slice(-3).map(read => read.after)).toEqual([1, 2, 3]);
-    expect(drained).toEqual([{ ferret: 'oak', file: '/invented-transcript' }]);
+    expect(drained).toEqual([{ ferret: 'oak', source: SOURCE }]);
+  });
+
+  test('a drain the host names no source for is never announced: no proof of which file it was', async () => {
+    const { mirror, answers, drained } = await rig();
+    answers['tails.detach'] = () => okay({ head: null });
+    await mirror.detach('oak');
+    expect(drained).toEqual([]);
+  });
+
+  test('a source that is not 16 lowercase hex is no proof and is never announced', async () => {
+    for (const source of ['/invented-transcript', 'AAAAAAAAAAAAAAAA', 'aaaa', 'i:1:2']) {
+      const { mirror, answers, drained } = await rig();
+      answers['tails.detach'] = () => okay({ head: null, source });
+      await mirror.detach('oak');
+      expect(drained).toEqual([]);
+    }
   });
 
   test('an initially disconnected detach reads and announces on reconnect, exactly once', async () => {
@@ -1314,7 +1332,7 @@ describe('the tail mirror: evidence that a detached transcript was drained', () 
     log.head.oak = 2;
     await mirror.link(fakePeer(answers).peer);
     await turns();
-    expect(drained).toEqual([{ ferret: 'oak', file: '/invented-transcript' }]);
+    expect(drained).toEqual([{ ferret: 'oak', source: SOURCE }]);
     mirror.unlink();
     await mirror.link(fakePeer(answers).peer);
     await turns();
@@ -1337,7 +1355,7 @@ describe('the tail mirror: evidence that a detached transcript was drained', () 
     expect(failed.drained).toEqual([]);
     const empty = await rig(0);
     await empty.mirror.detach('oak');
-    expect(empty.drained).toEqual([{ ferret: 'oak', file: '/invented-transcript' }]);
+    expect(empty.drained).toEqual([{ ferret: 'oak', source: SOURCE }]);
     expect(empty.log.reads).toHaveLength(1);
   });
 

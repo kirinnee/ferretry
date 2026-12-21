@@ -23,6 +23,7 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import { parseBody } from '../../http/body.ts';
+import { RestoreWorktreeRequestSchema, type TrashedWorktree } from '../../../../contract/worktree-trash.ts';
 import { WorktreeError, type WorktreeErrorCode } from '../../worktrees/index.ts';
 import { repoListScope, type ProjectListPaths, type RepoListScope } from './repo-list-gate.ts';
 
@@ -57,6 +58,8 @@ type RouteContext = CallContext;
 
 /** The whole surface, as the routes need it. The composition root supplies the real implementation. */
 export interface WorktreeSubsystem {
+  listTrashed(): Promise<readonly TrashedWorktree[]>;
+  restoreWorktree(path: string): Promise<void>;
   moveProject(request: MoveProjectWorktreeRequest): Promise<MovedProjectWorktree>;
   adopt(request: AdoptWorktreeRequest): Promise<CreatedWorktree>;
   list(): Promise<WorktreeListResponse>;
@@ -181,8 +184,10 @@ async function create(worktrees: WorktreeSubsystem, context: RouteContext): Prom
   return jsonResponse(await worktrees.create(request).catch(refuse));
 }
 
-/** The five route keys, exactly as `manifest.ts` declares them (R-… rows of the parity table, paths unchanged). */
+/** The nine route keys, exactly as `manifest.ts` declares them (R-… rows of the parity table, paths unchanged). */
 export const WORKTREE_ROUTE_KEYS = [
+  'GET /v1/worktrees/trash',
+  'POST /v1/worktrees/restore',
   'POST /v1/worktrees/move',
   'POST /v1/worktrees/adopt',
   'GET /v1/worktrees/removal',
@@ -200,6 +205,12 @@ export type WorktreeRouteKey = (typeof WORKTREE_ROUTE_KEYS)[number];
  */
 export function worktreeRoutes(worktrees: WorktreeSubsystem): { readonly [K in WorktreeRouteKey]: RouteHandler } {
   return {
+    'GET /v1/worktrees/trash': async () => jsonResponse(await worktrees.listTrashed().catch(refuse)),
+    'POST /v1/worktrees/restore': async context => {
+      const { path } = await parseBody(context.request, RestoreWorktreeRequestSchema);
+      await worktrees.restoreWorktree(path).catch(refuse);
+      return jsonResponse({ restored: true });
+    },
     'POST /v1/worktrees/move': async context =>
       jsonResponse(
         await worktrees.moveProject(await parseBody(context.request, MoveProjectWorktreeRequestSchema)).catch(refuse),

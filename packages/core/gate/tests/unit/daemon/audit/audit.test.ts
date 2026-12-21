@@ -112,6 +112,50 @@ describe('who the log says acted', () => {
   });
 });
 
+describe('the daemon’s per-name refusals are distinct records', () => {
+  const paused = (subject: string, action = 'every-terminal-paused') => ({
+    event: AUDIT_KINDS['secrets.used'],
+    actor: { kind: 'host' as const },
+    subject,
+    outcome: 'refused' as const,
+    detail: { action, name: subject, why: 'has limits' },
+  });
+
+  test('ten long names in one window are ten persisted records, each name intact, none folded away', async () => {
+    const { audit, journal } = log();
+    const names = Array.from({ length: 10 }, (_, at) => `LONG_SECRET_NAME_${at}_`.padEnd(64, 'X'));
+
+    for (const name of names) await audit.record(paused(name));
+
+    expect(journal.lines.map(line => line.record.subject)).toEqual(names);
+    expect(journal.lines.map(line => line.record.detail?.['name'])).toEqual(names);
+    expect(journal.lines.every(line => line.record.subject !== AUDIT_INVALID_TEXT)).toBe(true);
+  });
+
+  test('a pause is not folded into an adjacent refusal of the same event, and the same pause repeated still folds', async () => {
+    const { audit, journal } = log();
+
+    await audit.record({ ...paused('OTHER_KEY', 'limit-refusal'), detail: { action: 'limit-refusal' } });
+    await audit.record(paused('STRIPE_KEY'));
+    await audit.record(paused('STRIPE_KEY'));
+
+    expect(journal.lines.map(line => line.record.subject)).toEqual(['OTHER_KEY', 'STRIPE_KEY']);
+    expect(auditFoldKey(paused('A_KEY'))).not.toBe(auditFoldKey(paused('B_KEY')));
+    expect(auditFoldKey(paused('A_KEY'))).not.toBe(auditFoldKey(paused('A_KEY', 'every-terminal')));
+    // A refusal that names no action folds exactly as it always did.
+    expect(auditFoldKey({ ...refused, subject: 'one' })).toBe(auditFoldKey({ ...refused, subject: 'two' }));
+  });
+
+  test('a refused CALL that carries an action still folds whatever subject the caller picked: random names stay one flood', async () => {
+    const { audit, journal } = log();
+
+    for (let at = 0; at < 20; at += 1) await audit.record(paused(`GUESS_${at}`, 'delete'));
+
+    expect(journal.lines).toHaveLength(1);
+    expect(auditFoldKey(paused('A_KEY', 'delete'))).toBe(auditFoldKey(paused('B_KEY', 'delete')));
+  });
+});
+
 describe('a repeated act of activity folds by everything it said', () => {
   const opened = (detail: Record<string, string | number | boolean>) => ({
     event: AUDIT_KINDS['terminal.opened'],
@@ -271,4 +315,37 @@ describe('reading the audit back', () => {
       [7, 0],
     ]);
   });
+});
+
+test('a transfer gets its own append even when the ordinary record would fold', async () => {
+  // Arrange
+  const { audit, journal } = log();
+  await audit.record(refused);
+  await audit.record(refused);
+  expect(journal.lines).toHaveLength(1);
+  // Act
+  expect(await audit.recordNow(refused)).toBe(true);
+  expect(await audit.recordNow(refused)).toBe(true);
+  // Assert
+  expect(journal.lines).toHaveLength(3);
+  expect(journal.lines.slice(1).every(line => line.record.detail?.repeats === undefined)).toBe(true);
+});
+
+test('a transfer append failure or refusal is an error, while ordinary recording still only reports a gap', async () => {
+  // Arrange
+  for (const throws of [false, true]) {
+    const subject = new AuditLog({
+      journal: {
+        append: async () => {
+          if (throws) throw new Error('disk failed');
+          return false;
+        },
+        recent: async () => ({ records: [], kept: [], keptTotal: 0, unreadable: 0 }),
+      },
+      clock: { now: () => '2026-12-20T01:00:00Z', nowMs: () => 0 },
+      failures: () => {},
+    });
+    // Act + assert
+    await expect(subject.recordNow(refused)).rejects.toThrow(throws ? 'disk failed' : 'could not be appended');
+  }
 });

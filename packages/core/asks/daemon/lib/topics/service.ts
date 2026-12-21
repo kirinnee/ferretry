@@ -14,6 +14,10 @@ import {
   type AgendaAction,
   type AgendaClosedAs,
   type AskId,
+  type CloseReason,
+  type ClosedCursor,
+  closedCursorOf,
+  parseClosedCursor,
   AskForbiddenError,
   AskIdSchema,
   AskNotFoundError,
@@ -91,6 +95,7 @@ import {
   clearVerifyPending,
   insertObject,
   markVerifyPending,
+  type AgendasBefore,
   planAgendasOf,
   planDueTopics,
   planObject,
@@ -138,6 +143,8 @@ interface SummaryRow {
   readonly action: AgendaSummary['action'];
   /** When it ended, or null while it is open. */
   readonly closed_at: string | null;
+  /** Why it closed without an answer, or null. */
+  readonly close_reason: CloseReason | null;
   /** When its document was last written (a rewrite, a new round). */
   readonly changed_at: string;
 }
@@ -466,6 +473,9 @@ export class TopicsService {
         const unfit = asked === undefined || lastAction === undefined ? undefined : roundProblem(asked, lastAction);
         if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
         const movesOn = answered && parsed.agenda.rounds.length > stored.rounds.length;
+        // A Request whose cause ended is terminal: a new round never brings it back into the owner's stack (it would stay there, ended).
+        if (movesOn && asked?.ended !== undefined)
+          throw new AskRefusedError(`that Request ended (${asked.ended.reason}): raise it again`, 'closed');
         // The owner's reply was to the agenda AS IT STOOD: whatever trusts an answered agenda (a gate that reads its title and links)
         // must read the same words the owner did. So an answered agenda changes only by adding the next round, which reopens it.
         if (answered && !movesOn) {
@@ -712,14 +722,15 @@ export class TopicsService {
 
   /**
    * One page of the agendas on a topic, newest first: summary rows only (never a document). `state` is one state, `open`, or
-   * `closed` (every state but open); `before` goes on from the last id of the page before (`next` is it, when there is more).
-   * An old item's own pending ask is the first row of its open ones.
+   * `closed` (every state but open); `before` goes on from the last row of the page before (`next` is it, when there is more): its id,
+   * or for `closed` its place in the order the rows end in (see {@link ClosedCursor}). An old item's own pending ask is the first row of
+   * its open ones.
    */
   async agendasOf(
     topic: number,
     state: string | undefined,
-    page: { readonly limit?: number; readonly before?: number } = {},
-  ): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly next?: AskId }> {
+    page: { readonly limit?: number; readonly before?: AgendasBefore } = {},
+  ): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly next?: AskId | ClosedCursor }> {
     const limit = Math.min(page.limit ?? AGENDAS_LISTED, AGENDAS_LISTED);
     const withOwn = page.before === undefined;
     // The page and (for the first page of an old item) the item itself are one read: one moment.
@@ -731,15 +742,19 @@ export class TopicsService {
     // An old item's own ask is a row of this list only when its state is the one asked for (`closed` is every state but open).
     const asked =
       own !== undefined && (state === undefined || (state === 'closed' ? own.state !== 'open' : own.state === state));
-    return this.#page(rows as readonly SummaryRow[], limit, asked ? own : undefined);
+    return this.#page(rows as readonly SummaryRow[], limit, asked ? own : undefined, state === 'closed');
   }
 
-  /** One page of summaries from its rows (one more than `limit` says there is a next); an old item's own pending ask leads the open ones. */
+  /**
+   * One page of summaries from its rows (one more than `limit` says there is a next); an old item's own pending ask leads the open ones.
+   * The next of a `closed` page is the PLACE of its last row in the closed order (when it ended, then its id), any other page's its id.
+   */
   #page(
     rows: readonly SummaryRow[],
     limit: number,
     old: AskDb | undefined,
-  ): { readonly agendas: readonly AgendaSummary[]; readonly next?: AskId } {
+    closed: boolean,
+  ): { readonly agendas: readonly AgendaSummary[]; readonly next?: AskId | ClosedCursor } {
     const now = this.deps.clock.now();
     const agendas = rows.slice(0, limit).map(
       (row): AgendaSummary => ({
@@ -753,22 +768,31 @@ export class TopicsService {
         action: row.action,
         urgency: row.urgency,
         at: row.raised_at,
+        ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
+        ...(row.close_reason === null ? {} : { closeReason: row.close_reason }),
       }),
     );
     const own = old !== undefined && isExisting(old) ? [existingSummary(old, now)] : [];
     const last = agendas.at(-1);
-    return { agendas: [...own, ...agendas], ...(rows.length > limit && last !== undefined ? { next: last.id } : {}) };
+    return {
+      agendas: [...own, ...agendas],
+      ...(rows.length > limit && last !== undefined
+        ? { next: closed ? closedCursorOf(last.closedAt ?? last.at, last.id) : last.id }
+        : {}),
+    };
   }
 
   /** The agendas of one topic, by its id. */
   async agendas(
     topic: AskRef,
     state: string | undefined,
-    page: { readonly limit?: number; readonly before?: AskRef } = {},
-  ): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly next?: AskId }> {
+    page: { readonly limit?: number; readonly before?: AskRef | ClosedCursor } = {},
+  ): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly next?: AskId | ClosedCursor }> {
     return await this.agendasOf(numberOf(topic), state, {
       ...(page.limit === undefined ? {} : { limit: page.limit }),
-      ...(page.before === undefined ? {} : { before: numberOf(page.before) }),
+      ...(page.before === undefined
+        ? {}
+        : { before: state === 'closed' ? parseClosedCursor(page.before as ClosedCursor) : numberOf(page.before) }),
     });
   }
 
@@ -780,14 +804,19 @@ export class TopicsService {
     row: AskDb,
     read: readonly (readonly unknown[])[],
     touched: string,
-  ): { readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: AskId; readonly updatedAt: string } {
-    const open = this.#page(read[0] as readonly SummaryRow[], AGENDAS_LISTED, row.state === 'open' ? row : undefined);
-    const closed = this.#page(read[1] as readonly SummaryRow[], CLOSED_LISTED, undefined);
+  ): { readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: ClosedCursor; readonly updatedAt: string } {
+    const open = this.#page(
+      read[0] as readonly SummaryRow[],
+      AGENDAS_LISTED,
+      row.state === 'open' ? row : undefined,
+      false,
+    );
+    const closed = this.#page(read[1] as readonly SummaryRow[], CLOSED_LISTED, undefined, true);
     const rows = [...(read[0] as readonly SummaryRow[]), ...(read[1] as readonly SummaryRow[])];
     return {
       agendas: [...open.agendas, ...closed.agendas],
       updatedAt: rows.reduce((newest, each) => later(newest, later(each.changed_at, each.closed_at ?? '')), touched),
-      ...(closed.next === undefined ? {} : { moreClosed: closed.next }),
+      ...(closed.next === undefined ? {} : { moreClosed: closed.next as ClosedCursor }),
     };
   }
 

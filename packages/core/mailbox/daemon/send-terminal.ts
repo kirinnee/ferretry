@@ -94,6 +94,8 @@ export function harnessSendTerminal(ferrets: Pick<FerretsApi, 'harness'>): SendT
     if (by !== undefined) await yieldToTyping(look, by, () => new SendPaneNotReady(TYPING_HELD_SENTENCE, 'busy'));
   };
   return {
+    // Whether the harness takes a busy send as a send-now chord (a ferret that cannot be reached is none, and asking types nothing).
+    sendsNow: async ferret => (await open(ferret).catch(() => undefined))?.sendsNow?.() === true,
     observe: async ferret => {
       const seen = await (await open(ferret)).observe?.();
       if (seen === undefined) return off();

@@ -8,7 +8,6 @@ import {
   AGENDA_CONVERSATION_SLOT,
   isAgendaConversationSlotProps,
   isAgendaItemOpened,
-  isAgendaLaneProposal,
   isAgendaTaskAnswer,
   isAgendaTaskReference,
 } from '../../contract/index.ts';
@@ -17,15 +16,13 @@ import { fakeAgenda } from '../../contract/testing/index.ts';
 
 const noop = (): void => undefined;
 const shapes = {
-  answer: { subscribe: noop, watch: noop, card: noop, done: noop, start: noop, drop: noop },
-  lane: { editorFor: noop },
+  answer: { subscribe: noop, watch: noop, card: noop, start: noop, drop: noop },
   reference: { subscribe: noop, watch: noop, proves: noop, href: noop },
 };
 
 describe('the app hook guards', () => {
   test('each accepts exactly the value that has every function of its shape', () => {
     expect(isAgendaTaskAnswer(shapes.answer)).toBe(true);
-    expect(isAgendaLaneProposal(shapes.lane)).toBe(true);
     expect(isAgendaTaskReference(shapes.reference)).toBe(true);
     expect(isAgendaItemOpened(noop)).toBe(true);
   });
@@ -34,11 +31,9 @@ describe('the app hook guards', () => {
     const { drop: _drop, ...missing } = shapes.answer;
     expect(isAgendaTaskAnswer(missing)).toBe(false);
     expect(isAgendaTaskAnswer({ ...shapes.answer, drop: 'later' })).toBe(false);
-    expect(isAgendaLaneProposal({})).toBe(false);
     expect(isAgendaTaskReference({ ...shapes.reference, href: undefined })).toBe(false);
     for (const value of [undefined, null, 'text', 3, true]) {
       expect(isAgendaTaskAnswer(value)).toBe(false);
-      expect(isAgendaLaneProposal(value)).toBe(false);
       expect(isAgendaTaskReference(value)).toBe(false);
       expect(isAgendaItemOpened(value)).toBe(false);
     }
@@ -47,9 +42,8 @@ describe('the app hook guards', () => {
 
   test('the declaration pairs every hook with its own guard', () => {
     const guards = Object.values(AGENDA_APP_HOOKS);
-    expect(guards).toHaveLength(4);
+    expect(guards).toHaveLength(3);
     expect(guards.filter(guard => guard(shapes.answer))).toEqual([isAgendaTaskAnswer]);
-    expect(guards.filter(guard => guard(shapes.lane))).toEqual([isAgendaLaneProposal]);
     expect(guards.filter(guard => guard(shapes.reference))).toEqual([isAgendaTaskReference]);
     expect(guards.filter(guard => guard(noop))).toEqual([isAgendaItemOpened]);
   });

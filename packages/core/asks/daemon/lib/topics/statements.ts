@@ -282,23 +282,49 @@ export const planObject = (id: number): Plan => ({
   params: [id],
 });
 
+/** When an agenda ended, as the closed list reads it: its closing time, else the time it was raised (what a reader shows). */
+const ENDED_SQL = 'COALESCE(a.closed_at, a.raised_at)';
+
 /**
- * The agendas on a topic, newest first, one page (`ask_objects_topic`, each joined to its ask by primary key). A LIST ROW is summary
- * columns and the current action's type (a column of its own): never a document, so a page weighs rows, not what they hold.
- * `state` is one state, or `closed` for every state but `open`; `before` is the id the page goes on from (keyset).
+ * Where a page goes on from: an id (a page of one state, newest id first), or, for `closed`, a PLACE in the order a reader shows them
+ * (when it ended, then its id; see `ClosedCursorSchema`).
  */
-export const planAgendasOf = (topicId: number, state: string | undefined, limit: number, before?: number): Plan => ({
-  sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, o.updated_at AS changed_at, o.action
+export type AgendasBefore = number | { readonly at: string; readonly id: number };
+
+/**
+ * The agendas on a topic, one page (`ask_objects_topic`, each joined to its ask by primary key). A LIST ROW is summary
+ * columns and the current action's type (a column of its own): never a document, so a page weighs rows, not what they hold.
+ * `state` is one state, or `closed` for every state but `open`. A single state is newest id first (`before` is an id, keyset); `closed`
+ * is newest END first, ties by id (`before` is a place: `ended < at`, or `ended = at` and a lower id), the order the topic's Log shows, so
+ * a page never skips an agenda that closed late (a low id closed last is the newest event).
+ */
+export const planAgendasOf = (
+  topicId: number,
+  state: string | undefined,
+  limit: number,
+  before?: AgendasBefore,
+): Plan => {
+  const closed = state === 'closed';
+  const place = typeof before === 'object' ? before : undefined;
+  return {
+    sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action
         FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
-        WHERE o.topic_id = ?${state === undefined ? '' : state === 'closed' ? " AND a.state <> 'open'" : ' AND a.state = ?'}${before === undefined ? '' : ' AND o.ask_id < ?'}
-        ORDER BY o.ask_id DESC LIMIT ?`,
-  params: [
-    topicId,
-    ...(state === undefined || state === 'closed' ? [] : [state]),
-    ...(before === undefined ? [] : [before]),
-    limit,
-  ],
-});
+        WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ' AND a.state = ?'}${
+          before === undefined
+            ? ''
+            : place === undefined
+              ? ' AND o.ask_id < ?'
+              : ` AND (${ENDED_SQL} < ? OR (${ENDED_SQL} = ? AND a.id < ?))`
+        }
+        ORDER BY ${closed ? `${ENDED_SQL} DESC, a.id DESC` : 'o.ask_id DESC'} LIMIT ?`,
+    params: [
+      topicId,
+      ...(state === undefined || closed ? [] : [state]),
+      ...(before === undefined ? [] : place === undefined ? [before] : [place.at, place.at, place.id]),
+      limit,
+    ],
+  };
+};
 
 /**
  * The topics nothing keeps open, oldest first: open, with no open agenda, whose last agenda closed (or, with none

@@ -61,6 +61,7 @@ export default {
       status,
       email: async source => await store.email(source),
       organizationType: async source => await store.organizationType(source),
+      accountIds: async source => await store.accountIds(source),
       machineName: () => 'this machine',
       locate: harness => PROGRAMS[harness],
       run: async spec => {

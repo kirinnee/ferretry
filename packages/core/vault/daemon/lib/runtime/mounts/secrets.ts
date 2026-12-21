@@ -1,18 +1,30 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import {
+  ferretOf,
   isFerretCall,
+  openLooseningAct,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
 } from '@ferretry/core-gate/contract';
 import {
+  everyTerminalLimitedSentence,
+  everyTerminalNameProblem,
+  type EveryTerminalAnswer,
+  keyOfRow,
+  MACHINE_TARGET,
+  parseScopedKey,
+  scopedKey,
   type SecretName,
   SecretNameSchema,
+  type SecretScope,
   type SecretSummary,
   SecretUseRequestSchema,
 } from '../../../../contract/index.ts';
+import type { SecretCaller } from '../../secrets/resolve.ts';
 import { parseBody } from '../../api/body.ts';
 import { SecretCloneError, type SecretExportService, type SecretImportService } from '../../secrets/clone.ts';
+import type { EveryTerminalMarks } from '../../secrets/every-terminal.ts';
 import type { SecretLimitsAdmin, SecretLimitsSource } from '../../secrets/limits.ts';
 import { SecretStoreError, type SecretReferenceSource, UnknownSecretError } from '../../secrets/types.ts';
 import { SecretUseError, type SecretUseService } from '../../secrets/use.ts';
@@ -110,7 +122,19 @@ function ownerOnly(call: CallContext, act: string): void {
   );
 }
 
-/** The name in the path, decoded and validated as a name this store could ever have held. */
+/**
+ * The key in the path, decoded and validated as one this store could ever have held: a machine name, or a scoped key
+ * (`project:<id>:NAME`, `ferret:<id>:NAME`) naming the project's or the ferret's secret.
+ */
+function pathSecretKey(call: CallContext): SecretName {
+  const decoded = decodeParameter(call.params.get('name') ?? '') ?? '';
+  const parsed = parseScopedKey(decoded);
+  if (parsed === undefined || !SecretNameSchema.safeParse(parsed.name).success)
+    throw new ApiError(400, 'the secret name in the path is not usable', 'invalid_secret_name');
+  return decoded;
+}
+
+/** A MACHINE secret's plain name in the path ("In every terminal" marks machine secrets only; a scoped key is refused). */
 function pathSecretName(call: CallContext): SecretName {
   const decoded = decodeParameter(call.params.get('name') ?? '');
   const parsed = SecretNameSchema.safeParse(decoded ?? '');
@@ -137,10 +161,22 @@ export interface SecretSubsystem {
   readonly imports: SecretImportService;
   /** The SOURCE's half: holds the vault, answers only ciphertext sealed to another machine. */
   readonly exports: SecretExportService;
+  /** Which secrets are marked "In every terminal": names only, in their own file. */
+  readonly everyTerminal: EveryTerminalMarks;
   /** Each secret's own host and program limits: read for the listing, written only through the config service. */
   readonly limits: SecretLimitsSource & SecretLimitsAdmin;
   /** Called after a change to the set of names (the `vault.secrets-changed` wake-up). */
   readonly changed: () => void;
+  /** Who a ferret is for a lookup: itself and the project Ferrets stamped on it. Nobody else's word counts. */
+  readonly callerFor: (ferret: string | undefined) => Promise<SecretCaller>;
+  /** The project a ferret was started in, for the listing's "hides" notes. */
+  readonly projectOf: (ferret: string) => Promise<string | undefined>;
+  /** Records a name that applied from a scope narrower than the machine, by name and scope (never a value). */
+  readonly scopeNoted: (
+    action: string,
+    event: 'secrets.used' | 'secrets.changed',
+    ferret?: string,
+  ) => (name: string, scope: SecretScope) => void;
 }
 
 /**
@@ -180,17 +216,43 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
  * set, delete and the three copy routes on `configure`.
  */
 export function secretRouteHandlers(subsystem: SecretSubsystem) {
-  const { directory, references, uses, imports, exports, limits, changed } = subsystem;
+  const {
+    directory,
+    references,
+    uses,
+    imports,
+    exports,
+    everyTerminal,
+    limits,
+    changed,
+    callerFor,
+    projectOf,
+    scopeNoted,
+  } = subsystem;
   return {
     // Deliberately NOT wrapped in `reraise`: a damaged store is part of this answer (S141), reported as
     // `health: 'damaged'` with a diagnosis. A person shown an empty list would recreate every secret on top of it.
-    'GET /v1/secrets': async (): Promise<ApiResponse> =>
-      jsonResponse(await secretListView(directory, references, limits)),
+    // A ferret is listed only what it can reach (its own project's and ferret's scopes and the machine's); the owner sees all.
+    // The "In every terminal" marks are machine names: only a machine row carries one.
+    'GET /v1/secrets': async (call?: CallContext): Promise<ApiResponse> =>
+      jsonResponse(
+        await secretListView(
+          directory,
+          references,
+          projectOf,
+          limits,
+          call !== undefined && isFerretCall(call) ? await callerFor(ferretOf(call)) : undefined,
+          async () => await everyTerminal.names(),
+          name => everyTerminal.hasLimits(name),
+        ),
+      ),
 
     'POST /v1/secrets/use': async (call: CallContext): Promise<ApiResponse> => {
       const request = await parseBody(call.request, SecretUseRequestSchema);
       try {
-        return jsonResponse(await uses.run(request));
+        return jsonResponse(
+          await uses.run(request, await callerFor(ferretOf(call)), scopeNoted('use', 'secrets.used', ferretOf(call))),
+        );
       } catch (error) {
         return reraise(error);
       }
@@ -199,12 +261,13 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
     // A secret's limits: narrowing applies at once, widening is HELD for the owner by the config service and answered as `held`.
     'PUT /v1/secrets/:name/limits': async (call: CallContext): Promise<ApiResponse> => {
       ownerOnly(call, "change a secret's limits");
-      const name = pathSecretName(call);
+      // `:name` is the STORED key, as DELETE reads it: the plain name for the machine, `project:<id>:NAME` or `ferret:<id>:NAME`.
+      const key = pathSecretKey(call);
       const body = await parseBody(call.request, PutSecretLimitsBodySchema);
       try {
-        if (!(await directory.list()).some(secret => secret.name === name))
-          throw new ApiError(404, `no secret named ${name}`, 'unknown_secret');
-        const outcome = await limits.set(name, body);
+        if (!(await directory.listAll()).some(secret => keyOfRow(secret) === key))
+          throw new ApiError(404, `no secret named ${key}`, 'unknown_secret');
+        const outcome = await limits.set(key, body);
         if (outcome.kind === 'refused') throw new ApiError(409, outcome.message, 'limits_refused');
         return jsonResponse(SecretLimitsResultSchema.parse(outcome.result));
       } catch (error) {
@@ -216,7 +279,15 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       ownerOnly(call, 'set or replace a secret');
       const request = await parseBody(call.request, PutSecretBodySchema);
       try {
-        const summary: SecretSummary = await directory.put(request.name, request.value);
+        // Only the owner writes a value, at any scope: a ferret was refused above, before the body was read.
+        const target = request.target ?? MACHINE_TARGET;
+        const stored = await directory.put(scopedKey(target, request.name), request.value);
+        const summary: SecretSummary = {
+          ...stored,
+          name: request.name,
+          ...(target.scope === 'machine' ? {} : { scope: target.scope, scopeId: target.id }),
+        };
+        if (target.scope !== 'machine') scopeNoted('put', 'secrets.changed')(request.name, target.scope);
         changed();
         return jsonResponse(summary);
       } catch (error) {
@@ -226,11 +297,67 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
 
     'DELETE /v1/secrets/:name': async (call: CallContext): Promise<ApiResponse> => {
       ownerOnly(call, 'delete a secret');
-      const name = pathSecretName(call);
+      const key = pathSecretKey(call);
+      const name = parseScopedKey(key)?.name ?? key;
       try {
-        if (!(await directory.remove(name))) throw new ApiError(404, `no secret named ${name}`, 'unknown_secret');
+        // The mark goes first: a removal that then fails leaves a secret without its mark (tighter), never a mark without its
+        // secret. Marks name machine secrets only, so a project's or a ferret's same-named secret leaves the mark alone.
+        if (key === name) await everyTerminal.forget(name);
+        if (!(await directory.remove(key))) throw new ApiError(404, `no secret named ${key}`, 'unknown_secret');
         changed();
         return jsonResponse({ name, removed: true });
+      } catch (error) {
+        return reraise(error);
+      }
+    },
+
+    // "IN EVERY TERMINAL" (docs/secrets.md). Turning it ON loosens (every ferret can read it), so a governed device proves a
+    // passkey FOR THIS ACT, claimed before anything is written, and the owner at the machine is asked nothing; turning it OFF
+    // tightens and is free. Neither answers a value.
+    'PUT /v1/secrets/:name/every-terminal': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, 'put a secret in every terminal');
+      const name = pathSecretName(call);
+      const problem = everyTerminalNameProblem(name);
+      if (problem !== undefined) throw new ApiError(400, problem, 'every_terminal_name_refused');
+      try {
+        if (!(await directory.list()).some(secret => secret.name === name))
+          throw new ApiError(404, `no secret named ${name}`, 'unknown_secret');
+      } catch (error) {
+        return reraise(error);
+      }
+      // Before the passkey is asked for (and so before a proof is spent): a terminal is an unrestricted shell, so a secret
+      // with any host or program limit never goes in every terminal.
+      if (everyTerminal.hasLimits(name))
+        throw new ApiError(409, everyTerminalLimitedSentence(name), 'every_terminal_limited');
+      const act = openLooseningAct(call, 'put a secret in every terminal');
+      if ('refused' in act) return act.refused;
+      try {
+        if (await everyTerminal.mark(name, true)) changed();
+        return jsonResponse({ name, everyTerminal: true } satisfies EveryTerminalAnswer);
+      } finally {
+        act.end();
+      }
+    },
+
+    'DELETE /v1/secrets/:name/every-terminal': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, 'take a secret out of every terminal');
+      const name = pathSecretName(call);
+      if (await everyTerminal.unmark(name)) changed();
+      return jsonResponse({ name, everyTerminal: false } satisfies EveryTerminalAnswer);
+    },
+
+    // KEEP: a ferret's own secret ends with the ferret unless the owner says so. Nothing is opened, no value is read.
+    'POST /v1/secrets/:name/keep': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, 'keep a ferret secret');
+      const key = pathSecretKey(call);
+      const parsed = parseScopedKey(key);
+      if (parsed?.target.scope !== 'ferret')
+        throw new ApiError(400, 'only a ferret secret can be kept: the others do not end', 'invalid_secret_name');
+      try {
+        if (!(await directory.keep(key))) throw new ApiError(404, `no secret named ${key}`, 'unknown_secret');
+        scopeNoted('keep', 'secrets.changed')(parsed.name, 'ferret');
+        changed();
+        return jsonResponse({ name: parsed.name, kept: true });
       } catch (error) {
         return reraise(error);
       }

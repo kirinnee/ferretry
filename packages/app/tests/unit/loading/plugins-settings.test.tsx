@@ -16,7 +16,19 @@ const hostEntry = entryOf(
   manifest,
   implementApp(manifest, {
     build: ({ client }) => ({
-      settings: { plugins: () => <PluginsSettings client={client} daemon={currentDaemon} /> },
+      settings: {
+        plugins: () => (
+          <PluginsSettings
+            client={client}
+            daemon={currentDaemon}
+            rowSlot={id => (
+              <button type="button" data-plugin-action={id}>
+                Add to registry
+              </button>
+            )}
+          />
+        ),
+      },
     }),
   }),
 );
@@ -73,6 +85,8 @@ describe('Settings › Plugins', () => {
       return found;
     };
     expect(row('hello').textContent).toContain('1.2.0');
+    expect(row('hello').querySelector('[data-plugin-action="hello"]')).not.toBeNull();
+    expect(row('board').querySelector('[data-plugin-action]')).toBeNull();
     expect(row('hello').textContent).toContain('Added');
     expect(row('hello').querySelector('[data-plugin-state]')?.getAttribute('data-plugin-state')).toBe('running');
     expect(row('hello').querySelector('[data-plugin-source]')?.textContent).toBe('From the daemon');

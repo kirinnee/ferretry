@@ -1016,6 +1016,51 @@ describe('tmux pane delivery — the development-channels confirm at launch (ans
     should(server.submitted).deepEqual([]);
   });
 
+  it('should answer the 2.1.353 confirm (hint in lowercase) with its first row', async () => {
+    // Arrange
+    const server = new FakeTmuxServer();
+    server.modalReplacesComposer = true;
+    server.modal = (
+      await readFile(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-dev-channels.txt'), 'utf8')
+    ).trimEnd();
+    const { subject } = delivery(server);
+
+    // Act
+    const answer = await subject.answerDevChannels(SESSION);
+
+    // Assert
+    should(answer).equal('answered');
+    should(keys(server)).deepEqual(['Enter']);
+  });
+
+  it('should keep watching past another screen that only a person answers, and answer the confirm when it comes', async () => {
+    // Arrange — Claude drew the folder-trust screen first; the confirm is drawn once that is answered, later than the first look.
+    const server = new FakeTmuxServer();
+    server.modalReplacesComposer = true;
+    const trust = 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit';
+    const confirm = (
+      await readFile(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-dev-channels.txt'), 'utf8')
+    ).trimEnd();
+    server.modal = trust;
+    let sleeps = 0;
+    const subject = new TmuxPaneDelivery(
+      new TmuxController(server),
+      async milliseconds => {
+        server.advance(milliseconds);
+        sleeps += 1;
+        if (sleeps === 2) server.modal = confirm;
+      },
+      {},
+    );
+
+    // Act
+    const answer = await subject.answerDevChannels(SESSION);
+
+    // Assert — the trust screen got nothing; only the confirm took its one Enter.
+    should(answer).equal('answered');
+    should(keys(server)).deepEqual(['Enter']);
+  });
+
   it('should press nothing at any OTHER startup dialog, leaving it for a person', async () => {
     // Arrange — the folder-trust screen: a dialog the first turn's delivery answers, but never this launch step.
     const server = new FakeTmuxServer();
@@ -1077,6 +1122,83 @@ describe('tmux pane delivery — the development-channels confirm at launch (ans
     should(answer).equal('absent');
     should(waited.slept).deepEqual([100, 200]);
     should(keys(wedged)).deepEqual([]);
+  });
+});
+
+describe('tmux pane delivery — the "Switch model?" confirm after a Ferretry-sent /model (answerModelSwitch)', () => {
+  const confirm = async (): Promise<string> =>
+    (
+      await readFile(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-model-switch.txt'), 'utf8')
+    ).trimEnd();
+  const keys = (server: FakeTmuxServer): readonly (string | undefined)[] =>
+    server.calls.filter(call => call[0] === 'send-keys').map(call => call.at(-1));
+
+  it('should answer Yes (one Enter) when the screen names the model that was asked for', async () => {
+    const server = new FakeTmuxServer();
+    server.modalReplacesComposer = true;
+    server.modal = await confirm();
+    const { subject } = delivery(server);
+
+    should(await subject.answerModelSwitch(SESSION, 'claude-sonnet-5-5')).equal('answered');
+    should(keys(server)).deepEqual(['Enter']);
+    should(server.modal).equal(undefined);
+  });
+
+  it('should press nothing, and stop watching, when the screen names ANOTHER model', async () => {
+    const server = new FakeTmuxServer();
+    server.modalReplacesComposer = true;
+    server.modal = await confirm();
+    const { subject, slept } = delivery(server);
+
+    should(await subject.answerModelSwitch(SESSION, 'claude-opus-5-5')).equal('awaiting');
+    should(keys(server)).deepEqual([]);
+    should(slept).deepEqual([]);
+    should(server.modal).not.equal(undefined);
+  });
+
+  it('should press nothing when no confirm comes: the idle prompt is looked at twice, a settle apart', async () => {
+    const server = new FakeTmuxServer();
+    const { subject, slept } = delivery(server);
+
+    should(await subject.answerModelSwitch(SESSION, 'claude-sonnet-5-5')).equal('absent');
+    should(keys(server)).deepEqual([]);
+    should(slept).deepEqual([750]);
+  });
+
+  it('should answer a confirm that is drawn a moment after the first idle look', async () => {
+    const server = new FakeTmuxServer();
+    server.modalReplacesComposer = true;
+    const screen = await confirm();
+    let sleeps = 0;
+    const subject = new TmuxPaneDelivery(
+      new TmuxController(server),
+      async milliseconds => {
+        server.advance(milliseconds);
+        sleeps += 1;
+        if (sleeps === 1) server.modal = screen;
+      },
+      {},
+    );
+
+    should(await subject.answerModelSwitch(SESSION, 'claude-sonnet-5-5')).equal('answered');
+    should(keys(server)).deepEqual(['Enter']);
+  });
+
+  it('should wait out another dialog with nothing pressed, give up at the bound, and reject a pane that exited', async () => {
+    const trust = new FakeTmuxServer();
+    trust.modalReplacesComposer = true;
+    trust.modal = 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit';
+    const waited = delivery(trust, { readinessAttempts: 2 });
+    should(await waited.subject.answerModelSwitch(SESSION, 'claude-sonnet-5-5')).equal('absent');
+    should(keys(trust)).deepEqual([]);
+    should(waited.slept).deepEqual([100, 200]);
+
+    const gone = new FakeTmuxServer();
+    gone.alive = false;
+    const failed = await delivery(gone)
+      .subject.answerModelSwitch(SESSION, 'claude-sonnet-5-5')
+      .catch((error: unknown) => error);
+    should(failed).be.instanceof(PaneNotReadyError).and.match({ why: 'exited' });
   });
 });
 

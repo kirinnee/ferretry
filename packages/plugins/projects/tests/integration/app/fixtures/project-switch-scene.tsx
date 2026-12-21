@@ -53,6 +53,8 @@ for (const project of PROJECTS.slice(Math.max(0, PROJECTS.length - pinned))) {
 
 const client = {
   call: async <Answer,>(route: string): Promise<Answer> => {
+    // The folder is there: Start waits for it to be confirmed.
+    if (route === 'GET /v1/projects/:id/folder') return { present: true } as Answer;
     if (route === 'GET /v1/projects') return PROJECTS as Answer;
     if (route === 'GET /v1/ferrets') return [] as Answer;
     const answer = projectPageRoutes({

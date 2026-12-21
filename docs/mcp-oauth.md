@@ -87,6 +87,9 @@ then deletes every token, client secret and record the sign-in left.
   AND the server's canonical address. Change a component's `url` — by hand, in the PWA, or by importing
   a same-named component — and the runtime names a secret the store does not hold: the launch is
   **refused**, nothing is sent, and the component reads **Needs sign-in**.
+  The canonical address has a lower-case scheme and host, no default port and no `#…`; the path and query are exact,
+  so `…/mcp` and `…/mcp/` are two servers, each with its own sign-in (`mcpServerAddress` in `packages/std`, the one
+  comparison every part uses). Adding one when the other is already added says so in one line first.
 - **A code from one provider finishing a flow with another (the mix-up attack).** Every authorization
   server gets its own callback address — a path on the PWA, a port on loopback — and `iss` is required whenever the provider advertises
   `authorization_response_iss_parameter_supported` (RFC 9207). See [the callback rules](#the-rules-a-pasted-or-delivered-address-must-pass).
@@ -149,7 +152,7 @@ The PWA sends its callback base, `<PWA origin>/oauth/mcp-callback`, when it star
 daemon appends one segment naming the authorization server — the first 16 hex digits of SHA-256 of its
 issuer (`mcpOAuthRedirectPath`) — so the redirect for the hosted PWA looks like
 `https://ferretry.pages.dev/oauth/mcp-callback/3f1a…`. Every path under the base is the same tiny
-static page (`packages/pwa/public/oauth/`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
+static page (`packages/app/public/oauth/mcp-callback/index.html`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
 the app: it does not need the daemon, the pairing store or a service worker to do its job, and it
 holds the code for no longer than it takes to hand it on.
 
@@ -179,6 +182,33 @@ defence needs (the PWA address carries a per-provider path instead). The sheet s
 page will fail to load. Copy its address and paste it here."_ A person can also ask for this mode from
 the sheet when the provider's own page rejects the redirect. Nothing listens on that address; the
 browser's failed page is the point.
+
+**The rewrite target is the directory, never the `.html` file.** Cloudflare Pages answers a `200` rewrite to
+`/oauth/mcp-callback.html` with its pretty-URL `308 → /oauth/mcp-callback?…`, which keeps the query but drops the
+per-provider segment, so every address the page handed over failed the path check. Measured on the hosted PWA on
+2026-12-20 and under `wrangler pages dev`; the directory (`/oauth/mcp-callback/`, the `/app/` spelling) answers `200`
+with the path intact, and `packages/app/tests/unit/release/mcp-callback-route.test.ts` pins it.
+
+**A byte-identical copy stays at `public/oauth/mcp-callback.html` through the upgrade.** The release keeper installs a
+new manifest independently of worker activation, so a worker still controlling an open tab can run the OLD rewrite
+(`→ /oauth/mcp-callback.html`) against the NEW file list. Without that file the lookup falls through to the landing
+page and a valid callback never reaches the tab. Both files are listed in the signed manifest; the same test runs the old
+and the new rules against the real file list. Delete the copy (and that test block) once no worker with the old rules can
+remain. The copy is never the rewrite target, so Pages still answers the issuer path `200` from the directory.
+
+**Supabase-backed servers (measured with Mobbin, 2026-12-20).** Supabase's OAuth 2.1 server registers a public
+client with our per-provider PWA address unchanged (`201`) and answers the authorize request with a `302` to the
+APP's own consent page on the server's site (`https://<site>/oauth/consent?authorization_id=…`), not to a login of
+its own; that page is what returns to our address once the person approves (not measured: no login was made). It advertises no
+`authorization_response_iss_parameter_supported`, so `iss` is checked only when sent. A person who copies the
+consent or login page instead is told whose page it is and to finish there — but ONLY when that page is on an origin the flow
+itself knows (the authorization server's authorize and issuer origins, and the MCP server's own origin), matched exactly
+on scheme, host and port and named from the flow's own value; no suffix guessing, so two sites under `co.uk` are never one
+site. Any other address gets the generic refusal, which echoes nothing of what was pasted. A provider that answers
+`unauthorized_client` is named: in the app-address way the sentence points at **Use the paste method instead**; in the
+paste way, which has no such button, it says the provider refuses an address on this computer too. The hosted callback
+page hands the tab this error code (and the other two the daemon has a sentence for, never any other value) so the sheet
+shows that sentence on an ordinary return.
 
 ## When a provider will not register Ferretry
 

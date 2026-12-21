@@ -29,6 +29,15 @@ export interface LoginQuota {
   readonly resetsAt?: Instant;
 }
 
+/**
+ * The two ids Claude Code compares a conversation's owner records against (`oauthAccount.accountUuid` and
+ * `oauthAccount.organizationUuid` of a login's own account file). Ids only: never an email, a name or a token.
+ */
+export interface LoginAccount {
+  readonly accountUuid: string;
+  readonly organizationUuid: string;
+}
+
 /** The value of `logins:<kind>` (§4.4). Values live only in the Vault; `env` returns `${secret:NAME}` references. */
 export interface LoginKind {
   readonly key: LoginKindKey;
@@ -58,6 +67,12 @@ export interface LoginKind {
   credential?(login: string, harness: HarnessKey): Promise<LoginCredentialAnswer>;
   /** A harness hinted this login may have ended (a `login-ended` dialog): Logins reads its file soon (single-flight, 30 s floor). Only that read decides; the hint never does. */
   hintEnded?(login: string): void;
+  /**
+   * The account ids this login signs a harness in as, when its own account file records them (a Claude subscription login
+   * does; a key, a token or a proxy has none). `undefined` when they cannot be read. Read only on a resume, so a conversation
+   * another account owns can be copied before Claude Code's 'belongs to another account' screen can open.
+   */
+  account?(login: string, harness: HarnessKey): Promise<LoginAccount | undefined>;
 }
 
 /**

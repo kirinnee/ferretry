@@ -56,6 +56,37 @@ const SIZES = [
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
 
+describe('What changed on a page that stays open', () => {
+  for (const kind of ['topic', 'agenda'] as const)
+    it(`a ${kind} opened on its first version shows the control when it is rewritten, a premise-only rewrite included`, async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      try {
+        await page.goto(`${origin}/?theme=studio-light&kind=${kind}&rewrite=1`);
+        await page.waitForSelector('.fy-ask-page__title');
+        await page.waitForSelector('html[data-settled-v1]', { state: 'attached' });
+        // Two frames: what the settled read set has been drawn.
+        await page.evaluate(
+          () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
+        expect(await page.locator('[data-what-changed] button').count(), 'written once: no control').toBe(0);
+        await page.evaluate(() => (window as unknown as { fyRewrite: () => void }).fyRewrite());
+        await page.waitForSelector('[data-what-changed] button', { timeout: 10_000 });
+        await page.click('[data-what-changed] button');
+        await page.waitForSelector('.fy-changes__group');
+        expect(await page.locator('[data-change="premise"]').count()).toBe(1);
+        const shots = process.env.FY_RENDER_SHOTS;
+        if (shots !== undefined) await page.screenshot({ path: join(shots, `rewrite-${kind}.png`), fullPage: true });
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
+});
+
 describe('What changed', () => {
   for (const size of SIZES)
     for (const theme of THEMES)

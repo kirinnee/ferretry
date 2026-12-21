@@ -2,7 +2,7 @@ import type { HarnessKey, LaunchPart } from '@ferretry/core-ferrets/contract';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { JsonValue } from '@ferretry/std';
 import { createHash } from 'node:crypto';
-import { type McpItem, mcpTokenCommand } from '../../contract/index.ts';
+import { MCP_PIN_SETTING, type McpItem, mcpTokenCommand } from '../../contract/index.ts';
 import { isSseAddress } from './inventory/declarations.ts';
 
 type McpDocumentFormat = 'json' | 'toml';
@@ -20,17 +20,15 @@ export function plainConfig(item: McpItem, format: McpDocumentFormat | undefined
   return addressEntry(item.url, format);
 }
 
-/** The harness whose own tool search a server's `alwaysLoad` key bypasses; no other harness reads it. */
-const PIN_HARNESS: HarnessKey = 'claude-code';
-
 /**
- * A pinned server as the harness reads it: Claude's `alwaysLoad: true`, whatever shape the entry took (plain, signed in or
- * wrapped). Every other harness is handed the entry unchanged, for none of them has a tool search the key would bypass.
+ * A pinned server as the harness reads it: the entry, whatever shape it took (plain, signed in or wrapped), plus the
+ * harness's own key for always loading it. A harness with no such key is handed the entry unchanged.
  */
 export function pinnedPart(part: McpLaunchPart, harness: HarnessKey): McpLaunchPart {
   const config = part.config;
-  if (harness !== PIN_HARNESS || typeof config !== 'object' || config === null || Array.isArray(config)) return part;
-  return { ...part, config: { ...config, alwaysLoad: true } };
+  const keys = MCP_PIN_SETTING[harness];
+  if (keys === undefined || typeof config !== 'object' || config === null || Array.isArray(config)) return part;
+  return { ...part, config: { ...config, ...(keys as Readonly<Record<string, JsonValue>>) } };
 }
 
 /** A server at an address as the harness's document writes it, with no header, variable or sign-in of any kind. */

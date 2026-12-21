@@ -147,7 +147,7 @@ describe('Copilot names the file the roster hands the Tail', () => {
 });
 
 describe('what the tail makes of that file is the conversation today’s reader shows, by id', () => {
-  test('every id of today’s reader is a tail record, one for one; the only extras are the calls and the only gap is the error', async () => {
+  test('every id of today’s reader is a tail record, one for one; the only extras are the calls and there is no gap', async () => {
     const w = await world();
     await w.store.bind(f1, SESSION);
     const file = await w.plant('f1', SESSION, `${events}\n`);
@@ -157,8 +157,9 @@ describe('what the tail makes of that file is the conversation today’s reader 
     const tail = out.records.map(record => record.recordId);
     const calls = out.records.filter(record => record.kind === 'tool-call').map(record => record.recordId);
     expect(old).toEqual(['e2', 'e3', 'r1', 'x9', 'e5']);
-    // The error (x9) has no record kind in the tail yet: it is the one id today's reader shows that the tail does not.
-    expect(old.filter(id => !tail.includes(id))).toEqual(['x9']);
+    // The error (x9) is an `error` record of the tail now, so no id of today's reader is missing.
+    expect(old.filter(id => !tail.includes(id))).toEqual([]);
+    expect(out.records.find(record => record.recordId === 'x9')?.kind).toBe('error');
     expect(tail.filter(id => !old.includes(id))).toEqual(calls);
     expect(calls).toEqual(['e3:c1']);
     expect(new Set(tail).size).toBe(tail.length);

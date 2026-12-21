@@ -44,6 +44,7 @@ function Row({
         className="kt-menu-item min-h-[44px] min-w-0 flex-1 justify-between text-left"
         data-active={row.current ? 'true' : undefined}
         aria-current={row.current ? 'true' : undefined}
+        title={row.project.path}
         onClick={() => onPick(row.project.id)}
       >
         <span className="min-w-0">

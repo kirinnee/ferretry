@@ -29,6 +29,7 @@ import { McpSignInSection } from './sign-in-section.tsx';
 import { McpStoredSection, type StoredRead } from './stored-section.tsx';
 import { McpTrustSection } from './trust-section.tsx';
 import { McpServerDetails } from './server-details.tsx';
+import { McpAlwaysLoaded } from './always-loaded.tsx';
 import { McpServerRow, useMcpServerActions } from './server-row.tsx';
 
 export interface McpSettingsProps {
@@ -89,12 +90,19 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
 
   const nowMs = now();
   const canChange = authority?.kind !== 'refused';
-  // The servers that are on and stored here: their rows below offer "Turn off".
+  // The servers that are on and stored here: their rows below offer "Always loaded" and "Turn off".
   const onHere = new Map(
     storedRead.kind === 'ready'
-      ? storedRead.value.servers.filter(isOn).map(server => [server.name, server.etag] as const)
+      ? storedRead.value.servers.filter(isOn).map(server => [server.name, server] as const)
       : [],
   );
+  const setPinned = async (name: string, etag: string, pinned: boolean) => {
+    try {
+      return await setStoredMcpServer(client, name, { etag, pinned });
+    } finally {
+      storedChanged();
+    }
+  };
   const servers = sortedMcpServers(load.value.servers);
   const chips = mcpChips(servers, query, actions.checks, nowMs);
   const visible = visibleMcpServers(servers, query, chip, actions.checks, nowMs);
@@ -156,16 +164,27 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
         <ul className="m-0 flex list-none flex-col p-0" data-context-list="mcp">
           {visible.map(server => {
             const section = server.scope === 'component' && server.signIn !== undefined;
+            const here = server.scope === 'component' ? onHere.get(server.name) : undefined;
             return (
               <li key={server.id} className="border-b border-border-soft" data-context-mcp={server.name}>
                 {/* A server with its own sign-in section leaves Sign in to that section. */}
                 <McpServerRow server={server} actions={actions} nowMs={nowMs} offerSignIn={!section} />
                 <McpServerDetails server={server} names={runtimeNames} />
-                {canChange && server.scope === 'component' && onHere.has(server.name) ? (
+                {here === undefined ? null : (
+                  <McpAlwaysLoaded
+                    key={here.etag}
+                    name={server.name}
+                    harness={server.harness}
+                    pinned={here.pinned}
+                    canChange={canChange}
+                    onSet={pinned => setPinned(server.name, here.etag, pinned)}
+                  />
+                )}
+                {canChange && here !== undefined ? (
                   <button
                     className="fy-mcp-link fy-mcp-stored-off text-meta"
                     data-mcp-turn-off={server.name}
-                    onClick={() => void turnOff(server.name, onHere.get(server.name) ?? '')}
+                    onClick={() => void turnOff(server.name, here.etag)}
                     type="button"
                   >
                     Turn off

@@ -27,6 +27,7 @@ const hooksCollection = CLAUDE_CODE_HOOKS as never;
 export async function launchInputs(
   core: ClaudeCore,
   runtime: string | undefined,
+  login?: string,
 ): Promise<
   LaunchSettingsInputs & {
     readonly dangerousRmWaiver: boolean;
@@ -46,6 +47,7 @@ export async function launchInputs(
     settings: only(core.deps.config.collection(settingsCollection) as never, selected.settings),
     hooks: only(core.deps.config.collection(hooksCollection) as never, selected.hooks),
     ...(runtime === undefined ? {} : { runtime }),
+    ...(login === undefined ? {} : { login }),
   };
 }
 

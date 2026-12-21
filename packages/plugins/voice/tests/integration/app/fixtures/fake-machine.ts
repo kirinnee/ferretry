@@ -179,7 +179,7 @@ export function machine(params: URLSearchParams) {
   };
 
   const replySnapshot = (state: ReplyState, patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-    replyUnit({ reply: state, ...patch });
+    replyUnit({ reply: state, ...patch }, COLD_LINK_CLASS);
   const hearClient = {
     socket: (_route: string, _params: unknown, listeners: Listeners) => {
       setTimeout(() => listeners.onOpen?.(), 0);

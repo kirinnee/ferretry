@@ -67,12 +67,10 @@ describe('an input event in Gate’s audit', () => {
     await as({ kind: 'device', deviceId: 'd1' });
     await as({ kind: 'agent' });
     await as({ kind: 'rule', ruleId: 'b'.repeat(32) });
-    await as({ kind: 'plan', planId: 'plan1', line: 4 } as never);
     await as({ kind: 'sign-in-rule', rule: 'rule1', revision: 2 } as never);
     await as({ kind: 'daemon' });
     expect(drafts.map(draft => draft.actor)).toEqual([
       { kind: 'device', deviceId: 'd1' },
-      { kind: 'host' },
       { kind: 'host' },
       { kind: 'host' },
       { kind: 'host' },
@@ -82,7 +80,6 @@ describe('an input event in Gate’s audit', () => {
       { targetKind: 'terminal', requestId: REQUEST },
       { targetKind: 'terminal', requestId: REQUEST, by: 'agent' },
       { targetKind: 'terminal', requestId: REQUEST, by: 'rule', rule: 'b'.repeat(32) },
-      { targetKind: 'terminal', requestId: REQUEST, by: 'plan', plan: 'plan1', line: 4 },
       { targetKind: 'terminal', requestId: REQUEST, by: 'rule', signInRule: 'rule1', revision: 2 },
       { targetKind: 'terminal', requestId: REQUEST, cause: 'daemon' },
     ]);
@@ -132,6 +129,7 @@ describe('a change to the secret store made from a card', () => {
     await audit.stored({ ...stored, replaced: true, actor: { kind: 'device', deviceId: 'd1' } });
     await audit.stored({ ...stored, uncertain: true });
     await audit.stored({ ...stored, actor: { kind: 'rule', ruleId: 'c'.repeat(32) } });
+    await audit.stored({ ...stored, scope: 'project', scopeId: 'shop', from: 'platform.openai.com' });
     expect(drafts.map(draft => [draft.actor, draft.subject, draft.outcome, draft.detail])).toEqual([
       [{ kind: 'host' }, 'API_TOKEN', 'succeeded', { action: 'paste', requestId: REQUEST, session: 'f1' }],
       [
@@ -146,6 +144,19 @@ describe('a change to the secret store made from a card', () => {
         'API_TOKEN',
         'succeeded',
         { action: 'paste', requestId: REQUEST, session: 'f1', by: 'rule', rule: 'c'.repeat(32) },
+      ],
+      [
+        { kind: 'host' },
+        'API_TOKEN',
+        'succeeded',
+        {
+          action: 'paste',
+          requestId: REQUEST,
+          session: 'f1',
+          scope: 'project',
+          scopeId: 'shop',
+          from: 'platform.openai.com',
+        },
       ],
     ]);
   });

@@ -17,8 +17,15 @@ export interface GrantTask {
 }
 
 export interface MergeGrantFacts {
-  /** The open tasks that ship in this pull request (Board's merge gate), and whether any task could not be read. */
-  gate(pr: string): Promise<{ readonly unit: readonly string[]; readonly unreadable: boolean } | undefined>;
+  /**
+   * The tasks that ship in this pull request (Board's merge gate), the OPEN ones whose links name it (a closed child rides the unit
+   * for dependency order but ships nothing more, and is never asked for proof), and whether any task could not be read.
+   */
+  gate(
+    pr: string,
+  ): Promise<
+    { readonly unit: readonly string[]; readonly linking: readonly string[]; readonly unreadable: boolean } | undefined
+  >;
   task(id: string): Promise<GrantTask | undefined>;
   /** The owner's word on the topic (Asks). Only `own` grants anything. */
   autonomy(topic: string): Promise<'own' | 'ask' | undefined>;

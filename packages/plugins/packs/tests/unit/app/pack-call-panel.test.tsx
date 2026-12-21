@@ -63,3 +63,31 @@ describe('the Pack card as a conversation.row panel', () => {
     expect(view.container.innerHTML).toBe('');
   });
 });
+
+test('a mounted Pack wait requests its clipped 3.2 KiB result and then shows the whole outcome', async () => {
+  const Panel = createPanel(scripted().client);
+  const whole = JSON.stringify({
+    id: 'helper',
+    status: 'completed',
+    result: 'Invented outcome '.repeat(200) + 'END OF RESULT',
+  });
+  let reads = 0;
+  const offered = {
+    ...entry('fy wait --json helper'),
+    tools: [
+      {
+        key: 'k1',
+        name: 'Bash',
+        command: 'fy wait --json helper',
+        result: { text: whole.slice(0, 2048), omitted: whole.length - 2048 },
+        loadResult: async () => {
+          reads++;
+        },
+      },
+    ],
+  };
+  view = await mount(<Panel entry={offered} subject="lead" />);
+  expect(reads).toBe(1);
+  await view.render(<Panel entry={entry('fy wait --json helper', whole)} subject="lead" />);
+  expect(view.container.textContent).toContain('END OF RESULT');
+});

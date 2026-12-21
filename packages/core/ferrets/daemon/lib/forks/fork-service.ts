@@ -4,7 +4,7 @@ import type {
   ForkedFerret,
   ForkFailure,
   ForkOptions,
-  ForkPlan,
+  AccountingForkPlan as ForkPlan,
   Harness,
   HarnessKey,
   LaunchOrigin,
@@ -158,7 +158,10 @@ export class ForkService {
         },
         caller,
         // The cut is already in the harness's history: there is nothing to stage from the owner's own computer.
-        { conversationInPool: true },
+        {
+          conversationInPool: true,
+          ...(plan.spendFromOffset === undefined ? {} : { spendFromOffset: plan.spendFromOffset }),
+        },
       )
       .catch((error: unknown) => err<StartFailure>({ code: 'failed', reason: messageOf(error) }));
     if (!started.ok) {

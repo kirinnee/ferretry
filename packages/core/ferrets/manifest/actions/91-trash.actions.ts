@@ -18,7 +18,12 @@ export default fragment({
     verb('rm <paths...>', {
       summary: 'move paths in your own Ferretry-made work folder to trash for seven days',
       args: [{ name: 'paths', help: 'files, links or folders inside your work folder', variadic: true }],
-      options: [{ flag: '--json', help: 'print the moved paths and refusals as JSON' }],
+      options: [
+        { flag: '--json', help: 'print the moved paths and refusals as JSON' },
+        { flag: '-r', help: 'accepted, not needed' },
+        { flag: '-f', help: 'accepted, not needed' },
+        { flag: '-rf', help: 'accepted, not needed' },
+      ],
     }),
   ],
 });

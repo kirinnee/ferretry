@@ -165,42 +165,53 @@ export function FerretListBody({
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const node = ({ ferret, children }: FerretNode): ReactNode => {
-    const waiting: FerretNeedsYou | undefined = needing.get(ferret.id);
-    const branch =
-      children.length === 0
-        ? undefined
-        : {
-            count: children.length,
-            open:
-              openByDefault({ ferret, children }, candidate => candidate.id === openFerret, needing) !==
-              flipped.has(ferret.id),
-            toggle: flip(ferret.id),
-          };
-    return (
-      <FerretRow
-        active={ferret.id === openFerret}
-        daemon={daemon}
-        ferret={ferret}
-        key={ferret.id}
-        onPin={pin(ferret)}
-        overlayKey={client}
-        {...(branch === undefined ? {} : { branch })}
-        {...(waiting === undefined ? {} : { needsYou: waiting })}
-        {...navigation}
-      >
-        {children.length === 0 ? undefined : children.map(node)}
-      </FerretRow>
-    );
-  };
-  const rows = (ferrets: readonly ListedFerret[]): ReactNode => nestRows(ferrets).map(node);
+  const node =
+    (groupPath?: string) =>
+    ({ ferret, children }: FerretNode): ReactNode => {
+      const waiting: FerretNeedsYou | undefined = needing.get(ferret.id);
+      const branch =
+        children.length === 0
+          ? undefined
+          : {
+              count: children.length,
+              open:
+                openByDefault({ ferret, children }, candidate => candidate.id === openFerret, needing) !==
+                flipped.has(ferret.id),
+              toggle: flip(ferret.id),
+            };
+      return (
+        <FerretRow
+          active={ferret.id === openFerret}
+          daemon={daemon}
+          ferret={ferret}
+          key={ferret.id}
+          {...(groupPath === undefined ? {} : { groupPath })}
+          onPin={pin(ferret)}
+          overlayKey={client}
+          {...(branch === undefined ? {} : { branch })}
+          {...(waiting === undefined ? {} : { needsYou: waiting })}
+          {...navigation}
+        >
+          {children.length === 0 ? undefined : children.map(node(groupPath))}
+        </FerretRow>
+      );
+    };
+  const rows = (ferrets: readonly ListedFerret[], groupPath?: string): ReactNode =>
+    nestRows(ferrets).map(node(groupPath));
   const empty = view.pinned.length === 0 && view.needsYou.length === 0 && view.groups.length === 0;
   return (
     <div className="fy-sbar__ferrets" data-ferret-list="" data-sbar-density={device.density ?? 'full'}>
-      <div className="fy-sbar__filters">
+      <div
+        className="fy-sbar__filters"
+        data-sbar-digits={Math.min(
+          3,
+          Math.max(...MODE_SEGMENTS.map(segment => String(view.counts[segment.mode]).length)),
+        )}
+      >
         <fieldset aria-label="Show ferrets" className="fy-sbar__segment">
           {MODE_SEGMENTS.map(segment => (
             <button
+              aria-label={`${segment.label}, ${view.counts[segment.mode]}`}
               aria-pressed={filter.mode === segment.mode}
               className="fy-sbar__seg"
               data-sbar-filter={segment.mode}
@@ -298,7 +309,7 @@ export function FerretListBody({
                   )}
                   <span className="fy-sbar__count">{group.rows.length}</span>
                 </h2>
-                <ul>{rows(group.rows)}</ul>
+                <ul>{rows(group.rows, group.path)}</ul>
               </section>
             ))}
           </>

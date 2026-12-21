@@ -31,7 +31,8 @@ const BASE = '/repos/octo/hello';
 const NOW_MS = T0 + 300_000;
 const NOW = new Date(NOW_MS).toISOString();
 const RUNS = `${BASE}/actions/runs?head_sha=${SHA}`;
-const CHECKS = `${BASE}/commits/${SHA}/check-runs`;
+const CHECKS_PATH = `${BASE}/commits/${SHA}/check-runs`;
+const CHECKS = `${CHECKS_PATH}?filter=all`;
 
 const info = (): ProjectInfo =>
   ({
@@ -170,7 +171,7 @@ describe('a re-run that cannot be placed is unknown', () => {
       const bodies = new Map<string, unknown>([
         [`${BASE}/actions/runs?head_sha=${SHA}&per_page=30`, { workflow_runs: [ghRun({ id: 100 })] }],
         [`${BASE}/actions/runs/100/jobs?filter=latest&per_page=100`, { jobs: [{ ...cancelled, run_attempt: odd }] }],
-        [`${BASE}/commits/${SHA}/check-runs?per_page=100`, { check_runs: [] }],
+        [`${BASE}/commits/${SHA}/check-runs?filter=all&per_page=100`, { check_runs: [] }],
       ]);
       const screen = new CiReader(
         { get: async ({ path }: { path: string }) => ok({ body: bodies.get(path), fromCache: false }) } as never,
@@ -217,7 +218,12 @@ describe('an incomplete read is unknown', () => {
   test('a valid, complete, empty list is an empty read; a non-Actions filter drop is not an error', async () => {
     const empty = new FakeGithub();
     seedCi(empty, { pr: 7, runs: [] });
-    expect(await ask(empty)).toEqual({ kind: 'read', sha: SHA, checks: [] });
+    expect(await ask(empty)).toEqual({
+      kind: 'read',
+      sha: SHA,
+      checks: [],
+      pull: { mergeState: 'unknown', seen: false },
+    });
     const onlyActions = new FakeGithub();
     seedCi(onlyActions, {
       pr: 7,
@@ -261,7 +267,7 @@ describe('an incomplete read is unknown', () => {
     }));
     expect(why(await ask(more))).toContain('more workflow runs than the 1 page');
     const bad = seeded();
-    bad.on('GET', CHECKS, () => ({
+    bad.on('GET', CHECKS_PATH, () => ({
       status: 200,
       body: { total_count: 0, check_runs: [] },
       headers: { link: '<https://elsewhere.example/x>; rel="next"' },
@@ -271,7 +277,7 @@ describe('an incomplete read is unknown', () => {
 
   test('check runs are followed across pages up to the cap, and a list past the cap is unknown', async () => {
     const two = seeded();
-    two.on('GET', CHECKS, ({ query }) =>
+    two.on('GET', CHECKS_PATH, ({ query }) =>
       query.get('page') === '2'
         ? {
             status: 200,
@@ -280,18 +286,18 @@ describe('an incomplete read is unknown', () => {
         : {
             status: 200,
             body: { total_count: 2, check_runs: [ghCheck({ id: 900, name: 'ci/other', start: 10, end: 80 })] },
-            headers: { link: link(`${CHECKS}?per_page=100&page=2`) },
+            headers: { link: link(`${CHECKS}&per_page=100&page=2`) },
           },
     );
     expect(checksOf(await ask(two)).map(check => check.name)).toEqual(['ci/other', 'ci/second', 'unit']);
     const endless = seeded();
-    endless.on('GET', CHECKS, ({ query }) => ({
+    endless.on('GET', CHECKS_PATH, ({ query }) => ({
       status: 200,
       body: {
         total_count: 9,
         check_runs: [ghCheck({ id: 900 + Number(query.get('page') ?? '1'), name: 'ci/x', start: 1, end: 2 })],
       },
-      headers: { link: link(`${CHECKS}?per_page=100&page=${Number(query.get('page') ?? '1') + 1}`) },
+      headers: { link: link(`${CHECKS}&per_page=100&page=${Number(query.get('page') ?? '1') + 1}`) },
     }));
     expect(why(await ask(endless))).toContain('more check runs than the 3 pages');
   });
@@ -315,10 +321,36 @@ describe('an incomplete read is unknown', () => {
     expect(why(await ask(github))).toContain(`more than ${MAX_CI_CHECKS} checks`);
   });
 
+  test("the runs screen reads the LATEST run of each check (GitHub's default), never a superseded failure (r16 #4)", async () => {
+    const asked: string[] = [];
+    const failed = ghCheck({ id: 1, name: 'ext', conclusion: 'failure', start: 0, end: 60_000 });
+    const passed = ghCheck({ id: 2, name: 'ext', start: 120_000, end: 180_000 });
+    const github = {
+      get: async ({ path }: { path: string }) => {
+        asked.push(path);
+        if (path.startsWith(`${BASE}/actions/runs?`))
+          return ok({ body: { total_count: 0, workflow_runs: [] }, fromCache: false });
+        // GitHub's default answers the latest run per name; filter=all answers both.
+        const all = path.includes('filter=all');
+        return ok({
+          body: { total_count: all ? 2 : 1, check_runs: all ? [failed, passed] : [passed] },
+          fromCache: false,
+        });
+      },
+    } as unknown as Pick<GithubClient, 'get'>;
+    const scope = { project: PROJECT, account: FAKE_ACCOUNT, repo: { owner: 'octo', name: 'hello' } } as never;
+
+    const runs = await new CiReader(github, () => NOW_MS).runs(scope, SHA);
+
+    expect(runs.ok && runs.value.map(run => run.id)).toEqual([2]);
+    expect(asked.some(path => path.includes('check-runs?filter=all'))).toBe(false);
+  });
+
   test('the runs screen reader stays lenient: the same bodies are an empty list, not an error', async () => {
     const bodies = new Map<string, unknown>([
       [`${BASE}/actions/runs?head_sha=${SHA}&per_page=30`, {}],
       [`${BASE}/commits/${SHA}/check-runs?per_page=100`, {}],
+      [`${BASE}/commits/${SHA}/check-runs?filter=all&per_page=100`, {}],
     ]);
     const github = {
       get: async ({ path }: { path: string }) =>
@@ -354,7 +386,7 @@ describe('the clock', () => {
         total_count: 1,
         workflow_runs: [ghRun({ id: 100, status: 'in_progress', conclusion: null })],
       },
-      [`${BASE}/commits/${SHA}/check-runs?per_page=100`]: { total_count: 0, check_runs: [] },
+      [`${BASE}/commits/${SHA}/check-runs?filter=all&per_page=100`]: { total_count: 0, check_runs: [] },
       [`${BASE}/actions/runs/100/jobs?filter=latest&per_page=100`]: {
         total_count: 1,
         jobs: [ghJob({ id: 1001, name: 'unit', status: 'in_progress', conclusion: null, start: 60 })],

@@ -213,7 +213,8 @@ describe('homeText', () => {
           ],
         }).autoCompactWindow,
       ).equal(250_000);
-      should('autoCompactWindow' in overlayOf({})).be.false();
+      // With no `compact` part nothing is written: the harness never invents a window (the launch gate states 1M for a model known to hold it).
+      should(overlayOf({})).not.have.property('autoCompactWindow');
     });
 
     it('carries fast mode and the compaction trigger together in the one overlay, and into no other file; env parts are not in it', () => {

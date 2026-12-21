@@ -13,7 +13,6 @@ import { type ReactNode, useId, useState } from 'react';
 import {
   askOrigin,
   askWords,
-  type HistoryContext,
   historyRows,
   isWebLink,
   linkLabel,
@@ -400,14 +399,14 @@ export const prIconName = (pr: TaskView['links']['prs'][number]) =>
 /** The task's history as a timeline, newest first: who, what, how long ago, and the note behind it muted below. */
 export function HistorySection({
   task,
-  context,
+  names,
   now,
 }: {
   readonly task: TaskView;
-  readonly context: HistoryContext;
+  readonly names: FerretNames;
   readonly now: number;
 }) {
-  const rows = historyRows(task.history, context);
+  const rows = historyRows(task.history, names);
   return (
     <ol className="fy-board-timeline">
       {rows.map(entry => (

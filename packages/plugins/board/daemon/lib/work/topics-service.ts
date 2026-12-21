@@ -13,7 +13,6 @@ import {
   type BoardChangedEvent,
   type BoardProjectId,
   type DecisionsResponse,
-  type LaneSet,
   type Task,
   type TaskId,
   type TopicMoveRequest,
@@ -24,7 +23,7 @@ import {
 } from '../../../contract/index.ts';
 import type { BoardCaller } from '../board/authority.ts';
 import { BoardError } from '../board/errors.ts';
-import { BoardIndex, type LaneSets } from '../board/graph.ts';
+import { BoardIndex } from '../board/graph.ts';
 import type { BoardStore, FerretNames } from '../board/ports.ts';
 import { actorOf } from '../board/service.ts';
 import { withEvent } from '../board/task-actions.ts';
@@ -47,7 +46,6 @@ export interface TopicsDeps {
   readonly asks: TopicsAsks;
   readonly rows: { idsOn(topicAskId: string, limit: number): Promise<readonly TaskId[]> };
   readonly store: Pick<BoardStore, 'many' | 'read' | 'write'>;
-  readonly lanes: { laneSet(project: BoardProjectId): Promise<LaneSet | null> };
   readonly names: FerretNames;
   readonly changed: (event: BoardChangedEvent) => void | Promise<void>;
   readonly clock: { now(): string };
@@ -65,7 +63,7 @@ export class TopicsService {
     const topic = await this.requireTopic(topicId);
     const ids = await this.deps.rows.idsOn(topicId, MAX_TOPIC_TASKS);
     const kept = ids.slice(0, MAX_TOPIC_TASKS);
-    const { index, laneSets, tasks } = await this.indexed(await this.deps.store.many(kept));
+    const { index, tasks } = await this.indexed(await this.deps.store.many(kept));
     return {
       topic: {
         id: topic.id,
@@ -73,7 +71,7 @@ export class TopicsService {
         state: topic.state,
         ...(topic.lead === undefined ? {} : { lead: topic.lead }),
       },
-      ...drawTopic({ tasks, index, laneSets, now: this.deps.clock.now() }),
+      ...drawTopic({ tasks, index }),
       truncated: ids.length > MAX_TOPIC_TASKS,
     };
   }
@@ -83,10 +81,10 @@ export class TopicsService {
     if (!this.deps.asks.available) throw new BoardError('invalid', NO_TOPICS);
     if (topic !== undefined) await this.requireTopic(topic);
     const { cards } = await this.deps.store.read('open');
-    const { index, laneSets, tasks } = await this.indexed(cards);
+    const { index, tasks } = await this.indexed(cards);
     const agendas = await this.deps.asks.openAgendas();
     return {
-      decisions: [...rankDecisions({ tasks, index, laneSets, agendas, topic })],
+      decisions: [...rankDecisions({ tasks, index, agendas, topic })],
       ...(topic === undefined ? {} : { topic }),
     };
   }
@@ -163,7 +161,7 @@ export class TopicsService {
     });
   }
 
-  /** The tasks as an index with whatever their dependencies name, and the lanes of every board they sit on. */
+  /** The tasks as an index with whatever their dependencies name, . */
   private async indexed(tasks: readonly Task[]) {
     const machine = this.deps.machineId() ?? '';
     const known = new Set(tasks.map(task => task.id));
@@ -177,14 +175,7 @@ export class TopicsService {
     ];
     const extra = outside.length === 0 ? [] : await this.deps.store.many(outside);
     const all = [...tasks, ...extra];
-    const projects = [...new Set(all.map(task => task.projectId))];
-    const found = await Promise.all(
-      projects.map(async project => [project, await this.deps.lanes.laneSet(project)] as const),
-    );
-    const laneSets: LaneSets = new Map(
-      found.flatMap(([project, laneSet]) => (laneSet === null ? [] : [[project, laneSet] as const])),
-    );
-    return { tasks, index: new BoardIndex(all, machine), laneSets };
+    return { tasks, index: new BoardIndex(all, machine) };
   }
 }
 

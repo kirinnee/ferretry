@@ -284,12 +284,12 @@ export class VoiceStream implements SocketHandler {
     const start = this.start;
     if (start === undefined) throw new StreamProtocolError('the start record comes first');
     const now = this.parts.clock.nowMs();
-    if (!this.rate.admit(now)) {
+    const unit = decodeUplinkUnit(start.class, bytes);
+    if (!this.rate.admit(now, unit.preRoll === true)) {
       this.endWith(STREAM_CLOSES.tooFast);
       return;
     }
     this.lastUnitAt = now;
-    const unit = decodeUplinkUnit(start.class, bytes);
     if (unit.echo !== undefined) this.nonces.echo(unit.echo);
     // An `end` waits in the uplink behind the audio sent before it (see {@link Uplink}); it ends the stream when its turn comes,
     // unless the peer's close (which the phone sends right after it) finishes the stream first.

@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from 'react';
 import { Segmented, SettingGroup, SettingRow } from '../compose/setting-row.tsx';
-import type { MotionPreference } from '../compose/controls.ts';
+import type { MotionPreference, TexturePreference } from '../compose/controls.ts';
 import { useDeviceControls } from '../compose/device-controls.ts';
 import type { TextScale } from '../theme/preferences.ts';
 import { MODE_OPTIONS } from '../ui/theme-toggle.tsx';
@@ -30,6 +30,16 @@ const MOTION_OPTIONS: readonly { readonly id: MotionPreference; readonly label: 
 const MOTION_HINT: Readonly<Record<MotionPreference, string>> = {
   system: 'Follows this device’s motion setting',
   reduced: 'Spinners and transitions stay still here',
+};
+
+const TEXTURE_OPTIONS: readonly { readonly id: TexturePreference; readonly label: string; readonly title: string }[] = [
+  { id: 'off', label: 'Off', title: 'Flat backgrounds everywhere.' },
+  { id: 'on', label: 'On', title: 'The style’s pattern, faintly, on empty page edges and empty states only.' },
+];
+
+const TEXTURE_HINT: Readonly<Record<TexturePreference, string>> = {
+  off: 'Flat backgrounds everywhere',
+  on: 'Faint pattern on empty page edges only',
 };
 
 /** One width for every control in the Look group, so the three sit in one aligned column at 1280; a phone gives each the full row. */
@@ -149,6 +159,24 @@ export function DeviceAppearance() {
               value={device.motion}
               options={MOTION_OPTIONS}
               onChange={motion => void set({ motion })}
+            />
+          </EqualWidth>
+        )}
+      />
+      <SettingRow
+        settingId="texture"
+        name="Background texture"
+        hint={TEXTURE_HINT[device.texture]}
+        explanation="Some styles come with a grid, dots or lines. They never sit behind what you read (the chat, tables, the composer, panels): those are always flat. Turn this on to see the pattern, faintly, on the empty edges of the page and on empty states. Saved on this device."
+        wide
+        control={() => (
+          <EqualWidth>
+            <Segmented
+              fill
+              label="Background texture"
+              value={device.texture}
+              options={TEXTURE_OPTIONS}
+              onChange={texture => void set({ texture })}
             />
           </EqualWidth>
         )}

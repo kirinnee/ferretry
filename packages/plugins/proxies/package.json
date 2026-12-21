@@ -25,7 +25,8 @@
     "@ferretry/app": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@ferretry/core-vault": "workspace:*"
+    "@ferretry/core-vault": "workspace:*",
+    "@ferretry/plugin-access": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {

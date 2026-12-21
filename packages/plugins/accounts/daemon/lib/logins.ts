@@ -19,12 +19,12 @@ import {
   type AccountDraft,
   AccountDirectory,
   type ClockPort,
-  type LoginFieldValues,
   LoginEntryError,
   type LoginIndexStore,
   type LoginSweep,
   signInsOf,
 } from './accounts.ts';
+import type { LoginFieldValues } from './account-vault.ts';
 import type { SecretCipherPort, SecretDocumentStore } from './seal.ts';
 
 const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];

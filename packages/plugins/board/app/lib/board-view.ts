@@ -61,14 +61,6 @@ export const listRows = (model: BoardModel): readonly BoardListRow[] =>
         place: [groupIndex, laneIndex] as const,
       })),
     ),
-    ...group.unplaced.map(task => ({
-      card: task,
-      projectId: group.projectId,
-      laneId: task.task.laneId,
-      laneName: task.task.laneId,
-      category: null,
-      place: [groupIndex, group.lanes.length] as const,
-    })),
   ]);
 
 // ---------------------------------------------------------------------------------------------------
@@ -211,14 +203,10 @@ export const taskPlaces = (model: BoardModel): ReadonlyMap<string, BoardTaskPlac
     for (const lane of group.lanes) {
       for (const task of lane.cards) places.set(task.key, { group, laneName: lane.name, category: lane.category });
     }
-    for (const task of group.unplaced) {
-      places.set(task.key, { group, laneName: task.task.laneId, category: null });
-    }
   }
   return places;
 };
 
 /** How many tasks a project's row of lanes holds, as drawn: the Closed lane is left out while closed work is hidden. */
 export const groupTaskCount = (group: BoardGroupOf, hideClosed: boolean): number =>
-  group.unplaced.length +
   group.lanes.reduce((sum, lane) => sum + (hideClosed && lane.category === 'closed' ? 0 : lane.total), 0);

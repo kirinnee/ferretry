@@ -92,6 +92,8 @@ export type ProvidedOf<T> = { readonly [K in keyof T]: ApiOf<T[K]> | PerNeeder<A
  * the provider's port, or `undefined` when that plugin is off.
  */
 export interface UsesHandle<Api> {
+  /** Whether the provider is configured on, independently of boot/failure/damage. Read-only. */
+  enabled(): boolean;
   current(): Api | undefined;
 }
 export type UsesOf<T> = { readonly [K in keyof T]: UsesHandle<ApiOf<T[K]>> };
@@ -493,6 +495,14 @@ export interface PanelIntent {
 /** Whether a thing a panel opened is still going (`running`) or has finished and only waits to be cleared (`ended`). */
 export type PanelInstanceState = 'running' | 'ended';
 /**
+ * WHAT A RUNNING INSTANCE IS DOING, as its own panel reads it (never a guess of the shell's): `working` (a ferret or a job is
+ * driving it), `idle`, `needs-you` (it waits for the person: a question, a check to pass) or `error`. The tab draws each as
+ * its own SHAPE as well as a colour, so the word never rests on colour alone.
+ */
+export type PanelInstanceStatus = 'working' | 'idle' | 'needs-you' | 'error';
+/** The kind of thing an instance is, for the glyph its tab draws before the title when it has no icon of its own. */
+export type PanelInstanceGlyph = 'terminal' | 'browser' | 'file' | 'job';
+/**
  * ONE OPEN THING A PANEL OWNS (a terminal, a browser page, a file, a job view), registered with the host shell so the
  * shell draws it as a tab. The host never lists terminals or pages itself: it draws what panels register, and a panel
  * that stops registering an id removes that tab.
@@ -508,6 +518,15 @@ export interface PanelInstance {
   readonly state?: PanelInstanceState;
   /** True while a ferret or a job is using it: the tab says so, and the panel's `close` asks before ending it. */
   readonly inUse?: boolean;
+  /** What it is doing now. Absent: the panel reports nothing, and the tab reads `idle`. */
+  readonly status?: PanelInstanceStatus;
+  /** What kind of thing it is. Absent: the glyph of the panel that registered it. */
+  readonly glyph?: PanelInstanceGlyph;
+  /**
+   * The page's own icon as a `data:image/…;base64,` URL the daemon read for it (a remote icon would be blocked by the app's
+   * content policy and would tell that site who looks). Absent: the tab draws a neutral globe.
+   */
+  readonly favicon?: string;
 }
 /**
  * What the shell calls on a registered instance. `close` is the panel's own close, ask included (the shell has no ask of

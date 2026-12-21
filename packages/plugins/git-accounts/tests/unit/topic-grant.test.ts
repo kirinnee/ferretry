@@ -30,7 +30,11 @@ const facts = (world: World = {}): MergeGrantFacts => {
     gate: async () =>
       world.noBoard === true
         ? undefined
-        : { unit: world.unit ?? tasks.map(each => each.id), unreadable: world.unreadable === true },
+        : {
+            unit: world.unit ?? tasks.map(each => each.id),
+            linking: world.unit ?? tasks.map(each => each.id),
+            unreadable: world.unreadable === true,
+          },
     task: async id => tasks.find(each => each.id === id),
     autonomy: async topic => (world.autonomy ?? { A1: 'own' })[topic],
     // The judge is proof, not consent (review-proof.test.ts): it never changes a grant.

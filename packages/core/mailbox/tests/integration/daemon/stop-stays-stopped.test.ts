@@ -28,15 +28,21 @@ const PERSON = { kind: 'person' } as never;
 const agent = (id: string) => ({ kind: 'agent', ferret: id }) as never;
 
 function world() {
-  const log: QueueEvent[] = [];
+  // One log PER SESSION, as the real store keeps them: a shared one let a sender's own look hand over the target's row.
+  const logs = new Map<string, QueueEvent[]>();
+  const logOf = (id: string): QueueEvent[] => {
+    const found = logs.get(id) ?? [];
+    logs.set(id, found);
+    return found;
+  };
   const resumed: { from: unknown; text: string }[] = [];
   const typed = new Map<string, string[]>();
   let state: 'working' | 'stopped' = 'working';
   let seconds = 0;
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const store: SessionQueueStore = {
-    messages: async () => foldQueue(log),
-    append: async (_id, event) => void log.push(event),
+    messages: async id => foldQueue(logOf(id)),
+    append: async (id, event) => void logOf(id).push(event),
   };
   const queue = new SessionQueueService({
     store,
@@ -107,7 +113,7 @@ function world() {
     channel: {},
     askedQuestion: async () => undefined,
   } as unknown as SendHalfDeps);
-  const queued = (): readonly QueuedMessage[] => foldQueue(log);
+  const queued = (): readonly QueuedMessage[] => foldQueue(logOf(TARGET));
   return {
     send,
     queued,

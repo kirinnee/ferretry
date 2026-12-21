@@ -22,6 +22,8 @@ export type RegistryPublicRead =
       readonly provenance: Extract<RegistryProvenance, { source: 'public' }>;
       readonly review?: readonly RegistryReviewEntry[];
       readonly queryOmitted?: true;
+      /** When the list or site says this version was published. Left out when it does not say. */
+      readonly publishedAt?: string;
     }
   | {
       readonly kind: 'registry';

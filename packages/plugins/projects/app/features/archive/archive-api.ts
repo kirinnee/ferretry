@@ -93,8 +93,9 @@ export const readCleanable = async (client: ProjectsClient, project: string): Pr
 export const readRunning = async (client: ProjectsClient, projectId: string): Promise<number> =>
   await Promise.all([readFerrets(client), fetchProjects(client)]).then(
     ([ferrets, projects]) =>
-      activeProjectFerrets(ferrets).filter(ferret => projectHoldingFolder(projects, ferret.folder)?.id === projectId)
-        .length,
+      activeProjectFerrets(ferrets).filter(
+        ferret => ferret.folder !== undefined && projectHoldingFolder(projects, ferret.folder)?.id === projectId,
+      ).length,
     () => 0,
   );
 

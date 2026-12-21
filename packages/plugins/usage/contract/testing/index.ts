@@ -65,6 +65,8 @@ export function fakeUsage(options: { readonly paused?: readonly LoginPause[] } =
     insights: async request => emptyInsights(request.query ?? ''),
     spentToday: async request =>
       request.folders?.length === 0 ? { unknown: 'no folder was named' } : { micros: 0, unpriced: 0 },
+    sessionSpend: async sessions =>
+      new Map(sessions.map(session => [session, { status: 'pending', note: 'Not read yet.' } as const])),
     pricing: async () => view(),
     patchPricing: async (patch: AnalyticsPricingPatch) => {
       if (patch.expectedCatalogFingerprint !== view().catalogFingerprint) throw new Error('stale_catalog');

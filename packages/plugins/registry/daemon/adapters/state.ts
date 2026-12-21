@@ -77,7 +77,7 @@ export const registriesDamage: DocumentDamage = {
 };
 
 /** `installs.json` and the install preferences: a `RegistryInstallStateError` (500 `registry_installs_unreadable`). */
-export const installsDamage = (what: 'install' | 'preference', records: string): DocumentDamage => ({
+export const installsDamage = (what: 'install' | 'preference' | 'pull', records: string): DocumentDamage => ({
   unreadable: file => new RegistryInstallStateError(`${file} is not JSON, so no ${what} was changed`),
   invalid: file =>
     new RegistryInstallStateError(
@@ -164,3 +164,17 @@ export function linkKeyVault(sealed: SealedDocumentHandle): LinkKeyVault {
     },
   };
 }
+
+/** `sites.json`: the addresses of the marketplace sites read for Find. A damaged file reads as no sites. */
+export const sitesDamage: DocumentDamage = {
+  unreadable: file => new Error(`${file} cannot be read: it is not JSON.`),
+  invalid: (file, problem) => new Error(`${file} cannot be read: ${malformed(problem)}.`),
+  unwritable: (file, problem) => new Error(`${file} was not written: ${malformed(problem)}.`),
+};
+
+/** `first-seen.json`: when each undated public item was first seen. A damaged file reads as nothing seen (waits restart). */
+export const firstSeenDamage: DocumentDamage = {
+  unreadable: file => new Error(`${file} cannot be read: it is not JSON.`),
+  invalid: (file, problem) => new Error(`${file} cannot be read: ${malformed(problem)}.`),
+  unwritable: (file, problem) => new Error(`${file} was not written: ${malformed(problem)}.`),
+};

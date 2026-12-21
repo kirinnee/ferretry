@@ -1,7 +1,7 @@
 import { FerretIdSchema, type FerretsApi } from '@ferretry/core-ferrets/contract';
 import { type BoardSkip, CardRefSchema, type TaskRef } from '../../../contract/index.ts';
 import { BoardUnavailableError, type FerretFocus } from '../../lib/board/index.ts';
-import type { SerialRun } from '../../lib/lanes/serial.ts';
+import type { SerialRun } from '../../lib/projects/serial.ts';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import { FOCUS_COLUMNS } from './board-db-sql.ts';
 import type { BoardDb } from './lazy-db.ts';

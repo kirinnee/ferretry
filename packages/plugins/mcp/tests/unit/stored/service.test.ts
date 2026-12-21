@@ -191,6 +191,40 @@ describe('turning a stored server on and off', () => {
     expect(state.writes).toEqual([{ name: 'acme', patch: { everywhere: undefined }, ifMatch: 'disk-acme' }]);
   });
 
+  test('always loaded writes only `pinned`, and clears it when asked to stop', async () => {
+    const { service, state, etag } = world({ items: { acme: { ...ACME, everywhere: true } } });
+    expect((await service.list()).servers[0]?.pinned).toBe(false);
+
+    const on = await service.use('acme', { etag: etag(), pinned: true }, OWNER);
+    state.items.set('acme', { ...ACME, everywhere: true, pinned: true });
+    const off = await service.use('acme', { etag: etag(), pinned: false }, OWNER);
+
+    expect(on).toEqual({ name: 'acme', everywhere: true, profiles: [], held: [] });
+    expect(off).toEqual(on);
+    expect((await service.list()).servers[0]?.pinned).toBe(true);
+    expect(state.writes).toEqual([
+      { name: 'acme', patch: { pinned: true }, ifMatch: 'disk-acme' },
+      { name: 'acme', patch: { pinned: undefined }, ifMatch: 'disk-acme' },
+    ]);
+  });
+
+  test('always loaded is refused for an item that changed, and says what a held write waits for', async () => {
+    const { service, state, etag } = world();
+    const seen = etag();
+    state.items.set('acme', { ...ACME, args: ['other'] });
+    expect((await refusalOf(service.use('acme', { etag: seen, pinned: true }, OWNER))).message).toBe(CHANGED);
+
+    state.items.set('acme', ACME);
+    state.waiting = ['Waiting for the owner.'];
+    expect(await service.use('acme', { etag: etag(), pinned: true }, OWNER)).toEqual({
+      name: 'acme',
+      everywhere: false,
+      profiles: [],
+      held: ['Waiting for the owner.'],
+    });
+    expect(state.writes).toEqual([]);
+  });
+
   test('a refused profile change leaves the item as it was', async () => {
     const { service, state, etag } = world({
       items: { acme: { ...ACME, everywhere: true } },

@@ -132,6 +132,7 @@ describe('conversation:<ferretId> over /v1/sync', () => {
     const change = device.wire.of('sync-change')[0] as { change: { items: unknown[] } };
     expect(change.change.items[0]).toEqual({
       id: 'gap:reconnect:ab',
+      version: { epoch: 1, seq: 2 },
       kind: 'gap',
       reason: 'reconnect',
       filledBy: 'item-9',
@@ -153,7 +154,7 @@ describe('conversation:<ferretId> over /v1/sync', () => {
     expect(device.wire.of('sync-gone')).toHaveLength(0);
   });
 
-  test('a tool result is a row without words that says what it left out, in the page and live', async () => {
+  test('a tool result carries its bounded preview and says what it left out, in the page and live', async () => {
     const r = rig();
     r.window.push(record(1));
     for (let seq = 2; seq <= 11; seq += 1)
@@ -170,10 +171,12 @@ describe('conversation:<ferretId> over /v1/sync', () => {
     };
     expect(page.more).toBe(false);
     expect(page.snapshot.map(row => row.id)).toEqual(['r1', ...Array.from({ length: 10 }, (_, i) => 'r' + (i + 2))]);
-    expect(page.snapshot.slice(1).every(row => row.text === undefined && row.omitted === 1024 * 1024)).toBe(true);
+    expect(
+      page.snapshot.slice(1).every(row => row.text === 'x'.repeat(2048) && row.omitted === 1024 * 1024 - 2048),
+    ).toBe(true);
     const live = device.wire.of('sync-change')[0] as { change: { items: unknown[] } };
     expect(live.change.items).toEqual([
-      { id: 'r12', kind: 'tool-result', tool: { name: 'Bash', id: 't12' }, omitted: 2 },
+      { id: 'r12', version: { epoch: 1, seq: 12 }, kind: 'tool-result', text: 'yy', tool: { name: 'Bash', id: 't12' } },
     ]);
   });
 

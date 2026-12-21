@@ -30,7 +30,11 @@ export type Held =
  */
 export class SettingsProposals {
   constructor(
-    private readonly deps: { readonly state: StatePort; readonly now: () => SettingsProposal['receivedAt'] },
+    private readonly deps: {
+      readonly state: StatePort;
+      readonly now: () => SettingsProposal['receivedAt'];
+      readonly newRevision: () => string;
+    },
   ) {}
 
   /** The proposal held for `project`, if any. A damaged file throws: nothing is guessed. */
@@ -57,6 +61,7 @@ export class SettingsProposals {
     const proposal: SettingsProposal = {
       from: request.from,
       receivedAt: this.deps.now(),
+      revision: this.deps.newRevision(),
       files: request.files.map(file => ({ ...file, text: carriedText(file) })),
     };
     let full = false;
@@ -82,12 +87,17 @@ export class SettingsProposals {
       : { ok: true, proposal };
   }
 
-  /** Drops the proposal held for `project`; whether there was one. */
-  async clear(project: ProjectId): Promise<boolean> {
+  /**
+   * Drops the proposal held for `project`; whether it did. With `reviewed` (the `revision` of the proposal the owner
+   * looked at) it drops that revision only: a newer proposal that replaced it while the owner was reading stays held.
+   */
+  async clear(project: ProjectId, reviewed?: SettingsProposal['revision']): Promise<boolean> {
     let had = false;
     const done = await this.deps.state.update(SETTINGS_PROPOSALS_STATE, current => {
       const held = current ?? EMPTY;
-      had = held.proposals.some(entry => entry.project === project);
+      had = held.proposals.some(
+        entry => entry.project === project && (reviewed === undefined || entry.proposal.revision === reviewed),
+      );
       return had ? { ...held, proposals: held.proposals.filter(entry => entry.project !== project) } : held;
     });
     if (!done.ok) throw new Error(DAMAGED);

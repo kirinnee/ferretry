@@ -1,4 +1,12 @@
 import type { TailEvent, TailFeed, TailRecord } from '../tail/feed.ts';
+import type {
+  TailAfterView,
+  TailAroundView,
+  TailBefore,
+  TailOlderResult,
+  TailPageView,
+  TailRecordView,
+} from '../tail/older.ts';
 import type { FerretId } from '../ids.ts';
 import type { TailDelivery } from '../tail/delivery.ts';
 
@@ -13,6 +21,14 @@ export interface FerretTailView {
   subscribe(listener: (event: TailEvent) => void): () => void;
 }
 
+/** What the ferrets port publishes of the process proof. */
+export interface TailProcess {
+  /** One bracket step for this ferret; `true` when the process was read the same on both sides of a fence that was answered. */
+  observe(ferret: FerretId): Promise<boolean>;
+  /** The process proved to have written this transcript row, or `undefined` (not proved, never "none"). */
+  processOf(ferret: FerretId, record: Pick<TailRecord, 'version' | 'source'>): string | undefined;
+}
+
 /** The conversation, published to the plugins that read a ferret's conversation as it grows (Voice, Conversation, Device Sync). */
 export interface TailApi {
   /**
@@ -23,6 +39,38 @@ export interface TailApi {
   readonly tailFeed?: TailFeed;
   /** Additive (FT-7b): the synchronous view of one ferret's tail, or `undefined` when it has none. Absent until the mirror is wired. */
   readonly tailView?: (ferret: FerretId) => FerretTailView | undefined;
+  /**
+   * Additive (FT-25, old rows): the newest `max` (1 to 50) records BEFORE a version, oldest first, read from the Tail's log, so it
+   * reaches past the window and answers for a ferret that has no tail attached any more (an ended one). No version: the newest.
+   * Never an empty page for a log that did not answer: a failure comes back with its word and its sentence. Absent until the
+   * daemon has wired its mirror.
+   */
+  readonly tailPage?: (
+    ferret: FerretId,
+    before: TailBefore | undefined,
+    max: number,
+  ) => Promise<TailOlderResult<TailPageView>>;
+  /** Additive (FT-25): the next `max` (1 to 50) records AFTER a version or a record id, oldest first: the mirror image of `tailPage`. */
+  readonly tailAfter?: (ferret: FerretId, after: TailBefore, max: number) => Promise<TailOlderResult<TailAfterView>>;
+  /**
+   * Additive (FT-25): the rows around the line of transcript file `identity` that STARTS at `offset`, with `before` (1 to 25) rows
+   * below it and `after` (0 to 25) above. A place the log does not hold is the failure `unknown-place`, never the nearest row.
+   */
+  readonly tailAround?: (
+    ferret: FerretId,
+    place: { readonly identity: string; readonly offset: number },
+    before: number,
+    after: number,
+  ) => Promise<TailOlderResult<TailAroundView>>;
+  /**
+   * Additive (tail proof identity): which harness PROCESS wrote a transcript row, proved by brackets of identical process-identity reads
+   * around two fences of the Tail host (see `tail/lib/process-spans.ts`), bound to the SAME attachment, the same proved source file and the same source generation (a row of another source, imported after an attach, or ingested again after the file changed under the same path, is never inside an earlier span). `observe` takes one bracket step (call it when the answer
+   * is needed: there is no timer); `processOf` answers `undefined` for anything not proved, a row of another source (a pane, a protocol
+   * echo) and a ferret placed on another machine. It is in memory: a restart forgets it, and later rows are proved again.
+   */
+  readonly tailProcess?: TailProcess;
+  /** Additive (FT-25): one record whole by id, from the log; the stored words, which may be a cut text (it says so). */
+  readonly tailRecord?: (ferret: FerretId, recordId: string) => Promise<TailOlderResult<TailRecordView>>;
   /**
    * Additive (FT-A2c): the Mailbox gives Ferrets the way to put one tail attempt on a channel (the MCP server's push, the
    * pane). The latest one stands until its returned function is called. Absent until the daemon has wired the Tail host's send.

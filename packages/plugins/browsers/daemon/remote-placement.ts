@@ -23,7 +23,16 @@ export function remotePlacements(config: BrowsersConfig | undefined): ReadonlyMa
   const placements = new Map<string, string>();
   for (const [identity, setting] of Object.entries(config?.identities ?? {}))
     if (isRemoteBrowserMachine(setting.machine))
-      placements.set(identity, JSON.stringify({ machine: setting.machine, proxy: setting.proxy ?? config?.proxy }));
+      placements.set(
+        identity,
+        JSON.stringify({
+          machine: setting.machine,
+          proxy: setting.proxy ?? config?.proxy,
+          direct: setting.proxyDirect,
+          pool: setting.pool,
+          proxyMode: setting.proxyMode,
+        }),
+      );
   return placements;
 }
 

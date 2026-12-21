@@ -4,7 +4,7 @@
  * timeline — the way a poll sees them when the agent's record and the daemon's confirmation arrive a
  * few hundred milliseconds apart, in either order, on a local or a relayed carrier.
  *
- * Nothing here reads a network: the transcript is a daemon log string, the ledger is records in memory,
+ * Nothing here reads a network: the conversation log holds typed rows, the ledger is records in memory,
  * and the hand-off document a turn-file send points at is answered by a fake source after `?read=` ms.
  *
  * Parameters (all optional):
@@ -34,7 +34,9 @@ import { queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-ma
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
+import { timedRow } from '../../../support/chat-log-rows.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { placeLedgerRows } from '../../../../app/chat/ledger-placement.ts';
@@ -57,13 +59,6 @@ const note = params.get('note') === '1';
 const SESSION = 'mvhand0v-5e7d0b1e';
 const STATE = `/home/owner/.ferretry/state/sessions/${SESSION}`;
 const daemon = daemonConnection('daemon-handover');
-
-const clock = (at: number): string => new Date(at).toISOString().slice(11, 19);
-/** One daemon log record: `[HH:MM:SS] role/kind: first line`, later lines indented four spaces. */
-const logLine = (at: number, role: string, text: string): string => {
-  const [first = '', ...rest] = text.split('\n');
-  return [`[${clock(at)}] ${role}/message: ${first}`, ...rest.map(line => `    ${line}`)].join('\n');
-};
 
 const sentAt = Date.now() - (stuck === null ? 1_000 : 30_000);
 const recordAt = sentAt + 400;
@@ -138,17 +133,14 @@ const sends = ((): readonly Send[] => {
   return [{ marker: 'Ship the retry fix', record: { ...base, sendId: 'send-direct', path: 'direct', message }, row }];
 })();
 
-/** The row the harness writes: Claude wraps a pasted multi-line message, Codex never does. */
-const harnessRow = (text: string): string =>
-  harness === 'claude' && text.includes('\n') ? `<pasted_content id="p1">\n${text}\n</pasted_content>` : text;
+/** The producer has already removed a harness's pasted-content wrapper. */
 const landedRow = (): string =>
-  path === 'merged' ? 'Check the deploy logsand the error budget' : harnessRow(sends[0]?.row ?? '');
-
+  path === 'merged' ? 'Check the deploy logsand the error budget' : (sends[0]?.row ?? '');
 const PRIOR = [
-  logLine(sentAt - 120_000, 'user', 'Why is the build red?'),
-  logLine(sentAt - 90_000, 'assistant', 'Two tests time out on CI. The retry flag should stabilise them.'),
-].join('\n');
-const LANDED = `${PRIOR}\n${logLine(recordAt, 'user', landedRow())}`;
+  timedRow(1, 'user', 'Why is the build red?', sentAt - 120_000),
+  timedRow(2, 'assistant-text', 'Two tests time out on CI. The retry flag should stabilise them.', sentAt - 90_000),
+];
+const LANDED = [...PRIOR, timedRow(3, 'user', landedRow(), recordAt)];
 /** The note's hand-off: queued just after the send, drained only after the agent's first tool call. */
 const NOTE_TURN = 10;
 const NOTE_NAME = `turn-${String(NOTE_TURN).padStart(3, '0')}`;
@@ -160,12 +152,26 @@ const NOTE_MESSAGE = [
 const queuedAt = recordAt + 200;
 const toolAt = recordAt + 4_000;
 const WORKING = [
-  LANDED,
-  `[${clock(toolAt)}] assistant/tool-call: Bash({"command":"gh run rerun --failed","description":"Re-run the failed CI jobs"})`,
-  `[${clock(toolAt)}] tool/tool-result: ✓ Requested a rerun of the failed jobs`,
-  logLine(queuedAt, 'user', turnFileInstruction(`${STATE}/turns/${NOTE_NAME}.md`)),
-].join('\n');
-const REPLIED = `${note ? WORKING : LANDED}\n${logLine(note ? toolAt + 2_000 : recordAt + 2_000, 'assistant', 'On it — re-running CI with the retry flag now.')}`;
+  ...LANDED,
+  timedRow(
+    4,
+    'tool-call',
+    JSON.stringify({ command: 'gh run rerun --failed', description: 'Re-run the failed CI jobs' }),
+    toolAt,
+    { tool: { id: 'rerun', name: 'Bash' } },
+  ),
+  timedRow(5, 'tool-result', '✓ Requested a rerun of the failed jobs', toolAt, { tool: { id: 'rerun', name: 'Bash' } }),
+  timedRow(6, 'user', turnFileInstruction(`${STATE}/turns/${NOTE_NAME}.md`), queuedAt),
+];
+const REPLIED = [
+  ...(note ? WORKING : LANDED),
+  timedRow(
+    7,
+    'assistant-text',
+    'On it — re-running CI with the retry flag now.',
+    note ? toolAt + 2_000 : recordAt + 2_000,
+  ),
+];
 const noteSend: LedgerSendRecord = {
   sendId: 'instructions-1cf9802d',
   acceptedAt: new Date(queuedAt - 100).toISOString(),
@@ -199,7 +205,7 @@ const delivered = (record: LedgerSendRecord): LedgerSendRecord => ({
 
 interface Stage {
   readonly name: string;
-  readonly log: string;
+  readonly log: readonly ChatLogRow[];
   readonly sends: readonly LedgerSendRecord[];
 }
 const pending = sends.map(send => send.record);
@@ -326,10 +332,7 @@ function Scene() {
       for (const timer of [...timers, end]) clearTimeout(timer);
     };
   }, []);
-  const entries = useMemo(
-    () => placeLedgerRows(transcriptEntriesFromLog(stage.log, Date.now() + 60_000), stage.sends),
-    [stage],
-  );
+  const entries = useMemo(() => placeLedgerRows(conversationEntries(stage.log), stage.sends), [stage]);
   return (
     <HandoffSourceProvider source={source}>
       <div className="scene-chat" data-stage={stage.name}>

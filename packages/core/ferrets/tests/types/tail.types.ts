@@ -109,7 +109,8 @@ export function tailV2TypeChecks(
     recordId: 'r1',
     kind: 'tool-result',
     text: 'head…',
-    source: { via: 'transcript', file: 'a.jsonl', offset: 10, length: 70000 },
+    clipped: 70000,
+    source: { via: 'transcript', identity: '0123456789abcdef', offset: 10, length: 70100 },
     seenVia: ['protocol', 'transcript'],
   }) satisfies UnifiedRecord;
   // @ts-expect-error the version is the tail log's to assign, not the translator's

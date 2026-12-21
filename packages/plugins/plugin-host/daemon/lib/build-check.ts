@@ -66,7 +66,7 @@ const CODE_RUNNING_BUILTINS: ReadonlySet<string> = new Set([
 const PROGRAM_STARTING_BUILTINS: ReadonlySet<string> = new Set(['child_process', 'cluster']);
 
 /** A module that is part of Bun (`node:os`, `os`, `bun:sqlite`): not a file of anybody's. */
-const builtin = (specifier: string): boolean => specifier.startsWith('bun:') || isBuiltin(specifier);
+export const builtinModule = (specifier: string): boolean => isBuiltin(specifier);
 const bare = (specifier: string): string => specifier.replace(/^node:/u, '');
 /** A builtin that runs what it is handed. */
 const runsCode = (specifier: string): boolean => CODE_RUNNING_BUILTINS.has(bare(specifier));
@@ -143,7 +143,7 @@ export function outputProblem(
   startsProgramsDeclared = false,
 ): string | undefined {
   for (const specifier of imports)
-    if (!builtin(specifier))
+    if (!builtinModule(specifier))
       return `the built file still imports ${JSON.stringify(specifier)}, which the build did not resolve, so it would load from outside the approved copy when it runs`;
   if (IMPORT_ATTRIBUTE.test(text))
     return 'the built file imports a file with an import attribute (`with { type: … }`) that the build did not resolve, so it would load from outside the approved copy when it runs';
@@ -162,7 +162,7 @@ export function outputProblem(
     const literal = call[2];
     if (literal === undefined)
       return `the built file loads a module by a name only known when it runs (import, require); ${DECLARE}`;
-    if (!builtin(literal) || runsCode(literal))
+    if (!builtinModule(literal) || runsCode(literal))
       return `the built file loads ${JSON.stringify(literal)} when it runs, which is not part of what you approve; ${DECLARE}`;
   }
   if (importsBunName(text, BUN_CODE_NAMES))

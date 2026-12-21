@@ -5,7 +5,7 @@ import {
   type LoginObservation,
   type SignInId,
   type SurfaceKind,
-  TASK_PLAN_TERMINAL_TOOLS,
+  GRANT_TERMINAL_TOOLS,
   type TwoFactorId,
 } from './borrowed.ts';
 import { type InputRequestField, type LoginObserverBy, ownerTapped } from './wire.ts';
@@ -27,7 +27,7 @@ import type { InputTarget, InputTargetFacts } from '../../../contract/index.ts';
  *   (which starts the count again) when it did not. In a terminal, written AT THE WRITE when the ferret had not acted
  *   on a terminal since the card was raised: `true` only into sudo, su or doas the kernel proved setuid root, echo
  *   off, in line mode ({@link rootPromptProved}), `false` into anything else. A terminal "moving on" is not asked: the
- *   ferret can steer the screen, and the setuid proof is the gate. A plan fill, a rule fill or the admin token's
+ *   ferret can steer the screen, and the setuid proof is the gate. A rule fill or the admin token's
  *   delivery never writes it, so only this fact counts toward a standing rule's history (sign-in-rules/eligibility.ts).
  *
  * THE FERRET CAN STEER WHAT A PAGE OR SCREEN SHOWS (it can navigate, clear the screen, click "Continue"), so a fact
@@ -56,6 +56,11 @@ export interface LoginFactSink {
    * gone, is another account's or holds no seed is ignored. Absent: nothing is kept.
    */
   checkedByUse?(account: AccountId, factor: TwoFactorId, worked: boolean): Promise<void>;
+  /**
+   * A saved password was typed for this account at a place that is none of its sign-ins (the owner picked it by hand):
+   * one use, by whom and where, never a value. Absent: nothing is kept.
+   */
+  usedPassword?(account: LoginEntryId, use: { readonly by: string; readonly where: string }): Promise<void>;
 }
 
 /** The daemon's own looks at a target after a submit. Each answers `undefined` when it cannot tell. */
@@ -118,16 +123,24 @@ export interface LoginDelivery {
   readonly deliveredAt: number;
   /**
    * Who filled it (`observerByOf`): the owner's tap from a paired `device`, the machine's admin token (`host`), a
-   * task-plan line or a rule. Only a `device` tap writes `tapped`; absent is never one.
+   * rule. Only a `device` tap writes `tapped`; absent is never one.
    */
   readonly by?: LoginObserverBy;
+  /**
+   * Whether the saved account SUPPLIED the password that landed (false: the owner typed it and the account gave only the
+   * username). A password use is recorded only for the account that supplied or was saved with it. Absent: it did.
+   */
+  readonly accountPassword?: boolean;
 }
 
-/** A one-time code the DAEMON made from a saved 2FA key and typed, then submitted: did it go through? */
+/**
+ * A one-time code typed and submitted, whether the DAEMON made it from a saved 2FA key or the owner typed it: did it go
+ * through? `account` and `factor` are present only for a code made from a saved key (they are what a verdict is kept on).
+ */
 export interface CodeDelivery {
   readonly sessionId: string;
-  readonly account: AccountId;
-  readonly factor: TwoFactorId;
+  readonly account?: AccountId;
+  readonly factor?: TwoFactorId;
   readonly target: InputTarget;
   /** The facts the code was typed on: the page's document, or the terminal's prompt line. */
   readonly facts: InputTargetFacts;
@@ -270,7 +283,7 @@ function rootPromptProved(facts: InputTargetFacts): boolean {
     facts.echo === 'off' &&
     facts.recognisedConsumer &&
     facts.trustedProgram === true &&
-    (TASK_PLAN_TERMINAL_TOOLS as readonly string[]).includes(facts.program)
+    (GRANT_TERMINAL_TOOLS as readonly string[]).includes(facts.program)
   );
 }
 
@@ -282,6 +295,10 @@ export function maskedAt(facts: InputTargetFacts, fields: readonly InputRequestF
   const typed = facts.fields.filter(field => secret.has(field.fieldId));
   return typed.length > 0 && typed.every(field => field.field.tag === 'input' && field.field.type === 'password');
 }
+
+/** Who typed it: `you` for the owner (their tap, or the machine's admin token), else the ferret session's id. */
+const usedBy = (delivery: LoginDelivery): string =>
+  delivery.by === 'device' || delivery.by === 'host' ? 'you' : delivery.sessionId;
 
 export class LoginObserver {
   /** The last time the ferret drove a terminal or a page, per session. */
@@ -451,15 +468,26 @@ export class LoginObserver {
     const base = { at: place, surface, identity } as const;
     const codeField = delivery.fields.some(field => field.sensitivity === 'code' || field.sensitivity === 'private');
     const passwordField = delivery.fields.some(field => field.sensitivity === 'secret');
+    const passwordUse = passwordField && delivery.accountPassword !== false;
     if (codeField) this.codeSeen(delivery, place);
     const signIn = delivery.signIn;
-    if (signIn === undefined) return;
+    if (signIn === undefined) {
+      // An account picked by hand at a place with no matching sign-in: no sign-in fact is kept (no steering, no echo
+      // looks), but the password typed is still one use of the account, by whom and at the observed destination.
+      if (passwordUse && delivery.login !== undefined)
+        await this.ports.sink
+          .usedPassword?.(delivery.login, { by: usedBy(delivery), where: place })
+          .catch(() => undefined);
+      return;
+    }
     const masked = maskedAt(delivery.facts, delivery.fields);
     const tapped = this.terminalTap(delivery, masked, passwordField);
     await this.record(signIn, {
       ...base,
       ...(masked === undefined ? {} : { masked }),
       ...(tapped === undefined ? {} : { tapped }),
+      // A password was typed: that is one use of the account, by the owner (their tap, or the machine's admin token) or by the ferret session.
+      ...(passwordUse ? { by: usedBy(delivery) } : {}),
     });
     if (!delivery.submitted || !passwordField) return;
     const waiting: Awaiting = { delivery, place, at: delivery.deliveredAt, settled: false };
@@ -476,7 +504,7 @@ export class LoginObserver {
 
   /**
    * Whether this terminal write is one of the owner's own taps toward a standing rule's history, or `undefined` when it
-   * says nothing: not a terminal, not the owner's device (a plan, a rule, the admin token), no password typed, or the
+   * says nothing: not a terminal, not the owner's device (a rule, the admin token), no password typed, or the
    * ferret acted on a terminal since the card was raised. Decided from the facts of the write itself.
    */
   private terminalTap(delivery: LoginDelivery, masked: boolean | undefined, password: boolean): boolean | undefined {
@@ -486,7 +514,7 @@ export class LoginObserver {
   }
 
   /**
-   * CHECKED BY USE: whether a code Ferretry made went through, from the daemon's own looks and nothing the ferret
+   * CHECKED BY USE: whether a submitted code (one Ferretry made, or one the owner typed) went through, from the daemon's own looks and nothing the ferret
    * said. A page: a new document within {@link NAVIGATION_WINDOW_MS} is `true`, none is `false`. A terminal: at the end
    * of that window, the same prompt line again is `false`, any other line is `true`. Kept on the key and answered;
    * `undefined`, with nothing kept, when it cannot tell or the ferret acted on that kind of surface since the write.
@@ -501,7 +529,8 @@ export class LoginObserver {
           ? await this.promptLeft(typed, typed.facts.promptLine)
           : undefined;
     if (worked === undefined || this.tainted(typed.sessionId, kind, typed.deliveredAt)) return undefined;
-    await this.ports.sink.checkedByUse?.(typed.account, typed.factor, worked).catch(() => undefined);
+    if (typed.account !== undefined && typed.factor !== undefined)
+      await this.ports.sink.checkedByUse?.(typed.account, typed.factor, worked).catch(() => undefined);
     return worked;
   }
 

@@ -69,9 +69,11 @@ describe('Transcript compaction', () => {
       tokensAfter: 38_000,
     });
     mounted = await mount(<Transcript daemonId="d" entries={entries} live={live} sessionId="s" />);
-    const rows = [...mounted.container.querySelector('.fy-transcript-content')!.children].map(
-      node => node.getAttribute('data-compaction') ?? node.textContent,
-    );
+    const rows = [
+      ...mounted.container.querySelectorAll(
+        '.fy-transcript-content [data-transcript-kind], .fy-transcript-content [data-compaction]',
+      ),
+    ].map(node => node.getAttribute('data-compaction') ?? node.textContent);
     expect(rows.indexOf('done')).toBe(1);
     expect(mounted.container.textContent).toContain('412k → 38k');
   });

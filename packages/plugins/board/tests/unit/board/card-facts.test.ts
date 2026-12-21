@@ -22,95 +22,11 @@ const T1 = '2026-10-30T10:01:00.000Z';
 const T2 = '2026-10-30T10:02:00.000Z';
 const T3 = '2026-10-30T10:03:00.000Z';
 
-const created: TaskEvent = { seq: 1, at: T1, actor: lead, type: 'created', laneId: 'todo' };
-const moved = (
-  seq: number,
-  at: string,
-  to: string,
-  extra: Partial<Extract<TaskEvent, { type: 'moved' }>> = {},
-): TaskEvent => ({
-  seq,
-  at,
-  actor: lead,
-  type: 'moved',
-  from: 'todo',
-  to,
-  backward: false,
-  reason: null,
-  ...extra,
-});
-
+const created: TaskEvent = { seq: 1, at: T1, actor: lead, type: 'created', laneId: 'new' };
 describe('a card’s facts', () => {
   it('should read none from a card a test built by hand and from an empty history', () => {
     should(factsOf({})).equal(NO_FACTS);
     should(factsFromHistory([])).eql(NO_FACTS);
-  });
-
-  it('should land a card by its created, moved, reopened and refiled events', () => {
-    should(factsFromHistory([created]).landed).eql({ laneId: 'todo', seq: 1 });
-    should(factsFromHistory([created, moved(2, T2, 'implement')]).landed).eql({ laneId: 'implement', seq: 2 });
-    should(
-      factsFromHistory([
-        created,
-        {
-          seq: 2,
-          at: T2,
-          actor: owner,
-          type: 'reopened',
-          from: 'closed',
-          to: 'plan',
-          reason: 'no',
-          ask: { text: 'no', source: 'owner' },
-        },
-      ]).landed,
-    ).eql({ laneId: 'plan', seq: 2 });
-    should(
-      factsFromHistory([
-        created,
-        {
-          seq: 2,
-          at: T2,
-          actor: owner,
-          type: 'refiled',
-          fromProject: PROJECT,
-          toProject: PROJECT,
-          toLane: 'doing',
-          reason: null,
-        },
-      ]).landed,
-    ).eql({ laneId: 'doing', seq: 2 });
-  });
-
-  it('should remember the latest send-back, and never count a forward or an automatic move', () => {
-    const back = moved(3, T3, 'todo', { backward: true, reason: 'again' });
-    const earlier = moved(4, T2, 'todo', { backward: true, reason: 'older clock' });
-    const automatic = moved(5, T3, 'todo', {
-      backward: true,
-      reason: 'ci',
-      auto: true,
-      trigger: 'ci.green',
-      actor: daemon,
-    });
-
-    should(factsFromHistory([created, moved(2, T2, 'implement')]).sentBackAt).be.null();
-    should(factsFromHistory([created, back]).sentBackAt).equal(T3);
-    should(factsFromHistory([created, back, earlier]).sentBackAt).equal(T3);
-    should(factsFromHistory([created, automatic]).sentBackAt).be.null();
-    should(
-      factsFromHistory([
-        created,
-        {
-          seq: 2,
-          at: T2,
-          actor: owner,
-          type: 'reopened',
-          from: 'closed',
-          to: 'plan',
-          reason: 'no',
-          ask: { text: 'no', source: 'owner' },
-        },
-      ]).sentBackAt,
-    ).equal(T2);
   });
 
   it('should remember whether the last refile to Unfiled was a person’s, and ignore a refile elsewhere', () => {
@@ -121,7 +37,7 @@ describe('a card’s facts', () => {
       type: 'refiled',
       fromProject: PROJECT,
       toProject: toProject as never,
-      toLane: 'todo',
+      toLane: 'new',
       reason: null,
     });
 
@@ -264,7 +180,7 @@ describe('a card’s facts', () => {
   });
 
   it('should be what a built card holds for its history', () => {
-    const card = boardTask({ history: [created, moved(2, T2, 'implement')] });
+    const card = boardTask({ history: [created, { seq: 2, at: T2, actor: lead, type: 'note', text: 'hi' }] });
 
     should(card.facts).eql(factsFromHistory(card.history));
   });

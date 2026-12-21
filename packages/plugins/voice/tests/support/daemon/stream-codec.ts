@@ -28,13 +28,20 @@ const strongPacket = (): Uint8Array => Uint8Array.of(2);
 /** One uplink unit of a class, as a phone sends it: a voice or silence, a control, the nonce it last saw. */
 export const uplink = (
   linkClass: LinkClass,
-  options: { loud?: boolean | 'strong'; control?: StreamControl; echo?: string | undefined; heard?: boolean } = {},
+  options: {
+    loud?: boolean | 'strong';
+    control?: StreamControl;
+    echo?: string | undefined;
+    heard?: boolean;
+    preRoll?: boolean;
+  } = {},
 ): Uint8Array =>
   encodeUplinkUnit(linkClass, {
     packet: options.loud === 'strong' ? strongPacket() : options.loud === true ? loudPacket() : quietPacket(),
     control: options.control ?? 'none',
     echo: options.echo,
     ...(options.heard === true ? { heard: true } : {}),
+    ...(options.preRoll === true ? { preRoll: true } : {}),
   });
 
 export interface FakeCodecs extends CodecPort {

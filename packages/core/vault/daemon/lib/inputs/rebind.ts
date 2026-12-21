@@ -20,7 +20,7 @@ import { digestValue } from './digest.ts';
  * - a terminal: the same pane, the same program (pid, process group, name and argv), the same echo, the same prompt
  *   line, the same PROVED program (or the same lack of one), whether every process of the group is one known to ask
  *   for a secret and whether every one runs setuid root. Only the cursor row may change.
- * - the secret store: the same name. Whether it already holds a value may change; the card's risk says so.
+ * - the secret store: the same name at the same scope. Whether it already holds a value may change; the card's risk says so.
  *
  * Keyed like every digest here (`digest.ts`): it is compared, never shown.
  */
@@ -48,7 +48,12 @@ export function bindingOf(facts: InputTargetFacts): string {
       recognisedConsumer: facts.recognisedConsumer,
       trustedProgram: facts.trustedProgram === true,
     });
-  return digestValue({ kind: facts.kind, name: facts.name });
+  return digestValue({
+    kind: facts.kind,
+    name: facts.name,
+    scope: facts.scope ?? null,
+    scopeId: facts.scopeId ?? null,
+  });
 }
 
 type FieldAttributes = Extract<InputTargetFacts, { readonly kind: 'page' }>['fields'][number]['field'];

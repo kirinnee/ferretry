@@ -6,10 +6,10 @@
 import { describe, expect, test } from 'bun:test';
 import { createConfigFiles } from '../../../../core/kernel/host/config/service.ts';
 import { createMemoryHostFs } from '../../../../core/kernel/host/state/memory-fs.ts';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { FakeVault, FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '../../../../core/kernel/testing/index.ts';
 import type { Clock, ConfigFileDef, Log } from '@ferretry/kernel/contract';
-import { PROXIES_CONFIG, ProxiesPort } from '../../contract/index.ts';
+import { PROXIES_CONFIG, ProxiesPort, ProxiesFileSchema } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 
 const clock: Pick<Clock, 'nowMs' | 'after' | 'every'> = {
@@ -83,7 +83,7 @@ describe('the Proxies port', () => {
       plugins: [daemon],
       ...(config === undefined ? {} : { config: { 'proxies.yaml': config } }),
       vault,
-      fakes: { vault: new FakeVault() },
+      fakes: { vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     });
     return { host, api: host.provided(ProxiesPort) };
   }
@@ -128,4 +128,48 @@ describe('the Proxies port', () => {
     expect(api.machine()).toEqual({ via: 'off', onDown: 'stop', scope: ['ferrets'] });
     await host.stop();
   });
+});
+
+test('a worker browser needs no approval for an entry without a sign-in, and an off/on/off change invalidates the old direct launch', async () => {
+  // Arrange
+  const host = await testHost({
+    plugins: [daemon],
+    fakes: { vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    config: { 'proxies.yaml': { pool: { plain: { url: 'http://plain.test:8080' } }, machine: { via: 'plain' } } },
+  });
+  try {
+    // Act
+    const choice = await host.provided(ProxiesPort).workerProxy?.('worker-name');
+    // Assert
+    expect(choice?.proxy?.url).toBe('http://plain.test:8080');
+    expect(choice?.proxy?.credentials).toBeUndefined();
+    const pool = { plain: { url: 'http://plain.test:8080' } };
+    host.setConfig('proxies.yaml', ProxiesFileSchema.parse({ pool }));
+    const direct = await host.provided(ProxiesPort).workerProxy?.('worker-name');
+    host.setConfig('proxies.yaml', ProxiesFileSchema.parse({ pool, machine: { via: 'plain' } }));
+    host.setConfig('proxies.yaml', ProxiesFileSchema.parse({ pool }));
+    expect(direct?.valid()).toBe(false);
+  } finally {
+    await host.stop();
+  }
+});
+
+test('turning Access off does not disable the existing host proxy forwarder', async () => {
+  // Arrange
+  const host = await testHost({
+    plugins: [daemon],
+    fakes: { vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    config: { 'proxies.yaml': { pool: { plain: { url: 'http://plain.test:8080' } }, machine: { via: 'plain' } } },
+  });
+  try {
+    // Act
+    const api = host.provided(ProxiesPort);
+    const environment = await api.ferretEnvironment();
+    // Assert
+    expect(api.machine().via).toBe('plain');
+    expect(environment.HTTP_PROXY).toBeDefined();
+    expect((await api.workerProxy?.('worker-name'))?.proxy?.credentials).toBeUndefined();
+  } finally {
+    await host.stop();
+  }
 });

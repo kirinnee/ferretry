@@ -44,6 +44,9 @@ describe('XX the user-manager environment', () => {
     const managers = managerEnvironment(FULL);
     // tmux: a limited pane's first program is `systemd-run --user`, and a pane sees only what its tmux server and client hold.
     for (const program of [
+      '/usr/bin/gjs',
+      '/nix/store/x-gjs/bin/gjs',
+      '/usr/bin/security',
       'systemctl',
       '/usr/bin/systemctl',
       'systemd-run',

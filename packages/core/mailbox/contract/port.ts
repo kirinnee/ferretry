@@ -41,7 +41,20 @@ export interface MailboxRefusal {
 export type MailboxCaller =
   | { readonly kind: 'owner' }
   | { readonly kind: 'ferret'; readonly ferret: FerretId }
-  | { readonly kind: 'warden'; readonly delivery?: 'live-lead' }
+  | {
+      readonly kind: 'warden';
+      readonly delivery?: 'live-lead';
+      /**
+       * The EPISODE this message tells (a stable name the Warden gives one fact: a pull request's head that conflicts, a check
+       * hung on a head, a base head that fails a check). The Mailbox commits AT MOST ONE message per episode, to ANY ferret,
+       * ever (within {@link EPISODE_RETENTION_DAYS} days): the episode is claimed durably before anything of the send is
+       * written, and a second send of it, to this ferret or another, is refused `episode_told` with nothing written or typed.
+       * A claim is given back only when the send path refused before committing anything AND the Mailbox holds no trace of
+       * the send; anything uncertain keeps it (a lost notice, never a second one). A repeat of the SAME ferret and send id
+       * answers the first send, as every repeat does. `episode_unavailable`: the claim could not be made (nothing sent).
+       */
+      readonly episode?: string;
+    }
   | { readonly kind: 'agenda' }
   | { readonly kind: 'loops' }
   | { readonly kind: 'terminals' };
@@ -130,3 +143,12 @@ export interface MailboxApi extends MailboxQueueApi {
 
 /** What the Mailbox serves: its queue and the send path. */
 export const MailboxPort = definePort<MailboxApi>('mailbox');
+
+/** How long the Mailbox keeps an episode's claim (see {@link MailboxCaller}): an episode still true past it may be told once more. */
+export const EPISODE_RETENTION_DAYS = 90;
+/** The most episode claims kept: past it (once old claims are dropped) a NEW episode is refused, never an old claim forgotten. */
+export const MAX_EPISODE_CLAIMS = 10_000;
+/** The refusal of a second message of one episode (see {@link MailboxCaller}). */
+export const EPISODE_TOLD = 'episode_told';
+/** The refusal of an episode send whose claim could not be made (a damaged file, the cap): nothing was sent. */
+export const EPISODE_UNAVAILABLE = 'episode_unavailable';

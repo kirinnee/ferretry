@@ -5,6 +5,7 @@ export * from './port.ts';
 export * from './sign-in-approval-keys.ts';
 export * from './sign-in-strength.ts';
 export * from './sign-in-tool.ts';
+export * from './ssh-agents.ts';
 export * from './slots.ts';
 export * from './wire.ts';
 export * from './words.ts';

@@ -163,6 +163,23 @@ describe('a ferret whose terminal vanished', () => {
     expect(fleet.settled).toEqual([]);
   });
 
+  it("is never asked about for a ferret on a linked machine: its pane is not on this machine, and its end is that machine's to say", async () => {
+    const fleet = await watched('working', 'waiting');
+    // A linked record names the runner key of the daemon's own, but holds no folder and no pane here.
+    const linked = fleet.record as { machine?: string; machineFolder?: string; folder?: string };
+    delete linked.folder;
+    linked.machine = 'h1';
+    linked.machineFolder = 'work';
+    fleet.runner.reboot();
+
+    await fleet.tick();
+    await fleet.sweep();
+
+    expect(fleet.runner.goneAsked).toEqual([]);
+    expect(fleet.settled).toEqual([]);
+    expect(fleet.settledExits).toEqual([]);
+  });
+
   it('is not asked about by the sweep once the registry says it is stopped', async () => {
     const fleet = await watched();
     fleet.runner.reboot();

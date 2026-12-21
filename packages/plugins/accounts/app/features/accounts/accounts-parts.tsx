@@ -20,6 +20,8 @@ type Took = Promise<boolean>;
 export interface AccountOps {
   readonly putAccount: (id: AccountId, body: PutAccountRequest) => Took;
   readonly removeAccount: (id: AccountId) => Took;
+  readonly archive: (id: AccountId) => Took;
+  readonly unarchive: (id: AccountId) => Took;
   readonly addSignIn: (id: AccountId, body: AddSignInRequest) => Took;
   readonly putSignIn: (id: SignInId, body: PutSignInRequest) => Took;
   readonly removeSignIn: (id: SignInId) => Took;

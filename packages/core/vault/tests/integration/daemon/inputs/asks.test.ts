@@ -13,6 +13,8 @@ import {
 import type { InputCaller, InputCard } from '../../../../daemon/lib/inputs/ports.ts';
 import type { AgendaId } from '../../../../daemon/lib/inputs/wire.ts';
 import { inputRequestService, RAISE, SESSION } from '../../../unit/daemon/inputs/support.ts';
+import { account, page, pageField, site } from '../../../unit/daemon/inputs/grant-fixtures.ts';
+import { OWNER, world } from '../../../unit/daemon/inputs/world.ts';
 
 const card = (requestId: string, over: Partial<InputCard> = {}): InputCard => ({
   requestId,
@@ -410,11 +412,80 @@ describe('InputAgentNotifierAdapter', () => {
     expect(told[0]?.text).not.toContain(VALUE);
   });
 
+  it('tells the ferret each follow-up about a card under its own send id, so one told when the card ended never swallows it', async () => {
+    const { asks, told } = telling();
+    const notifier = new InputAgentNotifierAdapter(asks);
+    await notifier.tell(SESSION_ID, 'A3' as AgendaId, 'A3 was answered and typed.');
+    await notifier.tell(SESSION_ID, 'A3' as AgendaId, 'the code was not accepted. Wait on A4.', 'rejected:A4');
+    await notifier.tell(SESSION_ID, 'A3' as AgendaId, 'stopped asking for codes.', 'stopped');
+    expect(told.map(entry => entry.sendId)).toEqual([
+      inputTellSendId(SESSION_ID, 'A3' as AgendaId),
+      inputTellSendId(SESSION_ID, 'A3' as AgendaId, 'rejected:A4'),
+      inputTellSendId(SESSION_ID, 'A3' as AgendaId, 'stopped'),
+    ]);
+    expect(new Set(told.map(entry => entry.sendId)).size).toBe(3);
+  });
+
   it('does not tell a ferret whose own session ended: nobody is there to read it', async () => {
     const { asks, told } = telling();
     const { service } = inputRequestService({ notifier: new InputAgentNotifierAdapter(asks) });
     await service.raise(SESSION, RAISE);
     await service.sessionEnded(SESSION);
     expect(told).toEqual([]);
+  });
+});
+
+describe('a code the site refuses, told through the real notifier over an Asks that dedups by send id', () => {
+  const KEY = {
+    id: 'tf_0000000000a1',
+    kind: 'totp',
+    label: 'App',
+    addedAt: '2026-10-01T00:00:00.000Z',
+    addedBy: 'owner',
+    automatic: true,
+    params: { algorithm: 'SHA1', digits: 6, period: 30 },
+  } as const;
+
+  it('tells the ferret to wait on the new card and, at the third rejection, to stop; the owner is handed the page', async () => {
+    const store = new StubAsksV2Store();
+    const asks = store.view('vault');
+    const told: Array<{ text: string; sendId: string }> = [];
+    const recording = {
+      tell: async (ferret: string, text: string, sendId: string) => {
+        const result = (await asks.tell?.(ferret, text, sendId)) ?? 'known';
+        if (result === 'queued') told.push({ text, sendId });
+        return result;
+      },
+    };
+    const w = world({
+      facts: page({}, [pageField('code')]),
+      accounts: { accounts: [account({ factors: [KEY] as never })], signIns: [site()] },
+      notifier: new InputAgentNotifierAdapter(recording),
+      handOver: (session, key, line) =>
+        new InputAsksAdapter(asks, { promptOf: async () => undefined }).handOver(session, key, line),
+    });
+    w.state.codeWorked = false;
+    await w.service.raise(SESSION, {
+      target: { kind: 'page', key: 'app' },
+      prompt: 'GitHub asks for the code',
+      fields: [{ id: 'code', label: 'Code', sensitivity: 'code', element: { kind: 'selector', selector: '#otp' } }],
+      submit: 'owner-default',
+    });
+    for (let round = 0; round < 3; round += 1) {
+      const request = await w.pending();
+      await w.service.deliver(SESSION, request.id, w.send(request, { entry: 'GITHUB', factor: KEY.id }), OWNER);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+
+    const texts = told.map(entry => entry.text);
+    expect(texts.some(text => text.includes('Wait on'))).toBe(true);
+    expect(texts.at(-1)).toContain('Do not raise another code request');
+    expect(new Set(told.map(entry => entry.sendId)).size).toBe(told.length);
+    const [handOver] = (await asks.find({ type: ['notice'], state: ['open'] })).rows;
+    expect(handOver?.title).toBe('Ferretry stopped asking for sign-in codes');
+    const full = await asks.show(handOver?.id as never);
+    expect(full?.why).toBe(
+      'Ferretry stopped asking for codes for github.com after 3 rejected codes in 10 minutes. Take the page to finish signing in.',
+    );
   });
 });

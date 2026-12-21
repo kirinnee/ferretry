@@ -9,7 +9,7 @@ import {
   jobPaneArgv,
   jobTmuxSessionName,
 } from '../../lib/jobs/policy.ts';
-import type { AgentEnvironment, TerminalLimiter } from '../terminal/tmux-terminal-runtime.ts';
+import type { AgentEnvironment, OpenEnvironment, TerminalLimiter } from '../terminal/tmux-terminal-runtime.ts';
 
 const SEPARATOR = '\t';
 
@@ -32,7 +32,7 @@ export class TmuxJobRuntime implements JobRuntimePort {
     private readonly loginShell: LoginShellPort,
     /** The same limiter terminals use; applied to a job an agent started. */
     private readonly limits?: TerminalLimiter,
-    private readonly environment: () => Readonly<Record<string, string>> = () => ({}),
+    private readonly environment: OpenEnvironment = () => ({}),
     private readonly pause: (ms: number) => Promise<void> = async ms =>
       await new Promise(resolve => setTimeout(resolve, ms)),
     /** Added over {@link environment} for a job an AGENT started (`limited`), and for no other. */
@@ -48,7 +48,9 @@ export class TmuxJobRuntime implements JobRuntimePort {
       input.limited && this.limits !== undefined
         ? await this.limits.command(input.owner, wrapper, { terminal: true })
         : wrapper;
-    const environment = { ...this.environment(), ...(input.limited ? await this.agentEnvironment() : {}) };
+    // The proxy's environment first: the marked-secrets snapshot is the last thing waited on before tmux is asked.
+    const agent = input.limited ? await this.agentEnvironment() : {};
+    const environment = { ...(await this.environment()), ...agent };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

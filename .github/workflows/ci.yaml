@@ -251,9 +251,11 @@ jobs:
         run: ./scripts/ci/check-base.sh
       - name: Run the static parts
         env:
-          FY_CI_QUICK_PARALLEL: '3'
-          # Two gates at once: with four, typecheck's tsc was OOM-killed on this 8x16 three times on train 12 (Dec 20).
-          FY_CI_GATE_PARALLEL: '2'
+          # One part and one gate at a time: with parts 3 and gates 2, typecheck's tsc was OOM-killed (exit 137) on this
+          # 8x16 in 2 of 3 runs of train 16 (Dec 21), as with gates 4 on train 12. Static is off the critical path (the
+          # integration shards take ~45 min), so the serial ~8 min costs no wall time.
+          FY_CI_QUICK_PARALLEL: '1'
+          FY_CI_GATE_PARALLEL: '1'
           # quick.sh derives FY_TSC_CACHE_DIR from $HOME, the directory mounted above, and on main empties it first.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
@@ -591,12 +593,13 @@ jobs:
           set -euo pipefail
           ./scripts/ci/in-devshell.sh npm install --prefix "${RUNNER_TEMP}/codex" --ignore-scripts --no-audit --no-fund --save-exact "@openai/codex@0.170.0"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
-      # Part b runs four groups at once, not five: on train 14 (runs 50724322254, 50733832179) its shard-3 chunk that holds the whole
-      # packages/core/ferrets integration package (~165 files in one process) was OOM-killed (exit 137) in 3 of 4 attempts while the
-      # other four groups ran beside it. The fifth group starts when the first ends, so part b takes ~40 min instead of ~30.
+      # Part b runs three groups at once, not five: its shard-3 chunk holds the whole packages/core/ferrets integration package
+      # (~165 files in one process, ~5.4 GB peak RSS measured) and was OOM-killed (exit 137) beside four groups on train 14
+      # (runs 50724322254, 50733832179) and beside three on train 15 (run 50762003578). Each later group starts when one ends.
+      # Lift this once the ferrets package is split across chunks.
       - name: Run this part's integration groups
         env:
-          FY_INT_MAX_STREAMS: ${{ matrix.part == 'b' && '4' || '6' }}
+          FY_INT_MAX_STREAMS: ${{ matrix.part == 'b' && '3' || '6' }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()

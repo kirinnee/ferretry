@@ -204,6 +204,34 @@ describe('SendPathQueueTransport', () => {
     ).deepEqual({ kind: 'unproven' });
   });
 
+  it('should call a send that left the composer into a busy pane UNPROVEN until the ledger says more: no tick yet', async () => {
+    const left = (path: 'native-inline' | 'native-file', fate: 'accepted' | 'queued') => [
+      { sendId: 'q-1', path, fate } as LedgerRecord,
+    ];
+    // The busy path's 'left': accepted on the ledger, no queue shows it, only a transcript can say where it went.
+    should(await transport(sent(), left('native-inline', 'accepted')).subject.handOver(ID, one(message()))).deepEqual({
+      kind: 'unproven',
+    });
+    should(await transport(sent(), left('native-file', 'accepted')).subject.handOver(ID, one(message()))).deepEqual({
+      kind: 'unproven',
+    });
+    // Held by the harness's queue (the pane proves it) is landed; so is a plain typed send and a send with no row.
+    should(await transport(sent(), left('native-inline', 'queued')).subject.handOver(ID, one(message()))).deepEqual({
+      kind: 'landed',
+    });
+    should(
+      await transport(sent(), [{ sendId: 'q-1', path: 'direct', fate: 'accepted' } as LedgerRecord]).subject.handOver(
+        ID,
+        one(message()),
+      ),
+    ).deepEqual({ kind: 'landed' });
+    should(
+      await transport(sent(), [
+        { sendId: 'other', path: 'native-inline', fate: 'accepted' } as LedgerRecord,
+      ]).subject.handOver(ID, one(message())),
+    ).deepEqual({ kind: 'landed' });
+  });
+
   it('should call a typed send nothing proved unproven, never a failure that would let it be typed again', async () => {
     const unconfirmed = new SessionSendError('unconfirmed', 'typed, not shown', undefined, 'q-1');
 
@@ -319,6 +347,27 @@ describe('SendPathDeliveryView', () => {
     should(await view.view(ID)).deepEqual({ target, pane, launching: true });
   });
 
+  it('should say the pane sends now when the harness does, and never ask a terminal that cannot', async () => {
+    const sends = new SendPathDeliveryView(
+      { read: async () => target },
+      { observe: async () => pane, sendsNow: async () => true },
+      { launching: () => false },
+    );
+    const throws = new SendPathDeliveryView(
+      { read: async () => target },
+      {
+        observe: async () => pane,
+        sendsNow: async () => {
+          throw new Error('no seam');
+        },
+      },
+      { launching: () => false },
+    );
+
+    should(await sends.view(ID)).deepEqual({ target, pane, launching: false, sendsNow: true });
+    should(await throws.view(ID)).deepEqual({ target, pane, launching: false });
+  });
+
   it('should refuse a session with no record', async () => {
     const view = new SendPathDeliveryView(
       { read: async () => undefined },
@@ -329,5 +378,50 @@ describe('SendPathDeliveryView', () => {
     const refused = await view.view(ID).catch((error: unknown) => (error as Error).message);
 
     should(refused).match(/has no record/u);
+  });
+});
+
+describe('a burst that includes the owner’s own messages', () => {
+  const owner = (id: string, text: string): QueuedMessage => message({ id, text, sender: 'human' });
+  const ferret = (id: string, text: string): QueuedMessage =>
+    message({ id, text, sender: 'agent', from: 'session-3', label: 'blocker' });
+
+  it('should hand three owner messages over as ONE typing send, each part named as the owner’s', async () => {
+    const { subject, requests } = transport(sent());
+
+    await subject.handOver(ID, {
+      sendId: 'o1',
+      members: [owner('o1', 'first'), owner('o2', 'second'), owner('o3', 'third')],
+    });
+
+    should(requests).have.length(1);
+    should(requests[0]?.parts?.map(part => [part.queueId, part.senderReference, part.text])).eql([
+      ['o1', '', 'first'],
+      ['o2', '', 'second'],
+      ['o3', '', 'third'],
+    ]);
+    should(requests[0]?.message).equal('first\n\nsecond\n\nthird');
+    // The owner is nobody's session: the send is the owner's own, and no ferret is named as its sender.
+    should(requests[0]).not.have.property('senderSessionId');
+    should(requests[0]?.origin).eql({ kind: 'person' });
+  });
+
+  it('should keep the order of a mixed burst, and name a ferret part by its session', () => {
+    const request = typedRequestOf({
+      sendId: 'f1',
+      members: [ferret('f1', 'status?'), owner('o1', 'and also this'), ferret('f2', 'done')],
+    });
+
+    should(request.parts?.map(part => part.senderReference)).eql(['session-3', '', 'session-3']);
+    // The turn holds the owner's words, so no ferret is its sender (a ferret's channel must never carry them) and it is the owner's.
+    should(request).not.have.property('senderSessionId');
+    should(request.origin).eql(PERSON_ORIGIN);
+  });
+
+  it('should leave an all-ferret burst as that ferret’s', () => {
+    const request = typedRequestOf({ sendId: 'f1', members: [ferret('f1', 'status?'), ferret('f2', 'done')] });
+
+    should(request.senderSessionId).equal('session-3');
+    should(request.origin).eql({ kind: 'agent', ferret: 'session-3' });
   });
 });

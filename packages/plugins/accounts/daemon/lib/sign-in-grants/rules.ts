@@ -12,7 +12,7 @@ import {
 import type { SessionProjectFactSource } from '../local-ports.ts';
 import type { SignInGrantLedger } from './ledger.ts';
 import { type ScriptedOriginsView, type SignInGrant, scopeCovers, scriptedSince } from './matcher.ts';
-import type { GrantFillAt, GrantVerdict, SignInGrantSource } from './plans.ts';
+import type { GrantFillAt, GrantVerdict, SignInGrantSource } from './source.ts';
 import { UNFILED_PROJECT_ID } from '../local-ports.ts';
 
 /**

@@ -89,6 +89,78 @@ export const readLiveFrame = (data: string | Uint8Array, ferretId: string): Live
   return { kind: 'ignored' };
 };
 
+/** Who hears the stream: the live samples' hub, a "the transcript moved" nudge and the reply draft. */
+export interface LiveStreamListeners {
+  readonly transcript: () => void;
+  readonly draft: (draft: HeldDraft | null) => void;
+}
+
+/**
+ * One ferret's live stream, without React: opened again after a drop, never after a refusal. Returns how to close it. The
+ * chat's page uses it through {@link useLiveFerretStream}; the headless follower (`follow-ferret.ts`) uses it directly.
+ */
+export function openLiveFerretStream(
+  client: PluginClient,
+  ferretId: string,
+  hub: ReturnType<typeof createLiveActivityHub<FerretLiveActivity>>,
+  listeners: LiveStreamListeners,
+): () => void {
+  if (client.socket === undefined) return () => undefined;
+  let stopped = false;
+  /** The one draft this chat holds; a new stream starts every draft over at `from: 0`, so a drop clears it. */
+  let draft: HeldDraft | null = null;
+  const setDraft = (next: HeldDraft | null): void => {
+    if (next === draft) return;
+    draft = next;
+    listeners.draft(next);
+  };
+  let closeStream: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const open = (): void => {
+    if (stopped || client.socket === undefined) return;
+    let ended = false;
+    const socket = client.socket(
+      EVENTS_SOCKET,
+      {},
+      {
+        onFrame: data => {
+          if (stopped) return;
+          const frame = readLiveFrame(data, ferretId);
+          if (frame.kind === 'live') hub.publish(frame.live);
+          else if (frame.kind === 'transcript' || frame.kind === 'reset') listeners.transcript();
+          else if (frame.kind === 'draft') setDraft(reduceDraft(draft, frame.draft, Date.now()));
+        },
+        onClose: (_reason, code) => {
+          if (ended) return;
+          ended = true;
+          closeStream = undefined;
+          if (stopped) return;
+          setDraft(null);
+          // No stream, no vouching for a compaction that was running when it ended.
+          const last = hub.current();
+          if (last?.compaction !== undefined) {
+            const { compaction: _withdrawn, ...rest } = last;
+            hub.publish(rest);
+          }
+          if (code !== undefined && REFUSAL_CLOSE_CODES.has(code)) return;
+          timer = setTimeout(open, LIVE_STREAM_RETRY_MS);
+        },
+      },
+      { sessionId: ferretId, from: 'now', live: '1', transcript: '1', draft: SESSION_DRAFT_STREAM_FLAG },
+    );
+    closeStream = () => {
+      ended = true;
+      socket.close();
+    };
+  };
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    closeStream?.();
+  };
+}
+
 /**
  * Opens the live stream for `ferretId` while the chat is on screen, and returns the feed the page reads. `onTranscript`
  * is called for each "the transcript moved" frame (the chat nudges its refresh); it is read fresh, so a caller may pass
@@ -110,60 +182,11 @@ export function useLiveFerretStream(
   latestDraft.current = onDraft;
   useEffect(() => {
     if (client.socket === undefined) return;
-    let stopped = false;
-    /** The one draft this chat holds; a new stream starts every draft over at `from: 0`, so a drop clears it. */
-    let draft: HeldDraft | null = null;
-    const setDraft = (next: HeldDraft | null): void => {
-      if (next === draft) return;
-      draft = next;
-      latestDraft.current?.(next);
-    };
     latestDraft.current?.(null);
-    let closeStream: (() => void) | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const open = (): void => {
-      if (stopped || client.socket === undefined) return;
-      let ended = false;
-      const socket = client.socket(
-        EVENTS_SOCKET,
-        {},
-        {
-          onFrame: data => {
-            if (stopped) return;
-            const frame = readLiveFrame(data, ferretId);
-            if (frame.kind === 'live') hub.publish(frame.live);
-            else if (frame.kind === 'transcript' || frame.kind === 'reset') latest.current();
-            else if (frame.kind === 'draft') setDraft(reduceDraft(draft, frame.draft, Date.now()));
-          },
-          onClose: (_reason, code) => {
-            if (ended) return;
-            ended = true;
-            closeStream = undefined;
-            if (stopped) return;
-            setDraft(null);
-            // No stream, no vouching for a compaction that was running when it ended.
-            const last = hub.current();
-            if (last?.compaction !== undefined) {
-              const { compaction: _withdrawn, ...rest } = last;
-              hub.publish(rest);
-            }
-            if (code !== undefined && REFUSAL_CLOSE_CODES.has(code)) return;
-            timer = setTimeout(open, LIVE_STREAM_RETRY_MS);
-          },
-        },
-        { sessionId: ferretId, from: 'now', live: '1', transcript: '1', draft: SESSION_DRAFT_STREAM_FLAG },
-      );
-      closeStream = () => {
-        ended = true;
-        socket.close();
-      };
-    };
-    open();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      closeStream?.();
-    };
+    return openLiveFerretStream(client, ferretId, hub, {
+      transcript: () => latest.current(),
+      draft: draft => latestDraft.current?.(draft),
+    });
   }, [client, ferretId, hub]);
   return hub;
 }

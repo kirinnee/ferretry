@@ -3,7 +3,12 @@
  * repositories, or one of its repositories from elsewhere (`extraRepos`). A work tree of either shares its common directory.
  */
 import { join } from 'node:path';
-import { type ProjectInfo, repoCommonDirectories, repoIsIncomplete } from '@ferretry/plugin-projects/contract';
+import {
+  type ProjectInfo,
+  projectOwningCommon,
+  repoCommonDirectories,
+  repoIsIncomplete,
+} from '@ferretry/plugin-projects/contract';
 import type { GitAccountId } from '../../contract/index.ts';
 
 export type CommonDirectory = (folder: string) => Promise<string | undefined>;
@@ -13,6 +18,14 @@ export interface FolderAccount {
   readonly project: string;
   readonly available: boolean;
   readonly repo?: NonNullable<ProjectInfo['repos']>[number];
+}
+
+/**
+ * A checkout that two or more configured projects (or two accounts of one project) still claim after the shared ownership rule
+ * has spoken. `projects` names each of them. A launch REFUSES on it; every other reader treats it as "no account".
+ */
+export interface FolderConflict {
+  readonly conflict: readonly string[];
 }
 
 const plain = (folder: string): string => folder.replace(/\/+$/u, '') || '/';
@@ -38,10 +51,33 @@ export async function accountForFolder(
   exists: (account: string) => boolean,
   commonDirectory: CommonDirectory,
 ): Promise<FolderAccount | undefined> {
+  const decided = await decideAccountForFolder(folder, projects, exists, commonDirectory);
+  return decided !== undefined && 'conflict' in decided ? undefined : decided;
+}
+
+/**
+ * {@link accountForFolder}, but a checkout that stays claimed by several configured projects is SAID (`conflict`, the claimants'
+ * names) instead of being answered like a folder no project knows. When several projects match, the project that owns the
+ * checkout is chosen FIRST by the one shared ownership rule (`projectOwningCommon`: its own repository, then the deepest
+ * folder) and only then is the account chosen from that project's rows; an owner that rule cannot name (it depends on the order
+ * the projects are listed in) leaves the conflict standing.
+ */
+export async function decideAccountForFolder(
+  folder: string,
+  projects: readonly ProjectInfo[],
+  exists: (account: string) => boolean,
+  commonDirectory: CommonDirectory,
+): Promise<FolderAccount | FolderConflict | undefined> {
   const found = await commonDirectory(folder);
   if (found === undefined) return undefined;
   const common = plain(found);
   const matches: FolderAccount[] = [];
+  /** The project each match came from (by reference: an id is not trusted to be unique here). */
+  const sources = new Map<FolderAccount, ProjectInfo>();
+  const push = (project: ProjectInfo, match: FolderAccount): void => {
+    matches.push(match);
+    sources.set(match, project);
+  };
   /** The projects that hold this repository for real, and those of them that matched an account. */
   const holders = new Set<string>();
   const matched = new Set<string>();
@@ -66,7 +102,7 @@ export async function accountForFolder(
       if (repo.path === '.' && project.git !== undefined) owned.add(plain(project.git.commonDirectory));
       if (!owned.has(common)) continue;
       matched.add(project.id);
-      matches.push({
+      push(project, {
         account: id as GitAccountId,
         project: project.id,
         available: exists(id),
@@ -78,15 +114,27 @@ export async function accountForFolder(
     for (const extra of project.extraRepos ?? []) {
       if (plain(extra.commonDirectory) !== common && plain(join(extra.path, '.git')) !== common) continue;
       matched.add(project.id);
-      matches.push({ account: first as GitAccountId, project: project.id, available: exists(first) });
+      push(project, { account: first as GitAccountId, project: project.id, available: exists(first) });
     }
   }
   // A real holder beats a scan listing, and a holder that names no account leaves the folder with none.
   if ([...holders].some(holder => !matched.has(holder))) return undefined;
   const standing = holders.size === 0 ? matches : matches.filter(match => holders.has(match.project));
-  const first = standing[0];
-  if (first === undefined || standing.some(match => match.project !== first.project || match.account !== first.account))
-    return undefined;
+  const claimants = [...new Set(standing.flatMap(match => sources.get(match) ?? []))];
+  const names = (claiming: readonly ProjectInfo[]): readonly string[] => claiming.map(project => project.name);
+  let owner: ProjectInfo | undefined = claimants[0];
+  // Two projects that each HOLD the repository are not a question of depth: it was given to both.
+  if (holders.size > 1) return { conflict: names(claimants) };
+  if (claimants.length > 1) {
+    owner = projectOwningCommon(claimants, common);
+    // An owner that flips when the list is read the other way round was only the first listed: nobody has decided it.
+    if (owner === undefined || projectOwningCommon([...claimants].reverse(), common)?.id !== owner.id)
+      return { conflict: names(claimants) };
+  }
+  const own = standing.filter(match => sources.get(match) === owner);
+  const first = own[0];
+  if (first === undefined) return undefined;
+  if (own.some(match => match.account !== first.account)) return { conflict: names(claimants) };
   return first;
 }
 

@@ -93,7 +93,7 @@ describe('held words are one bubble', () => {
               probes:
                 scene === 'grown'
                   ? { words: '.fy-voice-draft__held-words', badge: '.fy-voice-draft__held-badge .kt-badge__text' }
-                  : { words: '.fy-voice-draft__words', why: '.fy-voice-draft__why' },
+                  : { words: '.fy-voice-chip__words', why: '.fy-voice-chip__why' },
             });
             expect(report.failures).toEqual([]);
             if (shotsDir !== '')

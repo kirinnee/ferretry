@@ -97,13 +97,16 @@ beforeAll(async () => {
   );
 }, 120_000);
 
-const kit = (style: 'studio' | 'geist'): Promise<Kit> =>
+/** `texture` is Settings > Appearance > Background texture (`<html data-texture="on">`): off by default, and the only thing that draws a pattern. */
+const kit = (style: 'studio' | 'geist', texture: 'on' | 'off' = 'off'): Promise<Kit> =>
   page.evaluate(
-    ([styleId, tokens]) => {
+    ([styleId, tokens, textureChoice]) => {
       const root = document.documentElement;
       root.setAttribute('data-style', styleId as string);
       root.setAttribute('data-palette', styleId as string);
       root.setAttribute('data-mode', 'light');
+      if (textureChoice === 'on') root.setAttribute('data-texture', 'on');
+      else root.removeAttribute('data-texture');
       const rootStyle = getComputedStyle(root);
       const token: Record<string, string> = {};
       for (const name of tokens as readonly string[]) token[name] = rootStyle.getPropertyValue(name).trim();
@@ -114,6 +117,7 @@ const kit = (style: 'studio' | 'geist'): Promise<Kit> =>
         for (const prop of props) css[`${key}|${prop}`] = computed.getPropertyValue(prop);
       };
       read('body', 'body', ['background-image']);
+      read('texture', 'html', ['background-image', 'display'], '::before');
       read('after', 'body', ['opacity', 'background-image'], '::after');
       read('h1', '.md h1', ['border-bottom-width', 'border-bottom-style', 'font-size', 'font-weight']);
       read('h2', '.md h2', ['border-bottom-width', 'font-size']);
@@ -159,7 +163,7 @@ const kit = (style: 'studio' | 'geist'): Promise<Kit> =>
         focus,
       };
     },
-    [style, TOKENS] as const,
+    [style, TOKENS, texture] as const,
   );
 
 const px = (value: string): number => Number.parseFloat(value);
@@ -267,6 +271,10 @@ describe('r11 T5 · Studio and Geist fill every slot of the component style cont
     const studio = await kit('studio');
     expect(studio.css['body|background-image']).toMatch(/^none(, none)*$/u);
     expect(studio.css['after|opacity']).toBe('0');
+    expect(
+      (await kit('studio', 'on')).css['texture|background-image'],
+      'Studio draws no pattern even with the texture on',
+    ).toBe('none');
     expect(studio.parts.ring).not.toBe('none');
     expect(studio.parts.display.every(display => display === 'none')).toBe(true);
     expect(studio.token['--hm-shape']).toBe('shaped');
@@ -278,9 +286,15 @@ describe('r11 T5 · Studio and Geist fill every slot of the component style cont
     expect(Number.parseFloat(studio.token['--hm-node-fill-alpha'] ?? '')).toBeGreaterThan(0.5);
   });
 
-  it('Geist draws a hairline grid and no grain', async () => {
-    const geist = await kit('geist');
-    expect(geist.css['body|background-image']).toContain('conic-gradient');
+  it('Geist draws a hairline grid, only when the background texture is on, and no grain', async () => {
+    const off = await kit('geist');
+    expect(off.css['body|background-image'], 'the body never paints the grid behind what is read').not.toContain(
+      'conic-gradient',
+    );
+    expect(off.css['texture|display'], 'off by default: the texture layer is not drawn').toBe('none');
+    const geist = await kit('geist', 'on');
+    expect(geist.css['texture|display']).toBe('block');
+    expect(geist.css['texture|background-image']).toContain('conic-gradient');
     expect(px(geist.token['--bg-pattern-size'] ?? '')).toBeGreaterThanOrEqual(24);
     expect(geist.css['after|opacity']).toBe('0');
   });

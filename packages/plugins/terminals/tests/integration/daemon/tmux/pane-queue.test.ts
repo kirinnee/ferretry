@@ -439,3 +439,108 @@ describe('tmux pane queue — an early look decides nothing it cannot prove', ()
     should(server.submitted).deepEqual(['continue']);
   });
 });
+
+describe('tmux pane queue with a send-now chord (Claude Code: C-x C-s)', () => {
+  const CHORD = ['C-x', 'C-s'] as const;
+  /** A Claude pane mid-turn that takes the chord: the text leaves the composer and the running turn is cut. */
+  class ChordPane extends BusyPane {
+    readonly submitted: string[] = [];
+    /** A pane whose composer ignores the chord (a person rebound it): the text stays typed. */
+    ignoresChord = false;
+    override async execute(argv: readonly string[]): Promise<TmuxCommandResult> {
+      if (argv[0] === 'send-keys' && argv[3] === 'C-x' && argv[4] === 'C-s' && !this.ignoresChord) {
+        this.calls.push(argv);
+        this.submitted.push(this.composer);
+        this.composer = '';
+        return ok('');
+      }
+      return await super.execute(argv);
+    }
+    chordCalls(): Array<readonly string[]> {
+      return this.calls.filter(call => call[0] === 'send-keys' && call.includes('C-x'));
+    }
+  }
+
+  it('types the text and sends it with the chord as ONE key press, never Enter or Tab', async () => {
+    const pane = new ChordPane(true);
+    const { subject } = queue(pane);
+
+    const outcome = await subject.queue(SESSION, 'read the queued brief', CHORD);
+
+    should(outcome).equal('left');
+    should(pane.submitted).deepEqual(['read the queued brief']);
+    should(pane.chordCalls()).deepEqual([['send-keys', '-t', SESSION, 'C-x', 'C-s']]);
+    should(pane.keysSent()).deepEqual(['C-s']);
+    should(pane.calls.filter(call => call.at(-1) === 'Enter' || call.at(-1) === 'Tab')).deepEqual([]);
+  });
+
+  it('never sends a lone C-s, which Claude reads as "stash the draft"', async () => {
+    const pane = new ChordPane(true);
+    const { subject } = queue(pane);
+
+    await subject.queue(SESSION, 'one', CHORD);
+
+    const lone = pane.calls.filter(call => call[0] === 'send-keys' && call.slice(3).join(' ') === 'C-s');
+    should(lone).deepEqual([]);
+  });
+
+  it('refuses a chord that is not one a harness may name, before it types anything', async () => {
+    const pane = new ChordPane(true);
+    const { subject } = queue(pane);
+
+    const failure = await subject.queue(SESSION, 'one', ['C-s'] as never).catch((error: unknown) => error);
+
+    should((failure as Error).message).match(/send-now chord/u);
+    should(pane.calls.filter(call => call[0] === 'send-keys')).deepEqual([]);
+  });
+
+  it('reports text the chord could not move as typed, which no turn end will send', async () => {
+    const pane = new ChordPane(true);
+    pane.ignoresChord = true;
+    const { subject } = queue(pane);
+
+    should(await subject.queue(SESSION, 'read the queued brief', CHORD)).equal('typed');
+    should(pane.composer).equal('read the queued brief');
+  });
+
+  it('says so when tmux could not press the chord', async () => {
+    const pane = new (class extends ChordPane {
+      override async execute(argv: readonly string[]): Promise<TmuxCommandResult> {
+        if (argv[0] === 'send-keys' && argv[3] === 'C-x') return ok('', 1);
+        return await super.execute(argv);
+      }
+    })(true);
+    const { subject } = queue(pane);
+
+    const failure = await subject.queue(SESSION, 'one', CHORD).catch((error: unknown) => error);
+
+    should((failure as Error).message).match(/could not submit/u);
+  });
+
+  it('presses nothing when a person typed beside the message after it landed', async () => {
+    const pane = new ChordPane(true);
+    pane.joinsAfterLooks = { looks: 1, text: ' and my draft' };
+    const { subject } = queue(pane);
+
+    const failure = await subject.queue(SESSION, 'read the queued brief', CHORD).catch((error: unknown) => error);
+
+    should((failure as Error).name).equal('ComposerUnconfirmedError');
+    should(pane.chordCalls()).deepEqual([]);
+  });
+
+  it('presses nothing when a dialog came up after the fill, as Enter would be an answer to it', async () => {
+    const pane = new (class extends ChordPane {
+      override lines(): readonly string[] {
+        return this.composer === ''
+          ? super.lines()
+          : [...super.lines(), '', 'Do you want to proceed?', '❯ 1. Yes', '  2. No'];
+      }
+    })(true);
+    const { subject } = queue(pane);
+
+    const failure = await subject.queue(SESSION, 'read the queued brief', CHORD).catch((error: unknown) => error);
+
+    should((failure as Error).name).equal('ComposerUnconfirmedError');
+    should(pane.chordCalls()).deepEqual([]);
+  });
+});

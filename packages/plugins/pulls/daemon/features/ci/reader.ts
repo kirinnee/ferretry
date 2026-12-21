@@ -4,7 +4,18 @@ import { type CiRun, PULLS_CODES, type RepoRef } from '../../../contract/index.t
 import { buildCheckRun, buildRun, type ActionsJobInput } from '../../../contract/ci-timing.ts';
 import { nextPage, nextPagePath } from '../../adapters/github/link.ts';
 import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts';
-import { classifyCheckRun, headShaOf, listUnder, readCheckRun, readJob, readRun } from './payloads.ts';
+import {
+  baseRefOf,
+  openOf,
+  repoIdOf,
+  classifyCheckRun,
+  headShaOf,
+  mergeStateOf,
+  listUnder,
+  readCheckRun,
+  readJob,
+  readRun,
+} from './payloads.ts';
 import type { ActionsRunInput } from '../../../contract/ci-timing.ts';
 import { isCount, isRecord } from './complete.ts';
 
@@ -47,6 +58,17 @@ const wrong = (): ReadFailure => ({ code: PULLS_CODES.github, message: 'GitHub a
  * CI data from GitHub's Actions and checks endpoints, through the one `GithubClient` (ETag reads, one rate budget), folded
  * into `CiRun`s by `lib/ci-timing.ts`. A job's log is read by `log-route.ts`, through the account seam, never here.
  */
+/** A head commit; for a pull request also what its own answer says of mergeability and its base branch. */
+export interface CiHead {
+  readonly sha: string;
+  readonly mergeState?: 'dirty' | 'clean' | 'unknown';
+  readonly base?: string;
+  /** For a pull request: whether its answer says it is open (closed and merged are not); absent when it does not say. */
+  readonly open?: boolean;
+  /** For a pull request: the GitHub id of its repository (a rename keeps it); absent when the answer does not say. */
+  readonly repoId?: number;
+}
+
 export class CiReader {
   constructor(
     private readonly github: Pick<GithubClient, 'get'>,
@@ -56,13 +78,33 @@ export class CiReader {
 
   /** The head commit of a pull request, or of a branch. */
   async headSha(scope: CiScope, by: { pr: number } | { branch: string }): Promise<Result<string, ReadFailure>> {
+    const head = await this.head(scope, by);
+    return head.ok ? ok(head.value.sha) : head;
+  }
+
+  /** The head commit of a pull request or a branch, and for a pull request what its own answer says of its base (never for a branch). */
+  async head(scope: CiScope, by: { pr: number } | { branch: string }): Promise<Result<CiHead, ReadFailure>> {
     const base = `/repos/${scope.repo.owner}/${scope.repo.name}`;
     const isPull = 'pr' in by;
     const path = isPull ? `${base}/pulls/${by.pr}` : `${base}/branches/${encodeURIComponent(by.branch)}`;
     const read = await this.github.get({ project: scope.project, account: scope.account, path });
     if (!read.ok) return read;
     const sha = headShaOf(read.value.body, isPull ? 'pull' : 'branch');
-    return sha === undefined ? err(wrong()) : ok(sha);
+    if (sha === undefined) return err(wrong());
+    const baseRef = baseRefOf(read.value.body);
+    const open = openOf(read.value.body);
+    const repoId = repoIdOf(read.value.body);
+    return ok({
+      sha,
+      ...(isPull
+        ? {
+            mergeState: mergeStateOf(read.value.body),
+            ...(open === undefined ? {} : { open }),
+            ...(repoId === undefined ? {} : { repoId }),
+            ...(baseRef === undefined ? {} : { base: baseRef }),
+          }
+        : {}),
+    });
   }
 
   /** Every run of a commit (GitHub Actions with their jobs and steps, then other CI as one bar each), newest first. */
@@ -127,7 +169,7 @@ export class CiReader {
       ),
       this.#listAll(
         scope,
-        `${base}/commits/${sha}/check-runs?per_page=100`,
+        `${base}/commits/${sha}/check-runs?filter=all&per_page=100`,
         'check_runs',
         'check run',
         MAX_CHECK_PAGES,
@@ -135,8 +177,8 @@ export class CiReader {
         raw => {
           const entry = classifyCheckRun(raw);
           if (entry.kind === 'bad') return undefined;
-          // A GitHub Actions job's own check run is dropped on purpose: its job is read from the run.
-          return entry.kind === 'actions' ? { id: entry.id } : { id: entry.check.id, item: entry.check };
+          // A GitHub Actions job's own check run is kept: it is a run the head has (`newestPerCheck` counts it once with its job).
+          return { id: entry.check.id, item: entry.check };
         },
       ),
     ]);

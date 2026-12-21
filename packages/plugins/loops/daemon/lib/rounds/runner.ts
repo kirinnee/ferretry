@@ -54,6 +54,7 @@ import {
   OWNER_CHOICES,
   evaluateBreaker,
   readMakeSpec,
+  stepBackLine,
 } from '../../../contract/index.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
@@ -61,15 +62,18 @@ import {
   type NeedsLedger,
   judgeRound,
   lensesFor,
+  marksOf,
   performanceOf,
   reviewPlanOf,
+  unseenFiles,
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
+import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
-import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent } from './ledger.ts';
+import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
 import type {
   RoundBoard,
   RoundCi,
@@ -82,7 +86,15 @@ import type {
   TaskFacts,
 } from './ports.ts';
 import { currentVerdicts, currentReviewers, readRoundChecks, readRoundLedger } from './snapshot.ts';
-import { builderPrompt, fixerPrompt, headMovedLine, reviewerPrompt } from './prompts.ts';
+import {
+  type DesignRound,
+  builderPrompt,
+  designReviewerPrompt,
+  fixerPrompt,
+  headMovedLine,
+  reviewerPrompt,
+} from './prompts.ts';
+import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
 
 export interface RunnerDeps {
@@ -320,7 +332,12 @@ export class RoundRunner {
     if (!(await ferrets.leadExists(run.lead)))
       return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
-      return await this.end(run, 'passed', `${run.task} is already ${facts.stage}`);
+      // Built by somebody else's hand (a lead's move, the watcher): the run is COMPLETED from outside. It is never a judged pass, and a merge proof reads only the judge's.
+      return await this.end(
+        run,
+        'completed',
+        `${run.task} was moved to ${facts.stage} outside the rounds (no judged pass)`,
+      );
     if (facts.stage !== 'work')
       return await this.end(run, 'stopped', `${run.task} is ${facts.stage ?? 'not on the Work model'}`);
     if (facts.deadlineMs !== undefined && this.deps.nowMs() >= facts.deadlineMs)
@@ -350,6 +367,8 @@ export class RoundRunner {
         return await this.reviewing(step);
       case 'judging':
         return await this.judging(step);
+      case 'designing':
+        return await this.designing(step);
       case 'closed':
         return await this.afterClosed(step);
     }
@@ -380,8 +399,9 @@ export class RoundRunner {
     kind: string,
     patch: RoundPatch,
     outbox: readonly OutboxEntry[] = [],
+    opts: StepOptions = {},
   ): Promise<RoundRecord | undefined> {
-    const landed = await this.deps.ledger.step(epochOf(step), kind, patch, this.deps.nowMs(), outbox);
+    const landed = await this.deps.ledger.step(epochOf(step), kind, patch, this.deps.nowMs(), outbox, opts);
     return landed ? { ...step.round, ...patch, rev: step.round.rev + 1 } : undefined;
   }
 
@@ -468,24 +488,27 @@ export class RoundRunner {
       text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if (message.type === 'trip') {
-      // The Board moves first and the owner's item is raised once (its key names the task, run and round); what the Board
-      // answered is kept so a retry tells the same words. A refusal throws and the row is tried again.
+      // The Board moves first, and what it answered is KEPT at once (its own part of the row, apart from the Inbox): a retry then
+      // never asks the Board again, so it can neither lose the hold nor put it back after the owner's disposition. The owner's item
+      // follows, raised once (its key names the task, run and round: the Inbox answers a repeat with the item it holds). A refusal
+      // throws and the row is tried again from where it stopped.
+      const ask = tripAsk({
+        task: entry.task,
+        generation: entry.generation,
+        round: entry.round,
+        outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
+        choices: message.choices,
+      });
       let built = entry.built;
       if (built === null) {
-        const moved = await board.stage(entry.task, message.stage, message.text);
-        await this.deps.inbox.raise(
-          tripAsk({
-            task: entry.task,
-            generation: entry.generation,
-            round: entry.round,
-            outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
-            choices: message.choices,
-          }),
+        // The hold the Board writes names this question (the trip's own key): the owner's disposition is the answer to it.
+        built = JSON.stringify(
+          await board.stage(entry.task, { stage: message.stage, words: message.text, ask: ask.key }),
         );
-        built = JSON.stringify(moved);
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
+      await this.deps.inbox.raise(ask);
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if ((message.type !== 'text' || message.note) && !entry.noted) {
@@ -506,7 +529,7 @@ export class RoundRunner {
     message: Extract<PendingEntry['message'], { type: 'trip' }>,
   ): string {
     const board = moved.moved
-      ? `${entry.task} is now ${message.stage}.`
+      ? `${entry.task} is now ${message.stage}${message.stage === 'stalled' ? ', held for the owner: only the owner sends it back to work' : ''}.`
       : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
     return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
   }
@@ -516,7 +539,12 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
   ): string {
-    const where = message.pr === null ? 'It has no pull request linked.' : `Pull request: ${message.pr}.`;
+    const where =
+      message.pr !== null
+        ? `Pull request: ${message.pr}.`
+        : (message.prLinks ?? 0) === 0
+          ? 'The task has no live pull request linked.'
+          : `The task has ${String(message.prLinks)} live pull request link(s) but none can be tied to this run (its repository, its branch and the head it checked): find the right one yourself.`;
     const board = moved.moved
       ? `${entry.task} is moved to built.`
       : `${entry.task} was NOT moved to built (${moved.reason ?? 'the Board said no'}): move it yourself.`;
@@ -562,7 +590,7 @@ export class RoundRunner {
    * Launches a SAVED intent: the gate and the ceilings answer first, then the guard, then the start (idempotent on the intent's
    * request id), then the role is recorded. The ferret a refused record leaves behind is stopped.
    */
-  private async launch(step: Step, intent: StartIntent): Promise<void> {
+  private async launch(step: Step, intent: StartSeat, written?: string): Promise<void> {
     const { run } = step;
     const refusal = await this.mayStart(run);
     if (refusal !== undefined)
@@ -574,13 +602,18 @@ export class RoundRunner {
       );
     // After the gate answered, never before: a stop that landed while it was pending launches nothing.
     if (!(await this.holds(epochOf(step)))) return;
+    // A design review is about the head it was judged on: the head is read AGAIN immediately before the seat starts (the gate and the
+    // preparation were asynchronous). A head that moved, or cannot be read, launches nothing: the next tick voids or waits.
+    if (intent.role === 'design-reviewer' && !(await this.headIs(run, intent.baseSha))) return;
+    const prompt = written ?? (await this.deps.ledger.promptOf(intent));
+    if (prompt === undefined) return;
     const started = await this.deps.ferrets.start({
       requestId: intent.requestId,
       lead: run.lead,
       folder: run.config.folder,
       runtime: intent.runtime,
       title: intent.title,
-      prompt: intent.prompt,
+      prompt,
     });
     if (!started.ok) {
       this.deps.warn('a round role could not start', {
@@ -589,6 +622,9 @@ export class RoundRunner {
         role: intent.role,
         reason: started.error,
       });
+      // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
+      // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
+      if (intent.role === 'design-reviewer') await this.deps.rounds.designs.launchFailed(run);
       return await this.tell(
         step,
         step.round.visit,
@@ -596,10 +632,25 @@ export class RoundRunner {
         `Round ${String(step.round.n)}: the ${intent.role} could not start: ${started.error}`,
       );
     }
-    const recorded = await this.deps.ledger.launched(intent, started.value.ferret, run.lead, this.deps.nowMs());
+    // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
+    const deadline =
+      intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
+    const recorded = await this.deps.ledger.launched(
+      intent,
+      started.value.ferret,
+      run.lead,
+      this.deps.nowMs(),
+      deadline,
+    );
     // The run ended while the ferret was starting: nothing records it, so nothing else would ever stop it.
     if (!recorded)
       await this.deps.ferrets.stop(started.value.ferret, `rounds ended before the ${intent.role} was recorded`);
+  }
+
+  /** Whether the lead's folder is on `head` right now (a head that cannot be read is not). */
+  private async headIs(run: RoundRunRow, head: string): Promise<boolean> {
+    const now = await this.deps.git.head(run.lead, run.config.folder);
+    return now.ok && now.value === head;
   }
 
   /** Saves a start intent (with its baseline) and launches it; an intent already saved for the seat is launched as it was saved. */
@@ -629,7 +680,12 @@ export class RoundRunner {
       baseSha: made.baseSha,
     };
     if (!(await this.deps.ledger.intend(epochOf(step), intent, this.deps.nowMs()))) return;
-    await this.launch(step, { ...intent, task: run.task, round: round.n, generation: run.generation, ferret: null });
+    const { prompt, ...seated } = intent;
+    await this.launch(
+      step,
+      { ...seated, task: run.task, round: round.n, generation: run.generation, ferret: null },
+      prompt,
+    );
   }
 
   private roleMs(run: RoundRunRow, ms: number): number {
@@ -686,7 +742,9 @@ export class RoundRunner {
       return {
         requestId: `round:${run.task}:${String(round.n)}:${reviewed ? 'fixer' : 'builder'}`,
         runtime: reviewed ? (runtimes.fixer ?? runtimes.builder) : runtimes.builder,
-        prompt: reviewed ? fixerPrompt(run.task, round.n, needs) : builderPrompt(run.task, round.n),
+        prompt: reviewed
+          ? fixerPrompt(run.task, round.n, needs, await this.decisionOf(run))
+          : builderPrompt(run.task, round.n),
         baseSha: head.value,
       };
     });
@@ -728,7 +786,12 @@ export class RoundRunner {
    * next VISIT and tell the live reviewers, with what was raised on the old commit to re-check. The wakes are stored in the same
    * transaction as the move. The round is `reviewing` again.
    */
-  private async moveHead(step: Step, visit: number, head: string): Promise<void> {
+  private async moveHead(
+    step: Step,
+    visit: number,
+    head: string,
+    voidDesign?: { readonly round: number },
+  ): Promise<void> {
     const { run, round } = step;
     const moved = await this.checkpoint(step, head, visit + 1);
     if (moved === undefined) return;
@@ -749,6 +812,7 @@ export class RoundRunner {
       'moved',
       { headSha: head, visit: moved.visit, checkpoint: moved, state: 'reviewing' },
       wakes,
+      voidDesign === undefined ? {} : { voidDesign },
     );
     // A verifier read the commit that is gone: it holds a loop slot for nothing, and the finding is verified afresh on the new visit.
     if (landed !== undefined) await this.stopVerifiers(step, `round ${String(round.n)}: the head moved`);
@@ -799,7 +863,7 @@ export class RoundRunner {
   private async verifiers(
     step: Step,
     visit: number,
-  ): Promise<ReturnType<typeof verifyQueue> & { readonly unlaunched: readonly StartIntent[] }> {
+  ): Promise<ReturnType<typeof verifyQueue> & { readonly unlaunched: readonly StartSeat[] }> {
     const { run, round, facts } = step;
     const ledger = await this.ledgerOf(run, facts);
     const queue = await readVerifierGate(this.deps, run, round, ledger, visit);
@@ -885,6 +949,7 @@ export class RoundRunner {
     const { run, round } = step;
     const runtime = run.config.runtimes.reviewers[slot];
     if (runtime === undefined) return await this.end(run, 'stopped', 'a reviewer has no runtime to run on');
+    const decision = await this.decisionOf(run);
     const suffix = checkpoint.visit === 1 ? '' : `:v${String(checkpoint.visit)}`;
     await this.startRole(step, { slot: seatOf(slot), visit: checkpoint.visit, role: 'reviewer' }, async () => ({
       requestId: `round:${run.task}:${String(round.n)}:${seatOf(slot)}${suffix}`,
@@ -899,6 +964,7 @@ export class RoundRunner {
         performance: plan.performance,
         openIssues: checkpoint.openIssues,
         needs: (await this.ledgerOf(run, step.facts)).open,
+        ...(decision === undefined ? {} : { decision }),
       }),
     }));
   }
@@ -942,6 +1008,8 @@ export class RoundRunner {
       return await this.waiting(step, checkpoint.visit, verificationWaitReason(queue)!);
     }
     const ledger = await this.ledgerOf(run, facts);
+    // How many CHANGES verdicts came before this one, and what was open at the latest: the step back compares two such snapshots.
+    const judgedBefore = await rounds.designs.judgedBefore(run.task, run.generation, round.n);
     const judgement = judgeRound({
       head,
       spec,
@@ -953,6 +1021,8 @@ export class RoundRunner {
       deadlineMs: facts.deadlineMs,
       nowMs: this.deps.nowMs(),
       pendingReviewers: pending,
+      judgedBefore,
+      stepBackFired: (await rounds.designs.of(run.task, run.generation)) !== undefined,
     });
     // The head read BEFORE the checks must be the head AFTER them: otherwise a push landed while they were read and what was
     // judged is about a commit that is gone. Wait a tick (the next one reads the head first and says what it finds).
@@ -963,8 +1033,16 @@ export class RoundRunner {
     const { outcome } = judgement;
     if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified);
     if (outcome.outcome === 'stop') return await this.tripped(step, checkpoint.visit, outcome.reason);
+    // The 3rd CHANGES verdict in different code paths: a design review instead of the next fix round (the breaker, read first, did not trip).
+    // The open-needs snapshot is stored with the move, in the same transaction.
+    const judged = marksOf(ledger.open);
+    if (outcome.outcome === 'step-back') {
+      await this.write(step, 'design', { state: 'designing' }, [], { judged });
+      return;
+    }
     // Another round: this one closes and the next opens in ONE transaction, so a crash leaves neither half.
-    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs());
+    // The judge's decision and its reasons go in the same transaction, so the detail can show them while the next round waits.
+    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], judged, { head, reasons: outcome.reasons });
   }
 
   /** The reviewer each seat has NOW (the latest started in it): the ones whose verdicts the judge waits for. */
@@ -998,6 +1076,118 @@ export class RoundRunner {
     );
   }
 
+  // ── the step back: a design review instead of the next fix round ──────────────────────────────────────────────────────────
+
+  /** What this run decided at its step back, once its design reviewer has answered; `undefined` before. */
+  private async decisionOf(run: RoundRunRow): Promise<DesignDecision | undefined> {
+    const held = await this.deps.rounds.designs.of(run.task, run.generation);
+    return isAnswered(held) ? held : undefined;
+  }
+
+  /**
+   * A round the judge stepped back from. The design review is marked started (the rule never fires twice in a run, even when the
+   * review is missed) FOR the head and visit that were judged, ONE fresh design reviewer is started, and when its answer is in the
+   * round closes with the decision told on the card and the next opens (its fixer is briefed with the decision). A push after the
+   * trigger voids the review (a decision about an old head is dropped and the rule is read again on the new one). A reviewer that
+   * ends without an answer, runs past its ONE stored deadline, or cannot be started at all makes this a missed round: the breaker's
+   * missed-rounds rule handles it from there.
+   */
+  private async designing(step: Step): Promise<void> {
+    const { run, round } = step;
+    const { rounds, ferrets, ledger } = this.deps;
+    const head = round.headSha;
+    if (head === null) return await this.missed(step, 'the round has no head', true);
+    const now = await this.deps.git.head(run.lead, run.config.folder);
+    if (!now.ok) return await this.headUnreadable(step, round.visit, now.error);
+    if (headWaitReason(now.value, head) !== undefined) return await this.voidDesign(step, now.value);
+    await rounds.designs.start(run, { round: round.n, head, visit: round.visit }, this.deps.nowMs());
+    const held = await rounds.designs.of(run.task, run.generation);
+    // The saved review must be about THIS head and visit: one that is not is void, and goes in the transition that moves the visit.
+    if (held !== undefined && (held.headSha !== head || held.visit !== round.visit))
+      return await this.voidDesign(step, now.value);
+    if (isAnswered(held)) return await this.steppedBack(step, held);
+    // The seat of THIS visit: a seat of an earlier visit (voided by a push) is not the one waited on.
+    const seat = (await ledger.starts(run.task, round.n)).find(
+      each => each.slot === 'design' && each.visit === round.visit,
+    )?.ferret;
+    if (seat === null || seat === undefined) {
+      if ((held?.launchFailures ?? 0) >= MAX_LAUNCH_FAILURES)
+        return await this.missed(step, 'the design reviewer could not be started', true);
+      return await this.startDesigner(step);
+    }
+    if ((await ferrets.standing(seat)) === 'live') {
+      if (this.deps.nowMs() <= (held?.deadline ?? Number.POSITIVE_INFINITY)) return;
+      await ferrets.stop(seat, `round ${String(round.n)} ran past its time`);
+      return await this.missed(step, 'the design reviewer did not answer in time', true);
+    }
+    // It has ended without an answer (an answer would have been read above; a miss that lost a race to one is not written).
+    return await this.missed(step, 'the design reviewer ended without an answer', true);
+  }
+
+  /** A push voided the design review: its seat is stopped, the new head is checkpointed and its row (with any decision about the old head) goes in the SAME transaction that moves the visit. */
+  private async voidDesign(step: Step, head: string): Promise<void> {
+    const { run, round } = step;
+    for (const role of await this.deps.rounds.roles(run.task, round.n))
+      if (role.role === 'design-reviewer' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
+        await this.deps.ferrets.stop(role.ferret, `round ${String(round.n)}: the head moved`);
+    return await this.moveHead(step, round.visit, head, { round: round.n });
+  }
+
+  private async startDesigner(step: Step): Promise<void> {
+    const { run, round, facts } = step;
+    const { rounds, ledger } = this.deps;
+    const head = round.headSha;
+    const runtime = run.config.runtimes.reviewers[0] ?? run.config.runtimes.builder;
+    if (head === null) return await this.missed(step, 'the round has no head', true);
+    await this.startRole(step, { slot: 'design', visit: round.visit, role: 'design-reviewer' }, async () => {
+      const mine = await rounds.roundsOf(run.task, run.generation);
+      const history: DesignRound[] = [];
+      for (const each of mine)
+        history.push({ n: each.n, findings: each.headSha === null ? [] : await rounds.findings(run.task, each.n) });
+      const opened = (await ledger.starts(run.task, mine[0]?.n ?? round.n)).find(intent => intent.slot === 'worker');
+      const { marks } = await rounds.designs.judgedBefore(run.task, run.generation, round.n);
+      const open = (await this.ledgerOf(run, facts)).open;
+      return {
+        requestId: `round:${run.task}:${String(round.n)}${round.visit === 1 ? '' : `:v${String(round.visit)}`}:design`,
+        runtime,
+        baseSha: head,
+        prompt: designReviewerPrompt({
+          task: run.task,
+          n: round.n,
+          head,
+          base: opened?.baseSha,
+          prUrl: runPullUrl(facts.prs, run.config, head),
+          rounds: history,
+          rulings: await rounds.rulings(run.task),
+          newFiles: unseenFiles(marks, open),
+        }),
+      };
+    });
+  }
+
+  /** The design reviewer answered: the round closes, the next opens, and the card says what was decided (one outbox row, one transaction). */
+  private async steppedBack(step: Step, decision: DesignDecision): Promise<void> {
+    const { run, round } = step;
+    const epoch = epochOf(step);
+    if (!(await this.holds(epoch))) return;
+    // A push may have landed while the answer was read: the head is read AGAIN immediately before the round advances.
+    const now = await this.deps.git.head(run.lead, run.config.folder);
+    if (!now.ok) return await this.headUnreadable(step, round.visit, now.error);
+    if (headWaitReason(now.value, round.headSha) !== undefined) return await this.voidDesign(step, now.value);
+    await this.deps.ledger.advance(epoch, this.deps.nowMs(), [
+      {
+        round: round.n,
+        visit: round.visit,
+        kind: 'step-back',
+        terminal: true,
+        recipient: run.lead,
+        message: { type: 'text', text: stepBackLine(round.n, decision), note: true, wake: false },
+      },
+    ]);
+    if ((await this.deps.ferrets.standing(decision.ferret)) === 'live')
+      await this.deps.ferrets.stop(decision.ferret, `round ${String(round.n)}: the design is decided`);
+  }
+
   // ── how a round ends ────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async passed(step: Step, visit: number, head: string, unverified: number): Promise<void> {
@@ -1016,7 +1206,13 @@ export class RoundRunner {
           kind: 'pass',
           terminal: true,
           recipient: step.run.lead,
-          message: { type: 'pass', sha: head, spec: step.digest, unverified, pr: step.facts.prUrl ?? null },
+          message: {
+            type: 'pass',
+            sha: head,
+            spec: step.digest,
+            unverified,
+            ...passPull(step.facts.prs, step.run.config, head),
+          },
         },
       ],
     );
@@ -1035,21 +1231,36 @@ export class RoundRunner {
   }
 
   /** A round in which a role never came back. It costs no round against the cap, but two of them trip the breaker. */
-  private async missed(step: Step, why: string): Promise<void> {
+  private async missed(step: Step, why: string, design = false): Promise<void> {
     const { run, round } = step;
+    // A DESIGN miss is guarded in its own write transaction: a design answer that landed first wins, and the next tick applies it.
+    const opts: StepOptions = design
+      ? {
+          unless: {
+            sql: 'SELECT 1 FROM round_designs WHERE task = ? AND generation = ? AND round = ? AND decision IS NOT NULL',
+            params: [run.task, run.generation, round.n],
+          },
+        }
+      : {};
     for (const role of await this.deps.rounds.roles(run.task, round.n))
       if ((await this.deps.ferrets.standing(role.ferret)) === 'live')
         await this.deps.ferrets.stop(role.ferret, `round ${String(round.n)} was missed`);
-    await this.write(step, 'missed', { state: 'closed', missed: true, endedAt: this.deps.nowMs() }, [
-      {
-        round: round.n,
-        visit: round.visit,
-        kind: 'missed',
-        terminal: true,
-        recipient: run.lead,
-        message: { type: 'text', text: `Round ${String(round.n)} was missed: ${why}.`, note: true, wake: false },
-      },
-    ]);
+    await this.write(
+      step,
+      'missed',
+      { state: 'closed', missed: true, endedAt: this.deps.nowMs() },
+      [
+        {
+          round: round.n,
+          visit: round.visit,
+          kind: 'missed',
+          terminal: true,
+          recipient: run.lead,
+          message: { type: 'text', text: `Round ${String(round.n)} was missed: ${why}.`, note: true, wake: false },
+        },
+      ],
+      opts,
+    );
   }
 
   /** A closed round on an active run: the next one opens, unless missed rounds (or the cap) have tripped the breaker. */
@@ -1077,7 +1288,7 @@ export class RoundRunner {
    */
   private async end(
     run: RoundRunRow,
-    state: 'passed' | 'stopped' | 'tripped',
+    state: 'completed' | 'stopped' | 'tripped',
     reason: string,
     trip?: BreakerTrip,
   ): Promise<void> {

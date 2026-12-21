@@ -23,8 +23,8 @@ function proveNarrowing(key: string, capability: string, axis: 'use' | 'configur
 }
 
 describe('G128 Accounts narrowing routes', () => {
-  test('G128a plan revoke is a narrowing: never held, never asks a per-act passkey', () => {
-    proveNarrowing('POST /v1/ferrets/:ferretId/task-plans/:planId/revoke', 'terminal', 'use');
+  test('task plans are gone: no plan route is declared to narrow', () => {
+    expect(manifest.actions.routes.some(entry => /task-plans|copy-plans|accounts\/plans/u.test(entry.key))).toBe(false);
   });
   test('G128b sign-in rule narrow is a narrowing: never held, never asks a per-act passkey', () => {
     proveNarrowing('POST /v1/sign-in-rules/:id/narrow', 'secrets', 'use');

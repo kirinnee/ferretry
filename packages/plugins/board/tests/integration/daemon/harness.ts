@@ -55,6 +55,8 @@ export const boot = async (
     store?: StubAsksV2Store;
     /** Wraps the board's own view of Asks (to count or fail calls); the plain view when omitted. */
     through?: (view: AsksApiV2) => AsksApiV2;
+    /** The REAL Ferrets half (and the plugins and fakes it needs) in place of the fake: its routes, its lineage, its hooks. */
+    realFerrets?: { readonly plugins: readonly never[]; readonly fakes: Record<string, unknown> };
   } = {},
 ) => {
   const asks = options.store ?? new StubAsksV2Store();
@@ -143,8 +145,8 @@ export const boot = async (
     },
   } as typeof daemon;
   const host = await testHost({
-    plugins: [capturing],
-    fakes: { asks: boardView, ferrets },
+    plugins: [...(options.realFerrets?.plugins ?? []), capturing],
+    fakes: { asks: boardView, ...(options.realFerrets === undefined ? { ferrets } : options.realFerrets.fakes) },
     gate,
     ...(options.uses === undefined ? {} : { uses: options.uses }),
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),

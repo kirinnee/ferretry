@@ -2,10 +2,9 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardApi, PrLink, TaskPage, TaskView } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
-import { ciRunsOf, openPulls, stillFailingOnBase } from '../../daemon/ci-waits.ts';
+import { builderSender, ciRunsOf, openPulls } from '../../daemon/ci-waits.ts';
 import type { CiPull } from '../../daemon/lib/ci-waits-service.ts';
 import { PROJECT } from '../support/board.ts';
-import { check } from '../support/ci.ts';
 import { taskView } from './board-fixtures.ts';
 
 const prLink = (number: number, more: Partial<PrLink> = {}): PrLink => ({
@@ -52,7 +51,7 @@ describe('the open pull requests the board links', () => {
               assignee: 'builder',
             },
           ),
-          card('F2', [prLink(9, { baseRefName: undefined })]),
+          card('F2', [prLink(9, { baseRefName: undefined })], { assignee: null }),
         ],
         nextCursor: null,
       },
@@ -62,7 +61,7 @@ describe('the open pull requests the board links', () => {
     const pulls = await openPulls(b.api);
 
     // Assert
-    should(pulls).eql([
+    should(pulls?.pulls).eql([
       {
         holder: 'builder',
         project: PROJECT,
@@ -97,7 +96,24 @@ describe('the open pull requests the board links', () => {
 
     const pulls = await openPulls(b.api);
 
-    should(pulls?.map(each => each.number)).eql([7]);
+    should(pulls?.pulls.map(each => each.number)).eql([7]);
+  });
+
+  it('should read one pull request linked under two spellings of its repository once, in lower case (r13)', async () => {
+    const b = board([
+      {
+        cards: [
+          card('F1', [prLink(7, { url: 'https://github.com/O/R/pull/7', repo: 'O/R' })], { assignee: 'first' }),
+          card('F2', [prLink(7)], { assignee: 'second' }),
+        ],
+        nextCursor: null,
+      },
+    ]);
+
+    const pulls = await openPulls(b.api);
+
+    should(pulls?.pulls).have.length(1);
+    should(pulls?.pulls[0]).containDeep({ holder: 'first', repo: { owner: 'o', name: 'r' }, number: 7 });
   });
 
   it('should read the next page, but only so many of them', async () => {
@@ -106,7 +122,7 @@ describe('the open pull requests the board links', () => {
 
     const pulls = await openPulls(b.api);
 
-    should(pulls?.map(each => each.number)).eql([1, 2, 3, 4]);
+    should(pulls?.pulls.map(each => each.number)).eql([1, 2, 3, 4]);
     should(b.asked[1]).eql({ state: 'open', limit: 500, cursor: 'c1' });
   });
 
@@ -145,41 +161,54 @@ describe('the checks of a head, through Pulls', () => {
   });
 });
 
-describe('whether a base still fails the check, at the moment of delivery', () => {
-  const still = { project: PROJECT, repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'b'.repeat(40), check: 'unit' };
-  const answering = (answer: unknown): (() => PullsApi) => {
-    const calls: unknown[] = [];
-    const port = {
-      ciRuns: async (...args: unknown[]) => {
-        calls.push(args);
-        return answer;
+describe('typing a builder to merge the base, under the episode', () => {
+  /** What the Mailbox port saw and answers: `answer` is its reply (or a throw). */
+  function port(answer: 'ok' | 'told' | 'refused' | 'unconfirmed' | 'throws' = 'ok') {
+    const sent: { ferret: string; caller: unknown; request: unknown }[] = [];
+    const api = {
+      send: async (ferret: string, caller: unknown, request: unknown) => {
+        sent.push({ ferret, caller, request });
+        if (answer === 'throws') throw new Error('port down');
+        if (answer === 'ok')
+          return {
+            ok: true,
+            value: { ferret, disposition: 'queued', sendId: 's', fate: 'accepted', waitReason: 'typing' },
+          };
+        const code = { told: 'episode_told', refused: 'send_refused', unconfirmed: 'send_unconfirmed' }[answer];
+        return { ok: false, error: { code, message: 'no' } };
       },
-    } as unknown as PullsApi;
-    return Object.assign(() => port, { calls });
-  };
+    };
+    return { api: api as never as Parameters<typeof builderSender>[0], sent };
+  }
 
-  it('should be no for a base that moved on: the report is about an older head', async () => {
-    const pulls = answering({ kind: 'read', sha: 'c'.repeat(40), checks: [check('unit', 'failed')] });
-
-    should(await stillFailingOnBase(pulls)(still)).be.false();
-  });
-
-  it('should be yes only on a complete read of the base that names the check failed', async () => {
-    const pulls = answering({ kind: 'read', sha: 'b'.repeat(40), checks: [check('unit', 'failed')] });
-
-    should(await stillFailingOnBase(pulls)(still)).be.true();
-    should((pulls as unknown as { calls: unknown[] }).calls).eql([
-      [PROJECT, { owner: 'o', name: 'r' }, { branch: 'main' }],
+  it('should send under the episode and the send id, and call a queued answer sent: a waiting notice is never taken back', async () => {
+    const m = port('ok');
+    should(await builderSender(m.api, async () => undefined)('worker', 'merge', 'sid', 'warden-ci:x')).equal('sent');
+    should(m.sent).eql([
+      {
+        ferret: 'worker',
+        caller: { kind: 'warden', episode: 'warden-ci:x' },
+        request: { message: 'merge', sendId: 'sid', label: 'action' },
+      },
     ]);
   });
 
-  it('should be no for a green base, a read that did not answer, and Pulls being off', async () => {
-    should(
-      await stillFailingOnBase(answering({ kind: 'read', sha: 'b'.repeat(40), checks: [check('unit', 'passed')] }))(
-        still,
-      ),
-    ).be.false();
-    should(await stillFailingOnBase(answering({ kind: 'unknown', why: 'paused' }))(still)).be.false();
-    should(await stillFailingOnBase(() => undefined)(still)).be.false();
+  it('should be told when the Mailbox already holds a message of the episode, for this ferret or any other', async () => {
+    should(await builderSender(port('told').api, async () => undefined)('worker', 'merge', 'sid', 'e')).equal('told');
+  });
+
+  it('should be later, with nothing sent, while a person holds the ferret or the hold cannot be read', async () => {
+    for (const held of [async () => 'a person' as string | undefined, async () => Promise.reject(new Error('x'))]) {
+      const m = port('ok');
+      should(await builderSender(m.api, held)('worker', 'merge', 'sid', 'e')).equal('later');
+      should(m.sent).eql([]);
+    }
+  });
+
+  it("should be later on any other refusal or a throw: whether the episode is spent is the Mailbox's to say next look", async () => {
+    for (const answer of ['refused', 'unconfirmed', 'throws'] as const)
+      should(await builderSender(port(answer).api, async () => undefined)('worker', 'merge', 'sid', 'e')).equal(
+        'later',
+      );
   });
 });

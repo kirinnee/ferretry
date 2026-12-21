@@ -11,6 +11,14 @@ import { IdentityListSigner } from './adapters/list-signer.ts';
 import { RuntimePrograms } from './adapters/programs.ts';
 import { webSha256 } from './adapters/sha256.ts';
 import { RootSourceFolders } from './adapters/source-folders.ts';
+import { RootPluginInstallFolders } from './adapters/registry-folders.ts';
+import { StatePluginOrigins } from './adapters/registry-origins.ts';
+import { StatePluginHolds } from './adapters/holds.ts';
+import { reconcilePluginOrigins } from './lib/registry/origins.ts';
+import { pluginPartProvider } from './lib/registry/provider.ts';
+import { approvedPluginSource } from './lib/registry/source.ts';
+import { sourceImports } from './adapters/source-imports.ts';
+import type { PluginInstallFolders } from './lib/registry/ports.ts';
 import type { ApprovedCopies, HalfBundler, SourceFolders } from './lib/ports.ts';
 import { pluginHostRoutes } from './lib/routes.ts';
 import { PluginHost } from './lib/service.ts';
@@ -27,6 +35,7 @@ export interface PluginHostOptions {
   /** A test seeds the plugin folders and the approved copies without a disk; the product reads the two roots. */
   readonly folders?: SourceFolders;
   readonly copies?: ApprovedCopies;
+  readonly installFolders?: PluginInstallFolders;
 }
 
 export const PLUGIN_HOST_BOOT_JOB = 'plugin-host.boot';
@@ -88,10 +97,20 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
             .catch(() => undefined);
         },
       });
+      const sourceRoot = kernel.roots.root('plugin-sources');
+      const folders = options.folders ?? new RootSourceFolders(sourceRoot);
+      const copies = options.copies ?? new RootApprovedCopies(downloads);
+      const approvals = new StateApprovalRecord(kernel.state);
+      const origins = new StatePluginOrigins(kernel.state);
+      const holds = new StatePluginHolds(kernel.state);
+      const installFolders = options.installFolders ?? new RootPluginInstallFolders(sourceRoot, webSha256);
+      const pause = () => new Promise<void>(resolve => void kernel.clock.after(milliseconds(0), resolve));
       const host = new PluginHost({
-        folders: options.folders ?? new RootSourceFolders(kernel.roots.root('plugin-sources')),
-        copies: options.copies ?? new RootApprovedCopies(downloads),
-        approvals: new StateApprovalRecord(kernel.state),
+        folders,
+        copies,
+        approvals,
+        origins,
+        holds,
         bundler: options.bundler ?? new BunHalfBundler(kernel.spawn, downloads),
         asks: needs.asks,
         processes: supervisor,
@@ -99,17 +118,50 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         signer: new IdentityListSigner(kernel.signer),
         daemonId: () => kernel.identity.daemonId,
         now: () => kernel.clock.now(),
-        pause: () => new Promise<void>(resolve => void kernel.clock.after(milliseconds(0), resolve)),
+        pause,
         inTree: () => kernel.plugins.inventory(),
         reserved: () => kernel.plugins.claimedSegments(),
         changed,
         log: kernel.log,
+      });
+      const registry = pluginPartProvider({
+        origins,
+        source: async id =>
+          await approvedPluginSource(id, {
+            origins,
+            folders,
+            copies,
+            approvals,
+            sha256: webSha256,
+            pause,
+            imports: sourceImports,
+            context: name => ({
+              folderId: name,
+              inTreeIds: new Set(kernel.plugins.inventory().map(plugin => plugin.id)),
+              reservedSegments: new Set(kernel.plugins.claimedSegments()),
+              hasApprovedVersion: false,
+            }),
+          }),
+        folders: installFolders,
+        approvals,
+        copies,
+        host,
+        sha256: webSha256,
+        pause,
+        context: async id => ({
+          folderId: id,
+          inTreeIds: new Set(kernel.plugins.inventory().map(plugin => plugin.id)),
+          reservedSegments: new Set(kernel.plugins.claimedSegments()),
+          hasApprovedVersion: false,
+        }),
       });
       kernel.lifecycle.onStop(async () => await host.stop());
       kernel.jobs.add({
         id: PLUGIN_HOST_BOOT_JOB,
         schedule: { onceAfterStart: true },
         run: async () => {
+          await installFolders.recover();
+          await reconcilePluginOrigins({ origins, folders, approvals, host });
           await programs.prepare();
           await host.boot();
         },
@@ -120,7 +172,11 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         after: [PLUGIN_HOST_BOOT_JOB],
         run: async () => await host.scan(),
       });
-      return { routes: { ...pluginHostRoutes(host), ...addedHookRoutes(liveHooks) }, tools: addedHookTools(liveHooks) };
+      return {
+        routes: { ...pluginHostRoutes(host), ...addedHookRoutes(liveHooks) },
+        tools: addedHookTools(liveHooks),
+        hooks: { 'registry.parts:plugin': registry.provider },
+      };
     },
   });
 }

@@ -117,6 +117,19 @@ describe('the uplink unit', () => {
     }
   });
 
+  test('the pre-roll mark round-trips, is left out of a unit without it, and is 0 or 1', () => {
+    for (const linkClass of CLASSES) {
+      const at = CLASS_UNIT_SIZES[linkClass].upOpusBytes + 12;
+      const marked = encodeUplinkUnit(linkClass, { packet: packet(5), control: 'none', echo: NONCE, preRoll: true });
+      expect(marked[at]).toBe(1);
+      expect(decodeUplinkUnit(linkClass, marked).preRoll).toBe(true);
+      const plain = encodeUplinkUnit(linkClass, { packet: packet(5), control: 'none', echo: NONCE });
+      expect('preRoll' in decodeUplinkUnit(linkClass, plain)).toBe(false);
+      plain[at] = 2;
+      expect(() => decodeUplinkUnit(linkClass, plain)).toThrow(StreamProtocolError);
+    }
+  });
+
   test('a packet larger than its unit, the wrong size, an unknown control or a dirty padding is a protocol error', () => {
     for (const linkClass of CLASSES) {
       const sizes = CLASS_UNIT_SIZES[linkClass];

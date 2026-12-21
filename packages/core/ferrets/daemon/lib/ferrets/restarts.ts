@@ -1,10 +1,10 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
-import type { LaunchInstructionSectionId } from '../protocol/session.ts';
 import type {
   FerretId,
   FerretState,
   FerretWaiting,
+  OutdatedReason,
   LaunchOrigin,
   StartFailure,
   RestartCancelResult,
@@ -38,10 +38,10 @@ export interface FerretRestartHost {
   }[];
   waitingOf(ferret: FerretId): FerretWaiting | undefined;
   /**
-   * The instruction sections a launch now would change for this ferret, read fresh: empty when it is current, when it
-   * never recorded what it was told, or when it cannot be read (a restart is advice taken on proof, never on a guess).
+   * Why this ferret truly needs a restart (a harness upgrade, a launch setting the person changed), read fresh: empty when it
+   * does not, when it never recorded what it ran on, or when it cannot be read (a restart is advice taken on proof, never on a guess).
    */
-  outdated(ferret: FerretId): Promise<readonly LaunchInstructionSectionId[]>;
+  outdated(ferret: FerretId): Promise<readonly OutdatedReason[]>;
   /**
    * Relaunches the RUNNING ferret FOR `origin` (the one the restart was admitted for, never one the host makes up), as a
    * resume that replaces its live pane: everything that can refuse without launching (the runtime and its login, the

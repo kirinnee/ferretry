@@ -11,10 +11,9 @@ import {
 } from '../../../daemon/lib/board/index.ts';
 import {
   boardTask,
-  FakeLanes,
   FakeParents,
+  FakeProjects,
   FakeSessions,
-  lanes,
   liveSession,
   MACHINE,
   MemoryBoardStore,
@@ -56,7 +55,7 @@ const setup = (
   tasks: readonly Task[],
   options: {
     readonly sessions?: FakeSessions;
-    readonly lanes?: FakeLanes;
+    readonly projects?: FakeProjects;
     readonly withLiveness?: boolean;
     readonly helpers?: typeof DIRECTORY;
   } = {},
@@ -74,7 +73,7 @@ const setup = (
     parents: new FakeParents(PARENTS),
     helpers: options.helpers ?? DIRECTORY,
     ...(options.withLiveness === false ? {} : { liveness: sessions }),
-    ...(options.lanes === undefined ? {} : { lanes: options.lanes }),
+    ...(options.projects === undefined ? {} : { projects: options.projects }),
   });
   return { ports, service: new BoardService(ports), sessions };
 };
@@ -132,39 +131,19 @@ describe('adopting an orphaned card', () => {
     should(ports.store.cards.get('F1')).match({ owner: 'other', assignee: 'other' });
   });
 
-  it('should let the adopter assign, drop and close it afterwards, as an owner ferret does', async () => {
+  it('should let the adopter assign and drop it afterwards, as an owner ferret does', async () => {
     // Arrange
-    const { ports, service } = setup([orphan({ id: 'F1' }), orphan({ id: 'F2' }), orphan({ id: 'F3' })]);
+    const { ports, service } = setup([orphan({ id: 'F1' }), orphan({ id: 'F2' })]);
     await service.act('F1', adopt, ferret('lead'));
     await service.act('F2', adopt, ferret('lead'));
-    await service.act('F3', adopt, ferret('lead'));
 
     // Act
     await service.act('F1', CardActionRequestSchema.parse({ action: 'assign', assignee: 'kid' }), ferret('lead'));
     await service.act('F2', CardActionRequestSchema.parse({ action: 'drop', reason: 'not needed' }), ferret('lead'));
-    await service.act('F3', CardActionRequestSchema.parse({ action: 'move', to: 'closed' }), ferret('lead'));
 
     // Assert
     should(ports.store.cards.get('F1')?.assignee).equal('kid');
     should(ports.store.cards.get('F2')?.dropped).not.be.null();
-    should(ports.store.cards.get('F3')?.laneId).equal('closed');
-  });
-
-  it('should still leave a public (owner-asked) card’s gate to the owner after adopting it', async () => {
-    // Arrange
-    const { ports, service } = setup([
-      orphan({ ask: { text: 'build it', source: 'owner' }, askedBy: 'person', createdBy: { kind: 'owner' } }),
-    ]);
-    await service.act('F1', adopt, ferret('lead'));
-
-    // Act
-    const error = await refusal(
-      service.act('F1', CardActionRequestSchema.parse({ action: 'move', to: 'closed' }), ferret('lead')),
-    );
-
-    // Assert
-    should(error.code).equalOneOf('owner-gate', 'forbidden');
-    should(ports.store.cards.get('F1')?.laneId).equal('implement');
   });
 
   describe('refused, with nothing written', () => {
@@ -319,8 +298,8 @@ describe('adopting an orphaned card', () => {
 
     it('should refuse a lead working on another board', async () => {
       // Arrange
-      const lanes = new FakeLanes(undefined, new Map([['other', OTHER_PROJECT]]));
-      const { ports, service } = setup([orphan({ projectId: PROJECT })], { lanes });
+      const projects = new FakeProjects(new Map([['other', OTHER_PROJECT]]));
+      const { ports, service } = setup([orphan({ projectId: PROJECT })], { projects });
 
       // Act
       const error = await refusal(service.act('F1', adopt, ferret('other')));
@@ -348,7 +327,7 @@ describe('adopting an orphaned card', () => {
       // Arrange
       const { ports, service } = setup([
         orphan({ id: 'F1', dropped: { reason: 'no', at: '2026-10-30T10:00:00.000Z' } }),
-        orphan({ id: 'F2', laneId: 'closed' }),
+        orphan({ id: 'F2', laneId: 'done' }),
       ]);
 
       // Act
@@ -380,9 +359,7 @@ describe('the adopt rule itself', () => {
     now: NOW,
     actor: { kind: 'ferret', name: 'lead', ferret: 'lead' },
     standing: 'reader',
-    laneSet: lanes(PROJECT),
     index: new BoardIndex([], MACHINE),
-    laneSets: new Map(),
     ...overrides,
   });
 

@@ -10,7 +10,8 @@
 
 import { useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import { timedRow } from '../../../support/chat-log-rows.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { placeLedgerRows } from '../../../../app/chat/ledger-placement.ts';
@@ -25,14 +26,12 @@ const daemon = daemonConnection('daemon-ledger');
 
 const NOW = Date.now();
 const MINUTE = 60_000;
-const clock = (at: number): string => new Date(at).toISOString().slice(11, 19);
-const logLine = (at: number, role: string, text: string): string => `[${clock(at)}] ${role}/message: ${text}`;
 const iso = (at: number): string => new Date(at).toISOString();
 
 const LOG = [
-  logLine(NOW - 9 * MINUTE, 'user', 'Why is the build red?'),
-  logLine(NOW - 8.5 * MINUTE, 'assistant', 'Two tests time out on CI. The retry flag should stabilise them.'),
-].join('\n');
+  timedRow(1, 'user', 'Why is the build red?', NOW - 9 * MINUTE),
+  timedRow(2, 'assistant-text', 'Two tests time out on CI. The retry flag should stabilise them.', NOW - 8.5 * MINUTE),
+];
 
 const SENT_AT = NOW - 40_000;
 const base = {
@@ -67,7 +66,7 @@ const record = RECORDS[state] ?? (RECORDS.sending as LedgerSendRecord);
 function Scene() {
   const entries = useMemo(
     () =>
-      placeLedgerRows(transcriptEntriesFromLog(LOG, NOW + 60_000), [record], NOW, {
+      placeLedgerRows(conversationEntries(LOG), [record], NOW, {
         dismissed: new Set<string>(),
         expanded: new Set<string>(record.fate === 'accepted' ? [] : [record.sendId]),
       }),

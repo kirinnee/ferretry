@@ -6,6 +6,7 @@
  * person types, and the daemon refuses the same request if anything else sends it.
  */
 import type { RestartResult } from '@ferretry/core-ferrets/contract';
+import { mcpServerAddress } from '@ferretry/std';
 import {
   mcpServerRefusal,
   SessionMcpNameSchema,
@@ -123,6 +124,23 @@ export const draftRequest = (draft: McpDraft): DraftResult => {
   if (refusal !== null) return { kind: 'incomplete', reason: refusal };
   return { kind: 'ready', request: { name, server } };
 };
+
+/**
+ * The line shown when the typed address differs from an added one ONLY by the last '/', which makes it another server
+ * (`mcpServerAddress`): adding it is allowed, after being told. `undefined` when there is nothing to say.
+ */
+export function slashTwinLine(typed: string, added: readonly string[]): string | undefined {
+  if (!URL.canParse(typed)) return undefined;
+  const address = mcpServerAddress(typed);
+  const have = new Set(added.flatMap(url => (URL.canParse(url) ? [mcpServerAddress(url)] : [])));
+  const twin = new URL(address);
+  const ends = twin.pathname.endsWith('/');
+  twin.pathname = ends ? twin.pathname.slice(0, -1) : `${twin.pathname}/`;
+  if (have.has(address) || twin.href === address || !have.has(twin.href)) return undefined;
+  return ends
+    ? 'You already have this address without the / at the end.'
+    : 'You already have this address with a / at the end.';
+}
 
 /** What a reload did for the one ferret it was asked for. Only `restarted` is a reload that happened. */
 export type ReloadOutcome =

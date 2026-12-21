@@ -1,7 +1,7 @@
 import { harnessFrom } from '../lib/harnesses.ts';
 import { randomUUID } from 'node:crypto';
 import type { FerretId } from '@ferretry/kernel/contract';
-import { type FerretsApi, type Harness } from '../../contract/index.ts';
+import type { FerretsApi, Harness } from '../../contract/index.ts';
 import type { BuiltWorktrees } from '../modules/worktrees.ts';
 import type { SessionFiles } from '../modules/session-files.ts';
 import { parseSessionId } from '../lib/session-id.ts';
@@ -199,7 +199,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     source: ferret => {
       const record = registry.get(ferret);
       const title = registry.detailsOf(ferret)?.title;
-      return record === undefined
+      return record?.folder === undefined
         ? undefined
         : {
             name: record.name,

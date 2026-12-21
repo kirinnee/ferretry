@@ -24,7 +24,19 @@ describe('a terminal as a workspace tab', () => {
       label: 'build',
       state: 'running',
       inUse: false,
+      status: 'idle',
+      glyph: 'terminal',
     });
+  });
+
+  test.each([
+    ['a ferret typing into it', {}, 'idle', { inUse: { by: 'ferret', name: 'Kit' } }, 'working'],
+    ['a link being made', {}, 'connecting', {}, 'idle'],
+    ['a link coming back', {}, 'reconnecting', {}, 'idle'],
+    ['a link the daemon refused', {}, 'refused', {}, 'error'],
+    ['a live link nobody is using', {}, 'live', {}, 'idle'],
+  ] as const)('reads %s as %s', (_what, _x, link, patch, status) => {
+    expect(terminalInstance(terminalView('aaaaaaaaaaaa', patch as never), false, link).status).toBe(status);
   });
 
   test.each([
@@ -62,6 +74,8 @@ describe('a job as a workspace tab', () => {
       opener: 'You',
       state: 'running',
       inUse: false,
+      status: 'working',
+      glyph: 'job',
     });
   });
 
@@ -78,5 +92,11 @@ describe('a job as a workspace tab', () => {
       state: 'ended',
       inUse: false,
     });
+  });
+
+  test('a lost job is an error, one that exited is idle, and a running one is working', () => {
+    expect(jobInstance(job({ state: 'lost' })).status).toBe('error');
+    expect(jobInstance(job({ state: 'exited' })).status).toBe('idle');
+    expect(jobInstance(job()).status).toBe('working');
   });
 });

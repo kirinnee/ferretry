@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Browser } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import {
   describeRoundMisses,
   roundSafeMisses,
@@ -43,6 +43,27 @@ beforeAll(async () => {
 afterAll(() => {
   server?.kill();
 });
+
+const SETTLE_EVERY_MS = 250;
+const SETTLE_UP_TO_MS = 10_000;
+
+/**
+ * The round-safe misses once the measure is STABLE. On a cold server the stats grid ("Cost Tokens Turns Active…") is still
+ * filling in when the panel text first appears, and a read taken then lists boxes that are about to move (9 misses on the first
+ * run on a fresh server, none on the next). So the page is re-read every 250 ms until two reads agree, for up to 10 s; a real
+ * miss is the same on every read, so it still fails, with the last read.
+ */
+const settledRoundMisses = async (page: Page): Promise<Awaited<ReturnType<typeof roundSafeMisses>>> => {
+  const deadline = Date.now() + SETTLE_UP_TO_MS;
+  let previous = await roundSafeMisses(page);
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(SETTLE_EVERY_MS);
+    const current = await roundSafeMisses(page);
+    if (JSON.stringify(current) === JSON.stringify(previous)) return current;
+    previous = current;
+  }
+  return previous;
+};
 
 const LOOKS = [
   { style: 'studio', palette: 'studio' },
@@ -93,7 +114,7 @@ for (const look of LOOKS) {
               await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
               'the page does not scroll sideways',
             ).toBeLessThanOrEqual(0);
-            const misses = await roundSafeMisses(page);
+            const misses = await settledRoundMisses(page);
             expect(misses, describeRoundMisses(misses)).toEqual([]);
             if (shotsDir !== '') {
               await panel.scrollIntoViewIfNeeded();

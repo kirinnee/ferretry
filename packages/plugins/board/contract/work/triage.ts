@@ -101,6 +101,11 @@ const TriageRecordShape = z.strictObject({
   performance: PerformanceSchema.optional(),
   /** Prod down, data loss in progress, a leak: mitigate first, then investigate, then the real fix. */
   emergency: z.boolean(),
+  /**
+   * Set only by the Board's own quick start (a ferret started or claimed an untriaged task): there is no spec step, so the
+   * task goes from triage straight to work and is built by its merged PR. A person's or ferret's triage never sets it.
+   */
+  quick: z.literal(true).optional(),
 });
 
 /**
@@ -262,5 +267,6 @@ export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): Transit
     splits: facts.splits,
     hasProvenCheck: facts.hasProvenCheck,
     resumeTo: facts.resumeTo,
+    quick: record.quick === true,
   };
 };

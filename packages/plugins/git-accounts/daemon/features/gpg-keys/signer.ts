@@ -4,7 +4,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { GIT_ACCOUNT_CODES, type GitAccountId } from '../../../contract/index.ts';
 import type { TrustedLaunch } from '../../lib/program-locator.ts';
-import type { RunFolder } from '../ssh-keys/agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 import { listenGpg, type GpgListen, type GpgListener } from '../../adapters/gpg-socket.ts';
 import { makeGpg, receiveGpg, privateKeyOf, signGpg, type GpgIdentity, type GpgMaterial } from './material.ts';
 import { gpgShim } from './shim.ts';

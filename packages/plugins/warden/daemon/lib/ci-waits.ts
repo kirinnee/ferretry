@@ -8,6 +8,8 @@
  * - HUNG: a check still running at twice its usual time. The lead is told.
  * - QUEUED: a check waiting for a runner past its usual wait. Waiting in a queue is not stuck: nobody is told, the wait
  *   is noted in the journal and the ferret is left alone.
+ * - CONFLICT: the pull request conflicts with its base and no CI run was seen for its head (CI does not run for a conflicting head). The ferret
+ *   holding it is told to merge the base; if it is stopped, its lead is told.
  * - BROKEN BASE: one check fails on {@link BROKEN_PULLS} or more open pull requests AND on their base branch. The top lead
  *   is told once, whoever's pull requests they are. Nothing is held back: the base fix goes on.
  *
@@ -19,6 +21,7 @@
  *
  * Pure: no clock, no IO.
  */
+import { createHash } from 'node:crypto';
 import type { CiCheckTiming, CiRunsRead } from '@ferretry/plugin-pulls/contract';
 import { leadOf } from './lead.ts';
 import type { WardenSessionView } from './types.ts';
@@ -34,8 +37,11 @@ export const MAX_SAMPLES = 20;
 const HUNG_FACTOR = 2;
 /** Open pull requests that fail one check, on top of the base failing it, before the base is called broken. */
 const BROKEN_PULLS = 3;
-/** The most told episodes remembered; the oldest go first. */
-export const MAX_TOLD = 200;
+/**
+ * The most episodes the look's cache keeps (those the Mailbox took or already held, and journal-only notes). It is a CACHE: the
+ * Mailbox's episode claim is what keeps a notice from doubling, so an evicted entry costs one Mailbox call, never a notice.
+ */
+export const MAX_TOLD = 400;
 
 /** One past successful run of a check: its id (so a run is counted once), its running time, its wait for a runner, and when it ended. */
 export interface Sample {
@@ -46,13 +52,13 @@ export interface Sample {
   readonly ended: number;
 }
 
-/** What is kept between looks: past samples per `<repo>` and check, and the episodes already told. */
+/** What is kept between looks: past samples per `<repo>` and check, and the episode cache (see {@link MAX_TOLD}). */
 export interface CiMemory {
   readonly history: Readonly<Record<string, readonly Sample[]>>;
   readonly told: readonly string[];
 }
 
-const historyKey = (repo: string, check: string): string => `h|${repo}|${check}`;
+export const historyKey = (repo: string, check: string): string => `h|${repo}|${check}`;
 
 const finiteMs = (text: string | undefined): number | undefined => {
   const value = Number(text);
@@ -84,7 +90,7 @@ export function encodeCiMemory(memory: CiMemory): Readonly<Record<string, readon
     ([key, samples]) =>
       [key, samples.map(sample => `${sample.id}|${sample.run}|${sample.queued}|${sample.ended}`)] as const,
   );
-  return { ...Object.fromEntries(rows), told: memory.told.slice(-MAX_TOLD) };
+  return { ...Object.fromEntries(rows), told: memory.told };
 }
 
 /** The median of at least one value, rounded down. */
@@ -115,14 +121,25 @@ export function recordSamples(
   const next: Record<string, readonly Sample[]> = { ...history };
   for (const check of checks) {
     const ended = check.end === undefined ? Number.NaN : Date.parse(check.end);
-    if (check.status !== 'passed' || check.live === true || !Number.isFinite(ended)) continue;
     const key = historyKey(repo, check.name);
     const held = next[key] ?? [];
     const id = `${check.jobId ?? check.runId}.${check.attempt}`;
-    if (held.some(sample => sample.id === id)) continue;
-    next[key] = [...held, { id, run: check.runMs, queued: check.queuedMs, ended }]
-      .sort((a, b) => a.ended - b.ended)
-      .slice(-MAX_SAMPLES);
+    if (check.status !== 'passed' || check.live === true || !Number.isFinite(ended)) {
+      // A run kept as a pass that GitHub now reports otherwise (an updated check run) is no sample any more.
+      if (held.some(each => each.id === id)) next[key] = held.filter(each => each.id !== id);
+      continue;
+    }
+    const sample = { id, run: check.runMs, queued: check.queuedMs, ended };
+    const known = held.find(each => each.id === id);
+    if (
+      known !== undefined &&
+      known.run === sample.run &&
+      known.queued === sample.queued &&
+      known.ended === sample.ended
+    )
+      continue;
+    // A run GitHub reports again with other times (an updated check run) replaces what was kept of it.
+    next[key] = [...held.filter(each => each.id !== id), sample].sort((a, b) => a.ended - b.ended).slice(-MAX_SAMPLES);
   }
   return next;
 }
@@ -147,20 +164,31 @@ export function githubNow(checks: readonly CiCheckTiming[]): number | undefined 
   return parsed.length === 0 ? undefined : Math.max(...parsed);
 }
 
-/** The checks of one head that are hung or queued past their usual, each with its episode key. */
+/**
+ * How an episode names a repository: ONLY by the GitHub id its pull request answer gives (a rename or a transfer keeps it), so one
+ * fact has one key, ever. An answer that does not give it names no episode: that pull request is not judged (a missed notice).
+ */
+export const episodeRepo = (answer: Extract<CiRunsRead, { kind: 'read' }>): string | undefined =>
+  answer.pull?.repoId === undefined ? undefined : `id:${answer.pull.repoId}`;
+
+/**
+ * The checks of one head that are hung or queued past their usual, each with its episode key. `repo` names the samples;
+ * `keyRepo` names the repository in the key ({@link episodeRepo}).
+ */
 export function waitsOf(
   repo: string,
   number: number,
   sha: string,
   checks: readonly CiCheckTiming[],
   history: CiMemory['history'],
+  keyRepo: string,
 ): readonly CiWait[] {
   const waits: CiWait[] = [];
   const now = githubNow(checks);
   if (now === undefined) return waits;
   for (const check of checks) {
     const samples = history[historyKey(repo, check.name)];
-    const key = (kind: string): string => `${kind}|${repo}#${number}|${sha}|${check.name}`;
+    const key = (kind: string): string => `${kind}|${keyRepo}#${number}|${sha}|${check.name}`;
     if (check.status === 'running') {
       // Hung is said only of the ONLY run of its name on the head (any state, either list): with a re-run or another copy there
       // is no telling which one this is, and no verdict is late, never early. No GitHub start, no verdict either.
@@ -168,7 +196,13 @@ export function waitsOf(
       const usual = usualOf(samples, 'run');
       const ran = now - Date.parse(check.start);
       if (usual !== undefined && usual > 0 && ran >= HUNG_FACTOR * usual)
-        waits.push({ kind: 'hung', check: check.name, key: key('hung'), runMs: ran, usualMs: usual });
+        waits.push({
+          kind: 'hung',
+          check: check.name,
+          key: key('hung'),
+          runMs: ran,
+          usualMs: usual,
+        });
     } else if (check.status === 'queued') {
       // A queued check GitHub gave no creation time has no wait to measure.
       if (check.createdAt === undefined) continue;
@@ -181,13 +215,42 @@ export function waitsOf(
   return waits;
 }
 
-/** Whether `check` fails on THAT head of a base, as one complete read of it says; another head, or any other answer, is no. */
-export const failsOnBase = (read: CiRunsRead, check: string, sha: string): boolean =>
-  read.kind === 'read' && read.sha === sha && failedNames(read.checks).has(check);
+/**
+ * Whether a read says the head of a pull request conflicts with its base and has no CI run at all. Pulls says both: mergeability
+ * is dirty (a clean or unknown one is not a conflict), and the complete read found no run in ANY state on the head (a queued one is seen).
+ */
+const conflicting = (answer: Extract<CiRunsRead, { kind: 'read' }>): boolean =>
+  answer.pull?.mergeState === 'dirty' && !answer.pull.seen;
 
-/** Whether one complete read of a base says `check` is green; a check that is failing, running, queued or not there is not. */
-export const greenOnBase = (read: Extract<CiRunsRead, { kind: 'read' }>, check: string): boolean =>
-  read.checks.some(each => each.name === check && each.status === 'passed');
+/**
+ * The episode of a pull request whose head conflicts with its base while no CI run has been seen for it; `undefined` when it does
+ * not, or when the answer names no repository id ({@link episodeRepo}).
+ */
+export function conflictKey(number: number, answer: Extract<CiRunsRead, { kind: 'read' }>): string | undefined {
+  const repo = episodeRepo(answer);
+  return conflicting(answer) && repo !== undefined ? `conflict|${repo}#${number}|${answer.sha}` : undefined;
+}
+
+/**
+ * What the ferret holding a conflicting pull request is typed. It states NO fact that can go stale (no base branch, no head): a
+ * notice can be typed late, after the base was retargeted or the builder already fixed it, and a copy that names a base would
+ * send the builder to merge the wrong one. So it says what to do with what the pull request says NOW: read its current base,
+ * and merge that only if it still conflicts. Nothing here comes from GitHub but the pull request's own address.
+ */
+export const conflictNotice = (url: string): string =>
+  `Warden notice: your pull request ${url} may conflict with its base branch, and no CI run has been seen for its head. ` +
+  `First read the pull request as it is now: gh pr view ${url} --json baseRefName,mergeable,mergeStateStatus. ` +
+  'Only if it still conflicts, merge the base branch it names there into your branch, resolve the conflicts and push; ' +
+  'CI starts once you do. If it no longer conflicts, do nothing. No reply is needed.';
+
+/** The id a Warden message is stored under for one episode: a restart or a retry finds the same one, never a second. */
+export const ciSendId = (key: string): string => `warden-ci-${createHash('sha256').update(key).digest('hex')}`;
+
+/**
+ * The Mailbox EPISODE of one CI episode key: the Mailbox commits at most one message under it, to any ferret, ever. The key is
+ * the episode's stable identity (pull request and head, or base and base head, and the check), never a median or a recipient.
+ */
+export const ciEpisode = (key: string): string => `warden-ci:${key}`;
 
 /**
  * The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure, and neither is a name

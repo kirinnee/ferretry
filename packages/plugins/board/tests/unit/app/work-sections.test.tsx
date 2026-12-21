@@ -4,7 +4,7 @@ import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
-import { boardTask, fakeEnvironment, fakePort, flush, laneSetFor, laptop } from './board-support.ts';
+import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 import { CREATED, specState, specTask } from './work-detail-support.ts';
 
 ensureDom();
@@ -25,7 +25,7 @@ const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort> = {}): Promise<HTMLElement> => {
   const store = new DaemonBoardStore(
     fakePort({
-      card: async () => ({ card: task, laneSet: laneSetFor() }),
+      card: async () => ({ card: task }),
       specState: async () => specState() as never,
       ...port,
     }),
@@ -55,7 +55,6 @@ const sections = (root: ParentNode): string[] =>
 
 const answered = (task: ReturnType<typeof boardTask>) => ({
   task,
-  laneSet: laneSetFor(),
   made: [],
   approval: { state: 'approved', approver: 'owner', reasons: [] },
   retriage: [],

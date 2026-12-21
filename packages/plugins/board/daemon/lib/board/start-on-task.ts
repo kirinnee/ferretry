@@ -26,10 +26,10 @@ import {
   type TaskResponse,
   type TaskStartResponse,
   type TaskView,
-  categoryOf,
   describeTaskEvent,
+  workLaneName,
+  workLaneCategory,
   formatTaskRef,
-  type LaneSet,
   type PrLink,
   type RepoLine,
   writtenProgressParts,
@@ -95,14 +95,11 @@ export class TaskStartRefused extends Error {
 /** What the owner's start came to; `started: false` means a live ferret already holds the task and nothing was started. */
 export type TaskStarted = TaskStartResponse;
 
-const GONE = 'This task was closed; reopen it first.';
+const GONE = 'This task is finished: a finished task is not started again.';
 
 /** Whether the task was closed or dropped: nothing is started on it. */
-function closed(task: TaskView, laneSet: LaneSet | null): boolean {
-  if (task.dropped !== null) return true;
-  if (laneSet === null) return false;
-  const category = categoryOf(laneSet, task.laneId);
-  return category.ok && category.value === 'closed';
+function closed(task: TaskView): boolean {
+  return task.dropped !== null || workLaneCategory(task.laneId) === 'closed';
 }
 
 const section = (heading: string, text: string): readonly string[] =>
@@ -113,12 +110,11 @@ const section = (heading: string, text: string): readonly string[] =>
  * (nobody's work yet, so a lead being alive does not hold every task it has not handed out); else any live ferret
  * whose focus it is.
  */
-function heldBy(task: TaskView, laneSet: LaneSet | null, live: ReadonlyMap<string, TaskId | null>): string | undefined {
+function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
   if (task.assignee !== null) {
     if (live.has(task.assignee)) return task.assignee;
   } else if (live.has(task.owner)) {
-    const category = laneSet === null ? undefined : categoryOf(laneSet, task.laneId);
-    if (category?.ok !== true || category.value !== 'backlog') return task.owner;
+    if (workLaneCategory(task.laneId) !== 'backlog') return task.owner;
   }
   return [...live].find(([, focus]) => focus === task.id)?.[0];
 }
@@ -126,15 +122,12 @@ function heldBy(task: TaskView, laneSet: LaneSet | null, live: ReadonlyMap<strin
 /** The task as the block a continuing ferret reads: what it is, the owner's words, its links and its newest history. */
 const FOCUS_HISTORY_LINES = 5;
 
-const laneNameIn = (laneSet: LaneSet | null, id: string): string =>
-  laneSet?.lanes.find(lane => lane.id === id)?.name ?? id;
-
 const prLine = (pr: PrLink): string => `PR #${String(pr.number)} ${pr.url} (${pr.draft ? 'draft' : pr.state})`;
 
-const focusTaskBrief = (task: TaskView, laneSet: LaneSet | null): string => {
+const focusTaskBrief = (task: TaskView): string => {
   const lines = [
     `Your task: ${formatTaskRef(task)} — ${task.title}`,
-    `Lane: ${laneNameIn(laneSet, task.laneId)}`,
+    `Lane: ${workLaneName(task.laneId)}`,
     '',
     `The ask, verbatim (${task.ask.source}):`,
     task.ask.text,
@@ -151,14 +144,9 @@ const focusTaskBrief = (task: TaskView, laneSet: LaneSet | null): string => {
   lines.push(
     '',
     'Last on the task:',
-    ...task.history.slice(-FOCUS_HISTORY_LINES).map(
-      event =>
-        `- ${event.at}  ${describeTaskEvent(
-          event,
-          id => laneNameIn(laneSet, id),
-          id => id,
-        )}`,
-    ),
+    ...task.history
+      .slice(-FOCUS_HISTORY_LINES)
+      .map(event => `- ${event.at}  ${describeTaskEvent(event, workLaneName, id => id)}`),
   );
   return lines.join('\n');
 };
@@ -166,7 +154,6 @@ const focusTaskBrief = (task: TaskView, laneSet: LaneSet | null): string => {
 /** The first turn of the new ferret: who asked, the task's own words, then the task as a continuing ferret reads it. */
 export function startOnTaskBrief(
   task: TaskView,
-  laneSet: LaneSet | null,
   bin: string,
   target: { readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] } = { repos: [], stacked: [] },
 ): string {
@@ -184,7 +171,7 @@ export function startOnTaskBrief(
     ...section('Context', task.context),
     ...section('How to test', task.howToTest),
     '',
-    focusTaskBrief(task, laneSet),
+    focusTaskBrief(task),
     ...mergeTargetBrief(target.repos, target.stacked),
     '',
     `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
@@ -204,10 +191,10 @@ export async function startOnTask(
   return await ports.exclusive(id, async () => {
     const remembered = kept === undefined ? undefined : ports.recall(kept);
     if (remembered !== undefined) return remembered;
-    const { card: task, laneSet } = await ports.card(id);
+    const { card: task } = await ports.card(id);
     const ref = formatTaskRef(task);
-    if (closed(task, laneSet)) throw new BoardError('invalid', GONE);
-    const holder = heldBy(task, laneSet, await ports.live());
+    if (closed(task)) throw new BoardError('invalid', GONE);
+    const holder = heldBy(task, await ports.live());
     if (holder !== undefined) {
       const held = { card: task.id, ferret: holder, started: false };
       if (kept !== undefined) ports.remember(kept, held);
@@ -230,7 +217,7 @@ export async function startOnTask(
         card: task,
         folder,
         name: task.title,
-        prompt: startOnTaskBrief(task, laneSet, ports.bin, await ports.mergeTargetOf?.(id)),
+        prompt: startOnTaskBrief(task, ports.bin, await ports.mergeTargetOf?.(id)),
       });
     } catch (error) {
       if (error instanceof TaskStartRefused)
@@ -259,7 +246,7 @@ export async function startOnTask(
     // A close that raced the start wins, wherever in the start it landed: before the assignment it refuses the task,
     // after it the drop or the move to a closed lane leaves the assignee in place, so the task is read again whole.
     const after = await ports.card(id);
-    if (after.card.assignee !== ferret || closed(after.card, after.laneSet)) {
+    if (after.card.assignee !== ferret || closed(after.card)) {
       await ports.stop(ferret, `${ref} was closed while the ferret started on it`);
       throw new BoardError('invalid', GONE);
     }

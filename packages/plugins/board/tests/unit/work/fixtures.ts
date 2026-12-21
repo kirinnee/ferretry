@@ -32,5 +32,6 @@ export const ctx = (overrides: Partial<TransitionContext> = {}): TransitionConte
   splits: false,
   hasProvenCheck: false,
   resumeTo: null,
+  quick: false,
   ...overrides,
 });

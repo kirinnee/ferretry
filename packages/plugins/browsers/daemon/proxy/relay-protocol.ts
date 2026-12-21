@@ -33,13 +33,15 @@ export function headEnd(buffer: Uint8Array): number {
 export function parseRequestHead(text: string): RequestHead | undefined {
   const [requestLine = '', ...lines] = text.split('\r\n');
   const match = /^([A-Z]+) (\S+) (HTTP\/1\.[01])$/u.exec(requestLine);
-  if (match === null) return undefined;
+  if (match === null || /\p{Cc}/u.test(requestLine)) return undefined;
   const headers: (readonly [string, string])[] = [];
   for (const line of lines) {
     if (line === '') continue;
     const colon = line.indexOf(':');
-    if (colon <= 0) return undefined;
-    headers.push([line.slice(0, colon).trim(), line.slice(colon + 1).trim()]);
+    if (colon <= 0 || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u.test(line.slice(0, colon))) return undefined;
+    // Reject controls before trimming: trimming must never turn malformed input into a different request.
+    if (/\p{Cc}/u.test(line.slice(colon + 1))) return undefined;
+    headers.push([line.slice(0, colon), line.slice(colon + 1).trim()]);
   }
   return { method: match[1] as string, target: match[2] as string, version: match[3] as string, headers };
 }

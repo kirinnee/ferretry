@@ -6,9 +6,7 @@ import {
   listSharedItems,
   makeDefault,
   makeVersionCurrent,
-  ALL_REGISTRY_FEATURES,
   quickAdd,
-  readRegistryFeatures,
   readItemChanges,
   setVersionRetired,
   undoQuickAdd,
@@ -95,13 +93,6 @@ describe('the owner calls for the item table and one-tap Add', () => {
     await addExistingItem(client, REGISTRY, ITEM, 2);
     expect(calls[0]?.path).toBe(`/v1/registries/${REGISTRY}/items`);
     expect(bodyOf(calls[0])).toEqual({ itemId: ITEM, version: 2 });
-  });
-});
-
-describe('readRegistryFeatures', () => {
-  it('offers every feature: one build serves every registry route, so nothing is negotiated', async () => {
-    const client = recorder(undefined).client;
-    expect(await readRegistryFeatures(client)).toEqual(ALL_REGISTRY_FEATURES);
   });
 });
 

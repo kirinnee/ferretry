@@ -40,7 +40,6 @@ const RULE: PasteRule = {
   used: 0,
   createdAt: '2026-08-05T09:00:00.000Z',
   createdBy: { kind: 'host' },
-  plan: 'b'.repeat(32),
 };
 
 describe('Accounts: waiting actions show a spinner (B5-24)', () => {

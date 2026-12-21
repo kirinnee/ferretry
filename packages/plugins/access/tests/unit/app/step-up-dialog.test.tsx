@@ -422,7 +422,7 @@ describe('the unlock prompt for a device with no passkey and no window (U-P)', (
   });
 });
 
-describe('the passkey prompt bound to a staged task plan', () => {
+describe('the passkey prompt bound to a staged standing rule', () => {
   it("lists the daemon's own summary, one line each, and says it covers exactly that", async () => {
     const { gate } = harness();
     const mounted = await mount(<StepUpDialog gate={gate} machineName={id => `Name of ${id}`} />);
@@ -433,8 +433,8 @@ describe('the passkey prompt bound to a staged task plan', () => {
             studio,
             'Line 2: sign in to vercel.com once\nLine 4: paste into vercel once',
             'explicit',
-            STEP_UP_ACTS.approveTaskPlan,
-            `tps_${'d'.repeat(24)}` as never,
+            STEP_UP_ACTS.approveSignInRule,
+            `srs_${'d'.repeat(24)}` as never,
           ),
       );
       await interact(async () => await Promise.resolve());
@@ -452,7 +452,7 @@ describe('the passkey prompt bound to a staged task plan', () => {
   });
 });
 
-describe('the passkey prompt bound to a task plan, once another request joins it', () => {
+describe('the passkey prompt bound to a standing rule, once another request joins it', () => {
   it('stops saying it covers exactly the list, says what it does buy, and says the staged request must be confirmed again', async () => {
     const { gate } = harness();
     const mounted = await mount(<StepUpDialog gate={gate} machineName={id => `Name of ${id}`} />);
@@ -463,8 +463,8 @@ describe('the passkey prompt bound to a task plan, once another request joins it
             studio,
             'Line 2: sign in to vercel.com once',
             'explicit',
-            STEP_UP_ACTS.approveTaskPlan,
-            `tps_${'d'.repeat(24)}` as never,
+            STEP_UP_ACTS.approveSignInRule,
+            `srs_${'d'.repeat(24)}` as never,
           ),
       );
       await interact(() => void gate.require(studio, 'add a paired device', 'explicit', STEP_UP_ACTS.addDevice));
@@ -483,18 +483,18 @@ describe('the passkey prompt bound to a task plan, once another request joins it
 
   it('keeps the exact-list words when the same one request is all that waits', async () => {
     const { gate } = harness();
-    const stage = `tps_${'d'.repeat(24)}` as never;
-    void gate.require(studio, 'Line 2: sign in once', 'explicit', STEP_UP_ACTS.approveTaskPlan, stage);
+    const stage = `srs_${'d'.repeat(24)}` as never;
+    void gate.require(studio, 'Line 2: sign in once', 'explicit', STEP_UP_ACTS.approveSignInRule, stage);
     expect(gate.snapshot()?.bound).toBe(true);
     expect(gate.snapshot()?.shared).toBeUndefined();
-    void gate.require(studio, 'Line 2: sign in once', 'explicit', STEP_UP_ACTS.approveTaskPlan, stage);
+    void gate.require(studio, 'Line 2: sign in once', 'explicit', STEP_UP_ACTS.approveSignInRule, stage);
     expect(gate.snapshot()?.bound).toBe(true);
     void gate.require(
       studio,
       'Line 5: paste once',
       'explicit',
-      STEP_UP_ACTS.approveTaskPlan,
-      `tps_${'e'.repeat(24)}` as never,
+      STEP_UP_ACTS.approveSignInRule,
+      `srs_${'e'.repeat(24)}` as never,
     );
     expect(gate.snapshot()?.bound).toBeUndefined();
     expect(gate.snapshot()?.shared).toBe(true);
@@ -503,9 +503,9 @@ describe('the passkey prompt bound to a task plan, once another request joins it
   it('re-checks what the prompt covers on every request that joins, even with the same words and no new act', () => {
     const { gate } = harness();
     const words = 'Line 2: sign in once';
-    void gate.require(studio, words, 'explicit', STEP_UP_ACTS.approveTaskPlan, `tps_${'d'.repeat(24)}` as never);
+    void gate.require(studio, words, 'explicit', STEP_UP_ACTS.approveSignInRule, `srs_${'d'.repeat(24)}` as never);
     expect(gate.snapshot()?.bound).toBe(true);
-    void gate.require(studio, words, 'explicit', STEP_UP_ACTS.approveTaskPlan, `tps_${'e'.repeat(24)}` as never);
+    void gate.require(studio, words, 'explicit', STEP_UP_ACTS.approveSignInRule, `srs_${'e'.repeat(24)}` as never);
     expect(gate.snapshot()?.bound).toBeUndefined();
     expect(gate.snapshot()?.shared).toBe(true);
   });

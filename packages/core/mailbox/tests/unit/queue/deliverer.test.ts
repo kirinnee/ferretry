@@ -63,9 +63,13 @@ class World {
   target: SendTarget = { id: ID, status: 'running', mode: 'auto', turn: 4, harness: 'claude' };
   pane: SendPaneObservation | 'unreadable' = pane();
   launching = false;
+  /** Whether the harness takes a message with its send-now chord (Claude Code), as the view says. */
+  sendsNow = false;
   /** What each hand-over answers, in order; then `landed`. */
   readonly answers: Array<HandOver | Error> = [];
   nowMs = T0;
+  /** Clock readings handed out one per read before `nowMs` takes over, so a test can pass time in the middle of a look. */
+  clockScript: number[] = [];
   /** Each wait the deliverer asked for, resolved at once unless a test holds it. */
   readonly slept: number[] = [];
   /** A hand-over that waits until the test releases it. */
@@ -81,6 +85,8 @@ class World {
   onRecheck: () => void = () => undefined;
   /** Runs on every ledger read, so a test can act in the middle of a look. */
   onFate: () => void = () => undefined;
+  /** Runs on every screen read, so a test can act between the look reading the queue and typing from it. */
+  onView: () => void = () => undefined;
   /** The settings the deliverer reads on every look; a test narrows them with Object.assign. */
   readonly settings: { -readonly [K in keyof QueueDeliverySettings]: QueueDeliverySettings[K] } = {
     ...defaultQueueDeliverySettings,
@@ -96,11 +102,20 @@ class World {
           append: async (_id, event) => void this.log.push(event),
         },
         serial: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
-        clock: { now: () => new Date(this.nowMs).toISOString() as Instant },
+        rows: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
+        clock: {
+          now: () => new Date(this.clockScript.shift() ?? this.nowMs).toISOString() as Instant,
+        },
         scheduler: { schedule: (_id, delayMs) => void this.scheduled.push(delayMs), cancelAll: () => undefined },
         view: async (): Promise<DeliveryView> => {
+          this.onView();
           if (this.pane === 'unreadable') throw new Error('capture failed');
-          return { target: this.target, pane: this.pane, launching: this.launching };
+          return {
+            target: this.target,
+            pane: this.pane,
+            launching: this.launching,
+            ...(this.sendsNow ? { sendsNow: true } : {}),
+          };
         },
         transport: {
           handOver: async (_id: SessionId, delivery: QueueDelivery) => {
@@ -716,6 +731,7 @@ describe('handing over a queue', () => {
     const failing = new QueueDeliverer({
       store: { messages: async () => Promise.reject(new Error('disk')), append: async () => undefined },
       serial: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
+      rows: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
       clock: { now: () => new Date(T0).toISOString() as Instant },
       scheduler: { schedule: () => undefined, cancelAll: () => undefined },
       view: async () => ({ target: world.target, pane: pane(), launching: false }),
@@ -730,6 +746,57 @@ describe('handing over a queue', () => {
     });
 
     await failing.arm();
+  });
+  it('should type nothing of a message taken back after the look read it and before it was marked typing (r7 #2)', async () => {
+    const world = new World(message('notice', 'agent', 0));
+    // The cancel lands while the look holds its snapshot of the queue (the screen read is the gap).
+    world.onView = () => {
+      world.onView = () => undefined;
+      world.log.push({
+        v: 1,
+        kind: 'moved',
+        at: new Date(T0).toISOString() as Instant,
+        id: 'notice',
+        state: 'cancelled',
+      });
+    };
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.handed).be.empty();
+    should(world.state('notice')?.state).equal('cancelled');
+  });
+
+  it('should drop only the member taken back and type the rest on the next try', async () => {
+    const world = new World(message('a', 'agent', 0), message('b', 'human', 1));
+    world.onView = () => {
+      world.onView = () => undefined;
+      world.log.push({ v: 1, kind: 'moved', at: new Date(T0).toISOString() as Instant, id: 'b', state: 'cancelled' });
+    };
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.handed).eql(['a']);
+    should(world.state('b')?.state).equal('cancelled');
+  });
+
+  it('should not type the old words of a message edited after the look read it', async () => {
+    const world = new World(message('notice', 'agent', 0));
+    world.onView = () => {
+      world.onView = () => undefined;
+      world.log.push({
+        v: 1,
+        kind: 'edited',
+        at: new Date(T0).toISOString() as Instant,
+        id: 'notice',
+        text: 'new words',
+        revision: 2,
+      });
+    };
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.deliveries.map(entry => entry.delivery.members.map(member => member.text))).eql([['new words']]);
   });
 });
 
@@ -1174,5 +1241,180 @@ describe('lanes, the compacting wait and the 1 s look', () => {
     await world.deliverer.enqueued(ID);
 
     should(world.log.filter(event => event.kind === 'promoted')).be.empty();
+  });
+});
+
+describe('a flurry to a Claude pane that sends now', () => {
+  const blocker = (id: string, ms: number): QueuedMessage => {
+    const at = new Date(T0 + ms).toISOString() as Instant;
+    return { ...message(id, 'agent', 0), enqueuedAt: at, stateAt: at, label: 'blocker' };
+  };
+  const world = (...messages: QueuedMessage[]): World => {
+    const built = new World(...messages);
+    built.sendsNow = true;
+    return built;
+  };
+
+  it('holds the first message for the window and looks again exactly when it ends, typing nothing', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 200;
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).be.empty();
+    should(w.state('a')).containEql({ state: 'queued' });
+    should(w.state('a')).not.have.property('waitReason');
+    should(w.scheduled.at(-1)).equal(1_300);
+  });
+
+  it('hands a five-message burst over as ONE turn, and every message gets its own delivered tick', async () => {
+    const w = world(...['a', 'b', 'c', 'd', 'e'].map((id, index) => blocker(id, index * 200)));
+    w.nowMs = T0 + 900;
+    await w.deliverer.look(ID);
+    should(w.handed).be.empty();
+
+    w.nowMs = T0 + 1_500;
+    await w.deliverer.look(ID);
+
+    should(w.handed).eql(['a']);
+    should(w.deliveries[0]?.delivery.members.map(entry => entry.id)).eql(['a', 'b', 'c', 'd', 'e']);
+    should(w.queue.map(entry => [entry.id, entry.state, entry.deliveredAs])).eql([
+      ['a', 'delivered', 'a'],
+      ['b', 'delivered', 'a'],
+      ['c', 'delivered', 'a'],
+      ['d', 'delivered', 'a'],
+      ['e', 'delivered', 'a'],
+    ]);
+  });
+
+  it('takes a message that arrives while one is typing into the NEXT turn, never a second send of the first', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 1_500;
+    w.answers.push({ kind: 'unproven' });
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a']);
+    w.fates.set('a', 'accepted');
+
+    const late = blocker('late', 1_600);
+    w.log.push({ v: 1, kind: 'enqueued', at: late.enqueuedAt, message: late });
+    w.nowMs = T0 + 1_700;
+    await w.deliverer.enqueued(ID);
+    should(w.handed).eql(['a']);
+
+    w.fates.set('a', 'delivered');
+    w.nowMs = T0 + 1_800;
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a']);
+    should(w.state('late')?.state).equal('queued');
+
+    w.nowMs = T0 + 1_600 + 1_500;
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a', 'late']);
+    should(w.deliveries[1]?.delivery.members.map(entry => entry.id)).eql(['late']);
+  });
+
+  it('hands three owner messages 0.3 s apart over as ONE turn, and every bubble gets its delivered tick', async () => {
+    const owner = (id: string, ms: number): QueuedMessage => {
+      const at = new Date(T0 + ms).toISOString() as Instant;
+      return { ...message(id, 'human', 0), enqueuedAt: at, stateAt: at };
+    };
+    const w = world(owner('o1', 0), owner('o2', 300), owner('o3', 600));
+    w.nowMs = T0 + 700;
+    await w.deliverer.look(ID);
+    should(w.handed).be.empty();
+
+    w.nowMs = T0 + 1_500;
+    await w.deliverer.look(ID);
+
+    should(w.handed).eql(['o1']);
+    should(w.deliveries[0]?.delivery.members.map(entry => entry.id)).eql(['o1', 'o2', 'o3']);
+    should(w.queue.map(entry => [entry.id, entry.state, entry.deliveredAs])).eql([
+      ['o1', 'delivered', 'o1'],
+      ['o2', 'delivered', 'o1'],
+      ['o3', 'delivered', 'o1'],
+    ]);
+  });
+
+  it('hands a mixed burst over as one turn, order kept', async () => {
+    const at = (ms: number): Instant => new Date(T0 + ms).toISOString() as Instant;
+    const w = world(
+      { ...message('a', 'agent', 0), enqueuedAt: at(0), stateAt: at(0), label: 'blocker' },
+      { ...message('o1', 'human', 0), enqueuedAt: at(200), stateAt: at(200) },
+      { ...message('b', 'agent', 0), enqueuedAt: at(400), stateAt: at(400), label: 'blocker' },
+    );
+    w.nowMs = T0 + 1_500;
+
+    await w.deliverer.look(ID);
+
+    should(w.deliveries[0]?.delivery.members.map(entry => entry.id)).eql(['a', 'o1', 'b']);
+  });
+
+  it('never loses the only wake when the window ends between planning and scheduling: it fires at once', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 1_600;
+    // The plan is made at 1.0 s (window to 1.5 s); by the time the next look is asked for it is 1.6 s.
+    w.clockScript = [T0 + 1_000, T0 + 1_000, T0 + 1_600];
+
+    await w.deliverer.look(ID);
+
+    should(w.handed).be.empty();
+    should(w.scheduled).eql([0]);
+  });
+
+  it('never spins at 0 ms when the window has ended but the pane cannot be read: it looks at the unreadable cadence', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 200;
+    await w.deliverer.enqueued(ID);
+    should(w.scheduled.at(-1)).equal(1_300);
+    // The window's own wake finds the pane unreadable, after the window ended.
+    w.pane = 'unreadable';
+    w.nowMs = T0 + 1_600;
+
+    await w.deliverer.look(ID);
+    await w.deliverer.look(ID);
+
+    should(w.handed).be.empty();
+    should(w.state('a')?.waitReason).equal('unreadable');
+    should(w.scheduled.slice(-2)).eql([5_000, 5_000]);
+  });
+
+  it('gives NO tick to any bubble of a batch whose one submission is unproven, and fails every one when it never arrived', async () => {
+    const w = world(...['a', 'b', 'c'].map((id, index) => blocker(id, index * 200)));
+    w.nowMs = T0 + 1_800;
+    w.answers.push({ kind: 'unproven' });
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a']);
+    should(w.queue.map(entry => entry.state)).eql(['typing', 'typing', 'typing']);
+
+    w.fates.set('a', 'accepted');
+    w.nowMs = T0 + 2_000;
+    await w.deliverer.look(ID);
+    should(w.queue.map(entry => entry.state)).eql(['typing', 'typing', 'typing']);
+
+    w.fates.set('a', 'timed_out');
+    w.nowMs = T0 + 3_000;
+    await w.deliverer.look(ID);
+    should(w.queue.map(entry => entry.state)).eql(['failed', 'failed', 'failed']);
+    should(w.handed).eql(['a']);
+  });
+
+  it('delivers at once, with no window, to an idle prompt: the plain submit is unchanged', async () => {
+    const w = world(blocker('a', 0));
+    w.pane = pane({ promptReady: true, activeWork: false });
+    w.nowMs = T0 + 100;
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).eql(['a']);
+  });
+
+  it('delivers at once to a harness that cannot send now', async () => {
+    const w = world(blocker('a', 0));
+    w.sendsNow = false;
+    w.nowMs = T0 + 100;
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).eql(['a']);
   });
 });

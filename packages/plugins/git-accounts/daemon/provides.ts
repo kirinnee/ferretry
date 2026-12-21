@@ -1,13 +1,13 @@
 import type { GitAccountsApi } from '../contract/port.ts';
 import type { ProjectKeyService } from './features/project-keys/service.ts';
-import type { AgentSupervisor } from './features/ssh-keys/agents.ts';
+import type { KeyAgents } from './lib/key-agents.ts';
 import type { GitAccountsService } from './lib/service.ts';
 
 /** What the git-accounts plugin lends to the others: the account book's calls, forwarded to the services that own them. */
 export function gitAccountsProvides(
   service: GitAccountsService,
   keyService: ProjectKeyService,
-  agents: AgentSupervisor,
+  agents: KeyAgents,
 ): GitAccountsApi {
   return {
     list: () => service.list(),

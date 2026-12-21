@@ -111,6 +111,38 @@ describe('the browser end of the audio timeline', () => {
   });
 });
 
+describe('the pre-roll mark', () => {
+  test('a unit the microphone released from its keep is marked on the wire, a live one is not', async () => {
+    let micOn!: (unit: MicUnit) => void;
+    const sent: (string | Uint8Array)[] = [];
+    let listeners!: PluginSocketListeners;
+    openVoiceStream(
+      {
+        socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
+          listeners = given;
+          return { send: frame => void sent.push(frame), close: () => undefined };
+        },
+      },
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' },
+      {
+        start: async onUnit => {
+          micOn = onUnit;
+        },
+        setMuted: () => undefined,
+        stop: () => undefined,
+      },
+      { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
+      {},
+    );
+    listeners.onOpen?.();
+    await Promise.resolve();
+    micOn({ ...micUnit(1), preRoll: true });
+    micOn(micUnit(1));
+    const units = sent.filter((frame): frame is Uint8Array => typeof frame !== 'string');
+    expect(units.map(frame => sentUnit(frame).preRoll === true)).toEqual([true, false]);
+  });
+});
+
 describe('the uplink heard mark on the wire', () => {
   test('it round-trips, and is left out of a unit that does not carry it', () => {
     const packet = Uint8Array.of(1, 2, 3);

@@ -29,6 +29,8 @@ export interface HeldPreview {
   readonly allowOlder: boolean;
   /** A verified signature does not widen the kinds allowed through a public address. */
   readonly publicDoor?: true;
+  /** A public item under 3 days old: an apply before this needs the person's "Download now" (RG-15). */
+  readonly waitsUntil?: string;
   readonly mcpUse?: import('../boundary.ts').RegistryMcpUse;
   readonly placeholders: readonly string[];
   /** Bind the plan to the install it reviewed; null means the destination had no committed install. */

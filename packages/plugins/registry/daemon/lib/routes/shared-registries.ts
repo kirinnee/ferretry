@@ -1,4 +1,5 @@
-import { CAPABILITIES } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { CODE_PUBLICATION_REFUSAL } from '../../../contract/wire/shared-registry-owner.ts';
 /**
  * The registries this machine publishes (docs/registry.md § The publisher side). The domain is
  * `shared-registries/`; the wire is `@ferretry/protocol` shared-registry-owner.
@@ -37,9 +38,23 @@ import { type ApiResponse, decodeParameter, queryValue } from '@ferretry/kernel/
 import { jsonResponse } from '@ferretry/kernel/contract';
 import type { ApiRoute, RouteContext } from '../http.ts';
 import { RegistryRefusal, type RegistryRefusalCode } from '../shared-registries/refusal.ts';
-import type { SharedRegistryService } from '../shared-registries/service.ts';
+import type { SharedRegistryService, PluginAuthorization } from '../shared-registries/service.ts';
 
 const SHARING_USE = { capability: CAPABILITIES.sharing, axis: 'use' } as const satisfies CapabilityDemand;
+
+const pluginAuthorization =
+  (context: RouteContext): PluginAuthorization =>
+  subject => {
+    ownerOnly(context, 'publish or export a plugin');
+    if (context.claimFreshStepUp?.(STEP_UP_ACTS.publishCode, subject) === true) return;
+    throw new ApiError(
+      CODE_PUBLICATION_REFUSAL.status,
+      CODE_PUBLICATION_REFUSAL.body.error,
+      CODE_PUBLICATION_REFUSAL.body.code,
+      undefined,
+      { demand: { ...CODE_PUBLICATION_REFUSAL.body.demand, subject } },
+    );
+  };
 
 export interface SharedRegistrySubsystem {
   readonly registries: Pick<
@@ -263,7 +278,7 @@ export function sharedRegistryRoutes(subsystem: SharedRegistrySubsystem): readon
         ownerOnly(context, 'publish a new version of an item');
         const item = itemId(context);
         const request = await parseBody(context.request, PublishSharedItemVersionRequestSchema);
-        return await answer(() => registries.publishItemVersion(item, request), 201);
+        return await answer(() => registries.publishItemVersion(item, request, pluginAuthorization(context)), 201);
       },
     },
     {
@@ -277,7 +292,7 @@ export function sharedRegistryRoutes(subsystem: SharedRegistrySubsystem): readon
         ownerOnly(context, 'choose which version of an item is current');
         const item = itemId(context);
         const request = await parseBody(context.request, MakeCurrentRequestSchema);
-        return await answer(() => registries.makeCurrent(item, request));
+        return await answer(() => registries.makeCurrent(item, request, pluginAuthorization(context)));
       },
     },
     {
@@ -359,7 +374,7 @@ export function sharedRegistryRoutes(subsystem: SharedRegistrySubsystem): readon
         ownerOnly(context, 'add an item to a registry');
         const id = registryId(context);
         const request = await parseBody(context.request, AddRegistryItemRequestSchema);
-        return await answer(() => registries.addItem(id, request), 201);
+        return await answer(() => registries.addItem(id, request, pluginAuthorization(context)), 201);
       },
     },
     {
@@ -374,7 +389,7 @@ export function sharedRegistryRoutes(subsystem: SharedRegistrySubsystem): readon
         const id = registryId(context);
         const item = itemId(context);
         const request = await parseBody(context.request, PublishRegistryVersionRequestSchema);
-        return await answer(() => registries.publishVersion(id, item, request), 201);
+        return await answer(() => registries.publishVersion(id, item, request, pluginAuthorization(context)), 201);
       },
     },
     {
@@ -431,8 +446,10 @@ export function sharedRegistryRoutes(subsystem: SharedRegistrySubsystem): readon
         ownerOnly(context, 'export a registry');
         const id = registryId(context);
         const request = await parseBody(context.request, ExportRegistryRequestSchema);
-        return await answer(() => registries.exportRegistry(id, request));
+        return await answer(() => registries.exportRegistry(id, request, pluginAuthorization(context)));
       },
     },
   ];
 }
+
+export { STATUS as REGISTRY_REFUSAL_STATUS };

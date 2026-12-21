@@ -21,13 +21,11 @@ import {
   type TaskVisibility,
   CardVisibilitySchema,
   BlockWordSchema,
-  ExternalLaneTriggerSchema,
   parseTaskRef,
   prUrlParts,
   type Progress,
   stripListMarker,
   toBullets,
-  WorkflowSchema,
   AskIdTextSchema,
 } from '../../contract/index.ts';
 import { taskTitleIssue } from './task-title.ts';
@@ -90,7 +88,6 @@ export interface BoardCreateOptions {
   readonly briefFile?: string;
   readonly howToTest?: string;
   readonly howToTestFile?: string;
-  readonly workflow?: string;
   readonly dependsOn?: readonly string[];
   readonly parent?: string;
   /** The owner's Yes a task rests on where the board is off: an agenda item (`!A12`). */
@@ -103,7 +100,6 @@ export interface BoardCreateOptions {
   readonly doc?: readonly string[];
   readonly file?: readonly string[];
   readonly project?: string;
-  readonly lane?: string;
   /** `--private`: a task for the ferrets' own bookkeeping, off the default board. */
   readonly private?: boolean;
   /** `--public`: a task the owner sees on the default board. */
@@ -174,12 +170,10 @@ export function buildBoardCreateRequest(
     refuse('create requires --ask with the human words and --ask-source with the link they came from');
   }
 
-  const workflow = requireChoice(present(options.workflow) ?? 'quick', WorkflowSchema.options, '--workflow');
   const parent = present(options.parent);
   const approval = present(options.approval);
   const thread = present(options.thread);
   const branch = present(options.branch);
-  const lane = present(options.lane);
   if (options.private === true && options.public === true) refuse('pass --private or --public, not both');
   const visibility: TaskVisibility | undefined =
     options.private === true ? 'private' : options.public === true ? 'public' : undefined;
@@ -194,9 +188,7 @@ export function buildBoardCreateRequest(
     terms: parseTerms(options.term ?? []),
     brief: resolved.brief,
     howToTest: resolved.howToTest ?? '',
-    workflow,
     ...(resolved.projectId === undefined ? {} : { projectId: resolved.projectId }),
-    ...(lane === undefined ? {} : { laneId: lane }),
     parent: parent === undefined ? null : requireTaskRef(parent, '--parent id'),
     ...(approval === undefined ? {} : { approval: requireAgendaFlag('--approval', approval) }),
     ...(thread === undefined ? {} : { thread: requireAgendaFlag('--thread', thread) }),
@@ -217,21 +209,6 @@ const action = (candidate: unknown, context: string): TaskActionRequest =>
   parseOrRefuse(CardActionRequestSchema, candidate, context);
 
 const words = (value: readonly string[]): string => value.join(' ').trim();
-
-export const buildMoveAction = (to: string, reason: string | undefined): TaskActionRequest =>
-  action({ action: 'move', to, ...(present(reason) === undefined ? {} : { reason: present(reason) }) }, 'cannot move');
-
-/** An external event (a deploy finished, a review approved) reported for a task; the daemon moves the task if a lane waits on it. */
-export function buildTriggerAction(event: string, reason?: string): TaskActionRequest {
-  const parsed = ExternalLaneTriggerSchema.safeParse(event.trim());
-  if (!parsed.success) {
-    refuse(`"${event}" is not an event you can report; one of ${ExternalLaneTriggerSchema.options.join(' | ')}`);
-  }
-  return action(
-    { action: 'trigger', event: parsed.data, ...(present(reason) === undefined ? {} : { reason: present(reason) }) },
-    'cannot report this event',
-  );
-}
 
 export const buildFocusAction = (): TaskActionRequest => ({ action: 'focus' });
 
@@ -321,28 +298,6 @@ export const buildUndependAction = (dependency: string, reason: string | undefin
 
 export const buildDropAction = (reason: string | undefined): TaskActionRequest =>
   action({ action: 'drop', reason: present(reason) ?? '' }, 'cannot drop (--reason is required)');
-
-/** Where a reopen's ask came from when the person did not say: it is still recorded as the owner's. */
-export const DEFAULT_REOPEN_SOURCE = 'the owner (fy task reopen)';
-
-export const buildReopenAction = (options: {
-  readonly to?: string;
-  readonly ask?: string;
-  readonly source?: string;
-  readonly reason?: string;
-}): TaskActionRequest => {
-  const to = present(options.to) ?? refuse('reopen needs --to <lane>');
-  const ask = present(options.ask) ?? refuse('reopen needs --ask "<the owner\'s new words>"');
-  return action(
-    {
-      action: 'reopen',
-      to,
-      reason: present(options.reason) ?? 'reopened with a new ask',
-      ask: { text: ask, source: present(options.source) ?? DEFAULT_REOPEN_SOURCE },
-    },
-    'cannot reopen',
-  );
-};
 
 export const buildClarifyAction = (text: readonly string[], source: string | undefined): TaskActionRequest =>
   action(
@@ -479,16 +434,12 @@ export function buildEditAction(options: BoardEditOptions, texts: BoardEditTexts
   return action({ action: 'edit', ...fields, ...(visibility === undefined ? {} : { visibility }) }, 'cannot edit');
 }
 
-export const buildRefileAction = (
-  projectId: string,
-  options: { readonly lane?: string; readonly reason?: string },
-): TaskActionRequest =>
+export const buildRefileAction = (projectId: string, reason?: string): TaskActionRequest =>
   action(
     {
       action: 'refile',
       projectId,
-      ...(present(options.lane) === undefined ? {} : { laneId: present(options.lane) }),
-      ...(present(options.reason) === undefined ? {} : { reason: present(options.reason) }),
+      ...(present(reason) === undefined ? {} : { reason: present(reason) }),
     },
     'cannot refile',
   );

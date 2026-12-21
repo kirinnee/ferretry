@@ -5,14 +5,28 @@
  */
 import type { PanelInstance } from '@ferretry/kernel/manifest';
 import type { JobView, TerminalView } from '../../contract/index.ts';
+import type { TerminalLinkState } from './terminal-co-control.ts';
 
 /** The person at a device, or at the machine itself. */
 const YOU = 'You';
 /** An agent opened it and nothing in the view names which ferret (the deck knows only its own ferret's session id). */
 const A_FERRET = 'A ferret';
 
+/**
+ * What a shell is doing, from facts the deck holds: a ferret or a job typing into it is `working`; a link the daemon refused is an
+ * `error`; anything else is `idle`. A shell has no "needs you": nothing in its view asks the person. A link that is only coming
+ * up or coming back is NOT a status: it flips every time a socket opens or closes, and a tab whose facts change then is
+ * registered again (a tab just closed would come back for a moment).
+ */
+const terminalStatus = (terminal: TerminalView, link: TerminalLinkState): PanelInstance['status'] =>
+  link === 'refused' ? 'error' : terminal.inUse !== undefined ? 'working' : 'idle';
+
 /** One shell as a tab. `ended` is the deck's own fact: a shell whose stream closed with the ended code (it left the listing, the deck kept its last view). */
-export function terminalInstance(terminal: TerminalView, ended = false): PanelInstance {
+export function terminalInstance(
+  terminal: TerminalView,
+  ended = false,
+  link: TerminalLinkState = 'idle',
+): PanelInstance {
   const opener =
     terminal.openedBy === undefined
       ? undefined
@@ -28,6 +42,8 @@ export function terminalInstance(terminal: TerminalView, ended = false): PanelIn
     ...(opener === undefined ? {} : { opener }),
     state: ended ? 'ended' : 'running',
     inUse: !ended && terminal.inUse !== undefined,
+    status: terminalStatus(terminal, link),
+    glyph: 'terminal',
   };
 }
 
@@ -43,5 +59,8 @@ export function jobInstance(job: JobView): PanelInstance {
     opener: job.startedBy.by === 'agent' ? A_FERRET : YOU,
     state: running ? 'running' : 'ended',
     inUse: running && (job.attachments > 0 || job.startedBy.by === 'agent'),
+    // A running job is working; one the daemon lost track of is an error; one that finished is just ended.
+    status: running ? 'working' : job.state === 'lost' ? 'error' : 'idle',
+    glyph: 'job',
   };
 }

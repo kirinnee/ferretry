@@ -6,7 +6,9 @@
  *   named in the page's quiet line and never holds up the others or the page.
  * - Search and filters run here with the SAME rules as the machine's index: exact name, then starts-with, then text; the
  *   same folding; downloaded first.
- * - Nothing is stored (offline copies are RG-9), and nothing read over a membership is ever sent to the machine.
+ * - Nothing is stored here. A registry whose publisher cannot be reached is shown from the copies SAVED on this device,
+ *   with their age, and a row whose item body was never saved says so. Nothing read over a membership is ever sent to the
+ *   machine.
  * - What a registry wrote is outside text: it is cut and cleaned to one plain line before it is shown, as the index does.
  */
 
@@ -21,8 +23,10 @@ import {
   type RegistryFindList,
 } from '../../../contract/index.ts';
 import { HIDDEN_IN_LINE } from '../../../contract/wire/index.ts';
+import type { MemberSubscription } from '../../lib/member-keys.ts';
+import type { SharedRegistryView } from '../shared/shared-controller.ts';
 import { isRefused } from '../shared/shared-screens-model.ts';
-import { type FindFilter } from './find-model.ts';
+import { type FindFilter, PHONE_COPY_NOTE } from './find-model.ts';
 import type { SharedPort } from './find-open.ts';
 
 /** How long one registry has to answer before the page names it as late and goes on. */
@@ -49,8 +53,10 @@ export interface LiveTarget {
 }
 
 /** One item of a joined registry, shaped like a row the index would answer, with what it needs to be searched and opened. */
-interface LiveRow {
+export interface LiveRow {
   readonly item: RegistryFindItem;
+  /** Only a row shown from a saved copy: whether the item itself is saved on this device or only its line in the list. */
+  readonly phone?: 'saved' | 'list-only';
   readonly target: LiveTarget;
   readonly nameFold: string;
   /** The part of the name after its last `/`: `com.mobbin/mobbin` is looked up as `mobbin`. */
@@ -165,12 +171,15 @@ export async function readLive(
       const label = plainLine(subscription.ownLabel, 80) ?? 'A joined registry';
       const id = `member:${subscription.daemonId}`.slice(0, 128);
       if (isRefused(subscription)) return { lists: [problemList(id, label, 'failed', LIVE_LOCKED_NOTE)], rows: [] };
-      const browsed: Browse | typeof LIVE_TIMED_OUT = await within(
+      const asked: Browse | typeof LIVE_TIMED_OUT = await within(
         members
           .browse(subscription)
           .catch((): Browse => ({ kind: 'failed', problem: { kind: 'unreachable', sentence: 'It did not answer.' } })),
         timeoutMs,
       );
+      // A publisher that did not answer in time is read from this phone's saved copy, when it holds one.
+      const unanswered = asked === LIVE_TIMED_OUT || (asked.kind === 'failed' && asked.problem.kind === 'unreachable');
+      const browsed = unanswered ? await savedOr(members, subscription, asked) : asked;
       if (browsed === LIVE_TIMED_OUT) return { lists: [problemList(id, label, 'late')], rows: [] };
       if (browsed.kind === 'refused') return { lists: [problemList(id, label, 'failed', LIVE_LOCKED_NOTE)], rows: [] };
       if (browsed.kind === 'failed')
@@ -178,66 +187,111 @@ export async function readLive(
           lists: [problemList(id, label, 'failed', plainLine(browsed.problem.sentence, 280))],
           rows: [],
         };
-      const lists: RegistryFindList[] = [];
-      const rows: LiveRow[] = [];
-      for (const view of browsed.value.registries) {
-        const name = plainLine(view.name, 80) ?? label;
-        if (view.manifest === undefined || view.signed === undefined) {
-          lists.push(problemList(view.registryId, name, 'failed', plainLine(view.problem, 280)));
-          continue;
-        }
-        let bytes = 0;
-        let cut = false;
-        for (const entry of view.manifest.items) {
-          const kind = publishedKind(entry.kind);
-          const title = plainLine(entry.name, REGISTRY_FIND_NAME_MAX_LENGTH);
-          if (kind === undefined || title === undefined) continue;
-          const summary = plainLine(entry.summary, REGISTRY_FIND_SUMMARY_MAX_LENGTH);
-          const version = String(entry.version);
-          bytes += byteLength(title, summary, version, entry.itemId);
-          if (bytes > LIVE_MAX_REGISTRY_BYTES || entry.itemId.length > REGISTRY_FIND_KEY_MAX_LENGTH) {
-            cut = true;
-            break;
-          }
-          const nameFold = foldText(title);
-          rows.push({
-            item: {
-              id: await findItemId(view.registryId, entry.itemId),
-              kind,
-              name: title,
-              ...(summary === undefined ? {} : { summary }),
-              version,
-              list: { id: view.registryId, name, type: 'joined' },
-              signed: true,
-              installed: false,
-              update: false,
-              screens: false,
-            },
-            target: {
-              sheet: 'shared-item',
-              publisher: subscription.daemonId,
-              registryId: view.registryId,
-              itemId: entry.itemId,
-              version: entry.version,
-            },
-            nameFold,
-            sort: shortName(nameFold),
-            haystack: summary === undefined ? nameFold : `${nameFold} ${foldText(summary)}`,
-          });
-        }
-        lists.push({
-          id: view.registryId,
-          name,
-          type: 'joined',
-          state: 'ready',
-          readAt: new Date(now()).toISOString(),
-          ...(cut ? { note: LIVE_CUT_NOTE } : {}),
-        });
-      }
-      return { lists, rows };
+      return await readViews(subscription, label, browsed.value.registries, now);
     }),
   );
   return capLive({ rows: reads.flatMap(read => read.rows), lists: reads.flatMap(read => read.lists) });
+}
+
+/** The saved copy of a publisher that did not answer, or what it answered with when this phone holds no copy. */
+async function savedOr(
+  members: SharedPort,
+  subscription: MemberSubscription,
+  asked: Browse | typeof LIVE_TIMED_OUT,
+): Promise<Browse | typeof LIVE_TIMED_OUT> {
+  const saved = await members.savedBrowse(subscription).catch(() => undefined);
+  return saved?.kind === 'ok' ? saved : asked;
+}
+
+/** The rows and lists of one publisher's registries, read live or from this phone's saved copy. */
+async function readViews(
+  subscription: MemberSubscription,
+  label: string,
+  views: readonly SharedRegistryView[],
+  now: () => number,
+): Promise<{ lists: RegistryFindList[]; rows: LiveRow[] }> {
+  const lists: RegistryFindList[] = [];
+  const rows: LiveRow[] = [];
+  for (const view of views) {
+    const name = plainLine(view.name, 80) ?? label;
+    if (view.manifest === undefined || view.signed === undefined) {
+      lists.push(problemList(view.registryId, name, 'failed', plainLine(view.problem, 280)));
+      continue;
+    }
+    let bytes = 0;
+    let cut = false;
+    for (const entry of view.manifest.items) {
+      const kind = publishedKind(entry.kind);
+      const title = plainLine(entry.name, REGISTRY_FIND_NAME_MAX_LENGTH);
+      if (kind === undefined || title === undefined) continue;
+      const summary = plainLine(entry.summary, REGISTRY_FIND_SUMMARY_MAX_LENGTH);
+      const version = String(entry.version);
+      bytes += byteLength(title, summary, version, entry.itemId);
+      if (bytes > LIVE_MAX_REGISTRY_BYTES || entry.itemId.length > REGISTRY_FIND_KEY_MAX_LENGTH) {
+        cut = true;
+        break;
+      }
+      const nameFold = foldText(title);
+      rows.push({
+        item: {
+          id: await findItemId(view.registryId, entry.itemId),
+          kind,
+          name: title,
+          ...(summary === undefined ? {} : { summary }),
+          version,
+          list: { id: view.registryId, name, type: 'joined' },
+          signed: true,
+          installed: false,
+          update: false,
+          screens: false,
+        },
+        ...(view.offline === true
+          ? { phone: view.saved?.itemIds.includes(entry.itemId) === true ? ('saved' as const) : ('list-only' as const) }
+          : {}),
+        target: {
+          sheet: 'shared-item',
+          publisher: subscription.daemonId,
+          registryId: view.registryId,
+          itemId: entry.itemId,
+          version: entry.version,
+        },
+        nameFold,
+        sort: shortName(nameFold),
+        haystack: summary === undefined ? nameFold : `${nameFold} ${foldText(summary)}`,
+      });
+    }
+    lists.push({
+      id: view.registryId,
+      name,
+      type: 'joined',
+      state: 'ready',
+      readAt: view.offline === true && view.saved !== undefined ? view.saved.checkedAt : new Date(now()).toISOString(),
+      ...(view.offline === true ? { note: PHONE_COPY_NOTE } : cut ? { note: LIVE_CUT_NOTE } : {}),
+    });
+  }
+  return { lists, rows };
+}
+
+/**
+ * The first look, from this device alone: the rows of every saved copy a member may still see. It reads nothing from any
+ * publisher or machine, never throws, and carries no list lines (the live read that follows says what each list is).
+ */
+export async function readSaved(members: SharedPort, { now }: Pick<LiveOptions, 'now'>): Promise<LiveRead> {
+  const listed = await members.list().catch(() => []);
+  const reads = await Promise.all(
+    listed.slice(0, LIVE_MAX_PUBLISHERS).map(async subscription => {
+      if (isRefused(subscription)) return { lists: [], rows: [] };
+      const saved = await members.savedBrowse(subscription).catch(() => undefined);
+      if (saved?.kind !== 'ok') return { lists: [], rows: [] };
+      return await readViews(
+        subscription,
+        plainLine(subscription.ownLabel, 80) ?? 'A joined registry',
+        saved.value.registries,
+        now,
+      );
+    }),
+  );
+  return capLive({ rows: reads.flatMap(read => read.rows), lists: [] });
 }
 
 /** Keeps the page inside its overall bounds, whatever the registries together sent. */
@@ -307,6 +361,7 @@ const positionOfLive = (row: LiveRow, tier: number): Position => ({ group: 1, ti
 export interface MergedRow {
   readonly item: RegistryFindItem;
   readonly live?: LiveTarget;
+  readonly phone?: LiveRow['phone'];
 }
 
 /** Whether a live row passes the filters (a downloaded item is the machine's own, never a live-only one). */
@@ -322,6 +377,12 @@ function liveRowsFor(live: readonly LiveRow[], filter: FindFilter): readonly { r
   }
   return found.sort((a, b) => comparePositions(positionOfLive(a.row, a.tier), positionOfLive(b.row, b.tier)));
 }
+
+const mergedLive = (row: LiveRow): MergedRow => ({
+  item: row.item,
+  live: row.target,
+  ...(row.phone === undefined ? {} : { phone: row.phone }),
+});
 
 /**
  * The machine's pages with the live rows between them, in the index's own order. A live row the machine already has is
@@ -350,14 +411,14 @@ export function mergeFind(
     while (next < extra.length) {
       const candidate = extra[next];
       if (candidate === undefined || comparePositions(positionOfLive(candidate.row, candidate.tier), at) > 0) break;
-      merged.push({ item: candidate.row.item, live: candidate.row.target });
+      merged.push(mergedLive(candidate.row));
       next += 1;
     }
     merged.push({ item });
   }
   for (; next < extra.length; next += 1) {
     const candidate = extra[next];
-    if (candidate !== undefined) merged.push({ item: candidate.row.item, live: candidate.row.target });
+    if (candidate !== undefined) merged.push(mergedLive(candidate.row));
   }
   return merged;
 }

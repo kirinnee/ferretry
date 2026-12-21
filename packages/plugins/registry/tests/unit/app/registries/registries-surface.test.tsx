@@ -14,7 +14,6 @@ import {
 } from '../support/registry-views.ts';
 import { mount } from '@ferretry/app/testing';
 import { click, settle, typeInto } from '../support/dom-form.ts';
-import { healthOf } from '../support/health.ts';
 import { deferred } from '../support/shared-screens.ts';
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
@@ -41,6 +40,7 @@ const rich = (state: Record<string, unknown> = {}) =>
         summary: 'Split PDFs',
         source: { kind: 'skill', path: '/home/k/.claude/skills/pdf-tools/SKILL.md' },
         versions: [version],
+        current: 1,
         sourceState: 'changed',
         ...state,
       },
@@ -51,6 +51,7 @@ const rich = (state: Record<string, unknown> = {}) =>
         summary: 'Acme',
         source: { kind: 'mcp', id: 'acme', name: 'acme' },
         versions: [version],
+        current: 1,
         sourceState: 'unavailable',
         sourceNote: 'The server is not set up here.',
       },
@@ -61,6 +62,7 @@ const rich = (state: Record<string, unknown> = {}) =>
         summary: 'Gone',
         source: { kind: 'skill', path: '/x/SKILL.md' },
         versions: [version],
+        current: 1,
         withdrawnAt: AT,
       },
     ],
@@ -426,16 +428,15 @@ describe('RegistrySurface detail', () => {
 
 describe('RegistrySurface versions', () => {
   const ITEM_PATH = `/v1/registry-items/${ITEM}`;
-  const versioned = (features: string[]) => ({
+  const versioned = () => ({
     'GET /v1/registries': () => ({ registries: [rich()] }),
     [`GET ${DETAIL}`]: () => ({ registries: [rich()] }),
-    'GET /v1/health': () => healthOf('1.0.0', features),
     [`GET ${ITEM_PATH}`]: () => sharedItem(),
     'GET /v1/registry-members': () => ({ members: [] }),
   });
 
   it('opens the versions of a live item, and not of a withdrawn one', async () => {
-    const { view } = await open(versioned(['registries.items.1', 'registries.versions.1']));
+    const { view } = await open(versioned());
     await tap('[data-registry-open]');
     expect(q('[data-registry-versions="old-one"]')).toBeNull();
     await tap('[data-registry-versions="pdf-tools"]');
@@ -447,10 +448,10 @@ describe('RegistrySurface versions', () => {
     await view.unmount();
   });
 
-  it('offers the writes with versions.2, and reads the list again after one', async () => {
+  it('offers the writes, and reads the list again after one', async () => {
     let reads = 0;
     const { view } = await open({
-      ...versioned(['registries.items.1', 'registries.versions.1', 'registries.versions.2']),
+      ...versioned(),
       [`GET ${DETAIL}`]: () => {
         reads += 1;
         return { registries: [rich()] };
@@ -468,7 +469,7 @@ describe('RegistrySurface versions', () => {
 
   it('shows the changes before publishing an update', async () => {
     const { view } = await open({
-      ...versioned(['registries.items.1', 'registries.versions.1']),
+      ...versioned(),
       [`POST /v1/registries/${REGISTRY}/items/preview`]: () => itemPreview({ version: 2, changes: registryChanges() }),
     });
     await tap('[data-registry-open]');

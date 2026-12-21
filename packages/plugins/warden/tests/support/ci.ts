@@ -1,4 +1,4 @@
-import type { CiCheckTiming, CiStatus } from '@ferretry/plugin-pulls/contract';
+import type { CiCheckTiming, CiRunsRead, CiRunsTarget, CiStatus } from '@ferretry/plugin-pulls/contract';
 
 /** One check's newest run as `ciRuns` answers it, with the fields a test does not care about filled in. */
 export const check = (name: string, status: CiStatus, more: Partial<CiCheckTiming> = {}): CiCheckTiming => ({
@@ -24,3 +24,15 @@ export const at = (ms: number): string => new Date(T0 + ms).toISOString();
  */
 export const clock = (ms: number): CiCheckTiming =>
   check('clock', 'passed', { jobId: 999, createdAt: at(0), start: at(0), end: at(ms), runMs: ms });
+
+/** The GitHub id the fakes' repository has: what every CI episode names it by. */
+const REPO_ID = 42;
+
+/**
+ * A pull request read as GitHub answers it: the answer names the repository's id ({@link REPO_ID}) unless the test set `repoId`
+ * itself (`repoId: undefined` for an answer that does not say).
+ */
+export const asGithub = (target: CiRunsTarget, answer: CiRunsRead): CiRunsRead =>
+  answer.kind !== 'read' || !('pr' in target) || (answer.pull !== undefined && 'repoId' in answer.pull)
+    ? answer
+    : { ...answer, pull: { mergeState: 'clean', seen: true, ...answer.pull, repoId: REPO_ID } };

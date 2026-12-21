@@ -1,7 +1,7 @@
 import { RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { EPISODE_TOLD } from '@ferretry/plugin-conversation/contract';
 import { StateLeadTold } from '../adapters/index.ts';
-import { stillFailingOnBase } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { WardenLeadTeller } from '../lib/lead-teller.ts';
 import { type WardenContext, scalars } from './shared.ts';
@@ -34,8 +34,20 @@ function register({
       if (!sent.ok || sent.value.fate !== 'delivered')
         throw new Error('lead notice has no confirmed passive inbox receipt');
     },
-    // A CI report about a base is read again here and dropped unless the base still fails (`ci-waits-service.ts`).
-    stillTrue: stillFailingOnBase(() => host.pulls?.()),
+    // An episode (a CI wait): one passive receipt the Mailbox commits at most once, to any ferret, ever. Held surfaces are `later`.
+    episodeNudge: async (lead, message, sendId, episode) => {
+      if (host.accounts?.()?.ownerHold?.(lead) !== false) return 'later';
+      const sent = await conversation
+        .send(
+          lead as FerretId,
+          { kind: 'warden', delivery: 'live-lead', episode },
+          { message, sendId, label: 'action' },
+        )
+        .catch(() => undefined);
+      if (sent === undefined) return 'later';
+      if (sent.ok) return 'sent';
+      return sent.error.code === EPISODE_TOLD ? 'told' : 'later';
+    },
     passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     noteOwner: async notice =>
@@ -44,8 +56,8 @@ function register({
           sourceRef: notice.sourceRef,
           subject: notice.subject,
           why: await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(notice.why)),
-          context: 'A ferret died, or could not be moved, and no live autonomous lead could receive this notice.',
-          howToResolve: 'Nothing to answer. The commands above are yours to run if you want to act on it.',
+          context: 'Warden could not deliver this notice to a live autonomous lead.',
+          howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
         })
       ).write,
     ownerItemExists: async key =>

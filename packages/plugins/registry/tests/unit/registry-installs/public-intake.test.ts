@@ -110,6 +110,15 @@ function world(
   return { intake, calls, githubReads };
 }
 
+test('a list that says when a version was published has it carried as one instant; a bad date is dropped', async () => {
+  if (setup.kind !== 'setup') throw Error('expected setup fixture');
+  const dated = await world({ read: { ...setup, publishedAt: '2026-12-19T09:34:45.961138Z' } }).intake.read(locator);
+  expect(dated).toMatchObject({ kind: 'public', publishedAt: '2026-12-19T09:34:45.961Z' });
+  const bad = await world({ read: { ...setup, publishedAt: 'sometime' } }).intake.read(locator);
+  expect(bad).not.toHaveProperty('publishedAt');
+  expect(await world().intake.read(locator)).not.toHaveProperty('publishedAt');
+});
+
 test('opening a public address returns selection facts only and never echoes a query', async () => {
   const url = 'https://example.org/example/SKILL.md';
   const result = await world().intake.open({ type: 'https', url: `${url}?download=private-marker` });

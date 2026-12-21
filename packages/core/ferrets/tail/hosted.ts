@@ -17,12 +17,16 @@ import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
 import { runnerOf, withStarts } from './lib/linked.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
 import { withOffer } from './lib/offer.ts';
+import { createRowsClient } from './lib/rows-client.ts';
 import { createStarts } from './lib/starts.ts';
 import { createTailProcess } from './lib/process.ts';
 import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
 import type { TailHost } from './lib/host.ts';
 import { mergeTailServices } from './lib/services.ts';
+
+/** The reader's thread (`daemon/workers/tail-rows.worker.ts`, declared in the Ferrets manifest so the binary embeds it). */
+const ROWS_WORKER_URL = new URL('../daemon/workers/tail-rows.worker.ts', import.meta.url);
 
 const program: HostedProgramFactory = {
   word: 'tails',
@@ -69,11 +73,25 @@ const program: HostedProgramFactory = {
     };
     // One masker per ferret, so each request names whose secrets apply; they share one transport and one readiness.
     const masks = createMaskSupply({ transport, clock: context.clock });
+    const files = nodeTranscriptFiles({ roots: transcriptRootsOf(context.environment.ROOTS) });
+    // One thread for every ferret's database, started with the first one that needs it. A host with no worker threads (a test) reads
+    // no database: a ferret whose tail file is one is refused.
+    const rows =
+      context.workers === undefined
+        ? undefined
+        : createRowsClient({
+            workers: context.workers,
+            url: ROWS_WORKER_URL,
+            files,
+            clock: context.clock,
+            warn: context.say,
+          });
     const host: TailHost = createTailProcess({
+      ...(rows === undefined ? {} : { rows: rows.source }),
       db,
       clock: context.clock,
       boot: randomUUID(),
-      files: nodeTranscriptFiles({ roots: transcriptRootsOf(context.environment.ROOTS) }),
+      files,
       halves: context.halves as never,
       masker: masks,
       emit: event => context.announce('tails.registers', event as unknown as BusPayload),
@@ -133,6 +151,7 @@ const program: HostedProgramFactory = {
           (async () => {
             masks.stop();
             await host.stop();
+            await rows?.stop();
             ledger?.value.close();
             db.close();
           })(),

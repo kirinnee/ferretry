@@ -5,8 +5,6 @@ import {
   decodeCiMemory,
   encodeCiMemory,
   failedNames,
-  failsOnBase,
-  greenOnBase,
   githubNow,
   MAX_SAMPLES,
   MAX_TOLD,
@@ -40,7 +38,7 @@ describe('the usual time of a check', () => {
     should(usualOf(samples(1, 2, 3, 4, 5, 6), 'queued')).equal(3);
   });
 
-  it('should learn only from a check that passed and has ended, once per run and attempt', () => {
+  it('should learn only from a check that passed and has ended, once per run and attempt, as GitHub last told it (r19)', () => {
     // Arrange
     const reads = [
       passed('integration', 10 * MIN, { jobId: 7 }),
@@ -58,7 +56,7 @@ describe('the usual time of a check', () => {
 
     // Assert
     should(history['h|o/r|integration']).eql([
-      { id: '7.1', run: 10 * MIN, queued: 0, ended: Date.parse(at(10 * MIN)) },
+      { id: '7.1', run: 99 * MIN, queued: 0, ended: Date.parse(at(10 * MIN)) },
     ]);
     should(history['h|o/r|lint']).eql([{ id: '4.2', run: 2 * MIN, queued: 0, ended: Date.parse(at(10 * MIN)) }]);
   });
@@ -90,14 +88,20 @@ describe('a check that waits (by the clock of GitHub only)', () => {
     'h|o/r|build': samples(1_000, 1_000, 1_000, 1_000, 1_000),
     'h|o/r|few': samples(MIN, MIN),
   };
-  const waits = (...checks: CiCheckTiming[]) => waitsOf('o/r', 7, SHA, checks, history);
+  const waits = (...checks: CiCheckTiming[]) => waitsOf('o/r', 7, SHA, checks, history, 'o/r');
   const running = (name: string, more: Partial<CiCheckTiming> = {}) =>
     check(name, 'running', { start: at(0), createdAt: at(0), ...more });
 
   it('should call a running check hung at twice its usual time, and not a millisecond before', () => {
     should(waits(running('integration'), clock(20 * MIN - 1))).eql([]);
     should(waits(running('integration'), clock(20 * MIN))).eql([
-      { kind: 'hung', check: 'integration', key: `hung|o/r#7|${SHA}|integration`, runMs: 20 * MIN, usualMs: 10 * MIN },
+      {
+        kind: 'hung',
+        check: 'integration',
+        key: `hung|o/r#7|${SHA}|integration`,
+        runMs: 20 * MIN,
+        usualMs: 10 * MIN,
+      },
     ]);
   });
 
@@ -113,7 +117,7 @@ describe('a check that waits (by the clock of GitHub only)', () => {
   it('should give no verdict when the read holds no time of GitHub, or the check has no start', () => {
     should(waits(running('integration', { createdAt: 'x', start: 'y' }))).eql([]);
     should(waits(check('integration', 'running', { createdAt: at(0) }), clock(99 * MIN))).eql([]);
-    should(waitsOf('o/r', 7, SHA, [], history)).eql([]);
+    should(waitsOf('o/r', 7, SHA, [], history, 'o/r')).eql([]);
   });
 
   it('should give no verdict for a check GitHub gave no creation time (a queued check run of another CI), and never use the daemon clock for it', () => {
@@ -151,7 +155,7 @@ describe('a check that waits (by the clock of GitHub only)', () => {
 
   it('should not call a check with a usual time of nothing hung', () => {
     const zero = { 'h|o/r|x': samples(0, 0, 0, 0, 0) };
-    should(waitsOf('o/r', 1, SHA, [running('x'), clock(MIN)], zero)).eql([]);
+    should(waitsOf('o/r', 1, SHA, [running('x'), clock(MIN)], zero, 'o/r')).eql([]);
   });
 });
 
@@ -165,23 +169,6 @@ describe('the time of GitHub in a read', () => {
     );
     should(githubNow([check('a', 'running', { createdAt: 'x' })])).be.undefined();
     should(githubNow([])).be.undefined();
-  });
-
-  it('should say a base still fails a check only on a complete read that names it failed', () => {
-    const read = { kind: 'read', sha: SHA, checks: [check('unit', 'failed'), check('lint', 'passed')] } as const;
-    should(failsOnBase(read, 'unit', SHA)).be.true();
-    should(failsOnBase(read, 'lint', SHA)).be.false();
-    should(failsOnBase(read, 'unit', 'c'.repeat(40))).be.false();
-    should(failsOnBase({ kind: 'unknown', why: 'paused' }, 'unit', SHA)).be.false();
-  });
-
-  it('should say a base is green for a check only when that check PASSED: failing, running, queued or missing is not green', () => {
-    const read = {
-      kind: 'read',
-      sha: SHA,
-      checks: [check('a', 'passed'), check('b', 'failed'), check('c', 'running'), check('d', 'queued')],
-    } as const;
-    should(['a', 'b', 'c', 'd', 'e'].map(name => greenOnBase(read, name))).eql([true, false, false, false, false]);
   });
 });
 
@@ -240,7 +227,7 @@ describe('a check that fails widely', () => {
 });
 
 describe('the memory', () => {
-  it('should round-trip, drop what does not read, and keep only the newest told episodes', () => {
+  it('should round-trip, drop what does not read, and keep the told cache as written (the look trims it)', () => {
     // Arrange
     const told = Array.from({ length: MAX_TOLD + 2 }, (_, i) => `hung|o/r#${i}|${SHA}|x`);
     const stored = encodeCiMemory({ history: { 'h|o/r|x': samples(1, 2, 3) }, told });
@@ -259,8 +246,7 @@ describe('the memory', () => {
     should(back.history['h|o/r|bad']).eql([{ id: 'e', run: 3, queued: 4, ended: 5 }]);
     should(back.history).not.have.property('h|o/r|noRows');
     should(back.history['h|o/r|notStrings']).eql([]);
-    should(back.told).have.length(MAX_TOLD);
-    should(back.told[MAX_TOLD - 1]).equal(`hung|o/r#${MAX_TOLD + 1}|${SHA}|x`);
+    should(back.told).eql(told);
     should(decodeCiMemory({}).told).eql([]);
     should(decodeCiMemory({ told: [1 as unknown as string, 'k'] }).told).eql(['k']);
   });
@@ -295,11 +281,7 @@ describe('a check name with more than one run on the head is never claimed faile
   it('should not read a failed check with another run of its name as failing, on a pull request or on a base', () => {
     // Arrange: the earlier Actions job failed, a later external check of the same name passed; Pulls picks one of them.
     const checks = [check('unit', 'failed', { runs: 2 }), check('lint', 'failed', { runs: 1 })];
-    const read = { kind: 'read', sha: SHA, checks } as const;
-
     // Act + Assert
     should([...failedNames(checks)]).eql(['lint']);
-    should(failsOnBase(read, 'unit', SHA)).be.false();
-    should(failsOnBase(read, 'lint', SHA)).be.true();
   });
 });

@@ -60,6 +60,7 @@ function world(options: { mode?: InteractionMode; stopped?: boolean; fails?: Err
     {
       store,
       serial,
+      rows: serial,
       clock,
       scheduler: { schedule: () => undefined, cancelAll: () => undefined },
       view: async (): Promise<DeliveryView> => ({

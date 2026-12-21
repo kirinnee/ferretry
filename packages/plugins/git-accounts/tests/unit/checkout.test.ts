@@ -96,9 +96,15 @@ test('Git common directory verifies outside worktrees, nested foreign checkouts,
   const nested = join(app, 'unregistered');
   run('init', '-q', nested);
   expect(await accountForFolder(nested, projects, () => true, identity)).toBeUndefined();
+  // A project rooted at the repository itself owns it by the shared ownership rule (the deeper folder), not by listing order.
   expect(
-    await accountForFolder(outside, [...projects, project('c', api, 'github-4')], () => true, identity),
-  ).toBeUndefined();
+    await accountForFolder(
+      outside,
+      [...projects, { ...project('c', api, 'github-4'), git: { commonDirectory: join(api, '.git') } }],
+      () => true,
+      identity,
+    ),
+  ).toMatchObject({ project: 'c', account: 'github-4' });
   // rev-parse must never run a checkout's configured fsmonitor command.
   const marker = join(root, 'ran');
   const script = join(root, 'monitor');

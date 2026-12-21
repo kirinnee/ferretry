@@ -6,10 +6,12 @@
  */
 import type { PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { createRoot } from 'react-dom/client';
+import '../../../support/app/hold-chips.ts';
 import { useEffect, useState } from 'react';
 import { decodeSpeakerFrame, type StreamSnapshot } from '../../../../contract/index.ts';
 import { LiveDraftBubbles } from '../../../../app/components/live-draft.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
+import { LockMark } from '../../../../app/features/speaker-lock/lock-mark.tsx';
 import { VoiceModeSettings } from '../../../../app/features/settings/voice-mode-settings.tsx';
 import { registerSpeakerLock } from '../../../../app/features/speaker-lock/speaker-lock.tsx';
 import { LiveVoiceSettingsProvider } from '../../../../app/hooks/use-live-voice-settings.ts';
@@ -99,12 +101,15 @@ function Panel() {
           createPlayer={() => player}
           deviceSpeaker={() => device}
           fallback={
-            <textarea
-              aria-label="Message"
-              data-fake-composer=""
-              defaultValue="half a thought"
-              style={{ width: '100%' }}
-            />
+            <>
+              <textarea
+                aria-label="Message"
+                data-fake-composer=""
+                defaultValue="half a thought"
+                style={{ width: '100%' }}
+              />
+              <LockMark ferretId="ferret-1" />
+            </>
           }
           ferretId="ferret-1"
           store={store}

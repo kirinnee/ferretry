@@ -3415,3 +3415,31 @@ describe('the ledger row a send id is answered from', () => {
     should(sendRecordFor([record('q-1')], [{ id: 'q-2' }], 'q-2')).be.undefined();
   });
 });
+
+describe('a combined delivery that includes the owner’s own messages', () => {
+  const loge = { id: PEER, status: 'waiting', mode: 'auto', turn: 2, teammate: 'loge' } as SendTarget;
+
+  it('joins the owner’s part and a ferret’s in order, with the ferret’s banner verbatim and none for the owner', async () => {
+    const { service, ledger } = parts(
+      target({ harness: 'claude', directSendMaxChars: 4_096 }),
+      [pane({ promptReady: true })],
+      { [PEER]: loge },
+    );
+    await service.send(
+      request({
+        sendId: 'o-1',
+        message: 'owner words\n\nstatus?',
+        parts: [
+          { queueId: 'o-1', senderReference: '', text: 'owner words', replyExpected: false },
+          { queueId: 'q-2', senderReference: PEER, text: 'status?', replyExpected: false, label: 'blocker' },
+        ],
+      }),
+    );
+
+    should(ledger.only().message).equal(
+      'owner words\n\n[message · blocker from ferret loge (session session-2) — not from the owner] To reply: fy send loge "<reply>"\nstatus?',
+    );
+    // The owner is not a ferret: only the ferret is remembered, so a failure is handed back to it alone.
+    should(ledger.only().batch).eql([{ queueId: 'q-2', from: PEER }]);
+  });
+});

@@ -1,3 +1,5 @@
+import { originOfUrl } from './document-origin.ts';
+export { documentOrigin, originOfUrl } from './document-origin.ts';
 import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
 import { codeBoxes } from './code-boxes.ts';
@@ -248,7 +250,6 @@ const FIELD_LIMITS = { type: 32, autocomplete: 64, name: 128, id: 128, inputmode
 const LABEL_LIMIT = 128;
 const ACTION_LIMIT = 256;
 const TAG_LIMIT = 32;
-const ORIGIN_LIMIT = 256;
 const FRAME_ID_LIMIT = 128;
 const NAVIGATION_ID_LIMIT = 128;
 
@@ -271,16 +272,6 @@ const REFUSALS = {
 
 /** The page differs from what the owner was shown; caught inside {@link typeInputFields} and never thrown out of it. */
 class Refusal extends Error {}
-
-/** The origin of an address; `null` for one that has none (a `data:` page, a blank one) or does not parse. */
-export function originOfUrl(url: string): string {
-  try {
-    const { origin } = new URL(url);
-    return (origin === '' ? 'null' : origin).slice(0, ORIGIN_LIMIT);
-  } catch {
-    return 'null';
-  }
-}
 
 /** https, or a page on this machine: what is typed does not cross a network in the clear. */
 export function isSecureUrl(url: string): boolean {
@@ -1247,7 +1238,7 @@ const ARM_PAGEHIDE =
   'function () { const doc = this.ownerDocument; const view = doc && doc.defaultView; if (!view) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set; if (!set) return false; const node = this; const empty = () => { for (const input of doc.querySelectorAll("input")) if (String(input.type).toLowerCase() === "password") set.call(input, ""); if (node instanceof HTMLInputElement) set.call(node, ""); }; view.addEventListener("pagehide", empty, { capture: true }); return true; }';
 
 /**
- * A GRANT FILL ARMS ITS `pagehide` CLEAR before its write, as a call of its own (docs/input-requests.md, "Task plan
+ * A GRANT FILL ARMS ITS `pagehide` CLEAR before its write, as a call of its own (docs/input-requests.md, "Standing rule
  * fills"). The page is checked against `expected` exactly as a write is; then each named field that is a password input
  * gets the listener from the trusted world. Anything off (another document, a node that changed, a field that is not a
  * password input, a world that won't hold it) is `refused`, and the daemon then types nothing. No value is involved.
@@ -1464,7 +1455,7 @@ const nodeGone = (error: unknown): boolean =>
   error instanceof Error && /no node (with given id )?found/iu.test(error.message);
 
 /**
- * A GRANT FILL'S CHECK BEFORE ITS PAGE HOLD ENDS (docs/input-requests.md, "Task plan fills"): is a password it typed still
+ * A GRANT FILL'S CHECK BEFORE ITS PAGE HOLD ENDS (docs/input-requests.md, "Standing rule fills"): is a password it typed still
  * sitting in a field? A closed page, another document, or a node DevTools says is gone holds nothing (`moved`). A field
  * that still holds a value is emptied (`cleared`). Every other failure on the same document (a frame whose session is
  * missing, any other DevTools error) is `unknown`, which the daemon reads as a stop. The job names nodes only.

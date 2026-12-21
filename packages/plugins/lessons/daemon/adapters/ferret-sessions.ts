@@ -1,5 +1,6 @@
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
+  hasLocalFolder,
   recordedFamilyOfKey,
   recordedHarnessOf,
   type FerretId,
@@ -16,7 +17,7 @@ export const LESSONS_MINER_NAME = 'Lesson Scan';
 const OWNER_MESSAGE_WINDOW = 1_200;
 
 /** One ferret as lessons need it. A lead is a ferret a person drives; a helper runs on its own. */
-export function lessonSessionFacts(ferret: FerretSummary): LessonSessionFacts {
+export function lessonSessionFacts(ferret: FerretSummary & { readonly folder: string }): LessonSessionFacts {
   return {
     ferretId: ferret.id,
     cwd: ferret.folder,
@@ -41,11 +42,12 @@ export class FerretLessonSessions implements LessonSessionsPort {
 
   async facts(ferretId: string): Promise<LessonSessionFacts | undefined> {
     const ferret = await this.ferrets.get(ferretId as FerretId);
-    return ferret === undefined ? undefined : lessonSessionFacts(ferret);
+    // A ferret on a linked machine has no folder here, so lessons knows nothing of it.
+    return ferret === undefined || !hasLocalFolder(ferret) ? undefined : lessonSessionFacts(ferret);
   }
 
   async list(): Promise<readonly LessonSessionFacts[]> {
-    return (await this.ferrets.list()).map(lessonSessionFacts);
+    return (await this.ferrets.list()).filter(hasLocalFolder).map(lessonSessionFacts);
   }
 
   /** The last thing the owner typed into the ferret, and the turn it was: the number of owner messages so far. */

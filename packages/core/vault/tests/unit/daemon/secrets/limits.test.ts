@@ -106,7 +106,9 @@ describe('a secret limited to hosts', () => {
     should(JSON.stringify([actual, events])).not.containEql(VALUE);
     should(events).deepEqual([{ secret: NAME, kind: 'host', target: 'other.example', why }]);
     should(transport.sent).be.empty();
-    should(vault.opened).equal(0);
+    // The store is read inside the daemon to learn WHICH secret the name resolves to (the limits asked are that secret's
+    // own), but no value is ever put on a request the limit refuses.
+    should(vault.opened).equal(1);
   });
 
   it('treats empty lists as any, exactly as before', async () => {
@@ -739,5 +741,170 @@ describe('the limits file adapter', () => {
     should(JSON.stringify(await documents.read())).equal(before);
     should(before).not.containEql('api.groq.com');
     should(VaultLimitsFile.collection).equal('vault-limits');
+  });
+});
+
+describe('limits belong to the resolved (scoped) secret', () => {
+  const PROJECT = 'shop-1';
+  const KEY = `project:${PROJECT}:${NAME}`;
+  const MACHINE_VALUE = 'gsk-machine-0123456789abcdef';
+  const inProject = { ferret: 'f1', project: PROJECT };
+  const projectFile = `project.${PROJECT}.${NAME}`;
+
+  /** The project's secret is limited to one host; the same-named machine secret it hides is not limited at all. */
+  const authorizer = (transport: RecordingTransport, refusals = sink().refusals) =>
+    new OutboundProviderAuthorizer(
+      new FixedVault({ [NAME]: MACHINE_VALUE, [KEY]: VALUE }),
+      transport,
+      new ConfigSecretLimits(fakeLimitsConfig({ [projectFile]: { hosts: ['api.groq.com'], programs: [] } }).config),
+      refusals,
+    );
+
+  it('a use from a ferret in the project resolves the project value AND the project secret’s host limit refuses a host outside it', async () => {
+    const transport = new RecordingTransport();
+    const { events, refusals } = sink();
+
+    const refused = await authorizer(transport, refusals).send(
+      NAME,
+      ['api.groq.com', 'other.example'],
+      request('https://other.example/v1'),
+      undefined,
+      inProject,
+    );
+    const allowed = await authorizer(transport, refusals).send(
+      NAME,
+      ['api.groq.com', 'other.example'],
+      request('https://api.groq.com/v1'),
+      undefined,
+      inProject,
+    );
+
+    should(refused.kind).equal('refused');
+    const why = refused.kind === 'refused' ? (refused.why ?? '') : '';
+    should(why)
+      .containEql(NAME)
+      .and.containEql(`project ${PROJECT}`)
+      .and.containEql('other.example')
+      .and.containEql('host limit');
+    should(events.map(event => [event.secret, event.kind, event.target])).deepEqual([[KEY, 'host', 'other.example']]);
+    should(allowed.kind).equal('completion');
+    // Only the allowed request left, and it carried the PROJECT's value, never the machine's it hides.
+    should(transport.sent).have.length(1);
+    should(transport.sent[0]?.headers.authorization).equal(`Bearer ${VALUE}`);
+    should(JSON.stringify([refused, events]))
+      .not.containEql(VALUE)
+      .and.not.containEql(MACHINE_VALUE);
+  });
+
+  it('the project’s limit follows the project’s secret only: a caller outside the project reaches the unlimited machine secret', async () => {
+    const transport = new RecordingTransport();
+
+    const machine = await authorizer(transport).send(
+      NAME,
+      ['other.example'],
+      request('https://other.example/v1'),
+      undefined,
+      {},
+    );
+    const elsewhere = await authorizer(transport).send(
+      NAME,
+      ['other.example'],
+      request('https://other.example/v1'),
+      undefined,
+      { ferret: 'f9', project: 'another' },
+    );
+
+    should([machine.kind, elsewhere.kind]).deepEqual(['completion', 'completion']);
+    should(transport.sent.map(sent => sent.headers.authorization)).deepEqual([
+      `Bearer ${MACHINE_VALUE}`,
+      `Bearer ${MACHINE_VALUE}`,
+    ]);
+  });
+
+  it('a program limit on the project secret refuses a use from that project and never the machine’s run', async () => {
+    const environments = new ChildEnvironments();
+    const documents = new MemorySecretDocuments();
+    const cipher = new FakeSecretCipher();
+    const directory = new SecretDirectory(documents, cipher, CLOCK);
+    await directory.put(NAME, MACHINE_VALUE);
+    await directory.put(KEY, VALUE);
+    const runner = new EchoSecretChildRunner(environments, () => 'ok');
+    const { events, refusals } = sink();
+    const uses = new SecretUseService(new SecretVault(documents, cipher), runner, environments, NO_RECIPES, undefined, {
+      limits: new ConfigSecretLimits(fakeLimitsConfig({ [projectFile]: { hosts: [], programs: ['curl'] } }).config),
+      proof: { prove: async (): Promise<ProvenProgram> => ({ path: '/usr/bin/wget', verify: async () => true }) },
+      refusals,
+    });
+    const ask = SecretUseRequestSchema.parse({ command: ['wget', 'https://x'], cwd: '/srv/app', secrets: [NAME] });
+
+    const failure = await uses.run(ask, inProject).then(
+      () => undefined,
+      error => error,
+    );
+    const machine = await uses.run(ask, {});
+
+    should(failure).be.instanceOf(SecretUseError);
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should((failure as SecretUseError).message)
+      .containEql(`project ${PROJECT}`)
+      .and.containEql('/usr/bin/wget');
+    should(events.map(event => [event.secret, event.kind])).deepEqual([[KEY, 'program']]);
+    should(machine.outcome).equal('exited');
+  });
+
+  it('files a scoped secret’s limits under the scope and id, and the machine’s under its plain name', async () => {
+    const config = fakeLimitsConfig();
+    const limits = new ConfigSecretLimits(config.config);
+
+    await limits.set(KEY, { hosts: ['api.groq.com'] });
+    await limits.set(NAME, { hosts: ['api.other.example'] });
+
+    should(config.written).deepEqual([projectFile, NAME]);
+    should(limits.of(KEY)).deepEqual({ kind: 'limits', limits: { hosts: ['api.groq.com'], programs: [] } });
+    should(limits.of(NAME)).deepEqual({ kind: 'limits', limits: { hosts: ['api.other.example'], programs: [] } });
+    should(limits.view([KEY, NAME]).map(view => [view.name, view.scope, view.scopeId, view.hosts])).deepEqual([
+      [NAME, 'project', PROJECT, ['api.groq.com']],
+      [NAME, undefined, undefined, ['api.other.example']],
+    ]);
+  });
+});
+
+describe('the limits file adapter: what the config service can answer', () => {
+  const KEY = 'project:shop-1:GROQ_API_KEY';
+  const stub = (write: () => unknown, fileState: () => unknown = () => ({ state: 'absent', inEffect: false })) =>
+    new ConfigSecretLimits({
+      collection: () => new Map() as never,
+      fileState: fileState as never,
+      write: (async () => write()) as never,
+    });
+
+  it('says a concurrent edit changed the limits, naming the scoped secret', async () => {
+    const outcome = await stub(() => ({ kind: 'conflict' })).set(KEY, { hosts: ['api.groq.com'] });
+
+    should(outcome).deepEqual({
+      kind: 'refused',
+      message: "GROQ_API_KEY (project shop-1)'s limits changed while you were editing; read them again",
+    });
+  });
+
+  it('says why a file the config service did not accept was refused', async () => {
+    const outcome = await stub(() => ({ kind: 'invalid', issues: [{ message: 'not a host' }], reason: 'bad' })).set(
+      NAME,
+      { hosts: ['x'] },
+    );
+
+    should(outcome).deepEqual({ kind: 'refused', message: 'the limits were not accepted: not a host' });
+  });
+
+  it('fails closed when the config service cannot say, in both the decision and the view', () => {
+    const broken = stub(
+      () => undefined,
+      () => {
+        throw new Error('config unavailable');
+      },
+    );
+
+    should(broken.of(KEY)).deepEqual({ kind: 'unreadable' });
+    should(broken.view([KEY])[0]).containEql({ name: 'GROQ_API_KEY', scope: 'project', unreadable: true });
   });
 });

@@ -5,11 +5,11 @@
  */
 import type { Task, TaskId, TaskView } from '../../../contract/index.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf } from './derive.ts';
-import { BoardIndex, type LaneSets } from './graph.ts';
+import { BoardIndex } from './graph.ts';
 import type { BoardStore } from './ports.ts';
 import { historyCursor } from './working-index.ts';
 
-type FindViewPorts = Parameters<typeof gatherDerivation>[3] & {
+type FindViewPorts = Parameters<typeof gatherDerivation>[2] & {
   readonly store: Pick<BoardStore, 'neighbourhood'>;
   readonly machineId: () => string | undefined;
 };
@@ -21,14 +21,11 @@ const AT_ONCE = 5;
 const LISTED_TAIL = 5;
 
 export class FindViews {
-  constructor(
-    private readonly ports: FindViewPorts,
-    private readonly laneSetsOf: (projects: readonly Task['projectId'][]) => Promise<LaneSets>,
-  ) {}
+  constructor(private readonly ports: FindViewPorts) {}
 
-  /** The views of `tasks`, in their order, with every board's lanes (read once for the projects they name). */
-  async viewsOf(tasks: readonly Task[]): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }> {
-    if (tasks.length === 0) return { views: [], laneSets: new Map() };
+  /** The views of `tasks`, in their order, . */
+  async viewsOf(tasks: readonly Task[]): Promise<readonly TaskView[]> {
+    if (tasks.length === 0) return [];
     const around = new Map<TaskId, Task>();
     for (let at = 0; at < tasks.length; at += AT_ONCE) {
       const found = await Promise.all(
@@ -39,14 +36,10 @@ export class FindViews {
     // The page's own copy of each task wins: it is the one whose window the page chose.
     for (const task of tasks) around.set(task.id, task);
     const everyone = [...around.values()];
-    const laneSets = await this.laneSetsOf(everyone.map(task => task.projectId));
     const index = new BoardIndex(everyone, this.ports.machineId() ?? '');
     const needed = new Map<TaskId, Task>();
     for (const task of tasks) for (const near of neighbourhoodOf(task, index)) needed.set(near.id, near);
-    const derivation = await gatherDerivation([...needed.values()], index, laneSets, this.ports);
-    return {
-      views: tasks.map(task => ({ ...deriveView(task, derivation), ...historyCursor(task, LISTED_TAIL) })),
-      laneSets,
-    };
+    const derivation = await gatherDerivation([...needed.values()], index, this.ports);
+    return tasks.map(task => ({ ...deriveView(task, derivation), ...historyCursor(task, LISTED_TAIL) }));
   }
 }

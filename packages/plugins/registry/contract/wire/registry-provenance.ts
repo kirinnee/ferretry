@@ -70,15 +70,11 @@ export const RegistryLinkProvenanceSchema = z.strictObject({
   digest: RegistryDigestSchema,
 });
 
-/** Old stored setups omitted this tag; their existing publisher fields still identify a registry origin. */
-export const RegistryProvenanceSchema = z.preprocess(
-  value => {
-    if (typeof value === 'object' && value !== null && !Array.isArray(value) && !('source' in value))
-      return { ...value, source: 'registry' };
-    return value;
-  },
-  z.discriminatedUnion('source', [signed, publicOrigin, RegistryLinkProvenanceSchema]),
-);
+export const RegistryProvenanceSchema = z.discriminatedUnion('source', [
+  signed,
+  publicOrigin,
+  RegistryLinkProvenanceSchema,
+]);
 
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 export type RegistrySignedProvenance = Extract<RegistryProvenance, { source: 'registry' }>;

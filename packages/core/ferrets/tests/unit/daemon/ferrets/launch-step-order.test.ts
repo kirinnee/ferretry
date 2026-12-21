@@ -118,12 +118,12 @@ function built(options: { readonly empty?: boolean; readonly resumable?: boolean
         log.push('launchEnvironment.write');
       },
     },
-    launchSections: {
+    launchBasis: {
       write: async () => {
-        log.push('launchSections.write');
+        log.push('launchBasis.write');
       },
       forget: async () => {
-        log.push('launchSections.forget');
+        log.push('launchBasis.forget');
       },
     },
     session: {
@@ -165,7 +165,7 @@ describe('the order of one launch around its conversation lease', () => {
       'harness.resume(conv-old)',
       'runner.start',
       'leases.moveConversationToPane(conv-old,1001)',
-      'launchSections.write',
+      'launchBasis.write',
       'save(working)',
     ]);
   });
@@ -195,7 +195,7 @@ describe('the order of one launch around its conversation lease', () => {
       'harness.resume(conv-bound)',
       'runner.start',
       'leases.moveConversationToPane(conv-bound,1001)',
-      'launchSections.write',
+      'launchBasis.write',
       'save(working)',
     ]);
   });
@@ -221,7 +221,7 @@ describe('the order of one launch around its conversation lease', () => {
       'harness.start',
       'runner.start',
       'leases.moveConversationToPane(conv-fern,1001)',
-      'launchSections.write',
+      'launchBasis.write',
       'save(working)',
     ]);
   });

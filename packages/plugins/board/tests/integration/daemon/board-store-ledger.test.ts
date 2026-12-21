@@ -12,7 +12,7 @@ import { clipBytes } from '../../../daemon/adapters/store/card-rows.ts';
 import { type BoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore, refusalOf } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { BoardError, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask, ferretActor, MACHINE } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
@@ -48,7 +48,6 @@ const storeRefusing = (rig: BoardDbRig, refuse: Refuse): SqliteTaskStore => {
     diagnostics: { warn: () => undefined },
     machineId: () => MACHINE,
     now: () => new Date().toISOString(),
-    categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
   });
 };
 
@@ -170,7 +169,7 @@ describe('a write the store refuses to make', () => {
     ).toContain('tried to store F2');
     const rewritten = boardTask({
       history: [
-        { seq: 1, at: '2020-01-01T00:00:00.000Z', actor: ferretActor('other'), type: 'created', laneId: 'todo' },
+        { seq: 1, at: '2020-01-01T00:00:00.000Z', actor: ferretActor('other'), type: 'created', laneId: 'new' },
       ],
     });
     expect(await refusal(rig.store.write('F1' as TaskId, async () => ({ task: rewritten, result: null })))).toContain(

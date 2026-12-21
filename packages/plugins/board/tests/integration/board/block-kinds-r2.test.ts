@@ -7,8 +7,8 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, type BoardDependency, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
-import { boardTask, FakeLanes, world } from '../../support/board.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
+import { boardTask, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -35,7 +35,6 @@ const open = async (ticking = false) => {
   const service = new BoardService(
     world({
       store: rig.store as never,
-      lanes: new FakeLanes(),
       serial: new KeyedSerial(),
       ...(ticking
         ? {
@@ -390,29 +389,6 @@ describe('a wait the gate holds stays a stored row when the claims move without 
     }
   });
 
-  it('should settle a REOPEN: a dropped helper that comes back claims again, and its waits come back as rows', async () => {
-    // Arrange: F2 is dropped (holds nothing), then F3 claims x.ts; F2's claim is back when it is reopened
-    const { service, seed, rig } = await open(true);
-    await world3(service, seed);
-    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
-    await service.act('F2', act({ action: 'drop', reason: 'not needed' }), owner);
-    await service.act('F3', act({ action: 'link', pr: PR42 }), owner);
-    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
-    should(await gate(service, PR42)).eql([]);
-
-    // Act
-    await service.act(
-      'F2',
-      act({ action: 'reopen', to: 'todo', reason: 'needed after all', ask: { text: 'back', source: 'owner' } }),
-      owner,
-    );
-
-    // Assert: F2 claimed x.ts first, so F3 waits on F1 (F2 ships in it), and that is a stored row
-    should(await gate(service, PR42)).eql([['F3', 'F1']]);
-    should(await waits(rig, 'F3')).eql([['F1', 'shipped']]);
-    should(await blocked(service, 'F3')).eql(['F1']);
-  });
-
   it('should settle a REPARENT: a task moved under the lead rides its unit, and the wait it now owes is a row', async () => {
     // Arrange: F4 claims x.ts first (no lead), F3 (PR 42) claims it later and waits on F4; F4 then goes under F1 (PR 41)
     const { service, seed, rig } = await open(true);
@@ -428,68 +404,6 @@ describe('a wait the gate holds stays a stored row when the claims move without 
     // Assert: the unit F4 rides moved, and the stored rows agree with the gate
     should((await gate(service, PR42)).map(pair => pair[1])).eql((await waits(rig, 'F3')).map(row => row[0]));
     should(await blocked(service, 'F3')).eql((await gate(service, PR42)).map(pair => pair[1]));
-  });
-
-  it('should keep a claim wait the gate holds when the helper that holds the clash CLOSES, then any unrelated graph write (proof A)', async () => {
-    // Arrange: F2 (F1's helper) claims x.ts, F3 claims it later: F3 waits on F1
-    const { service, seed, rig } = await open(true);
-    await world3(service, seed);
-    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
-    await service.act('F3', act({ action: 'link', pr: PR42 }), owner);
-    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
-    should(await gate(service, PR42)).eql([['F3', 'F1']]);
-
-    // Act: the helper closes (it keeps its claim), then an unrelated write walks the graph
-    await service.act('F2', act({ action: 'move', to: 'closed', reason: 'done' }), owner);
-    await service.act('F4', act({ action: 'file', path: 'y.ts' }), owner);
-
-    // Assert: the row, blockedBy, the gate and the documented waiver all still agree
-    should(await gate(service, PR42)).eql([['F3', 'F1']]);
-    should(await waits(rig, 'F3')).eql([['F1', 'shipped']]);
-    should(await blocked(service, 'F3')).eql(['F1']);
-    should(await code(service.act('F3', act({ action: 'undepend', task: { id: 'F1' }, reason: 'go' }), owner))).equal(
-      'written',
-    );
-    should(await gate(service, PR42)).eql([]);
-  });
-
-  it('should write the claim wait when the helper closed BEFORE the task claimed (proof B)', async () => {
-    // Arrange: F2 claims x.ts, then closes; only then F3 links PR 42 and claims x.ts
-    const { service, seed, rig } = await open(true);
-    await world3(service, seed);
-    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
-    await service.act('F2', act({ action: 'move', to: 'closed', reason: 'done' }), owner);
-
-    // Act
-    await service.act('F3', act({ action: 'link', pr: PR42 }), owner);
-    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
-
-    // Assert
-    should(await gate(service, PR42)).eql([['F3', 'F1']]);
-    should(await waits(rig, 'F3')).eql([['F1', 'shipped']]);
-    should(await blocked(service, 'F3')).eql(['F1']);
-    should(await code(service.act('F3', act({ action: 'undepend', task: { id: 'F1' }, reason: 'go' }), owner))).equal(
-      'written',
-    );
-  });
-
-  it('should settle a move OUT of a closed lane too: the helper holds the clash again and the wait is back as a row', async () => {
-    // Arrange: F2 claims x.ts and closes; F3 queues behind F1; the helper is then reopened by a move back
-    const { service, seed, rig } = await open(true);
-    await world3(service, seed);
-    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
-    await service.act('F2', act({ action: 'move', to: 'closed', reason: 'done' }), owner);
-    await service.act('F3', act({ action: 'link', pr: PR42 }), owner);
-    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
-    await service.act('F3', act({ action: 'undepend', task: { id: 'F1' }, reason: 'go' }), owner);
-
-    // Act
-    await service.act('F2', act({ action: 'move', to: 'implement', reason: 'more to do' }), owner);
-
-    // Assert: whatever the gate holds is a stored row (the waiver was for the wait it named)
-    for (const [card, on] of await gate(service, PR42)) {
-      should((await waits(rig, card as string)).map(each => each[0])).containEql(on);
-    }
   });
 });
 

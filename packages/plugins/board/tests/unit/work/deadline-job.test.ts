@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, WorkBlock } from '../../../contract/index.ts';
 import { BoardError, BoardIndex } from '../../../daemon/lib/board/index.ts';
-import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { MACHINE, NOW, OTHER_PROJECT } from '../../support/board.ts';
 
-import { rig, named, stageOf, MOVED, LATER, type Rig, damaged } from '../../support/work-plan-rig.ts';
+import { rig, named, stageOf, MOVED, LATER, type Rig } from '../../support/work-plan-rig.ts';
 
 describe('a deadline passed: failed', () => {
   test('writes failed once, with the reason, and a second tick writes nothing', async () => {
@@ -91,17 +91,6 @@ describe("a fail reads only the task's own row: a deadline overrides every wait"
     expect((await rig([named('F1'), overdue({ assignee: 'a' })]).planner.preview()).failed).toEqual(['F2']);
   });
 
-  test('a lane file damaged between the read and the commit changes nothing for a task in P (GPT #3 probe)', async () => {
-    const state = { bad: false };
-    const r = rig([named('F1', { deadline: NOW })], {}, damaged(state));
-    r.set.beforeWrite = () => {
-      state.bad = true;
-    };
-    const report = await r.planner.tick();
-    expect(report.failed).toEqual(['F1']);
-    expect(report.refused).toEqual([]);
-  });
-
   test('a project closed for money still releases nothing, yet its dependent past its deadline fails (GPT #4 probe)', async () => {
     const target = named('F9', { stage: 'done' }, { projectId: OTHER_PROJECT });
     const waiting = named(
@@ -113,11 +102,6 @@ describe("a fail reads only the task's own row: a deadline overrides every wait"
       [target, waiting],
       { capacity: { projects: { [OTHER_PROJECT]: { usdPerDay: 5 } } } },
       {
-        laneSets: async () =>
-          new Map([
-            [PROJECT, lanes(PROJECT)],
-            [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-          ]),
         spent: async () => ({
           machineMicros: undefined,
           byProjectMicros: new Map([[OTHER_PROJECT, 1_000_000_000_000_001]]),
@@ -153,17 +137,6 @@ describe('a deadline fail stands on its own row only: nothing else unreadable st
   const down = (what: string) => async (): Promise<never> => {
     throw new Error(`${what} down`);
   };
-
-  test('P1: only asks() throws: the tick does not reject, F1 fails, and nothing else is planned', async () => {
-    const r = rig([named('F1', { deadline: NOW }), named('F2')], {}, { asks: down('asks') });
-    const report = await r.planner.tick();
-    expect(stageOf(r, 'F1')).toBe('failed');
-    expect(report.failed).toEqual(['F1']);
-    expect(report.plan).toBeNull();
-    expect(report.problem).toContain('asks down');
-    expect(r.writes).toEqual(['F1']);
-    expect(r.warnings.join(' ')).toContain('asks down');
-  });
 
   test('P2: only ferrets.list (the roster) throws: F1 fails, the plan says the roster is unknown', async () => {
     const r = rig([named('F1', { deadline: NOW })], {}, { live: down('ferrets') });

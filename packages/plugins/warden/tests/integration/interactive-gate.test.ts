@@ -88,6 +88,7 @@ function world(options: {
     },
   };
   Object.assign(ferrets, {
+    handle: async () => '%1',
     harness: async () => ({
       form,
       observe: async () => ({ ok: true, value: { typing: options.person === 'typing' } }),
@@ -220,7 +221,7 @@ describe('an interactive ferret, through the real Warden', () => {
     w.stop();
   });
 
-  it('should answer the same screen in an autonomous ferret as before, held or not', async () => {
+  it('should leave an autonomous ferret untouched while the person holds its Console', async () => {
     // Arrange
     const w = world({ mode: 'auto', screen: SETTINGS, person: 'console' });
 
@@ -228,7 +229,7 @@ describe('an interactive ferret, through the real Warden', () => {
     await w.look(3);
 
     // Assert
-    should(w.pane.pressed).eql(['Down', 'Down', 'Enter']);
+    should(w.pane.pressed).eql([]);
     should(await w.notices()).eql([]);
     w.stop();
   });
