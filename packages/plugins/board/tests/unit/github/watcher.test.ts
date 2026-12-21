@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID, workSpecOf } from '../../../contract/index.ts';
 import should from 'should';
 import { actorOf, BoardError, BoardService, type PrBatch, requireValidTask } from '../../../daemon/lib/board/index.ts';
+import { RoundOutcomeService } from '../../../daemon/lib/work/round-outcome-service.ts';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
 import {
   GH_MISSING_WARNING,
@@ -1314,6 +1315,20 @@ describe('GitHubWatcher: no other write is admitted between its cache writes and
       },
       service,
     );
+  /** The round outcome on the same board and the same sections as the rig's board service. */
+  const roundsOn = (subject: Rig, service: BoardService) =>
+    new RoundOutcomeService(
+      {
+        store: subject.store,
+        clock: subject.ports.clock,
+        names: subject.ports.names,
+        machineId: subject.ports.machineId,
+        serial: subject.ports.serial,
+        valid: requireValidTask,
+        actorOf: caller => actorOf(caller, subject.ports.names),
+      },
+      service,
+    );
   const refusalOf = async (move: Promise<unknown>): Promise<string> => {
     try {
       await move;
@@ -1344,6 +1359,50 @@ describe('GitHubWatcher: no other write is admitted between its cache writes and
     });
     await subject.watcher.tick();
     should(await moving).equal('blocked-by');
+    waitsOnF1(subject);
+  });
+
+  it('should refuse a judged pass, made right after the first cache write, while the queue still owes the wait', async () => {
+    let passing: Promise<string> | undefined;
+    let service: BoardService | undefined;
+    const subject: Rig = rig({
+      cards: [
+        pair()[0] as Task,
+        x({
+          id: 'F2',
+          createdAt: '2026-10-30T07:30:00Z',
+          work: {
+            kind: 'make',
+            stage: 'work',
+            triage: triage(),
+            spec: workSpecOf({
+              version: 1,
+              markdown: '## Built check\n\nmerged green\n',
+              approved: { via: 'owner', at: '2026-10-30T07:30:00Z', by: 'owner' },
+            }),
+          },
+        }),
+      ],
+      gh: new FakeGh(half),
+      exclusive: true,
+      board: held => {
+        service = held;
+        return batching(held, {
+          recorded: id => {
+            // the judge's pass arrives the moment F1's PR write has returned, before F2 is looked at
+            if (id === 'F1' && passing === undefined)
+              passing = refusalOf(
+                roundsOn(subject, service as BoardService).passed('F2' as never, {
+                  sha: 'a'.repeat(40),
+                  specVersion: 1,
+                }),
+              );
+          },
+        });
+      },
+    });
+    await subject.watcher.tick();
+    should(await passing).equal('blocked-by');
     waitsOnF1(subject);
   });
 

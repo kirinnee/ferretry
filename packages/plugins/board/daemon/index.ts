@@ -150,7 +150,7 @@ export default implementDaemon(manifest, {
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.projectBoards.projectOf(ferret),
       mergeGate: async pr => await service.mergeGate(pr),
-      work: { windowEnded: async (watch, end) => await settle(async () => await world.prove.windowEnded(watch, end)) },
+      work: world.outcomes.port(settle),
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────

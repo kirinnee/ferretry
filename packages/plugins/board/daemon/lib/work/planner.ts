@@ -193,7 +193,7 @@ const limitUnread = (work: WorkConfig, project: string, unread: Unread): boolean
 type Decision = 'stall' | 'resume' | 'keep' | 'none';
 
 /**
- * The stalled tasks that must STAY stalled: a spend limit applies and cannot be read, and nobody works the task (an outage never
+ * The stalled tasks that must STAY stalled: the owner has yet to dispose of a task the rounds stopped (its `ownerHold`), or a spend limit applies and cannot be read, and nobody works the task (an outage never
  * clears a spend stall, and one a live ferret or a round works is not waiting for anything: it runs). The scheduler reads them as
  * absent, so they neither reserve a slot nor nominate a victim; the same set is what a tick leaves and a preview reports as kept.
  */
@@ -206,7 +206,10 @@ const mustStayStalled = (
   new Set(
     tasks
       .filter(task => task.work.stage === 'stalled' && task.work.resumeTo === 'work')
-      .filter(task => !held.has(task.id) && limitUnread(work, task.projectId, unread))
+      // A task the rounds stopped waits for the owner, whoever holds a slot and whatever the spend: a free slot is no disposition.
+      .filter(
+        task => task.work.ownerHold !== undefined || (!held.has(task.id) && limitUnread(work, task.projectId, unread)),
+      )
       .map(task => task.id),
   );
 

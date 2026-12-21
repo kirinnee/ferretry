@@ -7,8 +7,15 @@ const HEAD = 'a'.repeat(40);
 const PASSED = { state: 'passed', generation: 2 };
 const ROUND = { headSha: HEAD, missed: false, specDigest: 'd1' };
 const APPROVED = { specApproved: true, specDigest: 'd1' };
+/** What the judge recorded in the transaction that ended the round: the head and the spec digest it passed. */
+const RECORDED = { message: { type: 'pass', sha: HEAD, spec: 'd1', unverified: 0, pr: null } };
 
-const judged = (run: object | undefined, rounds: object[], facts: object | undefined) => {
+const judged = (
+  run: object | undefined,
+  rounds: object[],
+  facts: object | undefined,
+  decision: object | null = RECORDED,
+) => {
   const asked: unknown[] = [];
   const passed = judgePassedOn({
     runs: { get: async () => run as never },
@@ -19,6 +26,7 @@ const judged = (run: object | undefined, rounds: object[], facts: object | undef
       },
     },
     board: { facts: async () => facts as never },
+    ledger: { decisionOf: async () => (decision ?? undefined) as never },
   });
   return { passed, asked };
 };
@@ -43,6 +51,21 @@ describe('did the judge pass this task on this commit', () => {
       [PASSED, [ROUND], { ...APPROVED, specDigest: 'rewritten' }],
     ];
     for (const [run, rounds, facts] of cases) expect(await judged(run, rounds, facts).passed('F1', HEAD)).toBe(false);
+  });
+
+  test("a run whose recorded decision is not the judge's pass of this head and spec is no, whatever the Board says", async () => {
+    const decisions: (object | null)[] = [
+      null,
+      { message: { type: 'text', text: 'Rounds ended (completed)', note: true, wake: false } },
+      { message: { ...RECORDED.message, sha: 'b'.repeat(40) } },
+      { message: { ...RECORDED.message, spec: 'another' } },
+    ];
+    for (const decision of decisions)
+      expect(await judged(PASSED, [ROUND], APPROVED, decision).passed('F1', HEAD)).toBe(false);
+  });
+
+  test("a run the Board's own Built completed from outside is no pass", async () => {
+    expect(await judged({ ...PASSED, state: 'completed' }, [ROUND], APPROVED).passed('F1', HEAD)).toBe(false);
   });
 
   test('the port offers it only where the runner is built', () => {
