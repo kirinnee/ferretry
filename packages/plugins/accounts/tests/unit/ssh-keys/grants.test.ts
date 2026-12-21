@@ -168,3 +168,22 @@ test('archive invalidates a pending raise and an answer already in flight', asyn
   expect(await late.need(need)).toMatchObject({ kind: 'unavailable' });
   expect(raising.closed).toEqual(['ask-0:source-gone']);
 });
+
+test('card-service failure cannot preserve a grant when its ferret stops or account is archived', async () => {
+  for (const ended of ['ferret', 'account'] as const) {
+    const f = fakeAsks();
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+    await grants.need(need);
+    await grants.answer('ask-0', 1, true);
+    const lease = grants.lease(need);
+    if (lease === undefined) throw new Error('missing grant');
+    await grants.need({ ...need, server: 'another-server' });
+    f.asks.close = async () => {
+      throw new Error('cards unavailable');
+    };
+    if (ended === 'ferret') await grants.ferretEnded(need.ferret);
+    else await grants.accountEnded(need.account);
+    expect(grants.isLive(lease)).toBe(false);
+    expect(grants.lease(need)).toBeUndefined();
+  }
+});
