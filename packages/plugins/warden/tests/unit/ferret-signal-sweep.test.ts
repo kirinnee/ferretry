@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { WardenLivenessMonitor } from '../../daemon/lib/liveness-monitor.ts';
+import { describe, expect, test, spyOn } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
@@ -55,7 +56,7 @@ async function world(config?: unknown) {
       await new Promise(resolve => setTimeout(resolve, 25));
     return swept() !== before;
   };
-  return { sweptAfter, hooked: () => built.hook !== undefined };
+  return { signal, sweptAfter, hooked: () => built.hook !== undefined };
 }
 
 describe('a harness hook report brings a sweep forward', () => {
@@ -88,4 +89,19 @@ describe('a harness hook report brings a sweep forward', () => {
 
     expect(await sweptAfter('turn-done')).toBe(false);
   });
+});
+
+test('the daemon hook distinguishes compaction-start from compaction-done', async () => {
+  const { signal } = await world();
+  const observed = spyOn(WardenLivenessMonitor.prototype, 'compacted');
+  try {
+    signal('compaction-start');
+    signal('compaction-done');
+    expect(observed.mock.calls).toEqual([
+      ['f1', 'start'],
+      ['f1', 'done'],
+    ]);
+  } finally {
+    observed.mockRestore();
+  }
 });

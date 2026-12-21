@@ -244,8 +244,7 @@ export class TmuxPaneDelivery {
     beforeWrite?: () => Promise<void>,
   ): Promise<InjectionOutcome> {
     await this.waitReady(session, options);
-    await beforeWrite?.();
-    const landing = await this.fill(session, text);
+    const landing = await this.fill(session, text, beforeWrite);
     return await this.submit(session, text, landing);
   }
 
@@ -298,8 +297,8 @@ export class TmuxPaneDelivery {
     return 'absent';
   }
 
-  private async fill(session: string, text: string): Promise<ComposerLanding> {
-    return await fillComposerLanding(this.tmux, this.sleep, this.settings, session, text);
+  private async fill(session: string, text: string, beforeWrite?: () => Promise<void>): Promise<ComposerLanding> {
+    return await fillComposerLanding(this.tmux, this.sleep, this.settings, session, text, beforeWrite);
   }
 
   /**

@@ -14,11 +14,20 @@ function register({
   terminals,
   fleetNow,
   ladderHeld,
+  boundedHold,
   currentConfig,
   late,
 }: Pick<
   WardenContext,
-  'host' | 'kernel' | 'conversation' | 'nowMs' | 'terminals' | 'fleetNow' | 'ladderHeld' | 'currentConfig'
+  | 'host'
+  | 'kernel'
+  | 'conversation'
+  | 'nowMs'
+  | 'terminals'
+  | 'fleetNow'
+  | 'ladderHeld'
+  | 'boundedHold'
+  | 'currentConfig'
 > & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service'> }) {
   // ── the liveness monitor: what the Warden SEES of each working ferret between sweeps (today's) ────────────────────
   // Each tick takes Terminals' look at the ferret's own pane (masked screen, process tree) and Conversation's digest of
@@ -49,7 +58,7 @@ function register({
         (await conversation.sendRecord(ferret as FerretId, sendId).catch(() => undefined))?.fate === 'delivered',
       monotonicMs: () => (host.monotonicMs ?? stopwatch.monotonicMs)(),
       // Time the owner holds a ferret (any surface) is never counted as its silence after an interrupt.
-      ownerHold: async ferret => await ladderHeld(ferret),
+      ownerHold: async ferret => await boundedHold(ladderHeld(ferret)),
       // The model step (Surfaces S2): one question about a quiet ferret whose signals are mixed, before it is nudged.
       // The call is made outside the sweep's exclusive section; only counting it in is done inside.
       judge: async (target, look) => {
