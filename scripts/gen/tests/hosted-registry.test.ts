@@ -64,6 +64,20 @@ describe('hosted registry', () => {
     );
   });
 
+  test('lists what runs ferrets on a linked machine by the files that hold it', async () => {
+    const launch = 'export const linkedLaunch = { harness: "x", build: async () => ({ failed: "no" }) };\n';
+    const panes = 'export const linkedPanes = () => ({});\n';
+    const text = render(await buildModel(ws({ 'tail/launch.ts': launch, 'tail/runner.ts': panes }, {}).root, false));
+    expect(text).toMatch(
+      /^import \{ linkedLaunch as linkedLaunch_alpha \} from '.*plugins\/alpha\/tail\/launch\.ts';$/mu,
+    );
+    expect(text).toMatch(
+      /^import \{ linkedPanes as linkedPanes_alpha \} from '.*plugins\/alpha\/tail\/runner\.ts';$/mu,
+    );
+    expect(text).toMatch(/linkedLaunches: readonly LinkedLaunchHalf\[\] = \[\s+linkedLaunch_alpha,?\s*\];/u);
+    expect(text).toMatch(/linkedPanes: readonly LinkedPanesFactory\[\] = \[\s+linkedPanes_alpha,?\s*\];/u);
+  });
+
   test('a workspace with no tail folder lists nothing but still says so', async () => {
     const f = ws({}, {});
     const text = render(await buildModel(f.root, false));
@@ -76,6 +90,53 @@ describe('hosted registry', () => {
     const text = render(await buildModel(f.root, false));
     expect(text.match(/hosted\.ts'/g)).toHaveLength(1);
     expect(text.match(/index\.ts'/g)).toHaveLength(1);
+  });
+});
+
+describe('a plugin that joins a hosted word', () => {
+  const joiner = (manifest: string, own: Record<string, string> = {}): Fixture => {
+    const f = fixture(
+      [
+        {
+          id: 'alpha',
+          daemon: skeletonHalf('Daemon'),
+          app: skeletonHalf('App'),
+          cli: skeletonHalf('Cli'),
+          files: { 'tail/hosted.ts': program },
+        },
+        {
+          id: 'beta',
+          daemon: skeletonHalf('Daemon'),
+          app: skeletonHalf('App'),
+          cli: skeletonHalf('Cli'),
+          manifest,
+          files: own,
+        },
+      ],
+      {},
+    );
+    made.push(f);
+    return f;
+  };
+
+  test('joining a word another package declares generates', async () => {
+    const f = joiner("tail: { entry: 'tail/index.ts', joins: 'tails' },", { 'tail/index.ts': half });
+    const model = await buildModel(f.root, false);
+    expect(() => render(model)).not.toThrow();
+  });
+
+  test('a word nobody declares fails the generation and names the words that exist', async () => {
+    const f = joiner("tail: { entry: 'tail/index.ts', joins: 'tials' },", { 'tail/index.ts': half });
+    const model = await buildModel(f.root, false);
+    expect(() => render(model)).toThrow(/beta joins the hosted word "tials".*tails/su);
+  });
+
+  test('a word the package owns itself is refused', async () => {
+    const f = joiner("tail: { entry: 'tail/hosted.ts', joins: 'work' },", {
+      'tail/hosted.ts': program.replace('tails', 'work'),
+    });
+    const model = await buildModel(f.root, false);
+    expect(() => render(model)).toThrow(/beta joins the hosted word "work" but owns it/su);
   });
 });
 

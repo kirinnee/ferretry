@@ -1,5 +1,10 @@
 import { ApiError, type RouteHandler, type MemberRouteHandler } from '@ferretry/kernel/contract';
 import { buildGitHubRoutes } from './features/share/index.ts';
+import { RegistryPublicIntake } from './lib/registry-installs/public-intake.ts';
+import { PublicGitHubReader } from './adapters/public-github-reader.ts';
+import { GitHubIntake } from './lib/share/github.ts';
+import { publicInstallRoutes } from './lib/routes/public-installs.ts';
+import { linkOpenRoutes } from './lib/routes/link-open.ts';
 import { implementDaemon, type DaemonHalf } from '@ferretry/kernel/manifest';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { milliseconds } from '@ferretry/std';
@@ -259,6 +264,19 @@ export default implementDaemon(manifest, {
     });
     const installs = new RegistryInstallService({
       crypto,
+      publicReader: new RegistryPublicIntake({
+        crypto,
+        web: kernel.publicWeb,
+        github: new GitHubIntake(new PublicGitHubReader(kernel.publicWeb, now), now),
+        list: id => {
+          const source = ctx.hooks.provider(RegistryFindSources, id);
+          const owner = ctx.hooks.declaredProvider(RegistryFindSources, id);
+          const entry = kernel.plugins.inventory().find(plugin => plugin.id === owner && plugin.on);
+          return source === 'unavailable' || entry === undefined
+            ? undefined
+            : { source, hosts: entry.networkHosts ?? [] };
+        },
+      }),
       store: store(
         'installs',
         RegistryInstallStateSchema,
@@ -330,6 +348,8 @@ export default implementDaemon(manifest, {
     });
     const main = [
       ...buildGitHubRoutes(kernel),
+      ...publicInstallRoutes(installs),
+      ...linkOpenRoutes(installs),
       ...registryFindRoutes(find),
       ...sharedRegistryRoutes({ registries }),
       ...registryMemberRoutes({ members }),
@@ -464,14 +484,18 @@ export default implementDaemon(manifest, {
         registries: {
           approvedParts: (kind: string) => installs.approvedParts(kind),
           installs: async () =>
-            (await installs.list()).installs.map(install =>
-              RegistryInstallSummarySchema.parse({
-                id: install.installId,
-                registry: install.provenance.registryId,
-                item: install.provenance.itemId,
-                kind: install.provenance.kind,
-                digest: install.provenance.digest,
-              }),
+            (await installs.list()).installs.flatMap(install =>
+              install.provenance.source !== 'registry'
+                ? []
+                : [
+                    RegistryInstallSummarySchema.parse({
+                      id: install.installId,
+                      registry: install.provenance.registryId,
+                      item: install.provenance.itemId,
+                      kind: install.provenance.kind,
+                      digest: install.provenance.digest,
+                    }),
+                  ],
             ),
         },
       },

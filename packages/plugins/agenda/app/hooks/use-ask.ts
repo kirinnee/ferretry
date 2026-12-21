@@ -36,7 +36,13 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
     () => store.list(daemon, AGENDA_QUERY),
   );
   const row = useMemo(() => list.rows.find(each => each.id === id), [list.rows, id]);
-  const [read, setRead] = useState<AskRead>({ kind: 'reading' });
+  // Scope the result during render too: effects have not run yet on the first frame of a new route.
+  const [held, setRead] = useState<{ readonly client: typeof client; readonly id: string; readonly read: AskRead }>({
+    client,
+    id,
+    read: { kind: 'reading' },
+  });
+  const read: AskRead = held.client === client && held.id === id ? held.read : { kind: 'reading' };
   const [turn, setTurn] = useState(0);
   // The row moving (re-worded, answered elsewhere, back from a snooze) is the signal to read the whole ask again.
   const moved = row === undefined ? '' : `${row.at}|${row.state}|${row.waiting}|${row.title}`;
@@ -44,8 +50,9 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
   useEffect(() => {
     let live = true;
     readAsk(client, id).then(
-      ask => live && setRead({ kind: 'ready', ask }),
-      failure => live && setRead(failureStatus(failure) === 404 ? { kind: 'gone' } : { kind: 'failed' }),
+      ask => live && setRead({ client, id, read: { kind: 'ready', ask } }),
+      failure =>
+        live && setRead({ client, id, read: failureStatus(failure) === 404 ? { kind: 'gone' } : { kind: 'failed' } }),
     );
     return () => {
       live = false;

@@ -18,6 +18,8 @@ export interface PluginInventoryEntry {
   readonly clientHash?: string;
   /** Absent when the build does not say what the package consumes, so a partial description is never given. */
   readonly bridges?: PluginClientBridges;
+  /** Literal network hosts exactly as declared; resolver declarations do not name fixed hosts. */
+  readonly networkHosts?: readonly string[];
 }
 
 /**

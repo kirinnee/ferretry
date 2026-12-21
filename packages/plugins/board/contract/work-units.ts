@@ -41,6 +41,8 @@ export const WorkUnitsReportSchema = z.strictObject({
   at: z.string(),
   /** In order of each unit's first task. */
   units: z.array(WorkUnitSchema),
+  /** Quarantined rows omitted from these units; readable work still answers. */
+  unreadable: z.array(CardIdSchema).optional(),
 });
 export type WorkUnitsReport = z.infer<typeof WorkUnitsReportSchema>;
 

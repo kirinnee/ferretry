@@ -14,6 +14,9 @@ import type { RegistersWire } from './api.ts';
 import { createTailHost, type TailHost, type TailHostDeps } from './host.ts';
 import type { TranscriptFiles } from './taps.ts';
 
+/** One plugin's `tail` half; a half that is only a service has no translator. */
+type TailHalf = Omit<FerretTailImplementation, 'translator'> & Partial<Pick<FerretTailImplementation, 'translator'>>;
+
 export interface TailProcessDeps {
   /** The process's own database, already opened with `TAIL_LOG_SCHEMA`. */
   readonly db: Parameters<typeof createTailLogWriter>[0]['db'] &
@@ -23,8 +26,8 @@ export interface TailProcessDeps {
   /** Names this start of the process (a new one means the registers the daemon holds are stale). */
   readonly boot: string;
   readonly files: TranscriptFiles;
-  /** Every plugin's `tail` half: the host knows a harness when one of them translates it. */
-  readonly halves: readonly FerretTailImplementation[];
+  /** Every plugin's `tail` half: the host knows a harness when one of them translates it. A half that is only a service has no translator. */
+  readonly halves: readonly TailHalf[];
   /** Masks for the host. One that is also a supply (`forFerret`, `ready`) gates what is served until masks are available. */
   readonly masker: Masker;
   /** Opens one ferret's database read-only (the worker thread's client): absent, a ferret whose file is a database is refused. */
@@ -35,9 +38,9 @@ export interface TailProcessDeps {
 
 export function createTailProcess(deps: TailProcessDeps): TailHost {
   // A file that names its format is read by the half that declares it; a harness's own transcript by that harness's half.
-  const halfOf = (harness: string, format: string | undefined): FerretTailImplementation | undefined =>
+  const halfOf = (harness: string, format: string | undefined): TailHalf | undefined =>
     deps.halves.find(half =>
-      format === undefined ? half.format === undefined && half.translator.harness === harness : half.format === format,
+      format === undefined ? half.format === undefined && half.translator?.harness === harness : half.format === format,
     );
   const writer = createTailLogWriter({ db: deps.db, clock: deps.clock });
   const host = createTailHost({

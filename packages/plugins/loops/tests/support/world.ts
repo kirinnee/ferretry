@@ -30,7 +30,10 @@ const judge = (input: {
     ? ('apply' as const)
     : ('hold' as const);
 
-export async function world(config: Record<string, unknown> = { loops: { rounds: ROUNDS } }) {
+export async function world(
+  config: Record<string, unknown> = { loops: { rounds: ROUNDS } },
+  optionalPorts: Readonly<Record<string, unknown>> = {},
+) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('fy-lead') });
   ferrets.add({ id: ferretId('fy-helper'), parent: ferretId('fy-lead') });
@@ -52,7 +55,7 @@ export async function world(config: Record<string, unknown> = { loops: { rounds:
       return half;
     },
   } as typeof daemon;
-  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets }, config });
+  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets }, uses: optionalPorts, config });
   /** What one of the half's contribute hooks answers. */
   const contribution = (hook: string): unknown => (taken.half?.hooks?.[hook] as (() => unknown) | undefined)?.();
   const as = (standing: typeof who) => {

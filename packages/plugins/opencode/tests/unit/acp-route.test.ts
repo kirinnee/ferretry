@@ -132,6 +132,8 @@ async function fixture(
     /** `opencode session export` answers with the recorded fixture session. */
     exportOk?: boolean;
     uses?: { acp?: AcpApi };
+    /** The applied Live replies plugin switch (`streaming` in the kernel inventory). Default: on. */
+    liveReplies?: boolean;
   } = {},
 ) {
   const exported =
@@ -146,6 +148,7 @@ async function fixture(
   const host = await testHost({
     plugins: [owner, daemon],
     clock: fixedClock('2026-12-18T08:00:00Z'),
+    pluginInventory: () => [{ id: 'streaming', version: '5.0.0', core: false, on: options.liveReplies ?? true }],
     uses: {
       logins: {
         environmentTemplates: async () => [],
@@ -302,6 +305,21 @@ describe('runnerFor follows the runtime’s own channel key', () => {
     const f = await fixture({ channels: { live: 'protocol' } });
     expect(await f.harness.runnerFor?.('other')).toBe('acp');
     await f.host.stop();
+  });
+  test('Live replies off: a default runtime launches the pane (the catalog says Normal); an explicit protocol still runs ACP; on is unchanged', async () => {
+    const off = await fixture({
+      channels: { plain: 'default', normal: 'typed', live: 'protocol' },
+      liveReplies: false,
+    });
+    expect(await off.harness.runnerFor?.('plain')).toBeUndefined();
+    expect(await off.harness.runnerFor?.('other')).toBeUndefined();
+    expect(await off.harness.runnerFor?.('normal')).toBeUndefined();
+    expect(await off.harness.runnerFor?.('live')).toBe('acp');
+    const on = await fixture({ channels: { plain: 'default', normal: 'typed', live: 'protocol' }, liveReplies: true });
+    expect(await on.harness.runnerFor?.('plain')).toBe('acp');
+    expect(await on.harness.runnerFor?.('normal')).toBeUndefined();
+    expect(await on.harness.runnerFor?.('live')).toBe('acp');
+    for (const x of [off, on]) await x.host.stop();
   });
   test('no answer means the pane: no runtime, no ACP runner; no Runtimes half is a failed read (Ferrets stamps its pane and says why)', async () => {
     const f = await fixture({ channels: { live: 'protocol' } });

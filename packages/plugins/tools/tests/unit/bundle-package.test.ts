@@ -88,12 +88,15 @@ describe('a tool bundle', () => {
 test('the copied ownership identity accepts exactly the registry owner’s identity fields', async () => {
   const { ToolInstallSchema } = await import('../../contract/index.ts');
   const { RegistryApprovedPartSchema } = await import('@ferretry/plugin-registry/contract');
-  const original = RegistryApprovedPartSchema.shape.provenance.pick({
-    publisher: true,
-    registryId: true,
-    itemId: true,
-    digest: true,
-  });
+  const original = RegistryApprovedPartSchema.shape.provenance;
+  const facts = {
+    source: 'registry',
+    publisherName: 'Publisher',
+    registryName: 'Tools',
+    kind: 'tool',
+    name: 'cloud-tools',
+    version: 1,
+  };
   const copied = ToolInstallSchema.shape.registry.unwrap();
   const mark = {
     publisher: `fy_daemon_${'A'.repeat(43)}`,
@@ -108,10 +111,15 @@ test('the copied ownership identity accepts exactly the registry owner’s ident
     { ...mark, registryId: 'cat_bad' },
     { ...mark, itemId: 'itm_bad' },
     { ...mark, digest: `sha256:${'G'.repeat(64)}` },
-    { ...mark, publisherName: 'extra' },
+    { ...mark, extra: true },
   ];
-  for (const value of cases) expect(copied.safeParse(value).success).toBe(original.safeParse(value).success);
-  expect(copied.parse(mark)).toEqual(original.parse(mark));
+  for (const value of cases)
+    expect(copied.safeParse(value).success).toBe(original.safeParse({ ...facts, ...value }).success);
+  const parsed = original.parse({ ...facts, ...mark });
+  if (parsed.source !== 'registry') throw new Error('expected the registry identity');
+  const { publisher, registryId, itemId, digest } = parsed;
+  expect(copied.parse(mark)).toEqual({ publisher, registryId, itemId, digest });
+  expect(copied.safeParse({ ...mark, publisherName: 'extra' }).success).toBe(false);
 });
 
 test('prose may describe ordinary paths while mappings and structured local commands are refused with a location', () => {

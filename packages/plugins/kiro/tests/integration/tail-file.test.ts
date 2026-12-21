@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
+import type { FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
 import { harnessTranscriptRoots } from '../../../../core/kernel/host/hosted/adapters/real.ts';
@@ -30,7 +30,7 @@ afterEach(async () => {
   for (const parent of worlds.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
-async function world() {
+async function world(wrap: (handle: RootHandle) => RootHandle = handle => handle) {
   const parent = await mkdtemp(join(tmpdir(), 'ferretry-kiro-tail-'));
   worlds.push(parent);
   const home = join(parent, 'fy');
@@ -50,7 +50,7 @@ async function world() {
   for (const ferret of ['f1', 'f2'])
     await mkdir(join(home, 'state/kiro/agent-homes', ferret, 'kiro'), { recursive: true });
   const kernel = {
-    roots,
+    roots: { ...roots, root: (...args: Parameters<typeof roots.root>) => wrap(roots.root(...args)) },
     clock: { sleep: async () => undefined },
     redaction: { read: async (fn: (scope: { text(s: string): string }) => unknown) => await fn({ text: s => s }) },
   } as unknown as KernelPorts;
@@ -107,6 +107,19 @@ describe('Kiro names the file the roster hands the Tail', () => {
     const elsewhere = join(w.parent, 'elsewhere.jsonl');
     await writeFile(elsewhere, 'x\n');
     await symlink(elsewhere, join(w.sessionDir('f1', 'sess_one'), 'messages.jsonl'));
+    expect(await w.store.stamp(f1)).toBeUndefined();
+  });
+
+  test('a look at the file that fails names nothing and never rejects', async () => {
+    const w = await world(handle => ({
+      ...handle,
+      lstat: async at => {
+        if (at.endsWith('/messages.jsonl')) throw new Error('the disk said no');
+        return await handle.lstat(at);
+      },
+    }));
+    await w.bind(f1);
+    await w.plant('f1', 'sess_one', 'x\n');
     expect(await w.store.stamp(f1)).toBeUndefined();
   });
 

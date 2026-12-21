@@ -1,7 +1,7 @@
 /**
- * `fy merge grant|revoke|grants` (owner decision, point 21): the owner says which LEAD ferrets may merge, in which project, for
- * their session. The daemon decides everything (only the owner may call these routes; a helper is refused); this file only
- * sends the words and prints the answer.
+ * `fy merge grant|revoke|grants`: the per-session grants these verbs gave have ended (D18: leave to merge is the owner's word on a
+ * TOPIC, `fy topic autonomy <id> own`). `grant` says so; `grants` lists the old records, which allow nothing; `revoke` deletes
+ * one. The daemon decides everything; this file only sends the words and prints the answer.
  */
 import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import { type MergeGrant, type MergeGrantsAnswer, MergeGrantsAnswerSchema } from '../contract/index.ts';
@@ -26,8 +26,8 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
     else
       io.out(
         answer.grants.length === 0
-          ? `${said}\nNo ferret may merge now.`
-          : `${said}\n${answer.grants.map(describe).join('\n')}`,
+          ? `${said}\nNo old session grant records.`
+          : `${said}\nOld records, none of which allows anything:\n${answer.grants.map(describe).join('\n')}`,
       );
     return OK;
   };
@@ -47,20 +47,18 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
     'merge grant': async invocation => {
       const ferret = named(invocation);
       if (ferret === undefined) {
-        io.err('name the lead ferret: `fy merge grant <ferret> [--project <id>]`');
+        io.err('name the ferret: `fy merge grant <ferret>`');
         return USAGE;
       }
-      const project = invocation.options.project;
-      const answer = await call(() =>
+      // The daemon answers with what replaced it; there is nothing to print on success, because there is none.
+      await call(() =>
         client.call<unknown>('PUT /v1/git-accounts/merge-grants/:ferret', {
           params: { ferret },
-          body: typeof project === 'string' && project !== '' ? { project } : {},
+          body: {},
           headers: { 'x-fy-request-id': crypto.randomUUID() },
         }),
       );
-      return answer === undefined
-        ? FAILED
-        : show(invocation, answer, `${ferret} may now merge, until you take it back or its session ends.`);
+      return FAILED;
     },
     'merge revoke': async invocation => {
       const ferret = named(invocation);
@@ -74,11 +72,13 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
           headers: { 'x-fy-request-id': crypto.randomUUID() },
         }),
       );
-      return answer === undefined ? FAILED : show(invocation, answer, `${ferret} may not merge.`);
+      return answer === undefined ? FAILED : show(invocation, answer, `Deleted the old record of ${ferret}.`);
     },
     'merge grants': async invocation => {
       const answer = await call(() => client.call<unknown>('GET /v1/git-accounts/merge-grants'));
-      return answer === undefined ? FAILED : show(invocation, answer, 'Leads that may merge:');
+      return answer === undefined
+        ? FAILED
+        : show(invocation, answer, 'Per-session merge grants have ended; leave to merge is per topic.');
     },
   };
 }

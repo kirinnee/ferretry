@@ -26,6 +26,7 @@ export * from './unified.ts';
  * sender decide); the host only offers them. None named: every send to that harness is refused.
  */
 export type FerretTailImplementation = TailImplementation<Translator<unknown>> & {
+  readonly translator: Translator<unknown>;
   readonly channels?: readonly ChannelKind[];
   /**
    * Set by a half that reads a record file of this format instead of a harness's own transcript ({@link TailFile.format}):
@@ -35,3 +36,4 @@ export type FerretTailImplementation = TailImplementation<Translator<unknown>> &
   /** Set by a half whose harness keeps its conversation in a database ({@link TailFile.session}): the Tail host reads it read-only. */
   readonly rows?: RowsHalf;
 };
+export { HOST_START_GRAMMAR } from './start-wire.ts';

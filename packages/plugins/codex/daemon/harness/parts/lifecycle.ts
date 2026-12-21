@@ -162,7 +162,11 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     // The pool's database folder for a pooled ferret; Codex's own default (its home) otherwise, said out loud.
     const pooledSqlite = await poolHistory(spec.ferret);
     // Read FRESH at every launch (a start, a resume, a revive): a runtime changed since the last one is followed now.
-    const channel = await channelNow(spec.runtime);
+    const requestedChannel = await channelNow(spec.runtime);
+    // Remote resume restores the thread's saved approval policy ahead of the server's startup config (0.174.0),
+    // and the remote TUI refuses explicit permission overrides. Until that path can enforce the CURRENT policy
+    // before accepting input, resume/revive uses the Normal TUI, which takes our explicit permission flags.
+    const channel = harnessConversation === undefined ? requestedChannel : 'typed';
     const argv = await command(
       spec,
       location.path,

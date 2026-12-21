@@ -969,6 +969,23 @@ describe('the search', () => {
     expect(await idsOf(db, 'quartz', { topic: 'lead/A8' })).toEqual([]);
   });
 
+  it('should filter by a BARE topic id: its top tasks under whatever ferret’s key, their children, and no other topic’s', async () => {
+    const db = open();
+    // An owner-raised topic A1 whose task names it under the key of a ferret ('lead'); the same topic named under another ferret's key.
+    put(db, workTask({ stage: 'spec', topic: { ferret: 'lead', id: 'A1' } }, { id: 'F1', title: 'Gnu alpha' }));
+    put(db, workTask({ stage: 'spec', topic: { ferret: 'other', id: 'A1' } }, { id: 'F2', title: 'Gnu beta' }));
+    put(db, boardTask({ id: 'F3', title: 'Gnu child', parent: { id: 'F1', machineId: boardTask().machineId } }));
+    put(db, workTask({ stage: 'spec', topic: { ferret: 'lead', id: 'A12' } }, { id: 'F4', title: 'Gnu twelve' }));
+    put(db, boardTask({ id: 'F5', title: 'Gnu stranger' }));
+    expect((await idsOf(db, 'gnu', { topic: 'A1' })).toSorted()).toEqual(['F1', 'F2', 'F3']);
+    expect(await idsOf(db, 'gnu', { topic: 'A12' })).toEqual(['F4']);
+    expect(await idsOf(db, 'gnu', { topic: 'A99' })).toEqual([]);
+    expect(await idsOf(db, 'F1', { topic: 'A1', named: 'F1' })).toEqual(['F1']);
+    expect(await idsOf(db, 'F5', { topic: 'A1', named: 'F5' })).toEqual([]);
+    // A qualified key keeps naming one ferret's key only.
+    expect((await idsOf(db, 'gnu', { topic: 'lead/A1' })).toSorted()).toEqual(['F1', 'F3']);
+  });
+
   it('should keep what it read and say partial when the candidates are late, and answer partial when the state is', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'shared one' }));
@@ -1235,6 +1252,14 @@ describe('the plan', () => {
         expect(plan).toContain('VIRTUAL TABLE INDEX');
         expect(plan).not.toMatch(/SCAN tasks\b(?!_)/u);
       }
+    }
+  });
+
+  it('should seek a bare topic id on the ask-id index, and walk the tree by `tasks_parent`', () => {
+    for (const plan of plans({ topic: 'A7' })) {
+      expect(plan).toContain('VIRTUAL TABLE INDEX');
+      expect(plan).toMatch(/SEARCH tasks USING INDEX tasks_topic_ask/u);
+      expect(plan).not.toMatch(/SCAN (?:tasks|c)\b(?! USING)/u);
     }
   });
 
