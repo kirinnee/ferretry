@@ -80,6 +80,23 @@ const directions = [
   ['a named format to the harness’s own file', FORMAT, HARNESS],
 ] as const;
 
+test('the longest allowed harness and format fit the persisted reader identity', async () => {
+  const rig = tailRig({ translators: () => lineTranslator });
+  rig.host.start();
+  const { peer } = await rig.connect();
+  rig.files.append(OLD, lines('a'));
+  const attached = await peer.call(nextId(), 'tails.attach', {
+    ferretId: 'oak',
+    harness: 'h'.repeat(64),
+    format: 'f'.repeat(64),
+    file: OLD,
+  });
+  expect(attached.ok).toBe(true);
+  await catchUp();
+  const read = await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 });
+  expect(read.ok && read.value.records.map(record => record.text)).toEqual(['text of a']);
+});
+
 describe.each(directions)('a route switch, %s', (_name, before, after) => {
   test('the host killed in the middle of the old file: its rest is read by ITS translator, then the new file', async () => {
     const { rig, attach, crash, texts } = await world();
@@ -106,6 +123,23 @@ describe.each(directions)('a route switch, %s', (_name, before, after) => {
 });
 
 describe('an old file whose rest cannot be read is said, never silent', () => {
+  test('missing saved reader provenance after a crash says a gap instead of silently translating the old suffix', async () => {
+    const w = await world();
+    w.rig.files.append(OLD, lines('a'));
+    await w.attach(OLD, FORMAT);
+    await w.crash();
+    const saved = w.rig.db.raw.query('SELECT cursors FROM tail_view WHERE ferret = ?').get('oak') as {
+      cursors: string;
+    };
+    const checkpoint = JSON.parse(saved.cursors) as { sources: Record<string, { reads?: string }> };
+    for (const source of Object.values(checkpoint.sources)) delete source.reads;
+    w.rig.db.raw.run('UPDATE tail_view SET cursors = ? WHERE ferret = ?', [JSON.stringify(checkpoint), 'oak']);
+    w.rig.files.append(OLD, lines('b'));
+    w.rig.files.append(NEW, lines('f'));
+    await w.attach(NEW, HARNESS);
+    expect(await w.texts()).toEqual([...read(FORMAT, 'a'), GAP, ...read(HARNESS, 'f')]);
+  });
+
   for (const [name, lose] of [
     ['gone', (w: Awaited<ReturnType<typeof world>>) => w.rig.files.remove(OLD)],
     ['unreadable', (w: Awaited<ReturnType<typeof world>>) => w.breakOld()],

@@ -58,7 +58,7 @@ const checkpointSchema = z.object({
       identity: z.string().max(128).optional(),
       file: z.string().max(4096).optional(),
       /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
-      reads: z.string().max(128).optional(),
+      reads: z.string().max(160).optional(),
       discarding: z.boolean().optional(),
     }),
   ),
