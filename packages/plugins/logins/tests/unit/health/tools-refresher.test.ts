@@ -474,6 +474,76 @@ describe('rate limit and single flight', () => {
 });
 
 describe('a pass that cannot finish', () => {
+  it('bounds the whole pending read, frees the worker lane and keeps that install single-flight until it settles', async () => {
+    const h = build([
+      { tool: 'aws', timeLeft: ['t'] },
+      { tool: 'gcp', signedInAt: START_MS },
+    ]);
+    h.answers.set('aws', 'hang');
+    let finished = false;
+    const first = h.pass().then(() => {
+      finished = true;
+    });
+    await tick();
+    await h.clock.advance(TIME_LEFT_RUN_MS);
+    await tick();
+    should(finished).be.true();
+    await first;
+    should(h.state()?.state).equal('unknown');
+    should(h.state('p1/gcp/work')?.state).equal('ok');
+    // The runner may still be blocked in package IO, Vault, masking or its child. Never start a second call for it.
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    let nextFinished = false;
+    const next = h.pass().then(() => {
+      nextFinished = true;
+    });
+    await tick();
+    should(h.runs).have.length(1);
+    await h.clock.advance(TIME_LEFT_RUN_MS);
+    await tick();
+    should(nextFinished).be.true();
+    await next;
+    for (const release of h.open.splice(0))
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await tick();
+    should(h.state()?.state).equal('unknown');
+    h.answers.set('aws', '0');
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    should(h.runs).have.length(2);
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  it('a read started near the pass deadline gets only the remaining time, and its late answer is ignored', async () => {
+    const h = build(['a1', 'a2', 'a3'].map(tool => ({ tool, timeLeft: ['t'] })));
+    for (const tool of ['a1', 'a2', 'a3']) h.answers.set(tool, 'hang');
+    let finished = false;
+    const pass = h.pass().then(() => {
+      finished = true;
+    });
+    await tick();
+    for (let read = 0; read < 2; read += 1) {
+      await h.clock.advance(19 * SEC);
+      h.open.shift()?.({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+      await tick();
+    }
+    should(h.runs).have.length(3);
+    should(h.runs[2]?.timeoutMs).equal(2 * SEC);
+    await h.clock.advance(2 * SEC);
+    await tick();
+    should(finished).be.true();
+    await pass;
+    should(h.clock.nowMs()).equal(START_MS + TOOLS_BUDGET_MS);
+    should(h.state('p1/a3/work')?.state).equal('unknown');
+    for (const release of h.open)
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await tick();
+    should(h.state('p1/a3/work')?.state).equal('unknown');
+    await h.pass();
+    should(h.runs).have.length(3);
+    should(h.state('p1/a3/work')?.state).equal('unknown');
+  });
+
   it('no list in time: nothing is checked, and it is said', async () => {
     const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
     h.list('hang');
