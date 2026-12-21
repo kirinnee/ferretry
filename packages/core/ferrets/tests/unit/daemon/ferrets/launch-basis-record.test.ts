@@ -38,6 +38,7 @@ function fixture(
   records: readonly FerretRecord[],
   failWrite: () => boolean,
   probe: () => Promise<string | undefined> = async () => '3.1.4',
+  failForget: () => boolean = () => false,
 ) {
   const kept = new Map<FerretId, LaunchBasis>();
   const forgotten: FerretId[] = [];
@@ -69,6 +70,7 @@ function fixture(
         kept.set(ferret, basis);
       },
       forget: async ferret => {
+        if (failForget()) throw new Error('disk gone');
         forgotten.push(ferret);
         kept.delete(ferret);
       },
@@ -121,6 +123,20 @@ describe('R-0128 the launch record of what a ferret ran on', () => {
     if (!resumed.ok) throw new Error(resumed.error.reason);
     expect(f.forgotten).toEqual([ferretId('old')]);
     expect(f.kept.has(ferretId('old'))).toBe(false);
+  });
+
+  test('R-0128 a record that cannot be forgotten either does not fail the launch', async () => {
+    const f = fixture(
+      [stopped],
+      () => true,
+      async () => '3.1.4',
+      () => true,
+    );
+    f.kept.set(ferretId('old'), { harnessVersion: '0.0.1' });
+    const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });
+    if (!resumed.ok) throw new Error(resumed.error.reason);
+    await settle();
+    expect(f.forgotten).toEqual([]);
   });
 
   test('R-0128 a launch does NOT wait for a slow harness probe: the record is there at once and gets the version when the read resolves', async () => {

@@ -784,6 +784,14 @@ describe('the row contract: a row says where its line is and what else it holds'
   });
   const bodyOf = (log: { entries: readonly TailEntry[] }, index = 0) => JSON.parse(log.entries[index]!.body);
 
+  test('a transcript read that consumed nothing and holds no earlier line proves no last line', async () => {
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user' })], consumed: 0 })));
+    const stored = await runtime.ingest(ofFile(IDENTITY));
+    expect(stored.ok).toBe(true);
+    expect(log.entries).toHaveLength(1);
+    expect(runtime.proof('a.jsonl')).toBeUndefined();
+  });
+
   test('a transcript row keeps the place the translator gave it and gets the file identity beside it', async () => {
     const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
     await runtime.ingest(ofFile(IDENTITY));
