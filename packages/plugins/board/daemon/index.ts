@@ -26,6 +26,7 @@ import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
+import { cardWaits } from './lib/board/card-waits.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
@@ -146,6 +147,7 @@ export default implementDaemon(manifest, {
       },
       laneSets: world.laneSets,
       orphanedCards: world.orphanedCards,
+      cardWaits: async () => cardWaits(await service.sweepBoard()),
       focusOf: world.focusCard,
       create: async (by, request) => await settle(async () => (await service.create(request, callerOf(by))).card),
       act: async (by, id, request) => await settle(async () => (await acting.act(id, request, callerOf(by))).card),

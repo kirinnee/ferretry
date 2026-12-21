@@ -6,7 +6,7 @@
 import type { BoardProjectId, Task, TaskId, TaskView } from '../../../contract/index.ts';
 import { gatherDerivation, type SweepScope, sweepViews } from './derive.ts';
 import { BoardIndex, type LaneSets, taskCategory } from './graph.ts';
-import type { BoardScope, BoardStore } from './ports.ts';
+import type { BoardScope, BoardSnapshot, BoardStore } from './ports.ts';
 import { compareViews, isOpenOnBoard } from './query.ts';
 import { listedIndex, openWorking } from './working-index.ts';
 
@@ -54,11 +54,17 @@ export class BoardReads {
   async sweepBoard(
     signal?: AbortSignal,
     scope: SweepScope = 'open',
-  ): Promise<{ readonly views: readonly TaskView[] } & Snapshot> {
-    const { cards } = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
+  ): Promise<{ readonly views: readonly TaskView[] } & Snapshot & Pick<BoardSnapshot, 'quarantined'>> {
+    const snapshot = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
+    const { cards } = snapshot;
     const laneSets = await this.laneSetsOf(cards.map(task => task.projectId));
     const index = await this.indexOf(cards, scope === 'open');
-    return { views: await sweepViews(cards, index, laneSets, scope, this.ports, signal), laneSets, cards };
+    return {
+      views: await sweepViews(cards, index, laneSets, scope, this.ports, signal),
+      laneSets,
+      cards,
+      quarantined: snapshot.quarantined,
+    };
   }
 
   /** Every open orphaned task in board order, with every board's lanes: `sweepBoard`'s one read, narrowed. */
