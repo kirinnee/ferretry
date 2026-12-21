@@ -439,14 +439,17 @@ export const doneStopReason = (episode: Pick<DoneEpisode, 'text' | 'replyMs'>): 
 
 /**
  * The instant a question's reply window ends and the stop is due (ms). Ten minutes for any ferret is counted from the question's
- * delivery. A REVIEWER's is the earlier of its own reply window and one look short of ten minutes from the instant it went idle:
- * the first look at or after that is at most ten minutes after the idle instant, however far into a minute it went idle. A question
- * delivered too late for that still leaves a full look before the stop: a ferret is never stopped on the look right after it is asked.
+ * delivery. A REVIEWER asked on time (within two looks of the five-minute idle mark) is stopped at the earlier of its own reply
+ * window and one look short of ten minutes from the instant it went idle: the first look at or after that is at most ten minutes
+ * after the idle instant, however far into a minute it went idle. A question delivered later than that (a ferret first seen long
+ * idle, a daemon that was down) has already missed the ten minutes, so it keeps its whole reply window: it is never stopped on the
+ * look right after it is asked.
  */
 export const doneStopDueMs = (episode: Pick<DoneEpisode, 'at' | 'idleAt' | 'replyMs'>): number => {
   const replyEnds = episode.at + episode.replyMs;
-  return episode.replyMs === DONE_REVIEW_REPLY_MS
-    ? Math.max(episode.at + DONE_TICK_MS, Math.min(replyEnds, episode.idleAt + DONE_REVIEW_WITHIN_MS - DONE_TICK_MS))
+  const onTime = episode.at <= episode.idleAt + DONE_IDLE_MS + 2 * DONE_TICK_MS;
+  return episode.replyMs === DONE_REVIEW_REPLY_MS && onTime
+    ? Math.min(replyEnds, episode.idleAt + DONE_REVIEW_WITHIN_MS - DONE_TICK_MS)
     : replyEnds;
 };
 
