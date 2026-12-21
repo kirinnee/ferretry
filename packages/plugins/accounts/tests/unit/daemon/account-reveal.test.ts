@@ -2,7 +2,13 @@ import type { AccountRoutesDeps } from '../../../daemon/routes/accounts.ts';
 import { testArrival, device as testDevice } from '@ferretry/kernel/testing';
 import { expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
-import { deviceStanding, ownerStanding, ferretStanding } from '@ferretry/core-gate/contract/testing';
+import {
+  deviceStanding,
+  governedDeviceStanding,
+  ownerStanding,
+  ferretStanding,
+} from '@ferretry/core-gate/contract/testing';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { GateApi, OwnerValues, OwnerValueSubject } from '@ferretry/core-gate/contract';
 import { AccountDirectory } from '../../../daemon/lib/accounts.ts';
@@ -206,3 +212,43 @@ test('a current code is masked before it leaves its holder; an absent masking po
     'masking is unavailable',
   );
 });
+
+/** The REAL handler under Gate's REAL grant rule: no stubbed live-grant check. */
+for (const stepUpOnActions of [true, false])
+  for (const stepUp of [false, true])
+    test(`the real reveal handler stages, asks ONE bound passkey and returns the value (per-action ${stepUpOnActions ? 'on' : 'off'}, generic step-up ${stepUp ? 'current' : 'absent'})`, async () => {
+      const { holder, directory } = await world();
+      const subject = 'rv_000000000000000000000001' as OwnerValueSubject;
+      const values = {
+        stage: () => subject,
+        subjectOf: () => subject,
+        consume: async () => {},
+        live: () => true,
+        record: async () => {},
+      } as unknown as OwnerValues;
+      const standing = governedDeviceStanding('phone', { stepUp, stepUpOnActions });
+      const base = call();
+      let proof = false;
+      const c: CallContext = {
+        ...base,
+        ...standing,
+        request: base.request,
+        params: base.params,
+        claimFreshStepUp: ((act: unknown, bound: unknown) => {
+          if (!proof || act !== STEP_UP_ACTS.revealValue || bound !== subject) return false;
+          proof = false;
+          return true;
+        }) as CallContext['claimFreshStepUp'],
+      };
+      const route = accountRevealRoute({ ownerValues: values } as GateApi, holder, directory);
+      const demanded = await route(c);
+      expect(demanded.status).toBe(403);
+      expect(JSON.parse(demanded.body)).toMatchObject({
+        code: 'grant_step_up_required',
+        demand: { capability: 'fleet', axis: 'configure', act: 'reveal-value', subject },
+      });
+      proof = true;
+      const revealed = await route(c);
+      expect(JSON.parse(revealed.body).value).toBe('private-password-123');
+      expect((await route(c)).status).toBe(403);
+    });
