@@ -575,3 +575,11 @@ it('rejects missing account names and an authenticated landing for another accou
   const other = site([[LOGIN, { ...HOME, accounts: [1] }]]);
   should((await machineVerify(other.ports, verifyAsk())).status).equal('stopped');
 });
+
+it('stops when the change form cannot be read safely instead of trying a fallback', async () => {
+  const w = site([[undefined], [FORM]]);
+  const answer = await machineChange(w.ports, { ...ask(values()), fallback: URL_OK });
+  should(answer.status).equal('stopped');
+  should(w.opened).have.length(1);
+  should(w.typed).eql([]);
+});
