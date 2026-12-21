@@ -233,16 +233,6 @@ export function buildAccounts(
     },
   });
 
-  // The file is one door to the switch and `setSwitch` another: whenever the config in effect moves, a rule an entry turned
-  // down ends too, so no edit that removes the entry can bring it back (W1-12). Unbound until the rule service exists.
-  kernel.config.watch(configDef, () => {
-    void defaults.retireTurnedDown().catch((error: unknown) => {
-      kernel.log.warn('accounts: a turned-down account switch could not end its rule; it reads closed meanwhile', {
-        why: error instanceof Error ? error.message : String(error),
-      });
-    });
-  });
-
   const routes = accountRoutes({
     accounts,
     health: narrowAccountHealth(
@@ -264,6 +254,18 @@ export function buildAccounts(
 
   // SSH key accounts (W3-3b): the key service, a ferret's `ssh` plan, the Ask-first yes and the shim. Its routes join this half's.
   const ssh = buildSsh(ctx, { logins, vault, defaults });
+  // Observe the effective snapshot synchronously: even a Never followed immediately by Ask first retires the old yes.
+  // The account switch route and external file edits share the same SSH teardown, alongside website-rule retirement.
+  kernel.config.watch(configDef, () => {
+    const never = Object.entries(inEffect()?.switches ?? {}).filter(([, value]) => value === 'never');
+    void Promise.all([defaults.retireTurnedDown(), ...never.map(([id]) => ssh.switchChanged(id))]).catch(
+      (error: unknown) => {
+        kernel.log.warn('accounts: a turned-down account switch could not end its rule or SSH grants', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
+  });
   const removeAccount = routes['DELETE /v1/accounts/:id'];
   const withRelease = {
     ...routes,
