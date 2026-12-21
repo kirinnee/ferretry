@@ -65,7 +65,7 @@ type Viewport = (typeof VIEWPORTS)[number];
 
 const open = async (
   scene: string,
-  viewport: Pick<Viewport, 'width' | 'height' | 'phone'>,
+  viewport: { readonly width: number; readonly height: number; readonly phone: boolean },
   theme: (typeof THEMES)[number],
   pane?: number,
   shell?: string,
@@ -189,7 +189,7 @@ describe('the Context view in a browser', () => {
   for (const shell of ['400', '720', 'stacked'] as const)
     for (const theme of THEMES)
       it(`in the real side column (${shell}) nothing clips or scrolls sideways, and the chart labels stay legible (${theme})`, async () => {
-        const window = { width: 1_280, height: 900, phone: false };
+        const window = { width: 1_280, height: 900, phone: false } as const;
         for (const scene of ['pack', 'big']) {
           const { context, tab } = await open(scene, window, theme, undefined, shell);
           try {
