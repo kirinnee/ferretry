@@ -81,6 +81,12 @@ switch for what it reads: `terminal` for a command, `browser` for a page.
 Limits per session: 10 live copies, 20 capture attempts an hour (failed ones count), one live copy per
 name. A copy lives one hour by default and four at most.
 
+An element copy reads the value and origin together in the worker's isolated world of the element handle's own frame.
+The browser's frame id, node identity and document loader bind that read; no frame is selected by its URL. Its trusted
+security origin must agree with that frame's address, and its loader must stay the same across the read. An opaque
+sandboxed frame, a detached or navigated document, an overwritten page origin, or an out-of-process frame whose
+identity cannot be resolved is refused before any copy can be saved. Nothing is stored.
+
 ## Lifetime
 
 - **RAM only.** A copy is never written to disk, the journal, the audit log or a push payload.
@@ -297,8 +303,16 @@ without ever reading it. It is the same input request, with the store as the des
   host, never the ferret's words) through a small table (`platform.openai.com` → `OPENAI_API_KEY`, `vercel.com` →
   `VERCEL_TOKEN`, `github.com` → `GITHUB_TOKEN`, …; `daemon/lib/secure-copy/suggested-names.ts`). A name the ferret gave wins
   over the table's. A copy from a command has no host, so with no name there is nothing to suggest and the ferret is told to
-  name it. The machine checks the shape (`SecretNameSchema`) either way. GAP: the request does not yet offer an editable name or
-  a scope picker; the owner changes either by declining and having the ferret raise it again.
+  name it. The machine checks the shape (`SecretNameSchema`) either way.
+  **The owner can change both before saving.** The save approval shows the name in an editable box and the scope as a three-way
+  choice (Machine, Project, This ferret); what is changed travels as `place: { name?, scope? }` beside `sealed` in the
+  deliver body (never a project id or a ferret id: the Vault resolves `project` and `ferret` itself, as for the ferret's
+  own ask). A changed place is **add-only**: the daemon looks at the new place and, when that name already holds a value
+  there, refuses the save in words and writes nothing (the owner never replaces a value the approval did not show them); a place
+  that cannot be resolved (a project for a ferret that has none) is refused with the same sentence the ferret would get.
+  A place equal to the one shown (the default scope picked by name) is no edit. Once saved, the ferret's `input_wait` note
+  says where ("Saved as the secret NAME in project shop."): a name and a place, never a value. A paste rule never covers an
+  edited place (rules are matched on the place the ferret asked for, at raise time).
 - **Only a paste writes the store.** An ordinary input request naming the store is refused: the owner adds
   other secrets in Settings or with `fy secret set`.
 - **The daemon observes the store, never a value**: the name and whether it exists. A new name is green; an
@@ -319,10 +333,14 @@ without ever reading it. It is the same input request, with the store as the des
 - **Audit**: `input.delivered` as for any paste, and `secrets.changed` with the name, `paste` or
   `paste-replace`, the request, the scope and its id when it is not the machine, the host the copy came from, and the rule
   if one allowed it; never the value. The tool's own record (`agent.tool`) names the secret, the scope asked and the host.
-- **A key from a page starts limited to that page's host. NOT BUILT YET: it is the next slice (W2-4a2).** The per-secret
-  limits are in this base (`config/vault-limits/<key>.yaml`, docs/secrets.md › Per-secret limits), but this save does not
-  write one yet: until W2-4a2 a pasted secret has no host limit, from a page or a command. The design writes
-  `hosts: [<source host>]` for the new secret in the same store turn as the value, as a narrowing. A write that was cut off is
+- **A key from a page starts limited to that page's host.** A NEW secret saved from a page (or its clipboard) gets
+  `hosts: [<source host>]` in `config/vault-limits/<scoped key>.yaml` (docs/secrets.md › Per-secret limits), written in the
+  store's own turn right BEFORE the value, as a narrowing (free, no hold). The save is refused, and nothing is stored, when that
+  limit cannot be written or the name's limits cannot be read, so the secret never exists without its limit. The host is the
+  one the DAEMON saw (`host[:port]`), never the ferret's words. A copy from a command has no host, so it gets no host limit,
+  and the approval says so ("No host limit: this copy came from a command"). A replaced secret keeps the limits it has, and so
+  does a name whose limits file already lists hosts: this only ever narrows "any" to one host. Widening it later is the
+  owner's, held as the limits say. A write that was cut off is
   kept as `paste-uncertain` (outcome `failed`), because the store may hold the copy now.
 - **GAP: a replaced value stops being masked.** The live redactor masks what the store holds, so after a paste
   replaces a secret the OLD value (often still valid after minting a new token) is no longer masked in old
