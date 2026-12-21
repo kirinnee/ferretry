@@ -562,31 +562,42 @@ test.each(['held', 'occupied'] as const)('a known refused restore returns its %s
   expect(w.state.worktrees[0]!.trash!.phase).toBe('held');
 });
 
-test('a refusal after the journal is settled at once: put back when nothing moved, held when it did, kept when unproved', async () => {
-  const refusing = (w: ReturnType<typeof world>) => {
-    const remove = w.deps.operations.remove;
+test('an authorization that turns to no after the journal is settled at once; a crash is left to the next settle', async () => {
+  // Asked at the admission, with the first proof, with the proof before the journal, and (this fake) again just before the rename.
+  const late = (w: ReturnType<typeof world>) => {
     w.deps.operations.remove = async input => {
-      await remove(input);
-      throw new Error('vetoed just before the rename');
+      await input.refreshEvidence!();
+      await input.recordRemovalIdentity!(identity);
+      await input.refreshEvidence!();
+      throw new Error('crash');
     };
   };
+  const answerNoSecond = () => {
+    let asked = 0;
+    return async () => ++asked < 4;
+  };
   const unmoved = world();
-  refusing(unmoved);
+  late(unmoved);
   unmoved.setLocation('original');
-  await expect(unmoved.guard.trash(request, yes)).rejects.toThrow('vetoed');
+  await expect(unmoved.guard.trash(request, answerNoSecond())).rejects.toThrow('no longer authorized');
   expect(unmoved.state.worktrees[0]!.trash).toBeUndefined();
   expect(unmoved.restores).toBe(1);
   const moved = world();
-  refusing(moved);
-  await expect(moved.guard.trash(request, yes)).rejects.toThrow('vetoed');
+  late(moved);
+  await expect(moved.guard.trash(request, answerNoSecond())).rejects.toThrow('no longer authorized');
   expect(moved.state.worktrees[0]!.trash!.phase).toBe('held');
   const unproved = world();
-  refusing(unproved);
+  late(unproved);
   unproved.deps.disk.location = async () => {
     throw new Error('cannot tell');
   };
-  await expect(unproved.guard.trash(request, yes)).rejects.toThrow('vetoed');
+  await expect(unproved.guard.trash(request, answerNoSecond())).rejects.toThrow('no longer authorized');
   expect(unproved.state.worktrees[0]!.trash!.phase).toBe('moving');
+  // A plain failure (a crash) is not settled here.
+  const crashed = world();
+  late(crashed);
+  await expect(crashed.guard.trash(request, yes)).rejects.toThrow('crash');
+  expect(crashed.state.worktrees[0]!.trash!.phase).toBe('moving');
 });
 test('a trash or a purge that is not authorized does nothing', async () => {
   const w = world();

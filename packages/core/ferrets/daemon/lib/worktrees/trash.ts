@@ -74,8 +74,11 @@ export class WorktreeTrash {
   }
 
   trash(request: TrashWorktreeRequest, authorized: TrashAuthorization): Promise<TrashedWorktree> {
+    let unauthorized = false;
     const allowed = async () => {
-      if ((await authorized().catch(() => false)) !== true) refuseUnauthorized();
+      if ((await authorized().catch(() => false)) === true) return;
+      unauthorized = true;
+      refuseUnauthorized();
     };
     return this.needs.exclusive(async () => {
       await allowed();
@@ -139,7 +142,8 @@ export class WorktreeTrash {
               await this.save(entry, { phase: 'moving', trashedAt, head: request.expectedHead, identity }),
           })
           .catch(async error => {
-            await this.settleAfterRefusal(entry.path);
+            // Only an authorization that turned to no is settled here; any other failure may be a crash, left to the next settle.
+            if (unauthorized) await this.settleAfterRefusal(entry.path);
             throw error;
           });
         const moving = await this.row(entry.path);
@@ -245,7 +249,7 @@ export class WorktreeTrash {
   }
 
   /**
-   * A refusal after the journal (a veto, an authorization that turned to no) leaves the row saying "moving". Settle it now,
+   * A refusal after the journal because the authorization turned to no leaves the row saying "moving". Settle it now,
    * as the next call would: a checkout still at its own name is put back (git's lock released) and the row cleared, so the
    * folder is not wedged until a later purge; one that did move is recorded held. Unproved: the row stays for the next settle.
    */
