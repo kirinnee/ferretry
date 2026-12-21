@@ -1,5 +1,6 @@
 import type { LedgerRecord, SendLedger, SendResult, SessionId } from '../../../contract/index.ts';
 import type { SendProofGate } from './proof-gate.ts';
+import type { TailActGate } from './guarded-acts.ts';
 
 /** Private native composition; no request flag, force option or second public send door. */
 export interface TailRouting {
@@ -12,4 +13,5 @@ export interface TailRouting {
   /** Only the old Tracker's view is passive; public/durable rows retain their actual state. */
   trackerRows(ferret: SessionId, rows: readonly LedgerRecord[]): Promise<readonly LedgerRecord[]>;
   readonly proofs: SendProofGate;
+  readonly acts?: TailActGate;
 }

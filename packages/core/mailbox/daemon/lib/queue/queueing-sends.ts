@@ -67,16 +67,17 @@ export class QueueingSends {
     if (target === undefined) throw new SendRefused(`session ${request.id} does not exist`);
     const sender: SendSenderKind =
       request.origin === 'daemon' ? 'daemon' : request.senderReference !== undefined ? 'agent' : this.kind;
+    const by = request.retryOf === undefined ? this.authorOf(sender) : (request.by ?? this.authorOf(sender));
     // The direct path has no queue item to say who sent it, so it carries the sender itself: otherwise the
     // record reads as the owner's own words.
-    if (boardOnly({ sender }, target.mode))
-      return await this.ports.direct.send({ ...request, origin: 'daemon', by: this.authorOf(sender) });
+    if (boardOnly({ sender }, target.mode)) return await this.ports.direct.send({ ...request, origin: 'daemon', by });
     await this.ports.direct.authorize(request.id, request.attachmentIds ?? []);
     await this.ports.queue.enqueue(request.id, {
       id: request.sendId,
+      ...(request.retryOf === undefined ? {} : { retryOf: request.retryOf }),
       sender,
       ...(request.senderReference === undefined ? {} : { from: request.senderReference }),
-      by: this.authorOf(sender),
+      by,
       text: request.message,
       ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
       ...(request.replyExpected === true ? { replyExpected: true } : {}),

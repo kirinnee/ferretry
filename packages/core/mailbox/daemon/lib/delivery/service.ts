@@ -118,6 +118,7 @@ export interface SendMessageRequest {
    * agent reads the same instruction twice and acts on it twice.
    */
   readonly sendId: string;
+  readonly retryOf?: string | undefined;
   readonly message: string;
   readonly attachmentIds?: readonly string[] | undefined;
   /** Stop the active turn first, rather than riding the harness's queue behind it. */

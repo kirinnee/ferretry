@@ -21,6 +21,7 @@ export function sendAcceptance(
   const by = request.by ?? ferretryAuthor(request);
   return {
     sendId: request.sendId,
+    ...(request.retryOf === undefined ? {} : { retryOf: request.retryOf }),
     acceptedAt: at,
     acceptedTurn: 0,
     path: shape.path,

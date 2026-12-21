@@ -60,6 +60,7 @@ export class SessionQueueService implements SessionQueue {
       const message: QueuedMessage = {
         v: 1,
         id: request.id,
+        ...(request.retryOf === undefined ? {} : { retryOf: request.retryOf }),
         sender: request.sender,
         ...(request.from === undefined ? {} : { from: request.from }),
         ...(request.fromName === undefined ? {} : { fromName: request.fromName }),
@@ -93,6 +94,7 @@ export class SessionQueueService implements SessionQueue {
    * kill switch off. A question is a blocker whatever it was labelled, so it is never held.
    */
   private holdUntil(request: QueueRequest, label: PeerMessageLabel | undefined, at: Instant): Instant | undefined {
+    if (request.retryOf !== undefined) return undefined;
     if (!this.coalescing.coalesce || label === undefined || label === 'blocker' || request.interrupt === true)
       return undefined;
     const windowMs = label === 'fyi' ? this.coalescing.fyiMaxHoldMs : this.coalescing.actionWindowMs;

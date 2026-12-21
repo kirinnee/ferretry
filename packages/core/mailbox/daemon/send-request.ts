@@ -23,6 +23,7 @@ export interface UnwiredSend {
 export type TypedSend = UnwiredSend & {
   readonly message: string;
   readonly sendId: string;
+  readonly retryOf?: string | undefined;
   readonly senderSessionId?: string | undefined;
   /** The Warden is speaking (`ConversationCaller` `warden`): typed bare, recorded as the daemon's own. */
   readonly warden?: true;

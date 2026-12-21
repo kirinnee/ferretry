@@ -96,6 +96,9 @@ import { handoffReader } from './handoff.ts';
 import { ferretryAuthor } from './lib/ferretry-author.ts';
 import { sendAcceptance, type SendAcceptanceShape } from './lib/attempts/acceptance.ts';
 import type { TailRouting } from './lib/attempts/routing.ts';
+import { mailboxActorLedger } from './lib/attempts/actor-ledger.ts';
+import { guardedSendActs } from './lib/attempts/guarded-acts.ts';
+import { retryFields } from './lib/attempts/retry-fields.ts';
 import { oneSendAtATime } from './send-serial.ts';
 import { sendTiming } from './send-timing.ts';
 import type { TypedSend, UnwiredSend } from './send-request.ts';
@@ -464,10 +467,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
     for (const summary of all) roster.add(parseSessionId(summary.id));
     disarm = tracker.arm();
   })().catch(() => undefined);
-  const sendActs: SessionSendService = new SessionSendService(
+  const actorService = new SessionSendService(
     {
       repository: sendRepository,
-      ledger,
+      ledger: mailboxActorLedger(ledger, deps.tail),
       terminal: lookAtPane,
       turns: turnStore,
       channel,
@@ -483,6 +486,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     },
     defaultSessionSendSettings,
   );
+  const sendActs = guardedSendActs(actorService, deps.tail?.acts);
   /**
    * Stops the ferret's turn and answers its view, with the status the stop really left (`interrupted`, or
    * `awaiting_user` for an interactive pane handed back to its person). A closed gate answers before anything is read.
@@ -1359,6 +1363,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       send: async (request: SendMessageRequest) =>
         await typeMessage(request.id, {
           sendId: request.sendId,
+          ...retryFields(request),
           message: request.message,
           ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
           origin: AGENT_ORIGIN,
@@ -1412,6 +1417,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         .send({
           id: ferret,
           sendId: request.sendId,
+          ...retryFields(request),
           message,
           ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
           ...(request.now === true ? { now: true } : {}),
