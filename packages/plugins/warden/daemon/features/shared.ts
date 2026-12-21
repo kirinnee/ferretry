@@ -1,5 +1,6 @@
 import type { WardenRunView } from '../lib/protocol.ts';
 import { StateBootRecovery } from '../adapters/boot-recovery.ts';
+import { DONE_TICK_MS } from '../lib/done-check.ts';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
@@ -61,7 +62,7 @@ export const WARDEN_DIALOG_TICK_SECONDS = 10;
 export const WARDEN_COACH_TICK_SECONDS = 30;
 
 /** How often the done check looks for a ferret that finished and idles (it acts only after minutes of idleness). */
-export const WARDEN_DONE_TICK_SECONDS = 60;
+export const WARDEN_DONE_TICK_SECONDS = DONE_TICK_MS / 1000;
 
 /** The binary's name, for sentences that name a command a ferret types; the other halves quote it the same way. */
 export const BINARY = 'fy';
