@@ -4,7 +4,7 @@ import { FakeGate } from '../../../gate/contract/testing/index.ts';
 import { MintsFile, type SecretName, type VaultApi, VaultPort } from '../../../vault/contract/index.ts';
 import { implementDaemon } from '../../manifest/index.ts';
 import { type TestHost, testHost } from '../../testing/index.ts';
-import type { Clock, ConfigFileDef, Log } from '../../contract/index.ts';
+import type { Clock, ConfigDef, ConfigFileDef, Log } from '../../contract/index.ts';
 import { createConfigFiles } from '../../host/config/service.ts';
 import { createMemoryHostFs } from '../../host/state/memory-fs.ts';
 import { daemonImplementations } from '../../src/generated/plugins.ts';
@@ -35,7 +35,7 @@ async function world() {
   let beforeMint: (() => Promise<void>) | undefined;
   let failMintWrite = false;
   const browserConfig = registered('browsers').manifest.data!.config!.find(
-    def => 'file' in def && def.file === 'browsers.yaml',
+    (def: ConfigDef) => 'file' in def && def.file === 'browsers.yaml',
   ) as ConfigFileDef<unknown>;
   const service = createConfigFiles({
     home: '/home/proxy-test',
@@ -160,7 +160,7 @@ test('real Vault take-back preserves an owner rotation after the mint was verifi
 test('other effective browser-proxy references retain the pair through pool removal', async () => {
   const w = await world();
   expect((await w.file('owner-user', 'owner-pass')).status).toBe(200);
-  await w.browserReferences();
+  expect((await w.browserReferences()).kind).toBe('applied');
   await w.remove();
   await w.settle();
   expect(await w.names()).toEqual([PASS, USER]);
