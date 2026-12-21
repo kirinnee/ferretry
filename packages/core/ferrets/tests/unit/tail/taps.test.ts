@@ -314,7 +314,8 @@ describe('a tap', () => {
     expect(state.position).toBe(length);
     tap.poke();
     await tap.settled();
-    expect(files.reads.at(-1)).toMatchObject({ file: '/t/b.jsonl', from: length });
+    // The read starts at the last line already read (its bytes are compared, then not read twice): from `length` less that line.
+    expect(files.reads.at(-1)).toMatchObject({ file: '/t/b.jsonl', from: length - line('b2').length });
     expect(state.calls).toHaveLength(1);
     expect(tap.state()).toBe('idle');
   });

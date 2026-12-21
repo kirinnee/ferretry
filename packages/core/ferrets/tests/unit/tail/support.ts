@@ -75,6 +75,19 @@ export const lineTranslator: Translator<never> = {
 export const line = (id: string, text = `text of ${id}`, turn?: 'working' | 'idle', proves?: string): string =>
   `${JSON.stringify({ id, text, ...(turn === undefined ? {} : { turn }), ...(proves === undefined ? {} : { proves }) })}\n`;
 
+/**
+ * How far each file has been handed to a reader. A tap re-reads the last line it already has before it trusts a saved offset, so a
+ * read that starts before this point carries that lead-in ahead of its new bytes: a fake that hands out one new line a read adds it.
+ */
+export function handedOut() {
+  const ends = new Map<string, number>();
+  return {
+    lead: (file: string, from: number): number => Math.max(0, (ends.get(file) ?? 0) - from),
+    note: (file: string, from: number, bytes: number): void =>
+      void ends.set(file, Math.max(ends.get(file) ?? 0, from + bytes)),
+  };
+}
+
 export interface MemoryFiles extends TranscriptFiles {
   readonly watched: Map<string, Set<() => void>>;
   append(file: string, text: string): void;
