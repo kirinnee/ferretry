@@ -7,7 +7,7 @@ import type {
   WardenReviveService,
   WardenRuntimeState,
 } from '../../daemon/lib/index.ts';
-import type { ExchangeSend, WardenExchangeReader } from '../../daemon/lib/index.ts';
+import { type ExchangeSend, WardenCallsignTakenError, type WardenExchangeReader } from '../../daemon/lib/index.ts';
 import { at, enabled, harness, NOW, session, triageable, unattended } from './sweep-harness.ts';
 
 /** While the internet is down, the sweep's passes that could act skip: nothing is revived, moved, proposed or settled. */
@@ -226,6 +226,123 @@ describe('the sweep asks the network again right before EACH act', () => {
     await subject.service.run({ force: false });
     should(Object.keys(subject.state().assignments ?? {})).have.length(1);
     should(subject.state().assignedQueue?.map(anomaly => anomaly.sessionId) ?? []).have.length(1);
+    should(subject.spawns).have.length(1);
+  });
+});
+
+describe('the outward-act chokepoints refuse while the internet is down, whatever called them', () => {
+  const two = { accounts: [{ agent: 'claude-a' }, { agent: 'claude-b' }] };
+  const installed = async (): Promise<readonly string[]> => ['claude-a', 'claude-b'];
+  const started = (request: { readonly agent: string; readonly model?: string }, call: number) => ({
+    sessionId: `w${call}`,
+    createdAt: at(0),
+    agent: request.agent,
+    harness: 'claude' as const,
+    model: request.model ?? 'm',
+    modelSource: 'configured' as const,
+  });
+
+  /** The first launch fails 31 s into an outage (the verdict cache is old by then): `cut()` is the network going. */
+  const failing = (cut: () => void) => async (request: { readonly agent: string }, call: number) => {
+    if (call !== 0) return started(request, call);
+    cut();
+    throw new Error(`launch of ${request.agent} failed`);
+  };
+
+  it('START: should refuse a fleet-triage start, and a Jev call, while offline from the very first look', async () => {
+    const subject = harness({
+      config: enabled({ layers: { jev: true, llm: true } }),
+      fleet: [triageable('s1')],
+      offline: async () => true,
+    });
+    await subject.service.run({ force: false });
+    should(subject.spawns).have.length(0);
+    should(subject.guarded).have.length(0);
+    should(subject.state().lastSpawnAt).be.undefined();
+    should(subject.state().investigations ?? []).eql([]);
+    should(subject.state().guard).be.undefined();
+    should(subject.state().backoff ?? {}).eql({});
+  });
+
+  it('JEV: should not call the provider, or record a failure, when the network goes between the pass and the call', async () => {
+    let down = false;
+    const subject = harness({
+      config: enabled({ layers: { jev: true, llm: true } }),
+      fleet: [triageable('s1')],
+      // Evidence is read just before the provider call: the network goes while it is gathered.
+      evidence: async () => {
+        down = true;
+        return { recentTurns: ['turn one'], paneTail: 'screen' };
+      },
+      offline: async () => down,
+    });
+    await subject.service.run({ force: false });
+    should(subject.guarded).have.length(0);
+    should(subject.state().guard).be.undefined();
+    should(subject.state().triageDay?.jevDecisions ?? 0).equal(0);
+  });
+
+  it('FALLBACK START: should not start, charge or strike the next login after a launch failed in an outage (assigned)', async () => {
+    let down = false;
+    const subject = harness({
+      config: enabled(two),
+      fleet: [unattended('s1')],
+      installed,
+      offline: async () => down,
+      spawn: failing(() => {
+        down = true;
+      }),
+    });
+    await subject.service.run({ force: false });
+    should(subject.spawns.map(spawn => spawn.agent)).eql(['claude-a']);
+    should(subject.state().assignments ?? {}).eql({});
+    should(subject.state().investigations ?? []).eql([]);
+    should(subject.state().failover?.strikes ?? {}).eql({});
+    should(subject.state().assignedCooldowns ?? {}).eql({});
+  });
+
+  it('FALLBACK START: should not start, charge or strike the next login after a launch failed in an outage (fleet triage)', async () => {
+    let down = false;
+    const subject = harness({
+      config: enabled(two),
+      fleet: [triageable('s1')],
+      installed,
+      offline: async () => down,
+      spawn: failing(() => {
+        down = true;
+      }),
+    });
+    await subject.service.run({ force: false });
+    should(subject.spawns.map(spawn => spawn.agent)).eql(['claude-a']);
+    should(subject.state().lastSpawnAt).be.undefined();
+    should(subject.state().investigations ?? []).eql([]);
+    should(subject.state().failover?.strikes ?? {}).eql({});
+  });
+
+  it('COLLISION RETRY: should not retry a taken name when the network went down meanwhile, and give the names back', async () => {
+    let down = false;
+    const subject = harness({
+      config: enabled(),
+      fleet: [unattended('s1')],
+      offline: async () => down,
+      spawn: async (request, call) => {
+        if (call === 0) {
+          down = true;
+          throw new WardenCallsignTakenError(request.teammate ?? '');
+        }
+        return started(request, call);
+      },
+    });
+    await subject.service.run({ force: false });
+    should(subject.spawns).have.length(1);
+    should(subject.state().assignments ?? {}).eql({});
+    should(subject.state().investigatorSequence).be.undefined();
+    should(subject.state().failover?.strikes ?? {}).eql({});
+  });
+
+  it('should still start every one of them once the network is back', async () => {
+    const subject = harness({ config: enabled(two), fleet: [unattended('s1')], installed, offline: async () => false });
+    await subject.service.run({ force: false });
     should(subject.spawns).have.length(1);
   });
 });

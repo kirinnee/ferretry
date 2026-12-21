@@ -126,7 +126,7 @@ describe('the connectivity test', () => {
     should(await w.connectivity.retest()).equal('online');
     should(w.saved()).eql([{ since: 1_000, until: 1_000 + TEST_FRESH_MS + 1 }]);
     should(await w.connectivity.silenceFloor()).equal(1_000 + TEST_FRESH_MS + 1);
-    should(await w.connectivity.hasOpenOutage()).be.false();
+    should(w.connectivity.inOutage()).be.false();
   });
 
   it('should let an unknown test neither open nor end an outage, and an open outage never blocks an act', async () => {
@@ -135,7 +135,7 @@ describe('the connectivity test', () => {
     w.advance(TEST_FRESH_MS + 1);
     w.answers.anthropic = 'unclear';
     should(await w.connectivity.offlineNow()).be.false();
-    should(await w.connectivity.hasOpenOutage()).be.true();
+    should(w.connectivity.inOutage()).be.true();
   });
 
   it('should answer from the last test while it is under 30 s old, and test again after', async () => {
@@ -236,10 +236,20 @@ describe('disarming', () => {
 });
 
 describe('the ledger is history', () => {
-  it('should read as no outage and no floor when it cannot be read', async () => {
-    const w = world({ anthropic: 'answered', openai: 'answered' });
+  it('should never be read for a decision: an unreadable ledger changes neither the verdict nor the floor', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
     w.failures.read = true;
-    should(await w.connectivity.hasOpenOutage()).be.false();
+    should(await w.connectivity.offlineNow()).be.true();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    should(await w.connectivity.retest()).equal('online');
+    should(await w.connectivity.silenceFloor()).equal(1_000 + TEST_FRESH_MS + 1);
+  });
+
+  it('should have no floor, and no outage, before the verdict has seen one', async () => {
+    const w = world({ anthropic: 'answered', openai: 'answered' });
+    await w.connectivity.check();
+    should(w.connectivity.inOutage()).be.false();
     should(await w.connectivity.silenceFloor()).be.undefined();
   });
 
@@ -301,6 +311,109 @@ describe('a stalled ledger write', () => {
     held.release();
     await new Promise(resolve => setTimeout(resolve, 0));
     should(w.saved()).have.length(1);
+    should(w.journal).eql(['warden.outage_began']);
+  });
+});
+
+describe('the floor is the verdict, not the ledger', () => {
+  /** A store whose WRITE waits for `release()`, as the detached close of an outage would. */
+  function held(w: ReturnType<typeof world>) {
+    const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+    const real = holder.ports.store.update;
+    let release: () => void = () => undefined;
+    holder.ports.store.update = async change => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return await real(change);
+    };
+    return { release: () => release() };
+  }
+
+  it('should give the new floor the moment the online answer is known, while the close of the outage is still held', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const close = held(w);
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    should(await w.connectivity.retest()).equal('online');
+    // The ledger still shows the outage OPEN; the floor is already from after it.
+    should(w.saved()).eql([{ since: 1_000 }]);
+    should(await w.connectivity.silenceFloor()).equal(1_000 + TEST_FRESH_MS + 1);
+    close.release();
+  });
+});
+
+describe('a ledger write that outlives its generation', () => {
+  /** The store runs `change` the moment it is asked and holds the COMMIT until `release()`: the atomic write has begun. */
+  function committing(w: ReturnType<typeof world>) {
+    const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+    let release: () => void = () => undefined;
+    let stored: readonly Outage[] = [];
+    holder.ports.store.update = async change => {
+      const next = change(stored);
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      stored = next;
+      return stored;
+    };
+    return { release: () => release(), stored: () => stored };
+  }
+
+  it('should be dropped, and said once, when it is still queued behind the store after the bound and the feature retired', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const queued = (() => {
+      const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+      const real = holder.ports.store.update;
+      let release: () => void = () => undefined;
+      holder.ports.store.update = async change => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        return await real(change);
+      };
+      return { release: () => release() };
+    })();
+    await w.connectivity.check();
+    w.expire();
+    w.connectivity.retire();
+    queued.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.saved()).eql([]);
+    should(w.journal).eql(['warden.outage_not_stored']);
+  });
+
+  it('should be dropped, with no claim of storing, when the feature retires before the store reaches it', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+    const real = holder.ports.store.update;
+    let release: () => void = () => undefined;
+    holder.ports.store.update = async change => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return await real(change);
+    };
+    await w.connectivity.check();
+    w.connectivity.retire();
+    release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.saved()).eql([]);
+    should(w.journal).eql([]);
+  });
+
+  it('should say ONE truthful line when its commit had begun before the bound: it is not claimed lost, then logged as begun', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const write = committing(w);
+    await w.connectivity.check();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    w.expire();
+    w.connectivity.retire();
+    write.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(write.stored()).have.length(1);
     should(w.journal).eql(['warden.outage_began']);
   });
 });
