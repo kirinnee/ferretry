@@ -118,6 +118,58 @@ describe('the cost windows a fold keeps, per 15-minute bucket and model', () => 
     expect(floorWindows(undefined, now)).toEqual([]);
   });
 
+  test('mark a model and a sign-in that lost every cell in the capped session but survive in ANOTHER session: every breakdown row of the window', () => {
+    // Arrange: session A is capped (its oldest cells, for both models, were dropped); session B is small, holds a call on
+    // gpt-x for login-b, and was never capped. A's evicted gpt-x/login-b cells are in no row: a breakdown that marked only
+    // the groups a session still holds would show B's lone gpt-x call as the whole week.
+    const capped = emptyFold();
+    run(
+      Array.from({ length: 6 * 24 * 4 * 2 }, (_, index) =>
+        usage(((index >> 1) * WINDOW_BUCKET_MS) / 1_000, {
+          messageId: `m${String(index)}`,
+          model: index % 2 === 0 ? 'sonnet-x' : 'opus-x',
+        }),
+      ),
+      capped,
+    );
+    const small = emptyFold();
+    run([usage(6 * 24 * HOUR - 30, { messageId: 'only', model: 'gpt-x' })], small);
+    const a = { id: 'a', name: 'a', harness: 'claude-code', state: 'working', login: 'login-a' } as never;
+    const b = { id: 'b', name: 'b', harness: 'claude-code', state: 'working', login: 'login-b' } as never;
+    const spendOf = (fold: FerretFold) => ({
+      status: 'read' as const,
+      turns: 1,
+      calls: fold.totals.calls,
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      cost: { usdMicros: fold.totals.costMicros, unpricedCalls: 0 },
+    });
+
+    // Act
+    const cost = buildLiveCost({
+      ferrets: [a, b],
+      spend: new Map([
+        ['a', spendOf(capped)],
+        ['b', spendOf(small)],
+      ]),
+      windowsOf: key =>
+        key === 'a'
+          ? { windows: capped.windows, evictedThrough: capped.windowsEvictedThrough as number }
+          : { windows: small.windows },
+      nowMs: nowAt(6 * 24 * HOUR),
+      mayRead: () => true,
+    });
+
+    // Assert: the week is a floor on EVERY model and sign-in row, the surviving gpt-x one included; the capped session's own
+    // lead is marked and the untouched session's is not
+    expect(cost.models.map(row => [row.id, row.floor?.join()])).toEqual(cost.models.map(row => [row.id, '7d']));
+    expect(cost.models.some(row => row.id === 'gpt-x')).toBe(true);
+    expect(cost.logins.every(row => row.floor?.join() === '7d')).toBe(true);
+    expect(cost.leads.find(row => row.id === 'a')?.floor).toEqual(['7d']);
+    expect(cost.leads.find(row => row.id === 'b')?.floor).toBeUndefined();
+  });
+
   test('reach the cost response: the week of a capped session is a floor on the session, the lead, the model and the whole', () => {
     // Arrange: a session read from the capped fold
     const wide = emptyFold();

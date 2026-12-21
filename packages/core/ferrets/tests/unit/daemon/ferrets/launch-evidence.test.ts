@@ -12,18 +12,24 @@ describe('the launch evidence a record carries', () => {
     const record = withLaunch(base, launch(0, true));
 
     expect(record.earlierConversation).toBeUndefined();
-    expect(loginTimeline(record)).toEqual({ first: 'login-a', changes: [], transcripts: 1 });
+    expect(loginTimeline(record)).toEqual({ first: 'login-a', changes: [], transcripts: 1, launches: 1 });
   });
 
   test('a record that never recorded a launch is on its current login, one conversation', () => {
-    expect(loginTimeline(base)).toEqual({ first: 'login-a', changes: [], transcripts: 1 });
+    expect(loginTimeline(base)).toEqual({ first: 'login-a', changes: [], transcripts: 1, launches: 0 });
   });
 
-  test('a launch that says nothing (same login, same conversation) is not kept', () => {
+  test('a launch that says nothing (same login, same conversation) is not kept, but still advances the launch count', () => {
     let record = withLaunch(base, launch(0, true));
     for (let n = 1; n < 50; n += 1) record = withLaunch(record, launch(n, false));
 
     expect(record.launches).toHaveLength(1);
+    expect(record.launchCount).toBe(50);
+    expect(loginTimeline(record).launches).toBe(50);
+  });
+
+  test('a record that never recorded a launch has launched zero times', () => {
+    expect(loginTimeline(base).launches).toBe(0);
   });
 
   test('a change of login is kept, and is the only change the timeline names', () => {
@@ -35,6 +41,7 @@ describe('the launch evidence a record carries', () => {
       first: 'login-a',
       changes: [{ at: at(1), login: 'login-b' }],
       transcripts: 1,
+      launches: 3,
     });
   });
 
@@ -53,6 +60,7 @@ describe('the launch evidence a record carries', () => {
       first: undefined,
       changes: [{ at: at(0), login: 'login-a' }],
       transcripts: 2,
+      launches: 1,
     });
   });
 

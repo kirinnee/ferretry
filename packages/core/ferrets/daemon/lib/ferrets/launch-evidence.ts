@@ -32,6 +32,7 @@ export function withLaunch(record: FerretRecord, launch: LaunchEvidence): Ferret
   const says = last === undefined || launch.fresh || launch.login !== last.login;
   return {
     ...record,
+    launchCount: (record.launchCount ?? 0) + 1,
     ...(says ? { launches: [...kept, launch].slice(-LAUNCHES_KEPT) } : {}),
     ...(earlier === true ? { earlierConversation: true as const } : {}),
   };
@@ -41,13 +42,15 @@ export function withLaunch(record: FerretRecord, launch: LaunchEvidence): Ferret
  * The sign-in the ferret spent over time, from its record: `first` is the login of a launch that started the conversation
  * (`undefined` when the oldest kept launch only continued one: what came before is not established) and `changes` each launch
  * that moved to another login, oldest first. `transcripts` is 2 when the sticky flag says more than one conversation, else 1.
- * A ferret that records no launch is on its current login.
+ * A ferret that records no launch is on its current login. `launches` is how many launches have succeeded (all of them, not just
+ * the ones kept), the generation a cached figure is checked against.
  */
 export function loginTimeline(record: FerretRecord): FerretLoginTimeline {
   const transcripts = record.earlierConversation === true ? 2 : 1;
   const launches = record.launches ?? [];
   const head = launches[0];
-  if (head === undefined) return { first: record.login, changes: [], transcripts };
+  const count = record.launchCount ?? 0;
+  if (head === undefined) return { first: record.login, changes: [], transcripts, launches: count };
   const first = head.fresh ? head.login : undefined;
   const changes: FerretLoginChange[] = [];
   let login = first;
@@ -56,5 +59,5 @@ export function loginTimeline(record: FerretRecord): FerretLoginTimeline {
     login = launch.login;
     changes.push({ at: launch.at, login });
   }
-  return { first, changes, transcripts };
+  return { first, changes, transcripts, launches: count };
 }

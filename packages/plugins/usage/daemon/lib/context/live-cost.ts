@@ -124,6 +124,11 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     for (const key of keys) marked.add(key);
     floors.set(row, marked);
   };
+  // Which model or sign-in lost cells is not known (a group evicted from one session may live on only in another), so when ANY
+  // counted session lost calls in a window, that window is a floor on EVERY model and sign-in row.
+  const markAllRows = (): void => {
+    for (const row of [...models.values(), ...logins.values()]) markFloor(row, [...floorAll]);
+  };
   const windowsFloor = (row: CostRow): readonly RollingKey[] =>
     COST_WINDOW_KEYS.filter(key => floors.get(row)?.has(key));
 
@@ -166,17 +171,12 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
           add(own[window], figure);
           const modelRow = rowOf(models, model, model);
           add(modelRow.windows[window], figure);
-          if (floorKeys.includes(window)) markFloor(modelRow, [window]);
         }
       for (const model of rolled['7d'].keys()) rowOf(models, model, model).sessions += 1;
       // A call is charged to the login it RAN on, which a move can make not the one the session is on now.
       const byLogin = rollByLogin(figures.windows, input.nowMs);
       for (const window of COST_WINDOW_KEYS)
-        for (const [name, figure] of byLogin[window]) {
-          const loginRow = rowOf(logins, ...loginRowOf(name));
-          add(loginRow.windows[window], figure);
-          if (floorKeys.includes(window)) markFloor(loginRow, [window]);
-        }
+        for (const [name, figure] of byLogin[window]) add(rowOf(logins, ...loginRowOf(name)).windows[window], figure);
       for (const name of byLogin['7d'].keys()) rowOf(logins, ...loginRowOf(name)).sessions += 1;
     }
     addWindows(leadRow.windows, own);
@@ -198,6 +198,7 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     });
   }
 
+  markAllRows();
   // The requested root is always listed, first; the rest are the busiest.
   const listed = [...sessions]
     .sort((a, b) => Number(String(b.id) === input.under) - Number(String(a.id) === input.under) || busiest(a, b))

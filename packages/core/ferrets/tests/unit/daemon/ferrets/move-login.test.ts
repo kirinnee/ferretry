@@ -267,7 +267,7 @@ describe('the launch records every launch leaves for the spend meter', () => {
     const { h, id } = await boot();
 
     expect(launchesOf(h, id)).toMatchObject([{ login: 'login-main', fresh: true }]);
-    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1, launches: 1 });
     await h.stop();
   });
 
@@ -289,7 +289,9 @@ describe('the launch records every launch leaves for the spend meter', () => {
 
     // Neither launch says anything the first did not (same login, same conversation), so neither is kept.
     expect(launchesOf(h, id)).toMatchObject([{ fresh: true }]);
-    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
+    // ...but every successful launch advances the launch count the cost cache is checked against
+    expect(record(h, id).launchCount).toBe(3);
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1, launches: 3 });
     await h.stop();
   });
 

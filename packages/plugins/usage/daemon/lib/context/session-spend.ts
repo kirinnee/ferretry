@@ -207,7 +207,7 @@ export class SessionSpendReader {
     const lostProgress = !whole && read.limited && !progressed;
     if (read.stalled || lostProgress) recheckMs = SPEND_LIMITS.retryMs;
     this.#remember(session, {
-      ...(fold.attributedWith === undefined ? {} : { generation: fold.attributedWith }),
+      ...(read.generation === undefined ? {} : { generation: read.generation }),
       offset: fold.offset,
       windows: {
         windows: fold.windows,

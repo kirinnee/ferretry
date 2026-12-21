@@ -30,6 +30,8 @@ export interface FerretLoginTimeline {
    * does not hold what it spent before a fresh conversation, so a reader of that transcript is reading only part of it.
    */
   readonly transcripts: number;
+  /** How many launches have succeeded, every one (a same-login resume included): the generation a cached figure is read under. */
+  readonly launches: number;
 }
 
 /**

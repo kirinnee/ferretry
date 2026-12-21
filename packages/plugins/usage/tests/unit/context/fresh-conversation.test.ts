@@ -11,7 +11,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
 import { err, ok } from '@ferretry/std';
 import { buildLiveCost } from '../../../daemon/lib/context/live-cost.ts';
-import { FoldReads, type FoldStore, historyKey } from '../../../daemon/lib/context/fold-reads.ts';
+import { FoldReads, type FoldStore, generationKey } from '../../../daemon/lib/context/fold-reads.ts';
 import type { FerretFold, LoginTimeline } from '../../../daemon/lib/context/fold-state.ts';
 import { SessionSpendReader } from '../../../daemon/lib/context/session-spend.ts';
 import { CATALOG, T0, usage } from '../../support/context-fixtures.ts';
@@ -59,7 +59,7 @@ class World {
   };
   /** The generation of the launch evidence the cost route passes with every ask. */
   async generations(): Promise<ReadonlyMap<string, string>> {
-    return new Map([[NAME as string, historyKey(await this.timeline())]]);
+    return new Map([[NAME as string, generationKey(await this.timeline())]]);
   }
   readonly reads = new FoldReads({
     logins: async () => await this.timeline(),
@@ -320,6 +320,25 @@ describe('a fresh conversation in place after known spend', () => {
     const settled = await w.read();
     expect(settled).toMatchObject({ status: 'partial', calls: 1 });
     expect(settled && 'note' in settled ? settled.note : '').toContain('an earlier conversation');
+  });
+
+  test('an ordinary resume on the SAME login still advances the generation: the cached stopped session is pending, never the old read', async () => {
+    // Arrange: read whole while stopped; then a same-login resume (the history says the same, but the launch count moved) and the
+    // transcript grew by a call.
+    const w = new World();
+    const same = { first: 'login-a', moves: [], transcripts: 1 } as const;
+    w.history = [{ ...same, launches: 1 }];
+    expect(await w.read()).toMatchObject({ status: 'read', calls: 2 });
+    w.history = [{ ...same, launches: 2 }];
+    w.samples = 0;
+    w.now += 60_000;
+
+    // Act
+    const asked = w.reader.spend([NAME], await w.generations()).get(NAME);
+
+    // Assert
+    expect(asked).toMatchObject({ status: 'pending' });
+    expect(w.reader.busy).toBe(true);
   });
 
   test('a cached entry is kept while the launch evidence is the same generation', async () => {

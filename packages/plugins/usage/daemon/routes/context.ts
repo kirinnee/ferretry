@@ -12,7 +12,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
-import { FoldReads, type FoldReadsDeps, historyKey } from '../lib/context/fold-reads.ts';
+import { FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
@@ -78,6 +78,7 @@ export function buildContext(deps: {
     return {
       first: timeline.first,
       transcripts: timeline.transcripts,
+      launches: timeline.launches,
       moves: timeline.changes
         .map(change => ({ at: Date.parse(change.at), to: change.login ?? UNKNOWN_LOGIN }))
         .filter(move => Number.isFinite(move.at)),
@@ -107,7 +108,7 @@ export function buildContext(deps: {
   );
   // What a cached figure must have been read under: the generation of the ferret's launch evidence now.
   const generationOf = async (ferret: string): Promise<string | undefined> =>
-    historyKey(await logins(ferret as FerretId));
+    generationKey(await logins(ferret as FerretId));
   const spend = new SessionSpendReader({
     reads,
     list: async () => await ferrets.list(),

@@ -44,6 +44,12 @@ export interface FoldReadsDeps {
 export const historyKey = (timeline: LoginTimeline | undefined): string =>
   timeline === undefined ? 'unreadable' : JSON.stringify([timeline.first, timeline.moves, timeline.transcripts ?? 1]);
 const attributionOf = historyKey;
+/**
+ * What a CACHED COST is read under: the history above plus how many launches have succeeded, so an ordinary same-login resume
+ * (which changes no attribution, and so keeps a fold) still invalidates a cost cached before it.
+ */
+export const generationKey = (timeline: LoginTimeline | undefined): string =>
+  `${historyKey(timeline)}#${String(timeline?.launches ?? 0)}`;
 
 const refusalSentence = (refusal: ConversationRefusal): string => {
   switch (refusal.code) {
@@ -67,6 +73,8 @@ export interface Read {
   readonly limited: boolean;
   /** The worker must not requeue without progress. */
   readonly stalled?: boolean;
+  /** What a cost cached from this read must be checked against (see {@link generationKey}). */
+  readonly generation?: string;
 }
 
 type MutableRead = Omit<Read, 'fold'> & { readonly fold: FerretFold };
@@ -164,14 +172,16 @@ export class FoldReads {
     let read = await this.#readWith(ferret, catalog, fresh, budget, timeline);
     if (read.status === 'unreadable') return read;
     const after = await sample();
-    if (same(timeline, after)) return read;
+    if (same(timeline, after)) return { ...read, generation: generationKey(after) };
     // A history that changed AT ALL means the calls already counted may sit under the wrong logins: the fold is discarded (it
     // carries the history it was booked with, which no longer matches) and the transcript read again from its start.
     timeline = after;
     read = await this.#readWith(ferret, catalog, false, budget, timeline);
-    if (read.status === 'unreadable' || same(timeline, await sample())) return read;
+    if (read.status === 'unreadable') return read;
+    const last = await sample();
+    if (same(timeline, last)) return { ...read, generation: generationKey(last) };
     read.fold.launchesWhy = LAUNCHES_CHANGED;
-    return { ...read, status: 'partial', note: LAUNCHES_CHANGED };
+    return { ...read, status: 'partial', note: LAUNCHES_CHANGED, generation: generationKey(last) };
   }
 
   async #readWith(

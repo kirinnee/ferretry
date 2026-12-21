@@ -202,6 +202,12 @@ export const FerretRecordSchema = z.strictObject({
    * continued one). Set once and never cleared, so trimming `launches` cannot erase it.
    */
   earlierConversation: z.literal(true).optional(),
+  /**
+   * How many launches have succeeded (start, resume, restart, move, revive: EVERY one, a same-login resume included), advanced
+   * by the same write that publishes each. `launches` keeps only the launches that say something; this counts them all, so a
+   * reader that cached something about the ferret can tell that it was launched again.
+   */
+  launchCount: z.number().int().nonnegative().optional(),
 });
 export type FerretRecord = z.infer<typeof FerretRecordSchema>;
 

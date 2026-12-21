@@ -88,6 +88,8 @@ export interface LoginTimeline {
   readonly moves: readonly { readonly at: number; readonly to: string }[];
   /** How many conversations the ferret's launches name (absent: one); more than one means the current transcript is not all of it. */
   readonly transcripts?: number;
+  /** How many launches have succeeded (every one): part of the generation a cached cost was read under, never of what a fold was booked with. */
+  readonly launches?: number;
 }
 
 /** The login a call is booked to when none is known (the history could not be read): its own bucket, never a guess. */
