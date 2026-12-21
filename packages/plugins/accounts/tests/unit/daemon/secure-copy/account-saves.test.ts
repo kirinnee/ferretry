@@ -528,6 +528,35 @@ describe('an existing destination is saved only as the card showed it', () => {
   });
 });
 
+describe('a new account and the edges of what the owner names', () => {
+  it('should refuse an account the directory does not hold, and a name for an existing account', async () => {
+    const w = world();
+    await w.directory.putAccount('ACME', { label: 'Acme', kind: 'api-key' });
+    should(await refused(w.saves.raise(FERRET, 'key' as never, { account: 'NOPE' }))).containEql('project uses');
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    should(await refused(w.saves.save(view?.id as string, { name: 'x' }))).containEql('pick New account first');
+  });
+
+  it("should draw a free handle for the name the owner typed, and stop when the ferret's own handle was taken", async () => {
+    const typed = world();
+    await typed.saves.raise(FERRET, 'key' as never, { name: 'Stripe' });
+    const [one] = await typed.saves.list();
+    await typed.directory.putAccount('STRIPE', { label: 'Other', kind: 'api-key' });
+    should(await refused(typed.saves.save(one?.id as string, { name: ' ' }))).containEql('needs a name');
+    await typed.saves.save(one?.id as string, { name: 'Stripe live' });
+    should((await typed.directory.list()).accounts.map(each => each.id).toSorted()).eql(['STRIPE', 'STRIPE_LIVE']);
+    const own = world();
+    await own.saves.raise(FERRET, 'key' as never, {});
+    const [two] = await own.saves.list();
+    await own.directory.putAccount('DASHBOARD_STRIPE_COM', { label: 'Taken', kind: 'api-key' });
+    should(await refused(own.saves.save(two?.id as string))).containEql('account changed');
+    should(await own.saves.list()).have.length(0);
+    should(await own.saves.raise(FERRET, 'key' as never, {})).containEql('account changed before the owner saved');
+    should([...(await own.vault.values()).values()]).not.containEql(VALUE);
+  });
+});
+
 describe('a handle for a new account', () => {
   it('should read as an uppercase name, start with a letter and be free', () => {
     should(freshAccountHandle('dashboard.stripe.com', new Set())).equal('DASHBOARD_STRIPE_COM');
