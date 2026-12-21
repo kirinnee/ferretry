@@ -1305,6 +1305,26 @@ describe('a flurry to a Claude pane that sends now', () => {
     should(w.scheduled).eql([0]);
   });
 
+  it('gives NO tick to any bubble of a batch whose one submission is unproven, and fails every one when it never arrived', async () => {
+    const w = world(...['a', 'b', 'c'].map((id, index) => blocker(id, index * 200)));
+    w.nowMs = T0 + 1_800;
+    w.answers.push({ kind: 'unproven' });
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a']);
+    should(w.queue.map(entry => entry.state)).eql(['typing', 'typing', 'typing']);
+
+    w.fates.set('a', 'accepted');
+    w.nowMs = T0 + 2_000;
+    await w.deliverer.look(ID);
+    should(w.queue.map(entry => entry.state)).eql(['typing', 'typing', 'typing']);
+
+    w.fates.set('a', 'timed_out');
+    w.nowMs = T0 + 3_000;
+    await w.deliverer.look(ID);
+    should(w.queue.map(entry => entry.state)).eql(['failed', 'failed', 'failed']);
+    should(w.handed).eql(['a']);
+  });
+
   it('delivers at once, with no window, to an idle prompt: the plain submit is unchanged', async () => {
     const w = world(blocker('a', 0));
     w.pane = pane({ promptReady: true, activeWork: false });

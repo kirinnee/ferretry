@@ -204,6 +204,34 @@ describe('SendPathQueueTransport', () => {
     ).deepEqual({ kind: 'unproven' });
   });
 
+  it('should call a send that left the composer into a busy pane UNPROVEN until the ledger says more: no tick yet', async () => {
+    const left = (path: 'native-inline' | 'native-file', fate: 'accepted' | 'queued') => [
+      { sendId: 'q-1', path, fate } as LedgerRecord,
+    ];
+    // The busy path's 'left': accepted on the ledger, no queue shows it, only a transcript can say where it went.
+    should(await transport(sent(), left('native-inline', 'accepted')).subject.handOver(ID, one(message()))).deepEqual({
+      kind: 'unproven',
+    });
+    should(await transport(sent(), left('native-file', 'accepted')).subject.handOver(ID, one(message()))).deepEqual({
+      kind: 'unproven',
+    });
+    // Held by the harness's queue (the pane proves it) is landed; so is a plain typed send and a send with no row.
+    should(await transport(sent(), left('native-inline', 'queued')).subject.handOver(ID, one(message()))).deepEqual({
+      kind: 'landed',
+    });
+    should(
+      await transport(sent(), [{ sendId: 'q-1', path: 'direct', fate: 'accepted' } as LedgerRecord]).subject.handOver(
+        ID,
+        one(message()),
+      ),
+    ).deepEqual({ kind: 'landed' });
+    should(
+      await transport(sent(), [
+        { sendId: 'other', path: 'native-inline', fate: 'accepted' } as LedgerRecord,
+      ]).subject.handOver(ID, one(message())),
+    ).deepEqual({ kind: 'landed' });
+  });
+
   it('should call a typed send nothing proved unproven, never a failure that would let it be typed again', async () => {
     const unconfirmed = new SessionSendError('unconfirmed', 'typed, not shown', undefined, 'q-1');
 
