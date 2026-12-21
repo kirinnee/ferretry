@@ -71,10 +71,21 @@ const rowOf = (row: LineageDbRow): LineageRow | undefined => {
   };
 };
 
+/**
+ * One page read. `fetched` and `last` describe what SQL returned, not what decoded: a malformed row is left out of `rows`
+ * but still counts, so the end of the table is `fetched < limit` and the cursor moves past the bad row.
+ */
+export interface LineagePage {
+  readonly rows: readonly LineageRow[];
+  readonly fetched: number;
+  /** The id of the last row SQL returned (the next cursor); absent on an empty page. */
+  readonly last?: string;
+}
+
 /** What the lineage index reads and writes durably. A failure is a typed result, never a throw. */
 export interface LineageStore {
   /** Up to `limit` rows with an id after `after`, in id order (keyset). */
-  page(after: string | undefined, limit: number): Promise<DbResult<readonly LineageRow[]>>;
+  page(after: string | undefined, limit: number): Promise<DbResult<LineagePage>>;
   /**
    * Autonomous stopped ferrets not yet archived that ended at or before `cutoffMs`, oldest end first, after the keyset
    * position `after` (the last row of the page before). One index range, never a walk.
@@ -106,13 +117,22 @@ export function workerLineageStore(db: Pick<WorkerDb, 'page' | 'mutate'>, now: (
       ? { ok: true, value: result.value.flatMap(row => rowOf(row) ?? []) }
       : (result as DbResult<readonly LineageRow[]>);
   return {
-    page: async (after, limit) =>
-      parse(
-        await db.page<LineageDbRow>(
-          `SELECT ${PAGE_COLUMNS} FROM lineage l LEFT JOIN archive_info a ON a.id = l.id WHERE l.id > ? ORDER BY l.id LIMIT ?`,
-          [after ?? '', limit],
-        ),
-      ),
+    page: async (after, limit) => {
+      const result = await db.page<LineageDbRow>(
+        `SELECT ${PAGE_COLUMNS} FROM lineage l LEFT JOIN archive_info a ON a.id = l.id WHERE l.id > ? ORDER BY l.id LIMIT ?`,
+        [after ?? '', limit],
+      );
+      if (!result.ok) return result as DbResult<LineagePage>;
+      const last = result.value[result.value.length - 1]?.id;
+      return {
+        ok: true,
+        value: {
+          rows: result.value.flatMap(row => rowOf(row) ?? []),
+          fetched: result.value.length,
+          ...(last === undefined ? {} : { last }),
+        },
+      };
+    },
     due: async (cutoffMs, limit, after) =>
       parse(
         await db.page<LineageDbRow>(
@@ -374,8 +394,10 @@ export interface LoadLineageOptions {
 }
 
 /**
- * Loads every row into `index` by keyset pages. NEVER spins: it stops at a short page and at a page whose last id does not
- * move past the cursor (a feed that does not advance), and gives up on a failure (the caller decides what that means).
+ * Loads every row into `index` by keyset pages. NEVER spins: it stops at a page SQL returned short and at a page whose last id
+ * does not move past the cursor (a feed that does not advance), and gives up on a failure (the caller decides what that
+ * means). The end is read from the SQL row count, never the decoded one: a malformed row is skipped with a warning and the
+ * cursor moves past it, so it can neither end the load early nor leave the healthy rows after it unread.
  */
 export async function loadLineage(
   store: Pick<LineageStore, 'page'>,
@@ -410,11 +432,16 @@ export async function loadLineage(
       page = await readPage();
     }
     if (!page.ok) return page;
-    if (page.value.length === 0) return { ok: true, value: total };
-    into.load(page.value);
-    total += page.value.length;
-    const last = page.value[page.value.length - 1]?.id;
-    if (page.value.length < limit || last === undefined || (after !== undefined && last <= after))
+    const { rows, fetched, last } = page.value;
+    if (fetched === 0) return { ok: true, value: total };
+    if (rows.length < fetched)
+      options.log?.warn('skipped malformed lineage rows; the ferret records on disk are read instead', {
+        skipped: fetched - rows.length,
+        after,
+      });
+    into.load(rows);
+    total += rows.length;
+    if (fetched < limit || last === undefined || (after !== undefined && last <= after))
       return { ok: true, value: total };
     after = last;
   }
