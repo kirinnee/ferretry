@@ -856,7 +856,37 @@ describe('DaemonUpdater — standalone commit and recovery', () => {
       should(h.standalone.calls).not.containEql('reconciled:/opt/fy');
       should(h.standalone.recovers).equal(true);
       should(h.report().outcome).equal('failed');
+      // A recovery that cannot restart the daemon says how to get out, not only that it is pending.
+      if (failure !== 'version') should(h.report().message).containEql('To get out').and.containEql('fy update again');
     }
+  });
+
+  it('moves a daemon the owner started from the unverified build onto the restored set even when the journal says stopped', async () => {
+    const h = harness('standalone');
+    await h.run();
+    h.standalone.recovers = true;
+    h.host.running = '1.3.0';
+    h.host.trail.length = 0;
+    h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+    Object.assign(h.standalone, { recoveryDaemon: async () => ({ running: false, home: '/recorded/home' }) });
+    await h.run();
+    should(h.host.trail).deepEqual(['restart']);
+    should(h.host.running).equal('1.2.3');
+    should(h.out.text).containEql('never proved itself');
+    should(h.standalone.recovers).equal(false);
+  });
+
+  it('does not restart a stopped-by-journal daemon that already serves the restored version', async () => {
+    const h = harness('standalone');
+    await h.run();
+    h.standalone.recovers = true;
+    h.host.running = '1.2.3';
+    h.host.trail.length = 0;
+    h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+    Object.assign(h.standalone, { recoveryDaemon: async () => ({ running: false, home: '/recorded/home' }) });
+    await h.run();
+    should(h.host.trail).deepEqual([]);
+    should(h.host.running).equal('1.2.3');
   });
 
   it('leaves a stopped daemon stopped when finishing recovery before a failed lookup', async () => {

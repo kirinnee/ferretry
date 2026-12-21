@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sweepProbeHomes } from '../../../src/adapters/update/isolated-probe.ts';
 import { buildUpdateMachine } from '../../../src/adapters/update/machine.ts';
 import { capturedIo } from '../../unit/fakes.ts';
 
@@ -79,3 +80,54 @@ for (const behavior of ['healthy', 'ignore-term', 'version-only', 'wrong', 'no-r
     expect(() => process.kill(seen.pid, 0)).toThrow();
   });
 }
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+async function until(what: string, ready: () => Promise<boolean> | boolean, seconds: number): Promise<void> {
+  for (let spin = 0; spin < seconds * 20; spin += 1) {
+    if (await ready()) return;
+    await Bun.sleep(50);
+  }
+  throw new Error(`never happened: ${what}`);
+}
+
+test('the next update sweeps the probe homes an update killed during its probe left behind, and nothing else', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fy-probe-sweep-'));
+  roots.push(dir);
+  for (const name of ['fy-update-probe-old', 'fy-update-probe-new', 'kept-other']) await mkdir(join(dir, name));
+  const longAgo = new Date(Date.now() - 3_600_000);
+  await utimes(join(dir, 'fy-update-probe-old'), longAgo, longAgo);
+  await utimes(join(dir, 'kept-other'), longAgo, longAgo);
+  expect(await sweepProbeHomes(dir)).toEqual(['fy-update-probe-old']);
+  expect((await readdir(dir)).sort()).toEqual(['fy-update-probe-new', 'kept-other']);
+  expect(await sweepProbeHomes(join(dir, 'not-there'))).toEqual([]);
+});
+
+test('an updater killed during the probe does not leave its probe daemon running or its temporary home behind', async () => {
+  const h = await fixture('no-record');
+  const scratch = join(h.root, 'tmp');
+  await mkdir(scratch);
+  const updater = Bun.spawn(
+    [
+      process.execPath,
+      '-e',
+      `import { verifyIsolatedDaemon } from ${JSON.stringify(join(import.meta.dir, '../../../src/adapters/update/isolated-probe.ts'))};
+       await verifyIsolatedDaemon(${JSON.stringify(h.path)}, '1.3.0', 60_000, ${JSON.stringify(process.env.PATH ?? '')});`,
+    ],
+    { env: { ...process.env, TMPDIR: scratch }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+  );
+  await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
+  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
+  expect(alive(probe)).toBe(true);
+  updater.kill('SIGKILL');
+  await updater.exited;
+  await until('the guard stopped the probe daemon', () => !alive(probe), 20);
+  await until('the guard removed the probe home', async () => (await readdir(scratch)).length === 0, 10);
+}, 60_000);
