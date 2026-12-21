@@ -440,6 +440,23 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     return full.closeReason === WARDEN_CLOSE_REASON ? 'none' : 'dismissed';
   }
 
+  /**
+   * The ids of the dialogs a ferret has an OPEN Warden dialog notice for (the notice's key is `f.<ferret>.warden-dialog:<dialog id>`),
+   * read from Asks by the key prefix and never from memory. THROWS when it cannot be read.
+   */
+  async openDialogNotices(sessionId: string): Promise<readonly string[]> {
+    const prefix = `f.${sessionId}.warden-dialog:`;
+    const rows = await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse(prefix), state: ['open'] });
+    const keys = await Promise.all(
+      rows.map(async row => {
+        const full = await this.asks.show(row.id);
+        if (full === undefined) throw new Error('an open notice could not be read back');
+        return full.raiseKey ?? '';
+      }),
+    );
+    return keys.filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+  }
+
   /** Closes the notice standing under `sourceRef` on a ferret's board (none standing is fine). Unlike {@link resolveSource} it THROWS when it cannot. */
   async closeNotice(sessionId: string, sourceRef: string): Promise<void> {
     await this.close(await this.openByKey(this.entries.entryOf(sourceRef, sessionId)));
