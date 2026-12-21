@@ -35,10 +35,8 @@ import {
   defaultSendTrackerSettings,
   defaultSessionSendSettings,
   dispositionOf,
-  isDirectSend,
   isFileBackedQueue,
   isUnconfirmedTyping,
-  paneMidTurn,
   peerMessageKind,
   peerPreamble,
   queuedPayloadInstruction,
@@ -47,7 +45,6 @@ import {
   type SendTerminal,
   type SendTurnStore,
   TERMINAL_SEND_STATUSES,
-  turnInstruction,
   sendPayload,
   sendRecordFor,
   sendRecordView,
@@ -104,6 +101,8 @@ import { oneSendAtATime } from './send-serial.ts';
 import { sendTiming } from './send-timing.ts';
 import type { RenderedWords, TypedSend, TypedTextRequest, UnwiredSend } from './send-request.ts';
 import { MailboxResumes, type MailboxResume } from './lib/attempts/mailbox-resume.ts';
+import { writeTurnDocument, type TurnPayload } from './turn-document.ts';
+import { preparedTypedPayload } from './lib/attempts/typed-payload.ts';
 export type { UnwiredSend } from './send-request.ts';
 
 const pending = (sentence: string): never => {
@@ -701,8 +700,6 @@ export function buildSendHalf(deps: SendHalfDeps) {
       if (request.liveLead !== true) tracker.track(ferret);
     }
   };
-  /** Said when the turn document a message goes by could not be written: nothing is typed or kept. */
-  const TURN_NOT_WRITTEN = 'the message could not be written for the agent to read, so nothing was typed. Try again';
   /**
    * TODAY'S `deliver` (#45(b)): the message becomes the next numbered turn document (`turns/turn-NNN.md`, by Ferrets'
    * writer), on both transports; then it is typed in full when {@link isDirectSend} says so (a one-line message under the
@@ -718,22 +715,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
     ferret: SessionId,
     text: string,
     by: FerretTurnAuthor | undefined,
-  ): Promise<{ readonly typed: string; readonly path: 'direct' | 'turn-file'; readonly turn?: number }> => {
-    const inline = { typed: text, path: 'direct' } as const;
-    const turns = await turnsOf(ferret);
-    if (turns?.write === undefined) return inline;
-    const target = await readTarget(ferret);
-    const pane = await lookAtPane.observe(ferret).catch(() => undefined);
-    if (pane === undefined || routeSend(target, pane) !== 'idle' || paneMidTurn(target, pane)) return inline;
-    // The author rides beside the document, so the owner's words never include a peer's or the Warden's.
-    const written = await turns
-      .write({ document: `${text}\n`, ...(by === undefined ? {} : { by }) })
-      .catch(() => undefined);
-    if (written === undefined) throw new SessionSendError('failed', TURN_NOT_WRITTEN);
-    return isDirectSend(target, text, defaultSessionSendSettings)
-      ? { typed: text, path: 'direct', turn: written.turn }
-      : { typed: turnInstruction(written.file), path: 'turn-file', turn: written.turn };
-  };
+  ): Promise<TurnPayload> =>
+    await writeTurnDocument({
+      text,
+      by,
+      turns: async () => await turnsOf(ferret),
+      target: async () => await readTarget(ferret),
+      pane: async () => await lookAtPane.observe(ferret),
+    });
   /**
    * The text the harness's own queue is typed for a message that met a busy pane (#45(c), BG-053; today's `queue`): the
    * message as it is, or — over {@link isFileBackedQueue}'s ceiling — the pointer to `channel/queued-<send id>.md`, which is
@@ -1479,6 +1468,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
     },
     keptSend,
     turnsOf,
+    prepareTailTyped: preparedTypedPayload(
+      ledger,
+      turnDocument,
+      async text => await kernel.redaction.read(scope => scope.text(text)),
+    ),
     sendsStamp,
     queueStamp,
     queueMessages,
