@@ -207,13 +207,12 @@ describe('following a ferret with no page', () => {
   });
 
   test('an unknown route, a lost connection, or a not-found the next read takes back ends nothing', async () => {
-    for (const failure of [
-      refusal(404, 'unknown_route', 'No route.'),
-      new Error('network down'),
-      refusal(404, 'not-found', 'no ferret F1'),
-    ]) {
+    const noRoute = refusal(404, 'unknown_route', 'No route.');
+    const down = new Error('network down');
+    // An old machine's missing route and a lost line answer the second read the same way; a not-found is taken back.
+    for (const failures of [[noRoute, noRoute, noRoute], [down, down], [refusal(404, 'not-found', 'no ferret F1')]]) {
       const { r, told, wake } = await watching();
-      r.said.once.push(failure);
+      r.said.once.push(...failures);
       await wake();
       await wake();
       expect(told.gone).toBe(0);
