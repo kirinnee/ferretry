@@ -1305,6 +1305,23 @@ describe('a flurry to a Claude pane that sends now', () => {
     should(w.scheduled).eql([0]);
   });
 
+  it('never spins at 0 ms when the window has ended but the pane cannot be read: it looks at the unreadable cadence', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 200;
+    await w.deliverer.enqueued(ID);
+    should(w.scheduled.at(-1)).equal(1_300);
+    // The window's own wake finds the pane unreadable, after the window ended.
+    w.pane = 'unreadable';
+    w.nowMs = T0 + 1_600;
+
+    await w.deliverer.look(ID);
+    await w.deliverer.look(ID);
+
+    should(w.handed).be.empty();
+    should(w.state('a')?.waitReason).equal('unreadable');
+    should(w.scheduled.slice(-2)).eql([5_000, 5_000]);
+  });
+
   it('gives NO tick to any bubble of a batch whose one submission is unproven, and fails every one when it never arrived', async () => {
     const w = world(...['a', 'b', 'c'].map((id, index) => blocker(id, index * 200)));
     w.nowMs = T0 + 1_800;
