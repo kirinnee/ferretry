@@ -231,7 +231,8 @@ export default implementDaemon(manifest, {
           await kernel.state.write(EveryTerminalFile, { format: 1, names: [] });
         },
       },
-      async name => await vault.openEntry(name),
+      // A mark names a MACHINE secret: a stored scoped key (a hand-edited marks file) is never opened, so no scope is read.
+      async name => (isPlainName(name) ? await vault.openEntry(name) : undefined),
       // A terminal is an unrestricted shell: a secret with ANY limit (or limits that cannot be read) is never given to one.
       name => hasAnyLimit(limits, name),
       // Said once per name, by name, never a value: the open still goes ahead without it (docs/secrets.md › In every terminal).
