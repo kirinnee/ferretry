@@ -3,6 +3,7 @@ import {
   type AskRow,
   type AsksApiV2,
   ASK_STATES,
+  type HarnessPromptKind,
   type AskId,
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
@@ -24,6 +25,9 @@ import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
+
+/** The plugin id Asks records as the raiser of Conversation's prompt asks. */
+const CONVERSATION_RAISER = 'conversation';
 
 const ONE_LINE = /[\r\n]+/gu;
 
@@ -396,6 +400,16 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         await listed.forget(ref);
       },
     };
+  }
+
+  /**
+   * Whether CONVERSATION's own ask for this ferret's wait on a permission prompt or dialog of `kind` is open: then the owner already
+   * has the one Inbox item for the wait. The rule that says which asks are such a wait's is Asks' (`harnessPrompt` on the row, from
+   * `harnessPromptKindOfKey`); the Warden's own notice for the same wait carries it too, so the raiser is read as well. Throws when the
+   * board cannot be read: the caller then raises its own.
+   */
+  async conversationAskOpen(sessionId: string, kind: HarnessPromptKind): Promise<boolean> {
+    return (await this.openOn(sessionId)).some(ask => ask.raiser === CONVERSATION_RAISER && ask.harnessPrompt === kind);
   }
 
   async resolveSource(sessionId: string, source: AgendaSource, sourceRef: string, _note: string): Promise<boolean> {

@@ -1,9 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { fakeAsks } from '../support/asks.ts';
+import { fakeAsks, wardenAsks } from '../support/asks.ts';
+import { findAll } from '../../daemon/ask-reads.ts';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
-import { agendaDialogNotices, ferretDialogs, ferretInventory } from '../../daemon/dialogs.ts';
+import { agendaDialogNotices, conversationAsked, ferretDialogs, ferretInventory } from '../../daemon/dialogs.ts';
 import {
   type DialogNotice,
   dialogNotice,
@@ -40,6 +41,7 @@ const watched = (sessionId: string, over: Partial<WatchedDialogWords> = {}): Wat
 function stand(
   initial: Record<string, readonly string[]> = {},
   lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>,
+  asked?: (watched: WatchedDialog) => Promise<boolean>,
 ) {
   let memory: Record<string, readonly string[]> = initial;
   const log = { raised: [] as DialogNotice[], cleared: [] as string[], events: [] as string[] };
@@ -71,6 +73,7 @@ function stand(
       },
     },
     ...(lead === undefined ? {} : { lead }),
+    ...(asked === undefined ? {} : { asked }),
     record: type => {
       log.events.push(type);
     },
@@ -86,9 +89,9 @@ describe('the dialog notice', () => {
     // Assert
     should(notice.sessionId).equal('f1');
     should(notice.ref).equal(dialogNoticeRef('aaaaaaaaaaaaaaaa'));
-    should(notice.subject).equal('f1-name is waiting on a mcp-servers prompt in Claude Code');
+    should(notice.subject).equal('F1-Name is waiting on a mcp-servers prompt in Claude Code');
     should(notice.why).equal(
-      'f1-name is waiting on a mcp-servers prompt in Claude Code; open its terminal to read and choose.',
+      'F1-Name is waiting on a mcp-servers prompt in Claude Code; open its terminal to read and choose.',
     );
     should(notice.howToResolve).containEql('never chooses');
     should(notice.howToResolve).containEql('terminal');
@@ -146,7 +149,7 @@ describe('the dialog notice', () => {
     const everything = JSON.stringify(notice);
     for (const leaked of ['abc123', 'Bearer', 'curl', 'example.test', 'Bash', "don't ask again", 'Do you want'])
       should(everything).not.containEql(leaked);
-    should(notice.subject).equal('ada is waiting on a permission prompt in Claude Code');
+    should(notice.subject).equal('Ada is waiting on a permission prompt in Claude Code');
   });
 
   it('should name Codex, and read a dialog with no harness', () => {
@@ -692,5 +695,271 @@ describe('the dialog notice over the Warden agenda', () => {
     should(again).equal('unchanged');
     should(standing).eql([notice.ref]);
     should(after).eql([]);
+  });
+});
+
+describe('the dialog notice names the ferret the way a person does', () => {
+  it('should say the display name, and "A ferret" for one whose name is its own id', () => {
+    // Act
+    const named = dialogNotice({ sessionId: 'f1', name: 'derron', dialog: words() });
+    const unnamed = dialogNotice({ sessionId: 'f1', name: 'f1', dialog: words() });
+    const blank = dialogNotice({ sessionId: 'f1', name: '  ', dialog: words() });
+
+    // Assert
+    should(named.subject).startWith('Derron is waiting on');
+    should(named.context).equal('Harness dialog (mcp-servers) seen on Derron.');
+    should(unnamed.subject).startWith('A ferret is waiting on');
+    should(blank.subject).startWith('A ferret is waiting on');
+  });
+});
+
+describe('one raiser per wait: Conversation’s ask stands, so the Warden raises none', () => {
+  it('should raise no notice for a ferret whose wait has Conversation’s ask, and remember nothing of it', () => {
+    // Act
+    const plan = planDialogNotices({
+      dialogs: [watched('f1'), watched('f2')],
+      memory: {},
+      asked: new Set(['f1']),
+    });
+
+    // Assert
+    should(plan.raise.map(each => each.sessionId)).eql(['f2']);
+    should(Object.keys(plan.next)).eql([]);
+  });
+
+  it('should close a notice already standing for the wait, and forget it so it comes back if the ask goes', () => {
+    // Act
+    const plan = planDialogNotices({
+      dialogs: [watched('f1')],
+      memory: { f1: ['aaaaaaaaaaaaaaaa', '0'] },
+      asked: new Set(['f1']),
+    });
+
+    // Assert
+    should(plan.clear).eql([{ sessionId: 'f1', dialogId: 'aaaaaaaaaaaaaaaa' }]);
+    should(plan.next).eql({});
+    should(plan.raise).eql([]);
+  });
+
+  it('should still close the old dialog’s notice when ANOTHER dialog stands that has the ask, and raise nothing for it', () => {
+    // Act
+    const plan = planDialogNotices({
+      dialogs: [watched('f1', { id: 'bbbbbbbbbbbbbbbb' })],
+      memory: { f1: ['aaaaaaaaaaaaaaaa', '0'] },
+      asked: new Set(['f1']),
+    });
+
+    // Assert
+    should(plan.clear).eql([{ sessionId: 'f1', dialogId: 'aaaaaaaaaaaaaaaa' }]);
+    should(plan.raise).eql([]);
+  });
+
+  it('should raise nothing and read no ask for a wait that is not asked at all (no port)', async () => {
+    // Arrange
+    const { watch, state, log } = stand();
+    state.dialogs = [watched('f1')];
+
+    // Act
+    await watch.look(true);
+
+    // Assert
+    should(log.raised.map(each => each.sessionId)).eql(['f1']);
+  });
+
+  it('should raise nothing while the ask stands, then close its own if the ask only appears on a later look', async () => {
+    // Arrange: the Warden's notice goes up first (no ask yet), then Conversation's ask appears
+    let open = false;
+    const { watch, state, log, memory } = stand({}, undefined, async () => open);
+    state.dialogs = [watched('f1')];
+
+    // Act
+    await watch.look(true);
+    const raisedFirst = log.raised.length;
+    open = true;
+    await watch.look(true);
+
+    // Assert
+    should(raisedFirst).equal(1);
+    should(log.cleared).eql([`f1|${dialogNoticeRef('aaaaaaaaaaaaaaaa')}`]);
+    should(memory()).eql({});
+
+    // Act: the ask goes while the screen is still there: the wait is never silent
+    open = false;
+    await watch.look(true);
+
+    // Assert
+    should(log.raised.length).equal(2);
+    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa', '0'] });
+  });
+
+  it('should write nothing at all for a wait that has the ask from its first look', async () => {
+    // Arrange
+    const { watch, state, log, memory } = stand({}, undefined, async () => true);
+    state.dialogs = [watched('f1')];
+
+    // Act
+    await watch.look(true);
+    await watch.look(true);
+
+    // Assert
+    should(log.raised).eql([]);
+    should(log.cleared).eql([]);
+    should(memory()).eql({});
+  });
+
+  it('should raise its own notice when the ask cannot be read (unknown is not "asked"), and say so', async () => {
+    // Arrange
+    const { watch, state, log } = stand({}, undefined, async () => {
+      throw new Error('asks is not readable');
+    });
+    state.dialogs = [watched('f1')];
+
+    // Act
+    await watch.look(true);
+
+    // Assert
+    should(log.raised.map(each => each.sessionId)).eql(['f1']);
+    should(log.events).containEql('fleet.warden_dialog_ask_unreadable');
+  });
+
+  it('should keep a standing notice when the ask cannot be read', async () => {
+    // Arrange
+    const { watch, state, log, memory } = stand({ f1: ['aaaaaaaaaaaaaaaa', '0'] }, undefined, async () => {
+      throw new Error('asks is not readable');
+    });
+    state.dialogs = [watched('f1')];
+
+    // Act
+    await watch.look(true);
+
+    // Assert
+    should(log.cleared).eql([]);
+    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa', '0'] });
+  });
+
+  it('should read no ask for a usage-limit screen, a held prompt of an autonomous ferret, or while the Warden is off', async () => {
+    // Arrange
+    const read: string[] = [];
+    const { watch, state } = stand({}, undefined, async each => {
+      read.push(each.sessionId);
+      return true;
+    });
+    state.dialogs = [
+      watched('f1', { kind: 'usage-limit' }),
+      { ...watched('f2', { kind: 'permission' }), mode: 'auto' },
+      watched('f3'),
+    ];
+
+    // Act
+    await watch.look(true);
+    await watch.look(false);
+
+    // Assert
+    should(read).eql(['f3']);
+  });
+});
+
+describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside the Warden’s)', () => {
+  const conversationAsk = async (asks: ReturnType<typeof wardenAsks>, ferret: string, kind: 'dialog' | 'permission') =>
+    await asks.store.view('conversation').raise(
+      {
+        kind: 'task',
+        title: `${ferret} needs an answer`,
+        why: 'It waits.',
+        raisedBy: 'daemon',
+        urgency: 2,
+        about: { kind: 'ferret', ref: ferret },
+        from: ferret,
+      },
+      { requestId: `c-${ferret}-${kind}`, raiseKey: `conversation.prompt:p:${kind}:${'a'.repeat(40)}` },
+    );
+  const itemsOn = async (asks: ReturnType<typeof wardenAsks>, ferret: string) =>
+    (await findAll(asks.asks, { in: `ferret:${ferret}`, state: ['open'] })).length;
+  const watchOver = (asks: ReturnType<typeof wardenAsks>, dialogs: readonly WatchedDialog[], unreadable = false) => {
+    const agenda = new AsksWardenAgenda(asks.asks, new NoticeEntries());
+    let memory: Record<string, readonly string[]> = {};
+    return new WardenDialogWatch({
+      dialogs: async () => ({ dialogs, unreadable: [] }),
+      memory: {
+        read: async () => memory,
+        write: async next => {
+          memory = next;
+        },
+      },
+      notices: agendaDialogNotices(agenda),
+      asked: unreadable
+        ? async () => {
+            throw new Error('asks is not readable');
+          }
+        : conversationAsked(agenda),
+      record: () => {},
+    });
+  };
+
+  it('should leave exactly ONE item when Conversation’s ask is open for the wait', async () => {
+    // Arrange
+    const asks = wardenAsks();
+    await conversationAsk(asks, 'f1', 'dialog');
+
+    // Act
+    await watchOver(asks, [watched('f1')]).look(true);
+
+    // Assert
+    should(await itemsOn(asks, 'f1')).equal(1);
+  });
+
+  it('should leave the Warden’s one item when Conversation has none, and one when the ask appears after it', async () => {
+    // Arrange
+    const asks = wardenAsks();
+    const watch = watchOver(asks, [watched('f1')]);
+
+    // Act
+    await watch.look(true);
+    const alone = await itemsOn(asks, 'f1');
+    await conversationAsk(asks, 'f1', 'dialog');
+    await watch.look(true);
+
+    // Assert
+    should(alone).equal(1);
+    should(await itemsOn(asks, 'f1')).equal(1);
+    const [left] = await findAll(asks.asks, { in: 'ferret:f1', state: ['open'] });
+    should(left?.raiser).equal('conversation');
+  });
+
+  it('should leave the Warden’s one item when the ask cannot be read', async () => {
+    // Arrange
+    const asks = wardenAsks();
+    await conversationAsk(asks, 'f1', 'dialog');
+
+    // Act
+    await watchOver(asks, [watched('f1')], true).look(true);
+
+    // Assert: both stand: a wait is never silent
+    should(await itemsOn(asks, 'f1')).equal(2);
+  });
+
+  it('should count only Conversation’s ask for the SAME kind of card on the SAME ferret', async () => {
+    // Arrange
+    const asks = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks.asks, new NoticeEntries());
+    await conversationAsk(asks, 'f1', 'permission');
+    await conversationAsk(asks, 'f2', 'dialog');
+    const asked = conversationAsked(agenda);
+
+    // Assert
+    should(await asked(watched('f1', { kind: 'permission' }))).equal(true);
+    should(await asked(watched('f1'))).equal(false);
+    should(await asked(watched('f2'))).equal(true);
+    should(await asked(watched('f3'))).equal(false);
+  });
+
+  it('should not take the Warden’s own notice for Conversation’s ask', async () => {
+    // Arrange
+    const asks = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks.asks, new NoticeEntries());
+    await agendaDialogNotices(agenda).raise(dialogNotice(watched('f1')));
+
+    // Act / Assert
+    should(await conversationAsked(agenda)(watched('f1'))).equal(false);
   });
 });

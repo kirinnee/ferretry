@@ -11,7 +11,10 @@
  *
  * ═══ WHAT IT DOES ═══
  *
- * ONE notice per ferret per dialog EPISODE, never one per sweep:
+ * ONE notice per ferret per dialog EPISODE, never one per sweep, and never beside Conversation's: a wait has ONE raiser. While
+ * Conversation's own ask for the wait is open (the `asked` port) the owner already has that item, so this raises none and closes
+ * one it raised before the ask appeared. An ask that cannot be read is no evidence either way: the notice stands, so a wait is never
+ * silent.
  *
  * - An episode is one dialog (its id digests everything a person decides on, never where the cursor is) standing on
  *   one ferret. The same dialog on the same ferret on the next look is the same episode: nothing is raised again,
@@ -27,7 +30,7 @@
  *
  * Pure but for its ports.
  */
-import { harnessProductName, type RecordedFamily } from '@ferretry/core-ferrets/contract';
+import { displayCallsign, harnessProductName, type RecordedFamily } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH, MAX_AGENDA_SUBJECT_LENGTH } from './protocol.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
@@ -97,6 +100,13 @@ export interface WatchedDialog {
 /** The ref a dialog's notice stands under on its ferret's board: one per dialog. */
 export const dialogNoticeRef = (dialogId: string): string => `warden-dialog:${dialogId}`;
 
+/** Who a notice says waits when the ferret has no name a person knows (its name is its own id): never the id. */
+const UNNAMED = 'A ferret';
+
+/** The ferret's name in the form a person reads (`derron` is "Derron"), or {@link UNNAMED} when its name is its id. */
+const whoOf = (watched: WatchedDialog): string =>
+  watched.name === watched.sessionId ? UNNAMED : displayCallsign(watched.name.trim()) || UNNAMED;
+
 /** What one notice says. */
 export interface DialogNotice {
   readonly sessionId: string;
@@ -117,7 +127,8 @@ const KIND_SLUG = /^[a-z][a-z0-9-]{0,39}$/;
  * (`ref.ferret`), which is the link to the ferret and its terminal.
  */
 export function dialogNotice(watched: WatchedDialog): DialogNotice {
-  const { dialog, name, sessionId } = watched;
+  const { dialog, sessionId } = watched;
+  const name = whoOf(watched);
   const harness = dialog.harness === undefined ? 'its harness' : harnessProductName(dialog.harness);
   const kind = KIND_SLUG.test(dialog.kind) ? dialog.kind : 'other';
   const said = `${name} is waiting on a ${kind} prompt in ${harness}`;
@@ -201,7 +212,10 @@ export function planDialogNotices(input: {
   readonly memory: DialogEpisodes;
   /** Mints the token of a new held episode. Absent: a fixed one (a plan that never tells a lead needs none). */
   readonly mint?: () => string;
+  /** The ferrets whose standing dialog already has Conversation's ask open: no notice is raised for them, and one standing is closed. */
+  readonly asked?: ReadonlySet<string>;
 }): DialogPlan {
+  const asked = input.asked ?? new Set<string>();
   const standing = new Map(dialogsToTell(input.dialogs).map(each => [each.sessionId, each]));
   const raise: WatchedDialog[] = [];
   const held: WatchedDialog[] = [];
@@ -213,8 +227,11 @@ export function planDialogNotices(input: {
     if (told === undefined) continue;
     const now = standing.get(sessionId);
     if (now?.dialog.id === told) {
-      if (entry[2] !== NO_CARD) next[sessionId] = [told, '0'];
-      else if (now.requestId !== undefined && entry[6] !== undefined && now.requestId !== entry[6]) {
+      if (entry[2] !== NO_CARD) {
+        // The notice stands only while nobody else raises for the wait; forgotten with it, so it comes back if the ask goes.
+        if (asked.has(sessionId)) clear.push({ sessionId, dialogId: told });
+        else next[sessionId] = [told, '0'];
+      } else if (now.requestId !== undefined && entry[6] !== undefined && now.requestId !== entry[6]) {
         // The same words, but ANOTHER request: the old prompt was replaced between looks. A new episode, not told of yet.
         held.push(now);
         next[sessionId] = heldEntry(told, '0', 1, input.mint?.() ?? `${told}:${now.requestId}`, false, now.requestId);
@@ -253,7 +270,7 @@ export function planDialogNotices(input: {
         false,
         watched.requestId,
       );
-    } else raise.push(watched);
+    } else if (!asked.has(sessionId)) raise.push(watched);
   }
   return { raise, held, persistent, clear, next };
 }
@@ -293,6 +310,11 @@ export interface DialogWatchPorts {
    * still says so).
    */
   readonly lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>;
+  /**
+   * Whether Conversation's ask for this dialog's wait is open (see {@link planDialogNotices}'s `asked`). Throws when Asks cannot
+   * be read. Absent: no ask is known, and every dialog gets its notice.
+   */
+  readonly asked?: (watched: WatchedDialog) => Promise<boolean>;
   /** Mints the token of a new held episode (the clock's instant). Absent: the dialog id stands in. */
   readonly episode?: () => string;
   record(type: string, data: Readonly<Record<string, string>>): void;
@@ -303,6 +325,24 @@ export class WardenDialogWatch {
   private readonly queue = new SerialQueue();
 
   constructor(private readonly ports: DialogWatchPorts) {}
+
+  /** The ferrets whose card-worthy dialog has Conversation's ask open; one whose ask cannot be read is not among them. */
+  private async askedSessions(enabled: boolean, dialogs: readonly WatchedDialog[]): Promise<ReadonlySet<string>> {
+    const asked = new Set<string>();
+    const read = this.ports.asked;
+    if (!enabled || read === undefined) return asked;
+    for (const watched of dialogsToTell(dialogs).filter(each => !isPromptWithoutCard(each))) {
+      try {
+        if (await read(watched)) asked.add(watched.sessionId);
+      } catch (error) {
+        this.ports.record('fleet.warden_dialog_ask_unreadable', {
+          sessionId: watched.sessionId,
+          reason: String(error).slice(0, 200),
+        });
+      }
+    }
+    return asked;
+  }
 
   /** `enabled` false (the Warden is off): nothing is raised, and what stands is closed. */
   look(enabled: boolean): Promise<DialogPlan | undefined> {
@@ -335,9 +375,11 @@ export class WardenDialogWatch {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
       }
+      const asked = await this.askedSessions(enabled, dialogs);
       const plan = planDialogNotices({
         dialogs,
         memory,
+        asked,
         ...(this.ports.episode === undefined ? {} : { mint: this.ports.episode }),
       });
       const next: Record<string, readonly string[]> = { ...plan.next };

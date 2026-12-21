@@ -81,3 +81,14 @@ export function agendaDialogNotices(
     },
   };
 }
+
+/**
+ * Whether Conversation's ask for a dialog's wait is open, read off Asks (the card Conversation draws for a `permission` prompt is
+ * `permission`; every other screen is a `dialog`). Throws when Asks cannot be read: the watch then raises its own notice.
+ */
+export function conversationAsked(
+  agenda: Pick<AsksWardenAgenda, 'conversationAskOpen'>,
+): (watched: WatchedDialog) => Promise<boolean> {
+  return async watched =>
+    await agenda.conversationAskOpen(watched.sessionId, watched.dialog.kind === 'permission' ? 'permission' : 'dialog');
+}
