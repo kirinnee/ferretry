@@ -22,6 +22,81 @@ describe('the tail wire shapes', () => {
     expect(fromWire(toWire(bare))).toEqual(bare);
   });
 
+  test('an error record crosses and comes back the same', () => {
+    const failed: TailRecord = {
+      recordId: 'e1',
+      version: { epoch: 1, seq: 3 },
+      kind: 'error',
+      text: 'rate limit reached',
+    };
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(failed)))))).toEqual(failed);
+  });
+
+  test('a note and a row with every contract field cross and come back the same', () => {
+    const row: TailRecord = {
+      recordId: 't1',
+      version: { epoch: 1, seq: 4 },
+      kind: 'tool-result',
+      text: 'done',
+      tool: { name: 'chart', id: 'c9' },
+      by: 'harness',
+      source: { via: 'transcript', identity: '0123456789abcdef', offset: 120, length: 340 },
+      clipped: 70_000,
+      images: ['image/png', 'image/webp'],
+      failed: true,
+      app: {
+        server: 'demo',
+        tool: 'chart',
+        resourceUri: 'ui://demo/chart',
+        sha256: 'a'.repeat(64),
+        bytes: 12,
+        csp: { connectDomains: ['example.test'] },
+        prefersBorder: true,
+      },
+    };
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(row)))))).toEqual(row);
+    const note: TailRecord = {
+      recordId: 'n1',
+      version: { epoch: 1, seq: 5 },
+      kind: 'note',
+      text: '/clear',
+      by: 'command',
+    };
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(note)))))).toEqual(note);
+  });
+
+  test('the send proof (sent) crosses the wire and comes back: it is for the daemon only', () => {
+    const sent: TailRecord = {
+      recordId: 'u1',
+      version: { epoch: 1, seq: 2 },
+      kind: 'user',
+      text: 'hi',
+      sent: { key: 'send-1', via: 'protocol-echo' },
+    };
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(sent)))))).toEqual(sent);
+    const base = { recordId: 'a', epoch: 1, seq: 1, kind: 'user' };
+    for (const bad of [
+      { key: '', via: 'transcript' },
+      { key: 'k'.repeat(257), via: 'transcript' },
+      { key: 'k', via: 'pane' },
+    ])
+      expect(WireRecordSchema.safeParse({ ...base, sent: bad }).success).toBe(false);
+  });
+
+  test('a wire record with a path in its place, a bad identity, a bad picture or an app that says more than it may is refused', () => {
+    const base = { recordId: 'a', epoch: 1, seq: 1, kind: 'user' };
+    const refused = (extra: object) => WireRecordSchema.safeParse({ ...base, ...extra }).success;
+    expect(refused({ source: { via: 'transcript', offset: 1, length: 2, file: '/home/x.jsonl' } })).toBe(false);
+    expect(refused({ source: { via: 'transcript', identity: 'ABC', offset: 1, length: 2 } })).toBe(false);
+    expect(refused({ source: { via: 'pane', offset: 1, length: 2 } })).toBe(false);
+    expect(refused({ images: ['text/plain'] })).toBe(false);
+    expect(refused({ failed: false })).toBe(false);
+    expect(refused({ by: 'someone' })).toBe(false);
+    expect(
+      refused({ app: { server: 'x', tool: 'y', resourceUri: 'https://x', sha256: 'a'.repeat(64), bytes: 1 } }),
+    ).toBe(false);
+  });
+
   test('a wire record with a bad kind or a negative version is refused', () => {
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: -1, kind: 'turn' }).success).toBe(false);
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: 1, kind: 'nope' }).success).toBe(false);

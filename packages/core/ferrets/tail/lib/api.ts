@@ -26,7 +26,13 @@ import type { Cancel } from '@ferretry/kernel/contract';
 import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@ferretry/kernel/contract/bus';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import type { TailRecord, TailRecordKind, TailsSendApi } from '../../contract/index.ts';
+import {
+  RecordFieldsSchema,
+  type RecordFields,
+  type TailRecord,
+  type TailRecordKind,
+  type TailsSendApi,
+} from '../../contract/index.ts';
 
 const count = z.number().int().nonnegative();
 const KINDS = [
@@ -35,6 +41,8 @@ const KINDS = [
   'tool-result',
   'user',
   'turn',
+  'error',
+  'note',
 ] as const satisfies readonly TailRecordKind[];
 
 const FerretNameSchema = z.string().min(1).max(64);
@@ -46,6 +54,8 @@ export const WireRecordSchema = z.object({
   text: z.string().optional(),
   tool: z.object({ name: z.string(), id: z.string() }).optional(),
   at: z.string().optional(),
+  // The row's own fields (contract/tail/record-fields.ts): each as the contract spells it.
+  ...RecordFieldsSchema.shape,
 });
 export type WireRecord = z.infer<typeof WireRecordSchema>;
 
@@ -151,6 +161,28 @@ export interface TailsApi extends BusApi {
   readonly streams: { readonly 'tails.live': { readonly item: LiveWire; readonly page: ResetPage } };
 }
 
+/** The row's own fields of a record, as the wire spells them (arrays copied: a wire body is plain JSON). */
+const fieldsToWire = (record: RecordFields): Partial<WireRecord> => ({
+  ...(record.by === undefined ? {} : { by: record.by }),
+  ...(record.source === undefined ? {} : { source: record.source }),
+  ...(record.clipped === undefined ? {} : { clipped: record.clipped }),
+  ...(record.images === undefined ? {} : { images: [...record.images] }),
+  ...(record.failed === undefined ? {} : { failed: record.failed }),
+  ...(record.app === undefined ? {} : { app: record.app as WireRecord['app'] }),
+  ...(record.sent === undefined ? {} : { sent: record.sent }),
+});
+
+/** The row's own fields of a wire record (already parsed). */
+const fieldsOfWire = (wire: WireRecord): RecordFields => ({
+  ...(wire.by === undefined ? {} : { by: wire.by }),
+  ...(wire.source === undefined ? {} : { source: wire.source }),
+  ...(wire.clipped === undefined ? {} : { clipped: wire.clipped }),
+  ...(wire.images === undefined ? {} : { images: wire.images }),
+  ...(wire.failed === undefined ? {} : { failed: wire.failed }),
+  ...(wire.app === undefined ? {} : { app: wire.app }),
+  ...(wire.sent === undefined ? {} : { sent: wire.sent }),
+});
+
 export const toWire = (record: TailRecord): WireRecord => ({
   recordId: record.recordId,
   epoch: record.version.epoch,
@@ -159,6 +191,7 @@ export const toWire = (record: TailRecord): WireRecord => ({
   ...(record.text === undefined ? {} : { text: record.text }),
   ...(record.tool === undefined ? {} : { tool: record.tool }),
   ...(record.at === undefined ? {} : { at: record.at }),
+  ...fieldsToWire(record),
 });
 
 export const fromWire = (wire: WireRecord): TailRecord => ({
@@ -168,4 +201,5 @@ export const fromWire = (wire: WireRecord): TailRecord => ({
   ...(wire.text === undefined ? {} : { text: wire.text }),
   ...(wire.tool === undefined ? {} : { tool: wire.tool }),
   ...(wire.at === undefined ? {} : { at: wire.at as TailRecord['at'] }),
+  ...fieldsOfWire(wire),
 });
