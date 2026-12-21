@@ -294,7 +294,7 @@ export class RegistryMemberService {
   /**
    * THE ONE PLACE A SHARE'S INTERVAL IS CLOSED: a document that has been WRITTEN says each share still open here is over (spent,
    * ended, expired) or is gone altogether (forgotten 30 days on). Every write of the shares ends here, whichever act made it,
-   * so a code with no time limit can never leave the agent browser shut out for the life of the process.
+   * so a code with no time limit can never leave the agent browser shut out for as long as the daemon runs.
    */
   #wrote(committed: SharesDocument): void {
     const now = this.deps.now();
