@@ -122,12 +122,15 @@ interface Route {
 const FORMAT_READS = 'format:';
 const HARNESS_READS = 'harness:';
 const readsOf = ({ harness, format }: Route): string =>
-  format === undefined ? `${HARNESS_READS}${harness}` : `${FORMAT_READS}${format}`;
-/** The route a saved `reads` names; `harness` stands for the one a format does not say. */
-const routeOf = (reads: string, harness: string): Route =>
-  reads.startsWith(FORMAT_READS)
-    ? { harness, format: reads.slice(FORMAT_READS.length) }
-    : { harness: reads.slice(HARNESS_READS.length), format: undefined };
+  format === undefined ? `${HARNESS_READS}${harness}` : `${FORMAT_READS}${format};${HARNESS_READS}${harness}`;
+/** A named reader's eligibility belongs to its saved harness, never to the harness attaching after a restart. */
+const routeOf = (reads: string | undefined): Route | undefined => {
+  if (reads?.startsWith(HARNESS_READS)) return { harness: reads.slice(HARNESS_READS.length), format: undefined };
+  const split = reads?.lastIndexOf(`;${HARNESS_READS}`) ?? -1;
+  return reads?.startsWith(FORMAT_READS) && split > FORMAT_READS.length
+    ? { format: reads.slice(FORMAT_READS.length, split), harness: reads.slice(split + HARNESS_READS.length + 1) }
+    : undefined;
+};
 
 const refused = (reason: string): BusResult<never> => ({
   ok: false,
@@ -261,10 +264,10 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       });
       restoredFile = runtime.currentFile();
       const saved = runtime.currentReads();
-      const taken = restoredFile !== undefined && saved !== undefined && saved !== reads;
+      const taken = restoredFile !== undefined && saved !== reads;
       if (taken && dealWithOld) {
-        const before = routeOf(saved, harness);
-        if (deps.translators(before.harness, before.format) !== undefined) old = before;
+        const before = routeOf(saved);
+        if (before !== undefined && deps.translators(before.harness, before.format) !== undefined) old = before;
         else {
           // Nothing can read the rest of that file any more: one gap says so.
           const gap = await runtime.ingest({

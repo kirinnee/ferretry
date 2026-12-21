@@ -319,7 +319,7 @@ describe('a format only some harnesses may use is read by the EFFECTIVE reader, 
     await w.attach('kiro', FILE, 'app-v1');
     w.made.files.append(FILE, lines('c'));
     await w.attach('kiro', FILE, 'app-v1');
-    // The saved reader names no harness: it is asked of the one that is attached now, so `b` is read as a plain agent's.
-    expect(await w.texts()).toEqual(['own: text of a', 'plain: text of b', 'plain: text of c']);
+    // The old unread suffix belongs to the saved producer, even when the new harness may only read plain records.
+    expect(await w.texts()).toEqual(['own: text of a', 'own: text of b', 'plain: text of c']);
   });
 });
