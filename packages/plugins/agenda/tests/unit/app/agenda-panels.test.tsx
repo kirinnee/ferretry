@@ -163,7 +163,7 @@ describe('the agenda line above the composer', () => {
       await click(root, '[data-agenda-line]');
       expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1`);
     } finally {
-      clear();
+      await interact(() => clear());
     }
   });
 
@@ -175,7 +175,7 @@ describe('the agenda line above the composer', () => {
     try {
       expect(line(await draw(<Panel {...props('ferret-1')} />))).toBeNull();
     } finally {
-      clear();
+      await interact(() => clear());
     }
   });
 
@@ -194,7 +194,9 @@ describe('the agenda line above the composer', () => {
     try {
       expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
     } finally {
-      for (const clear of clears) clear();
+      await interact(() => {
+        for (const clear of clears) clear();
+      });
     }
   });
 
@@ -209,7 +211,7 @@ describe('the agenda line above the composer', () => {
       await interact(() => clear());
       expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
     } finally {
-      clear();
+      await interact(() => clear());
     }
   });
 

@@ -20,10 +20,19 @@ import {
 import { CHOICE, world } from './support.ts';
 
 let mounted: Mounted | undefined;
+const reports: (() => void)[] = [];
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  for (const clear of reports.splice(0)) clear();
 });
+
+/** The harness's card is shown for `ferret` until the returned call (or the end of the test) says it is not. */
+const cardShown = (ferret: string, kind: string): (() => void) => {
+  const clear = reportHarnessPromptCard(ferret, kind);
+  reports.push(clear);
+  return clear;
+};
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
@@ -153,12 +162,8 @@ describe("a ferret's chat while the harness card is shown", () => {
     const w = await world();
     await w.raise('f1', CHOICE);
     await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
-    const clear = reportHarnessPromptCard('f1', 'dialog');
-    try {
-      await drawPanel(w);
-    } finally {
-      clear();
-    }
+    cardShown('f1', 'dialog');
+    await drawPanel(w);
 
     expect(askKinds()).toEqual(['choice']);
     expect(mounted?.container.textContent).not.toContain('zelda is waiting');
@@ -168,12 +173,9 @@ describe("a ferret's chat while the harness card is shown", () => {
     const w = await world();
     await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
     await raisePrompt(w, 'permission', 'zelda is waiting on a permission prompt');
-    const clears = [reportHarnessPromptCard('f1', 'dialog'), reportHarnessPromptCard('f1', 'permission')];
-    try {
-      await drawPanel(w);
-    } finally {
-      for (const clear of clears) clear();
-    }
+    cardShown('f1', 'dialog');
+    cardShown('f1', 'permission');
+    await drawPanel(w);
 
     expect(mounted?.container.querySelector('[data-ferret-asks]')).toBeNull();
     expect(mounted?.container.querySelector('[data-ask]')).toBeNull();
@@ -182,12 +184,8 @@ describe("a ferret's chat while the harness card is shown", () => {
   it('keeps the card of a pane’s own prompt words, which the chat has no card for', async () => {
     const w = await world();
     await raisePrompt(w, 'prompt', 'zelda is waiting on a prompt');
-    const clear = reportHarnessPromptCard('f1', 'dialog');
-    try {
-      await drawPanel(w);
-    } finally {
-      clear();
-    }
+    cardShown('f1', 'dialog');
+    await drawPanel(w);
 
     expect(mounted?.container.querySelectorAll('[data-ask]')).toHaveLength(1);
   });
@@ -206,12 +204,9 @@ describe("a ferret's chat while the harness card is NOT shown", () => {
   it('draws it when only the other kind of card is shown, or another ferret’s', async () => {
     const w = await world();
     await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
-    const clears = [reportHarnessPromptCard('f1', 'permission'), reportHarnessPromptCard('f2', 'dialog')];
-    try {
-      await drawPanel(w);
-    } finally {
-      for (const clear of clears) clear();
-    }
+    cardShown('f1', 'permission');
+    cardShown('f2', 'dialog');
+    await drawPanel(w);
 
     expect(askKinds()).toEqual(['cancel']);
   });
@@ -219,26 +214,17 @@ describe("a ferret's chat while the harness card is NOT shown", () => {
   it('draws it again the moment the card goes (its prompt read failed or was declined), and hides it again when it returns', async () => {
     const w = await world();
     await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
-    const first = reportHarnessPromptCard('f1', 'dialog');
-    try {
-      await drawPanel(w);
-      expect(askKinds()).toEqual([]);
+    const gone = cardShown('f1', 'dialog');
+    await drawPanel(w);
+    expect(askKinds()).toEqual([]);
 
-      await interact(() => first());
-      await settle();
-      expect(askKinds()).toEqual(['cancel']);
+    await interact(() => gone());
+    await settle();
+    expect(askKinds()).toEqual(['cancel']);
 
-      const back = reportHarnessPromptCard('f1', 'dialog');
-      try {
-        await interact(() => undefined);
-        await settle();
-        expect(askKinds()).toEqual([]);
-      } finally {
-        back();
-      }
-    } finally {
-      first();
-    }
+    await interact(() => cardShown('f1', 'dialog'));
+    await settle();
+    expect(askKinds()).toEqual([]);
   });
 });
 
