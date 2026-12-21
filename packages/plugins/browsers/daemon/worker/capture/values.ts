@@ -73,11 +73,6 @@ export class CaptureValues {
     this.matcher = undefined;
   }
 
-  /** Whether this context holds ANY value that must not leave the worker (or the masks themselves cannot be trusted). */
-  holdsAny(): boolean {
-    return this.failed || this.values.size > 0;
-  }
-
   text(text: string): string {
     if (this.failed) throw new Error('browser capture masks are unavailable');
     if (this.values.size === 0) return text;

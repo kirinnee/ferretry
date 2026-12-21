@@ -26,8 +26,9 @@ const ICON_PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6,
   0, 0, 0, 0, 0, 0, 0,
 ]);
-/** What the identity's icon memory was asked to write: a withheld page must never reach it. */
-const iconFiles: unknown[] = [];
+/** The identity's icon memory (RAM only): a withheld page must never reach it. */
+const iconMemory = new IconMemory();
+const OTHER_ORIGIN = () => ORIGIN.replace('capture.localhost', 'elsewhere.localhost');
 const fixture = (attributes: string, shadow: boolean, closed = false, icon = false) => {
   const contents = `<style>
 input { position:absolute;left:30px;top:40px;width:240px;height:40px;background:white;color:black;font:20px monospace }
@@ -71,8 +72,8 @@ let fixtureId = 0;
 let site: ReturnType<typeof Bun.serve>;
 let echo: { readonly header: string | null; readonly body: string } | undefined;
 
-async function opened(attributes = PASSWORD, place = 'main', icon = false) {
-  const url = `${ORIGIN}/?attributes=${encodeURIComponent(attributes)}&place=${place}&case=${++fixtureId}${icon ? '&icon=1' : ''}`;
+async function opened(attributes = PASSWORD, place = 'main', icon = false, origin = ORIGIN) {
+  const url = `${origin}/?attributes=${encodeURIComponent(attributes)}&place=${place}&case=${++fixtureId}${icon ? '&icon=1' : ''}`;
   pageId = (await client.newPage({ url })).actedPageId;
   const raw = context.pages().find(page => page.url() === url);
   if (!raw) throw new Error('Chromium did not expose the fixture page');
@@ -223,7 +224,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       stageDirectory: join(root, 'stage'),
       environment: { HOME: process.env.HOME, PATH: process.env.PATH },
       frameIntervalMs: 0,
-      icons: new IconMemory({ load: async () => undefined, save: async document => void iconFiles.push(document) }),
+      icons: iconMemory,
     });
   }, 60_000);
 
@@ -252,28 +253,32 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       return undefined;
     }
 
-    it('shows and remembers the icon of an ordinary page, so the next test can tell it is withheld', async () => {
-      const { raw } = await opened(PASSWORD, 'main', true);
-      void raw;
+    it('shows and remembers the icon of an ordinary page, so the next tests can tell it is withheld', async () => {
+      await opened(PASSWORD, 'main', true);
       expect(await iconOf(pageId)).toStartWith('data:image/png;base64,');
-      for (let spins = 0; spins < 20 && iconFiles.length === 0; spins += 1)
-        await new Promise(resolve => setTimeout(resolve, 100));
-      expect(JSON.stringify(iconFiles.at(-1))).toContain(ORIGIN);
+      expect(iconMemory.recall(ORIGIN)).toStartWith('data:image/png;base64,');
     });
 
-    it('withholds it once a password has been typed: no icon and no reason in the status, no remembered one, nothing new in the file', async () => {
-      const { field } = await opened(PASSWORD, 'main', true);
-      await field.fill(VALUE);
-      const written = iconFiles.length;
-      for (let spins = 0; spins < 12; spins += 1) {
-        const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
-        expect(page?.favicon).toBeUndefined();
-        expect(page?.faviconWhy).toBeUndefined();
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      expect(iconFiles.length).toBe(written);
-      expect(JSON.stringify(iconFiles)).not.toContain(VALUE);
-    });
+    // The context is PROTECTED the moment a native password or code of ANY length is received (the decision that also withholds
+    // PDFs and downloads), so a SHORT one counts: it is below the text masks' length floor.
+    for (const [what, value] of [
+      ['a short password', 'abc'],
+      ['a long password', VALUE],
+    ] as const)
+      it(`withholds it once ${what} has been typed: no icon and no reason in the status, no remembered fallback, nothing remembered`, async () => {
+        const { field } = await opened(PASSWORD, 'main', true, what === 'a short password' ? ORIGIN : OTHER_ORIGIN());
+        await field.fill(value);
+        const own = new URL(ORIGIN).origin;
+        for (let spins = 0; spins < 12; spins += 1) {
+          const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
+          expect(page?.favicon).toBeUndefined();
+          expect(page?.faviconWhy).toBeUndefined();
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        // Nothing was remembered for the other origin, and what an earlier ordinary page had remembered was not shown above.
+        expect(iconMemory.recall(new URL(OTHER_ORIGIN()).origin)).toBeUndefined();
+        expect(iconMemory.recall(own)).toStartWith('data:image/png;base64,');
+      });
   });
 
   it('download metadata: discovers a native secret before filename sanitization', async () => {

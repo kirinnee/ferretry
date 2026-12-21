@@ -54,7 +54,7 @@ describe('browser worker client — page icons', () => {
   it('should show a later page of an origin the icon this identity last showed for it, and only for its own profile pages', async () => {
     // Arrange
     const { IconMemory } = await import('../../../daemon/worker/icon-memory.ts');
-    const memory = new IconMemory({ load: async () => undefined, save: async () => undefined });
+    const memory = new IconMemory();
     const client = await connect({ endpoint: 'icons', icons: memory });
 
     // Act

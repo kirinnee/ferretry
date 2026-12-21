@@ -398,14 +398,20 @@ wrong. Measured on a real Chrome 154 (headless and headed alike): 4 of 7 popular
 to a profile (2 more are SVG-only, refused, and 1 names no icon link), 0 of 7 on a later visit, because Chrome's own icon cache
 issues no request; Chrome fetches an implicit `/favicon.ico` in the browser process, where no page event sees it.
 
-**What an identity has shown, it remembers.** Each identity keeps a small memory of icons per origin
-(`state/browsers/icons/<identity>.json`, `0600`, declared in the manifest, at most 500 origins, least recently used
-forgotten first, only icons that passed every check, re-checked when read back). A later page of that origin shows the remembered
-icon with no request at all; a tab shows the globe and its reason only for an origin that identity never showed an icon for. The
-memory is **per identity and never shared** (a stealth or proxied identity's origins reach no other identity), it is **not
-written for or read by a page that is not attested to be in the identity's own profile** (incognito and secure pages), and it lives
-on the daemon's machine even when the identity's Chrome runs on a worker. Nothing deletes an identity's profile today
-(see Identities), so nothing deletes this file either: it goes when that identity's `icons/<identity>.json` is removed.
+**What an identity has shown, it remembers, in RAM only.** Each identity keeps a small memory of icons per origin (at most 500
+origins, least recently used forgotten first, only icons that passed every check). **It is never written to disk**: no file, no
+flush, nothing that could keep a value the status would hide, and it is lost when the daemon restarts, after which a tab shows
+the globe until Chrome loads its icon again. A later page of that origin shows the remembered icon with no request at all; a tab
+shows the globe and its reason only for an origin that identity has not shown an icon for since the daemon started. The memory is
+**per identity and never shared** (a stealth or proxied identity's origins reach no other identity), it is **not written for or read by
+a page that is not attested to be in the identity's own profile** (incognito and secure pages), it is checked with the status's own
+redaction (an icon, or the origin it is kept under, that the status would change is neither kept nor shown), and it lives on the
+daemon's machine even when the identity's Chrome runs on a worker.
+
+**A protected context shows no icon.** Once a native password or one-time code of any length has been typed into a browser
+context, the same decision that withholds PDFs and downloads withholds every tab icon of that context: an icon is opaque
+attacker-chosen bytes that no text mask can judge, so the status carries neither an icon nor a reason and the memory neither
+keeps nor shows one for those pages, until that identity's browser is restarted.
 
 ## Honest limits
 

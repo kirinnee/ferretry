@@ -128,7 +128,7 @@ describe('the status route with an icon that carries a redacted string', () => {
       });
 });
 
-describe('the durable icon memory', () => {
+describe('the icon memory (RAM only)', () => {
   // A real, checked icon (the memory keeps nothing else) whose address carries a string the redaction knows.
   const PNG16 = Buffer.from(
     Uint8Array.from([
@@ -140,57 +140,40 @@ describe('the durable icon memory', () => {
   const KNOWN = CHECKED.slice(30, 42);
   /** The same decision the daemon wires (`admittedBy(kernel.redaction)`) over the same redaction the status route uses. */
   async function memoryAfter(secret: string, favicon: string, url = 'https://a.test/') {
-    const saves: unknown[] = [];
-    const memory = new IconMemory(
-      { load: async () => undefined, save: async document => void saves.push(document) },
-      admittedBy(withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] }))),
-    );
+    const memory = new IconMemory(admittedBy(withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] }))));
     await withRememberedIcons({ pages: [{ id: '1', url, incognito: false, favicon }] }, memory);
-    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
-    return { saves, memory, shown: memory.recall(new URL(url).origin) };
+    return { memory, shown: memory.recall(new URL(url).origin) };
   }
 
-  it('never holds, in memory or on disk, an icon the status would leave out', async () => {
-    const hostile = await memoryAfter(KNOWN, CHECKED);
-    expect(hostile.shown).toBeUndefined();
-    expect(JSON.stringify(hostile.saves)).not.toContain(KNOWN);
-    expect(hostile.saves).toEqual([]);
+  it('never holds an icon the status would leave out', async () => {
+    expect((await memoryAfter(KNOWN, CHECKED)).shown).toBeUndefined();
   });
 
   it('never holds an ordinary icon under an origin the status would mask (the hostname is a known string)', async () => {
-    const hostname = await memoryAfter('secret-host', CHECKED, 'https://secret-host.test/page');
-    expect(hostname.shown).toBeUndefined();
-    expect(JSON.stringify(hostname.saves)).not.toContain('secret-host');
-    expect(hostname.saves.at(-1) ?? { icons: {} }).toEqual({ icons: {} });
+    expect((await memoryAfter('secret-host', CHECKED, 'https://secret-host.test/page')).shown).toBeUndefined();
   });
 
-  it('drops a stored entry from the file at the next flush once the redaction knows a value in it, even for another origin', async () => {
-    const saves: unknown[] = [];
+  it('forgets what it held once the redaction knows a value in it', async () => {
     let secret = 'never-matches-anything';
     const memory = new IconMemory(
-      { load: async () => undefined, save: async document => void saves.push(document) },
-      async pairs => await admittedBy(withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] })))(pairs),
+      async (origin, icon) =>
+        await admittedBy(withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] })))(origin, icon),
     );
     await withRememberedIcons(
       { pages: [{ id: '1', url: 'https://a.test/', incognito: false, favicon: CHECKED }] },
       memory,
     );
-    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
-    expect(JSON.stringify(saves.at(-1))).toContain(CHECKED);
+    expect(memory.recall('https://a.test')).toBe(CHECKED);
     secret = KNOWN;
-    // The page keeps supplying the same icon: it is denied now, and what was stored for it goes at once.
+    // The page keeps supplying the same icon: it is denied now, and what was remembered for it goes.
     await withRememberedIcons(
       { pages: [{ id: '2', url: 'https://a.test/again', incognito: false, favicon: CHECKED }] },
       memory,
     );
-    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
-    expect(JSON.stringify(saves.at(-1))).not.toContain(KNOWN);
-    expect(JSON.stringify(saves.at(-1))).not.toContain('a.test');
+    expect(memory.recall('https://a.test')).toBeUndefined();
   });
 
   it('still remembers an icon nothing would change', async () => {
-    const plain = await memoryAfter(SECRET, CHECKED);
-    expect(plain.shown).toBe(CHECKED);
-    expect(JSON.stringify(plain.saves)).toContain(CHECKED);
+    expect((await memoryAfter(SECRET, CHECKED)).shown).toBe(CHECKED);
   });
 });

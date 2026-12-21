@@ -817,7 +817,7 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
           url: displayUrl(item.url() || 'about:blank', item),
           title: capture.masks(item).text(title).slice(0, MAX_TITLE_CHARS),
           ...challenge,
-          ...iconOfPage(capture.masks(item).holdsAny(), () => faviconOf(item)),
+          ...iconOfPage(capture.binaryHeld(item), () => faviconOf(item)),
         };
       } catch {
         return { ...identity, url: 'about:blank', title: '[capture withheld]' };

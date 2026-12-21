@@ -343,23 +343,6 @@ export const CAPTCHA_SPEND_FILE = defineState({
   schema: CaptchaSpendSchema,
 });
 
-/**
- * One identity's memory of page icons per origin (`icons/<identity>.json`, `0600`): checked `data:` URLs only, at most 500 origins
- * (daemon/worker/icon-memory.ts). One file per identity, never shared: it goes with the identity's own files.
- */
-export const PAGE_ICONS_FILE = defineState({
-  name: 'page-icons',
-  path: 'icons/*.json',
-  store: 'json',
-  format: 1,
-  mode: 0o600,
-  maxBytes: 8 * 1024 * 1024,
-  schema: z.strictObject({ icons: z.record(z.string(), z.string()) }),
-  onDamaged: {
-    narrower: 'that identity shows page icons again as Chrome fetches them; the other identities keep theirs',
-  },
-});
-
 /** The pool entry each identity's last launch used (`proxy-last.json`): what a sticky identity with no named entry keeps to. */
 export const PROXY_LAST_FILE = defineState({
   name: 'proxy-last',
