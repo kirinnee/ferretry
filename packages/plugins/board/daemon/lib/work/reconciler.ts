@@ -65,6 +65,12 @@ const MAX_ORPHANS_PER_PASS = 8;
 /** The steps that may run with the switch off: they only take back what the scheduler already did (or do nothing). */
 const UNGATED: ReadonlySet<Step['step']> = new Set(['wait', 'undo', 'cancel']);
 
+/** What {@link ReconcilerPorts.carrier} saw. */
+export type CarrierView =
+  | { readonly kind: 'idle'; readonly task: Task | undefined }
+  | { readonly kind: 'busy' }
+  | { readonly kind: 'churn' };
+
 /** What the Ferrets reservation of a key says (a slice of Ferrets' `reservationOf`). */
 interface KeyHeld {
   readonly requestId: string;
@@ -118,8 +124,13 @@ export interface ReconcilerPorts {
   readonly told: (ferret: string, message: string, key: string) => Promise<void>;
   /** Makes the ferret's focus the task. */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
-  /** Whether a ferret holds no step of any task except finished ones, and no live round role: it may be released. */
-  readonly idleEverywhere: (ferret: string, except: TaskId) => Promise<boolean>;
+  /**
+   * ONE observation of a carrier and of the task a hand-over (or a release) is about: the task read afresh AND every Work task the ferret holds
+   * (every page of it), at ONE stable Board revision, with the carrier's live round roles read before and again after it. `idle`: it holds no
+   * step of any task except finished ones (and `except`, the task itself), no live round role, and the task is handed back; `busy`: it does
+   * not; `churn`: the board kept changing while it was read, so nothing is known and the effect is not made now.
+   */
+  readonly carrier: (ferret: string, except: TaskId) => Promise<CarrierView>;
   /** Which of these ferrets any Work task names as its assignee (closed, dropped and archived tasks included). */
   readonly assigned: (ferrets: readonly string[]) => Promise<ReadonlySet<string>>;
   /** One Work task's read-decide-write, inside that task's serial section. */
@@ -243,7 +254,7 @@ export class Reconciler {
     };
     switch (intent.kind) {
       case 'start': {
-        const held = await this.keyedHeld(intent.key);
+        const held = await this.keyedHeld(task, intent, live);
         const ferret = this.keyedOf(held);
         const blocker = ferret === 'none' || ferret === 'reserved' ? await this.blockerOf(task) : undefined;
         // A helper that took the task itself before the commit landed already holds it: the start is committed, never undone.
@@ -310,14 +321,28 @@ export class Reconciler {
     }
   }
 
-  /** What Ferrets holds under a start key. A reservation that cannot be read is `unknown`, never "none". */
-  private async keyedHeld(key: string): Promise<KeyHeld | undefined | 'unknown'> {
+  /**
+   * What a start key holds: Ferrets' reservation, or (once Ferrets has swept it, which it does by age while the helper lives on) the launch the
+   * board itself recorded under the key, for as long as that ferret is live. A reservation that cannot be read is `unknown`, never "none".
+   */
+  private async keyedHeld(
+    task: WorkTask,
+    intent: WorkIntent,
+    live: ReadonlySet<string>,
+  ): Promise<KeyHeld | undefined | 'unknown'> {
     try {
-      return await this.ports.ferrets.reservationOf(key);
+      return (await this.ports.ferrets.reservationOf(intent.key)) ?? recordedLaunch(task, intent, live);
     } catch (error) {
-      this.ports.diagnostics.warn(`the reservation of ${key} could not be read: ${wordsOf(error)}`);
+      this.ports.diagnostics.warn(`the reservation of ${intent.key} could not be read: ${wordsOf(error)}`);
       return 'unknown';
     }
+  }
+
+  /** The same, for a step that lets a failed read reject (a commit and an undo are paced by the caller's own catch). */
+  private async keyHeld(task: WorkTask, intent: WorkIntent): Promise<KeyHeld | undefined> {
+    return (
+      (await this.ports.ferrets.reservationOf(intent.key)) ?? recordedLaunch(task, intent, await this.ports.live())
+    );
   }
 
   private keyedOf(held: KeyHeld | undefined | 'unknown'): KeyedFerret {
@@ -414,7 +439,7 @@ export class Reconciler {
           await this.close(task, intent, { kind: 'refused', code: step.code, why: step.why, after: 0 }, tally);
           return 'stop';
         case 'giveUp':
-          // a release the switch held back keeps the intent open: it is made, then the intent closes, once dispatch is on again
+          // a release the switch (or a board that kept changing) held back keeps the intent open: it is made, then the intent closes, once it can be
           if (intent.kind === 'continue' && (await this.release(task, intent, tally)) === 'held') return 'stop';
           await this.close(task, intent, { kind: 'gave-up', why: step.why }, tally);
           return 'stop';
@@ -441,12 +466,16 @@ export class Reconciler {
    * is still held by exactly that one. `undefined` makes no such demand.
    */
   private async admit(task: WorkTask, intent: WorkIntent, step: Step, holder?: string | null): Promise<boolean> {
+    let seen: Task | undefined;
     if (step.step === 'send' || step.step === 'retry') {
       const carrier = intent.ferret;
       if (carrier === undefined || !(await this.ports.live()).has(carrier)) return false;
-      if (!(await this.ports.idleEverywhere(carrier, task.id))) return false;
-    }
-    const fresh = await this.ports.task(task.id);
+      // the carrier's whole holding and the task are ONE observation (the same one a release makes); anything but idle makes no effect now
+      const view = await this.ports.carrier(carrier, task.id);
+      if (view.kind !== 'idle') return false;
+      seen = view.task;
+    } else seen = await this.ports.task(task.id);
+    const fresh = seen;
     if (fresh === undefined || !isWorkTask(fresh)) return false;
     const held = fresh.work.intent;
     if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return false;
@@ -553,7 +582,7 @@ export class Reconciler {
 
   /** The ferret a commit gives the task to: the start key's, the carrier or the lead. */
   private async assignee(task: WorkTask, intent: WorkIntent): Promise<string | undefined> {
-    if (intent.kind === 'start') return (await this.ports.ferrets.reservationOf(intent.key))?.ferret;
+    if (intent.kind === 'start') return (await this.keyHeld(task, intent))?.ferret;
     return intent.ferret ?? (intent.kind === 'lead' ? await this.ports.leadOf(task) : undefined);
   }
 
@@ -680,13 +709,25 @@ export class Reconciler {
 
   /** Stops the ferret the key names, and closes the intent once it is no longer live. */
   private async undo(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<Went> {
-    const held = await this.ports.ferrets.reservationOf(intent.key);
+    const held = await this.keyHeld(task, intent);
     if (held === undefined || held.state !== 'launched') return 'again';
+    // The intent and the task are read AGAIN after the reservation, right before the stop: a helper that took its own task meanwhile is the task's
+    // holder now and is never undone (a current claim overrides whatever made the undo due), and an intent that closed meanwhile owes nothing.
+    const fresh = await this.ports.task(task.id);
+    if (fresh === undefined || !isWorkTask(fresh)) return 'again';
+    const open = fresh.work.intent;
+    if (open === undefined || open.id !== intent.id || open.outcome !== undefined) return 'again';
+    if (fresh.assignee === held.ferret) {
+      // still wanted: the next look commits it; no longer wanted: it stays the task's own helper and the intent has nothing left to undo
+      if (this.readyRow(fresh)) return 'again';
+      await this.close(task, intent, { kind: 'cancelled', why: 'the ferret took the task itself' }, tally);
+      return 'stop';
+    }
     const why = `${formatTaskRef({ id: task.id })} changed while the ferret started on it`;
     await this.ports.ferrets.stop(held.ferret, 'now', why);
     tally.stopped.push({ task: task.id, ferret: held.ferret, why });
     tally.freed = true;
-    const after = await this.ports.ferrets.reservationOf(intent.key).catch(() => undefined);
+    const after = await this.keyHeld(task, intent).catch(() => undefined);
     return after?.state === 'launched' ? 'stop' : 'again';
   }
 
@@ -695,11 +736,14 @@ export class Reconciler {
     const carrier = intent.ferret;
     if (carrier === undefined || !(await this.ports.live()).has(carrier)) return 'done';
     if (carrier === (await this.ports.leadOf(task)) || !(await this.ports.ferrets.isHelper(carrier))) return 'done';
-    if (!(await this.ports.idleEverywhere(carrier, task.id))) return 'done';
-    // The task is read AGAIN after the carrier's facts (the same open intent, and not given to the carrier meanwhile: `idleEverywhere` exempts
-    // THIS task), and then the switch, with nothing awaited between them and the stop: a ferret nobody launched is never stopped under a switch
-    // that went off, nor while a person has just handed it this very task.
-    const fresh = await this.ports.task(task.id);
+    // The SAME observation a hand-over is admitted by: the task (the same open intent, and not given to the carrier meanwhile: the holdings
+    // exempt THIS task) and everything the carrier holds, at one stable revision with its roles read around it. A board that kept changing
+    // keeps the intent open (nothing is known, so nothing is stopped); then the switch, with nothing awaited between it and the stop: a ferret
+    // nobody launched is never stopped under a switch that went off, nor while a person has just handed it this very task.
+    const view = await this.ports.carrier(carrier, task.id);
+    if (view.kind === 'churn') return 'held';
+    if (view.kind === 'busy') return 'done';
+    const fresh = view.task;
     if (fresh === undefined || !isWorkTask(fresh)) return 'done';
     const held = fresh.work.intent;
     if (held === undefined || held.id !== intent.id || held.outcome !== undefined || fresh.assignee === carrier)
@@ -820,13 +864,23 @@ export class Reconciler {
   }
 }
 
-/** The record of what the scheduler launched, with one more launch: a key names one ferret, and the newest sixteen are kept. */
+/**
+ * The record of what the scheduler launched, with one more launch: a (key, ferret) pair is kept once, and a ferret under another pair is NEVER dropped
+ * by this one (a launch replayed after Ferrets swept its reservation is a different ferret under the same key, and the first may still live): only
+ * the sweep forgets a ferret, once it is verified ended. The newest sixteen are kept.
+ */
 const withHelper = (
   held: readonly { readonly key: string; readonly ferret: string }[] | undefined,
   key: string,
   ferret: string,
 ): { readonly key: string; readonly ferret: string }[] =>
-  [...(held ?? []).filter(each => each.key !== key), { key, ferret }].slice(-MAX_HELPERS);
+  [...(held ?? []).filter(each => each.key !== key || each.ferret !== ferret), { key, ferret }].slice(-MAX_HELPERS);
+
+/** The launch the board recorded under a start's key whose ferret is still live: what Ferrets forgets after its reservation is swept. */
+const recordedLaunch = (task: WorkTask, intent: WorkIntent, live: ReadonlySet<string>): KeyHeld | undefined => {
+  const named = (task.work.helpers ?? []).filter(each => each.key === intent.key && live.has(each.ferret)).at(-1);
+  return named === undefined ? undefined : { requestId: intent.key, ferret: named.ferret, state: 'launched' };
+};
 
 /** The start keys and the ferret ids the open intents among these tasks name. */
 const namedBy = (

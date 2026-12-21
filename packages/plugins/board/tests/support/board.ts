@@ -420,7 +420,8 @@ export class MemoryBoardStore implements BoardStore {
       [...this.cards.values()].filter(
         task => ferrets.includes(task.owner) || (task.assignee !== null && ferrets.includes(task.assignee)),
       ),
-      page,
+      // the SQLite store never answers more than fifty
+      { ...page, limit: Math.min(page.limit, 50) },
     );
   }
 

@@ -259,7 +259,7 @@ const check = (world: World, where: string, checked: { calls: number }): void =>
 /** The checks that hold once the world has been left alone: nothing is owed, nothing is orphaned. */
 const quiescent = (world: World, where: string, finished: boolean, before?: ReturnType<typeof slotsHeld>): void => {
   // (c) the places held are within the cap in force, or within what the scope held when the quiet phase began: the quiet phase never grows a scope past it
-  const held = slotsHeld(world);
+  const held = slotsHeld(world, true);
   for (const [project, ferrets] of held.byProject) {
     const allowed = Math.max(projectCapOf(world.knobs.caps, project), before?.byProject.get(project)?.size ?? 0);
     expect(
@@ -417,12 +417,12 @@ describe('the invariant under random ticks, faults and crashes (model test)', ()
     }
     // quiescence: the world is left alone, with the switch as it was left and as it is turned on
     world.knobs.on = chance() < 0.5;
-    const beforeQuiet = slotsHeld(world);
+    const beforeQuiet = slotsHeld(world, true);
     await quietly(world, 5, chance);
     check(world, `seed ${String(seed)} quiet`, checked);
     quiescent(world, `seed ${String(seed)} quiet (switch ${world.knobs.on ? 'on' : 'off'})`, false, beforeQuiet);
     world.knobs.on = true;
-    const beforeOn = slotsHeld(world);
+    const beforeOn = slotsHeld(world, true);
     await quietly(world, 6, chance);
     check(world, `seed ${String(seed)} on`, checked);
     quiescent(world, `seed ${String(seed)} on`, true, beforeOn);
@@ -449,7 +449,7 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
   const run = async (crashAt: number | undefined, mode: FaultMode): Promise<{ world: World; calls: number }> => {
     const world = fresh({ tasks: board(), live: LIVE, caps: { project: 6, machine: 8 } });
     const checked = { calls: 0 };
-    const initial = slotsHeld(world);
+    const initial = slotsHeld(world, true);
     if (crashAt !== undefined) world.knobs.fault = (_name, n) => (n === crashAt ? mode : 'none');
     await world.run();
     const calls = world.counter;
@@ -486,5 +486,40 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
         const crashed = await run(point, mode);
         expect(shape(crashed.world)).toBe(shape(clean.world));
       }
+  });
+});
+
+describe('4059 r1 GPT 4: the quiescence cap oracle counts a start that holds its place by its key before any ferret exists', () => {
+  const reservedWorld = (caps: { project: number; machine: number }): World =>
+    buildWorld({
+      tasks: [top(), child('F2', { intent: { id: 1, kind: 'start', key: 'work:F2:1', config: 'x', attempt: 0 } })],
+      caps,
+      on: false,
+    });
+
+  test('an open, unlaunched start holds one place in its project and on the machine', () => {
+    const held = slotsHeld(reservedWorld({ project: 1, machine: 1 }), true);
+    expect([held.byProject.get(PROJECT_ID)?.size ?? 0, held.machine.size]).toEqual([1, 1]);
+  });
+
+  test('the at-start check leaves reservations out: the start being made is itself one', () => {
+    const held = slotsHeld(reservedWorld({ project: 1, machine: 1 }));
+    expect([held.byProject.get(PROJECT_ID)?.size ?? 0, held.machine.size]).toEqual([0, 0]);
+  });
+
+  test('over a zero cap the oracle fails; within the cap, or within what the quiet phase began with, it holds', () => {
+    const over = reservedWorld({ project: 0, machine: 0 });
+    expect(() => quiescent(over, 'zero cap', false)).toThrow();
+    expect(() => quiescent(reservedWorld({ project: 1, machine: 1 }), 'cap one', false)).not.toThrow();
+    expect(() => quiescent(over, 'lowered under it', false, slotsHeld(over, true))).not.toThrow();
+  });
+
+  test('a start that launched is counted once, as its ferret, never as a ferret and a reservation', () => {
+    const world = reservedWorld({ project: 1, machine: 1 });
+    world.live.add('h-1');
+    world.minted.set('work:F2:1', 'h-1');
+    const held = slotsHeld(world, true);
+    expect([...(held.byProject.get(PROJECT_ID) ?? [])]).toEqual(['h-1']);
+    expect([...held.machine]).toEqual(['h-1']);
   });
 });

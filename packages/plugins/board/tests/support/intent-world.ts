@@ -153,9 +153,13 @@ export const projectCapOf = (caps: WorldCaps, project: string): number => caps.b
 /**
  * The places held right now: each ferret that holds a task (a live assignee), each live round role and each live ferret an open start named,
  * per project and across the machine. One count for the per-start cap check and for the quiescence cap check of the model.
+ *
+ * `reserved` also counts an open start that has launched nothing live (it holds its place by its KEY before the ferret exists), once, and never
+ * on top of the live launch of the same key. The per-start check leaves them out (the start being made is itself one); the quiescence check counts them.
  */
 export const slotsHeld = (
   world: Pick<World, 'rows' | 'roles' | 'live' | 'minted'>,
+  reserved = false,
 ): { readonly byProject: ReadonlyMap<string, ReadonlySet<string>>; readonly machine: ReadonlySet<string> } => {
   const byProject = new Map<string, Set<string>>();
   const machine = new Set<string>();
@@ -169,6 +173,8 @@ export const slotsHeld = (
     const intent = task.work?.intent;
     const ferret = intent === undefined || intent.outcome !== undefined ? undefined : world.minted.get(intent.key);
     if (ferret !== undefined && world.live.has(ferret)) hold(task.projectId, ferret);
+    else if (reserved && intent?.kind === 'start' && intent.outcome === undefined)
+      hold(task.projectId, `key:${intent.key}`);
   }
   for (const role of world.roles) if (world.live.has(role.ferret)) hold(role.project, role.ferret);
   return { byProject, machine };
@@ -244,7 +250,19 @@ export const buildWorld = (options: WorldOptions): World => {
     rows: () => [...store.cards.values()],
   };
   const seenEpoch = new Map<string, number>();
+  /** How many starts replayed under a key Ferrets had swept (each launches a new ferret and leaves the first alive). */
+  let reminted = 0;
   let faultEpoch = 0;
+
+  /**
+   * The world changes in the middle of a tick (a person edits a card): every card it writes is a write of the board, which moves the change counter
+   * the way every card write does, so a read that rests on one stable revision sees it.
+   */
+  const perturb = (name: string): void => {
+    const before = new Map(store.cards);
+    world.knobs.perturb?.(name, world.counter);
+    for (const [id, card] of store.cards) if (before.get(id) !== card) store.feed.push({ id, tombstone: false });
+  };
 
   /** Every port call goes through here: it can throw, die before, or die after. A dead process answers nothing and logs nothing. */
   const port = async <T>(
@@ -254,7 +272,7 @@ export const buildWorld = (options: WorldOptions): World => {
   ): Promise<T> => {
     if (world.dead) throw new Crash('the process is dead');
     world.counter += 1;
-    world.knobs.perturb?.(name, world.counter);
+    perturb(name);
     noteDue();
     const mode = world.knobs.fault(name, world.counter);
     if (mode === 'throw') {
@@ -358,6 +376,8 @@ export const buildWorld = (options: WorldOptions): World => {
           each =>
             each.intent.kind === 'start' &&
             world.minted.get(each.intent.key) === ferret &&
+            // a helper that holds the task NOW is never undone: a current claim overrides an undo that was due earlier in the tick
+            each.task.assignee !== ferret &&
             (dueNow(each.task, each.intent) || dueSeen.has(`${String(world.tick)} ${each.intent.key}`)),
         )
       )
@@ -415,7 +435,10 @@ export const buildWorld = (options: WorldOptions): World => {
           faultEpoch += 1;
           return { ok: false as const, error: { reason: world.knobs.startRefuses } };
         }
-        const ferret = world.minted.get(call.requestId) ?? `h-${String(world.minted.size + 1)}`;
+        const swept = world.expired.delete(call.requestId);
+        if (swept) world.minted.delete(call.requestId);
+        const ferret =
+          world.minted.get(call.requestId) ?? `h-${String(world.minted.size + 1 + (swept ? ++reminted : 0))}`;
         world.minted.set(call.requestId, ferret);
         if (!world.ends.has(ferret)) {
           world.live.add(ferret);
@@ -540,7 +563,7 @@ export const buildWorld = (options: WorldOptions): World => {
       // the carrier's held-tasks read is a point a directed test can change the world at (no fault of its own, and told only when asked)
       if (property === 'ferretPage')
         return (...args: unknown[]) => {
-          if (world.knobs.pageReads) world.knobs.perturb?.('store.ferretPage', world.counter);
+          if (world.knobs.pageReads) perturb('store.ferretPage');
           return (value as (...a: unknown[]) => unknown).apply(target, args);
         };
       return (value as (...args: unknown[]) => unknown).bind(target);
