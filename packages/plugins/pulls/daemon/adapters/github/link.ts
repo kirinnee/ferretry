@@ -13,14 +13,22 @@ interface LinkValue {
 /** RFC 9110 `tchar`: what a token (a parameter's name, or an unquoted value) is made of. */
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 
+/**
+ * RFC 3986 `URI-reference`, checked to the character: unreserved, reserved and percent-escaped octets only (so no space, control
+ * character, non-ASCII, `"`, `<`, `>`, backslash, `^`, backtick, `{`, `|` or `}`, and no `%` without two hex digits), and at most one `#`.
+ */
+const URI_REFERENCE = /^(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/?#[\]]|%[0-9A-Fa-f]{2})*$/u;
+const isUriReference = (text: string): boolean => URI_REFERENCE.test(text) && text.split('#').length <= 2;
+
 const isOws = (char: string | undefined): boolean => char === ' ' || char === '\t';
 
 /**
  * Parse a `Link` header the way RFC 8288 §3 writes it: `<target>` then any number of `;` parameters, each a token with an
  * optional `=` and a token or a quoted string, spaces and tabs allowed around the `;` and the `=`, the links separated by `,`.
  * `rel` is read from the FIRST `rel` parameter of a link (later ones are ignored, §3.3), bare or quoted, and may name several
- * relation types separated by spaces. Anything the grammar does not allow is `undefined`: a header that is not entirely understood is
- * never partly believed.
+ * relation types separated by spaces. Every link-value must be whole (§3.1, §3.3): a valid URI-reference and a `rel` that names at
+ * least one relation. Anything the grammar does not allow, and any link-value without a `rel` or with an invalid URI-reference
+ * (even one of another relation), is `undefined`: a header that is not entirely understood is never partly believed.
  */
 function parseLinks(header: string): readonly LinkValue[] | undefined {
   const links: LinkValue[] = [];
@@ -40,6 +48,7 @@ function parseLinks(header: string): readonly LinkValue[] | undefined {
     const close = header.indexOf('>', at + 1);
     if (close < 0) return undefined;
     const target = header.slice(at + 1, close);
+    if (!isUriReference(target)) return undefined;
     at = close + 1;
     let rels: readonly string[] | undefined;
     for (;;) {
@@ -86,7 +95,9 @@ function parseLinks(header: string): readonly LinkValue[] | undefined {
           .filter(each => each !== '')
           .map(each => each.toLowerCase());
     }
-    links.push({ target, rels: rels ?? [] });
+    // §3.3: `rel` is REQUIRED, and names at least one relation type.
+    if (rels === undefined || rels.length === 0) return undefined;
+    links.push({ target, rels });
   }
 }
 

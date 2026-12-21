@@ -40,11 +40,7 @@ describe('nextPage: a Link header read per RFC 8288', () => {
       ',',
       `<${P2}>; rel="prev"`,
       `<${P2}>; rel="nextish"`,
-      `<${P2}>; rel=""`,
-      `<${P2}>; rel`,
-      `<${P2}>; title="next"`,
       `<${P2}>; rel="prev"; rel="next"`,
-      `<${P2}>`,
     ])
       expect({ link, page: nextPage(link) }).toEqual({ link, page: NONE });
   });
@@ -68,6 +64,45 @@ describe('nextPage: a Link header read per RFC 8288', () => {
       `<${P2}>; title=(x); rel="next"`,
     ])
       expect({ link, page: nextPage(link) }).toEqual({ link, page: BAD });
+  });
+
+  test('is bad for a link-value that is not whole: no rel (or an empty one) or an invalid URI reference, even beside a good next link', () => {
+    for (const link of [
+      `<${P2}>`,
+      `<${P2}>; title="next"`,
+      `<${P2}>; rel=""`,
+      `<${P2}>; rel`,
+      `<${P2}>; rel=" "`,
+      `<${P2}>; rel="next", <https://api.github.com/x?page=1>`,
+      `<https://api.github.com/x?page=1>; title="a", <${P2}>; rel="next"`,
+      `<${P2}>; rel="next", <https://api.github.com/x?page=1>; rel`,
+      '<https://api.github.com/a b>; rel="prev"',
+      '<https://api.github.com/a b>; rel="next"',
+      '<https://api.github.com/{x}>; rel="prev"',
+      '<https://api.github.com/a|b>; rel="prev"',
+      '<https://api.github.com/a\\b>; rel="prev"',
+      '<https://api.github.com/a"b>; rel="prev"',
+      '<https://api.github.com/a\u0001b>; rel="prev"',
+      '<https://api.github.com/é>; rel="prev"',
+      '<https://api.github.com/a%zz>; rel="prev"',
+      '<https://api.github.com/a%2>; rel="prev"',
+      '<https://api.github.com/a#b#c>; rel="prev"',
+      `<${P2}>; rel="next", <https://api.github.com/a b>; rel="prev"`,
+    ])
+      expect({ link, page: nextPage(link) }).toEqual({ link, page: BAD });
+  });
+
+  test('a valid URI reference of any other relation is fine: relative, with a fragment, escapes or sub-delims', () => {
+    for (const target of [
+      '/relative?page=2',
+      'x',
+      '',
+      '?q=1',
+      '#frag',
+      'https://api.github.com/a%20b?x=(1)&y=[2]#f',
+      'https://api.github.com/a,b;c=d@e:f',
+    ])
+      expect({ target, page: nextPage(`<${target}>; rel="prev"`) }).toEqual({ target, page: NONE });
   });
 
   test('is bad for two next links, and for a next link it cannot follow', () => {

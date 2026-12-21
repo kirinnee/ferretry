@@ -340,6 +340,12 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
       `<${PAGE2}>; rel="next", <${PAGE2}>; rel="next"`,
       `</relative?page=2>; rel="next"`,
       `<http://api.github.com/x?page=2>; rel="next"`,
+      // A link-value that is not whole: no rel, an empty rel, or an invalid URI reference, beside a good next link
+      `<${PAGE2}>; rel="next", <https://api.github.com/x?page=1>`,
+      `<https://api.github.com/x?page=1>; title="prev", <${PAGE2}>; rel="next"`,
+      `<${PAGE2}>; rel="next", <https://api.github.com/x?page=1>; rel=""`,
+      `<${PAGE2}>; rel="next", <https://api.github.com/a b>; rel="prev"`,
+      `<https://api.github.com/a%zz>; rel="prev", <${PAGE2}>; rel="next"`,
     ]) {
       const { w } = linking(link);
       expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: undefined });
@@ -355,6 +361,19 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
     }));
     const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
     expect(result?.outcome).toBe('unknown');
+  });
+
+  test('a link-value without a rel, or with an invalid URI reference, on the branch’s own PR list: the branch is unknown', async () => {
+    for (const link of [
+      '<https://api.github.com/repos/octo/demo/pulls?page=2>',
+      '<https://api.github.com/repos/octo/demo/pulls?page=2>; title="next"',
+      '<https://api.github.com/repos/octo/demo/pulls?page=2>; rel="prev", <https://api.github.com/a b>; rel="next"',
+    ]) {
+      const w = world();
+      w.github.on('GET', '/repos/octo/demo/pulls', () => ({ status: 200, body: [], headers: { link } }));
+      const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
+      expect({ link, outcome: result?.outcome }).toEqual({ link, outcome: 'unknown' });
+    }
   });
 
   test('follows the next page of the branch’s own PR list spelled with spaces around the relation', async () => {
