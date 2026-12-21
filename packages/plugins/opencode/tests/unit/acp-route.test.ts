@@ -84,6 +84,8 @@ function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {})
     async records(_ferret, limit) {
       return options.runs === true ? RECORDS.slice(-limit) : [];
     },
+    written: async () => undefined,
+    recordFile: async (ferret: string) => `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
     draft: () => (options.runs === true ? { id: 'f1:1', text: 'wri' } : undefined),
   };
   return { api, trusted, environment };

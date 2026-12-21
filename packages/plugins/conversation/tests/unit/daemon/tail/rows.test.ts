@@ -4,7 +4,7 @@ import { InstantSchema } from '@ferretry/std';
 import { jsonBytes, pageOf, ROW_MAX_BYTES, rowOf } from '../../../../daemon/lib/tail/rows.ts';
 import { record } from './support.ts';
 
-const gap = (text: string | undefined) => record(3, { recordId: 'gap:reconnect:abc', kind: 'turn', text });
+const gap = (text: string | undefined, id = 'gap:reconnect:abc') => record(3, { recordId: id, kind: 'turn', text });
 
 describe('rowOf', () => {
   test('a record is a row with its id, kind, words, tool and time', () => {
@@ -93,17 +93,27 @@ describe('rowOf', () => {
 
   test('missing records are a gap row that says why, and what stands in for them', () => {
     expect(rowOf(gap('gap:reconnect'))).toEqual({ id: 'gap:reconnect:abc', kind: 'gap', reason: 'reconnect' });
-    expect(rowOf(gap('gap:too-large:r9'))).toEqual({
-      id: 'gap:reconnect:abc',
+    expect(rowOf(gap('gap:too-large:r9', 'gap:too-large:abc'))).toEqual({
+      id: 'gap:too-large:abc',
       kind: 'gap',
       reason: 'too-large',
       filledBy: 'r9',
     });
   });
 
-  test('a turn record is a gap only when both its id and its words say so', () => {
-    expect(rowOf(gap('gap:unheard-of')).kind).toBe('turn');
-    expect(rowOf(gap(undefined)).kind).toBe('turn');
+  test('a gap stays a gap whatever sentence the tail gave it as its words: the id and the kind say it, never a token in the text', () => {
+    const said = gap('the end of the earlier transcript could not be read', 'gap:source-rotated:0f3a');
+    expect(rowOf(said)).toEqual({ id: 'gap:source-rotated:0f3a', kind: 'gap', reason: 'source-rotated' });
+    expect(rowOf(gap(undefined, 'gap:reconnect:abc'))).toEqual({
+      id: 'gap:reconnect:abc',
+      kind: 'gap',
+      reason: 'reconnect',
+    });
+  });
+
+  test('a turn record is a gap only when its kind and the tail’s own id say so', () => {
+    expect(rowOf(gap('gap:reconnect', 'gap:unheard-of:abc')).kind).toBe('turn');
+    expect(rowOf(gap('gap:reconnect', 'gap:reconnect')).kind).toBe('turn');
     expect(rowOf(record(1, { kind: 'turn', text: 'gap:reconnect' })).kind).toBe('turn');
     expect(rowOf(record(1, { recordId: 'gap:reconnect:abc', text: 'gap:reconnect' })).kind).toBe('assistant-text');
   });

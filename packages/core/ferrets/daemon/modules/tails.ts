@@ -86,6 +86,7 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
   // A tail send: the Tail host announces an attempt and this puts it on the channel (the Mailbox registers how).
   const delivery = createTailDeliveryListener({ newId });
   const supervisor = createTailSupervisor({
+    clock: kernel.clock,
     mirror,
     roster,
     peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,

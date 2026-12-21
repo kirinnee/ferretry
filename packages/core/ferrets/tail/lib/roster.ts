@@ -80,6 +80,8 @@ export function createTailRoster(source: RosterSource): TailRoster {
         file: found.file,
         ...(found.format === undefined ? {} : { format: found.format }),
         ...(found.session === undefined ? {} : { session: found.session }),
+        // A function never moves the signature (it is not JSON): only the file or its format does.
+        ...(found.settled === undefined ? {} : { settled: found.settled }),
       });
     }
     const moved = JSON.stringify(next);

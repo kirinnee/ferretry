@@ -13,7 +13,7 @@ import {
   type RuntimeChannel,
   type HarnessRuntimeDescriptor,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, type HarnessConfig, OPENCODE_SESSIONS, OPENCODE_TAIL_FORMAT } from '../contract/index.ts';
 import {
@@ -228,12 +228,12 @@ export function opencodeHarness(
       }
     },
     screenReader: opencodeScreen,
-    // The database a pane ferret's session lives in, for the Tail host to read read-only. A ferret on the ACP runner has its own
-    // record feed (that tail names it), and one with no proved session names nothing. NOT `transcriptStamp`: today's live readout
-    // would then read a file it has no reader for.
+    // What the Tail reads: over ACP the runner's record file (with the settle it asks when the ferret leaves it), else the database a
+    // pane ferret's session lives in, read read-only by the Tail host; one with no proved session names nothing. NOT
+    // `transcriptStamp`: today's live readout would then read a file it has no reader for.
     tailFile: async ferret => {
       try {
-        if (await runsOnAcp(ferret)) return undefined;
+        if (await runsOnAcp(ferret)) return await acpTailFile(acp(), ferret);
         const bound = await kernel.state.read(OPENCODE_SESSIONS, ferret);
         if (!bound.ok || bound.value === undefined) return undefined;
         return {

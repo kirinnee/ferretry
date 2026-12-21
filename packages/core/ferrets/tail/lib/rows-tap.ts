@@ -335,6 +335,8 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       }
     },
     drain,
+    // Another reader takes this session over: what the database still holds is read first, and a drain that was not whole is asked again.
+    retire: async () => await drain(),
     state: () => state,
     unreleased: () => unreleased,
     // Settled means the looks are over AND the file is let go (a close that failed is still a close).

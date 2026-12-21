@@ -57,6 +57,9 @@ function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {})
       return options.runs === false ? [] : RECORDS.slice(-limit);
     },
     draft: () => (options.runs === false ? undefined : { id: 'f1:1', text: 'wri' }),
+    written: async () => undefined,
+    recordFile: async ferret =>
+      options.runs === false ? undefined : `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
   };
   return { api, trusted, environment, sent };
 }
@@ -437,8 +440,26 @@ describe('Kiro on the harness kit', () => {
     expect((f.harness as typeof f.harness & TailFileHarness).tailFile).toBeDefined();
     expect(f.harness.transcriptStamp).toBeUndefined();
     expect(f.harness.transcriptTail).toBeUndefined();
-    // No launch bound yet: nothing to name.
-    expect(await (f.harness as typeof f.harness & TailFileHarness).tailFile?.(f.spec.ferret)).toBeUndefined();
+    // No launch bound yet and no runner: nothing to name.
+    const none = await fixture({ noAcp: true });
+    expect(await (none.harness as typeof none.harness & TailFileHarness).tailFile?.(none.spec.ferret)).toBeUndefined();
+    await none.host.stop();
+    await f.host.stop();
+  });
+
+  test('a ferret on the ACP runner names the runner’s record file and its format, a pane ferret names its own session file, never both', async () => {
+    const acp = await fixture({ route: 'acp' });
+    expect(await (acp.harness as typeof acp.harness & TailFileHarness).tailFile?.(acp.spec.ferret)).toMatchObject({
+      file: `/state/acp/transcripts/${acp.spec.ferret}.0123456789abcdef.jsonl`,
+      format: 'acp-v1',
+    });
+    await acp.host.stop();
+    // A runner that runs nothing of this ferret has no file to name, and the pane's session is not named as a stand-in.
+    const stranger = await fixture({ route: 'acp', acpRuns: false });
+    expect(
+      await (stranger.harness as typeof stranger.harness & TailFileHarness).tailFile?.(stranger.spec.ferret),
+    ).toBeUndefined();
+    await stranger.host.stop();
   });
 
   test('a start skips approvals, names the model, relocates every Kiro path into the ferret home and records no conversation', async () => {

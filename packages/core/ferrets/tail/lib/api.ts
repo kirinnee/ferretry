@@ -67,6 +67,8 @@ export const AttachSchema = z.object({
   format: z.string().min(1).max(64).optional(),
   /** Set when `file` is a database: the session of it this ferret is in. */
   session: z.string().min(1).max(256).optional(),
+  /** The file the ferret leaves was not said to be written to its end in time: the switch writes a gap for what may be missing. */
+  unsettled: z.literal(true).optional(),
 });
 export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });

@@ -3,6 +3,7 @@
  * atomically saves source-specific progress, staged registers and provenance. An append carries only the previous
  * transcript checkpoint: a crash or failed batch can replay rows by id, but never skip an earlier failure.
  */
+import { randomBytes } from 'node:crypto';
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
 import { type Result, epochMs, err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
@@ -31,7 +32,7 @@ import {
 } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
-import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
+import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
@@ -42,6 +43,11 @@ const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const cursorSchema = z.string().max(16 * 1024);
 const checkpointSchema = z.object({
   version: z.literal(1),
+  /** This ferret's own random salt for its tool call ids ({@link correlationOf}): no secret, and never a raw id. */
+  salt: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/u)
+    .optional(),
   selection: offsetSchema.optional(),
   transcriptOffset: offsetSchema,
   sources: z.record(
@@ -52,6 +58,8 @@ const checkpointSchema = z.object({
       identity: z.string().max(128).optional(),
       reader: z.string().max(4096).optional(),
       file: z.string().max(4096).optional(),
+      /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
+      reads: z.string().max(160).optional(),
       discarding: z.boolean().optional(),
     }),
   ),
@@ -127,6 +135,8 @@ export interface TailRuntimeDeps<E> {
   readonly ferret: FerretId;
   readonly boot: string;
   readonly translator: Translator<E>;
+  /** Names the translator (`harness:x` or `format:y`): saved with every file read with it. */
+  readonly reads?: string;
   readonly masker: Masker;
   readonly log: Pick<TailLogWriter, 'append' | 'checkpoint'>;
   readonly channel: Pick<HarnessChannel, 'deliver'>;
@@ -140,6 +150,8 @@ export interface TailRuntimeDeps<E> {
   readonly remember?: number;
   /** How long progress that stored no row waits for company before it is saved; 0 saves it with every input. Default {@link CHECKPOINT_COALESCE_MS}. */
   readonly checkpointEveryMs?: number;
+  /** A new salt for a ferret whose checkpoint names none (tests make it fixed). */
+  readonly mintSalt?: () => string;
 }
 
 export type IngestFailure =
@@ -175,6 +187,8 @@ export interface TailRuntime<E> extends SendPort {
   cursor(source: 'protocol'): string | undefined;
   /** What the tap that reads `protocol` input last saved beside the cursor (see `SourceInput.reader`): never part of the translator's cursor. */
   reader(source: 'protocol'): string | undefined;
+  /** Who read that file ({@link TailRuntimeDeps.reads}), when the checkpoint says. */
+  currentReads(): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
   select(file: string): Promise<Result<void, IngestFailure>>;
   /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
@@ -254,7 +268,7 @@ function textsToMask(out: TranslatorOutput, next: string, unreadable = false): s
   if (unreadable) texts.push(SOURCE_UNREADABLE_TEXT);
   for (const record of out.records) {
     if (record.text !== undefined) texts.push(record.text);
-    if (record.tool !== undefined) texts.push(record.tool.name);
+    if (record.tool !== undefined) texts.push(record.tool.name, record.tool.id);
     // The words an app's reference stores, and the key of each send proof, are masked too: a masker that must be told first is told them.
     const app = recordFieldsOf({ app: record.app }).app;
     if (app !== undefined) texts.push(...appWords(app));
@@ -270,6 +284,10 @@ function textsToMask(out: TranslatorOutput, next: string, unreadable = false): s
 }
 
 export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
+  /** This reader's own entry: another translator's cursor means nothing to this one. */
+  const mine = <S extends { readonly reads?: string | undefined }>(entry: S | undefined): S | undefined =>
+    entry === undefined || entry.reads === undefined || entry.reads === deps.reads ? entry : undefined;
+  const reading = deps.reads === undefined ? {} : { reads: deps.reads };
   const limits = deps.limits ?? LANE_LIMITS;
   const lanes = createLanes({
     clock: deps.clock,
@@ -319,6 +337,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     }
   }
 
+  // Every tool id of this ferret is keyed by ONE salt that its checkpoint keeps; a checkpoint without one gets one now.
+  const salt = checkpoint.salt ?? (deps.mintSalt ?? ((): string => randomBytes(16).toString('hex')))();
+  checkpoint = { ...checkpoint, salt };
+  const correlate = deps.translator.toolIds === 'opaque' ? (id: string): string => id : correlationOf(salt);
+
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
   let flushTimer: Cancel | undefined;
@@ -357,17 +380,26 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     flushTimer ??= deps.clock.after(milliseconds(deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS), () => void flush());
   };
 
-  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
-    const current = Object.entries(checkpoint.sources)
+  /** The newest transcript entry: the file selected now. */
+  const selectedSource = () =>
+    Object.entries(checkpoint.sources)
       .filter(([name]) => isTranscriptKey(name))
-      .at(-1)?.[1].file;
-    if (current === file) return ok(undefined);
+      .at(-1)?.[1];
+  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
+    const current = selectedSource();
+    if (current?.file === file && mine(current) !== undefined) return ok(undefined);
     const key = transcriptKey(file);
     const held = checkpoint.sources[key];
-    const selected = { ...(held ?? { offset: 0, cursor: '' }), file };
+    const selected = {
+      ...(held ?? { offset: 0, cursor: '' }),
+      ...(mine(held) === undefined ? { cursor: '' } : {}),
+      file,
+      ...reading,
+    };
     const next = withinBudget(
       {
         version: 1,
+        salt,
         selection: (checkpoint.selection ?? 0) + 1,
         transcriptOffset: selected.offset,
         sources: withSource(checkpoint.sources, key, selected),
@@ -480,10 +512,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const reader = source.source === 'protocol' ? (source.reader ?? held?.reader) : undefined;
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
-    const previous = Object.entries(checkpoint.sources)
-      .filter(([name]) => isTranscriptKey(name))
-      .at(-1)?.[1].cursor;
-    const cursor = input.cursor ?? held?.cursor ?? (source.source === 'transcript' ? previous : undefined);
+    const previous = mine(selectedSource())?.cursor;
+    const cursor = input.cursor ?? mine(held)?.cursor ?? (source.source === 'transcript' ? previous : undefined);
     if (cursor !== undefined && !(await prepared(deps.masker, cursorStrings(cursor) ?? [])))
       return err({ kind: 'masks-unavailable' });
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
@@ -525,6 +555,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const next: Checkpoint = withinBudget(
       {
         version: 1,
+        salt,
         ...(checkpoint.selection === undefined ? {} : { selection: checkpoint.selection }),
         transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
         sources: withSource(checkpoint.sources, key, {
@@ -532,7 +563,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
           ...(reader === undefined ? {} : { reader }),
-          ...(source.source === 'transcript' ? { file: source.file } : {}),
+          ...(source.source === 'transcript' ? { file: source.file, ...reading } : {}),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
             : {}),
@@ -596,7 +627,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     ].map(record =>
       shorten(
         withSent(
-          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript')),
+          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript'), correlate),
           proofOf.get(record.recordId),
         ),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
@@ -685,10 +716,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     },
     cursor: source => checkpoint.sources[source]?.cursor,
     reader: source => checkpoint.sources[source]?.reader,
-    currentFile: () =>
-      Object.entries(checkpoint.sources)
-        .filter(([key]) => isTranscriptKey(key))
-        .at(-1)?.[1].file,
+    currentFile: () => selectedSource()?.file,
+    currentReads: () => selectedSource()?.reads,
     skipping: (file, identity) => {
       const held = checkpoint.sources[transcriptKey(file)];
       return held?.discarding === true && (identity === undefined || held.identity === identity);

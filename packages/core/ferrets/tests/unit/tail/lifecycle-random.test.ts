@@ -154,7 +154,7 @@ for (const seed of [17, 83, 149, 307, 991]) {
         },
       } as unknown as BusPeer<TailsApi>;
     };
-    const supervisor = createTailSupervisor({ mirror, roster, peer });
+    const supervisor = createTailSupervisor({ clock: rig.time, mirror, roster, peer });
     const followers = new Map<string, { seen: string[]; unhook: () => void }>();
     const followWindows = (): void => {
       for (const name of names) {

@@ -34,5 +34,10 @@ export type FerretTailImplementation = TailImplementation<Translator<unknown>> &
   readonly format?: string;
   /** Set by a half whose harness keeps its conversation in a database ({@link TailFile.session}): the Tail host reads it read-only. */
   readonly rows?: RowsHalf;
+  /**
+   * A format only some harnesses may use (a rule of the harness's code, never of the file's words): any other harness that names
+   * this format is read as `otherwise`, a format of its own half, at the attach and when a saved reader is restored alike.
+   */
+  readonly onlyFor?: { readonly harness: (harness: string) => boolean; readonly otherwise: string };
 };
 export { HOST_START_GRAMMAR } from './start-wire.ts';
