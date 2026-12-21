@@ -942,7 +942,10 @@ export class SharedRegistryService {
         throw gone();
       }
       const now = instant(this.deps.now());
+      // A PUBLIC registry never retracts: a guest read runs off the committed snapshot while this write is pending and
+      // is not seen by the signing ledger, so a trace-free Undo could erase a listing a stranger already received.
       const retract =
+        registry.visibility !== 'public' &&
         !record.relisted &&
         registry.revision === record.revisionAfterAdd &&
         !this.#ledger.wasSigned(registry.id, registry.revision);
