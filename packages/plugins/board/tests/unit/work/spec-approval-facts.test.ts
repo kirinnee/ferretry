@@ -39,12 +39,13 @@ describe('approvalInputOf: derived from the spec text', () => {
       { undo: false },
     ]);
   });
-  test('"undo: none" and "irreversible" read as no undo, a rollback or revert reads as an undo', () => {
+  test('"undo: none" and "irreversible" read as no undo; only an `Undo:` line reads as an undo (a bare rollback or revert does not)', () => {
     const steps = (text: string) => approvalInputOf(facts({ kind: 'act' }), `## Steps\n\n${text}\n`).steps;
     expect(steps('1. send the mail; undo: none')).toEqual([{ undo: false }]);
     expect(steps('1. wipe the disk (irreversible); undo: restore')).toEqual([{ undo: false }]);
-    expect(steps('1. flip the flag; rollback: flip it back')).toEqual([{ undo: true }]);
-    expect(steps('1. rename it; revert with git')).toEqual([{ undo: true }]);
+    expect(steps('1. flip the flag; rollback: flip it back')).toEqual([{ undo: false }]);
+    expect(steps('1. flip the flag; undo: flip it back')).toEqual([{ undo: true }]);
+    expect(steps('1. rename it; revert with git')).toEqual([{ undo: false }]);
   });
   test('a nested item belongs to the step above it', () => {
     const md = '## Steps\n\n1. migrate\n   - undo: restore the dump\n   - check: row counts match\n2. announce it\n';
@@ -402,5 +403,31 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
     expect(boundStatedIn(template)).toBe(false);
     // and a ferret that fills the example in under the heading is bounded
     expect(boundStatedIn(template.replace(/(## Bound\n\n<!--[\s\S]*?-->\n)/u, '$1Time: 20 minutes\n'))).toBe(true);
+  });
+});
+
+describe('an act step is undoable only by its own `Undo:` line (train-16 fix: the e2e review blocker 5)', () => {
+  const mitigation = facts({ kind: 'act', mitigation: true });
+  const complete = (steps: string) => `## Goal\n\nstop the harm\n\n## Steps\n\n${steps}\n`;
+  test('a fenced Steps block that says it cannot be undone asks the owner, even for an emergency mitigation', () => {
+    const md = complete('```\n1. publish the announcement (this cannot be undone)\n```');
+    expect(approvalInputOf(mitigation, md).steps).toContainEqual({ undo: false });
+    expect(whoApproves(approvalInputOf(mitigation, md)).approver).toBe('owner');
+  });
+  test('a step that only mentions a rollback policy, with no `Undo:` line, asks the owner', () => {
+    const md = complete('1. publish the announcement\n   - check: the rollback policy is followed');
+    expect(approvalInputOf(mitigation, md).steps).toEqual([{ undo: false }]);
+    expect(whoApproves(approvalInputOf(mitigation, md)).approver).toBe('owner');
+  });
+  test('every step with its own real `Undo:` line still runs on as a mitigation', () => {
+    const md = complete(
+      '1. turn the flag off\n   - Undo: turn the flag back on\n2. pause the job\n   - Undo: resume the job',
+    );
+    expect(approvalInputOf(mitigation, md).steps).toEqual([{ undo: true }, { undo: true }]);
+    expect(whoApproves(approvalInputOf(mitigation, md)).approver).toBe('none');
+  });
+  test('a fenced line beside readable steps adds a step with no undo', () => {
+    const md = complete('1. turn the flag off\n   - Undo: turn it back on\n\n```sh\nrm -rf /srv/data\n```');
+    expect(approvalInputOf(mitigation, md).steps).toContainEqual({ undo: false });
   });
 });

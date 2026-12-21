@@ -19,8 +19,11 @@ import { specFirstSectionWords, specSection, specSectionGroups, specSectionScan 
 /** A step that says there is no way back: "no undo", "undo: none", "irreversible", "cannot be undone". */
 const NO_UNDO =
   /\bno[ -]undo\b|\bundo\s*[:=—–-]?\s*(?:none|n\/a|nothing|no|impossible|not possible)\b|\birreversible\b|\bcannot be (?:undone|reversed)\b|\bcan(?:'|’)?t be (?:undone|reversed)\b/iu;
-/** A step that says how to undo it: an `undo` clause, a rollback, a revert or a restore. */
-const HAS_UNDO = /\b(?:undo|rollback|roll back|revert|restore)\b/iu;
+/**
+ * A step's own `Undo:` line and what follows it (to the end of its sentence). ONLY this says how to undo a step: a bare
+ * "rollback", "revert" or "restore" elsewhere in its words (a rollback policy named in a check) is no undo instruction.
+ */
+const UNDO_LINE = /\bundo\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
 /** A section that says "none" (the `Proven check` of a make spec) says nothing. */
 const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
 /** What an undo clause may hold and still say nothing: "TBD", "n/a", "unknown", "?", nothing at all. */
@@ -39,24 +42,29 @@ const NEW_MARK = /[([]\s*new\s*[)\]]/iu;
 const saysNoDecision = (words: string): boolean =>
   !NEW_MARK.test(words) && NO_DECISION.test(words.replace(/[*_`]/gu, '').trim());
 
-/** Whether a step's words say how to undo it: an undo word, no "no undo", and no undo clause left unresolved ("Undo: TBD"). */
+/** What a clause says once its emphasis and closing stop are gone: a placeholder ("TBD") or an instruction. */
+const clauseWords = (clause: string | undefined): string =>
+  (clause ?? '')
+    .replace(/[*_`]/gu, '')
+    .trim()
+    .replace(/[.!]+$/u, '');
+
+/**
+ * Whether a step's words say how to undo it: its own `Undo:` line with a real instruction, no "no undo", and no undo,
+ * rollback, revert or restore clause left unresolved ("Undo: TBD", "Rollback: n/a").
+ */
 const undoable = (words: string): boolean => {
-  if (!HAS_UNDO.test(words) || NO_UNDO.test(words)) return false;
-  for (const clause of words.matchAll(UNDO_CLAUSE)) {
-    if (
-      PLACEHOLDER.test(
-        (clause[1] ?? '')
-          .replace(/[*_`]/gu, '')
-          .trim()
-          .replace(/[.!]+$/u, ''),
-      )
-    )
-      return false;
-  }
-  return true;
+  if (NO_UNDO.test(words)) return false;
+  const lines = [...words.matchAll(UNDO_LINE)];
+  if (lines.length === 0) return false;
+  return [...words.matchAll(UNDO_CLAUSE)].every(clause => !PLACEHOLDER.test(clauseWords(clause[1])));
 };
 
-/** The acts steps of an `act` spec: one per top-level item (its own lines decide its undo), one per prose line that says no undo. */
+/**
+ * The acts steps of an `act` spec: one per top-level item (its own lines decide its undo), one per prose line that says no undo,
+ * and one with no undo for any code-fenced line under `Steps` (a fenced step is not read as a step, so it can never show its
+ * undo: it asks the owner instead of vanishing).
+ */
 const stepsOf = (markdown: string): ApprovalInput['steps'] => {
   const read = specSectionGroups(markdown, 'Steps');
   if (read === undefined) return [];
@@ -65,7 +73,10 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
     return { undo: undoable(words) };
   });
   const hidden = read.prose.filter(line => NO_UNDO.test(line)).map(() => ({ undo: false }));
-  const steps = [...items, ...hidden];
+  const fenced = (specSectionScan(markdown, 'Steps') ?? []).some(line => line.fenced || line.delimiter)
+    ? [{ undo: false }]
+    : [];
+  const steps = [...items, ...hidden, ...fenced];
   // Steps that cannot be read as steps (a paragraph) are read as a step with no undo: the owner is asked.
   return steps.length === 0 && read.prose.length > 0 ? [{ undo: false }] : steps;
 };

@@ -373,7 +373,7 @@ export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRou
         title: childTitle('Mitigate:', task.title),
         emergency: true,
         origin: { kind: 'mitigation', of: task.id },
-        brief: `Parent task: ${task.title}\n\nStop the harm first: mitigate, then investigate, then make the real fix. Write the steps (each with its check and its undo) in the spec.`,
+        brief: `Parent task: ${task.title}\n\nStop the harm first: mitigate, then investigate, then make the real fix. Write the steps in the spec, each with its check and its own 'Undo: <how>' line (a step without one asks the owner).`,
       };
     case 'scoping-with-owner':
       return {
