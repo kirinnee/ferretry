@@ -117,7 +117,17 @@ const open = async (viewport: Viewport, mode: Mode, query = '') => {
 
 /** Waits for every loading state to be gone and the page to stop moving, so a screenshot shows the settled page. */
 const calm = async (tab: Page): Promise<void> => {
-  await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
+  try {
+    await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
+  } catch (error) {
+    const holders = await tab.evaluate(() =>
+      [...document.querySelectorAll('[data-loading]')].map(
+        node =>
+          `${node.getAttribute('data-loading')} in ${node.closest('[data-panel]')?.getAttribute('data-panel') ?? node.closest('section')?.getAttribute('aria-label') ?? '(no panel)'}: ${(node.textContent ?? '').trim()}`,
+      ),
+    );
+    throw new Error(`still loading after 20 s: ${holders.join('; ')}\n${String(error)}`);
+  }
   await tab.waitForTimeout(250);
 };
 
