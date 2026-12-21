@@ -190,3 +190,41 @@ describe('a tool heading is never the reply, whatever its display name', () => {
     );
   });
 });
+
+/** Review round 1 of the tool-heading fix: a `)` inside a quoted argument, and prose that only looks like a status row. */
+describe('a heading is read by its quotes, and only the measured status forms are dropped', () => {
+  const rule = '─'.repeat(40);
+  const composer = `${rule}\n❯ \n${rule}`;
+  const of = (...block: string[]) => parseClaudeReply(`❯ go\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+
+  it('a closing parenthesis inside a quoted argument does not end the heading', () => {
+    expect(of('● Web Search("What does ) mean', '              in a regex)")')).toBeUndefined();
+    expect(of('● Words first.', '  Web Search("What does ) mean', '              in a regex")')).toBe('Words first.');
+    expect(of('● Words first.', '', '  Bash(echo ")" && echo "a', '        b")')).toBe('Words first.');
+  });
+
+  it('a plain sentence is words, whatever its shape: a count, a verb, a trailing ellipsis', () => {
+    expect(of('● Found 3 viable options', '', '  The first one is the cheapest.')).toBe(
+      'Found 3 viable options\n\nThe first one is the cheapest.',
+    );
+    expect(of('● Found 3 viable options for the build:', '  - one', '  - two')).toBe(
+      'Found 3 viable options for the build:\n- one\n- two',
+    );
+    expect(of('● Reading the config carefully…')).toBe('Reading the config carefully…');
+    expect(of('● Waiting for the build to finish…')).toBe('Waiting for the build to finish…');
+    expect(of('● Running 3 tests took 2s…')).toBe('Running 3 tests took 2s…');
+    expect(of('● Read 3 chapters yesterday, wrote 2 pages')).toBe('Read 3 chapters yesterday, wrote 2 pages');
+  });
+
+  it('text after a status or group row is kept', () => {
+    expect(of('● Words first.', '  Reading 2 files…', '  And then the answer.')).toBe(
+      'Words first.\nAnd then the answer.',
+    );
+    expect(of('● Words first.', '', '  Searched for 2 patterns, read 1 file', '', '  Then the answer.')).toBe(
+      'Words first.\n\nThen the answer.',
+    );
+    expect(of('● Words first.', '', '  Waiting · 7s', '', '  Then the answer.')).toBe(
+      'Words first.\n\nThen the answer.',
+    );
+  });
+});
