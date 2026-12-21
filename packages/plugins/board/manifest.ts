@@ -1103,5 +1103,13 @@ export default definePlugin({
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
   workers: ['board-db'],
   // `shareTrees`: the planning skill's folder is shared with every launch (`roots.share`).
-  permissions: { roots: [], shareTrees: true, network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
+  // `checkDirectory`: the owner's home folder is resolved through its links (`resolvedHome`) so Board judges the home project as Projects does.
+  permissions: {
+    roots: [],
+    shareTrees: true,
+    network: ['api.github.com'],
+    spawn: ['gh', 'git', 'ssh'],
+    secrets: [],
+    checkDirectory: true,
+  },
 });
