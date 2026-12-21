@@ -78,7 +78,7 @@ export const countsOf = (query: BoardQuery, every: readonly ScopedView[]): Board
   const hidesClosed = query.state === 'open' || query.state === 'dropped';
   return {
     privateHidden:
-      (query.visibility ?? 'public') === 'public'
+      query.visibility === 'public'
         ? every.filter(entry => taskVisibility(entry.view) === 'private' && passesFilters(query, entry)).length
         : 0,
     closedHidden: hidesClosed

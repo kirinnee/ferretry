@@ -204,7 +204,8 @@ describe('the header counts', () => {
     ];
 
     // Assert
-    should(countsOf(query(), withSteps)).eql({ privateHidden: 40, closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
+    should(countsOf(query(), withSteps)).eql({ privateHidden: 0, closedHidden: 1, stale: 1, orphaned: 1, active: 1 });
+    should(countsOf(query({ visibility: 'public' }), withSteps).privateHidden).equal(40);
     // A private view is scoped to steps first (`inScope`), and then counts them.
     should(countsOf(query({ visibility: 'private' }), withSteps.slice(board.length)).active).equal(40);
   });
