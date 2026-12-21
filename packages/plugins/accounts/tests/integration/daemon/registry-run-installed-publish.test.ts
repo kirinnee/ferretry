@@ -107,11 +107,12 @@ beforeAll(async () => {
   await writeFile(
     preload,
     `import { SecretUseService } from ${JSON.stringify(useModule)};
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 const run = SecretUseService.prototype.run;
 SecretUseService.prototype.run = async function(command, boundary) {
   if (command.env?.NPM_TOKEN_0 !== undefined) {
     await writeFile(${JSON.stringify(join(root, 'binding.json'))}, JSON.stringify({ command: command.command.slice(0,4), program: boundary?.program }));
+    if (command.command[1] === '--require') await writeFile(${JSON.stringify(join(root, 'transport.cjs'))}, await readFile(command.command[2]));
     command = { ...command, env: { ...command.env, NODE_EXTRA_CA_CERTS: ${JSON.stringify(cert)} } };
   }
   return await run.call(this, command, boundary);
@@ -177,7 +178,7 @@ test('an owner-approved installed-CLI publish authenticates only to the displaye
   const binding = JSON.parse(await readFile(join(root, 'binding.json'), 'utf8'));
   expect(binding.program).toBe(binding.command[0]);
   expect(binding.command[0]).toEndWith('/bin/node');
-  expect(binding.command.at(-1)).toEndWith('/lib/node_modules/npm/bin/npm-cli.js');
+  expect(binding.command.some((arg: string) => arg.endsWith('/lib/node_modules/npm/bin/npm-cli.js'))).toBe(true);
   const reflected = await invoke(registry, ['whoami']);
   expect(reflected.code).toBe(0);
   expect(reflected.out).toContain('redacted');
@@ -187,7 +188,7 @@ test('an owner-approved installed-CLI publish authenticates only to the displaye
 test('installed npm refuses every redirect before a dummy credential can reach another HTTPS origin', async () => {
   if (daemon === undefined) throw new Error('fixture did not boot');
   try {
-    for (const status of [300, 301, 302, 303, 304, 305, 306, 307, 308, 399]) {
+    for (const status of [307, 300, 301, 302, 303, 304, 305, 306, 308, 399]) {
       redirectStatus = status;
       const before = requests.length;
       const published = await daemon.fy('npm-installed', [
@@ -212,3 +213,28 @@ test('installed npm refuses every redirect before a dummy credential can reach a
     redirectStatus = undefined;
   }
 }, 120_000);
+
+test('the installed npm preload refuses direct second-origin and plaintext credential-phase requests', async () => {
+  const binding = JSON.parse(await readFile(join(root, 'binding.json'), 'utf8'));
+  expect(binding.command[1]).toBe('--require');
+  for (const destination of [`https://${other}/`, `http://${registry}/`]) {
+    const before = requests.length;
+    const child = Bun.spawn({
+      cmd: [
+        binding.program,
+        '--require',
+        join(root, 'transport.cjs'),
+        '--eval',
+        `const u = new URL(${JSON.stringify(destination)}); require(u.protocol === 'https:' ? 'node:https' : 'node:http').get(u, {headers:{authorization:${JSON.stringify(`Bearer ${TOKEN}`)}}});`,
+      ],
+      env: { NODE_EXTRA_CA_CERTS: join(root, 'cert.pem') },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect(code).toBe(1);
+    expect(err).toContain('Registry requests must stay on the approved HTTPS origin');
+    expect(requests).toHaveLength(before);
+  }
+});
