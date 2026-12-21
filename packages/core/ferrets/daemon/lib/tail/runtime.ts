@@ -637,7 +637,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     )
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
-      // Only this append's insertions, or unfinished insertions recovered by the SAME batch, can tell a proof.
+      // New insertions and unfinished records recovered by any batch can tell their original durable proof.
       // The checkpoint consumes their durable pending marks; no bounded recent-proof cache decides this.
       const proven = [...durableProofs.values()];
       for (const proof of proven) notify(proofListeners, proof);
@@ -772,6 +772,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       records: masked.map(record => ({
         recordId: record.recordId,
         seenVia: [...new Set([...(record.seenVia ?? []), via])],
+        ...(durableProofs.has(record.recordId) ? { sent: durableProofs.get(record.recordId) } : {}),
       })),
     });
     if (!saved.ok) return logFailure();

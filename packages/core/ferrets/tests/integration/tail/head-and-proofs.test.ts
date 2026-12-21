@@ -2,7 +2,50 @@
 import { expect, test } from 'bun:test';
 import type { SendProof } from '../../../contract/index.ts';
 import { createTailRuntime } from '../../../daemon/lib/tail/runtime.ts';
+import { BATCH_LIMITS } from '../../../daemon/lib/tail-log/writer.ts';
+import { until } from '../../unit/daemon/tail-log/support.ts';
 import { subject, user, proofOf, ids } from '../../unit/daemon/tail/receipt-support.ts';
+
+test('a rebuilt writer recovers an owed proof in a different batch and never emits it again after checkpoint', async () => {
+  let rows = [1];
+  const rig = subject(() => ({ records: rows.map(user), proofs: rows.map(proofOf) }), BATCH_LIMITS);
+  const input = { input: { source: 'protocol' as const, events: [] } };
+  const heard: SendProof[] = [];
+  const first = createTailRuntime<never>(rig.deps);
+  first.onProof(proof => heard.push(proof));
+  try {
+    rig.lose.checkpoints = 1;
+    expect((await until(rig.time, first.ingest(input))).ok).toBe(false);
+    expect(heard).toEqual([]);
+    expect(ids(rig, 'u')).toEqual(['u1']);
+    expect(rig.db.raw.query('SELECT record_id FROM tail_pending').all()).toEqual([{ record_id: 'u1' }]);
+
+    await rig.restart();
+    rows = [1, 2];
+    const rebuilt = createTailRuntime<never>({ ...rig.deps, boot: 'second' });
+    rebuilt.onProof(proof => heard.push(proof));
+    expect(await until(rig.time, rebuilt.ingest(input))).toMatchObject({
+      ok: true,
+      value: { stored: 1, duplicates: 1, proofs: 2 },
+    });
+    expect(heard).toEqual([proofOf(1), proofOf(2)]);
+    expect(ids(rig, 'u')).toEqual(['u1', 'u2']);
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
+
+    await rig.restart();
+    rows = [1];
+    const third = createTailRuntime<never>({ ...rig.deps, boot: 'third' });
+    third.onProof(proof => heard.push(proof));
+    expect(await until(rig.time, third.ingest(input))).toMatchObject({
+      ok: true,
+      value: { stored: 0, duplicates: 1, proofs: 0 },
+    });
+    expect(heard).toEqual([proofOf(1), proofOf(2)]);
+  } finally {
+    await rig.restart();
+    rig.db.raw.close();
+  }
+});
 
 test('a committed incident whose reply was lost leaves the head current: the next incident is a second gap row', async () => {
   const rig = subject(() => ({ gaps: [{ reason: 'source-rotated' as const }] }));

@@ -44,7 +44,7 @@ export const BATCH_LIMITS: BatchLimits = { events: 64, bytes: 1024 * 1024, delay
 /**
  * Tries a write that timed out or found the worker busy gets again, with the SAME request id (the receipt makes a repeat
  * safe). A conflicting receipt (same ids, changed offsets or sizes) is resolved from the durable log. Only insertions
- * owned by this batch and not yet checkpointed are replayed; the original body/proof stays immutable. Changed content
+ * not yet acknowledged by a checkpoint can recover their proof in any batch; the original body/proof stays immutable. Changed content
  * is reported to the runtime for a gap. Unseen suffix batches still append in order.
  */
 const RETRIES = 2;
@@ -69,12 +69,12 @@ export interface TailEntry {
   readonly view?: { readonly registers?: string; readonly cursors?: string };
 }
 
-/** A replay recovers only unfinished insertions owned by this batch. Completed insertions and other batches' rows are duplicates. */
+/** Any batch can recover an unfinished record's proof. Acknowledged insertions remain duplicates. */
 export interface TailAppended {
   readonly outcome: 'appended' | 'duplicate' | 'replayed';
   /** Current committed head, also on receipt replay/conflict. */
   readonly head: TailVersion;
-  /** The ORIGINAL durable send proof, only on an unfinished replay of this batch's insertion. */
+  /** The ORIGINAL durable send proof of an unfinished record, regardless of this append's batch. */
   readonly sent?: RecordSent;
   /** This stable id kept its immutable body instead of the offered changed content. The runtime must announce a gap. */
   readonly changed?: true;
@@ -86,7 +86,12 @@ export interface TailCheckpoint {
   readonly sourceOffset: number;
   readonly registers: string;
   readonly cursors: string;
-  readonly records: readonly { readonly recordId: string; readonly seenVia?: readonly RecordSourceKind[] }[];
+  readonly records: readonly {
+    readonly recordId: string;
+    readonly seenVia?: readonly RecordSourceKind[];
+    /** The durable proof this checkpoint commits to notifying. Omission must preserve an owed proof. */
+    readonly sent?: RecordSent;
+  }[];
 }
 
 export interface TailLogWriter {
@@ -145,8 +150,12 @@ function checkpointOf(saved: TailCheckpoint): Mutation {
   const statements: Statement[] = [{ sql: OPEN_VIEW, params: [ferret] }];
   for (const record of saved.records) {
     statements.push({
-      sql: 'DELETE FROM tail_pending WHERE ferret = ? AND record_id = ?',
-      params: [ferret, record.recordId],
+      sql: `DELETE FROM tail_pending WHERE ferret = ? AND record_id = ? AND EXISTS (
+        SELECT 1 FROM tail_log l WHERE l.ferret = tail_pending.ferret AND l.record_id = tail_pending.record_id
+        AND (json_type(CAST(l.body AS TEXT), '$.sent') IS NULL
+          OR (json_extract(CAST(l.body AS TEXT), '$.sent.key') = ?
+            AND json_extract(CAST(l.body AS TEXT), '$.sent.via') = ?)))`,
+      params: [ferret, record.recordId, record.sent?.key ?? null, record.sent?.via ?? null],
     });
     const params = [JSON.stringify(record.seenVia ?? []), ferret, record.recordId];
     statements.push({
@@ -287,7 +296,6 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
 
   const recoverEntry = async (
     entry: TailEntry,
-    batch: string,
     head: TailVersion,
     replay: boolean,
   ): Promise<DbResult<TailAppended>> => {
@@ -305,11 +313,13 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
       const { seenVia: _originalVia, ...originalBody } = original;
       const { seenVia: _offeredVia, ...offeredBody } = offered;
       const changed = !isDeepStrictEqual(originalBody, offeredBody);
-      const owns = replay && row.batch === batch;
+      // The pending mark belongs to the RECORD. A restart or a new suffix may cut a different physical batch.
+      const unfinished = row.batch !== null;
+      const recovers = unfinished && (replay || sent.success);
       return ok({
-        outcome: owns ? 'replayed' : 'duplicate',
+        outcome: recovers ? 'replayed' : 'duplicate',
         head,
-        ...(owns && sent.success ? { sent: sent.data } : {}),
+        ...(unfinished && sent.success ? { sent: sent.data } : {}),
         ...(changed ? { changed: true as const } : {}),
       });
     } catch {
@@ -366,7 +376,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
         outcomes.push({ outcome: 'appended', head });
         continue;
       }
-      const recovered = await recoverEntry(entry, mutation.request.requestId, head, replay);
+      const recovered = await recoverEntry(entry, head, replay);
       if (!recovered.ok) {
         reject(recovered.error);
         return;

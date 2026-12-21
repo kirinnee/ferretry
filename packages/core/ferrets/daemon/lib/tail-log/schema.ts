@@ -14,8 +14,9 @@
  *   the one strategy with 0 lost and 0 duplicated). `size` is the body's byte length, kept so retention never reads a body.
  * - `tail_view`: the head per ferret: the version of the newest record, the registers and the translator cursors as
  *   JSON text, and `bytes`, the body bytes the ferret holds (the retention check is one row read, never a scan).
- * - `tail_pending`: the batch that inserted a row not yet checkpointed. A replay can recover only its own original
- *   proof. Checkpointing removes this mark atomically; deleting a log row removes its mark too. Completed rows need
+ * - `tail_pending`: records not yet acknowledged by a checkpoint, with the inserting receipt for diagnostics. Any
+ *   later batch can recover a marked record's original proof. A checkpoint removes its mark only when it acknowledges
+ *   that proof (or the row has none); deleting a log row removes its mark too. Completed rows need
  *   no history of notified ids: absence of a mark makes them duplicates even after every runtime cache is evicted.
  *
  * The receipt of a batch is the store's own `requests` row, written in the same transaction (see writer.ts).

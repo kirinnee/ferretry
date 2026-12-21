@@ -1,11 +1,11 @@
 import type { DbResult, Mutation, MutationAnswer } from '@ferretry/kernel/worker-db';
 import { err } from '@ferretry/std';
 import type { SendProof, TranslatorInput, TranslatorOutput, UnifiedRecord } from '../../../../contract/index.ts';
-import { createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
+import { createTailLogWriter, type BatchLimits } from '../../../../daemon/lib/tail-log/writer.ts';
 import { clock, ferret, logRows, sqliteDouble } from '../tail-log/support.ts';
 import { literalMasker } from './masking.ts';
 
-export const subject = (output: (input: TranslatorInput<never>) => Partial<TranslatorOutput>) => {
+export const subject = (output: (input: TranslatorInput<never>) => Partial<TranslatorOutput>, limits?: BatchLimits) => {
   const db = sqliteDouble();
   const time = clock();
   /** The next `n` batches that carry a row are COMMITTED, and then their reply is lost (a timeout): the writer retries, and is told `replayed`. */
@@ -32,14 +32,16 @@ export const subject = (output: (input: TranslatorInput<never>) => Partial<Trans
       return answer;
     },
   };
-  const writer = createTailLogWriter({
-    db: lossy,
-    clock: { after: time.after, sleep: async () => undefined },
-    limits: { events: 1, bytes: 1 << 20, delayMs: 100 },
-  });
+  const rebuildWriter = () =>
+    createTailLogWriter({
+      db: lossy,
+      clock: { after: time.after, sleep: async () => undefined },
+      limits: limits ?? { events: 1, bytes: 1 << 20, delayMs: 100 },
+    });
+  let writer = rebuildWriter();
   const log = {
-    head: writer.head,
-    append: writer.append,
+    head: ((...args) => writer.head(...args)) as typeof writer.head,
+    append: ((...args) => writer.append(...args)) as typeof writer.append,
     checkpoint: async (saved: Parameters<typeof writer.checkpoint>[0]) => {
       if (lose.checkpoints <= 0) return writer.checkpoint(saved);
       lose.checkpoints -= 1;
@@ -66,7 +68,16 @@ export const subject = (output: (input: TranslatorInput<never>) => Partial<Trans
       }),
     },
   };
-  return { db, lose, deps };
+  return {
+    db,
+    lose,
+    deps,
+    time,
+    restart: async () => {
+      await writer.stop();
+      writer = rebuildWriter();
+    },
+  };
 };
 
 export const user = (n: number): UnifiedRecord => ({ recordId: `u${n}`, kind: 'user', text: `say ${n}` });

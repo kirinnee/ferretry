@@ -397,7 +397,7 @@ describe('durable ownership of unfinished insertions', () => {
     sourceOffset: 100,
     registers: '{}',
     cursors: '{}',
-    records: [{ recordId }],
+    records: [{ recordId, sent }],
   });
 
   test('a conflicting body returns the ORIGINAL proof, announces the changed body, and leaves the original row alone', async () => {
@@ -439,13 +439,13 @@ describe('durable ownership of unfinished insertions', () => {
     }
   });
 
-  test('a lost mixed-batch reply recovers only the row that THIS batch inserted', async () => {
+  test('a lost mixed-batch reply recovers every unfinished record regardless of its inserting batch', async () => {
     const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 2 });
     try {
       const old = writer.append(proved(1));
       await writer.flush();
       await old;
-      // r1 is still pending, but belongs to a DIFFERENT batch. This batch must never claim its proof.
+      // r1 is still pending from a different batch. Its original proof is owed just like r2's.
       const mutate = db.mutate;
       let lose = true;
       db.mutate = async mutation => {
@@ -456,9 +456,32 @@ describe('durable ownership of unfinished insertions', () => {
       };
       const writes = Promise.all([writer.append(proved(1)), writer.append(proved(2))]);
       expect(await until(time, writes)).toEqual([
-        { ok: true, value: { outcome: 'duplicate', head: { epoch: 1, seq: 2 } } },
+        { ok: true, value: { outcome: 'replayed', head: { epoch: 1, seq: 2 }, sent } },
         { ok: true, value: { outcome: 'replayed', head: { epoch: 1, seq: 2 }, sent } },
       ]);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a checkpoint without the original proof preserves its pending mark', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      await writer.append(proved(1));
+      for (const acknowledged of [
+        undefined,
+        { ...sent, key: 'replacement-key' },
+        { ...sent, via: 'protocol-echo' as const },
+      ]) {
+        expect(
+          (await writer.checkpoint({ ...saved('r1'), records: [{ recordId: 'r1', sent: acknowledged }] })).ok,
+        ).toBe(true);
+        expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 1 });
+      }
+      expect(await writer.append(proved(1))).toMatchObject({ ok: true, value: { outcome: 'replayed', sent } });
+      expect((await writer.checkpoint(saved('r1'))).ok).toBe(true);
+      expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
+      expect(await writer.append(proved(1))).toMatchObject({ ok: true, value: { outcome: 'duplicate' } });
     } finally {
       db.raw.close();
     }
