@@ -88,24 +88,10 @@ const open = (client: FakeClient, outbox: DaemonOutbox = deviceOutbox()): void =
   );
 };
 
-const queueReads = (client: FakeClient): string[] => client.callsTo(QUEUE).map(where);
-const olderReads = (client: FakeClient): string[] => queueReads(client).filter(call => call.includes('before'));
-
 const rowIds = (): string[] =>
   (
     mounted?.root.findAll(node => typeof node.type === 'string' && node.props['data-queue-row'] !== undefined) ?? []
   ).map(node => String(node.props['data-queue-row']));
-
-const pressOlder = async (): Promise<void> =>
-  await runAsync(async () => mounted?.root.findByProps({ 'data-queue-older': '' }).props.onClick());
-
-const cancelRow = async (id: string): Promise<void> =>
-  await runAsync(async () =>
-    mounted?.root
-      .findByProps({ 'data-queue-row': id })
-      .findAll(node => node.type === 'button' && text(node) === 'Cancel message')[0]
-      ?.props.onClick(),
-  );
 
 const queued = (id: string, words: string) => ({
   v: 1,
