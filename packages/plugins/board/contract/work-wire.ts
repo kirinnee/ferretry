@@ -231,7 +231,7 @@ export const WorkBlockSchema = z
     /**
      * Set by a breaker trip: the rounds stopped this task and only the OWNER's disposition lets it go back to work. A stage move out of
      * `stalled` or `parked` into a phase is refused while it stands (unless the owner moves it), the
-     * scheduler never resumes it and a new round start cannot release it. Any move to an end (dropped, superseded, failed) drops it.
+     * scheduler never resumes it and a new round start cannot release it. A drop or a supersede closes the task, which the scheduler and the rounds ignore.
      */
     ownerHold: WorkOwnerHoldSchema.optional(),
     intent: WorkIntentSchema.optional(),

@@ -83,7 +83,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
 };
 
 /** The approved spec VERSION a spec digest names (`factsOf` writes the digest as `<version>:<sha-256>`): the one thing the Board checks. */
-export const specVersionOf = (digest: string): number => {
+const specVersionOf = (digest: string): number => {
   const version = Number(/^([1-9][0-9]*):/u.exec(digest)?.[1]);
   if (!Number.isSafeInteger(version)) throw new Error(`the spec digest ${digest.slice(0, 20)} names no spec version`);
   return version;

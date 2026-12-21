@@ -166,18 +166,17 @@ describe('a breaker trip stalls the task under a hold only the owner lifts', () 
     should(stored(world).work.stage).equal('parked');
   });
 
-  it('should let the owner send it back to work, which drops the hold, and let a lead end it (drop)', async () => {
+  it('should let the owner send it back to work, which drops the hold, and let a lead drop the task', async () => {
     const world = workWorld([make(), make({}, { id: 'F13' })]);
     await world.rounds.tripped('F12' as TaskId, trip);
     await world.rounds.tripped('F13' as TaskId, { ...trip, ask: 'loops.trip:F13:g1:2' });
 
     await world.work.move('F12' as TaskId, { stage: 'work', reason: 'owner chose more rounds' }, OWNER);
-    await world.work.move('F13' as TaskId, { stage: 'dropped', reason: 'owner chose drop' }, LEAD);
+    await world.board.act('F13' as TaskId, { action: 'drop', reason: 'owner chose drop' }, LEAD);
 
     should(stored(world).work.stage).equal('work');
     should(stored(world).work.ownerHold).be.undefined();
-    should(stored(world, 'F13').work.stage).equal('dropped');
-    should(stored(world, 'F13').work.ownerHold).be.undefined();
+    should(stored(world, 'F13').dropped).not.be.null();
   });
 
   it('should keep the rule in the pure table: a held task needs the disposition to reach a phase', () => {
@@ -189,7 +188,9 @@ describe('a breaker trip stalls the task under a hold only the owner lifts', () 
 
     should(stagedWork(held, { stage: 'work' }, NOW).ok).be.false();
     should(stagedWork(held, { stage: 'work' }, NOW, [], undefined, true).ok).be.true();
-    should(stagedWork(held, { stage: 'dropped' }, NOW).ok).be.true();
+    const parked = stagedWork(held, { stage: 'parked' }, NOW);
+    should(parked.ok).be.true();
+    should(parked.ok && parked.value.work.ownerHold).containEql({ ask: ASK });
   });
 });
 

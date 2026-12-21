@@ -298,7 +298,7 @@ export const stagedWork = (
       `&${task.id} is vague: it does not reach spec until its scoping ${holds.scoping.map(each => formatTaskRef(each)).join(', ')} is done`,
       'blocked-by',
     );
-  // The rounds stopped this task: only the owner's disposition sends it back to a phase (an end, or a park, keeps or drops the hold below).
+  // The rounds stopped this task: only the owner's disposition sends it back to a phase (a park keeps the hold below).
   if (work.ownerHold !== undefined && isPhase(to) && !lifted)
     return refuse(
       `&${task.id} is held for the owner: the rounds stopped it (${work.ownerHold.words}). Only the owner's choice sends it back to ${to}`,
@@ -332,7 +332,7 @@ export const stagedWork = (
     discovery,
     ...(Object.keys(milestones).length === 0 ? {} : { milestones }),
     ...(parkedFrom === undefined ? {} : { resumeTo: parkedFrom }),
-    // A park keeps the hold (parking is no disposition); every other move either lifted it or ends the task.
+    // A park keeps the hold (parking is no disposition); every other move to a phase was lifted by the owner.
     ...(to === 'parked' && held !== undefined ? { ownerHold: held } : {}),
   };
   return boardOk({ work: next, from, to, reason });

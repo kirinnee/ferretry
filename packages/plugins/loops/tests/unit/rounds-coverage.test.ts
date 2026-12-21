@@ -295,7 +295,8 @@ describe('the adapters over the plugins', () => {
     const adapter = boardAdapter(() => api as never);
     expect((await adapter.facts('F12'))?.holder).toBe('fy-lead');
     expect(await adapter.facts('F99')).toBeUndefined();
-    expect(await adapter.built('F12', HEAD_A, 'digest')).toMatchObject({ moved: false });
+    // a Board with no Work operations is not answering: the pass is owed again, never read as a refusal
+    await expect(adapter.built('F12', HEAD_A, '1:digest')).rejects.toThrow('not running');
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);

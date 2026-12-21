@@ -14,7 +14,7 @@ const judged = (
   run: object | undefined,
   rounds: object[],
   facts: object | undefined,
-  decision: object | undefined = RECORDED,
+  decision: object | null = RECORDED,
 ) => {
   const asked: unknown[] = [];
   const passed = judgePassedOn({
@@ -26,7 +26,7 @@ const judged = (
       },
     },
     board: { facts: async () => facts as never },
-    ledger: { decisionOf: async () => decision as never },
+    ledger: { decisionOf: async () => (decision ?? undefined) as never },
   });
   return { passed, asked };
 };
@@ -54,8 +54,8 @@ describe('did the judge pass this task on this commit', () => {
   });
 
   test("a run whose recorded decision is not the judge's pass of this head and spec is no, whatever the Board says", async () => {
-    const decisions: (object | undefined)[] = [
-      undefined,
+    const decisions: (object | null)[] = [
+      null,
       { message: { type: 'text', text: 'Rounds ended (completed)', note: true, wake: false } },
       { message: { ...RECORDED.message, sha: 'b'.repeat(40) } },
       { message: { ...RECORDED.message, spec: 'another' } },
