@@ -85,6 +85,7 @@ function register({
       held: held !== undefined || lastHold !== undefined,
       question,
       waiting: found.waiting !== undefined || prompt?.permissionRequest !== undefined || prompt?.dialog !== undefined,
+      working: found.working !== undefined && (instantMs(found.working.until) ?? Infinity) > nowMs(),
       finished: found.finishedAt !== undefined,
       idle:
         seen?.ok === true &&

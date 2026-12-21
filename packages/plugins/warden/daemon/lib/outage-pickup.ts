@@ -22,6 +22,7 @@ export interface PickupReading {
   readonly question: boolean | undefined;
   readonly idle: boolean | undefined;
   readonly waiting: boolean;
+  readonly working: boolean;
   readonly finished: boolean;
 }
 
@@ -39,6 +40,7 @@ export const cutTurn = (outage: Outage, reading: PickupReading | undefined): rea
   reading.state === 'idle' &&
   !reading.finished &&
   !reading.waiting &&
+  !reading.working &&
   reading.held === false &&
   reading.question === false &&
   reading.idle === true &&

@@ -49,7 +49,7 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
   const everyone = [
     ...STUCK,
     ...(options.extra === true
-      ? ['person', 'ended', 'busy', 'done', 'held', 'waiting', 'question', 'owner-held', 'unreadable']
+      ? ['person', 'ended', 'busy', 'done', 'held', 'waiting', 'question', 'owner-held', 'unreadable', 'long-work']
       : []),
   ];
   for (const id of everyone) {
@@ -308,7 +308,17 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     await w.pass(30);
     w.cut();
     await w.pass(30);
-    for (const id of [...STUCK, 'person', 'ended', 'held', 'waiting', 'question', 'owner-held', 'unreadable']) {
+    for (const id of [
+      ...STUCK,
+      'person',
+      'ended',
+      'held',
+      'waiting',
+      'question',
+      'owner-held',
+      'unreadable',
+      'long-work',
+    ]) {
       if (id !== 'ended') w.ferrets.setState(ferretId(id), 'idle');
       w.ferrets.setPrompt(ferretId(id), { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
       w.idle.add(id);
@@ -326,6 +336,12 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
       id: ferretId('waiting'),
       waiting: { since: w.kernel.clock.now(), condition: 'owner decision' },
     });
+    const longWork = await w.ferrets.get(ferretId('long-work'));
+    w.ferrets.add({
+      ...longWork,
+      id: ferretId('long-work'),
+      working: { since: w.kernel.clock.now(), until: '2026-12-20T23:00:00.000Z' as never },
+    });
     await w.pass(9 * 60 + 30);
     for (const id of STUCK) should(await w.typedTo(id)).eql([]);
     should(w.pressed).eql([]);
@@ -337,7 +353,17 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     should(w.sent).have.length(8);
     should(w.sent.indexOf('f8')).be.lessThan(w.sent.indexOf('f1'));
     for (const id of STUCK) should(await w.typedTo(id)).eql(['continue']);
-    for (const id of ['person', 'ended', 'busy', 'held', 'waiting', 'question', 'owner-held', 'unreadable'])
+    for (const id of [
+      'person',
+      'ended',
+      'busy',
+      'held',
+      'waiting',
+      'question',
+      'owner-held',
+      'unreadable',
+      'long-work',
+    ])
       should(await w.typedTo(id)).eql([]);
     await w.pass(12 * 60);
     for (const id of STUCK) should(await w.typedTo(id)).eql(['continue']);

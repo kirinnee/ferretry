@@ -21,6 +21,7 @@ const ready = (id = 'f1'): PickupReading => ({
   question: false,
   idle: true,
   waiting: false,
+  working: false,
   finished: false,
 });
 
@@ -87,6 +88,7 @@ describe('the outage cut only a proved idle autonomous turn', () => {
     ['person holds its screen', { held: true }],
     ['owner hold is unknown', { held: undefined }],
     ['working again', { state: 'working' }],
+    ['declared long work', { working: true }],
     ['harness still working', { idle: false }],
     ['harness unreadable', { idle: undefined }],
     ['waiting on a person', { waiting: true }],
