@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'bun:test';
+import { interact, mount } from '@ferretry/app/testing';
+import type { LiveCost } from '../../../contract/index.ts';
+import { DaemonUsageStore, daemonUsagePort } from '../../../app/lib/usage-store.ts';
+import { FerretUsageInfoPanel } from '../../../app/shell/info-usage.tsx';
+import { rawResponse, rawRow } from './support/analytics-rows.ts';
+import { fakeClient } from './support/client.ts';
+
+const fig = (usdMicros: number, unpricedCalls = 0) => ({ usdMicros, calls: 1, unpricedCalls });
+const windows = (hour: number, day: number, week: number, unpriced = 0) => ({
+  '1h': fig(hour, unpriced),
+  '24h': fig(day, unpriced),
+  '7d': fig(week, unpriced),
+});
+const own = (patch: Partial<LiveCost['sessions'][number]> = {}): LiveCost['sessions'][number] => ({
+  id: 'f1' as never,
+  name: 'wren',
+  lead: 'f1' as never,
+  login: 'Marin',
+  state: 'working',
+  status: 'read',
+  windows: windows(120_000, 1_500_000, 9_000_000),
+  total: { usdMicros: 14_000_000, unpricedCalls: 0 },
+  ...patch,
+});
+const cost = (sessions: LiveCost['sessions'], extra: Partial<LiveCost> = {}): LiveCost => ({
+  v: 1,
+  computedAt: '2026-12-21T10:00:00.000Z',
+  estimate: true,
+  note: 'An API-equivalent estimate: each call’s tokens at list prices, not a bill.',
+  windows: windows(120_000, 1_500_000, 9_000_000),
+  sessions,
+  leads: [],
+  logins: [],
+  models: [],
+  coverage: { sessions: sessions.length, read: sessions.length, pending: 0, unreadable: 0, omitted: 0 },
+  ...extra,
+});
+
+const shown = async (answer: unknown) => {
+  const client = fakeClient({
+    'GET /v1/usage/insights': () => rawResponse([rawRow({ id: 'f1', turns: 3 })]),
+    'GET /v1/usage': {},
+    ...(answer === undefined ? {} : { 'GET /v1/usage/cost': answer }),
+  });
+  const store = new DaemonUsageStore(daemonUsagePort(client), { pollMs: 60_000, isHidden: () => true });
+  const view = await mount(
+    <FerretUsageInfoPanel client={client} store={store} now={() => 1_700_000_000_000} subject="f1" />,
+  );
+  try {
+    await interact(async () => await new Promise(done => setTimeout(done, 30)));
+    return { text: view.container.textContent ?? '', calls: client.calls };
+  } finally {
+    await view.unmount();
+  }
+};
+
+describe('Info › Usage: what this ferret is spending as it runs', () => {
+  it('draws the last hour, day and week and the run so far, every figure marked as an estimate', async () => {
+    const { text, calls } = await shown(cost([own()]));
+    expect(text).toContain('Spend now · estimate');
+    for (const part of ['Last hour', '~$0.12', 'Last day', '~$1.50', 'Last week', '~$9.00', 'Run so far', '~$14.00'])
+      expect(text).toContain(part);
+    expect(calls.find(call => call.route === 'GET /v1/usage/cost')?.query).toEqual({ under: 'f1' });
+  });
+
+  it('adds the pack’s last day when the ferret has helpers below it', async () => {
+    const { text } = await shown(
+      cost([own(), own({ id: 'f2' as never, name: 'kid' })], { windows: windows(300_000, 2_000_000, 12_000_000) }),
+    );
+    expect(text).toContain('With helpers');
+    expect(text).toContain('~$2.00');
+  });
+
+  it('marks a figure with unpriced calls as a floor', async () => {
+    const { text } = await shown(cost([own({ windows: windows(120_000, 1_500_000, 9_000_000, 2) })]));
+    expect(text).toContain('~$0.12*');
+  });
+
+  it('says why there is no number for a ferret not read yet, never a zero', async () => {
+    const { text } = await shown(
+      cost([own({ status: 'pending', note: 'Not read yet: queued.', total: null, windows: windows(0, 0, 0) })]),
+    );
+    expect(text).toContain('Not read yet: queued.');
+    expect(text).not.toContain('Last hour');
+  });
+
+  it('says the machine cannot give it when the daemon has no answer, and keeps the rest of the card', async () => {
+    const { text } = await shown(undefined);
+    expect(text).toContain('not available from this machine');
+    expect(text).toContain('Turns');
+  });
+});

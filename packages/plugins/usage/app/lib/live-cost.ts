@@ -1,0 +1,59 @@
+/**
+ * THE LIVE SPEND OF ONE FERRET, for its Info › Usage card: `GET /v1/usage/cost?under=<ferret>` read while the card is open.
+ *
+ * Every figure is an API-equivalent estimate (the daemon says so in `note`); a ferret the daemon has not read yet is
+ * `pending` with a sentence, never a 0, and a daemon that cannot answer is `unavailable`, which the card says in words.
+ */
+import { useEffect, useState } from 'react';
+import { type CostFigure, type CostSession, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
+import { usdText } from '../features/context/format.ts';
+import type { UsageClient } from '../shell.ts';
+
+/** How often the figures are read again while the card is open. */
+export const LIVE_COST_POLL_MS = 10_000;
+
+export type LiveSpend =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'read'; readonly cost: LiveCost; readonly own: CostSession | undefined }
+  | { readonly kind: 'unavailable' };
+
+export const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortSignal): Promise<LiveCost> =>
+  LiveCostSchema.parse(
+    await client.call('GET /v1/usage/cost', {
+      query: { under },
+      // The card reads on its own when it opens: an unlock prompt waits for something the person does.
+      quiet: true,
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+
+/** `~$0.12`, with a `*` when some calls had no price (a floor): the `~` marks every figure as an estimate. */
+export const spendText = (figure: Pick<CostFigure, 'usdMicros' | 'unpricedCalls'>): string =>
+  `~${usdText(figure.usdMicros)}${figure.unpricedCalls > 0 ? '*' : ''}`;
+
+export function useLiveSpend(client: UsageClient, subject: string | undefined): LiveSpend {
+  const [spend, setSpend] = useState<LiveSpend>({ kind: 'loading' });
+  useEffect(() => {
+    if (subject === undefined) return;
+    const abort = new AbortController();
+    const read = (): void => {
+      fetchLiveCost(client, subject, abort.signal).then(
+        cost => {
+          if (!abort.signal.aborted)
+            setSpend({ kind: 'read', cost, own: cost.sessions.find(session => String(session.id) === subject) });
+        },
+        () => {
+          if (!abort.signal.aborted) setSpend({ kind: 'unavailable' });
+        },
+      );
+    };
+    setSpend({ kind: 'loading' });
+    read();
+    const timer = setInterval(read, LIVE_COST_POLL_MS);
+    return () => {
+      abort.abort();
+      clearInterval(timer);
+    };
+  }, [client, subject]);
+  return spend;
+}

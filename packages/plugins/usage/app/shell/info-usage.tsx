@@ -18,6 +18,7 @@ import { costGapReason } from '../features/analytics/analytics-cost-gaps.ts';
 import { formatTokens, formatUsd } from '../features/analytics/analytics-overview.ts';
 import { analyticsIdQuery } from '../features/analytics/session-analytics-query.ts';
 import { useUsage } from '../hooks/use-usage.ts';
+import { type LiveSpend, spendText, useLiveSpend } from '../lib/live-cost.ts';
 import type { DaemonUsageStore } from '../lib/usage-store.ts';
 import { browserClock, daemonInsightsPath, type UsageClient, useDaemonConnection } from '../shell.ts';
 import { quotaMoneyText, quotaResetsIn } from './quota-readout.tsx';
@@ -158,6 +159,67 @@ function tokensText(row: AnalyticsRawSession): string {
   return parts.length === 0 ? 'unknown' : parts.join(' · ');
 }
 
+/**
+ * What this ferret is spending as it runs: the last hour, day and week, and the run so far, each marked `~` as an
+ * API-equivalent estimate. A ferret not read yet says so, and a daemon that cannot answer says that: neither is a $0.
+ */
+function SpendNow({ spend }: { readonly spend: LiveSpend }) {
+  if (spend.kind === 'loading') return null;
+  const heading = <h3 className="m-0 mt-2 text-meta font-semibold text-muted">Spend now · estimate</h3>;
+  if (spend.kind === 'unavailable')
+    return (
+      <>
+        {heading}
+        <Row label="Spend">
+          <Muted>not available from this machine</Muted>
+        </Row>
+      </>
+    );
+  const { cost, own } = spend;
+  if (own === undefined || (own.status !== 'read' && own.status !== 'partial'))
+    return (
+      <>
+        {heading}
+        <Row label="Spend" hint={cost.note}>
+          <Muted>{own?.note ?? 'not counted yet'}</Muted>
+        </Row>
+      </>
+    );
+  const floor = own.windows['7d'].unpricedCalls > 0 ? 'Some calls had no price, so this is a floor.' : cost.note;
+  const pack = cost.sessions.length > 1 ? cost.windows : null;
+  return (
+    <>
+      {heading}
+      {(
+        [
+          ['Last hour', '1h'],
+          ['Last day', '24h'],
+          ['Last week', '7d'],
+        ] as const
+      ).map(([label, key]) => (
+        <Row key={key} label={label} hint={floor}>
+          <span className="mono tabular-nums">{spendText(own.windows[key])}</span>
+        </Row>
+      ))}
+      {own.total === null ? null : (
+        <Row label="Run so far" hint={floor}>
+          <span className="mono tabular-nums">{spendText(own.total)}</span>
+        </Row>
+      )}
+      {pack === null ? null : (
+        <Row
+          label="With helpers"
+          hint={`${cost.note} Last day, this ferret and ${String(cost.sessions.length - 1)} below it.`}
+        >
+          <span className="mono tabular-nums">{spendText(pack['24h'])}</span>
+          <Muted>last day</Muted>
+        </Row>
+      )}
+      {cost.coverage.why === undefined ? null : <Muted>{cost.coverage.why}</Muted>}
+    </>
+  );
+}
+
 export function FerretUsageInfoPanel({
   client,
   store,
@@ -174,6 +236,7 @@ export function FerretUsageInfoPanel({
   const workspace = useFerretWorkspace();
   const [read, setRead] = useState<Read>({ kind: 'loading' });
   const live = useLive(client, subject);
+  const spend = useLiveSpend(client, subject);
   useUsage(store, connection);
   useEffect(() => {
     if (subject === undefined) return;
@@ -262,6 +325,7 @@ export function FerretUsageInfoPanel({
           String(figures.turns)
         )}
       </Row>
+      <SpendNow spend={spend} />
       {row === null ? null : (
         <>
           <Row label="Tokens">{tokensText(row)}</Row>
