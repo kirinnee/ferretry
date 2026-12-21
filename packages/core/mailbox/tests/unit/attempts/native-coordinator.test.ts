@@ -330,6 +330,35 @@ test('an exact late alias for an already canonical Main receipt reaches the publ
   }
 });
 
+test('the coordinator publishes an exact native receipt with its canonical name and explicit key alias', async () => {
+  const w = world();
+  const c = w.create();
+  try {
+    await c.offer(w.id, w.row('invented-native-positive'));
+    const request = w.requests[0]!;
+    w.port.settle(request, { result: 'acked', key: 'invented-native-key' });
+    w.receipt({
+      recordId: 'invented-native-record',
+      kind: 'user',
+      version: { epoch: 1, seq: 1 },
+      at: w.clock.now(),
+      sent: { key: 'invented-native-key', via: 'protocol-echo' },
+    });
+    await flush();
+    await w.clock.advance(0);
+    await flush();
+    expect(w.rows[0]).toMatchObject({
+      fate: 'delivered',
+      evidence: { key: 'invented-native-record' },
+      evidenceAliases: ['invented-native-key'],
+    });
+    expect(w.requests).toHaveLength(1);
+    expect(w.notices).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
 test('forget during recovery prevents a newly completed graph from ever handing bytes', async () => {
   const w = world();
   let entered!: () => void;
