@@ -76,6 +76,7 @@ describe('the phone ferret page’s chips', () => {
       'Info',
       'Runtime',
       'Usage',
+      'Context',
       'Insights',
     ]);
   });
@@ -214,7 +215,7 @@ describe('the side column files its tabs under named groups', () => {
       ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files', 'Phones']],
       ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers']],
       ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
-      ['Stats', ['Usage', 'Insights']],
+      ['Stats', ['Usage', 'Context', 'Insights']],
     ]);
   });
 

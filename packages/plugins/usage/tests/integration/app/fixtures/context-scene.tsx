@@ -3,6 +3,7 @@
  *
  *   ?scene=pack | self | empty | partial | big     what the fake daemon answers (big: a pack of 340 ferrets, bounded)
  *   &theme=<family>-<mode>
+ *   &pane=<px>                                     the width of the side pane the panel sits in (400, 720); absent: the page
  */
 import { createRoot } from 'react-dom/client';
 import { ContextPanel } from '../../../../app/features/context/context-panel.tsx';
@@ -60,7 +61,13 @@ const client = {
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    <main style={{ maxWidth: 1_056, margin: '0 auto', background: 'var(--bg)' }}>
+    <main
+      style={{
+        maxWidth: params.get('pane') === null ? 1_056 : Number(params.get('pane')),
+        margin: params.get('pane') === null ? '0 auto' : '0',
+        background: 'var(--bg)',
+      }}
+    >
       <ContextPanel client={client} subject={scene === 'big' ? big.ferret : IDS.mara} now={() => NOW} />
     </main>,
   );

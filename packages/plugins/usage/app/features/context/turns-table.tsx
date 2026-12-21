@@ -1,3 +1,4 @@
+import { SegmentedChoice } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { ContextAnalysis, ContextTurn } from '../../../contract/index.ts';
 import { clockText, durationText, estimate, MISS_WORDS, percentText, tokensText, usdText } from './format.ts';
@@ -77,9 +78,11 @@ function Detail({ turn }: { readonly turn: ContextTurn }) {
 export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis }) {
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [shown, setShown] = useState(TURNS_PAGE);
-  const { turns: all, members, turnsTotal } = analysis;
-  // The newest turns: a pack's table is long, and a phone draws a page of it at a time.
-  const turns = all.slice(-shown);
+  const [order, setOrder] = useState<'newest' | 'costliest'>('newest');
+  const { turns: all, costliest, members, turnsTotal } = analysis;
+  // The newest turns: a pack's table is long, and a phone draws a page of it at a time. Costliest first is the daemon's own
+  // list, which reaches turns the newest rows do not.
+  const turns = order === 'costliest' ? costliest : all.slice(-shown);
   if (turns.length === 0)
     return (
       <p className="ctx-cap">No model request was found in the transcripts read, so there are no turns to list.</p>
@@ -88,6 +91,18 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
   const scale = Math.max(...turns.map(turn => turn.contextAfter ?? 0), 1);
   return (
     <div data-context-turns="">
+      <div className="ctx-order">
+        <SegmentedChoice
+          label="Order of turns"
+          layout="fit"
+          onChange={setOrder}
+          options={[
+            { value: 'newest', label: 'Newest' },
+            { value: 'costliest', label: 'Costliest first' },
+          ]}
+          value={order}
+        />
+      </div>
       <table className="ctx-t ctx-turns">
         <thead>
           <tr>
@@ -161,12 +176,14 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
         </tbody>
       </table>
       <p className="ctx-note" data-context-turns-note="">
-        {turns.length < turnsTotal
-          ? `The newest ${String(turns.length)} of ${String(turnsTotal)} turns are shown; ${String(turnsTotal - turns.length)} older ${turnsTotal - turns.length === 1 ? 'turn is' : 'turns are'} left out. `
-          : ''}
+        {order === 'costliest'
+          ? `The ${String(turns.length)} costliest of ${String(turnsTotal)} turns, costliest first. `
+          : turns.length < turnsTotal
+            ? `The newest ${String(turns.length)} of ${String(turnsTotal)} turns are shown; ${String(turnsTotal - turns.length)} older ${turnsTotal - turns.length === 1 ? 'turn is' : 'turns are'} left out. `
+            : ''}
         Tap a turn for what it added and why its cache missed.
       </p>
-      {shown < all.length ? (
+      {order === 'newest' && shown < all.length ? (
         <button type="button" className="ctx-btn ctx-more" onClick={() => setShown(shown + TURNS_PAGE)}>
           Show {String(Math.min(TURNS_PAGE, all.length - shown))} older turns
         </button>

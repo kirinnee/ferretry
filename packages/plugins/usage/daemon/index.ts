@@ -63,6 +63,7 @@ import {
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
 import { buildContext } from './routes/context.ts';
+import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
@@ -466,6 +467,7 @@ export default implementDaemon(manifest, {
       ferrets: needs.ferrets,
       conversation: needs.conversation,
       rates: effectiveRates,
+      packs: indexedPacks(opened.store),
     });
 
     const publicFeed = (): boolean => kernel.config.file(USAGE_CONFIG)?.publicFeed === true;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent, ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
-import { err, ok, type Result } from '@ferretry/std';
+import { err, instantFromEpochMs, ok, type Result } from '@ferretry/std';
 import {
   ContextAnalyzer,
   CONTEXT_LIMITS,
@@ -457,3 +457,35 @@ for (const cachePolicy of ['write-ttl', 'read-only'] as const) {
     expect(actual.partial?.why).toContain('incomplete usage records');
   });
 }
+
+describe('the fixed load of the ferret the page is on', () => {
+  test('is that ferret’s launch record against its own first request, and says so when there is none', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead'), summary('kid', 'lead', 5)];
+    h.transcripts.set('lead', { file: 'f1', pages: [turnOf(0, 'a')] });
+    h.transcripts.set('kid', { file: 'f2', pages: [turnOf(0, 'b')] });
+    h.deps.launchRecord = async ferret =>
+      ferret === 'lead'
+        ? { at: instantFromEpochMs(T0), entries: [{ kind: 'mcp', name: 'idle-server', bytes: 400 }] }
+        : undefined;
+    const answer = await analyze(new ContextAnalyzer(h.deps));
+    expect(answer.fixedLoad).toMatchObject({
+      ferret: 'lead',
+      record: { status: 'recorded' },
+      firstRequest: 9_100,
+      rows: [{ name: 'idle-server', use: 'never-used' }],
+    });
+    h.deps.launchRecord = async () => {
+      throw new Error('unreadable');
+    };
+    expect((await analyze(new ContextAnalyzer(h.deps), 'kid', 'self')).fixedLoad.record).toEqual({
+      status: 'none',
+      why: 'No launch record',
+    });
+    h.deps.launchRecord = undefined;
+    expect((await analyze(new ContextAnalyzer(h.deps), 'kid', 'self')).fixedLoad.record).toMatchObject({
+      status: 'none',
+      why: expect.stringContaining('keeps no launch record'),
+    });
+  });
+});

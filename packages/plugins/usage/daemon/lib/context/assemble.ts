@@ -5,6 +5,7 @@ import {
   CONTEXT_ESTIMATED_FIELDS,
   type ContextAnalysis,
   type ContextCompaction,
+  type ContextFixedLoad,
   type ContextMember,
   type ContextScope,
   type ContextTool,
@@ -12,10 +13,16 @@ import {
   type InputSourceRow,
 } from '../../../contract/index.ts';
 import type { FoldSnapshot, TurnDraft } from './fold-state.ts';
+import { compareOf, type PackFigures } from './median-pack.ts';
+import { insightsOf } from './insights.ts';
+import { repeatsOf } from './repeats.ts';
+import { subFerretsOf } from './sub-ferrets.ts';
 import { estimatedTokens, serverOf } from './tool-kind.ts';
 
 /** The most turn rows one answer carries (the newest); `turnsTotal` counts them all. */
 export const TURNS_SHOWN = 400;
+/** The costliest turns one answer names, whatever turn they were. */
+export const COSTLIEST_SHOWN = 25;
 /** The curves a chart draws: the ferrets with the largest context, one chart colour each (the theme has six). */
 export const GROWTH_SERIES_SHOWN = 6;
 /** The newest compactions an answer marks and names (a chart with more is unreadable); `compactionsTotal` counts them all. */
@@ -89,7 +96,10 @@ function turnRow(ferret: FerretId, turn: TurnDraft): ContextTurn {
     contextWindow: turn.window,
     added: turn.ctxAfter === null ? null : turn.ctxAfter - (turn.ctxBefore ?? 0),
     items: itemsOf(turn),
-    miss: turn.miss === null ? null : { reason: turn.miss.reason, detail: turn.miss.detail, calls: turn.miss.calls },
+    miss:
+      turn.miss === null
+        ? null
+        : { reason: turn.miss.reason, detail: turn.miss.detail, calls: turn.miss.calls, tokens: turn.miss.size },
     compacted: turn.compacted,
     toolCalls: turn.toolCalls,
   };
@@ -154,6 +164,11 @@ export function assembleContext(input: {
   readonly now: number;
   readonly folded: readonly Folded[];
   readonly partial: ContextAnalysis['partial'];
+  readonly fixedLoad: ContextFixedLoad;
+  /** The bytes of what each helper's `signal done` wrote, by ferret; a helper with none is absent. */
+  readonly resultBytes: ReadonlyMap<string, number>;
+  /** The figures of the machine's last ended packs, for the comparison; none where the index cannot say. */
+  readonly packs: readonly PackFigures[];
 }): ContextAnalysis {
   const { folded } = input;
   const totals = { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0 };
@@ -163,7 +178,9 @@ export function assembleContext(input: {
   let window: number | null = null;
   const rows: ContextTurn[] = [];
   const compactions: ContextCompaction[] = [];
+  const costly: ContextTurn[] = [];
   for (const { member, fold } of folded) {
+    for (const turn of [...fold.costly, ...fold.turns]) if (turn.calls > 0) costly.push(turnRow(member.id, turn));
     totals.calls += fold.totals.calls;
     totals.turns += fold.totals.turns;
     totals.inCache += fold.totals.inCache;
@@ -197,6 +214,10 @@ export function assembleContext(input: {
   const drawnIds = new Set<string>(drawn.map(curve => curve.ferret));
   const billed = totals.inCache + totals.inNew;
   const members = folded.map(entry => entry.member);
+  const repeated = repeatsOf(folded.map(({ member, fold }) => ({ id: member.id, fold })));
+  const helpers = subFerretsOf(folded, input.resultBytes);
+  const shownTurns = rows.slice(-TURNS_SHOWN);
+  const cost = costOfFolds(folded.map(entry => entry.fold));
   return {
     v: 1,
     ferret: input.ferret,
@@ -208,7 +229,7 @@ export function assembleContext(input: {
       ferrets: members.length,
       turns: totals.turns,
       calls: totals.calls,
-      cost: costOfFolds(folded.map(entry => entry.fold)),
+      cost,
       tokensIn: billed,
       tokensInNew: totals.inNew,
       tokensOut: totals.out,
@@ -230,9 +251,31 @@ export function assembleContext(input: {
     },
     compactions: compactions.slice(-COMPACTIONS_SHOWN),
     compactionsTotal: compactions.length,
-    turns: rows.slice(-TURNS_SHOWN),
+    turns: shownTurns,
+    costliest: costly
+      .sort((a, b) => (b.costUsdMicros ?? -1) - (a.costUsdMicros ?? -1) || Date.parse(a.at) - Date.parse(b.at))
+      .slice(0, COSTLIEST_SHOWN),
     turnsTotal: totals.turns,
     tools: toolsOf(folded),
+    fixedLoad: input.fixedLoad,
+    repeats: repeated.repeats,
+    repeatsTotal: repeated.repeatsTotal,
+    repeatsPartial: repeated.partial,
+    unreferenced: repeated.unreferenced,
+    subFerrets: helpers.rows,
+    subFerretsTotal: helpers.total,
+    insights: insightsOf({
+      turns: shownTurns,
+      turnsTotal: totals.turns,
+      repeats: repeated,
+      fixedLoad: input.fixedLoad,
+    }),
+    compare: compareOf(input.packs, {
+      inPerTurn: totals.turns > 0 ? Math.round(billed / totals.turns) : null,
+      cacheHitPercent: percent(totals.inCache, billed),
+      costPerTurnUsdMicros:
+        totals.turns > 0 && cost.unpricedCalls === 0 ? Math.round(cost.usdMicros / totals.turns) : null,
+    }),
     inputSources: sourcesOf(folded),
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
   };

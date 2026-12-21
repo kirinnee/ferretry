@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ContextAnalysis, ContextCompaction } from '../../../contract/index.ts';
 import { axisTicks, clockText, tokensText } from './format.ts';
+import { placeCompactionLabels } from './compaction-labels.ts';
 import { GrowthData } from './growth-data.tsx';
 
 /** One colour per ferret, from the theme's chart tokens; the same order everywhere (`swatchOf`). */
@@ -101,6 +102,10 @@ export function GrowthChart({
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map(share => t0 + share * (t1 - t0));
   const nameOf = (id: string): string => members.find(member => member.id === id)?.name ?? id;
   const colourOf = (id: string): string => colourOfFerret(analysis, id);
+  const labels = placeCompactionLabels(
+    compactions.map(compaction => x(Date.parse(compaction.at))),
+    width - PAD.right,
+  );
   return (
     <div ref={ref} className="ctx-chart" data-context-chart="">
       <svg
@@ -140,9 +145,16 @@ export function GrowthChart({
               y1={PAD.top}
               y2={HEIGHT - PAD.bottom}
             />
-            <text x={x(Date.parse(compaction.at)) + 3} y={PAD.top + 9} textAnchor="start">
-              C{index + 1}
-            </text>
+            {labels[index]?.row == null ? null : (
+              <text
+                x={x(Date.parse(compaction.at)) + (labels[index]?.anchor === 'end' ? -3 : 3)}
+                y={PAD.top + 9 + labels[index].row * 13}
+                textAnchor={labels[index]?.anchor}
+                data-compaction-label=""
+              >
+                C{index + 1}
+              </text>
+            )}
           </g>
         ))}
         {order.map(series => (
