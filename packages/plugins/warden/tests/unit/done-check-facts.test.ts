@@ -8,6 +8,7 @@ import {
   doneTaskOf,
   liveHelpersOf,
   livePushed,
+  reportedAtOf,
   workOf,
   type DoneFactsDeps,
 } from '../../daemon/done-check.ts';
@@ -172,7 +173,7 @@ describe('livePushed', () => {
 });
 
 describe('workOf', () => {
-  const managed = { path: '/w/f1', commonDirectory: '/repo/.git' };
+  const managed = { path: '/w/f1', commonDirectory: '/repo/.git', relativeCwd: '' };
   const listing = (rows: unknown[], truncated = false) => ({
     commonDirectory: '/repo/.git',
     worktrees: rows,
@@ -197,6 +198,19 @@ describe('workOf', () => {
   it('should say pushed when its own managed checkout lists it, clean and level with its upstream', async () => {
     // Assert
     should(await ask(base())).equal('pushed');
+  });
+
+  it('should find the checkout of a ferret standing below its root, and read Git for it', async () => {
+    // Assert
+    const nested = { workFolder: async () => ({ folder: '/w/f1/packages/app' }) };
+    const below = { managedWorktrees: async () => [{ ...managed, relativeCwd: 'packages/app' }] };
+    should(await ask(base({ ...nested, ...below }))).equal('pushed');
+    should(
+      await ask(
+        base({ ...nested, ...below, repoWorktrees: async () => listing([row({ live: { ...LIVE, ahead: 1 } })]) }),
+      ),
+    ).equal('unproven');
+    should(await ask(base({ ...nested }))).equal('none');
   });
 
   it('should say it has no checkout of its own when the registry holds none for its folder, or only a removed one', async () => {
@@ -343,6 +357,7 @@ describe('doneFacts', () => {
       readonly handle?: string | undefined;
       readonly queue?: () => Promise<{ messages: unknown[] }>;
       readonly sends?: () => Promise<{ sends: Record<string, unknown>[]; nextCursor: string | null }>;
+      readonly lead?: Record<string, unknown>[];
       readonly passiveRead?: ((ferret: string, sendId: string) => Promise<string>) | null;
       readonly held?: () => Promise<string | undefined>;
       readonly focus?: () => Promise<WardenFocusTask | undefined>;
@@ -359,7 +374,11 @@ describe('doneFacts', () => {
       },
       conversation: {
         queue: overrides.queue ?? (async () => ({ messages: [] })),
-        sends: overrides.sends ?? (async () => ({ sends: [], nextCursor: null })),
+        // The lead's own ledger is another read (the ferret's report to it); `overrides.sends` counts the ferret's alone.
+        sends: async (ferret: string) =>
+          ferret === 'lead'
+            ? { sends: overrides.lead ?? [], nextCursor: null }
+            : await (overrides.sends ?? (async () => ({ sends: [], nextCursor: null })))(),
         ...(overrides.passiveRead === null ? {} : { passiveRead: overrides.passiveRead ?? (async () => 'absent') }),
       },
       focusTask: overrides.focus ?? (async () => focus()),
@@ -398,6 +417,20 @@ describe('doneFacts', () => {
       task: { id: 'F7', category: 'review', complete: true },
     });
     should(facts?.held).be.undefined();
+  });
+
+  it('should carry when it last reported to its lead, read from the lead’s ledger', async () => {
+    // Act
+    const reported = await read({
+      lead: [
+        { sendId: 'v', from: 'f1', senderKind: 'agent', fate: 'delivered', acceptedAt: '2026-12-20T19:30:00.000Z' },
+      ],
+    });
+    const silent = await read();
+
+    // Assert
+    should(reported?.reportedAtMs).equal(Date.parse('2026-12-20T19:30:00.000Z'));
+    should(silent?.reportedAtMs).be.undefined();
   });
 
   it('should carry where its own work stands, read live from Ferrets', async () => {
@@ -633,5 +666,57 @@ describe('doneFresh', () => {
     should(
       await doneFresh({ rosterComplete: async () => Promise.reject(new Error('down')), fleet: async () => fleet })(),
     ).be.undefined();
+  });
+});
+
+describe('reportedAtOf', () => {
+  const send = (overrides: Record<string, unknown> = {}) => ({
+    sendId: 's1',
+    from: 'f1',
+    senderKind: 'agent',
+    fate: 'delivered',
+    acceptedAt: '2026-12-20T19:40:00.000Z',
+    ...overrides,
+  });
+  const lead = (pages: readonly (readonly unknown[])[], seen: string[] = []) => ({
+    sends: async (ferret: string, cursor?: string) => {
+      seen.push(ferret);
+      const at = cursor === undefined ? 0 : Number(cursor);
+      return { sends: pages[at] ?? [], nextCursor: at + 1 < pages.length ? String(at + 1) : undefined };
+    },
+  });
+  const ask = async (conversation: unknown, lead: string | null = 'boss') =>
+    await reportedAtOf(conversation as DoneFactsDeps['conversation'], 'f1', lead ?? undefined);
+
+  it('should name the latest delivered message from the ferret in its lead’s ledger, over every page', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const pages = [[send()], [send({ sendId: 's2', acceptedAt: '2026-12-20T19:50:00.000Z' })]];
+
+    // Assert
+    should(await ask(lead(pages, seen))).equal(Date.parse('2026-12-20T19:50:00.000Z'));
+    should(seen).eql(['boss', 'boss']);
+  });
+
+  it('should name nothing for a ferret with no lead, no report, another sender, an undelivered or non-agent send', async () => {
+    // Assert
+    should(await ask(lead([[send()]]), null)).be.undefined();
+    should(await ask(lead([[]]))).be.undefined();
+    should(await ask(lead([[send({ from: 'other' })]]))).be.undefined();
+    should(await ask(lead([[send({ fate: 'queued' })]]))).be.undefined();
+    should(await ask(lead([[send({ senderKind: 'daemon' })]]))).be.undefined();
+    should(await ask(lead([[send({ acceptedAt: 'not a time' })]]))).be.undefined();
+  });
+
+  it('should name nothing when the ledger cannot be read in full', async () => {
+    // Assert
+    should(
+      await ask({
+        sends: async () => {
+          throw new Error('boom');
+        },
+      }),
+    ).be.undefined();
+    should(await ask({ sends: async () => ({ sends: [send()], nextCursor: 'more' }) })).be.undefined();
   });
 });

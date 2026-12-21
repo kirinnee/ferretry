@@ -32,6 +32,8 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   waiting: false,
   finished: false,
   work: 'pushed',
+  // A report to its lead delivered two minutes before its turn ended (a reviewer's verdict).
+  reportedAtMs: IDLE_AT - 2 * MIN,
   idleSince: isoFromMs(IDLE_AT),
   liveHelpers: 0,
   pending: 'none',
@@ -1115,6 +1117,7 @@ describe('what the done check never touches', () => {
       'a reviewer whose PR is closed',
       done('f1', { reviewer: true, task: { ...REVIEW, prs: [{ number: 40, state: 'closed' }] } }),
     ],
+    ['a reviewer that sent its lead no report', done('f1', { reviewer: true, reportedAtMs: undefined, task: REVIEW })],
     ['a reviewer with no PR to review', done('f1', { reviewer: true, task: { ...REVIEW, prs: [] } })],
     [
       'a reviewer without a document linked',

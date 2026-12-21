@@ -3,6 +3,7 @@ import should from 'should';
 import {
   DONE_ASK_MESSAGE,
   DONE_IDLE_MS,
+  DONE_REPORT_MS,
   DONE_REPLY_MS,
   DONE_STOP_ATTEMPTS,
   buildLeadReport,
@@ -15,6 +16,7 @@ import {
   idleLongEnough,
   leadMessage,
   leadOwnerNotice,
+  reportedLastTurn,
   type DoneEpisode,
   type DoneFerret,
   type DoneMay,
@@ -58,6 +60,8 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({
     reviewer: true,
+    // Its verdict, delivered to its lead two minutes before its turn ended.
+    reportedAtMs: Date.parse(IDLE_SINCE) - 2 * 60_000,
     task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }),
     ...overrides,
   });
@@ -120,6 +124,23 @@ describe('doneVerdict: the task evidence', () => {
     // Assert
     for (const work of ['pushed', 'none'] as const)
       should(doneVerdict(reviewer({ work }), NOW)).have.property('suspect');
+  });
+
+  it('should refuse a reviewer that reported nothing to its lead in its last turn: a document alone shows no finished review', () => {
+    // Arrange
+    const idle = Date.parse(IDLE_SINCE);
+
+    // Assert
+    for (const reportedAtMs of [undefined, idle - DONE_REPORT_MS - 1, idle + 61_000])
+      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('refuse');
+    for (const reportedAtMs of [idle - DONE_REPORT_MS, idle - 1, idle + 60_000])
+      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('suspect');
+  });
+
+  it('should say a report counts only against a known idle turn', () => {
+    // Assert
+    should(reportedLastTurn({ idleSince: undefined, reportedAtMs: NOW })).be.false();
+    should(reportedLastTurn({ idleSince: IDLE_SINCE, reportedAtMs: undefined })).be.false();
   });
 
   it('should refuse a reviewer whose PR is unknown, closed or merged, absent, or one of several that is not open', () => {

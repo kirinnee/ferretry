@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { FerretId, FerretPrompt, FerretsApi, WorktreeLiveState } from '@ferretry/core-ferrets/contract';
 import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -51,8 +52,9 @@ export async function workOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: FerretId)
     if (managedWorktrees === undefined) return 'unproven';
     const folder = (await deps.ferrets.workFolder(id))?.folder;
     if (folder === undefined) return 'unproven';
+    // The ferret may stand BELOW its checkout's root (the fork keeps where it was taken from): Ferrets matches it the same way.
     const owned = (await managedWorktrees.call(deps.ferrets)).filter(
-      row => row.path === folder && row.removedAt === undefined,
+      row => (row.path === folder || join(row.path, row.relativeCwd) === folder) && row.removedAt === undefined,
     );
     const [own] = owned;
     if (own === undefined) return 'none';
@@ -93,6 +95,28 @@ export async function composerEmptyOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: 
     );
   } catch {
     return false;
+  }
+}
+
+/**
+ * When the ferret last sent its lead a message Mailbox delivered (ms): read from the LEAD's own ledger (a send names its sender
+ * session), whole. A ferret with no lead, a ledger that cannot be read in full, or none sent is `undefined`.
+ */
+export async function reportedAtOf(
+  conversation: DoneFactsDeps['conversation'],
+  id: string,
+  lead: string | undefined,
+): Promise<number | undefined> {
+  if (lead === undefined) return undefined;
+  try {
+    const sends = await readSends(conversation as ConversationApi, lead as FerretId, true);
+    const times = sends
+      .filter(send => send.from === id && send.senderKind === 'agent' && send.fate === 'delivered')
+      .map(send => instantMs(send.acceptedAt))
+      .filter((at): at is number => at !== undefined);
+    return times.length === 0 ? undefined : Math.max(...times);
+  } catch {
+    return undefined;
   }
 }
 
@@ -218,11 +242,12 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const idleSince =
       found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
-    const [pending, held, focus, work] = await Promise.all([
+    const [pending, held, focus, work, reportedAtMs] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
       workOf(deps, id as FerretId),
+      reportedAtOf(deps.conversation, id, session.config.parent),
     ]);
     return {
       sessionId: id,
@@ -237,6 +262,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
       work,
+      reportedAtMs,
       ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,

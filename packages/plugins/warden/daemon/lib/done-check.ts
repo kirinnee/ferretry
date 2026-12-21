@@ -23,9 +23,12 @@
  * upstream (read live; unknown refuses). It then takes the same ask-once, ten-minute path. A reviewer that ran `signal done` is
  * not this check's: Ferrets' own `signal done` already stops its pane.
  *
- * GAP (declared): Board records WHO linked a document and WHEN only as events in a history WINDOW, and it names no review
- * result, so "a document linked" may be one the lead linked; the ask-once path (any activity after the question is a reply)
- * is what keeps such a reviewer safe.
+ * It is a suspect only once it has REPORTED: Mailbox delivered a message from it to its lead within {@link DONE_REPORT_MS} before
+ * its idle turn began (its verdict). An idle reviewer with an external test still pending, no declared wait and no reply has
+ * shown nothing finished, so a document alone (which may be the lead's own link) is not enough: it is left alone. GAP
+ * (declared): the report's words are not read, so a progress message to the lead in that window also counts, and a test
+ * started after a report within the window is not seen; both leave the ask-once path (any activity after the question is a
+ * reply) as the last guard.
  *
  * ═══ WHEN IT DOES NOTHING (every one is a test) ═══
  *
@@ -49,6 +52,12 @@ export const DONE_CHECK_REF = 'warden:done-check';
 
 /** How long a ferret must sit idle at its prompt before it is looked at. */
 export const DONE_IDLE_MS = 5 * 60_000;
+
+/**
+ * How long before a ferret's idle turn began its report to its lead may have been delivered and still be the report of THAT
+ * turn: a report from an earlier turn proves nothing of what the ferret did after it.
+ */
+export const DONE_REPORT_MS = 15 * 60_000;
 
 /** How long a ferret has to answer "are you done?" before it is stopped. */
 export const DONE_REPLY_MS = 10 * 60_000;
@@ -106,6 +115,11 @@ export interface DoneFerret {
    * (dirty, ahead, no upstream, or anything that could not be read).
    */
   readonly work: 'pushed' | 'none' | 'unproven';
+  /**
+   * When it last sent its lead a message that Mailbox delivered (ms), read from the lead's own ledger; `undefined` when it has
+   * no lead, sent none, or the ledger could not be read in full. Its own report is the only evidence that it finished.
+   */
+  readonly reportedAtMs?: number | undefined;
   /** When its turn ended and it sat at a POSITIVELY idle prompt (`your-turn`); `undefined` when it is not provably there. */
   readonly idleSince?: string;
   /** Live ferrets started under it, however deep. */
@@ -136,8 +150,25 @@ export const idleLongEnough = (idleSince: string | undefined, nowMs: number): bo
   return since !== undefined && nowMs - since >= DONE_IDLE_MS;
 };
 
-/** A reviewer in Review with a document linked: its PR is open, and its own checkout (if any) holds nothing unpushed. */
-function reviewVerdict(task: DoneTask, work: DoneFerret['work']): DoneVerdict {
+/**
+ * Whether the ferret reported to its lead in the turn that just ended: a delivered message from it to its lead, accepted within
+ * {@link DONE_REPORT_MS} before its idle turn began (a minute's clock skew allowed after). Silence is not a finished review: an
+ * idle ferret with a test still pending, no declared wait and no reply has shown nothing.
+ */
+export function reportedLastTurn(ferret: Pick<DoneFerret, 'idleSince' | 'reportedAtMs'>): boolean {
+  const idle = ferret.idleSince === undefined ? undefined : instantMs(ferret.idleSince);
+  const sent = ferret.reportedAtMs;
+  return idle !== undefined && sent !== undefined && sent <= idle + 60_000 && idle - sent <= DONE_REPORT_MS;
+}
+
+/**
+ * A reviewer in Review with a document linked AND its report to its lead sent in its last turn (its verdict): its PR is open,
+ * and its own checkout (if any) holds nothing unpushed.
+ */
+function reviewVerdict(task: DoneTask, ferret: Pick<DoneFerret, 'work' | 'idleSince' | 'reportedAtMs'>): DoneVerdict {
+  const { work } = ferret;
+  if (!reportedLastTurn(ferret))
+    return refuse('nothing shows its review is in: it sent its lead no report in its last turn');
   if (task.prs.length === 0 || task.prs.some(pr => pr.state !== 'open'))
     return refuse('the PR it reviews is not provably open');
   if (work === 'unproven') return refuse('its own work is not pushed, or could not be read');
@@ -147,11 +178,15 @@ function reviewVerdict(task: DoneTask, work: DoneFerret['work']): DoneVerdict {
 }
 
 /** What the task shows, as a suspect, or why it shows nothing. */
-function taskVerdict(task: DoneTask, reviewer: boolean, work: DoneFerret['work']): DoneVerdict {
+function taskVerdict(
+  task: DoneTask,
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'idleSince' | 'reportedAtMs'>,
+): DoneVerdict {
+  const { reviewer } = ferret;
   if (!task.complete || task.category === undefined)
     return refuse('its task’s lane or history could not be read in full');
   // A reviewer's review is linked while the PR it reviews is still open: that PR is not its own work.
-  if (reviewer && task.category === 'review' && task.docLinked) return reviewVerdict(task, work);
+  if (reviewer && task.category === 'review' && task.docLinked) return reviewVerdict(task, ferret);
   // A PR that can still change what the task is for, or a closed one whose state cannot be proved current.
   if (task.prs.some(pr => pr.state === 'open' || pr.state === 'unknown')) return refuse('its task has an open PR');
   if (task.prs.some(pr => pr.state === 'closed'))
@@ -184,7 +219,7 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
   if (ferret.pending !== 'none') return refuse('a message to it is unread or queued, or could not be read');
   if (ferret.held !== undefined) return refuse(ferret.held);
   if (ferret.task === undefined) return refuse('it has no task that could be read');
-  return taskVerdict(ferret.task, ferret.reviewer, ferret.work);
+  return taskVerdict(ferret.task, ferret);
 }
 
 // ── the durable episode ──────────────────────────────────────────────────────────────────────────────────────────

@@ -30,6 +30,10 @@ interface Options {
   readonly composer?: 'empty' | 'typed';
   /** Its own managed checkout: clean and level with its upstream, or a commit ahead. */
   readonly work?: 'clean' | 'ahead';
+  /** The ferret stands in a subfolder of its checkout (the fork was taken from there), not at its root. */
+  readonly nested?: boolean;
+  /** A reviewer's verdict, delivered to its lead before its turn ended: sent (default) or never sent. */
+  readonly report?: 'sent' | 'none';
   readonly mode?: 'auto' | 'interactive';
   readonly held?: boolean;
   readonly helper?: boolean;
@@ -50,6 +54,7 @@ function world(options: Options = {}) {
     state: 'idle' as const,
     stateAt: stateAt as never,
     parent: ferretId('boss'),
+    ...(options.nested === true ? { folder: '/work/project/packages/app' } : {}),
     ...(options.reviewer === true ? { purpose: 'review' as const } : {}),
     ...(options.working === undefined ? {} : { working: options.working as never }),
   });
@@ -85,7 +90,7 @@ function world(options: Options = {}) {
         branch: 'work',
         repositoryRoot: '/repo',
         commonDirectory: '/repo/.git',
-        relativeCwd: '',
+        relativeCwd: options.nested === true ? 'packages/app' : '',
         createdAt: START,
         initialHead: 'c'.repeat(40),
         branchPreexisted: false,
@@ -128,6 +133,35 @@ function world(options: Options = {}) {
   if (options.helper === true)
     ferrets.add({ id: ferretId('h1'), mode: 'auto', state: 'working', parent: ferretId('f1') });
   const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
+  if (options.report !== 'none') {
+    // Mailbox's ledger of the lead holds the reviewer's own message to it (the fake records no sender, so it is added here).
+    const sends = conversation.sends.bind(conversation);
+    Object.assign(conversation, {
+      sends: async (ferret: string, cursor?: string) => {
+        const listed = await sends(ferret as never, cursor as never);
+        return ferret === 'boss'
+          ? {
+              ...listed,
+              sends: [
+                ...listed.sends,
+                {
+                  v: 1,
+                  sendId: 'verdict',
+                  from: 'f1',
+                  senderKind: 'agent',
+                  fate: 'delivered',
+                  acceptedAt: '2026-12-20T19:48:00.000Z',
+                  acceptedTurn: 0,
+                  path: 'direct',
+                  message: '4060: ready',
+                  attachmentIds: [],
+                },
+              ],
+            }
+          : listed;
+      },
+    });
+  }
   const passive = { answer: 'absent' as 'absent' | 'read' | 'unread' };
   Object.assign(conversation, { passiveRead: async () => passive.answer });
   const prs =
@@ -220,7 +254,11 @@ function world(options: Options = {}) {
         turnState: 'your-turn',
         turnStateAt: new Date(fake.clock.nowMs() - 60_000).toISOString(),
       }),
-    typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
+    // What the Warden typed: the reviewer's own verdict (put in the lead's ledger above) is not its words.
+    typedTo: async (ferret: string) =>
+      (await conversation.sends(ferretId(ferret))).sends
+        .filter(send => send.sendId !== 'verdict')
+        .map(send => send.message),
     state: async () => {
       const read = await fake.kernel.state.read(WARDEN_STATE);
       return (read as { value?: Record<string, unknown> }).value ?? {};
@@ -335,7 +373,21 @@ describe('a reviewer that never stops', () => {
     should(w.ferrets.stops).have.length(1);
   });
 
+  it('should be stopped from a subfolder of its checkout, because the live Git read still covers it', async () => {
+    // Arrange
+    const w = world({ reviewer: true, pr: 'open', work: 'clean', nested: true });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(w.ferrets.stops).have.length(1);
+  });
+
   const left: readonly (readonly [string, Parameters<typeof world>[0]])[] = [
+    ['a checkout with a commit not pushed, the ferret standing in a subfolder of it', { work: 'ahead', nested: true }],
+    ['no report sent to its lead: nothing shows its review is in', { report: 'none' }],
     ['no PR to review', { pr: 'none' }],
     ['a PR that is already merged', { pr: 'merged' }],
     ['a checkout with a commit not pushed', { work: 'ahead' }],
