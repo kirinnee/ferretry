@@ -148,6 +148,8 @@ test('the route returns no-store only after the proof, records scoped names, and
   expect(response.late?.().status).toBe(200);
   live = false;
   expect(response.late?.().status).toBe(403);
+  expect(response.late?.().headers.get('content-type')).toContain('application/json');
+  expect(response.late?.().headers.get('cache-control')).toBe('no-store');
   expect(records).toEqual([
     ['phone', { kind: 'secret', name: 'API_KEY', scope: 'project', scopeId: 'shop' }, 'succeeded'],
   ]);
