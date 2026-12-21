@@ -444,6 +444,38 @@ test('restore detects replacement after rename and does not unlock a different c
   expect(await f.io.fileSystem.type(path.join(f.row().gitDir, 'locked'))).toBe('file');
 });
 
+test.each(['commit', 'file'] as const)(
+  'a %s that lands after the last look but before the rename is found after it and the checkout goes back',
+  async kind => {
+    const f = await fixture();
+    const reviewed = await f.request();
+    const move = f.io.fileSystem.quarantineRename;
+    f.io.fileSystem.quarantineRename = async (from, to, identity, veto, ...rest) => {
+      // The veto is the last look before the rename; what lands after it is only visible to the look after the rename.
+      await move(
+        from,
+        to,
+        identity,
+        async () => {
+          await veto?.();
+          await Bun.write(path.join(f.target, 'late.txt'), 'late work');
+          if (kind === 'commit') {
+            await setupGit(f.target, 'add', 'late.txt');
+            await setupGit(f.target, 'commit', '-qm', 'landed late');
+          }
+        },
+        ...rest,
+      );
+    };
+    await expect(f.built.trash!.trash(reviewed)).rejects.toThrow('put back');
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+    expect(await readFile(path.join(f.target, 'late.txt'), 'utf8')).toBe('late work');
+    expect(f.row().trash).toBeUndefined();
+    expect(await f.io.fileSystem.type(path.join(f.row().gitDir, 'locked'))).toBe('missing');
+    expect(await f.built.trash!.list()).toEqual([]);
+  },
+);
+
 test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained trash is never purged', async kind => {
   const f = await fixture();
   await f.trash();

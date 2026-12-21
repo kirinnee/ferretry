@@ -79,6 +79,7 @@ function world() {
   let writeFault = false;
   let changeOnDisk = false;
   let failRestore = false;
+  let changedAfterMove = false;
   const registry = {
     read: async () => state,
     write: async (mutate: (s: ManagedWorktreeRegistryState) => ManagedWorktreeRegistryState) => {
@@ -126,6 +127,9 @@ function world() {
       },
     },
     disk: {
+      unchanged: async () => {
+        if (changedAfterMove) throw new Error('a commit landed after the last look');
+      },
       location: async (_entry, check) => {
         await check();
         return location;
@@ -193,6 +197,9 @@ function world() {
     setRestoreFault: () => {
       failRestore = true;
     },
+    setChangedAfterMove: () => {
+      changedAfterMove = true;
+    },
   };
 }
 test('trash journal precedes the retained move, retry is idempotent, and purge journals each deletion phase', async () => {
@@ -227,6 +234,27 @@ test('restore records its obligation before acting; restart retries a failed res
   await restarted.purge();
   expect(await restarted.list()).toEqual([]);
   await expect(restarted.restore(initial.path)).rejects.toThrow('not restorable');
+});
+test('a change that lands after the last look sends the moved checkout back and says so', async () => {
+  const w = world();
+  w.setChangedAfterMove();
+  await expect(w.guard.trash(request)).rejects.toThrow('put back');
+  expect(w.moves).toBe(1);
+  expect(w.restores).toBe(1);
+  expect(await w.guard.list()).toEqual([]);
+  expect(w.state.worktrees[0]!.trash).toBeUndefined();
+});
+test('a crash between the rename and its second look is settled the same way by the next call', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  w.state = {
+    ...w.state,
+    worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase: 'moving' } })),
+  };
+  w.setChangedAfterMove();
+  await expect(w.guard.trash(request)).rejects.toThrow('abandoned');
+  expect(w.restores).toBe(1);
+  expect(await w.guard.list()).toEqual([]);
 });
 test('an abandoned move keeps the checkout and does not fabricate a successful trash answer', async () => {
   const w = world();

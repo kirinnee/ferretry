@@ -21,7 +21,7 @@ export class RetainedQuarantine {
   constructor(
     private readonly files: WorktreeFileSystem,
     private readonly processInUse: (folder: string) => Promise<boolean | undefined>,
-    private readonly unchanged: (entry: ManagedWorktree) => Promise<void>,
+    readonly unchanged: (entry: ManagedWorktree) => Promise<void>,
     private readonly idle: (entry: ManagedWorktree) => Promise<void>,
     private readonly monotonic: MonotonicClockPort = new SystemMonotonicClock(),
     private readonly withFolderLease?: <T>(folder: string, run: () => Promise<T>) => Promise<T>,

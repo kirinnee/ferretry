@@ -11,6 +11,8 @@ import { WorktreeError } from './errors.ts';
 import { WORKTREE_TRASH_KEEP_MS } from './trash-policy.ts';
 
 interface TrashDisk {
+  /** Refuses when the held checkout is not exactly what was recorded when the move began (head, branch, files). */
+  unchanged(entry: ManagedWorktree): Promise<void>;
   location(entry: ManagedWorktree, check: () => Promise<void>): Promise<'held' | 'original'>;
   restore(entry: ManagedWorktree, check: () => Promise<void>): Promise<void>;
   purge(
@@ -130,7 +132,8 @@ export class WorktreeTrash {
         });
         const moving = await this.row(entry.path);
         await this.settle(moving);
-        return view(await this.row(entry.path));
+        const current = await this.row(entry.path);
+        return current.trash ? view(current) : refuse('the checkout changed during the move; it was put back and kept');
       };
       const guarded = async () =>
         this.needs.terminals.withRemoval === undefined
@@ -220,7 +223,15 @@ export class WorktreeTrash {
 
   private async settle(entry: ManagedWorktree): Promise<void> {
     if (entry.trash?.phase === 'moving') {
-      if ((await this.needs.disk.location(entry, async () => await this.check(entry))) === 'held')
+      // After the rename, look again at what the rename moved: a commit or file that landed after the last look before it
+      // sends the checkout back to its own name (a crash between the two is settled the same way by the next look).
+      if (
+        (await this.needs.disk.location(entry, async () => await this.check(entry))) === 'held' &&
+        (await this.needs.disk.unchanged(entry).then(
+          () => true,
+          () => false,
+        ))
+      )
         await this.save(entry, { ...entry.trash, phase: 'held' });
       else {
         await this.needs.disk.restore(entry, async () => await this.check(entry));
