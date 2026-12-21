@@ -116,6 +116,19 @@ const refusedWith = (result: Awaited<ReturnType<typeof runToolCommand>>): string
   return result.ran ? '' : result.refused;
 };
 
+test.each([undefined, 'aws2'])('a helper selects builds by the package primary executable (bin=%s)', async bin => {
+  const p = probe({ pkg: manifest(bin === undefined ? {} : { bin }) });
+  const located: unknown[] = [];
+  const locate = p.deps.programs.locate.bind(p.deps.programs);
+  p.deps.programs.locate = (...args) => {
+    located.push(args);
+    return locate(...args);
+  };
+  expect(await runToolCommand(p.deps, command({ argv: ['aws-time-left'], quiet: true }))).toMatchObject({ ran: true });
+  expect(located).toEqual([[manifest().flake, 'aws-time-left', bin ?? 'aws']]);
+  expect(p.spawned[0]?.program).toBe('/nix/store/abc-aws/bin/aws-time-left');
+});
+
 describe('the shared run: one install, argv only, the kernel opens the values', () => {
   test('a run asks the Vault for the install’s pointers only, starts the built program with the arguments and the handle, and masks what comes back', async () => {
     const world = probe({

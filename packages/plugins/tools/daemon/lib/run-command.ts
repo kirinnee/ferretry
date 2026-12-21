@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import {
   DEFAULT_RUN_MS,
+  binOf,
   installLabel,
   MAX_RUN_MS,
   MAX_RUN_OUTPUT_BYTES,
@@ -107,10 +108,11 @@ export async function runToolCommand(
   // A build runs in the background (at the install, at boot); a run never waits for one, so its request is never held past the listener's idle limit.
   // After an update the version before keeps running until the new one has built, and for good if it never does.
   const flakes = projectFlakes(pkg, snapshot);
+  const primary = binOf(pkg);
   let flake = flakes.current;
-  let located = deps.programs.locate(flake, program as string);
+  let located = deps.programs.locate(flake, program as string, primary);
   if (!located.ok && flakes.before !== undefined) {
-    const before = deps.programs.locate(flakes.before, program as string);
+    const before = deps.programs.locate(flakes.before, program as string, primary);
     if (before.ok) {
       // A background run (the time-left check, every minute) says nothing here: the ferret's own run does.
       if (command.quiet !== true)
