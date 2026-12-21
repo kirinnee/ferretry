@@ -8,6 +8,7 @@ import { bootRealDaemon, type RealDaemon } from '../../../../../cli/tests/integr
 const TOKEN = 'DUMMY-installed-cli-registry-token';
 let daemon: RealDaemon | undefined;
 let server: ReturnType<typeof Bun.serve> | undefined;
+let receiver: ReturnType<typeof Bun.serve> | undefined;
 let root = '',
   registry = '',
   other = '',
@@ -74,7 +75,21 @@ beforeAll(async () => {
     },
   });
   registry = `127.0.0.1:${server.port}`;
-  other = `localhost:${server.port}`;
+  receiver = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    tls: { cert: Bun.file(cert), key: Bun.file(key) },
+    fetch: async request => {
+      requests.push({
+        host: request.headers.get('host') ?? '',
+        method: request.method,
+        authenticated: request.headers.has('authorization'),
+      });
+      await request.arrayBuffer();
+      return Response.json({ ok: true }, { status: 201 });
+    },
+  });
+  other = `127.0.0.1:${receiver.port}`;
   const pkg = join(root, 'package');
   await mkdir(pkg);
   await writeFile(
@@ -135,6 +150,7 @@ SecretUseService.prototype.run = async function(command, boundary) {
 afterAll(async () => {
   await daemon?.dispose();
   server?.stop(true);
+  receiver?.stop(true);
   if (root !== '') await rm(root, { recursive: true, force: true });
 });
 
@@ -217,7 +233,7 @@ test('installed npm refuses every redirect before a dummy credential can reach a
 test('the installed npm preload refuses direct second-origin and plaintext credential-phase requests', async () => {
   const binding = JSON.parse(await readFile(join(root, 'binding.json'), 'utf8'));
   expect(binding.command[1]).toBe('--require');
-  for (const destination of [`https://${other}/`, `http://${registry}/`]) {
+  for (const destination of [`https://${other}/`, `https://localhost:${server?.port}/`, `http://${registry}/`]) {
     const before = requests.length;
     const child = Bun.spawn({
       cmd: [
