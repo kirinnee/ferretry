@@ -6,9 +6,9 @@ export const SHARP_CONFIRM_MS = 1_000;
 /** A screenshot's redraw goes back to the native picture before it. One that has not by now may be a real change: look once more. */
 export const SHARP_RETURN_MS = 250;
 /** The most a screenshot's redraw may be rendered after the shot ended and still be taken for ITS redraw. The window starts at SHARP_ECHO_MS and grows to what this machine shows. */
-export const SHARP_ECHO_MAX_MS = 1_000;
+const SHARP_ECHO_MAX_MS = 1_000;
 /** The longest wait put between shots that keep finding the page unchanged: a page that cannot be made quiet costs little CPU. */
-export const SHARP_BACKOFF_MAX_MS = 4_000;
+const SHARP_BACKOFF_MAX_MS = 4_000;
 /** Redraw-triggered shots in a row that found the page unchanged before each next one waits (doubling from SHARP_SETTLE_MS). */
 const FREE_EQUAL_SHOTS = 2;
 /** Looks in a row that found nothing new. After these a redraw that never goes back is believed, so a still page stays quiet. */
