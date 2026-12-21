@@ -90,6 +90,15 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('POST /v1/accounts/export', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+        noStore: true,
+        audit: { skip: 'the owner-value service records selected account names, included parts and outcome' },
+        guard: { none: 'only the governed paired owner receives CSV after the exact selection passkey' },
+        naturallyIdempotent: 'a single-use export proof admits one response; no response or receipt is retained',
+      }),
       route('POST /v1/accounts/:id/reveal', {
         minimum: 'operator',
         caller: 'person',

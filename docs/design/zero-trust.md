@@ -1017,3 +1017,9 @@ options and ends its stages on revocation. Reveal responses bypass value masking
 owner-device routes; every other route keeps its never-opening directory. The hourly ledger stores
 only device ids and instants, survives a restart and refuses disclosure if it cannot be written.
 [Reveal and export](../secrets.md#the-owners-reveal-and-export) owns the complete contract.
+
+The `export-accounts` stage binds the export selection digest, including both optional secret-part
+ticks, and a fresh nonce. Export uses a separate CSV holder and carries plaintext only in the
+response to the governed device. The machine/device ten-per-hour cap is ONE ledger that reveals and exports both
+spend: an export hands over every selected account at once, so it reserves one slot before the holder opens anything and
+is refused, nothing exported, when the ledger is full or unreadable. Exports also require their own passkey every time.

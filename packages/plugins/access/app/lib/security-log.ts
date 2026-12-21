@@ -55,6 +55,7 @@ export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   'grants.changed': 'Remote permissions were changed',
   'secrets.used': 'A secret was used',
   'secrets.revealed': 'A value was revealed',
+  'accounts.exported': 'An account was exported',
   'secrets.changed': 'A secret was stored or deleted',
   'registry.changed': 'A registry this machine publishes was changed',
   'registry.exported': 'A registry was exported as a signed file',

@@ -20,9 +20,10 @@ import { OwnerValueStages } from '../../../../daemon/lib/owner-values.ts';
 import { holder } from '../../../../contract/testing/index.ts';
 import { admit, declaredRoute, type World, world } from '../support.ts';
 
-const REVEAL_ROUTES = ['POST /v1/secrets/reveal', 'POST /v1/accounts/:id/reveal'] as const;
+const REVEAL_ROUTES = ['POST /v1/secrets/reveal', 'POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export'] as const;
 const subjectOf = (id: string) => ({ deviceId: id, appSession: `s-${id}` });
 const target = { kind: 'secret' as const, name: 'TOKEN', scope: 'machine' as const };
+const exportTarget = { kind: 'export' as const, accounts: ['WORK'], seeds: false, recoveryCodes: false };
 const VALUE_ACTS = [STEP_UP_ACTS.revealValue, STEP_UP_ACTS.exportAccounts] as const;
 const EXPORT_SUBJECT = `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`;
 const REVEAL_SUBJECT = `rv_${'c'.repeat(24)}`;
@@ -31,7 +32,10 @@ function stagesOf(): OwnerValueStages {
   let n = 0;
   return new OwnerValueStages({
     now: () => 0,
-    newSubject: () => `rv_${(++n).toString(16).padStart(24, '0')}` as OwnerValueSubject,
+    newSubject: t =>
+      (t.kind === 'export'
+        ? `ax_${'a'.repeat(64)}_${(++n).toString(16).padStart(24, '0')}`
+        : `rv_${(++n).toString(16).padStart(24, '0')}`) as OwnerValueSubject,
     record: async () => undefined,
     takeReveal: async () => true,
   });
@@ -120,18 +124,21 @@ describe('the shipped reveal routes ask exactly one passkey: the subject-bound o
         const stages = stagesOf();
         const call = { claimFreshStepUp: standing.claimFreshStepUp } as unknown as CallContext;
         const capability = key.includes('/accounts/') ? 'fleet' : 'secrets';
-        const refused = await claimOwnerValue(call, stages, holder('phone'), target, capability);
+        const isExport = key === 'POST /v1/accounts/export';
+        const act = isExport ? STEP_UP_ACTS.exportAccounts : STEP_UP_ACTS.revealValue;
+        const asked = isExport ? exportTarget : target;
+        const refused = await claimOwnerValue(call, stages, holder('phone'), asked, capability);
         expect(refused?.status).toBe(403);
         const demand = JSON.parse(refused?.body ?? '{}').demand;
-        expect(demand).toMatchObject({ capability, axis: 'configure', act: 'reveal-value' });
-        expect(String(demand.subject)).toMatch(/^rv_/u);
+        expect(demand).toMatchObject({ capability, axis: 'configure', act });
+        expect(String(demand.subject)).toMatch(isExport ? /^ax_/u : /^rv_/u);
         // 3. The browser proves that subject's passkey once and retries: the SAME route admits, the claim takes it.
-        w.stepUps.grantBound(subjectOf('phone'), STEP_UP_ACTS.revealValue, demand.subject);
+        w.stepUps.grantBound(subjectOf('phone'), act, demand.subject);
         const retried = admitted(w, route);
         const retryCall = { claimFreshStepUp: retried.claimFreshStepUp } as unknown as CallContext;
-        expect(await claimOwnerValue(retryCall, stages, holder('phone'), target, capability)).toBeUndefined();
+        expect(await claimOwnerValue(retryCall, stages, holder('phone'), asked, capability)).toBeUndefined();
         // 4. One proof, one reveal.
-        expect((await claimOwnerValue(retryCall, stages, holder('phone'), target, capability))?.status).toBe(403);
+        expect((await claimOwnerValue(retryCall, stages, holder('phone'), asked, capability))?.status).toBe(403);
       });
 
   test('the unlock and both configure grants are still asked before the handler', async () => {

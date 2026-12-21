@@ -254,49 +254,55 @@ describe('G105 one prompt, one ceremony', () => {
       }
     },
   );
-  it('carries a reveal demand through the real gate and ceremony with its exact reveal subject', async () => {
-    const subject = 'rv_0123456789abcdef01234567';
-    const required = spyOn(StepUpGate.prototype, 'require');
-    const { provision, options } = harness();
-    const view = await mount(<provision.Prompts />);
-    try {
-      const need = passkeyNeed({
-        status: 403,
-        body: {
-          code: 'grant_step_up_required',
-          error: 'Confirm this reveal.',
-          demand: { capability: 'fleet', axis: 'configure', act: 'reveal-value', subject },
-        },
-      });
-      expect(need).toMatchObject({ kind: 'step-up', actId: 'reveal-value', subject });
-      let confirmed: boolean | undefined;
-      await interact(
-        () =>
-          void provision.handler.confirm(ONE, must(need, 'the reveal demand'), 'explicit').then(answer => {
-            confirmed = answer;
-          }),
-      );
-      await settle();
-      expect(required.mock.calls).toHaveLength(1);
-      expect(required.mock.calls[0]?.slice(3)).toEqual([STEP_UP_ACTS.revealValue, subject]);
-      expect(dialogs(view.container)).toHaveLength(1);
-      await interact(() =>
-        must(view.container.querySelector<HTMLButtonElement>('[data-step-up-confirm]'), 'confirm').click(),
-      );
-      await settle();
-      expect(confirmed).toBe(true);
-      expect(options).toEqual([{ origin: 'https://app.example', act: 'reveal-value', subject }]);
-    } finally {
-      required.mockRestore();
-      await view.unmount();
-    }
-  });
+  for (const [actId, act, subject] of [
+    ['reveal-value', STEP_UP_ACTS.revealValue, 'rv_0123456789abcdef01234567'],
+    ['export-accounts', STEP_UP_ACTS.exportAccounts, `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
+  ] as const)
+    it(`carries a ${actId} demand through the real gate and ceremony with its exact subject`, async () => {
+      const required = spyOn(StepUpGate.prototype, 'require');
+      const { provision, options } = harness();
+      const view = await mount(<provision.Prompts />);
+      try {
+        const need = passkeyNeed({
+          status: 403,
+          body: {
+            code: 'grant_step_up_required',
+            error: 'Confirm this disclosure.',
+            demand: { capability: 'fleet', axis: 'configure', act: actId, subject },
+          },
+        });
+        expect(need).toMatchObject({ kind: 'step-up', actId, subject });
+        let confirmed: boolean | undefined;
+        await interact(
+          () =>
+            void provision.handler.confirm(ONE, must(need, 'the reveal demand'), 'explicit').then(answer => {
+              confirmed = answer;
+            }),
+        );
+        await settle();
+        expect(required.mock.calls).toHaveLength(1);
+        expect(required.mock.calls[0]?.slice(3)).toEqual([act, subject]);
+        expect(dialogs(view.container)).toHaveLength(1);
+        await interact(() =>
+          must(view.container.querySelector<HTMLButtonElement>('[data-step-up-confirm]'), 'confirm').click(),
+        );
+        await settle();
+        expect(confirmed).toBe(true);
+        expect(options).toEqual([{ origin: 'https://app.example', act: actId, subject }]);
+      } finally {
+        required.mockRestore();
+        await view.unmount();
+      }
+    });
 
   it('accepts subjects only for their named act in both refused requests and explicit asks', async () => {
     const { provision, options } = harness();
     for (const [actId, subject] of [
       ['reveal-value', 'st_0123456789abcdef01234567'],
       ['reveal-value', 'rv_bad'],
+      ['reveal-value', `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
+      ['export-accounts', 'rv_0123456789abcdef01234567'],
+      ['export-accounts', 'ax_bad'],
       ['add-2fa-key', 'rv_0123456789abcdef01234567'],
       ['approve-sign-in-rule', 'prs_0123456789abcdef01234567'],
       ['show-terminals', 'rv_0123456789abcdef01234567'],

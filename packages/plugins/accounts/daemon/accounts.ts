@@ -1,3 +1,5 @@
+import { AccountExport } from './lib/account-export.ts';
+import { accountExportRoute } from './routes/export.ts';
 import { AccountReveal } from './lib/account-reveal.ts';
 import { accountRevealRoute } from './routes/reveal.ts';
 /**
@@ -265,6 +267,7 @@ export function buildAccounts(
 
   const routes = {
     ...baseRoutes,
+    'POST /v1/accounts/export': accountExportRoute(ctx.needs.gate, new AccountExport(index, sealed, cipher, lock)),
     'POST /v1/accounts/:id/reveal': accountRevealRoute(
       ctx.needs.gate,
       new AccountReveal(

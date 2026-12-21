@@ -1,3 +1,4 @@
+import { AccountExportSheet } from './account-export.tsx';
 /**
  * SETTINGS › ACCOUNTS: the sign-ins and 2FA keys a machine holds, grouped by the site they sign in at.
  *
@@ -152,6 +153,7 @@ function Frame({
 // ── The list ─────────────────────────────────────────────────────────────────────────────────────────
 
 function ListView({
+  client,
   list,
   lookAlike,
   health,
@@ -214,6 +216,7 @@ function ListView({
       {similar.map(group => (
         <LookAlikeBanner key={group.map(each => each.id).join('|')} accounts={group} busy={busy} ops={ops} />
       ))}
+      {list.accounts.length === 0 || damaged ? null : <AccountExportSheet accounts={list.accounts} client={client} />}
       {list.accounts.length === 0 ? null : <AccountsToolbar filter={filter} list={list} onChange={setFilter} />}
       {list.accounts.length === 0 && !damaged ? (
         <p className="m-0 text-ui text-faint" data-accounts-empty="">

@@ -346,17 +346,20 @@ export function stepUpRoutes(
             value => StepUpOptionsSchema.parse(value),
           );
         }
-        // Part B supplies export stages; until then the named act has no subject to prove.
-        if (body.act === STEP_UP_ACTS.exportAccounts)
-          return errorResponse(404, 'No export is waiting for confirmation.', 'stage_not_found');
-        if (body.act === STEP_UP_ACTS.revealValue) {
+        if (body.act === STEP_UP_ACTS.revealValue || body.act === STEP_UP_ACTS.exportAccounts) {
           const device = sessionDevice(context)?.deviceId;
           const bound =
             device === undefined || body.subject === undefined
               ? undefined
-              : ownerValues?.subjectOf(body.subject, device);
+              : ownerValues?.subjectOf(body.subject, device, body.act);
           if (bound === undefined)
-            return errorResponse(404, 'That reveal expired or was already used.', 'stage_not_found');
+            return errorResponse(
+              404,
+              body.act === STEP_UP_ACTS.exportAccounts
+                ? 'That export expired or was already used.'
+                : 'That reveal expired or was already used.',
+              'stage_not_found',
+            );
           return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
             StepUpOptionsSchema.parse(value),
           );

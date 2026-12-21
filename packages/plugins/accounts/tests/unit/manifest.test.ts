@@ -15,18 +15,20 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes and the owner reveal route", () => {
-    expect(routes).toHaveLength(74);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes and the owner reveal and export routes", () => {
+    expect(routes).toHaveLength(75);
   });
-  test('owner reveal is a separate person-only no-store read under fleet configure, audited by its holder', () => {
-    const reveal = routes.find(entry => entry.key === 'POST /v1/accounts/:id/reveal');
-    expect(reveal).toMatchObject({
-      minimum: 'operator',
-      caller: 'person',
-      noStore: true,
-      capability: { capability: CAPABILITIES.fleet, axis: 'configure' },
-    });
-    expect(reveal?.audit).toHaveProperty('skip');
+  test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
+    for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {
+      const read = routes.find(entry => entry.key === key);
+      expect(read).toMatchObject({
+        minimum: 'operator',
+        caller: 'person',
+        noStore: true,
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+      });
+      expect(read?.audit).toHaveProperty('skip');
+    }
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -53,6 +55,7 @@ describe('accounts manifest', () => {
       entry =>
         entry.key.includes(' /v1/accounts') &&
         entry.key !== 'POST /v1/accounts/:id/reveal' &&
+        entry.key !== 'POST /v1/accounts/export' &&
         !entry.key.includes('/sign-in-rules/') &&
         !entry.key.includes('/switch/stage') &&
         !entry.key.includes('/switch/codes'),

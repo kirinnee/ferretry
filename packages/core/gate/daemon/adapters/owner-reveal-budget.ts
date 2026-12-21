@@ -15,7 +15,7 @@ export class StateOwnerRevealBudget {
     if (!written.ok)
       throw new ApiError(
         503,
-        'The reveal budget could not be checked. Nothing was revealed.',
+        'The reveal and export budget could not be checked. Nothing was revealed.',
         'reveal_budget_unavailable',
       );
     return allowed;
