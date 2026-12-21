@@ -9,6 +9,7 @@ import { SWEEP_FAILING_REF, SWEEP_SILENT_REF } from '../../daemon/lib/sweep-sile
 import { selfWatchFinding } from '../../daemon/lib/self-watch-finding.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+import { WARDEN_STATE } from '../../contract/index.ts';
 
 /**
  * The silence watch through the real subsystem: the sweep timer is cancelled (a dead timer), or every fleet read throws, while a
@@ -35,7 +36,7 @@ function world(options: { blocked?: () => number } = {}) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1'), mode: 'auto', state: 'working' });
   const { asks } = wardenAsks();
-  const fail = { reads: false };
+  const fail = { reads: false, damaged: false };
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     accounts: () => ({ ownerHold: () => false }) as never,
@@ -54,6 +55,13 @@ function world(options: { blocked?: () => number } = {}) {
     if (fail.reads) throw new Error('the settings are unreadable');
     return file(...args);
   }) as typeof file;
+  // A damaged Warden state file: the kernel's state port answers its damage sentence for that one file.
+  const stateRead = fake.kernel.state.read.bind(fake.kernel.state);
+  fake.kernel.state.read = (async (...args: Parameters<typeof stateRead>) => {
+    if (fail.damaged && args[0] === WARDEN_STATE)
+      return { ok: false, error: { sentence: 'The Warden state file is damaged.' } };
+    return await stateRead(...args);
+  }) as typeof stateRead;
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 12; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
@@ -140,6 +148,26 @@ describe('a silent or failing sweep, through the wiring', () => {
     }
     should(await w.keys()).eql([]);
     should((await w.subsystem.selfWatch()).state).equal('overloaded');
+    disarm();
+  });
+
+  it('should still raise the failing notice, and the doctor still say so, when the Warden state file is damaged', async () => {
+    const w = world();
+    const disarm = w.subsystem.arm();
+    await w.settle();
+    w.fail.damaged = true;
+    await w.run(4 * 60_000);
+    should(await w.keys()).eql([SWEEP_FAILING_REF]);
+    await w.run(5 * 60_000);
+    should(await w.keys()).eql([SWEEP_FAILING_REF]);
+    should((await w.subsystem.selfWatch()).state).equal('failing');
+    // The doctor reads the same watch, and says the sweeps fail. (The status route itself reads the damaged file in the base, and is not
+    // this watch's to change.)
+    should(selfWatchFinding(await w.subsystem.selfWatch())?.state).equal('fail');
+    // Healed: a good sweep closes it.
+    w.fail.damaged = false;
+    await w.run(2 * 60_000);
+    should(await w.keys()).eql([]);
     disarm();
   });
 });

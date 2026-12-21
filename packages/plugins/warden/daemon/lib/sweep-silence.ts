@@ -99,11 +99,8 @@ export class SweepSilence {
     if (!this.ports.armed()) return;
     // The daemon is late when its hold says so or its loop was blocked since the last look; one more look is given after it recovers,
     // because a timer that was due during the block has not had its turn yet.
-    const blocked = this.ports.blockedMs();
-    const lateNow = this.ports.holdIsDelay() || blocked - this.lastBlockedMs >= SWEEP_DAEMON_LATE_MS;
     const carried = this.late;
-    this.lastBlockedMs = blocked;
-    this.late = lateNow;
+    const lateNow = this.daemonIsLate();
     const finished = this.ports.pulse.finished();
     await this.closeIfDone(this.silent, finished);
     await this.closeIfDone(this.failing, finished);
@@ -112,6 +109,18 @@ export class SweepSilence {
     if (silentMs !== undefined && !this.silent.standing) await this.raiseSilent(finished, silentMs);
     if (this.ports.pulse.failedInARow() >= SWEEP_FAILING_RUNS && !this.failing.standing)
       await this.raiseFailing(finished);
+  }
+
+  /**
+   * Whether the daemon is late right now, and remembered so the next look gives one more. Asked at the start of a look AND again
+   * right before every raise: a close that awaits the notice adapter can outlast a daemon delay that began meanwhile.
+   */
+  private daemonIsLate(): boolean {
+    const blocked = this.ports.blockedMs();
+    const lateNow = this.ports.holdIsDelay() || blocked - this.lastBlockedMs >= SWEEP_DAEMON_LATE_MS;
+    this.lastBlockedMs = blocked;
+    this.late = lateNow;
+    return lateNow;
   }
 
   /** What the status and the doctor say now. Total: a cadence that cannot be read is the slowest one. */
@@ -215,15 +224,38 @@ export class SweepSilence {
     request: Parameters<MachineAgendaPort['raiseOrUpdate']>[1],
     data: Readonly<Record<string, number>>,
   ): Promise<void> {
+    // Every await since the look began may have moved the daemon: a late daemon is not a silent Warden.
+    if (this.daemonIsLate()) return;
     notice.generation += 1;
+    const generation = notice.generation;
     notice.raisedAfter = finished;
+    let outdated = false;
     const raised = await this.write(async () => {
       await this.ports.notices.raiseOrUpdate(notice.ref, request, [notice.ref]);
+      // A write can land long after it began (a timed-out one lands whenever the adapter lets it). If a good sweep has completed or the
+      // feature has disarmed since, what landed is a false notice: it is not standing, and it is taken back.
+      outdated = notice.generation === generation && (!this.ports.armed() || this.ports.pulse.finished() > finished);
+      if (outdated) await this.takeBack(notice, finished);
     });
-    if (raised) {
+    if (raised && !outdated) {
       notice.standing = true;
       this.ports.journal(`warden.${notice.kind}_raised`, data);
     } else this.ports.journal(`warden.${notice.kind}_raise_failed`, {});
+  }
+
+  /**
+   * Takes back a notice that landed after it stopped being true. While armed the next look closes it (it is "maybe raised" again, and a
+   * sweep has completed since); once disarmed there is no next look, so it is closed here: the one write after a disarm, and only of
+   * what this watch itself raised.
+   */
+  private async takeBack(notice: Standing, finished: number): Promise<void> {
+    notice.standing = false;
+    if (this.ports.armed()) {
+      notice.raisedAfter = finished;
+      return;
+    }
+    await this.ports.notices.resolve(notice.ref, 'A sweep completed.');
+    notice.raisedAfter = undefined;
   }
 
   private async closeIfDone(notice: Standing, finished: number): Promise<void> {

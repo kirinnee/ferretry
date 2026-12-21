@@ -1,4 +1,5 @@
 import { milliseconds } from '@ferretry/std';
+import { MemoryBackedListedNotices, StateListedNotices } from '../adapters/index.ts';
 import { SweepSilence, type SelfWatchRead } from '../lib/sweep-silence.ts';
 import { scalars, type WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -6,16 +7,12 @@ import type { WardenFeature } from './types.ts';
 /** How often the silence watch looks: the same pace as the stuck-sweep watch, well inside the two minutes it adds to a cadence. */
 const SWEEP_SILENCE_SECONDS = 15;
 
-function register({
-  kernel,
-  pulse,
-  machineNotices,
-  late,
-}: Pick<WardenContext, 'kernel' | 'pulse' | 'machineNotices' | 'late'>) {
+function register({ kernel, pulse, agenda, late }: Pick<WardenContext, 'kernel' | 'pulse' | 'agenda' | 'late'>) {
   let isStopped: () => boolean = () => true;
   const watch = new SweepSilence({
     pulse,
-    notices: machineNotices,
+    // Its own notices (not the shared ones): they must reach Asks even when the Warden state file is damaged, which is why sweeps fail.
+    notices: agenda.machineNotices(new MemoryBackedListedNotices(new StateListedNotices(kernel.state))),
     configuredCadenceMs: async () => await late.service.intervalMs(),
     blockedMs: () => kernel.loop?.blockedMs?.() ?? 0,
     holdIsDelay: () => kernel.loop?.machineHold?.().reason === 'delay',

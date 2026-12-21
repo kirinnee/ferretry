@@ -10,6 +10,7 @@ import { FileWardenArtifacts } from '../../daemon/adapters/artifacts.ts';
 import { StateWardenReportFiles, reportInstantMs } from '../../daemon/adapters/report-files.ts';
 import { WardenReportReader } from '../../daemon/adapters/report-reader.ts';
 import {
+  MemoryBackedListedNotices,
   StateAutoMoveLedger,
   StateLeadTold,
   StateLeadAnswerCursor,
@@ -423,5 +424,41 @@ describe('C-109 the members a machine notice last raised', () => {
     should(await input.read()).have.property('nelly');
     await listed.forget('warden:input-stuck');
     should((await listed.read('warden:input-stuck')).size).equal(0);
+  });
+});
+
+describe('the members a notice about the Warden itself last raised', () => {
+  const damaged = (): ReturnType<typeof wardenState> => {
+    const state = wardenState();
+    const read = state.read.bind(state);
+    const failing = { on: false };
+    state.read = (async (...args: Parameters<typeof read>) =>
+      failing.on && args[0] === WARDEN_STATE
+        ? { ok: false, error: { sentence: 'damaged' } }
+        : await read(...args)) as typeof read;
+    (state as unknown as { failing: typeof failing }).failing = failing;
+    return state;
+  };
+  const failing = (state: ReturnType<typeof wardenState>) => (state as unknown as { failing: { on: boolean } }).failing;
+
+  it('should read and write the state file while it is readable, so a closed notice stays closed after a restart', async () => {
+    const state = damaged();
+    const listed = new MemoryBackedListedNotices(new StateListedNotices(state));
+    await listed.write('warden:sweep-failing', ['warden:sweep-failing']);
+    should([...(await new StateListedNotices(state).read('warden:sweep-failing'))]).eql(['warden:sweep-failing']);
+    should([...(await listed.read('warden:sweep-failing'))]).eql(['warden:sweep-failing']);
+    await listed.forget('warden:sweep-failing');
+    should((await new StateListedNotices(state).read('warden:sweep-failing')).size).equal(0);
+  });
+
+  it('should keep its own record while the state file is damaged, instead of failing the notice', async () => {
+    const state = damaged();
+    const listed = new MemoryBackedListedNotices(new StateListedNotices(state));
+    failing(state).on = true;
+    should((await listed.read('warden:sweep-failing')).size).equal(0);
+    await listed.write('warden:sweep-failing', ['warden:sweep-failing']);
+    should([...(await listed.read('warden:sweep-failing'))]).eql(['warden:sweep-failing']);
+    await listed.forget('warden:sweep-failing');
+    should((await listed.read('warden:sweep-failing')).size).equal(0);
   });
 });

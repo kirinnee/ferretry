@@ -19,6 +19,9 @@ function world(options: { cadence?: number; configured?: () => Promise<number>; 
   const writes: string[] = [];
   const raised: MachineRaise[] = [];
   const fail = { raise: false, resolve: false, hang: false };
+  // A write the test holds in flight, and the notices standing in the agenda once writes land.
+  const hold: { raise?: Promise<void>; resolve?: Promise<void> } = {};
+  const open = new Set<string>();
   const timers: { at: number; action: () => void; live: boolean }[] = [];
   const state = { armed: true, blocked: 0, delay: false };
   const journal: string[] = [];
@@ -28,12 +31,16 @@ function world(options: { cadence?: number; configured?: () => Promise<number>; 
       raiseOrUpdate: async (ref, request) => {
         if (fail.hang) return await new Promise<never>(() => undefined);
         if (fail.raise) throw new Error('the agenda refused');
+        await hold.raise;
         writes.push(`raise ${ref}`);
+        open.add(ref);
         raised.push(request);
       },
       resolve: async ref => {
+        await hold.resolve;
         if (fail.resolve) throw new Error('the agenda refused');
         writes.push(`resolve ${ref}`);
+        open.delete(ref);
       },
     },
     configuredCadenceMs: options.configured ?? (async () => MIN),
@@ -65,7 +72,7 @@ function world(options: { cadence?: number; configured?: () => Promise<number>; 
   const fire = (): void => {
     for (const timer of timers) if (timer.live && timer.at <= clock.mono) timer.action();
   };
-  return { pulse, watch, writes, raised, fail, state, journal, advance, sweep, fire };
+  return { pulse, watch, writes, raised, fail, hold, open, state, journal, advance, sweep, fire };
 }
 
 /** Looks every 15 s for `ms`, with a sweep every `every` ms when asked. */
@@ -353,5 +360,139 @@ describe('what the status says', () => {
     should(failed.state).equal('failing');
     should(failed.sentence).match(/last 3 Warden sweeps all failed/u);
     should(failed.since).equal(new Date(WALL).toISOString());
+  });
+});
+
+/** A promise the test settles by hand. */
+function gate(): { promise: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const promise = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+const turns = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+};
+
+describe('a raise that lands late', () => {
+  it('should leave no notice standing when a good sweep closed before the held write was released', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await looking;
+    should(w.journal).containEql('warden.sweep_silent_raise_failed');
+    // A good sweep completes and the next look closes (what may have landed).
+    w.hold.raise = undefined;
+    w.sweep(true);
+    await w.watch.look();
+    // The held write lands now, after the close.
+    held.release();
+    await turns();
+    await w.watch.look();
+    await w.watch.look();
+    should([...w.open]).eql([]);
+  });
+
+  it('should clean up a held write that lands after the feature disarmed, though nothing else is written then', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await looking;
+    w.state.armed = false;
+    w.hold.raise = undefined;
+    held.release();
+    await turns();
+    should([...w.open]).eql([]);
+  });
+
+  it('should not count a write that landed in time but after a disarm as standing', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    w.state.armed = false;
+    held.release();
+    await looking;
+    should([...w.open]).eql([]);
+    should(w.journal).not.containEql('warden.sweep_silent_raised');
+  });
+
+  it('should keep a landed notice that no sweep outdated, and say nothing more', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    held.release();
+    await looking;
+    should([...w.open]).eql([SWEEP_SILENT_REF]);
+  });
+
+  it('should leave a newer raise alone when an older write lands after a good sweep', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await looking;
+    w.hold.raise = undefined;
+    // Silent again at the next look: a newer raise supersedes the held one.
+    await w.watch.look();
+    should([...w.open]).eql([SWEEP_SILENT_REF]);
+    w.sweep(true);
+    held.release();
+    await turns();
+    // The newer raise owns the notice; the good sweep still closes it at the next look.
+    await w.watch.look();
+    should([...w.open]).eql([]);
+  });
+});
+
+describe('a daemon that turns late during an awaited close', () => {
+  it('should not raise when the loop was blocked 30 s while the boot close was in flight', async () => {
+    const w2 = world({ cadence: MIN });
+    // A good sweep ended, then four quiet minutes: the look closes the boot leftover first, then judges.
+    w2.sweep(true);
+    w2.advance(4 * MIN);
+    const held = gate();
+    w2.hold.resolve = held.promise;
+    const looking = w2.watch.look();
+    await turns();
+    w2.state.blocked += SWEEP_DAEMON_LATE_MS;
+    held.release();
+    await looking;
+    should(w2.writes.filter(write => write.startsWith('raise'))).eql([]);
+    should((await w2.watch.read()).state).equal('overloaded');
+  });
+
+  it('should not raise when the hold turned to delay while the close was in flight', async () => {
+    const w = world({ cadence: MIN });
+    w.sweep(true);
+    w.advance(4 * MIN);
+    const held = gate();
+    w.hold.resolve = held.promise;
+    const looking = w.watch.look();
+    await turns();
+    w.state.delay = true;
+    held.release();
+    await looking;
+    should(w.writes.filter(write => write.startsWith('raise'))).eql([]);
   });
 });

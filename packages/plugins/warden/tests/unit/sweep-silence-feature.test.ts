@@ -31,6 +31,7 @@ function world(
         nowMs: () => now,
       },
       log: { warn: () => undefined },
+      state: {},
       ...(options.loop === false
         ? {}
         : {
@@ -41,9 +42,12 @@ function world(
           }),
     },
     pulse,
-    machineNotices: {
-      raiseOrUpdate: async (ref: string) => void writes.push(`raise ${ref}`),
-      resolve: async (ref: string) => void writes.push(`resolve ${ref}`),
+    // The watch builds its own notices on the agenda: the fake hands back the recorder whatever listed store it is given.
+    agenda: {
+      machineNotices: () => ({
+        raiseOrUpdate: async (ref: string) => void writes.push(`raise ${ref}`),
+        resolve: async (ref: string) => void writes.push(`resolve ${ref}`),
+      }),
     },
     late,
   } as unknown as WardenContext;

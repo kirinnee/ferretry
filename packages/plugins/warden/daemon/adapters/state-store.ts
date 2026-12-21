@@ -242,3 +242,32 @@ export class StateLeadAnswerCursor {
     if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
   }
 }
+
+/**
+ * What a notice about the Warden's OWN trouble remembers having listed: the state file's record when it can be read, else this
+ * process's own. A damaged state file is the likeliest reason a sweep fails, so the notice that says so must not need it: a read that
+ * cannot be had counts as what this process last wrote (nothing, at first), and a write that cannot be had is kept in memory.
+ */
+export class MemoryBackedListedNotices implements ListedNoticesStore {
+  private readonly kept = new Map<string, ReadonlySet<string>>();
+
+  constructor(private readonly persisted: ListedNoticesStore) {}
+
+  async read(ref: string): Promise<ReadonlySet<string>> {
+    try {
+      return await this.persisted.read(ref);
+    } catch {
+      return this.kept.get(ref) ?? new Set();
+    }
+  }
+
+  async write(ref: string, members: readonly string[]): Promise<void> {
+    this.kept.set(ref, new Set(members));
+    await this.persisted.write(ref, members).catch(() => undefined);
+  }
+
+  async forget(ref: string): Promise<void> {
+    this.kept.delete(ref);
+    await this.persisted.forget(ref).catch(() => undefined);
+  }
+}
