@@ -73,11 +73,20 @@ door: a ferret's `fast on` through the settings route, the `ferret_settings` too
 (`POST /v1/ferrets/:id/runtime`) is refused there (`409 runtime_control_refused`, a sentence naming the owner and the
 command) after the owner has been told; only a call with no ferret behind it applies it. The browser's own change is such a call.
 
-**A request id is one request, and it is never joined.** A call may name its request (`x-fy-request-id`). While any control
+**A request id is one request, used once, and never joined.** A call may name its request (`x-fy-request-id`). While any control
 of that id is queued, in flight, or its call is still running, the same id for the same ferret — identical or not — is refused
-at once with `request id <id> is still in progress; use a new id`, before anything is held, queued, noticed to the owner or
-waited for, and the original is untouched. A finished id may be used again. There is no retry-joining: a caller that is unsure
-whether its first call landed reads the ferret's state, or asks again under a new id.
+at once with `request id <id> is still in progress; use a new id`; once the runtime's effect ledger holds it (any control of it
+began or finished) it is refused with `request id <id> was already used; use a new id` — identical payload or not, so a finished
+id never replays an old effect and never conflicts. Both refusals come before anything is held, queued, noticed to the owner or
+waited for, and the original is untouched. The "used" test is the ledger's own lookup (`FerretRuntimeControl.requestUsed`); the
+settings service keeps no second record of spent ids. There is no retry-joining: a caller that is unsure whether its first call
+landed reads the ferret's state, or asks again under a new id.
+
+**One drain per ferret at a time.** A drain takes the queue off and applies it, so the service runs the drains of one ferret one
+after the other: a second drain waits for the first and then reads the queue afresh. That closes two races — a newer model
+leaving the queue while an older one comes back busy (the older one would be applied last), and an effort applied by a
+second drain after the model it depends on failed in the first. A model that fails fails every queued control that depends on
+it (an effort, a fast switch), whichever drain would have typed it.
 
 **Refusals use the harness's own words.** A model the runtime does not serve, a level the model does not take, a fast mode
 it does not have: refused `422 runtime_control_unsupported` with the catalog's reason, `fy` exits non-zero and the tool

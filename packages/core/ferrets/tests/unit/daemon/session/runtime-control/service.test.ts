@@ -311,6 +311,35 @@ describe('the four preconditions, in order', () => {
   });
 });
 
+describe('asking whether a request id is spent', () => {
+  it('should say no for a free id, and yes once a control began or finished under it, whatever it carried', async () => {
+    // Arrange
+    const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW(), CLAUDE_VIEW()] });
+    const { subject } = subjectWith({ repository });
+    should(await subject.used('s1', 'req-1')).equal(false);
+
+    // Act: the id is spent by one control.
+    await subject.control('s1', COMPACT, 'req-1');
+
+    // Assert: the ledger holds it; another id is still free; an unusable reference is the usual refusal.
+    should(await subject.used('s1', 'req-1')).equal(true);
+    should(await subject.used('s1', 'req-2')).equal(false);
+    should(await refusal(subject.used('!nope', 'req-1'))).match({ failure: 'invalid' });
+  });
+
+  it('should restate a ledger failure', async () => {
+    const effects = new FakeSessionEffectLedger();
+    effects.inspect = async () => {
+      throw new Error('the effect ledger cannot be inspected');
+    };
+    const { subject } = subjectWith({ effects });
+    should(await refusal(subject.used('s1', 'req-1'))).match({
+      failure: 'failed',
+      message: 'the effect ledger cannot be inspected',
+    });
+  });
+});
+
 describe('spending the request id', () => {
   it('should spend BEFORE the keystrokes for compact, so a lost answer never compacts twice', async () => {
     // The bookkeeping after `/compact` can fail with the harness having already done the work.

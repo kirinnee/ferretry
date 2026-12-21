@@ -32,6 +32,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     control: async (caller, target, request, requestId) => await runtime().control(caller, target, request, requestId),
     check: async (caller, target, request) => await runtime().check(caller, target, request),
+    used: async (caller, ferret, requestId) => await runtime().requestUsed(caller, ferret, requestId),
     combinesEffort: async ferret => await runtime().takesEffortWithModel(ferret),
     modelConfirmOpen: async (caller, ferret) => await runtime().modelConfirmOpen(caller, ferret),
     // The owner is told through Asks: a notice about the ferret, kept current while it is open (a second ask is the same item).

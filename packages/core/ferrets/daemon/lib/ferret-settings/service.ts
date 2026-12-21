@@ -54,6 +54,12 @@ export interface FerretSettingsPorts {
   ) => Promise<unknown>;
   /** The same decision as `control`, without touching the pane: refuses what the harness cannot express. */
   readonly check: (caller: FerretId | undefined, target: FerretId, request: RuntimeControlRequest) => Promise<void>;
+  /**
+   * Whether the runtime effect ledger already holds this control id for the ferret, finished or not. It is the ledger's own
+   * lookup (never a second record kept here): an id it holds is spent and is refused, so a finished id can neither replay an
+   * old effect nor conflict with a new one.
+   */
+  readonly used: (caller: FerretId | undefined, ferret: FerretId, requestId: string) => Promise<boolean>;
   /** Whether the harness takes a model and its effort in one drive (Codex) rather than one control each (Claude). */
   readonly combinesEffort: (ferret: FerretId) => Promise<boolean>;
   /** Whether the ferret's pane is waiting at Claude's "Switch model?" confirmation: a person's to answer until PR 4014. */
@@ -123,6 +129,12 @@ export class FerretSettingsService {
   readonly #driving = new Map<string, PlannedControl>();
   /** The (ferret, request id) of every call that is inside `change` right now: its id is live until it returns. */
   readonly #calls = new Set<string>();
+  /**
+   * The end of each ferret's line of drains. ONE DRAIN PER FERRET AT A TIME: a drain takes the queue off, so two at once let a
+   * newer model leave the queue while an older one comes back busy (the older one then applies last), and let an effort
+   * run after the model it depends on failed in the other drain. A second drain waits here and then reads the queue afresh.
+   */
+  readonly #lines = new Map<FerretId, Promise<void>>();
   /** Controls discarded with nobody waiting for them: the history is told why (a receipt already said "queued"). */
   readonly #unsaid: Array<{ readonly ferret: FerretId; readonly control: PlannedControl; readonly reason: string }> =
     [];
@@ -132,7 +144,9 @@ export class FerretSettingsService {
   /**
    * One change, as `caller` (a ferret; nobody for a person), to `target`. Applied now when the pane is at its prompt,
    * queued for the end of the turn when it is not, held for the owner when it is a ferret turning fast mode on.
-   * A `requestId` that is still live (any control of it queued or in flight, or its call still running) is refused.
+   * A `requestId` is single-use per ferret: one that is still live (any control of it queued or in flight, or its call
+   * still running) or that the runtime ledger already holds (finished or not) is refused, before anything is held, noticed,
+   * queued or waited for.
    */
   async change(
     caller: FerretId | undefined,
@@ -170,6 +184,9 @@ export class FerretSettingsService {
       combine: await this.ports.combinesEffort(ferret),
       caller,
     });
+    for (const control of controls)
+      if (await this.ports.used(caller, ferret, control.requestId))
+        throw new RuntimeControlError('invalid', `request id ${requestId} was already used; use a new id`);
     await this.#validate(caller, ferret, controls, held === undefined ? undefined : { action: 'fast', fast: true });
 
     const told = held === undefined ? true : await this.#hold(ferret, caller);
@@ -383,6 +400,18 @@ export class FerretSettingsService {
    * Answers how many controls were put back.
    */
   async #drainOnce(ferret: FerretId, tellQueued: boolean): Promise<number> {
+    const before = this.#lines.get(ferret) ?? Promise.resolve();
+    const turn = before.then(async () => await this.#drainTaken(ferret, tellQueued));
+    const end = turn.then(ended, ended);
+    this.#lines.set(ferret, end);
+    try {
+      return await turn;
+    } finally {
+      if (this.#lines.get(ferret) === end) this.#lines.delete(ferret);
+    }
+  }
+
+  async #drainTaken(ferret: FerretId, tellQueued: boolean): Promise<number> {
     const taken = this.#pending.get(ferret);
     if (taken === undefined || taken.length === 0) return 0;
     this.#pending.delete(ferret);
@@ -420,7 +449,17 @@ export class FerretSettingsService {
     if (failure !== undefined) {
       const { at, error } = failure;
       const reason = reasonOf(error);
-      const lost = taken.slice(at).filter((control, offset) => {
+      // A model that failed fails every control that depends on it, whichever drain would have run it: what is still queued
+      // for the model's sake (an effort or a fast switch asked after it was taken) is failed here, not left for a later drain.
+      const queued = this.#pending.get(ferret) ?? [];
+      const failedModel = taken[at]?.request.action === 'model';
+      const dependents = failedModel ? queued.filter(dependsOnModel) : [];
+      if (dependents.length > 0)
+        this.#pending.set(
+          ferret,
+          queued.filter(control => !dependsOnModel(control)),
+        );
+      const lost = [...taken.slice(at), ...dependents].filter((control, offset) => {
         const outcome = offset === 0 ? error : behind(reason);
         this.#idle(ferret, control);
         return !this.#settle(ferret, control, { failed: outcome });
@@ -470,6 +509,9 @@ export class FerretSettingsService {
       });
   }
 }
+
+/** A drain is over, however it ended: the next one in line starts. */
+const ended = (): void => undefined;
 
 /** What a control that sat behind a failed one is told: it was not typed, and why. */
 const behind = (reason: string): RuntimeControlError =>

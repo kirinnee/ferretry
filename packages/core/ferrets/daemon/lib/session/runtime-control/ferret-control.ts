@@ -244,6 +244,15 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
   }
 
   /**
+   * Whether the effect ledger already holds this request id for the ferret (a control of it began or finished). Reach is asked as
+   * for a control; it types and writes nothing.
+   */
+  async requestUsed(caller: FerretId | undefined, target: string, requestId: string): Promise<boolean> {
+    const { ferret, service } = await this.#open(caller, target);
+    return await this.#refused(async () => await service.used(ferret, requestId));
+  }
+
+  /**
    * Whether this ferret's harness takes a model and its effort in ONE drive (Codex's picker does) rather than as a control
    * each (Claude refuses the pair). A ferret that cannot be read, or a harness this does not know, is not asked to combine.
    */

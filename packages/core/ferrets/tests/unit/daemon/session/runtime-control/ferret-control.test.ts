@@ -646,6 +646,21 @@ describe('spend: fast mode ON is the owner’s, at the one boundary every path g
   });
 });
 
+describe('whether a request id is spent', () => {
+  it('is the ledger’s own answer: free until a control used it, then spent', async () => {
+    const w = world();
+    should(await w.control.requestUsed(FERRET, 's1', 'request-1')).equal(false);
+    await w.control.control(FERRET, 's1', MODEL, 'request-1');
+    should(await w.control.requestUsed(FERRET, 's1', 'request-1')).equal(true);
+    should(await w.control.requestUsed(undefined, 'alice', 'request-2')).equal(false);
+  });
+
+  it('is asked by the same rule as a control: a stranger is refused', async () => {
+    const refused = await refusal(world().control.requestUsed(STRANGER, 's1', 'request-1'));
+    should((refused as ApiError).status).equal(403);
+  });
+});
+
 describe('what a settings change asks of the harness beyond the control itself', () => {
   describe('whether the harness takes a model and its effort together', () => {
     it('Codex does (one picker drive), Claude does not (a model, then an effort)', async () => {

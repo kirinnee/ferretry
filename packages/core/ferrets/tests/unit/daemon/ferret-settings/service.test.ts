@@ -328,13 +328,17 @@ describe('FerretSettingsService: review round 1', () => {
 
     it('a turn that ends while the pane is answering busy is looked at again, not stranded', async () => {
       rig.busy = true;
+      let edge: Promise<void> = Promise.resolve();
       rig.onBusy = async () => {
         rig.busy = false;
         rig.onBusy = undefined;
         // The edge fires while the first apply holds the queue: it finds nothing, so the apply must look once more.
-        await service.observed({ ferret: SELF, state: 'idle' });
+        // Its own drain waits for the first one (one drain per ferret), so it is not awaited from inside it.
+        edge = service.observed({ ferret: SELF, state: 'idle' });
+        await new Promise<void>(resolve => setTimeout(resolve, 5));
       };
       const receipt = await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      await edge;
       expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'model', model: 'haiku' }]);
       expect(receipt.outcome).toBe('applied');
       // And it was applied once: a later edge finds nothing.
@@ -733,13 +737,18 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     service = new FerretSettingsService(rig.ports());
   });
 
-  /** The first model control finds the pane busy, and while it does a second caller asks for an effort behind it. */
+  /**
+   * The first model control finds the pane busy, and while it does a second caller asks for an effort behind it. The second
+   * call's drain waits for the first (one drain per ferret), so it is started here and settled by `secondCall`.
+   */
+  let second: Promise<unknown> = Promise.resolve();
   const secondCallerDuringBusy = (): void => {
     rig.busyFor = 1;
     rig.onBusy = async () => {
       rig.onBusy = undefined;
       rig.busy = true;
-      await service.change(undefined, 'f1', { effort: 'high' }, 'rB');
+      second = settles(service.change(undefined, 'f1', { effort: 'high' }, 'rB'));
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
     };
   };
 
@@ -752,6 +761,7 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     expect(first.value.change).toEqual({ model: 'haiku' });
     expect(first.value.summary).toContain('replaced by a later request');
     expect(first.value.summary).toContain('effort high');
+    await second;
   });
 
   it('a request whose every control was folded away fails, saying what replaced it', async () => {
@@ -760,6 +770,7 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     expect(first.status).toBe('rejected');
     expect(messageOf(first)).toContain('replaced by a later request');
     expect(messageOf(first)).not.toContain('hung');
+    await second;
   });
 
   it('a ferret that stops while a control of a waiting call is queued fails that call: the ferret stopped', async () => {
@@ -1160,6 +1171,25 @@ describe('FerretSettingsService: review round 8 (one drain at a time; an id is s
     expect(rig.held).toEqual([]);
     expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
     expect(rig.controlled).toHaveLength(1);
+  });
+
+  it('a drain that throws does not wedge the line: the next change still runs', async () => {
+    const ports = rig.ports();
+    let broken = true;
+    service = new FerretSettingsService({
+      ...ports,
+      warn: (...args) => {
+        if (broken) throw new Error('the log is gone');
+        ports.warn(...args);
+      },
+    });
+    rig.applyRefuse.set('effort', new RuntimeControlError('failed', 'the picker did not take it'));
+    const first = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'w1'));
+    expect(first.status).toBe('rejected');
+    rig.applyRefuse.clear();
+    broken = false;
+    const next = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'w2'));
+    expect(next.status).toBe('fulfilled');
   });
 
   it('the same id on another ferret is its own request', async () => {

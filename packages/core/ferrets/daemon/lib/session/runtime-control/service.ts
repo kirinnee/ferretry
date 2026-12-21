@@ -119,6 +119,9 @@ export interface SessionRuntimeControlPorts {
   readonly clientName: string;
 }
 
+/** A fingerprint no control carries: `inspect` then answers `conflict` for any held id, and `unclaimed` only for a free one. */
+const USED_PROBE = '\u0000used';
+
 export class SessionRuntimeControlService implements SessionRuntimeSubsystem, SessionRuntimeStartupHeldPort {
   constructor(private readonly ports: SessionRuntimeControlPorts) {}
 
@@ -159,6 +162,18 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
   async startupWhileHeld(reference: string, request: RuntimeControlRequest, requestId: string): Promise<void> {
     const id = this.#require(reference);
     await this.#driveWhileHeld(this.#effect(id, request, requestId), request, requestId, 'startup');
+  }
+
+  /**
+   * Whether the effect ledger already holds this request id for the session, finished or not: the ledger's own lookup, which
+   * writes nothing. An id it holds is spent, so a caller that wants single-use ids refuses it before it asks for anything.
+   */
+  async used(reference: string, requestId: string): Promise<boolean> {
+    const id = this.#require(reference);
+    const standing = await this.ports.effects.inspect(this.#key(id, requestId), USED_PROBE).catch((error: unknown) => {
+      throw new SessionRuntimeError('failed', failureMessage(error));
+    });
+    return standing !== 'unclaimed';
   }
 
   /** Both refusals kept apart, because they are two different mistakes and two different statuses. */
@@ -371,9 +386,14 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
   ): { readonly id: SessionId; readonly key: SessionEffectKey; readonly fingerprint: string } {
     return {
       id,
-      key: { sessionId: id, effectId: `runtime:${requestId}` },
+      key: this.#key(id, requestId),
       fingerprint: runtimeRequestFingerprint(request),
     };
+  }
+
+  /** The ledger key of one request id: the one place the id becomes an effect id. */
+  #key(id: SessionId, requestId: string): SessionEffectKey {
+    return { sessionId: id, effectId: `runtime:${requestId}` };
   }
 
   async #replay(
