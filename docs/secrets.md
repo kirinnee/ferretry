@@ -3715,7 +3715,7 @@ the final spawn lease carry that host. A yes for one host cannot authorize anoth
 Use automatically also requires the approved rule to cover that exact registry and the
 ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a
 caller-supplied project never grants that scope. An automatic rule outside that scope refuses; the owner can approve
-the right scope or choose Ask first. Vault's existing use executor opens the masking lease, mints the opaque child
+the right scope or choose Ask first. **GAP:** the account switch is read last, just before exec; a flip in the milliseconds between that read and the spawn is not seen, and the run then follows the switch as it was (never a state nobody chose). Vault's existing use executor opens the masking lease, mints the opaque child
 environment, and captures bounded output. This constrained child gets no daemon environment or configured recipes.
 For a standard Node/npm installation (`bin/npm` links to `lib/node_modules/npm/bin/npm-cli.js`), the kernel binds both
 the canonical script and the same installation's Node runtime. Vault preserves that executable identity through spawn;

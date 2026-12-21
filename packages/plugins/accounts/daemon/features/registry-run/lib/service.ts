@@ -110,10 +110,11 @@ export class RegistryRunService {
       const boundary: SecretUseBoundary = {
         program: program.path,
         secretVariables: [npmTokenVariable(0)],
+        // The switch is re-read LAST before exec (program check first), so the only window left is this read to the spawn.
         verify: async () =>
           authorization.lease.registry === registry &&
-          (await authorization.lease.check()) &&
           (await program.verify()) &&
+          (await authorization.lease.check()) &&
           authorization.lease.holds(),
         holds: () => authorization.lease.registry === registry && authorization.lease.claim(),
       };
