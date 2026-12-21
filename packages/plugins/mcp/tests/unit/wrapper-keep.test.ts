@@ -45,6 +45,22 @@ describe('which grants end', () => {
     expect(grantsToEnd({ grants: [grant('a', 'up')], now, running: new Set(['up']), bound: new Map() })).toEqual([]);
   });
 
+  test('a missed launch event still ends superseded or unproved grants even when the server and bindings are unchanged', () => {
+    const current = { ...grant('a', 'up'), launchId: hex('a'), upstreamDigest: hex('b') };
+    const superseded = { ...current, launchId: hex('c') };
+    const unproved = { ...grant('a', 'up'), upstreamDigest: hex('b') };
+    expect(
+      grantsToEnd({
+        grants: [superseded, current, unproved],
+        now,
+        running: new Set(['up']),
+        bound: new Map([['up', new Set(['a'])]]),
+        upstreams: new Map([['a', hex('b')]]),
+        launches: new Map([['up', hex('a')]]),
+      }),
+    ).toEqual([superseded, unproved]);
+  });
+
   test('a grant younger than one sweep is kept (its launch may not be recorded as running yet)', () => {
     expect(
       grantsToEnd({
@@ -70,6 +86,16 @@ describe('which grants end', () => {
 });
 
 describe('what a restarted daemon starts again', () => {
+  const proof = {
+    launches: new Map([
+      ['f1', hex('a')],
+      ['f2', hex('a')],
+    ]),
+    bound: new Map([
+      ['f1', new Set(['a', 'b', 'c', 'gone'])],
+      ['f2', new Set(['a'])],
+    ]),
+  };
   const file: McpWrapperGrantsFile = {
     format: 1,
     ports: { a: 40_001, b: 40_002 },
@@ -99,7 +125,8 @@ describe('what a restarted daemon starts again', () => {
     server === 'gone' ? undefined : { url: server === 'b' ? 'https://new.example.test' : URL_A, access: `A_${server}` };
 
   test('only wrappers with a running ferret behind them, on their port, holding that ferret’s launch', () => {
-    const restored = reconcile({ file, running: new Set(['f1', 'f2']), resolve });
+    const saved = { ...file, grants: file.grants.map(grant => ({ ...grant, launchId: hex('a') })) };
+    const restored = reconcile({ ...proof, file: saved, running: new Set(['f1', 'f2']), resolve });
     expect(restored.map(entry => entry.server)).toEqual(['a', 'c']);
     expect(restored[0]).toEqual({
       server: 'a',
@@ -107,8 +134,8 @@ describe('what a restarted daemon starts again', () => {
       access: 'A_a',
       port: 40_001,
       grants: [
-        { ferret: 'f1', digest: hex('1'), grantedAt: 5 },
-        { ferret: 'f2', digest: hex('2'), grantedAt: 6, moved: true },
+        { ferret: 'f1', digest: hex('1'), grantedAt: 5, launchId: hex('a') },
+        { ferret: 'f2', digest: hex('2'), grantedAt: 6, moved: true, launchId: hex('a') },
       ],
     });
     // No remembered port: none is claimed.
@@ -116,13 +143,14 @@ describe('what a restarted daemon starts again', () => {
       server: 'c',
       url: URL_A,
       access: 'A_c',
-      grants: [{ ferret: 'f1', digest: hex('6'), grantedAt: 10 }],
+      grants: [{ ferret: 'f1', digest: hex('6'), grantedAt: 10, launchId: hex('a') }],
     });
   });
 
   test('a grant whose ferret is not running is not given back, and nothing running means nothing started', () => {
-    expect(reconcile({ file, running: new Set(['nobody']), resolve })).toEqual([]);
-    expect(reconcile({ file: EMPTY_MCP_WRAPPER_GRANTS, running: new Set(['f1']), resolve })).toEqual([]);
+    expect(reconcile({ ...proof, file, running: new Set(['nobody']), resolve })).toEqual([]);
+    expect(reconcile({ ...proof, file: EMPTY_MCP_WRAPPER_GRANTS, running: new Set(['f1']), resolve })).toEqual([]);
+    expect(reconcile({ ...proof, file, running: new Set(['f1']), resolve })).toEqual([]); // old records carry no committed launch proof
   });
 
   test('two grants of one ferret on a server leave the later one', () => {
@@ -134,8 +162,9 @@ describe('what a restarted daemon starts again', () => {
         { server: 'a', upstreamDigest: upstreamDigest(URL_A), ferret: 'f1', grantDigest: hex('2'), grantedAt: 2 },
       ],
     };
-    expect(reconcile({ file: twice, running: new Set(['f1']), resolve })[0]?.grants).toEqual([
-      { ferret: 'f1', digest: hex('2'), grantedAt: 2 },
+    twice.grants = twice.grants.map(grant => ({ ...grant, launchId: hex('a') }));
+    expect(reconcile({ ...proof, file: twice, running: new Set(['f1']), resolve })[0]?.grants).toEqual([
+      { ferret: 'f1', digest: hex('2'), grantedAt: 2, launchId: hex('a') },
     ]);
   });
 });

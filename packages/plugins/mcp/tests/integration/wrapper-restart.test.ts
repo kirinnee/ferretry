@@ -9,6 +9,7 @@ import { McpWrappers } from '../../daemon/lib/wrapper/directory.ts';
 import { GrantLedger, type GrantStore } from '../../daemon/lib/wrapper/ledger.ts';
 import { reconcile } from '../../daemon/lib/wrapper/reconcile.ts';
 import { fileURLToPath } from 'node:url';
+import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
 
 /**
  * A DAEMON RESTART WITH A RUNNING FERRET, over the real wrapper program and a real (fake) server on loopback: the ferret's address
@@ -104,11 +105,12 @@ const tmp = (): string => {
 
 const post = (url: string): Promise<Response> => fetch(url, { method: 'POST', body: '{}' });
 
-/** Calls until the address answers (a restored wrapper takes a moment to listen). */
-async function answers(url: string): Promise<Response> {
+/** Boot replay is asynchronous: wait for the known grant/token to be installed, not merely for the TCP listener. */
+async function answers(url: string, expectedStatus = 200): Promise<Response> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
-      return await post(url);
+      const response = await post(url);
+      if (response.status === expectedStatus) return response;
     } catch {
       await Bun.sleep(50);
     }
@@ -127,6 +129,8 @@ const restart = async (
   for (const entry of reconcile({
     file,
     running: new Set(running),
+    launches: new Map(running.map(id => [id, credentialDigest(id)])),
+    bound: new Map(running.map(id => [id, new Set(['a'])])),
     resolve: () => ({ url: server.url, access: 'ACCESS' }),
   }))
     next.wrappers.restore(entry);
@@ -144,7 +148,9 @@ describe('a daemon restart with a ferret that is still running', () => {
       url: server.url,
       access: 'ACCESS',
       ferret: 'f1',
+      attempt: 'launch',
     })) as string;
+    first.wrappers.commit('f1', 'launch', credentialDigest('f1'));
     expect((await post(url)).status).toBe(200);
     expect(server.seen).toEqual([`Bearer ${TOKEN}`]);
     await first.ledger.settled();
@@ -173,7 +179,9 @@ describe('a daemon restart with a ferret that is still running', () => {
       url: server.url,
       access: 'ACCESS',
       ferret: 'f1',
+      attempt: 'launch',
     })) as string;
+    first.wrappers.commit('f1', 'launch', credentialDigest('f1'));
     await first.ledger.settled();
     first.ledger.stop();
     first.wrappers.stopAll();
@@ -195,7 +203,9 @@ describe('a daemon restart with a ferret that is still running', () => {
       url: server.url,
       access: 'ACCESS',
       ferret: 'f1',
+      attempt: 'launch',
     })) as string;
+    first.wrappers.commit('f1', 'launch', credentialDigest('f1'));
     await first.ledger.settled();
     const saved = JSON.parse(readFileSync(path, 'utf8')) as McpWrapperGrantsFile;
     const port = saved.ports.a as number;
@@ -221,6 +231,10 @@ describe('a daemon restart with a ferret that is still running', () => {
     expect(await (await post(url)).text()).toBe('not a wrapper');
     expect(stranger.every(header => !header.includes(TOKEN))).toBe(true);
     expect(second.holders('a').get('f1')).toEqual({ moved: true });
+    const portNow = second.snapshot().ports.a!;
+    const oldCredentialAtNewPort = url.replace(`:${port}/`, `:${portNow}/`);
+    expect((await answers(oldCredentialAtNewPort, 401)).status).toBe(401);
+    expect(server.seen).toEqual([]);
     // The ferret's next launch is given an address on the new port.
     const fresh = (await second.endpoint({ server: 'a', url: server.url, access: 'ACCESS', ferret: 'f1' })) as string;
     expect(fresh).not.toContain(`:${port}/`);

@@ -17,6 +17,10 @@ function world(options: { failRaise?: boolean; damaged?: boolean; failWrite?: bo
     damaged: options.damaged === true,
     writes: 0,
     failWrite: options.failWrite === true,
+    failClose: false,
+    crashAfterRaise: false,
+    accepted: new Map<string, string>(),
+    recovered: [] as string[],
   };
   const build = (): SignInAsks =>
     new SignInAsks({
@@ -32,15 +36,80 @@ function world(options: { failRaise?: boolean; damaged?: boolean; failWrite?: bo
       },
       raise: async request => {
         w.raised.push(request);
-        return w.failRaise ? undefined : `A${String(w.raised.length)}`;
+        if (w.crashAfterRaise) w.failWrite = true;
+        if (w.failRaise) return undefined;
+        const id = `A${String(w.raised.length)}`;
+        w.accepted.set(request.key, id);
+        return id;
       },
-      close: async (id, note) => void w.closed.push({ id, note }),
+      recover: async key => {
+        w.recovered.push(key);
+        return w.failRaise ? undefined : (w.accepted.get(key) ?? null);
+      },
+      close: async (id, note) => {
+        if (w.failClose) return false;
+        w.closed.push({ id, note });
+        return true;
+      },
       nameOf: server => (server === 'proj:x' ? 'X' : server),
     });
   return { w, service: build(), build };
 }
 
 describe('the "Sign in again" request', () => {
+  test('a restarted clock never reuses the closed request of an earlier episode', async () => {
+    const { w, service, build } = world();
+    await service.needed('linear', 'refused');
+    await service.signedIn('linear');
+    await build().needed('linear', 'refused');
+    expect(w.raised[1]?.key).not.toBe(w.raised[0]?.key);
+  });
+
+  test('a failed withdrawal stays durable and a restart retries it', async () => {
+    const { w, service, build } = world();
+    await service.needed('linear', 'refused');
+    w.failClose = true;
+    await service.signedIn('linear');
+    expect(w.ledger.episodes).toHaveLength(1);
+    w.failClose = false;
+    await build().signedIn('linear');
+    expect(w.closed.map(entry => entry.id)).toEqual(['A1']);
+    expect(w.ledger.episodes).toEqual([]);
+  });
+
+  test('a legacy episode keeps its old key when recovering an unacknowledged raise', async () => {
+    const { w, service } = world();
+    w.ledger = { format: 1, episodes: [{ server: 'linear', reason: 'refused', since: 1_000 }] };
+    await service.needed('linear', 'refused');
+    expect(w.raised[0]?.key).toBe('mcp.sign-in:fd1b0da4183c9ed6a80df0df');
+  });
+
+  test('an older pending close cannot consume the new episode for the same server', async () => {
+    const { w, service } = world();
+    await service.needed('linear', 'refused');
+    w.failClose = true;
+    await service.signedIn('linear');
+    await service.needed('linear', 'refused');
+    expect(w.ledger.episodes).toHaveLength(2);
+    w.failClose = false;
+    await service.retry();
+    expect(w.ledger.episodes).toHaveLength(1);
+    expect(w.ledger.episodes[0]?.askId).toBe('A2');
+    expect(await service.needed('linear', 'refused')).toBe('open');
+  });
+
+  test('a crash after raising but before saving the id recovers and withdraws by the same key', async () => {
+    const { w, service, build } = world();
+    w.crashAfterRaise = true;
+    await expect(service.needed('linear', 'refused')).rejects.toThrow('disk');
+    w.crashAfterRaise = false;
+    w.failWrite = false;
+    await build().signedIn('linear');
+    expect(w.recovered).toEqual(w.raised.map(request => request.key));
+    expect(w.raised).toHaveLength(1);
+    expect(w.closed.map(entry => entry.id)).toEqual(['A1']);
+    expect(w.ledger.episodes).toEqual([]);
+  });
   test('a server with no token raises ONE request, however many launches leave it out, and a daemon restart does not raise it again', async () => {
     const { w, service, build } = world();
     for (let launch = 0; launch < 3; launch += 1) await service.needed('linear', 'no-token');
@@ -51,7 +120,7 @@ describe('the "Sign in again" request', () => {
     expect(w.raised[0]?.title).toBe('Sign in again: linear');
     expect(w.raised[0]?.why).toContain('no sign-in is held');
     expect(w.raised[0]?.howToResolve).toContain('closes by itself');
-    expect(w.ledger.episodes).toEqual([{ server: 'linear', reason: 'no-token', since: 1_000, askId: 'A1' }]);
+    expect(w.ledger.episodes).toMatchObject([{ server: 'linear', reason: 'no-token', since: 1_000, askId: 'A1' }]);
   });
 
   test('three launches at once raise one request', async () => {
@@ -118,19 +187,22 @@ describe('the "Sign in again" request', () => {
   test('a ledger that cannot be read raises nothing and says it does not know', async () => {
     const { w, service } = world({ damaged: true });
     expect(await service.needed('linear', 'no-token')).toBe('unknown');
-    await service.signedIn('linear');
+    await expect(service.signedIn('linear')).rejects.toThrow('damaged');
     expect(w.raised).toEqual([]);
     expect(w.closed).toEqual([]);
   });
 
-  test('a sign-in with no open episode does nothing; an episode whose request was never raised just ends', async () => {
+  test('a sign-in with no episode does nothing; an unacknowledged raise stays pending until Asks returns', async () => {
     const { w, service } = world({ failRaise: true });
     await service.signedIn('linear');
     expect(w.writes).toBe(0);
     await service.needed('linear', 'no-token');
     await service.signedIn('linear');
-    expect(w.ledger.episodes).toEqual([]);
+    expect(w.ledger.episodes[0]?.closing).toBe(true);
     expect(w.closed).toEqual([]);
+    w.failRaise = false;
+    await service.retry();
+    expect(w.ledger.episodes).toEqual([]);
   });
 
   test('a ledger that is full raises nothing more', async () => {
@@ -175,6 +247,7 @@ describe('the Asks side of the request', () => {
       find: async () => ({ rows: [] }) as never,
     }));
     expect(await adapter.raise(request)).toBe('A7');
+    expect(await adapter.recover(request.key)).toBeNull();
     expect(calls[0]?.meta).toEqual({ requestId: 'mcp.sign-in:abc', raiseKey: 'mcp.sign-in:abc' });
     expect(calls[0]?.input).toMatchObject({ kind: 'task', raisedBy: 'daemon', about: { kind: 'machine' } });
     expect(JSON.parse(calls[0]?.input.context as string)).toEqual({ server: 'linear' });
@@ -190,6 +263,7 @@ describe('the Asks side of the request', () => {
       find,
     }));
     expect(await conflict.raise(request)).toBe('A3');
+    expect(await conflict.recover(request.key)).toBe('A3');
     const broken = new AsksSignIn(() => ({
       raise: async () => {
         throw new Error('asks down');
@@ -208,8 +282,10 @@ describe('the Asks side of the request', () => {
       },
     }));
     expect(await lost.raise(request)).toBeUndefined();
+    expect(await lost.recover(request.key)).toBeUndefined();
     const none = new AsksSignIn(() => undefined);
     expect(await none.raise(request)).toBeUndefined();
+    expect(await none.recover(request.key)).toBeUndefined();
     await none.close('A1', 'note');
   });
 
@@ -326,9 +402,9 @@ describe('the request, wired', () => {
       nameOf: server => server,
     });
     feature.leftOut('linear');
-    feature.refused('linear');
+    await expect(feature.refused('linear')).rejects.toThrow('disk full');
     await settle();
-    expect(warned).toEqual(['the sign-in request could not be raised', 'the sign-in request could not be raised']);
+    expect(warned).toEqual(['the sign-in request could not be raised']);
     // A sign-in on an unwritable ledger of one open episode: nothing to withdraw.
     await feature.signedIn('linear');
   });

@@ -5,6 +5,10 @@ export interface SweepGrant {
   readonly server: string;
   readonly ferret: string;
   readonly grantedAt: number;
+  readonly digest?: string;
+  readonly launchId?: string;
+  readonly attempt?: string;
+  readonly upstreamDigest?: string;
 }
 
 export interface SweepInput {
@@ -17,6 +21,10 @@ export interface SweepInput {
    * be read this time: its grants are kept for now (a failed read never ends a working ferret's access), the next sweep asks again.
    */
   readonly bound: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly launches?: ReadonlyMap<string, string>;
+  readonly attempts?: ReadonlyMap<string, string>;
+  /** A failed resolution has no entry; an absent configured server has an explicit undefined entry. */
+  readonly upstreams?: ReadonlyMap<string, string | undefined>;
 }
 
 /**
@@ -27,8 +35,16 @@ export interface SweepInput {
  */
 export function grantsToEnd(input: SweepInput): readonly SweepGrant[] {
   return input.grants.filter(grant => {
+    if (grant.launchId === undefined && grant.attempt !== undefined && input.attempts !== undefined)
+      return input.attempts.get(grant.ferret) !== grant.attempt;
     if (input.now - grant.grantedAt < MCP_WRAPPER_SWEEP_MS) return false;
     if (!input.running.has(grant.ferret)) return true;
+    if (input.upstreams?.has(grant.server) && input.upstreams.get(grant.server) !== grant.upstreamDigest) return true;
+    if (
+      input.launches !== undefined &&
+      (grant.launchId === undefined || input.launches.get(grant.ferret) !== grant.launchId)
+    )
+      return true;
     const bound = input.bound.get(grant.ferret);
     return bound !== undefined && !bound.has(grant.server);
   });

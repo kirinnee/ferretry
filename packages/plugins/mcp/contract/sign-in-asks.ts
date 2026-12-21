@@ -12,8 +12,12 @@ export const McpSignInEpisodeSchema = z.strictObject({
   server: z.string().min(1).max(256),
   /** Why it began: no token was held when a ferret launched, or the provider refused to renew the sign-in. */
   reason: z.enum(['no-token', 'refused']),
-  /** When it began (epoch ms): part of the request's key, so each episode is its own request. */
+  /** When it began (epoch ms); older daemons used this alone as the episode key. */
   since: z.number().int().nonnegative(),
+  /** New episodes use a random identity; absent only in a ledger written by an older daemon. */
+  id: z.string().uuid().optional(),
+  /** Sign-in finished; retained until Asks acknowledges withdrawal. */
+  closing: z.literal(true).optional(),
   /** The request that was raised, once it was. Absent until the Asks port answered. */
   askId: z.string().min(1).max(256).optional(),
 });

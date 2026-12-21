@@ -25,21 +25,24 @@ const ITEMS: ReadonlyMap<string, McpItem> = new Map([
   ['lint', { command: 'npx', args: ['lint-mcp'] }],
 ]);
 
-function machine() {
+function machine(loseRaiseAcknowledgement = false) {
   const store = new StubAsksV2Store();
   let file: McpSignInAsksFile = EMPTY_MCP_SIGN_IN_ASKS;
   let held: readonly SecretName[] = [];
-  let now = 1_000;
   const state = {
     read: async () => ({ ok: true, value: file }),
     write: async (_def: unknown, value: McpSignInAsksFile) => {
+      if (loseRaiseAcknowledgement && value.episodes.some(episode => episode.askId !== undefined)) {
+        loseRaiseAcknowledgement = false;
+        throw new Error('daemon stopped after Asks accepted the raise');
+      }
       file = value;
     },
   };
   /** One daemon: its launch source and its request, over the machine's one ledger file and one Asks store. */
   const boot = () => {
     const signIn = signInAsksFeature({
-      kernel: { clock: { nowMs: () => (now += 1_000) }, log: { warn: () => undefined }, state } as never,
+      kernel: { clock: { nowMs: () => 1_000 }, log: { warn: () => undefined }, state } as never,
       asks: () => store.view('mcp'),
       nameOf: server => server,
     });
@@ -73,6 +76,18 @@ function machine() {
 const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 10));
 
 describe('a server with no token', () => {
+  test('recovers an accepted raise after losing its id, without creating another request to withdraw it', async () => {
+    const m = machine(true);
+    const daemon = m.boot();
+    await daemon.start('f1');
+    await settle();
+    expect(m.open()).toHaveLength(1);
+    expect(m.ledger().episodes[0]?.askId).toBeUndefined();
+    await m.boot().signIn.signedIn('linear');
+    expect(m.open()).toHaveLength(0);
+    expect(m.store.asks.size).toBe(1);
+    expect(m.ledger().episodes).toEqual([]);
+  });
   test('never blocks a start, and exactly one request exists after three launches and a daemon restart', async () => {
     const m = machine();
     const first = m.boot();

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { McpSignInAsksFile, McpSignInEpisode } from '../../../contract/index.ts';
 
 /** What a request says: words for the owner, never a token or an address. */
@@ -20,8 +20,10 @@ export interface SignInAskPorts {
   readonly raise: (
     request: SignInAskText & { readonly key: string; readonly server: string },
   ) => Promise<string | undefined>;
-  /** Withdraws a request that the sign-in made unnecessary. Never throws. */
-  readonly close: (id: string, note: string) => Promise<void>;
+  /** True only when Asks acknowledged withdrawal. */
+  readonly close: (id: string, note: string) => Promise<boolean>;
+  /** undefined = Asks unavailable, null = confirmed absent, string = accepted raise (open or closed). */
+  readonly recover: (key: string) => Promise<string | null | undefined>;
   /** The server as a person names it. */
   readonly nameOf: (server: string) => string;
 }
@@ -30,7 +32,7 @@ export type SignInReason = McpSignInEpisode['reason'];
 
 const keyOf = (episode: McpSignInEpisode): string =>
   `mcp.sign-in:${createHash('sha256')
-    .update(`${episode.server}#${String(episode.since)}`)
+    .update(`${episode.server}#${episode.id ?? String(episode.since)}`)
     .digest('hex')
     .slice(0, 24)}`;
 
@@ -74,9 +76,9 @@ export class SignInAsks {
       } catch {
         return 'unknown';
       }
-      const open = file.episodes.find(episode => episode.server === server);
+      const open = file.episodes.find(episode => episode.server === server && !episode.closing);
       if (open?.askId !== undefined) return 'open';
-      let episode: McpSignInEpisode = open ?? { server, reason, since: this.ports.now() };
+      let episode: McpSignInEpisode = open ?? { server, reason, since: this.ports.now(), id: randomUUID() };
       if (open === undefined) {
         if (file.episodes.length >= MAX_EPISODES) return 'unknown';
         file = { format: 1, episodes: [...file.episodes, episode] };
@@ -91,7 +93,7 @@ export class SignInAsks {
       episode = { ...episode, askId };
       await this.ports.write({
         format: 1,
-        episodes: file.episodes.map(entry => (entry.server === server ? episode : entry)),
+        episodes: file.episodes.map(entry => (keyOf(entry) === keyOf(episode) ? episode : entry)),
       });
       return 'raised';
     });
@@ -99,18 +101,35 @@ export class SignInAsks {
 
   signedIn(server: string): Promise<void> {
     return this.serial(async () => {
-      let file: McpSignInAsksFile;
-      try {
-        file = await this.ports.read();
-      } catch {
-        return;
-      }
-      const open = file.episodes.find(episode => episode.server === server);
-      if (open === undefined) return;
-      await this.ports.write({ format: 1, episodes: file.episodes.filter(episode => episode.server !== server) });
-      if (open.askId !== undefined)
-        await this.ports.close(open.askId, `Signed in to ${this.ports.nameOf(server)}; nothing more to do.`);
+      let file = await this.ports.read();
+      if (!file.episodes.some(episode => episode.server === server)) return;
+      file = {
+        format: 1,
+        episodes: file.episodes.map(episode => (episode.server === server ? { ...episode, closing: true } : episode)),
+      };
+      await this.ports.write(file);
+      await this.withdraw(file);
     });
+  }
+
+  /** Boot and the periodic job retry withdrawals, including raises whose acknowledgement was lost. */
+  retry(): Promise<void> {
+    return this.serial(async () => await this.withdraw(await this.ports.read()));
+  }
+
+  private async withdraw(initial: McpSignInAsksFile): Promise<void> {
+    let file = initial;
+    for (const episode of initial.episodes.filter(entry => entry.closing)) {
+      const id = episode.askId ?? (await this.ports.recover(keyOf(episode)));
+      if (
+        id === undefined ||
+        (id !== null &&
+          !(await this.ports.close(id, `Signed in to ${this.ports.nameOf(episode.server)}; nothing more to do.`)))
+      )
+        continue;
+      file = { format: 1, episodes: file.episodes.filter(entry => entry !== episode) };
+      await this.ports.write(file);
+    }
   }
 
   private serial<T>(run: () => Promise<T>): Promise<T> {

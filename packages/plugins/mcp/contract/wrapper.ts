@@ -55,6 +55,8 @@ export const McpWrapperCommandSchema = z.discriminatedUnion('type', [
   /** One ferret launch may call this server: the digest of its credential (never the credential). */
   z.strictObject({ type: z.literal('grant'), digest: McpWrapperDigestSchema }),
   z.strictObject({ type: z.literal('revoke'), digest: McpWrapperDigestSchema }),
+  /** Initial grant replay is complete. Until this line, every call answers 503: the wrapper cannot yet judge credentials. */
+  z.strictObject({ type: z.literal('granted') }),
 ]);
 export type McpWrapperCommand = z.infer<typeof McpWrapperCommandSchema>;
 
@@ -101,6 +103,9 @@ export const MCP_WRAPPER_RENEW_SHARE = 0.8;
 /** How often the daemon checks that every grant still belongs to a running ferret that still binds its server. */
 export const MCP_WRAPPER_SWEEP_MS = 30_000;
 
+/** An uncommitted preparation may retain its credential for this long before it must be retried. */
+export const MCP_WRAPPER_ATTEMPT_MAX_MS = 5 * 60_000;
+
 /** A grant ends within this long of its ferret stopping, moving or the server being signed out, even if the event that said so was dropped (two sweeps). */
 export const MCP_WRAPPER_GRANT_END_BOUND_MS = 60_000;
 
@@ -133,10 +138,14 @@ export const McpWrapperGrantRecordSchema = z.strictObject({
   /** SHA-256 of the server's address the wrapper stood in for: a grant is only restored for the same address. */
   upstreamDigest: McpWrapperDigestSchema,
   ferret: z.string().min(1).max(256),
+  /** Digest of the committed runner handle and launch-record instant. Absent on an uncommitted/older grant: never restored. */
+  launchId: McpWrapperDigestSchema.optional(),
   grantDigest: McpWrapperDigestSchema,
   grantedAt: z.number().int().nonnegative(),
   /** The wrapper moved to another port after this launch took its address: this ferret cannot reach it until it restarts. */
   moved: z.boolean().optional(),
+  /** The harness may have dropped this server after a provider refusal; retained until catch-up is published. */
+  refused: z.boolean().optional(),
 });
 export type McpWrapperGrantRecord = z.infer<typeof McpWrapperGrantRecordSchema>;
 
@@ -157,4 +166,7 @@ export const MCP_WRAPPER_GRANTS_STATE = defineState({
   format: 1,
   maxBytes: 4 * 1024 * 1024,
   schema: McpWrapperGrantsFileSchema,
+  onDamaged: {
+    narrower: 'damaged wrapper grants or ports restore nothing; MCP launches, sign-in and sweep remain available',
+  },
 });
