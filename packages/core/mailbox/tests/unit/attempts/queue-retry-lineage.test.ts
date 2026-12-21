@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { instantFromEpochMs } from '@ferretry/std';
 import { SessionQueueService } from '../../../daemon/lib/queue/service.ts';
 import {
   defaultQueueCoalesceSettings,
@@ -15,7 +16,7 @@ import {
 } from '../../../contract/index.ts';
 
 const id = parseSessionId('invented-recipient');
-const at = '2026-12-20T00:00:00.000Z';
+const at = instantFromEpochMs(Date.parse('2026-12-20T00:00:00.000Z'));
 const queued = (key: string, retry = false): QueuedMessage & { readonly retryOf?: string } => ({
   v: 1,
   id: key,
