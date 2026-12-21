@@ -573,7 +573,7 @@ describe('decideDone: an episode', () => {
     const dueAt = idleAt + DONE_REVIEW_WITHIN_MS - DONE_TICK_MS;
     const justBefore = decideDone(idle, episode, dueAt - 1, MAY);
     const atTheEnd = decideDone(idle, episode, dueAt, MAY);
-    // Asked late (delivered at nine minutes idle): one look is still left to answer before the stop
+    // Asked late (delivered at nine minutes idle): the ten minutes are already gone, so it keeps its whole reply window
     const late = episode === undefined ? undefined : { ...episode, at: idleAt + 9 * 60_000 };
 
     // Assert
@@ -581,7 +581,7 @@ describe('decideDone: an episode', () => {
     should(episode?.replyMs).equal(DONE_REVIEW_REPLY_MS);
     should(justBefore).eql({ do: 'none' });
     should(atTheEnd.do).equal('stop');
-    should(late === undefined ? undefined : doneStopDueMs(late)).equal(idleAt + 9 * 60_000 + DONE_TICK_MS);
+    should(late === undefined ? undefined : doneStopDueMs(late)).equal(idleAt + 9 * 60_000 + DONE_REVIEW_REPLY_MS);
     should(episode === undefined ? undefined : doneStopDueMs({ ...episode, idleAt: idleAt - 60 * 60_000 })).equal(
       NOW + DONE_REVIEW_REPLY_MS,
     );
