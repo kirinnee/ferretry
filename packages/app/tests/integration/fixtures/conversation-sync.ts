@@ -36,6 +36,7 @@ export function conversationSync(runtime: ShellRuntime, rows: readonly object[])
         if (key === 'follow')
           return (id: string) => (id.startsWith('conversation:') ? () => {} : (base?.store.follow(id) ?? (() => {})));
         if (key === 'subscribe' && base === undefined) return () => () => {};
+        if (key === 'link' && base === undefined) return () => 'stopped';
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
       },
@@ -45,7 +46,8 @@ export function conversationSync(runtime: ShellRuntime, rows: readonly object[])
         if (key === 'store') return store;
         if (key === 'acquire' && base === undefined) return () => () => {};
         if (key === 'register' && base === undefined) return () => {};
-        if (key === 'mode' && base === undefined) return () => 'sync';
+        // Only conversation rows are invented here; other screens still use their scripted reads.
+        if (key === 'mode' && base === undefined) return () => 'polled';
         if (key === 'subscribeMode' && base === undefined) return () => () => {};
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
