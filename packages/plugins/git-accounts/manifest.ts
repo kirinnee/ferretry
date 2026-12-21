@@ -5,6 +5,7 @@ import { LoopsPort } from '@ferretry/plugin-loops/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
   ProjectChanged,
@@ -62,6 +63,7 @@ export default definePlugin({
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
   // Asks: the owner's yes to one ferret merge, and his word on a topic. Board and Loops: the task a pull request belongs to
   // and the judge's pass. Without any of them there is no topic grant; without Asks no ferret merges.
+  // SshAgentsPort: Accounts' one ssh-agent supervisor, lent to this plugin's project keys (W3-3b); without it a key's agent cannot start.
   uses: {
     projects: ProjectsPort,
     ferrets: FerretsPort,
@@ -69,6 +71,7 @@ export default definePlugin({
     asks: AsksPortV2,
     board: BoardPort,
     loops: LoopsPort,
+    sshAgents: SshAgentsPort,
   },
   provides: { gitAccounts: GitAccountsPort },
 

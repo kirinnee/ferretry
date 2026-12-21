@@ -97,8 +97,22 @@ no longer has is 404, and so is one of yours for a caller who may not read them.
   does), all at once, each bounded in time (8 s), rows and bytes. It searches and filters them with the index's rules (exact
   name, then starts-with, then text) and shows an item the machine also has once (the row id is the index's own:
   `fit_` and the first 22 characters of the SHA-256 of the registry id, a NUL byte and the item id). A slow or unreachable one
-  is named in the quiet line and never holds the page. Nothing is stored (offline copies are RG-9), and nothing read over
+  is named in the quiet line and never holds the page. Nothing is stored by Find itself, and nothing read over
   a membership is sent to the machine: a `list` chosen that only this browser has joined is not put in a request.
+- **Offline copies in Find (RG-9).** When a publisher does not answer (it is unreachable, or silent past the 8 s), Find
+  shows the registry from the copies SAVED on this device (`app/lib/saved-copies.ts`: at most 100 MB, each item re-checked on every read): the same rows,
+  the same search, one quiet line "‹registry›: From the copies on this device, checked 3 hours ago." (the copy's own
+  `checkedAt`, shown on every list read only from this device, because it cannot know the friend left or revoked access), and a
+  row whose item was never opened carries "Not saved on this device" (shown only once the live read has ended, so it never flashes; its Download then says the publisher is needed).
+  This device's rows are read first from this device alone, after first paint, and the live read then REPLACES them whole
+  (same `fit_` ids, so no row jumps and none is shown twice; the machine's own row wins over either). The same
+  matcher and order are used: the saved rows are ordinary live rows. A copy is read through `SharedController.savedBrowse`,
+  which drops any registry this member left, lost the grant for, or whose key is gone, and `SavedCopies` re-verifies the
+  signature of every copy on every read. **Download** from a saved copy opens the ordinary review; the install carries the
+  signed list and the item as bytes and **this machine checks signature, publisher pin, revision and digest itself**
+  (nothing about a copy is trusted). A machine that cannot be reached for a READ (review, preview), or by a call proved never
+  to have left, says "Your machine is offline. Connect it, then install." (nothing queues); a connection that drops DURING
+  the install says "It may already be installed: check Installed before you try again."
 - **An item of this machine's own registry opens through the owner's way in**: the machine's signed export of that one
   item, checked as any file is, in the same review sheet with every gate. A public list's item has no review until
   RG-5: its row, `fy item show` and `fy item get` say the same sentence, and `get` exits 1.
@@ -140,6 +154,73 @@ The official MCP Registry is the first public list: its own small plugin (`packa
 a `public-item` sheet (list and key) whose install is RG-5. Registries joined with a code live on
 the phone, which merges them itself. A search for a rare word reads every row: about 75 ms at 150,000 items on a test
 server, over the design's 50 ms target.
+
+## Marketplace sites
+
+A **marketplace site** is any static site, or git repository, that serves the official MCP registry's list answer at one
+address: `<base>/v0.1/servers`, a file with **no ending**, the exact path other tools ask the official registry for. It is read
+as one more **public list** in Find, and an MCP registry of your own can be written out as one. The format is the registry's own:
+the list answer is `{ "servers": [{ "server": … }], "metadata": { "nextCursor": … } }` and each `server` follows
+[server.schema.json](https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json) (the newest dated schema this
+was built against; the aggregator rules are at <https://modelcontextprotocol.io/registry/registry-aggregators>).
+
+### Reading one
+
+- **Add it** (Settings › Registries › Add › Marketplace site, `POST /v1/registry-sites`, a person's act on `sharing.use`, recorded as
+  `registry.changed`). Paste `https://host/folder/` or the file's own address, or `https://github.com/owner/repo` (or `…/tree/<branch>`),
+  which is read from `raw.githubusercontent.com` at that branch or `HEAD`. A query or fragment is dropped; a user name, a password,
+  a port or anything but `https` is refused. Adding reads the first page once, so an address that is not a marketplace is refused with
+  a sentence before anything is kept. At most 16 sites; `GET /v1/registry-sites` lists them, `DELETE /v1/registry-sites/:id` removes one.
+- **It is one public list**: named by its host (a GitHub repository: `github.com/owner/repo`), never signed ("not signed by a person"),
+  with the age of its last good read; a list that fails keeps its last rows and says why. Find reads it at boot and hourly, like every
+  public list. The same item on a site and in the official MCP Registry is two rows from two sources, each with its host; they are never
+  merged, because neither is signed.
+- **Guarded reads only** (`kernel.publicWeb`, [public-web.md](public-web.md)): `https` on the standard port, public addresses only, **the
+  site's own host for the first request and every redirect**, 2 MiB and 20 s a page, at most 20 pages and 5,000 rows a site. A page is
+  judged only by parsing, never by the content type (a static host serves a file with no ending as plain bytes). A `nextCursor` is a
+  **value**, asked as `?cursor=<value>` at the same file, never an address. The public reader lets a caller choose only `Accept`, so
+  **no `If-None-Match` is sent**: there is no 304 and no ETag is kept (a kernel option would be needed; declared gap).
+- **Download is the public download that exists**: the same review, "not signed", landing stored and switched off. The daemon reads the
+  list again from the site's host, follows its pages until it finds the name and version, and interprets that `server` with the same
+  parser the official list uses (`contract/mcp-server-json.ts`): an exact npm, PyPI or OCI version, or one remote; anything else is
+  refused in a sentence. Per-server pages (`/v0.1/servers/<name>/versions`) are **not** read or made.
+
+### Making one
+
+`fy registry site <registry> --namespace <ns> --out <folder> [--yes]` and the **Make a site** button on a registry's page build the files
+with `POST /v1/registry-site/preview` (a person's act; it signs the registry as an export does and writes nothing):
+
+| File                     | What it is                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `v0.1/servers`           | the official list answer: this registry's MCP items, one `server` each, named `<namespace>/<item>` |
+| `ferretry-registry.json` | the signed export of the same registry; it **carries skills too**, which the MCP format cannot     |
+| `README.md`              | three lines on what the folder is                                                                  |
+| `.ferretry-site.json`    | a ledger of the other files' **names and SHA-256 hashes**, nothing else                            |
+
+- **Every file is shown in full first**, and the bytes shown are the bytes written. Nothing is uploaded. Only secret **names** appear
+  (`{ "name": "KEY", "isSecret": true }`, no value); a setup holds no value to leak. The namespace is yours to name (`io.github.<you>`)
+  and `io.modelcontextprotocol.*` is refused.
+- **Left out, by name, with the reason**: a command that is not an exact `npx -y pkg@x.y.z`, `uvx pkg==x.y.z` or `docker run --rm -i
+[-e NAME]… image:x.y.z`, a secret named differently from its variable, an OAuth server. Each `server` is read back through the reader's
+  own interpreter and must give the setup it came from; one that does not is left out. It stays in the signed file.
+- **A folder is written only if it is empty** (a `.git` folder beside nothing else is fine) **or holds files this wrote before and
+  nobody changed**: each is compared with the ledger, and a changed file, a stranger file or a link is refused **by name**. Nothing is
+  deleted. The terminal and the app share one rule (`planSiteWrite`). The app writes through the browser's folder picker and says
+  "Saves on this device"; where there is none (Safari, Firefox, phones) it shows the command to copy instead of downloading loose files.
+  A link cannot be seen through the browser's folder API; the terminal refuses it.
+
+### Putting the folder on a static host
+
+1. Make the site with `fy registry site "<registry>" --namespace io.github.<you> --out ./mcp-market`.
+2. Put the folder in a git repository and push it (`cd mcp-market && git init && git add -A && git commit -m site && git push`).
+3. **GitHub Pages**: Settings › Pages › deploy from the branch root. **Cloudflare Pages** or any static host: serve that folder.
+4. Check `https://<your-host>/<folder>/v0.1/servers` in a browser: it is the list, with no ending.
+5. Paste the host's address into Registries › Add › Marketplace site (a GitHub repository address works without Pages).
+
+**Declared gaps.** A host that will not serve a file with no ending (measure before trusting one) cannot carry a site. No conditional
+request, so every read downloads the file (bounded). A site over 20 pages or 5,000 rows is read as far as that and says so. The app's
+folder picker cannot see a link. A site is read by the daemon, not
+through a relay (a relay carries shares between people).
 
 ## The one rule
 
@@ -484,9 +565,6 @@ the current version, is the owner's and answers a ferret 403 `forbidden` (older 
 not something an agent needs). The `changes` and the version reads are the same bytes whoever asks. A version read reads the kept copy, and
 refuses a copy that no longer matches its digest.
 
-The feature flag is `registries.versions.1`: a daemon reports it when it answers the item routes above (making a version current and retiring one are `registries.versions.2`, see 3d-2 below), so the app
-dials them only where the machine says it can.
-
 ### Making a version current, retiring one, and the signed version list (registries 3d-2)
 
 Publishing always makes the new version current. This slice adds the other two things an owner does with versions
@@ -567,10 +645,6 @@ written, no revision raised) is not an audit entry. The action comes from the re
 unretire is recorded as an `unretire` that did not succeed, never as a retire; a body that cannot be read is recorded
 as `retirement`.
 
-The feature flag is `registries.versions.2`: a daemon reports it when it answers these three routes, so an owner app
-dials the two owner routes only where the machine says it can. A member app has no flag to read and uses the 404 rule
-above.
-
 **For 3d-3 (recorded, not built).** An install chosen from the version list must keep the existing
 `registry_revision_older` pin: an install chosen from a version list is checked against the manifest the list was
 verified with, and a manifest older than the revision of that registry the app has already seen is refused, so a stale or
@@ -595,8 +669,7 @@ registry that lists the item live.
 `PATCH` with `role: "default"` makes a registry the default **without a revision** (it is not in any manifest). There is
 no demoting to none: another registry replaces it, and deleting the default clears it. `role` and `defaultRegistryId` are
 optional response fields. The CLI: `fy registry ls` marks the default, `fy registry default <registry>` sets it, and
-`fy registry add <registry> --item <itemId>` prints the frozen review and asks y/N. The feature flag is
-`registries.items.1`. The app's use of these is [The app (registries 3c-4)](#the-app-registries-3c-4).
+`fy registry add <registry> --item <itemId>` prints the frozen review and asks y/N. The app's use of these is [The app (registries 3c-4)](#the-app-registries-3c-4).
 
 ### One-tap Add, and Undo (registries 3c-3)
 
@@ -630,15 +703,12 @@ the daemon decides.
   alongside it.
 - Declared gap: **the undo record is in memory.** A restart forgets every token, so Undo then answers 410 and the person
   must withdraw the item the ordinary way (nothing does it for them); it also forgets which revisions were signed, which is why no add survives a restart as
-  retractable. The feature flag is `registries.quick-add.1`. Audit: `registry.changed`, `publish` or `undo`, ids only
+  retractable. Audit: `registry.changed`, `publish` or `undo`, ids only
   ([audit.md](audit.md)); a `review` or `already` answer changed nothing and is not recorded.
 
 ### The app (registries 3c-4)
 
-The skill and MCP rows (`features/registries/registry-item-row.tsx`) use the two routes above. The app ships before the
-daemon, so it asks `GET /v1/health` once per read and uses a route only when the matching flag is there:
-`registries.quick-add.1` for one-tap Add, `registries.items.1` for the default registry, **Make default** and **Add to another
-registry…**. A machine that cannot be asked (the read fails) offers neither, and every row keeps the sheet it had before.
+The skill and MCP rows (`features/registries/registry-item-row.tsx`) use the two routes above.
 
 - **Publish is one tap** when the machine says it can: the row's ⋯ item says where it goes, "Publish in ‹default
   registry›", or "Publish in a new registry, ‹machine›’s skills" while no default exists yet. The app never claims a
@@ -661,22 +731,19 @@ registry…**. A machine that cannot be asked (the read fails) offers neither, a
 - **A refused tap** (`registries_full`, `items_full`, `source_ambiguous`, `source_refused` and the rest) opens the same
   sheet with the refusal in one sentence, so the person can pick a registry by hand.
 - **Sharing › My registries** marks the default registry with a **default** badge, in the list and on the detail. On the
-  detail of any other registry, **⋯ › Make default** (`PATCH role: "default"`) makes it the default and says so; it is
-  shown only when the machine has `registries.items.1`.
+  detail of any other registry, **⋯ › Make default** (`PATCH role: "default"`) makes it the default and says so.
 - **Add to another registry…** (the row's ⋯, for an item already in a registry) reads `GET /v1/registry-items`, finds the
   item by source, and opens the sheet in **add-existing** mode: the registries that already list the item live are
   left out of the picker; the sheet opens already showing the **frozen current version** (a preview by `{itemId}`, no source read; Preview re-reads it); Add sends
   `{itemId, version}` with the version that was reviewed. If the item moved on (409 `current_changed`, or
   `changed_since_preview`) the sheet reads the frozen version again, shows it, and says so, and the person adds
-  again. Without `registries.items.1` the entry opens the ordinary sheet.
+  again.
 
 Versions are in the next section.
 
 ### The owner's versions in the app (registries 3d-4)
 
-The owner sees, compares, rolls back and retires versions from the app. It is built only where the machine
-advertises the flag: `registries.versions.1` for reading (the sheet, the changes, the changes in Publish update) and
-`registries.versions.2` for the three buttons that write. Without them today's screens stay as they were. Everything is
+The owner sees, compares, rolls back and retires versions from the app. Everything is
 the owner's: it appears only on the surfaces that already show owner actions (the row's ⋯ on the skill and MCP rows,
 and Sharing › My registries), never to a member.
 
@@ -1148,9 +1215,6 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
 
 ### Joining as someone who is already here
 
-**Feature flag: `registries.join-proof.1`**, reported on `/v1/health`, so the app knows this machine asks. An older
-daemon does not, and the app then joins as it always did.
-
 A share code for a person who already has a passkey is **not enough** to add a browser to them: whoever held a
 forwarded invite for Alice would be Alice. So a later join **proves** the person first, and nothing is filed and no
 code is spent until the proof holds.
@@ -1182,7 +1246,7 @@ person's user ID with hidden characters spelled out (`revealHidden`); ‹machine
 screen, because the machine has not named itself before the join: one name from the first screen to the last.
 
 - **The heading** is "You're signing in as **alice** on ‹machine›." on every screen after the Join tap.
-- **A first invite** (`join-open`, or an older daemon): once joined, "Create a passkey for **alice**. You'll use it to
+- **A first invite** (`join-open`): once joined, "Create a passkey for **alice**. You'll use it to
   sign in here." The join answer is what names the person, so this line is shown after the join, not before.
 - **A later invite** (`join-challenge`): "Sign in with your **alice** passkey to add this browser." and a **Sign in
   with passkey** button. The challenge is asked for on the **Join tap**, never on page load, and the passkey on the
@@ -1195,8 +1259,7 @@ screen, because the machine has not named itself before the join: one name from 
   is "the person who sent you this link", because the owner's own name is not known before joining.
 - **On a relay** the same screens appear: `join-options` and `join` are each their own session, over the same carrier
   walk as a plain join (direct first, then the rendezvous), and only a transport failure moves the walk on. The two
-  sessions carry the same browser key, because the challenge is per (share, browser key). An older daemon's `4400` on
-  `join-options` makes the app send a plain `join`, but only once the options record has actually been sent.
+  sessions carry the same browser key, because the challenge is per (share, browser key).
 
 #### Lost devices: "They need a new passkey"
 
@@ -1425,7 +1488,7 @@ withdrawn items by id only), in one sentence: "pdf-merge was withdrawn by the pu
 working but gets no updates; it can't be installed again." The count then says "1 more item". With no machine to read,
 only the count shows. A name the publisher chose is shown with hidden and format characters marked. An item opens in the phase 1c review, and
 **Install on a machine** hands the signed manifest and item to the member's **own** daemon's install preview, which
-verifies them again. The offline library is phase 3 and is not built.
+verifies them again. The offline library is built: [Offline copies in Find](#find).
 
 ### The skill and MCP rows (registries 3b, reworked by &B131 A1)
 
@@ -1451,8 +1514,8 @@ ACTIVE in this session … the add button is too overloaded").
   The ⋯ holds, in order:
   - **Open SKILL.md** or, on an MCP row, **Show details** / **Hide details** (so
     every MCP row has a ⋯);
-  - **Publish in ‹default registry›**, one tap with Undo, on a machine with `registries.quick-add.1` ([The app (registries
-    3c-4)](#the-app-registries-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
+  - **Publish in ‹default registry›**, one tap with Undo
+    ([The app (registries 3c-4)](#the-app-registries-3c-4)). Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;
   - **Share…**, for this machine's own items: **Send a copy** makes a download link; where a registry holds it,
@@ -2004,3 +2067,42 @@ review text, never silently filled values, and secret placeholders still require
 
 Declared gap: a container's exact image tag can still be replaced by its owner after review. The review says,
 “The owner of this container can change what this version holds later.” The tag is not an immutable image digest.
+
+## Code plugin source folders
+
+The `plugin` part provider belongs to Plugin Host. Installing a signed plugin writes its reviewed
+source folder and leaves it waiting for the existing plugin approval. Publishing and installation do
+not grant runtime approval: each version still needs the owner's separate plugin passkey. Updates
+retain the running approved copy. Uninstall stops the plugin and forgets its approval through Plugin
+Host's ordinary removal path. Public sources remain refused. The part plan carries an optional
+`replaceEdited: true` only when the owner chose that option in the held review, and forwards the same
+choice at apply; other part providers may ignore it. Plugin Host's full format and crash-recovery
+limits are in [Code plugins](code-plugins.md#signed-registry-installation).
+
+## Publish an approved code plugin
+
+Settings › Plugins offers Add to registry for an added plugin, and `fy registry add <registry> --plugin <id>`
+uses the same review. Plugin Host reads its immutable approved source copy through the existing part-provider
+contract; Registry imports no Plugin Host code. An unapproved plugin, a folder edited since approval, a built-in
+plugin, or a registry-installed plugin is refused. Plugin Host records its publisher, item, version and digest
+before downloaded source becomes visible, including after an interrupted install. Editing it does not make it
+locally authored: “This plugin came from <publisher>. You can only publish plugins you made.”
+
+Every carried text file is shown in full. Accepted image/font files include their byte count, SHA-256 and exact
+base64. Private top-level state, settings, config and secrets, all dotfiles and dependencies are left out with
+named reasons. Known credential shapes refuse by file name; personal paths and suspect words carry file/line
+warnings. The recipient's exact payload and manifest parser checks the source before a preview is offered.
+Static and literal imports are parsed without running code; an import outside the carried files or Bun/Node's
+builtins is refused with “Bundle it first”. A plugin's declared runtime code loading keeps the ordinary approval
+warning; static import inspection cannot promise which code arbitrary runtime expressions will load.
+
+Adding the same plugin name publishes its next immutable version; unchanged approved bytes write nothing.
+Every confirmation re-reads the approved source and binds it to the reviewed digest. Publishing and exporting
+an item holding a plugin require a fresh `publish-code` passkey proof, including the machine's own CLI. It is bound to a held review id,
+which covers that operation and its reviewed digest. Unanswered reviews last two minutes, are bounded,
+and are discarded after a successful confirmation. Partial exports sign only the selected entries.
+An export confirmation covers every selected item and whether the manifest is full or partial.
+A ferret may prepare a preview but cannot publish or export with any proof.
+Declared runtime loading stays eligible; both reviews say, “This plugin loads code while it runs. Ferretry cannot
+check whether everything it needs is inside.” Code plugins leave as signed registry files,
+never as public download links, and installation still requires its own passkey and the separate plugin approval.

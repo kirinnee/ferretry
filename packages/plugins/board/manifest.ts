@@ -58,6 +58,7 @@ import {
   SweepFileSchema,
   TOPIC_TASKS_SLOT,
   TOPIC_HEALTH_SLOT,
+  DECISION_ACTION_SLOT,
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
@@ -112,7 +113,6 @@ const KEYED = 'keyed by the request id in the board store (`requests`): the same
  * Ownership calls (skeletons-work):
  *  - Board owns the lane-set and switch routes of today's `board-projects` mount (`/v1/board/projects/…`): they live in
  *    `state/board/boards/<project>.json`. Projects owns only the `/v1/projects` registry.
- *  - Task plans (`card_plan`, the owner's approval routes) are Accounts' (DECISIONS-1 #16: `/v1/accounts/plans`), not Board's.
  *  - Deleted as compatibility: `/v1/tasks`, `/v1/sessions/:id/tasks` (legacy-tasks), `POST /v1/board/import`, `fy board import`.
  *  - There is no GitHub route today: the watch is a job over `state/board/github.json` and `gh`.
  *  - The `/v1/sessions/:id/…` paths are `/v1/ferrets/:ferretId/…`; `tasks` are `tasks`;
@@ -1161,6 +1161,8 @@ export default definePlugin({
       // The Agenda's topic page (Work E16): the topic's tasks in the nine lanes, and its health line (`app/views/topic-tasks.tsx`).
       panel(TOPIC_TASKS_SLOT, { id: 'topic-tasks', order: 10 }),
       panel(TOPIC_HEALTH_SLOT, { id: 'topic-health', order: 10 }),
+      // The spec gate on a Decisions row of that page: the version a spec waits on and the owner's Approve (`app/views/spec-gate.tsx`).
+      panel(DECISION_ACTION_SLOT, { id: 'decision-action', order: 10 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [

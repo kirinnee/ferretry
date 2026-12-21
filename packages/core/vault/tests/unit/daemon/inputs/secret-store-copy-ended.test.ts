@@ -49,7 +49,7 @@ async function setup(exists: boolean) {
   if (exists) await directory.put(NAME, OLD);
   let entered = 0;
   const store = new SecretStoreTarget({
-    list: async () => await directory.list(),
+    listAll: async () => await directory.listAll(),
     putIf: async (...args) => {
       entered += 1;
       return await directory.putIf(...args);

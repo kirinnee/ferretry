@@ -14,7 +14,7 @@ import type { InputTargetFacts } from '../../../../contract/index.ts';
 
 /**
  * The sign-in a grant is about, as the matcher tests and the service tests draw it: a GitHub account that signs in at
- * github.com (a page) and a `sudo` prompt (a terminal), a task-plan line and a standing rule that cover them.
+ * github.com (a page) and a `sudo` prompt (a terminal), and a standing rule that covers them.
  */
 
 export const NOW = Date.parse('2026-11-01T12:00:00.000Z');
@@ -99,40 +99,26 @@ export const site = (over: Partial<SignInSummary> = {}): SignInSummary => ({
   ...over,
 });
 
+/** A standing rule for the sign-in, approved an hour ago with the owner's history of this very form, for any ferret. */
+const RULE = 'sr_0123456789abcdef01234567' as SignInRuleId;
 export const grant = (over: Partial<SignInGrant> = {}): SignInGrant => ({
-  id: `plan:${'ab'.repeat(16)}:0`,
-  source: 'plan',
-  plan: { id: 'ab'.repeat(16), line: 0 },
-  sessionId: SESSION,
+  id: `rule:${RULE}:1`,
+  source: 'rule',
+  rule: { id: RULE, revision: 1 },
+  scope: { kind: 'any' },
   surface: 'page',
   signIn: SIGN_IN,
   accountKey: KEY,
   fields: new Set(['username', 'password']),
-  pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: undefined },
+  accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint([]) },
+  approvedAt: NOW - 3_600_000,
+  pins: {
+    placeKeys: ['github.com'],
+    recipeVersion: undefined,
+    identities: [identityOf(page(), 'github.com') as string],
+  },
   expiresAt: NOW + 3_600_000,
   state: 'in-force',
-  remaining: 1,
+  remaining: Number.POSITIVE_INFINITY,
   ...over,
 });
-
-/** A standing rule for the same sign-in, approved an hour ago with the owner's history of this very form, for any ferret. */
-const RULE = 'sr_0123456789abcdef01234567' as SignInRuleId;
-export const ruleGrant = (over: Partial<SignInGrant> = {}): SignInGrant => {
-  const { sessionId: _plansOnly, plan: _plan, ...base } = grant();
-  return {
-    ...base,
-    id: `rule:${RULE}:1`,
-    source: 'rule',
-    rule: { id: RULE, revision: 1 },
-    scope: { kind: 'any' },
-    accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint([]) },
-    approvedAt: NOW - 3_600_000,
-    pins: {
-      placeKeys: ['github.com'],
-      recipeVersion: undefined,
-      identities: [identityOf(page(), 'github.com') as string],
-    },
-    remaining: Number.POSITIVE_INFINITY,
-    ...over,
-  };
-};

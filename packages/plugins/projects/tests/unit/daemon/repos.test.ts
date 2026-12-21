@@ -645,6 +645,35 @@ describe("a project's accounts and repositories", () => {
     const none = await registry.recordRepos(id, [], true);
     expect(none.ok && 'repos' in none.value).toBe(false);
   });
+  test('an account pin belongs to ONE repository: a different origin at the same path starts unpinned, the same one keeps it', async () => {
+    const { registry, id, store } = await over();
+    const pin = async (rows: readonly object[]) =>
+      await store.update(file => ({
+        ...file,
+        projects: file.projects.map(project => ({ ...project, repos: rows as never })),
+      }));
+    await pin([{ path: 'app', remote: 'https://github.com/acme/app', provider: 'github', account: 'work' }]);
+    // The same repository written another way (letter case, a trailing .git) is still the same one.
+    const same = await registry.recordRepos(id, [{ path: 'app', remote: 'https://GitHub.com/Acme/App.git' }], true);
+    expect(same.ok && same.value.repos?.[0]?.account).toBe('work');
+    // A repository from another origin now sits at the same relative path: it does not inherit the pin.
+    const moved = await registry.recordRepos(id, [{ path: 'app', remote: 'https://github.com/other/app' }], true);
+    expect(moved.ok && moved.value.repos).toEqual([{ path: 'app', remote: 'https://github.com/other/app' }]);
+    // Different origins but a Git common directory both recorded: the origin was renamed in place, the pin stays.
+    await pin([
+      { path: 'app', remote: 'https://github.com/acme/app', account: 'work', commonDirectories: ['/work/app/.git'] },
+    ]);
+    const renamed = await registry.recordRepos(
+      id,
+      [{ path: 'app', remote: 'https://github.com/acme/renamed', commonDirectories: ['/work/app/.git'] }],
+      true,
+    );
+    expect(renamed.ok && renamed.value.repos?.[0]?.account).toBe('work');
+    // A row with no origin proves nothing against one that has: a remote added later keeps the pin.
+    await pin([{ path: 'app', account: 'work' }]);
+    const added = await registry.recordRepos(id, [{ path: 'app', remote: 'https://github.com/acme/app' }], true);
+    expect(added.ok && added.value.repos?.[0]?.account).toBe('work');
+  });
   test('an unchanged scan writes nothing', async () => {
     const { registry, id, store } = await over();
     await registry.recordRepos(id, [{ path: 'a' }], true);

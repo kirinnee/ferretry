@@ -85,10 +85,11 @@ export interface PlanFacts {
   /** One agent per unit (W1): the unit of each step, the units a live ferret works, and the idle agent that takes a ready step. Absent: none. */
   readonly units?: {
     readonly of: ReadonlyMap<string, string>;
+    readonly order: ReadonlyMap<string, number>;
     readonly active: ReadonlySet<string>;
     readonly carriers: ReadonlyMap<string, string>;
   };
-  /** Tasks the dispatcher cannot start (no topic lead, no folder, a start it was refused this tick), each with why: they wait and take no place (E6h). */
+  /** Tasks whose start was refused and whose refusal still stands (no topic lead, no folder, no start authority, a refused start), each with why: they wait and take no place (E6h). */
   readonly cannotStart?: ReadonlyMap<string, string>;
   /** The open ask of a task, by task id: what a decision block waits on. */
   readonly asks: ReadonlyMap<string, string>;
@@ -303,6 +304,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
           ? { waits: `it cannot be started: ${String(facts.cannotStart.get(task.id))}`, waitsCode: 'start' as const }
           : {}),
       ...(facts.units?.of.has(task.id) === true ? { unit: facts.units.of.get(task.id) as string } : {}),
+      ...(facts.units?.order.has(task.id) === true ? { unitOrder: facts.units.order.get(task.id) as number } : {}),
       ...(facts.units?.carriers.has(task.id) === true ? { carrier: facts.units.carriers.get(task.id) as string } : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }

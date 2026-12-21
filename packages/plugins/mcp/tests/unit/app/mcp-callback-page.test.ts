@@ -1,5 +1,5 @@
 /**
- * `packages/app/public/oauth/mcp-callback.{html,js}`: the page an MCP server's sign-in provider sends the browser back
+ * `packages/app/public/oauth/mcp-callback/index.html` and `mcp-callback.js`: the page an MCP server's sign-in provider sends the browser back
  * to (docs/mcp-oauth.md).
  *
  * It is a static classic script served unbundled from `public/`, so nothing imports or typechecks it and
@@ -15,11 +15,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MCP_OAUTH_CALLBACK_PATH } from '../../../contract/index.ts';
 import { MCP_OAUTH_CHANNEL } from '../../../app/lib/sign-in-model.ts';
+import { checkCallback } from '../../../daemon/lib/oauth/callback.ts';
 
 // The page is the shell's static file (`packages/app/public/oauth/`); MCP owns the facts it restates.
 const publicDir = join(import.meta.dir, '../../../../../app/public');
 const script = readFileSync(join(publicDir, 'oauth/mcp-callback.js'), 'utf8');
-const page = readFileSync(join(publicDir, 'oauth/mcp-callback.html'), 'utf8');
+const page = readFileSync(join(publicDir, 'oauth/mcp-callback/index.html'), 'utf8');
 const redirects = readFileSync(join(publicDir, '_redirects'), 'utf8');
 
 const ORIGIN = 'https://ferretry.pages.dev';
@@ -82,7 +83,12 @@ const run = ({ search, channel = true, clipboard = 'ok', replaceThrows = false }
   const replaced: string[] = [];
   const copied: string[] = [];
   const timers: (() => void)[] = [];
-  const location = { href: `${ORIGIN}${MCP_OAUTH_CALLBACK_PATH}${search}`, search, pathname: MCP_OAUTH_CALLBACK_PATH };
+  const location = {
+    origin: ORIGIN,
+    href: `${ORIGIN}${MCP_OAUTH_CALLBACK_PATH}${search}`,
+    search,
+    pathname: MCP_OAUTH_CALLBACK_PATH,
+  };
   class FakeBroadcastChannel implements Channel {
     readonly posted: unknown[] = [];
     closed = false;
@@ -227,8 +233,8 @@ describe('the MCP callback page — nobody answered', () => {
 });
 
 describe('the MCP callback page — nothing to hand over', () => {
-  it('says the provider did not finish, and wipes the address, on an error', () => {
-    const page = run({ search: '?error=access_denied&error_description=The+user+said+no&state=fixture-state' });
+  it('says the provider did not finish, and wipes the address, on an error it has nothing to say about', () => {
+    const page = run({ search: '?error=server_error&error_description=The+user+said+no&state=fixture-state' });
     expect(page.state()).toBe('error');
     expect(page.elements.message.textContent).toBe(
       'The provider did not finish the sign-in. Go back to Ferretry and start again.',
@@ -244,8 +250,74 @@ describe('the MCP callback page — nothing to hand over', () => {
   });
 
   it('carries on when the browser refuses to rewrite its address', () => {
-    const page = run({ search: '?error=access_denied', replaceThrows: true });
+    const page = run({ search: '?error=server_error', replaceThrows: true });
     expect(page.state()).toBe('error');
+  });
+});
+
+describe('the MCP callback page — a provider error the sheet has a sentence for', () => {
+  const ERROR =
+    '?error=unauthorized_client&error_description=secret+words&iss=https%3A%2F%2Fauth.example&state=fixture-state';
+
+  it('hands the tab the error code and the flow’s state alone, never another value, and wipes its own address', () => {
+    const page = run({ search: ERROR });
+    expect(page.channels[0]?.posted).toEqual([
+      {
+        type: 'callback',
+        id: 'hand-over-id',
+        href: `${ORIGIN}${MCP_OAUTH_CALLBACK_PATH}?error=unauthorized_client&state=fixture-state`,
+      },
+    ]);
+    expect(page.replaced).toEqual([MCP_OAUTH_CALLBACK_PATH]);
+    expect(JSON.stringify(page.channels[0]?.posted)).not.toMatch(/secret|auth\.example/u);
+    // The page itself still says the provider did not finish, and never asks for an address to paste.
+    expect(page.state()).toBe('error');
+    for (const timer of page.timers) timer();
+    expect(page.state()).toBe('error');
+    expect(page.elements.copy.hidden).toBe(true);
+  });
+
+  it('hands over each of the codes the daemon has a sentence for, and only those', () => {
+    const listed = /var KNOWN_ERRORS = \[([^\]]*)\]/u.exec(script)?.[1] ?? '';
+    const codes = [...listed.matchAll(/'([a-z_]+)'/gu)].map(match => match[1] ?? '');
+    expect(codes.length).toBeGreaterThan(0);
+    const expected = {
+      redirectUri: `${ORIGIN}${MCP_OAUTH_CALLBACK_PATH}/0123456789abcdef`,
+      state: 'fixture-state',
+      issuer: 'https://auth.example',
+      requireIss: false,
+      serverUrl: 'https://mcp.example/mcp',
+      authorizeUrl: 'https://auth.example/authorize',
+    };
+    const generic = 'The provider says that sign-in did not finish. Start again.';
+    const said = (code: string): string => {
+      const check = checkCallback(`${expected.redirectUri}?error=${code}&state=fixture-state`, expected);
+      return check.kind === 'refused' ? check.reason : '';
+    };
+    for (const code of codes) expect([code, said(code)]).not.toEqual([code, generic]);
+    for (const code of ['server_error', 'invalid_request', 'temporarily_unavailable'])
+      expect(codes).not.toContain(code);
+    // …and the list is complete: the three codes the daemon names are exactly the ones handed over.
+    expect([...codes].sort()).toEqual(['access_denied', 'invalid_scope', 'unauthorized_client']);
+  });
+
+  it('keeps the page’s words when the tab answers, and ends on “see why” once the daemon refused', () => {
+    const page = run({ search: ERROR });
+    page.answer({ type: 'received', id: 'hand-over-id' });
+    expect(page.state()).toBe('error');
+    expect(page.replaced).toEqual([MCP_OAUTH_CALLBACK_PATH]);
+    page.answer({ type: 'finished', id: 'hand-over-id', ok: false });
+    expect(page.state()).toBe('failed');
+    expect(page.elements.message.textContent).toBe(
+      'Ferretry couldn’t finish the sign-in. Go back to Ferretry to see why.',
+    );
+  });
+
+  it('hands over nothing without a state to match, and copes with a browser that has no channel', () => {
+    expect(run({ search: '?error=access_denied' }).channels).toEqual([]);
+    const page = run({ search: ERROR, channel: false });
+    expect(page.state()).toBe('error');
+    expect(page.timers).toEqual([]);
   });
 });
 
@@ -262,6 +334,6 @@ describe('the MCP callback page — how it is served', () => {
 
   it('is what Pages answers MCP’s callback path with: the shell’s redirects are pinned to the contract’s path', () => {
     // If the contract's path moves, this fails, rather than every provider redirect landing on the app's fallback.
-    expect(redirects.split('\n')).toContain(`${MCP_OAUTH_CALLBACK_PATH}/* ${MCP_OAUTH_CALLBACK_PATH}.html 200`);
+    expect(redirects.split('\n')).toContain(`${MCP_OAUTH_CALLBACK_PATH}/* ${MCP_OAUTH_CALLBACK_PATH}/ 200`);
   });
 });

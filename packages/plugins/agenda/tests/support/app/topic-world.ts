@@ -36,7 +36,7 @@ export const topicRead = (over: Partial<TopicReadView> = {}): TopicReadView => (
 export const openAgenda = (n: number, over: Partial<AgendaOpenRead> = {}): AgendaOpenRead => ({
   id: `A${n}` as AgendaOpenRead['id'],
   etag: `etag-${n}`,
-  agenda: { title: `Agenda ${n}`, premise: 'p', whereWeAre: `Where we are on ${n}.` },
+  agenda: { title: `Agenda ${n}`, premise: 'p', whereWeAre: `Where we are on ${n}.`, links: { tasks: [] } },
   action: {
     type: 'choice',
     options: [
@@ -62,6 +62,11 @@ export interface TopicWorld {
   answer: { status: number; message?: string } | undefined;
   /** Board's ranked decisions for the topic: its answer, or a status to refuse with (a machine with no board is 404). */
   ranking: unknown;
+  /** The board's task history for the topic (`GET /v1/board/history`), by the `before` cursor a page is asked with ('' for the first), or a status to refuse with; none: a machine with no board (404). */
+  history: Record<
+    string,
+    { entries: { task: string; title: string; at: string; text: string }[]; next: string | null } | { status: number }
+  >;
   /** Notifies every `asks.v2.changed` listener. */
   changed: () => void;
   /** Notifies every `board.changed` listener. */
@@ -83,6 +88,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
     openGate: undefined,
     answer: undefined,
     ranking: { status: 404 },
+    history: {},
   } as unknown as TopicWorld;
   const refuse = (status: number, message = 'refused'): never => {
     throw Object.assign(new Error(message), { status, code: 'refused' });
@@ -110,6 +116,11 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
       if (route === 'GET /v1/agendas') {
         if ('status' in world.closed) return refuse(world.closed.status);
         return world.closed;
+      }
+      if (route === 'GET /v1/board/history') {
+        const page = world.history[init?.query?.before ?? ''];
+        if (page === undefined) return refuse(404);
+        return 'status' in page ? refuse(page.status) : page;
       }
       if (route === 'GET /v1/board/work/decisions') {
         const ranking = world.ranking as { status?: number };

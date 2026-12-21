@@ -1,4 +1,4 @@
-import { PluginsSettings, useViewPlace } from '@ferretry/app';
+import { PanelSlot, PluginsSettings, useViewPlace } from '@ferretry/app';
 import type { AppComponent, SettingsProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
@@ -14,7 +14,14 @@ export default implementApp(manifest, {
   build: ({ client }) => {
     const PluginsTab: AppComponent<SettingsProps> = () => {
       const place = useViewPlace();
-      return place === null ? null : createElement(PluginsSettings, { daemon: place.daemon, client });
+      return place === null
+        ? null
+        : createElement(PluginsSettings, {
+            daemon: place.daemon,
+            client,
+            rowSlot: id =>
+              createElement(PanelSlot, { daemon: place.daemon, slot: 'plugin-host.row', props: { pluginId: id } }),
+          });
     };
     return { settings: { plugins: PluginsTab } };
   },

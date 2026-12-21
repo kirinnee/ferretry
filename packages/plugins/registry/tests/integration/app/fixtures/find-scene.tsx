@@ -5,11 +5,13 @@
  *   ?style=<style>&palette=<palette>&mode=light|dark
  *   ?case=results | many | first-run | no-match | indexing | offline | failed-list | live | partial | review
  *
+ * `phone-copy`: this machine cannot be reached and the joined registry did not answer: its rows come from the copies saved on this phone (one item saved, one only listed).
  * `live`: registries this browser joined are read too (one answers, one is late), so their rows sit among the machine's. `partial`: rows beside "still indexing".
  * `review`: Download on an item of this machine's own registry, through the REAL open path (the owner's own signed export).
  *
  * `window.__shifts()` is the layout shift the page has seen since it first drew its rows: loading a page must add none.
  */
+import { DaemonCallError } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
 import { AddressedFind } from '../../../unit/app/support/find-addressed.tsx';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
@@ -76,6 +78,7 @@ const skillEntry = shared.entries.find(entry => entry.kind === 'skill');
 const fake = findClient(
   call => {
     if (CASE === 'offline') return new Error('network');
+    if (CASE === 'phone-copy') return new DaemonCallError(0, 'carrier', 'closed', undefined, true);
     if (CASE === 'first-run') return page([], { lists: [] });
     if (CASE === 'indexing') return page([], { indexing: true });
     if (CASE === 'partial') return page(everything, { lists, indexing: true });
@@ -126,6 +129,22 @@ let watching = false;
 
 // The registries this browser has joined: none, except in `live`, where one answers and one is late.
 const never = new Promise<never>(() => undefined);
+// What the phone's saved copy shows: the list as last checked 3 hours ago, with only the skill's body saved.
+const savedAttempt = okAttempt({
+  registries: [
+    {
+      ...shared.view,
+      offline: true,
+      saved: {
+        signed: shared.view.signed!,
+        checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+        savedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+        size: 1_000,
+        itemIds: skillEntry === undefined ? [] : [skillEntry.itemId],
+      },
+    },
+  ],
+});
 const { members } = fakeMembers({
   list: async () =>
     CASE === 'live'
@@ -133,8 +152,12 @@ const { members } = fakeMembers({
           { daemonId: 'pub1', ownLabel: 'Studio', status: 'active' } as never,
           { daemonId: 'slow', ownLabel: 'Design lab', status: 'active' } as never,
         ]
-      : [],
-  browse: async given => (given.daemonId === 'slow' ? await never : okAttempt(shared.browse)),
+      : CASE === 'phone-copy'
+        ? [{ daemonId: 'pub1', ownLabel: 'Studio', status: 'active' } as never]
+        : [],
+  browse: async given =>
+    CASE === 'phone-copy' ? savedAttempt : given.daemonId === 'slow' ? await never : okAttempt(shared.browse),
+  savedBrowse: async () => savedAttempt,
 }) as unknown as { members: unknown };
 
 const root = document.getElementById('root');

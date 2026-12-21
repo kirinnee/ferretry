@@ -70,6 +70,7 @@ const CASES = [
   { name: 'live', ready: '[data-find-lines]' },
   { name: 'partial', ready: '[data-find-indexing]' },
   { name: 'review', ready: '[data-find-download]' },
+  { name: 'phone-copy', ready: '[data-find-lines]' },
 ] as const;
 
 describe('Find', () => {
