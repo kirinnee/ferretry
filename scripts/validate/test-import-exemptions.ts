@@ -4,6 +4,7 @@ import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
+import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
@@ -315,6 +316,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => registryRunInstalledExemption(edge), // Exact registry proof seam
   ({ edge }) => registryRunPublishExemption(edge), // Exact registry proof seam
   ({ edge }) => registryRunNpmExemption(edge), // Exact registry proof seam
+  ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),
   ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption
