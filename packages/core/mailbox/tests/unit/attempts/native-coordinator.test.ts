@@ -34,8 +34,8 @@ function world(harnessName = 'codex') {
   let identity: string | undefined = 'invented-process';
   let processRead = async () => identity;
   const rows: LedgerRecord[] = [];
-  const records: TailRecord[] = [];
-  const listeners = new Set<(event: TailEvent) => void>();
+  let records: TailRecord[] = [];
+  let listeners = new Set<(event: TailEvent) => void>();
   const resumed: string[] = [];
   const aliases: string[] = [];
   const warns: string[] = [];
@@ -56,15 +56,20 @@ function world(harnessName = 'codex') {
       return { record: row, created: true };
     },
   } as unknown as SendLedger;
-  const view = {
-    all: () => records,
-    subscribe: (listener: (event: TailEvent) => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+  const makeView = () => {
+    const pool = listeners;
+    const snapshot = records;
+    return {
+      all: () => snapshot,
+      subscribe: (listener: (event: TailEvent) => void) => {
+        pool.add(listener);
+        return () => {
+          pool.delete(listener);
+        };
+      },
+    };
   };
+  let view = makeView();
   const port = {
     deliver: upstream.port.deliver.bind(upstream.port),
     onSettled: upstream.port.onSettled.bind(upstream.port),
@@ -141,6 +146,15 @@ function world(harnessName = 'codex') {
     notices,
     port: upstream.port,
     records,
+    receipt: (record: TailRecord) => {
+      records.push(record);
+      for (const listener of listeners) listener({ type: 'record', record });
+    },
+    replaceView: () => {
+      records = [];
+      listeners = new Set();
+      view = makeView();
+    },
     linked: (value: boolean) => {
       linked = value;
     },
@@ -495,6 +509,37 @@ test('host-down transfer waits for an older unanswered hand; uncertainty release
     expect(w.rows[1]?.owner).toBe('mailbox');
     expect(w.resumed).toEqual(['invented-prepared']);
     expect(w.requests).toHaveLength(1);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a closed followed window replaced on resume is reacquired before the next hand', async () => {
+  const w = world();
+  const c = w.create();
+  const receipt = (key: string, seq: number) => ({
+    recordId: 'record-' + key,
+    version: { epoch: 1, seq },
+    kind: 'user' as const,
+    sent: { key, via: 'transcript' as const },
+  });
+  try {
+    await c.offer(w.id, w.row('invented-before-view'));
+    w.port.settle(w.requests[0]!, { result: 'acked', key: 'invented-before-key' });
+    w.receipt(receipt('invented-before-key', 1));
+    await flush();
+    await w.clock.advance(0);
+    await flush();
+    expect(w.rows[0]?.fate).toBe('delivered');
+    w.replaceView();
+    await c.offer(w.id, w.row('invented-after-view'));
+    w.port.settle(w.requests[1]!, { result: 'acked', key: 'invented-after-key' });
+    w.receipt(receipt('invented-after-key', 2));
+    await flush();
+    await w.clock.advance(0);
+    await flush();
+    expect(w.rows[1]?.fate).toBe('delivered');
+    expect(w.requests).toHaveLength(2);
   } finally {
     c.dispose();
   }
