@@ -172,9 +172,7 @@ describe('the tail log reader: search', () => {
   });
 
   test('when the store makes the page smaller (halving), `more` is the oldest row GIVEN, so nothing is skipped', async () => {
-    const { reader, db } = await logOf(
-      Array.from({ length: 6 }, (_, i) => ({ text: `needle ${i}`, bytes: 100 * 1024 })),
-    );
+    const { db } = await logOf(Array.from({ length: 6 }, (_, i) => ({ text: `needle ${i}`, bytes: 100 * 1024 })));
     // A store that will not carry more than 3 rows (about 300 KiB) in one answer.
     const real = db.page;
     let refused = 0;

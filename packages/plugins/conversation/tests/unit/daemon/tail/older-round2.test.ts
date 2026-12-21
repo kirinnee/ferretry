@@ -60,7 +60,9 @@ function deps(records: readonly TailRecord[]): OlderDeps {
       ok: true,
       value: { records: records.slice(0, max), above: records.length > max ? 'more' : 'head', head },
     }),
+    search: async () => ({ ok: false, why: 'host-down', sentence: 'not asked' }),
     around: async (_f, place, before, after) => {
+      if ('recordId' in place) return { ok: false, why: 'unknown-row', sentence: 'not asked' };
       const from = records.findIndex(item => item.source?.offset === place.offset);
       if (from < 0) return { ok: false, why: 'unknown-place', sentence: 'This place is not in the conversation log.' };
       return {

@@ -59,7 +59,9 @@ function log(count: number, make = (seq: number) => record(seq)) {
         },
       };
     },
+    search: async () => ({ ok: false, why: 'host-down', sentence: 'not asked' }),
     around: async (_ferret, place, before, after) => {
+      if ('recordId' in place) return { ok: false, why: 'unknown-row', sentence: 'not asked' };
       const hit = all.find(item => place.offset === (item.version.seq - 1) * 100);
       if (hit === undefined)
         return { ok: false, why: 'unknown-place', sentence: 'This place is not in the conversation log.' };

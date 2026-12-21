@@ -438,7 +438,7 @@ export async function aroundOf(
   let lineCut = false;
   for (let index = at + 1; line !== undefined && index < records.length; index += 1) {
     const source = records[index]?.source;
-    if (source?.identity !== line.identity || source.offset !== line.offset) break;
+    if (source === undefined || source.identity !== line.identity || source.offset !== line.offset) break;
     const row = rows[index] as ConversationRow;
     if (bytes + jsonBytes(row) + 1 > OLDER_PAGE_BYTES) {
       lineCut = true;
