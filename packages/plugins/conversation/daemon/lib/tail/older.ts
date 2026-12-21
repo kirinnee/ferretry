@@ -534,6 +534,7 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
  * exactly the fold SQLite's `lower()` gives the host's prefilter, which keeps the prefilter a pure narrowing of this test — it
  * can drop a row only if this test would have refused it too. Letters beyond ASCII (é/É, Σ/σ) fold as usual.
  */
+// read-scoped: none — builds a matcher from the query alone; it reads no stored text
 export const searchPattern = (query: string): RegExp => new RegExp(escapeRegExp(query), 'i');
 
 /** The runs of markers in `text`, as `[from, to)`: markers that touch (two secrets side by side) are ONE run, so no edge falls between them. */
