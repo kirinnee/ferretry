@@ -102,6 +102,7 @@ interface Install {
   readonly expiry?: 'never' | { readonly every: string };
   readonly selfMaintaining?: boolean;
   readonly timeLeft?: readonly string[];
+  readonly packageRevision?: string;
 }
 
 const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
@@ -131,6 +132,8 @@ const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
     ...(install.signedInAt === undefined ? {} : { signedInAt: new Date(install.signedInAt).toISOString() as never }),
     setup: 'token' as const,
     expiry: install.expiry ?? { every: '12h' },
+    ...(install.timeLeft === undefined ? {} : { timeLeft: { command: [...install.timeLeft] } }),
+    ...(install.packageRevision === undefined ? {} : { packageRevision: install.packageRevision }),
     selfMaintaining: install.selfMaintaining ?? false,
     secrets: [],
   })),
@@ -228,6 +231,63 @@ describe('the walk: skip rules', () => {
 });
 
 describe('a time-left command, through the Registry’s shared runner', () => {
+  it('uses each project’s selected revision even when the global package never expires', async () => {
+    const revision = 'a'.repeat(64);
+    const h = build([
+      { tool: 'aws', project: 'p1', expiry: 'never', timeLeft: ['new-time-left'] },
+      { tool: 'aws', project: 'p2', expiry: { every: '12h' }, timeLeft: ['old-time-left'], packageRevision: revision },
+    ]);
+    h.answers.set('aws', '0');
+    await h.pass();
+    should(h.state('p1/aws/work')?.skip).equal('never_expires');
+    should(h.state('p2/aws/work')?.state).equal('needs_you');
+    should(h.runs).have.length(1);
+    should(h.runs[0]).containDeep({
+      project: 'p2',
+      argv: ['old-time-left'],
+      renewal: { packageRevision: revision, expiry: { every: '12h' }, selfMaintaining: false },
+    });
+  });
+
+  it('keeps different selected commands and self-maintenance rules separate for the same tool', async () => {
+    const h = build([
+      { tool: 'aws', project: 'p1', timeLeft: ['v1-time-left'] },
+      { tool: 'aws', project: 'p2', timeLeft: ['v2-time-left'], selfMaintaining: true },
+      { tool: 'aws', project: 'p3', timeLeft: ['v3-time-left'] },
+    ]);
+    await h.pass();
+    should(h.runs.map(run => [run.project, run.argv])).eql([
+      ['p1', ['v1-time-left']],
+      ['p3', ['v3-time-left']],
+    ]);
+    should(h.state('p2/aws/work')?.skip).equal('self_maintaining');
+  });
+
+  it('a changed selected revision cannot reuse the old revision’s cached reading', async () => {
+    const h = build([{ tool: 'aws', packageRevision: 'a'.repeat(64), timeLeft: ['old-time-left'] }]);
+    await h.pass();
+    h.answers.set('aws', '0');
+    h.list(answerOf([{ tool: 'aws', packageRevision: 'b'.repeat(64), timeLeft: ['new-time-left'] }]));
+    await h.pass();
+    should(h.runs.map(run => run.argv)).eql([['old-time-left'], ['new-time-left']]);
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  it('a reading still in flight for an earlier revision cannot become the new revision’s answer', async () => {
+    const h = build([{ tool: 'aws', packageRevision: 'a'.repeat(64), timeLeft: ['old-time-left'] }]);
+    h.answers.set('aws', 'hang');
+    const first = h.pass();
+    await tick();
+    h.list(answerOf([{ tool: 'aws', packageRevision: 'b'.repeat(64), timeLeft: ['new-time-left'] }]));
+    const second = h.pass();
+    await tick();
+    for (const release of h.open)
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await Promise.all([first, second]);
+    should(h.runs).have.length(1);
+    should(h.state()?.state).equal('unknown');
+  });
+
   it('runs argv only, for ONE install, quiet, with a timeout and no ferret', async () => {
     const h = build([{ tool: 'aws', install: 'work', project: 'p9', timeLeft: ['aws-time-left', '--seconds'] }]);
     await h.pass();
@@ -239,6 +299,7 @@ describe('a time-left command, through the Registry’s shared runner', () => {
         argv: ['aws-time-left', '--seconds'],
         timeoutMs: TIME_LEFT_RUN_MS,
         quiet: true,
+        renewal: { expiry: { every: '12h' }, selfMaintaining: false },
       },
     ]);
     should(Object.hasOwn(h.runs[0] as object, 'ferret')).be.false();
@@ -413,6 +474,76 @@ describe('rate limit and single flight', () => {
 });
 
 describe('a pass that cannot finish', () => {
+  it('bounds the whole pending read, frees the worker lane and keeps that install single-flight until it settles', async () => {
+    const h = build([
+      { tool: 'aws', timeLeft: ['t'] },
+      { tool: 'gcp', signedInAt: START_MS },
+    ]);
+    h.answers.set('aws', 'hang');
+    let finished = false;
+    const first = h.pass().then(() => {
+      finished = true;
+    });
+    await tick();
+    await h.clock.advance(TIME_LEFT_RUN_MS);
+    await tick();
+    should(finished).be.true();
+    await first;
+    should(h.state()?.state).equal('unknown');
+    should(h.state('p1/gcp/work')?.state).equal('ok');
+    // The runner may still be blocked in package IO, Vault, masking or its child. Never start a second call for it.
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    let nextFinished = false;
+    const next = h.pass().then(() => {
+      nextFinished = true;
+    });
+    await tick();
+    should(h.runs).have.length(1);
+    await h.clock.advance(TIME_LEFT_RUN_MS);
+    await tick();
+    should(nextFinished).be.true();
+    await next;
+    for (const release of h.open.splice(0))
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await tick();
+    should(h.state()?.state).equal('unknown');
+    h.answers.set('aws', '0');
+    await h.clock.advance(TIME_LEFT_MIN_GAP_MS);
+    await h.pass();
+    should(h.runs).have.length(2);
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  it('a read started near the pass deadline gets only the remaining time, and its late answer is ignored', async () => {
+    const h = build(['a1', 'a2', 'a3'].map(tool => ({ tool, timeLeft: ['t'] })));
+    for (const tool of ['a1', 'a2', 'a3']) h.answers.set(tool, 'hang');
+    let finished = false;
+    const pass = h.pass().then(() => {
+      finished = true;
+    });
+    await tick();
+    for (let read = 0; read < 2; read += 1) {
+      await h.clock.advance(19 * SEC);
+      h.open.shift()?.({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+      await tick();
+    }
+    should(h.runs).have.length(3);
+    should(h.runs[2]?.timeoutMs).equal(2 * SEC);
+    await h.clock.advance(2 * SEC);
+    await tick();
+    should(finished).be.true();
+    await pass;
+    should(h.clock.nowMs()).equal(START_MS + TOOLS_BUDGET_MS);
+    should(h.state('p1/a3/work')?.state).equal('unknown');
+    for (const release of h.open)
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await tick();
+    should(h.state('p1/a3/work')?.state).equal('unknown');
+    await h.pass();
+    should(h.runs).have.length(3);
+    should(h.state('p1/a3/work')?.state).equal('unknown');
+  });
+
   it('no list in time: nothing is checked, and it is said', async () => {
     const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
     h.list('hang');
@@ -467,13 +598,13 @@ describe('a pass that cannot finish', () => {
     should(h.runs).have.length(2);
   });
 
-  it('a package the list does not carry is not walked', async () => {
+  it('an install’s selected facts suffice even without a global package summary', async () => {
     const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
     const answer = answerOf([{ tool: 'aws', timeLeft: ['t'] }]);
     h.list({ ...answer, packages: [] });
     await h.pass();
-    should(h.runs).eql([]);
-    should(h.group.snapshot()).eql([]);
+    should(h.runs).have.length(1);
+    should(h.state()?.state).equal('ok');
   });
 });
 

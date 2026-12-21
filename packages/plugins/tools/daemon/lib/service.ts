@@ -420,7 +420,14 @@ export class ToolsService {
         default: entry.default ?? request.as,
         installs: { ...entry.installs, [request.as]: install },
       };
-      const row = this.#row(project, pkg, request.as, install, (entry.default ?? request.as) === request.as);
+      const row = this.#row(
+        project,
+        pkg,
+        request.as,
+        install,
+        (entry.default ?? request.as) === request.as,
+        revision ?? entry.packageRevision,
+      );
       return { install: row, packageStored: store };
     });
   }
@@ -676,13 +683,14 @@ export class ToolsService {
       const project = projects.get(id) ?? { id, name: id, path: '' };
       for (const [tool, entry] of Object.entries(file.tools).toSorted(([a], [b]) => a.localeCompare(b))) {
         if (!packages.has(tool)) continue;
+        const revision = entry.packageRevision;
         const pkg =
-          entry.packageRevision === undefined
+          revision === undefined
             ? packages.get(tool)?.package
-            : (await this.deps.packages.read(tool, entry.packageRevision))?.package;
+            : (await this.deps.packages.read(tool, revision))?.package;
         if (pkg === undefined) continue;
         for (const [name, install] of Object.entries(entry.installs).toSorted(([a], [b]) => a.localeCompare(b)))
-          rows.push(this.#row(project, pkg, name, install, entry.default === name));
+          rows.push(this.#row(project, pkg, name, install, entry.default === name, revision));
       }
     }
     return rows;
@@ -694,6 +702,7 @@ export class ToolsService {
     name: string,
     install: ToolInstall,
     isDefault: boolean,
+    packageRevision?: string,
   ): ToolInstallRow {
     return {
       project: { id: project.id, name: project.name },
@@ -707,6 +716,8 @@ export class ToolsService {
       setup: pkg.setup.kind,
       expiry: pkg.expiry,
       selfMaintaining: pkg.selfMaintaining,
+      ...(pkg.timeLeft === undefined ? {} : { timeLeft: pkg.timeLeft }),
+      ...(packageRevision === undefined ? {} : { packageRevision }),
       secrets: Object.entries(install.secrets).map(([slot, reference]) => ({
         slot,
         reference,

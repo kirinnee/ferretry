@@ -116,6 +116,37 @@ const refusedWith = (result: Awaited<ReturnType<typeof runToolCommand>>): string
   return result.ran ? '' : result.refused;
 };
 
+describe('a renewal command is bound to the selected Registry revision', () => {
+  test('a revision changed since listing is refused before opening secrets or starting a program', async () => {
+    const tools = { aws: { packageRevision: 'b'.repeat(64), installs: { work: install({}) } } };
+    const p = probe({ tools });
+    const result = await runToolCommand(p.deps, {
+      ...command({ argv: ['aws-time-left'] }),
+      renewal: { packageRevision: 'a'.repeat(64), expiry: { every: '12h' }, selfMaintaining: false },
+    });
+    expect(result.ran).toBe(false);
+    expect(p.asked).toEqual([]);
+    expect(p.spawned).toEqual([]);
+  });
+
+  test('the selected revision runs its own argv, and refuses stale argv or expiry facts for an unversioned install', async () => {
+    const renewal = { expiry: { every: '12h' }, selfMaintaining: false } as const;
+    const selected = probe();
+    expect((await runToolCommand(selected.deps, { ...command({ argv: ['aws-time-left'] }), renewal })).ran).toBe(true);
+    for (const pkg of [
+      manifest({ timeLeft: { command: ['new-time-left'] } }),
+      manifest({ timeLeft: undefined }),
+      manifest({ expiry: 'never' }),
+      manifest({ selfMaintaining: true }),
+    ]) {
+      const p = probe({ pkg });
+      expect((await runToolCommand(p.deps, { ...command({ argv: ['aws-time-left'] }), renewal })).ran).toBe(false);
+      expect(p.asked).toEqual([]);
+      expect(p.spawned).toEqual([]);
+    }
+  });
+});
+
 describe('the shared run: one install, argv only, the kernel opens the values', () => {
   test('a run asks the Vault for the install’s pointers only, starts the built program with the arguments and the handle, and masks what comes back', async () => {
     const world = probe({
