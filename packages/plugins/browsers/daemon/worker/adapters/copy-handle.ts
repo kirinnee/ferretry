@@ -14,7 +14,7 @@ function frameIdOf(frame: CopyFrame): string | undefined {
 export function copyHandleOf(handle: ElementHandle, pageCdp: () => Promise<FrameOriginCdp>): CopyHandle {
   return {
     ownerFrame: async () => await handle.ownerFrame(),
-    evaluate: async (read, argument) => await handle.evaluate(read, argument),
+    declaredOrigin: async () => await handle.evaluate(element => element.ownerDocument?.defaultView?.origin),
     dispose: async () => await handle.dispose(),
     identity: async frame => {
       if (frame !== (await handle.ownerFrame()) || frame.isDetached()) return undefined;

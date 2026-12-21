@@ -21,7 +21,8 @@ export interface CopyHandle {
   ownerFrame(): Promise<CopyFrame | null>;
   /** Browser identities of THIS handle and its owning frame, never a URL lookup. */
   identity(frame: CopyFrame): Promise<CopyIdentity | undefined>;
-  evaluate<R, A>(read: (element: unknown, argument: A) => R, argument: A): Promise<R>;
+  /** The page-replaceable declaration, used only to refuse a mismatch, never as authority. */
+  declaredOrigin(): Promise<unknown>;
   dispose(): Promise<void>;
 }
 
@@ -78,10 +79,7 @@ export async function readCopyElement(
     if (before === undefined || before.origin !== originOfUrl(address) || origin === 'null')
       return { ok: false, reason: 'changed' };
     // Page JavaScript can replace window.origin. It has NO authority, but a mismatch is a reason to refuse.
-    const declared = await handle.evaluate(
-      element => (element as { ownerDocument: Document }).ownerDocument.defaultView?.origin,
-      undefined,
-    );
+    const declared = await handle.declaredOrigin();
     if (declared !== before.origin) return { ok: false, reason: 'changed' };
     const world = (await cdp.send('Page.createIsolatedWorld', {
       frameId,

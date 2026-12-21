@@ -88,7 +88,7 @@ function page(
               },
             },
           },
-    evaluate: async (read, argument) => read(node, argument) as never,
+    declaredOrigin: async () => doc.defaultView.origin,
     dispose: async () => void disposed.push(true),
   };
   const locator: CopyLocator = {
