@@ -89,6 +89,20 @@ function isDue(message: QueuedMessage, label: EffectiveLabel, target: SendTarget
   return label === 'fyi' ? expired || turnEndedSince(message, target) : expired;
 }
 
+/**
+ * The instant a message BECAME due (epoch ms), for a message `isDue` says is due: its enqueue time for the owner's and
+ * for a blocker, the end of its hold for an action, the earlier of the hold's end and the turn end for an FYI. A flurry's
+ * window opens then, not when the message was merely accepted.
+ */
+function dueAt(message: QueuedMessage, label: EffectiveLabel, target: SendTarget): number {
+  const accepted = Date.parse(message.enqueuedAt);
+  if (message.sender === 'human' || label === 'blocker') return accepted;
+  const holdEnd = message.holdUntil === undefined ? accepted : Math.max(accepted, Date.parse(message.holdUntil));
+  return label === 'fyi' && turnEndedSince(message, target)
+    ? Math.min(holdEnd, Date.parse(target.turnStateAt as string))
+    : holdEnd;
+}
+
 /** What the deliverer does next with a session's queue. */
 export type DeliveryPlan =
   /** One message, alone, under its own id. */
@@ -142,9 +156,19 @@ function flurryPlan(
       isDue(message, effectiveLabel(message, view.target, settings), view.target, instant),
   );
   if (due.length === 0) return undefined;
-  const until = Math.min(...due.map(message => Date.parse(message.enqueuedAt))) + settings.sendNowWindowMs;
+  const until =
+    Math.min(
+      ...due.map(message =>
+        message.sender === 'human'
+          ? Date.parse(message.enqueuedAt)
+          : dueAt(message, effectiveLabel(message, view.target, settings), view.target),
+      ),
+    ) + settings.sendNowWindowMs;
   if (instant < until) return { kind: 'hold', until: new Date(until).toISOString() };
-  const members = riders.slice(0, Math.max(1, settings.batchMax));
+  // The cutoff is exact: what arrived after the window ended starts the NEXT window.
+  const members = riders
+    .filter(message => Date.parse(message.enqueuedAt) <= until)
+    .slice(0, Math.max(1, settings.batchMax));
   const [only, ...rest] = members;
   return only !== undefined && rest.length === 0 ? { kind: 'single', message: only } : { kind: 'batch', members };
 }

@@ -258,10 +258,13 @@ export class QueueDeliverer {
       : Math.min(this.settings.gatedLookMs, this.settings.lookMs);
   }
 
-  /** Milliseconds until the flurry window this session is waiting out ends; `undefined` when it waits on none. */
+  /**
+   * Milliseconds until the flurry window this session is waiting out ends; `undefined` when it waits on none. A window
+   * whose end passed between the plan and this call is `0`, never `undefined`: that wake may be the only one, so it fires at once.
+   */
   private windowEndsIn(id: SessionId, now: number): number | undefined {
     const ends = this.windowEnds.get(id);
-    return ends === undefined || ends <= now ? undefined : ends - now;
+    return ends === undefined ? undefined : Math.max(0, ends - now);
   }
 
   private soonest(left: number | undefined, right: number | undefined): number | undefined {
