@@ -1192,6 +1192,63 @@ the key.
 Each is a kept `secrets.changed` record by account and key id (`factor-added`, `factor-relabelled`,
 `factor-removed`, `factor-seed-staged`, …); a seed's save records `proof: passkey`. None records a value.
 
+### Import from another password manager (W4-2)
+
+Design: [ferretry-secrets.pages.dev/accounts](https://ferretry-secrets.pages.dev/accounts/) "Import and export". The file is read
+on this machine, the owner picks which logins to keep, and a passkey saves them. Code: `packages/plugins/accounts/daemon/lib/import/`
+(one reader per format, one staging service) and `daemon/routes/imports.ts`.
+
+**Formats read (CSV only).** The format is told from the header row; an unknown header is refused in words naming them.
+
+| Format              | Header it is told by                                            | Code seed column |
+| ------------------- | --------------------------------------------------------------- | ---------------- |
+| 1Password           | `Title`, `Url` or `Website`, `Username`, `Password`, `Favorite` | `OTPAuth`        |
+| Bitwarden           | `login_uri`, `login_username`, `login_password`                 | `login_totp`     |
+| Chrome              | `name`, `url`, `username`, `password`                           | none             |
+| Apple Passwords     | `Title`, `URL`, `Username`, `Password`, `OTPAuth`               | `OTPAuth`        |
+| KeePass / KeePassXC | `Group`, `Title`, `Username`, `Password`                        | `TOTP`           |
+
+1Password's CSV holds **logins only**, and the screen says so; Bitwarden's non-login items (notes, cards, identities) are left
+out. **Not yet:** 1PUX and Bitwarden JSON, a passkey, a custom field, an attachment, a folder or a tag (each is dropped, not
+guessed at). A note over 4,000 characters is cut at 4,000.
+
+**What is kept.** Title → name; the url's host (never a path) → the one site the login signs in at (an exact-host match, the
+default width); username; password (sealed); notes → a private note (sealed: imports are private by default). Every imported
+account is a **Login**, and its switch is **Ask first**: nothing is written to `accounts.yaml`, so no import can ever make an
+account "Use automatically". A code seed is kept **only** when the owner ticks "also import code seeds".
+
+**The route set** (all the owner's; a ferret is refused before the body is read):
+
+| Route                                  | What it does                                                                          | Passkey                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------- |
+| `POST /v1/accounts/imports`            | `{ text }` (at most 2 MiB and 2,000 rows) → a staged import and its preview           | no                         |
+| `GET /v1/accounts/imports`             | the previews of what waits                                                            | no                         |
+| `DELETE /v1/accounts/imports/:id`      | cancel: the file is zeroed and dropped                                                | no                         |
+| `POST /v1/accounts/imports/:id/commit` | `{ items: [{ row, replacePassword? }], seeds }` saves the picked rows, all or nothing | **yes, `import-accounts`** |
+
+**The staged file** lives in daemon memory only (a `Buffer`, never written to disk), for 10 minutes, at most 4 at once. It is
+zeroed on commit, cancel and timeout. The preview carries names, hosts, usernames and flags (has password, has note, has seed,
+already saved as, cannot be saved) and **never a password, a note's text or a seed**; no answer, log or audit record quotes a
+row. (The request body that carried the text is a JavaScript string the runtime frees on its own schedule: the zeroing is of
+the held bytes, which is a declared limit, not a wipe of every copy the process ever made.)
+
+**The passkey** is `import-accounts`, asked of EVERY caller (the machine's own admin token holds no passkey, so `fy account
+import` shows the preview and says to finish in the app). Its subject is `imp_` and 24 hex digits of the SHA-256 of the import's
+id and the exact selection: which rows, which duplicates replace a password, and which rows' seeds go. The daemon derives it
+from the staged import and names it in the `403 grant_step_up_required`, so a proof for one selection saves that selection
+only; the same rows with seeds turned on are another subject. The bound summary reads "Save N logins, includes M code seeds".
+
+**Duplicates.** The same host and username (case aside) as an existing account is skipped by default; the owner may tick
+"replace its password" for that one login, and only the password is changed (the old one is not kept in history until the
+password history lands). A duplicate that is ticked without that is skipped and counted, never written.
+
+**All or nothing.** The commit is one directory turn: the checks, every sealed value and the index are one change, so a failure
+anywhere (a full store, a value that will not seal) writes nothing and leaves the import waiting for another try. More than 256
+accounts is refused by the store's own cap, in its words.
+
+**Audit.** The commit records the route's own `secrets.changed` entry; its answer names the import id, the account ids it
+created or changed and the counts, never a value.
+
 ## Standing sign-in rules
 
 > **Since W1-12 a page rule is made only by the account switch** ([input requests › The account switch](input-requests.md#the-account-switch)):

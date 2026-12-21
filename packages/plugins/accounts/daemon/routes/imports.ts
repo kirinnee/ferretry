@@ -19,6 +19,7 @@ import {
   ImportListSchema,
   ImportPreviewSchema,
   ImportResultSchema,
+  StageImportRequestSchema,
 } from '../../contract/routes/index.ts';
 import { parseBody } from '../lib/body.ts';
 import { type AccountImports, ImportProofMissing, ImportRefused } from '../lib/import/stages.ts';
@@ -35,6 +36,17 @@ const ownerOnly = (call: Call, what: string): void => {
     'forbidden',
   );
 };
+
+/** JSON escaping can make the envelope longer than the file: the body is bounded generously, the text itself at 2 MiB. */
+const IMPORT_BODY_MAX_BYTES = IMPORT_MAX_BYTES * 4;
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
 
 const pathImportId = (call: Call) => {
   const parsed = ImportIdSchema.safeParse(decodeParameter(call.params.get('id') ?? '') ?? '');
@@ -78,7 +90,7 @@ export function importRoutes(imports: AccountImports) {
       ownerOnly(call, 'import logins');
       let text: string;
       try {
-        text = await call.request.text(IMPORT_MAX_BYTES);
+        text = await call.request.text(IMPORT_BODY_MAX_BYTES);
       } catch {
         throw new ApiError(
           413,
@@ -86,8 +98,17 @@ export function importRoutes(imports: AccountImports) {
           IMPORT_ERROR_CODES.tooLarge,
         );
       }
+      const body = StageImportRequestSchema.safeParse(parseJson(text));
+      if (!body.success || Buffer.byteLength(body.data.text) > IMPORT_MAX_BYTES)
+        throw new ApiError(
+          body.success ? 413 : 400,
+          body.success
+            ? 'That file is larger than 2 MiB: split the export and import the parts.'
+            : 'send the file as { "text": "<the export\'s text>" }',
+          body.success ? IMPORT_ERROR_CODES.tooLarge : 'invalid_request',
+        );
       try {
-        return jsonResponse(ImportPreviewSchema.parse(await imports.stage(text)), 201);
+        return jsonResponse(ImportPreviewSchema.parse(await imports.stage(body.data.text)), 201);
       } catch (error) {
         return mapped(error);
       }

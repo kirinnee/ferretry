@@ -1063,6 +1063,11 @@ export default definePlugin({
           { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_KIRIN" },
         ],
       }),
+      verb('account import', {
+        summary:
+          'read logins from a 1Password, Bitwarden, Chrome, Apple or KeePass CSV export and list them; you save them in the app',
+        args: [{ name: 'file', help: 'the CSV export; read on this machine' }],
+      }),
       verb('account edit', {
         summary: 'change the fields named; the rest are kept',
         args: [{ name: 'id', help: 'the account to change' }],

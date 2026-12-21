@@ -13,6 +13,7 @@ import { CLOCK, FakeSecretCipher, MemoryLoginIndex, MemorySecretDocuments } from
 /** The import routes as the spine hands them a call: who asks, what the body says, and which proofs were taken. */
 
 const FILE = ['name,url,username,password', 'GitHub,github.com,octo,pw-github-1234'].join('\n');
+const stageBody = (text: string): string => JSON.stringify({ text });
 type Standing = ReturnType<typeof ownerStanding>;
 
 function routes() {
@@ -59,12 +60,12 @@ describe('the import routes', () => {
     const ferret = ferretStanding('F1' as FerretId);
     let read = false;
     const call = {
-      ...callOf(ferret, FILE),
+      ...callOf(ferret, stageBody(FILE)),
       request: {
-        ...callOf(ferret, FILE).request,
+        ...callOf(ferret, stageBody(FILE)).request,
         text: async () => {
           read = true;
-          return FILE;
+          return stageBody(FILE);
         },
       },
     } as CallContext;
@@ -80,7 +81,7 @@ describe('the import routes', () => {
 
   it('should stage a file and answer a preview with no secret in it', async () => {
     const { routes: table } = routes();
-    const staged = await table['POST /v1/accounts/imports'](callOf(ownerStanding(), FILE));
+    const staged = await table['POST /v1/accounts/imports'](callOf(ownerStanding(), stageBody(FILE)));
     should(staged.status).equal(201);
     should(String(staged.body)).not.containEql('pw-github-1234');
     should(json(staged)).match({ format: 'chrome', rows: [{ name: 'GitHub', host: 'github.com', hasPassword: true }] });
@@ -91,9 +92,9 @@ describe('the import routes', () => {
   it('should refuse a file over the size cap and an unknown format in words', async () => {
     const { routes: table } = routes();
     await should(
-      table['POST /v1/accounts/imports'](callOf(ownerStanding(), 'x'.repeat(IMPORT_MAX_BYTES + 1))),
+      table['POST /v1/accounts/imports'](callOf(ownerStanding(), stageBody('x'.repeat(IMPORT_MAX_BYTES + 1)))),
     ).be.rejectedWith({ status: 413 });
-    await should(table['POST /v1/accounts/imports'](callOf(ownerStanding(), 'a,b\n1,2'))).be.rejectedWith({
+    await should(table['POST /v1/accounts/imports'](callOf(ownerStanding(), stageBody('a,b\n1,2')))).be.rejectedWith({
       status: 400,
       code: 'unknown_import_format',
     });
@@ -101,7 +102,7 @@ describe('the import routes', () => {
 
   it('should demand a passkey bound to the selection from a governed device, and save with it', async () => {
     const { routes: table, directory } = routes();
-    const staged = json(await table['POST /v1/accounts/imports'](callOf(ownerStanding(), FILE)));
+    const staged = json(await table['POST /v1/accounts/imports'](callOf(ownerStanding(), stageBody(FILE))));
     const id = staged.id as string;
     const body = JSON.stringify({ items: [{ row: 0 }], seeds: false });
     let bound: string | undefined;
@@ -122,7 +123,7 @@ describe('the import routes', () => {
 
   it('should tell the machine’s own token to finish in the app, since it holds no passkey', async () => {
     const { routes: table } = routes();
-    const id = json(await table['POST /v1/accounts/imports'](callOf(ownerStanding(), FILE))).id as string;
+    const id = json(await table['POST /v1/accounts/imports'](callOf(ownerStanding(), stageBody(FILE)))).id as string;
     const body = JSON.stringify({ items: [{ row: 0 }], seeds: false });
     const answer = await table['POST /v1/accounts/imports/:id/commit'](callOf(ownerStanding(), body, { id }));
     should(answer.status).equal(403);
@@ -131,7 +132,7 @@ describe('the import routes', () => {
 
   it('should cancel an import and report a repeat as nothing to cancel', async () => {
     const { routes: table } = routes();
-    const id = json(await table['POST /v1/accounts/imports'](callOf(ownerStanding(), FILE))).id as string;
+    const id = json(await table['POST /v1/accounts/imports'](callOf(ownerStanding(), stageBody(FILE)))).id as string;
     should(json(await table['DELETE /v1/accounts/imports/:id'](callOf(ownerStanding(), '', { id })))).eql({
       id,
       cancelled: true,

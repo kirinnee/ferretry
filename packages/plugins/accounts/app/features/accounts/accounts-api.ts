@@ -8,6 +8,14 @@
  */
 import { z } from 'zod';
 import {
+  CommitImportRequestSchema,
+  type CommitImportRequest,
+  type ImportId,
+  type ImportPreview,
+  ImportPreviewSchema,
+  type ImportResult,
+  ImportResultSchema,
+  StageImportRequestSchema,
   type AccountId,
   type AccountList,
   AccountListSchema,
@@ -235,6 +243,31 @@ export async function putAccountSwitch(
   return await ask(client, 'PUT /v1/accounts/:id/switch', AccountSwitchesViewSchema, {
     params: { id },
     body: PutAccountSwitchRequestSchema.parse({ switch: value }),
+  });
+}
+
+/** Sends the export file's text to the daemon (held in its memory only) and reads the preview: names, hosts and flags. */
+export async function stageImport(client: AccountsClient, text: string): Promise<ImportPreview> {
+  return await ask(client, 'POST /v1/accounts/imports', ImportPreviewSchema, {
+    body: StageImportRequestSchema.parse({ text }),
+  });
+}
+
+export async function cancelImport(client: AccountsClient, id: ImportId): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/imports/:id', z.object({ cancelled: z.boolean() }).passthrough(), {
+    params: { id },
+  });
+}
+
+/** Saves the picked rows. The daemon asks for the passkey bound to exactly this selection; the client runs it and sends this again. */
+export async function commitImport(
+  client: AccountsClient,
+  id: ImportId,
+  body: CommitImportRequest,
+): Promise<ImportResult> {
+  return await ask(client, 'POST /v1/accounts/imports/:id/commit', ImportResultSchema, {
+    params: { id },
+    body: CommitImportRequestSchema.parse(body),
   });
 }
 

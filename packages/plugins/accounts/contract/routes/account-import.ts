@@ -74,6 +74,10 @@ export type ImportPreview = z.infer<typeof ImportPreviewSchema>;
 export const ImportListSchema = z.strictObject({ v: z.literal(1), imports: z.array(ImportPreviewSchema).readonly() });
 export type ImportList = z.infer<typeof ImportListSchema>;
 
+/** `POST /v1/accounts/imports`: the export file's text, as the owner's machine read it. Held in daemon memory only. */
+export const StageImportRequestSchema = z.strictObject({ text: z.string().min(1) });
+export type StageImportRequest = z.infer<typeof StageImportRequestSchema>;
+
 /** `POST /v1/accounts/imports/:id/commit`: which rows, whether to keep code seeds, and which duplicates replace a password. */
 export const CommitImportRequestSchema = z.strictObject({
   items: z

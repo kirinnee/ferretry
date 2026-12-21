@@ -1,4 +1,6 @@
 import {
+  IMPORT_FORMAT_WORDS,
+  type ImportPreview,
   type AccountHint,
   observedWords,
   recipeDiffText,
@@ -161,4 +163,20 @@ export function renderSignInRecipe(signIn: SignInSummary, account: AccountSummar
       recipeDiffText(proposal.base, proposal.recipe),
     ]),
   ].join('\n');
+}
+
+/** What a staged import holds, as the owner reads it before ticking anything: names, hosts, usernames and flags, never a value. */
+export function renderImportPreview(preview: ImportPreview): string {
+  const lines = preview.rows.map(row => {
+    const flags = [
+      row.hasPassword ? 'password' : 'no password',
+      ...(row.hasNote ? ['note'] : []),
+      ...(row.hasSeed ? ['code seed'] : []),
+      ...(row.duplicateOf === undefined ? [] : [`already saved as ${row.duplicateOf}`]),
+      ...(row.problem === undefined ? [] : [`cannot be saved (${row.problem.replaceAll('_', ' ')})`]),
+    ];
+    const at = [row.host, row.username].filter(part => part !== undefined).join(' · ');
+    return `  ${String(row.row + 1).padStart(3)}  ${row.name}${at === '' ? '' : `  (${at})`}  [${flags.join(', ')}]`;
+  });
+  return [`${IMPORT_FORMAT_WORDS[preview.format]}: ${String(preview.rows.length)} logins`, ...lines].join('\n');
 }

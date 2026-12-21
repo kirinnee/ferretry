@@ -26,6 +26,7 @@ import {
   renderAccountLine,
   renderAccountList,
   renderDefaults,
+  renderImportPreview,
   renderSignInLine,
 } from './account-render.ts';
 
@@ -127,6 +128,18 @@ export class AccountController {
         );
       });
     this.ports.out.success(`Sign-in ${renderSignInLine(signIn)}`);
+  }
+
+  /**
+   * `fy account import <file>`: reads the export on this machine, stages it in the daemon's memory and shows what is in it.
+   * Saving needs a passkey bound to the selection, which this shell cannot prove: the owner ticks and confirms in the app.
+   */
+  async importFile(file: string): Promise<void> {
+    const preview = await this.ports.gateway.stageImport(await this.ports.readRecipe(file));
+    this.ports.out.success(renderImportPreview(preview));
+    this.ports.out.success(
+      `Nothing is saved yet. Open Ferretry › Accounts › Import, tick the logins to keep and confirm with your passkey (import ${preview.id}; it is forgotten in 10 minutes).`,
+    );
   }
 
   async edit(id: string, options: AccountEditOptions): Promise<void> {
