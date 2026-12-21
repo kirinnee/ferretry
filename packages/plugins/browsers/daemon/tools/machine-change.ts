@@ -82,6 +82,8 @@ const NO_NEXT = 'no new password could be made that meets what the site allows';
 const NOT_TYPED = 'the page changed or could not be written to, so nothing was typed';
 const PARTLY = 'the page could not be written to cleanly: part of it may have been typed';
 const FAILED = 'the machine could not finish in its own window';
+const NO_SESSION =
+  'the site did not clearly identify the approved signed-in account; change the password on the site yourself, then update the account';
 
 const stop = (step: string, why: string, typed = false, picture?: string, noForm = false): BrowserChangeStop => ({
   status: 'stopped',
@@ -216,6 +218,7 @@ async function changeAt(
     ports,
     { ...ask, url, ferret: ask.ferret },
     async page => {
+      let authenticated = false;
       let snapshot = await settled(
         ports,
         page,
@@ -230,6 +233,7 @@ async function changeAt(
       ) {
         const signed = await proveSignIn(ports, page, host, username, values.current, snapshot);
         if (signed.status !== 'verified') return signed;
+        authenticated = true;
         await page.navigate(url);
         snapshot = await settled(
           ports,
@@ -243,13 +247,8 @@ async function changeAt(
         return await stoppedAt(page, snapshot, 'host', MOVED);
       const form = snapshot.facts.change;
       if (form?.kind !== 'form') return await stoppedAt(page, snapshot, 'unknown', NO_FORM, false, true);
-      if (!snapshot.facts.accounts?.includes(0))
-        return await stoppedAt(
-          page,
-          snapshot,
-          'account',
-          'the site did not prove that this session belongs to the approved account',
-        );
+      if (!authenticated || !snapshot.facts.accounts?.includes(0))
+        return await stoppedAt(page, snapshot, 'account', NO_SESSION);
       if (form.limits?.unreadable === true) return await stoppedAt(page, snapshot, 'password', UNREADABLE);
       const current = form.current === undefined ? undefined : await values.current().catch(() => undefined);
       if (form.current !== undefined && current === undefined)
@@ -316,7 +315,7 @@ async function proveSignIn(
       return await stoppedAt(page, snapshot, 'host', MOVED);
     const reading = snapshot.facts.step;
     if (reading === undefined || reading.kind === 'unknown')
-      return await stoppedAt(page, snapshot, 'unknown', 'the page shows no sign-in the machine can read');
+      return await stoppedAt(page, snapshot, 'account', NO_SESSION);
     if (reading.kind !== 'login' && reading.kind !== 'username' && reading.kind !== 'password')
       return await stoppedAt(
         page,
@@ -356,5 +355,5 @@ async function proveSignIn(
       return { status: 'verified' };
     if (passwordTyped) break;
   }
-  return await stoppedAt(page, snapshot, 'unknown', 'the sign-in with the password did not prove the approved account');
+  return await stoppedAt(page, snapshot, 'account', NO_SESSION);
 }

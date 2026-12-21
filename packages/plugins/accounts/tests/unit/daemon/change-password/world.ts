@@ -110,7 +110,6 @@ export function world(
         state.pending = value;
         return `seal${String(pending.length)}`;
       },
-      holdPending: async () => true,
       releasePending: () => undefined,
       promotePending: async (_id, expected) => {
         if (over.promote === false || expected !== `seal${String(pending.length)}`) return false;

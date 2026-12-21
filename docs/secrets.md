@@ -1231,30 +1231,31 @@ Design: [Accounts, "Generator and change password"](https://ferretry-secrets.pag
   passkey-free path. A ferret refused `owner_only` on every other route. An account set to Never for ferrets, an archived one and one
   with no password are refused before anything is raised. Ten asks an hour per ferret.
 - **Which page.** `https://<host>/.well-known/change-password` first: the machine's OWN window opens it (a browser follows the site's redirect to the real page), so the daemon fetches
-  no site itself and `kernel.fetch` is never asked to reach an arbitrary host. If that page shows no change form the machine can read, or leaves the site,
+  no site itself and `kernel.fetch` is never asked to reach an arbitrary host. If that page shows no change form the machine can read,
   it tries the account's recorded `changeUrl` in a second window (nothing was typed in the first); with none recorded the run **stops and says to record one**. Whatever it is must be an `https` page of the account's own site
-  (`plan.ts boundTo`); the machine's window re-checks the page's own host after every read, and a page that moved to another host types nothing.
+  (`plan.ts boundTo`); an origin fence blocks off-origin navigation, redirects and submission before they reach another host. An off-origin or unreadable page stops the attempt; it never triggers the fallback.
 - **The new password** is made inside the daemon by the W4-1a generator, shaped by the site's own box (`maxlength`, `minlength`, the classes the page
   allows; rules that cannot be read refuse, never fall back to defaults), sealed as `pendingPassword` on the account (`seal`, `startedAt`, `host`;
   its seal is named by `sealedNamesOf`, claimed by `accountIndexProblems` and masked as `login:pending:<digest>`), and typed once. **The account's
-  current password and every sign-in are untouched.**
+  current password and every sign-in are untouched.** The seal and its running hold are created in one store turn, so an owner promotion or discard cannot settle it before verification. The hold is released when the run stops; the owner may then settle the pending password.
 - **Reading the page.** Browsers reads a change form by the stated _purpose_ of its boxes only (`autocomplete=current-password` / `new-password`,
   `challenges/change-reader.ts`): one or two new-password boxes and at most one current; a box with no stated purpose, a third password box or a
   page that asks for a person's step is `unknown` and the machine stops before typing. It writes only through the page input target (the Browsers
   switch, the person-took-it-over check and the field re-check all run there) and takes the profile's one-login-at-a-time turn.
-- **Proof.** A second, fresh (incognito) window opens the site and signs in with the username and the PENDING password; only a page that then shows
-  the site with nothing left to sign in to is `verified`, and only then does the pending seal BECOME the current one (the old one goes to history, never
+- **Account proof.** The change window must first submit the current password and prove the approved account in that same fresh context. The site's active account/session area must explicitly say **Signed in as** the saved username and contain its own sign-out control. A username elsewhere on the page, an editable statement, multiple account areas or a direct change form without this sign-in are ambiguous and stop before a new password is made. **Sites without a clear Signed in as area cannot be changed automatically:** change the password on the site yourself, then update the account.
+- **Proof.** A second, fresh (incognito) window opens the site and signs in with the username and the exact PENDING password; only a page that then shows
+  the approved account's explicit active-session identity, with nothing left to sign in to, is `verified`, and only then does the pending seal BECOME the current one (the old one goes to history, never
   deleted by this). A code, a passkey, an unreadable screen or a page that still asks for the password **stops it**, and the password is never typed twice.
 - **When it does not finish** (a stop, an unclear page, a crash): current = old, the pending one is kept and shown on the account as "A change did
   not finish — check the site", the owner gets the stop request with the machine's masked picture (the W1-17 request), and the ferret is told once.
-  The owner can **make the pending password current** (after checking the site takes it) or **forget it**.
+  The owner can **make the pending password current** (after checking the site takes it) or **forget it**. The asking ferret receives the finished outcome once on its next call; subsequent new attempts are refused while that pending password is unresolved.
 - **Use, never read.** No old, new or pending value is in a request, an answer, a tool result, an audit line (`secrets.changed`: account, host and
   `changed|stopped|declined` only), a ferret's message or the PWA. Browsers receives values as closures that exist for the one write.
 - **GAP: the verifying sign-in opens the site's root** (`https://<host>/`); a site whose sign-in is not reachable from there stops with "no sign-in
   the machine can read" and leaves the password pending. **GAP: a change's stop request is informational** — the window has closed, so there is no
   "I'll finish it" hand-over; the owner finishes on the site and promotes the pending password. **GAP: an owner-started change needs a ferret session**
   (`--ferret`) because the machine's window is a ferret's browser session; the app has no "Change password" button for that reason. **GAP: not
-  exercised against a live site in this PR**; the owner test below is the first real run. A merge of two accounts drops the absorbed account's pending password.
+  exercised against a live site in this PR**; the owner test below is the first real run. A merge is refused while either account has an unresolved pending password.
 
 **The default account per place** is `config/account-defaults.yaml`, not a part of the account store: its lines hold
 **handles only**, never a value, and every change to it is held for the owner when anyone else makes it, a ferret's removal included; the OWNER's own write

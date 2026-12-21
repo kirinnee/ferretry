@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser } from 'playwright-core';
 import should from 'should';
+import { loginEvidenceSource, recogniseLogin } from '../../../daemon/challenges/recognise.ts';
 import { OriginFence, type FenceSession } from '../../../daemon/worker/origin-fence.ts';
 
 let browser: Browser;
@@ -78,6 +79,28 @@ afterAll(async () => {
 });
 
 describe('password origin fence in real Chrome', () => {
+  it('reads only the active session identity in its fresh context, not public account content', async () => {
+    const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(approved);
+      const session = (name: string) =>
+        `<nav aria-label="Account"><p>Signed in as <span>${name}</span></p><a href="/logout">Sign out</a></nav>`;
+      for (const [markup, expected] of [
+        [session('octo'), [0]],
+        [`<main><p>octo</p><p>Signed in as <span>octo</span></p></main>${session('other-person')}`, []],
+        [`${session('octo')}${session('other-person')}`, []],
+        ['<p>octo</p><a href="/logout">Sign out</a>', []],
+      ] as const) {
+        await page.setContent(markup);
+        const answer = await page.evaluate(`(${loginEvidenceSource(['octo'])})()`);
+        should(recogniseLogin(answer)?.accounts).eql(expected);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
   for (const journey of ['initial', 'redirect', 'redirect-chain', 'form', 'popup'] as const)
     it(`blocks ${journey} before any off-origin request reaches the server`, async () => {
       const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });

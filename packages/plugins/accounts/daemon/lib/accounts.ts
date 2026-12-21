@@ -703,20 +703,31 @@ export class AccountDirectory {
 
   /**
    * Seals a NEW password beside the current one as PENDING (W4-1b): the account's current password and every sign-in are
-   * untouched. An unresolved pending password refuses another attempt. Only the seal identity is returned.
+   * untouched. An unresolved pending password refuses another attempt. `hold` pins the seal inside this same store turn,
+   * before any queued owner promotion or discard can see it. Only the seal identity is returned.
    */
-  async beginPending(id: AccountId, host: string, value: string, expectedKey?: string): Promise<string> {
-    return await this.transact(async draft => {
-      const account = this.accountIn(draft, id);
-      refuseArchived(account);
-      if (expectedKey !== undefined && account.key !== expectedKey)
-        throw new LoginEntryError('invalid_change', 'The approved account changed.');
-      if (account.pendingPassword !== undefined)
-        throw new LoginEntryError('invalid_change', 'Resolve the pending password before starting another change.');
-      const seal = await this.seal(draft, account.key, 'password', value);
-      draft.accounts[id] = { ...account, pendingPassword: { seal, startedAt: draft.at, host }, updatedAt: draft.at };
-      return seal;
-    });
+  async beginPending(id: AccountId, host: string, value: string, expectedKey?: string, hold = false): Promise<string> {
+    let heldSeal: string | undefined;
+    try {
+      return await this.transact(async draft => {
+        const account = this.accountIn(draft, id);
+        refuseArchived(account);
+        if (expectedKey !== undefined && account.key !== expectedKey)
+          throw new LoginEntryError('invalid_change', 'The approved account changed.');
+        if (account.pendingPassword !== undefined || this.changingPasswords.has(id))
+          throw new LoginEntryError('invalid_change', 'Resolve the pending password before starting another change.');
+        const seal = await this.seal(draft, account.key, 'password', value);
+        draft.accounts[id] = { ...account, pendingPassword: { seal, startedAt: draft.at, host }, updatedAt: draft.at };
+        if (hold) {
+          this.changingPasswords.set(id, seal);
+          heldSeal = seal;
+        }
+        return seal;
+      });
+    } catch (error) {
+      if (heldSeal !== undefined) this.releasePending(id, heldSeal);
+      throw error;
+    }
   }
 
   /**

@@ -57,6 +57,10 @@ const LOGIN = facts(HOST, {
   },
 });
 const HOME = facts(HOST, { url: `https://${HOST}/home`, accounts: [0] });
+const CURRENT_SIGN_IN = [
+  { selector: '#user', text: 'octo', submit: true },
+  { selector: '#pw', text: OLD, submit: true },
+];
 
 interface Site {
   readonly ports: MachineChangePorts;
@@ -131,10 +135,11 @@ const ask = (v: BrowserChangeValues, url = URL_OK) => ({ ferret: 'f1', profile: 
 
 describe('the change window', () => {
   it('should type the old, the new and the confirm into the boxes the page states, once, and press the form', async () => {
-    const w = site([[FORM]]);
+    const w = site([[LOGIN, HOME, FORM]]);
     const v = values();
     should(await machineChange(w.ports, ask(v))).eql({ status: 'submitted' });
     should(w.typed).eql([
+      ...CURRENT_SIGN_IN,
       { selector: '#old', text: OLD, submit: true },
       { selector: '#new', text: NEW, submit: true },
       { selector: '#again', text: NEW, submit: true },
@@ -146,9 +151,9 @@ describe('the change window', () => {
   });
 
   it('should type only the new one when the page does not ask for the old', async () => {
-    const w = site([[facts(HOST, { accounts: [0], change: { kind: 'form', next: '#new' } })]]);
+    const w = site([[LOGIN, HOME, facts(HOST, { accounts: [0], change: { kind: 'form', next: '#new' } })]]);
     should((await machineChange(w.ports, ask(values()))).status).equal('submitted');
-    should(w.typed.map(each => each.selector)).eql(['#new']);
+    should(w.typed.map(each => each.selector)).eql(['#user', '#pw', '#new']);
   });
 
   it("should refuse a page that is not https on the account's own host, opening nothing", async () => {
@@ -197,33 +202,33 @@ describe('the change window', () => {
       accounts: [0],
       change: { kind: 'form', next: '#new', limits: { unreadable: true } },
     });
-    const w = site([[unreadable]]);
+    const w = site([[LOGIN, HOME, unreadable]]);
     const v = values();
     const answer = await machineChange(w.ports, ask(v));
     should(answer.status === 'stopped' && answer.why).match(/rules could not be read/u);
     should(v.seen).eql([]);
-    should(w.typed).eql([]);
+    should(w.typed).eql(CURRENT_SIGN_IN);
   });
 
   it('should stop when no new password could be made, or the account holds no old one', async () => {
-    const w = site([[FORM]]);
+    const w = site([[LOGIN, HOME, FORM]]);
     should((await machineChange(w.ports, ask(values({ next: async () => undefined })))).status).equal('stopped');
-    should(w.typed).eql([]);
-    const none = site([[FORM]]);
+    should(w.typed).eql(CURRENT_SIGN_IN);
+    const none = site([[LOGIN, HOME, FORM]]);
     const answer = await machineChange(none.ports, ask(values({ current: async () => undefined })));
-    should(answer.status === 'stopped' && answer.why).match(/holds no password/u);
+    should(answer.status === 'stopped' && answer.why).match(/holds nothing to type/u);
     should(none.typed).eql([]);
   });
 
   it('should say the new password may be typed when a write was only partly done', async () => {
-    const w = site([[FORM]], { type: 'uncertain' });
+    const w = site([[LOGIN, HOME, FORM]], { type: 'uncertain' });
     const answer = await machineChange(w.ports, ask(values()));
     should(answer.status === 'stopped' && answer.typed).be.true();
     should(w.closed).eql(['win0']);
   });
 
   it('should say nothing was typed when the write was refused', async () => {
-    const w = site([[FORM]], { type: 'refused' });
+    const w = site([[LOGIN, HOME, FORM]], { type: 'refused' });
     const answer = await machineChange(w.ports, ask(values()));
     should(answer.status === 'stopped' && answer.typed).be.false();
   });
@@ -466,11 +471,11 @@ describe('the page behind the well-known address', () => {
     });
 
   it('should try the recorded page in a second window when the first is no change form, typing nothing in the first', async () => {
-    const w = site([[NOT_A_FORM], [FORM]]);
+    const w = site([[NOT_A_FORM], [LOGIN, HOME, FORM]]);
     should(await withFallback(w, URL_OK)).eql({ status: 'submitted' });
     should(w.opened.map(each => each.url)).eql([`https://${HOST}/.well-known/change-password`, URL_OK]);
     should(w.closed).eql(['win0', 'win1']);
-    should(w.typed.map(each => each.selector)).eql(['#old', '#new', '#again']);
+    should(w.typed.map(each => each.selector)).eql(['#user', '#pw', '#old', '#new', '#again']);
   });
 
   it('should say no form was found, and try nothing more, when none is recorded', async () => {
@@ -517,7 +522,11 @@ describe('password change security regressions', () => {
   it('does not accept account markup on a change form before this fresh context has submitted the current password', async () => {
     const w = site([[FORM]]);
     const v = values();
-    should((await machineChange(w.ports, ask(v))).status).equal('stopped');
+    const stopped = await machineChange(w.ports, ask(v));
+    should(stopped.status).equal('stopped');
+    should(stopped.status === 'stopped' && stopped.why).match(
+      /change the password on the site yourself, then update the account/u,
+    );
     should(w.typed).eql([]);
     should(v.seen).eql([]);
   });
@@ -536,9 +545,9 @@ describe('password change security regressions', () => {
     should(w.typed.some(value => value.text === NEW)).be.false();
   });
   it('refuses a change form without proof of the approved signed-in account', async () => {
-    const w = site([[{ ...FORM, accounts: [] }]]);
+    const w = site([[LOGIN, HOME, { ...FORM, accounts: [] }]]);
     should((await machineChange(w.ports, ask(values()))).status).equal('stopped');
-    should(w.typed).eql([]);
+    should(w.typed).eql(CURRENT_SIGN_IN);
   });
   it('stops entirely after an off-origin redirect instead of opening a fallback', async () => {
     const w = site([[facts('evil.example', { change: FORM.change })], [FORM]]);

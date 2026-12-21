@@ -306,13 +306,19 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
       return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
-  // Exact visible text outside editable controls: a public login field or an echoed input value is not account evidence.
-  const accountLabels = [...document.querySelectorAll('a, button, span, p, h1, h2, [data-account]')].filter(shown)
-    .filter(element => !element.closest('form') && !element.querySelector('input, textarea'))
-    .map(element => (element.innerText || '').trim());
-  const signedIn = [...document.querySelectorAll('a, button, [role=button]')].filter(shown)
-    .some(element => /^(?:sign out|log out|logout)$/i.test((element.innerText || element.getAttribute('aria-label') || '').trim()));
-  const accounts = signedIn ? accountNames.flatMap((name, index) => accountLabels.includes(name) ? [index] : []) : [];
+  // Only the active session's own, explicitly named account area can identify it. A name elsewhere on the page, or even
+  // an ordinary username next to a logout link, says nothing about which account authenticated in this fresh context.
+  const sessionArea = element => element.closest('nav[aria-label], [role=navigation][aria-label], [role=menu][aria-label], [role=region][aria-label]');
+  const signOuts = [...document.querySelectorAll('a, button, [role=button]')].filter(shown)
+    .filter(element => /^(?:sign out|log out|logout)$/i.test((element.innerText || element.getAttribute('aria-label') || '').trim()));
+  const area = signOuts.length === 1 ? sessionArea(signOuts[0]) : null;
+  const sessionNamed = area && /^(?:account|your account|current account|session|user account)$/i.test((area.getAttribute('aria-label') || '').trim());
+  const identities = sessionNamed ? [...area.querySelectorAll('p, span, a, [aria-label]')].filter(shown)
+    .filter(element => sessionArea(element) === area && !element.closest('form, input, textarea, [contenteditable]:not([contenteditable=false])') && !element.querySelector('input, textarea, [contenteditable]:not([contenteditable=false])'))
+    .map(element => (element.innerText || '').replace(/\\s+/g, ' ').trim())
+    .filter(text => /^signed in as\\s+\\S/i.test(text)) : [];
+  const identity = identities.length === 1 ? identities[0].replace(/^signed in as\\s+/i, '') : undefined;
+  const accounts = accountNames.flatMap((name, index) => identity === name ? [index] : []);
   const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
   // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
   return JSON.stringify(answer).length > ${LOGIN_REPLY_MAX} ? { host: location.host, url: location.href, unreadable: true } : answer;

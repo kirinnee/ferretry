@@ -60,9 +60,8 @@ export interface PasswordChangeDeps {
   readonly notifier: { tell(ferret: string, id: string, message: string): Promise<void> };
   readonly accounts: {
     listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'> & { readonly keys: ReadonlyMap<string, string> }>;
-    /** Seals a new password beside the current one as PENDING; never returns it. */
-    beginPending(id: AccountId, host: string, value: string, key: string): Promise<string>;
-    holdPending(id: AccountId, seal: string): Promise<boolean>;
+    /** Seals and holds the new PENDING password atomically; never returns its value. */
+    beginPending(id: AccountId, host: string, value: string, key: string, hold: true): Promise<string>;
     releasePending(id: AccountId, seal: string): void;
     promotePending(id: AccountId, expected: string): Promise<boolean>;
   };
@@ -115,6 +114,7 @@ const DECLINED_WORDS =
   'The owner chose not to change this password now. Nothing was typed. Do not ask again on your own.';
 const GONE_WORDS = 'The owner did not answer the password change in time. Nothing was typed. Ask the owner.';
 const FAILED_WORDS = 'The machine could not finish the change.';
+const PENDING_WORDS = 'Resolve the pending password before starting another change.';
 
 /** One fixed key: a ferret's pending outcome for one account, told once. */
 const outcomeKey = (ferret: string, account: AccountId): string => `${ferret}\0${account}`;
@@ -141,6 +141,7 @@ export class PasswordChanges {
         this.#outcomes.delete(outcomeKey(ferret, found.account.id));
         return ended;
       }
+      if (found.pending) return { status: 'stopped', why: PENDING_WORDS };
       const open = [...this.#held.values()].find(held => held.card.account.id === found.account.id);
       if (open !== undefined) return { status: 'waiting', request: open.card.ask };
       if (this.#running.has(found.account.id)) return { status: 'stopped', why: BUSY_WORDS };
@@ -155,6 +156,7 @@ export class PasswordChanges {
     try {
       const found = await this.#resolve(account, host);
       if (!found.ok) return { status: 'stopped', why: found.why };
+      if (found.pending) return { status: 'stopped', why: PENDING_WORDS };
       if (this.#running.has(found.account.id)) return { status: 'stopped', why: BUSY_WORDS };
       this.#begin({ kind: 'owner' }, ferret, found.account, found.host, found.key, found.username);
       return { status: 'started', account: found.account, host: found.host };
@@ -246,6 +248,7 @@ export class PasswordChanges {
         readonly host: string;
         readonly key: string;
         readonly username: string | undefined;
+        readonly pending: boolean;
       }
     | { readonly ok: false; readonly why: string }
   > {
@@ -255,8 +258,6 @@ export class PasswordChanges {
     const [account] = matches;
     if (account === undefined || matches.length !== 1) return { ok: false, why: NO_ACCOUNT };
     if ((await this.deps.switchOf(account.id)) === 'never') return { ok: false, why: NEVER_WORDS };
-    if (account.pendingChange !== undefined)
-      return { ok: false, why: 'Resolve the pending password before starting another change.' };
     const key = list.keys.get(account.id);
     if (key === undefined) return { ok: false, why: NO_ACCOUNT };
     if (!account.fields.password) return { ok: false, why: NO_PASSWORD_WORDS };
@@ -271,6 +272,7 @@ export class PasswordChanges {
           host: host.host,
           key,
           username: account.username,
+          pending: account.pendingChange !== undefined,
         }
       : { ok: false, why: host.why };
   }
@@ -407,11 +409,10 @@ export class PasswordChanges {
         if (request === undefined) return undefined;
         try {
           const value = generatePassword(request, rng).value;
-          seal = await this.deps.accounts.beginPending(account.id, host, value, key);
+          seal = await this.deps.accounts.beginPending(account.id, host, value, key, true);
           pending = value;
           made = true;
-          held = await this.deps.accounts.holdPending(account.id, seal);
-          if (!held) return undefined;
+          held = true;
           return (await authorized()) ? value : undefined;
         } catch {
           return undefined;

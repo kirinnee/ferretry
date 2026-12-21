@@ -158,6 +158,29 @@ it('protects unresolved pending passwords on both sides of a merge', async () =>
 });
 
 describe('a verification holds its exact pending seal', () => {
+  it('releases a staged hold when writing its index fails, so a later change can run', async () => {
+    const w = world();
+    const before = await account(w);
+    const write = w.index.write.bind(w.index);
+    w.index.write = async () => {
+      throw new Error('index write failed');
+    };
+    should(
+      await w.directory
+        .beginPending('GITHUB', 'github.com', 'pending-password-1', before.key, true)
+        .catch(() => 'refused'),
+    ).equal('refused');
+    w.index.write = write;
+    const seal = await w.directory.beginPending('GITHUB', 'github.com', 'pending-password-2', before.key, true);
+    should(await w.directory.promotePending('GITHUB')).be.false();
+    should(await w.directory.promotePending('GITHUB', seal)).be.true();
+    should(await w.directory.beginPending('GITHUB', 'github.com', 'pending-password-3').catch(() => 'refused')).equal(
+      'refused',
+    );
+    w.directory.releasePending('GITHUB', seal);
+    await w.directory.beginPending('GITHUB', 'github.com', 'pending-password-3');
+    should(await w.directory.discardPending('GITHUB')).be.true();
+  });
   it('holds a machine-created pending seal before the next store turn can settle it', async () => {
     for (const settlement of ['promote', 'discard'] as const) {
       const w = world();
