@@ -38,7 +38,7 @@ interface Held {
   tries: number;
   retry: Cancel | undefined;
   /** The gap record waiting in `records` for what was given up (it grows until written). */
-  gap: { missing: number; bytes: number } | undefined;
+  gap: { missing: number; bytes: number; seq?: number } | undefined;
   /** Resolves when `records` is empty. */
   drained: PromiseWithResolvers<void> | undefined;
 }
@@ -159,7 +159,7 @@ export class TranscriptFiles {
   }
 
   /** Records given up: counted in the one gap record that waits at the end of what is held (made when the first goes). */
-  #giveUp(held: Held, missing: number, bytes: number, at: string | undefined): void {
+  #giveUp(held: Held, missing: number, bytes: number, at: string | undefined, seq = 0): void {
     if (held.gap === undefined) {
       const gap = { missing: 0, bytes: 0 };
       held.gap = gap;
@@ -169,6 +169,7 @@ export class TranscriptFiles {
     }
     held.gap.missing += missing;
     held.gap.bytes += bytes;
+    if (seq > 0) held.gap.seq = Math.max(held.gap.seq ?? 0, seq);
   }
 
   #flush(name: string): Promise<void> {
@@ -189,10 +190,7 @@ export class TranscriptFiles {
     while (held.records.length > 0 && !this.#stopped) {
       const first = held.records[0] as AcpRecord;
       // The gap says how much was missing when it is written, not when it was queued.
-      const record: AcpRecord =
-        first.kind === 'gap' && held.gap !== undefined
-          ? { ...first, missing: held.gap.missing, bytes: held.gap.bytes }
-          : first;
+      const record: AcpRecord = first.kind === 'gap' && held.gap !== undefined ? { ...first, ...held.gap } : first;
       // Loss arriving while this snapshot is being written belongs to the next gap, never to bytes already handed to the disk.
       if (record.kind === 'gap') held.gap = { missing: 0, bytes: 0 };
       let failure: string | undefined;
@@ -211,15 +209,28 @@ export class TranscriptFiles {
         if (record.kind === 'gap' && held.gap !== undefined) {
           held.gap.missing += record.missing;
           held.gap.bytes += record.bytes;
+          if (record.seq !== undefined) held.gap.seq = Math.max(held.gap.seq ?? 0, record.seq);
         }
         held.reason = failure;
         held.tries += 1;
         // The gap is never given up: it is what says what was lost, so it keeps its counts and the failure stays until it is written.
         if (record.kind !== 'gap' && held.tries >= (this.retry.maxTries ?? MAX_TRIES)) {
           // This record will not go in: it is given up, said as a gap, and the next one gets its own tries.
-          held.records.shift();
-          held.bytes -= sizeOf(record);
-          this.#giveUp(held, 1, sizeOf(record), record.at);
+          // Abandon the whole remaining block, and make its gap durable BEFORE a later seq can commit.
+          const dropped = [held.records.shift() as AcpRecord];
+          if (isSaid(record) && record.piece !== undefined) {
+            while (held.records[0] !== undefined) {
+              const next = held.records[0] as AcpRecord;
+              if (!isSaid(next) || next.piece === undefined || next.seq !== record.seq) break;
+              dropped.push(held.records.shift() as AcpRecord);
+            }
+          }
+          const bytes = dropped.reduce((sum, entry) => sum + sizeOf(entry), 0);
+          held.bytes -= bytes;
+          this.#giveUp(held, dropped.length, bytes, record.at, record.seq);
+          const gapAt = held.records.findIndex(entry => entry.kind === 'gap');
+          const [gap] = held.records.splice(gapAt, 1);
+          if (gap !== undefined) held.records.unshift(gap);
           held.tries = 0;
           continue;
         }
@@ -275,8 +286,7 @@ export class TranscriptFiles {
     }
     // Kept with the record, after it: a crash between the two leaves the record in the file's tail, where the read also looks.
     // Of a message cut in several, only once the LAST is in: a block with a piece missing is not committed, a resume sends it again.
-    if (masked.kind !== 'gap' && (masked.seq ?? 0) > 0 && endsMessage(masked))
-      await this.keepHighSeq(name, masked.seq ?? 0);
+    if ((masked.seq ?? 0) > 0 && endsMessage(masked)) await this.keepHighSeq(name, masked.seq ?? 0);
     return undefined;
   }
 
@@ -308,11 +318,26 @@ export class TranscriptFiles {
     await (this.#chains.get(name) ?? Promise.resolve());
     const marker = await this.state.read(ACP_HIGH_SEQ, name).catch(() => undefined);
     const kept = marker !== undefined && marker.ok ? (marker.value?.seq ?? 0) : 0;
-    // The marker is the durable answer; the tail still counts for a transcript written before the marker existed.
-    return (await this.records(name, Number.MAX_SAFE_INTEGER)).reduce(
-      (high, record) => (endsMessage(record) ? Math.max(high, record.seq ?? 0) : high),
-      kept,
-    );
+    // A last piece alone is no proof: a crash may have abandoned its earlier piece. Only a contiguous whole block or a
+    // durable gap is recovery evidence. The marker covers whole blocks older than the bounded tail.
+    let high = kept;
+    const blocks = new Map<number, { next: number; of: number }>();
+    for (const record of await this.records(name, Number.MAX_SAFE_INTEGER)) {
+      const seq = record.seq ?? 0;
+      if (seq <= kept) continue;
+      if (isSaid(record) && record.piece !== undefined) {
+        const { index, of } = record.piece;
+        const block = blocks.get(seq);
+        if (index === 0) blocks.set(seq, { next: 1, of });
+        else if (block?.next === index && block.of === of) block.next += 1;
+        else blocks.set(seq, { next: -1, of });
+        if (blocks.get(seq)?.next !== of) continue;
+        blocks.delete(seq);
+      }
+      if (record.kind === 'gap') for (const pending of blocks.keys()) if (pending <= seq) blocks.delete(pending);
+      if (blocks.size === 0) high = Math.max(high, seq);
+    }
+    return high;
   }
 
   /** Raises the transcript's kept high seq to `seq`, never lowers it. A write that fails is dropped, never thrown at the pump. */

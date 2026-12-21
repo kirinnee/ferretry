@@ -81,7 +81,7 @@ describe('a record the runner cannot write is held and tried again, never lost w
     const files = new TranscriptFiles(poisoned, plain, { delaysMs: [1], maxTries: 3 });
     await files.append('f', [said('poison'), said('after')]);
     await until(() => written.length === 2);
-    expect(written.map(record => record.kind)).toEqual(['assistant', 'gap']);
+    expect(written.map(record => record.kind)).toEqual(['gap', 'assistant']);
     expect(calls).toBeGreaterThanOrEqual(4);
   });
 

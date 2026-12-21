@@ -75,6 +75,26 @@ describe('a long message is masked whole, then split (F7)', () => {
 describe('every piece has a stable id, and the resume marker waits for the whole block (F6)', () => {
   const long = `${'a'.repeat(MAX_RECORD_TEXT)}tail`;
 
+  for (const failedPiece of [0, 1]) {
+    test(`abandoning piece ${failedPiece} cannot commit the block or a later seq before its gap is durable`, async () => {
+      const { events, written, state, control } = disk();
+      const files = new TranscriptFiles(state, masking, { after: () => () => undefined, maxTries: 1 });
+      control.failOn = entry => entry.piece?.index === failedPiece || entry.kind === 'gap';
+      await files.append('f', [said(long, 9), said('later', 10)]);
+      files.stop();
+      expect(events.filter(event => event.startsWith('high:'))).toEqual([]);
+      expect(written.some(piece => piece.seq === 10)).toBe(false);
+      const restarted = new TranscriptFiles(state, masking);
+      expect(await restarted.highSeq('f')).toBe(0);
+    });
+  }
+
+  test('a last piece without its first cannot advance recovery', async () => {
+    const { state, written } = disk();
+    written.push({ kind: 'assistant', text: 'tail', seq: 9, piece: { index: 1, of: 2 } });
+    expect(await new TranscriptFiles(state, masking).highSeq('f')).toBe(0);
+  });
+
   test('each piece carries the block’s number and its place in it', async () => {
     const { written, state } = disk();
     const files = new TranscriptFiles(state, masking);
