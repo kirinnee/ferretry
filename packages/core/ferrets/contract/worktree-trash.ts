@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { GuardedWorktreeRemovalRequestSchema } from './worktrees.ts';
 
+/**
+ * The caller's own "may this still happen?", asked by Core at the point of action: right after the queue admits the act,
+ * immediately before the rename, and before each purge chunk. Anything but a clear `true` (false, a throw) means no act.
+ */
+export type TrashAuthorization = () => Promise<boolean>;
 export const TrashWorktreeRequestSchema = GuardedWorktreeRemovalRequestSchema;
 export type TrashWorktreeRequest = z.infer<typeof TrashWorktreeRequestSchema>;
 export const TrashedWorktreeSchema = z.strictObject({

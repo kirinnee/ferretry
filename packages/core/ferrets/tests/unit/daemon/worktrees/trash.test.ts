@@ -5,6 +5,7 @@ import type { ManagedWorktree, WorktreeRemovalIdentity } from '../../../../daemo
 import { withFolderMoved, type ManagedWorktreeRegistryState } from '../../../../daemon/lib/worktrees/registry.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import { WORKTREE_TRASH_KEEP_MS } from '../../../../daemon/lib/worktrees/trash-policy.ts';
+const yes = async () => true;
 const at = '2026-11-16T00:00:00.000Z';
 const identity: WorktreeRemovalIdentity = { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' };
 const initial: ManagedWorktree = {
@@ -30,7 +31,7 @@ const request = {
 
 test('overlapping purge requests share one native walk until it completes', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
   let entered!: () => void, release!: () => void;
   const started = new Promise<void>(resolve => {
@@ -47,14 +48,14 @@ test('overlapping purge requests share one native walk until it completes', asyn
     await paused;
     await purge(...args);
   };
-  const first = w.guard.purge();
+  const first = w.guard.purge(yes);
   await started;
-  const second = w.guard.purge();
+  const second = w.guard.purge(yes);
   release();
   await Promise.all([first, second]);
   expect(second).toBe(first);
   expect(walks).toBe(1);
-  await w.guard.purge();
+  await w.guard.purge(yes);
   expect(walks).toBe(1);
 });
 function world() {
@@ -204,22 +205,22 @@ function world() {
 }
 test('trash journal precedes the retained move, retry is idempotent, and purge journals each deletion phase', async () => {
   const w = world();
-  expect((await w.guard.trash(request)).phase).toBe('held');
+  expect((await w.guard.trash(request, yes)).phase).toBe('held');
   expect(() => withFolderMoved(w.state, '/work', '/moved')).toThrow('restore or purge');
   expect(w.moves).toBe(1);
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   expect(w.moves).toBe(1);
-  await w.guard.purge();
+  await w.guard.purge(yes);
   expect(w.deletes).toBe(0);
   w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
-  await w.guard.purge();
+  await w.guard.purge(yes);
   expect(w.deletes).toBe(1);
   expect(w.state.worktrees[0]!.removedAt).toBeDefined();
   expect(w.state.worktrees[0]!.trash).toBeUndefined();
 });
 test('restore records its obligation before acting; restart retries a failed restore and clears only after success', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   w.setRestoreFault();
   await expect(w.guard.restore(initial.path)).rejects.toThrow('crash after inverse rename');
   expect(w.state.worktrees[0]!.trash!.phase).toBe('restoring');
@@ -231,14 +232,14 @@ test('restore records its obligation before acting; restart retries a failed res
   };
   const restarted = new WorktreeTrash({ ...w.deps, disk: good });
   expect((await restarted.list())[0]!.phase).toBe('restoring');
-  await restarted.purge();
+  await restarted.purge(yes);
   expect(await restarted.list()).toEqual([]);
   await expect(restarted.restore(initial.path)).rejects.toThrow('not restorable');
 });
 test('a change that lands after the last look sends the moved checkout back and says so', async () => {
   const w = world();
   w.setChangedAfterMove();
-  await expect(w.guard.trash(request)).rejects.toThrow('put back');
+  await expect(w.guard.trash(request, yes)).rejects.toThrow('put back');
   expect(w.moves).toBe(1);
   expect(w.restores).toBe(1);
   expect(await w.guard.list()).toEqual([]);
@@ -246,25 +247,25 @@ test('a change that lands after the last look sends the moved checkout back and 
 });
 test('a crash between the rename and its second look is settled the same way by the next call', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   w.state = {
     ...w.state,
     worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase: 'moving' } })),
   };
   w.setChangedAfterMove();
-  await expect(w.guard.trash(request)).rejects.toThrow('abandoned');
+  await expect(w.guard.trash(request, yes)).rejects.toThrow('abandoned');
   expect(w.restores).toBe(1);
   expect(await w.guard.list()).toEqual([]);
 });
 test('an abandoned move keeps the checkout and does not fabricate a successful trash answer', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   w.state = {
     ...w.state,
     worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase: 'moving' } })),
   };
   w.setLocation('original');
-  await expect(w.guard.trash(request)).rejects.toThrow('abandoned');
+  await expect(w.guard.trash(request, yes)).rejects.toThrow('abandoned');
   expect(w.restores).toBe(1);
   expect(await w.guard.list()).toEqual([]);
 });
@@ -293,14 +294,14 @@ test.each(['missing', 'duplicate', 'removed', 'removing', 'moving', 'intent'] as
                   },
                 ],
               };
-    await expect(w.guard.trash(request)).rejects.toThrow('unsettled');
+    await expect(w.guard.trash(request, yes)).rejects.toThrow('unsettled');
     expect(w.moves).toBe(0);
   },
 );
 test.each(['recordId', 'branchRef', 'head'] as const)('stale reviewed %s refuses', async key => {
   const w = world();
   await expect(
-    w.guard.trash({ ...request, expectedIdentity: { ...request.expectedIdentity, [key]: 'changed' } }),
+    w.guard.trash({ ...request, expectedIdentity: { ...request.expectedIdentity, [key]: 'changed' } }, yes),
   ).rejects.toThrow('reviewed');
   expect(w.moves).toBe(0);
 });
@@ -338,35 +339,35 @@ test.each(['missing', 'unknown', 'live', 'shared', 'no-date', 'recent', 'future'
                 },
               ],
     );
-    await expect(w.guard.trash(request)).rejects.toThrow('seven days');
+    await expect(w.guard.trash(request, yes)).rejects.toThrow('seven days');
     expect(w.moves).toBe(0);
   },
 );
 test.each([true, undefined])('unproven process table %s keeps folder', async use => {
   const w = world();
   w.setUse(use);
-  await expect(w.guard.trash(request)).rejects.toThrow('process');
+  await expect(w.guard.trash(request, yes)).rejects.toThrow('process');
   expect(w.moves).toBe(0);
 });
 test('invalid clock and a failed durable write never move a checkout', async () => {
   const w = world();
   w.setNow('unreadable');
-  await expect(w.guard.trash(request)).rejects.toThrow();
+  await expect(w.guard.trash(request, yes)).rejects.toThrow();
   w.setNow(at);
   w.setFault(true);
-  await expect(w.guard.trash(request)).rejects.toThrow('disk full');
+  await expect(w.guard.trash(request, yes)).rejects.toThrow('disk full');
   expect(w.moves).toBe(0);
 });
 test('a replaced registry row is never cleared by restore, and list preserves the unresolved obligation', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   w.setChanged();
   await expect(w.guard.restore(initial.path)).rejects.toThrow('changed');
   expect((await w.guard.list())[0]!.phase).toBe('restoring');
 });
 test('an expired moving entry is never purged until it is positively held; unreadable time leaves trash untouched', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   w.state = {
     ...w.state,
     worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase: 'moving' } })),
@@ -376,11 +377,11 @@ test('an expired moving entry is never purged until it is positively held; unrea
   w.deps.disk.location = async () => {
     throw new Error('quarantine unreadable');
   };
-  await w.guard.purge();
+  await w.guard.purge(yes);
   expect(w.deletes).toBe(0);
   w.deps.disk.location = locate;
   w.setNow('invalid');
-  await w.guard.purge();
+  await w.guard.purge(yes);
   expect(w.deletes).toBe(0);
 });
 test('trash can use a host without a terminal exclusion only after all evidence passes', async () => {
@@ -396,7 +397,7 @@ test('trash can use a host without a terminal exclusion only after all evidence 
       },
     },
   });
-  await guard.trash(request);
+  await guard.trash(request, yes);
   await guard.restore(initial.path);
   expect(await guard.list()).toEqual([]);
 });
@@ -413,7 +414,7 @@ test('a registry row replaced just before the durable intent cannot authorize a 
       },
     },
   });
-  await expect(guard.trash(request)).rejects.toThrow('checkout record changed');
+  await expect(guard.trash(request, yes)).rejects.toThrow('checkout record changed');
   expect(w.moves).toBe(0);
 });
 
@@ -438,12 +439,12 @@ test('the candidate read starts at managed owners and excludes unsettled or occu
   w.state = { ...w.state, worktrees: [base], intents: [{ path: initial.path } as never] };
   expect(await w.guard.candidates()).toEqual([]);
   w.state = { ...w.state, intents: [] };
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   expect(await w.guard.candidates()).toEqual([]);
 });
 test('a kept purge row logs once and cannot starve a later row', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   const first = w.state.worktrees[0]!;
   w.state = { ...w.state, worktrees: [first, { ...first, path: '/work/later' }] };
   w.setNow('2026-11-24T00:00:00.000Z');
@@ -458,7 +459,7 @@ test('a kept purge row logs once and cannot starve a later row', async () => {
       },
     },
   });
-  await guard.purge();
+  await guard.purge(yes);
   expect(kept).toEqual([initial.path]);
   expect(w.state.worktrees[0]!.trash?.phase).toBe('held');
   expect(w.state.worktrees[1]!.removedAt).toBeString();
@@ -468,10 +469,10 @@ test.each(['moving', 'restoring'] as const)(
   'the hourly purge settles an interrupted %s without a person listing trash',
   async phase => {
     const w = world();
-    await w.guard.trash(request);
+    await w.guard.trash(request, yes);
     w.state = { ...w.state, worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase } })) };
     w.setNow('2026-11-24T00:00:00.000Z');
-    await w.guard.purge();
+    await w.guard.purge(yes);
     expect(w.state.worktrees[0]!.trash).toBeUndefined();
     expect(w.deletes).toBe(phase === 'moving' ? 1 : 0);
     expect(w.restores).toBe(phase === 'restoring' ? 1 : 0);
@@ -482,7 +483,7 @@ test.each(['moving', 'restoring'] as const)(
   'listing a %s row is read-only until the hourly recovery pass',
   async phase => {
     const w = world();
-    await w.guard.trash(request);
+    await w.guard.trash(request, yes);
     w.state = { ...w.state, worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase } })) };
     const before = JSON.stringify(w.state);
     const restores = w.restores;
@@ -516,14 +517,14 @@ test('the existing ferret-move exclusion spans the entire forward trash act', as
       },
     },
   });
-  await guard.trash(request);
+  await guard.trash(request, yes);
   expect(entered).toBe(1);
   expect(held).toBe(false);
 });
 
 test('a fresh restore checks the original name before writing a restoring intent', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   w.setLocation('original');
   await expect(w.guard.restore(initial.path)).rejects.toThrow();
   expect(w.state.worktrees[0]!.trash!.phase).toBe('held');
@@ -532,7 +533,7 @@ test('a fresh restore checks the original name before writing a restoring intent
 
 test('repository-only relocation carries ordinary rows and keeps trash metadata unrepaired and unpurgeable', async () => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   const held = w.state.worktrees[0]!;
   const ordinary = { ...initial, path: '/repo/ordinary', ownershipToken: 'ordinary' };
   const moved = withFolderMoved({ worktrees: [held, ordinary], intents: [] }, '/repo', '/new-repo');
@@ -542,7 +543,7 @@ test('repository-only relocation carries ordinary rows and keeps trash metadata 
 
 test.each(['held', 'occupied'] as const)('a known refused restore returns its %s source to held', async kind => {
   const w = world();
-  await w.guard.trash(request);
+  await w.guard.trash(request, yes);
   let reads = 0;
   const guard = new WorktreeTrash({
     ...w.deps,
@@ -559,4 +560,50 @@ test.each(['held', 'occupied'] as const)('a known refused restore returns its %s
   });
   await expect(guard.restore(initial.path)).rejects.toThrow('refused');
   expect(w.state.worktrees[0]!.trash!.phase).toBe('held');
+});
+
+test('a refusal after the journal is settled at once: put back when nothing moved, held when it did, kept when unproved', async () => {
+  const refusing = (w: ReturnType<typeof world>) => {
+    const remove = w.deps.operations.remove;
+    w.deps.operations.remove = async input => {
+      await remove(input);
+      throw new Error('vetoed just before the rename');
+    };
+  };
+  const unmoved = world();
+  refusing(unmoved);
+  unmoved.setLocation('original');
+  await expect(unmoved.guard.trash(request, yes)).rejects.toThrow('vetoed');
+  expect(unmoved.state.worktrees[0]!.trash).toBeUndefined();
+  expect(unmoved.restores).toBe(1);
+  const moved = world();
+  refusing(moved);
+  await expect(moved.guard.trash(request, yes)).rejects.toThrow('vetoed');
+  expect(moved.state.worktrees[0]!.trash!.phase).toBe('held');
+  const unproved = world();
+  refusing(unproved);
+  unproved.deps.disk.location = async () => {
+    throw new Error('cannot tell');
+  };
+  await expect(unproved.guard.trash(request, yes)).rejects.toThrow('vetoed');
+  expect(unproved.state.worktrees[0]!.trash!.phase).toBe('moving');
+});
+test('a trash or a purge that is not authorized does nothing', async () => {
+  const w = world();
+  await expect(w.guard.trash(request, async () => false)).rejects.toThrow('no longer authorized');
+  await expect(
+    w.guard.trash(request, async () => {
+      throw new Error('unreadable');
+    }),
+  ).rejects.toThrow('no longer authorized');
+  expect(w.moves).toBe(0);
+  await w.guard.trash(request, yes);
+  w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  await w.guard.purge(async () => false);
+  expect(w.deletes).toBe(0);
+  let asked = 0;
+  // Yes at the admission and for the folder, no at the first proof of its purge: nothing is deleted.
+  await w.guard.purge(async () => ++asked <= 2);
+  expect(w.deletes).toBe(0);
+  expect(w.state.worktrees[0]!.trash).toBeDefined();
 });

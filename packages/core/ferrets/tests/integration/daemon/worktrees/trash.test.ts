@@ -36,6 +36,7 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
+const yes = async () => true;
 async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   const w = await worktreeRouteWorld('retained-trash');
   await Bun.write(
@@ -93,7 +94,7 @@ async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
     expect(verdict.reviewedIdentity).toBeDefined();
     return { path: target, expectedHead: verdict.head!, expectedIdentity: verdict.reviewedIdentity! };
   };
-  const trash = async () => await built.trash!.trash(await request());
+  const trash = async () => await built.trash!.trash(await request(), yes);
   return {
     ...w,
     row,
@@ -196,7 +197,7 @@ test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a 
               },
             ],
   );
-  await expect(f.built.trash!.trash(reviewed)).rejects.toThrow();
+  await expect(f.built.trash!.trash(reviewed, yes)).rejects.toThrow();
   expect(f.row().trash).toBeUndefined();
 });
 
@@ -208,7 +209,7 @@ test('a repository stash survives both retaining and purging a clean checkout', 
   await f.trash();
   expect(await setupGit(f.repository.root, 'rev-parse', 'refs/stash')).toBe(stash);
   f.clock.advance(7 * 24 * 60 * 60_000);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(await setupGit(f.repository.root, 'rev-parse', 'refs/stash')).toBe(stash);
 });
 
@@ -232,16 +233,16 @@ test('a taken original path refuses restore and purge never traverses a replaced
 test('seven-day purge is identity bound, removes only its quarantine and metadata, and retains branch', async () => {
   const f = await fixture();
   await f.trash();
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
   f.clock.advance(7 * 24 * 60 * 60_000);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
   expect(await f.io.fileSystem.type(f.row().gitDir)).toBe('missing');
   expect((await setupGit(f.repository.root, 'show-ref', '--verify', 'refs/heads/finished')).trim()).not.toBe('');
   expect(await f.built.trash!.list()).toEqual([]);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
 });
 
 test('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
@@ -257,7 +258,7 @@ test('a crash after rename settles as held; a crash before rename restores the o
     f.io.fileSystem.quarantineRename = move;
     const restart = f.build();
     expect((await restart.trash!.list())[0]!.phase).toBe('moving');
-    await restart.trash!.purge();
+    await restart.trash!.purge(yes);
     const listed = await restart.trash!.list();
     expect(listed).toHaveLength(after ? 1 : 0);
     if (after) {
@@ -273,19 +274,19 @@ test('readable process inside retained quarantine defers purge and keeps its jou
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
   f.setProcess(true);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('held');
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
   f.setProcess(false);
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
 });
 
 test('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
   const f = await fixture();
   const request = await f.request();
-  await f.built.trash!.trash(request);
-  expect((await f.build().trash!.trash(request)).phase).toBe('held');
+  await f.built.trash!.trash(request, yes);
+  expect((await f.build().trash!.trash(request, yes)).phase).toBe('held');
   await f.build().service.records();
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
   expect((await f.built.routes['GET /v1/worktrees/trash']({} as never)).status).toBe(200);
@@ -298,7 +299,7 @@ test.each(['index.lock', 'MERGE_HEAD', 'rebase-merge'])(
     const request = await f.request();
     if (name === 'rebase-merge') await mkdir(path.join(f.row().gitDir, name));
     else await Bun.write(path.join(f.row().gitDir, name), 'busy');
-    await expect(f.built.trash!.trash(request)).rejects.toThrow();
+    await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
     expect(f.row().trash).toBeUndefined();
   },
 );
@@ -316,7 +317,7 @@ test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 
     } else if (kind === 'detached') await setupGit(f.target, 'checkout', '--detach', '--quiet');
     else if (kind === 'locked') await setupGit(f.repository.root, 'worktree', 'lock', f.target);
     else await setupGit(f.target, 'update-index', '--add', '--cacheinfo', `160000,${request.expectedHead},submodule`);
-    await expect(f.built.trash!.trash(request)).rejects.toThrow();
+    await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
     expect(await f.io.fileSystem.type(f.target)).toBe('directory');
     expect(f.row().trash).toBeUndefined();
   },
@@ -327,7 +328,7 @@ test('a new occupant of the original path holds purge as well as restore', async
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
   await mkdir(f.target);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
@@ -359,7 +360,7 @@ test('a crash before Git creates its prune lock is abandoned without moving anyt
   f.io.git.runBytes = run;
   const restart = f.build();
   expect((await restart.trash!.list())[0]!.phase).toBe('moving');
-  await restart.trash!.purge();
+  await restart.trash!.purge(yes);
   expect(await restart.trash!.list()).toEqual([]);
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
@@ -379,12 +380,12 @@ test('purge resumes its authorized deletion after a crash removes the checkout G
     }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('purging');
   expect(await f.io.fileSystem.type(path.join(held, '.git'))).toBe('missing');
   expect(await f.io.fileSystem.type(held)).toBe('directory');
   f.io.fileSystem.removeTree = remove;
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
   expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
@@ -402,10 +403,10 @@ test('purge resumes after checkout deletion and after metadata deletion without 
       }
       return await remove(...args);
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.row().trash!.identity.checkoutRemoved).toBe(true);
     f.io.fileSystem.removeTree = remove;
-    await f.build().trash!.purge();
+    await f.build().trash!.purge(yes);
     expect(f.row().removedAt).toBeString();
   }
 });
@@ -420,14 +421,14 @@ test('a reappeared quarantine after metadata deletion is preserved instead of tr
     if (args[0] === f.row().gitDir) throw new Error('metadata removed before final save');
     return result;
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   f.io.fileSystem.removeTree = remove;
   await mkdir(quarantinePath(f.row()));
   await Bun.write(path.join(quarantinePath(f.row()), 'new-owner'), 'keep');
   expect(f.row().trash!.phase).toBe('purging');
   expect(f.row().trash!.identity.metadataCleanupStarted).toBe(true);
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(await readFile(path.join(quarantinePath(f.row()), 'new-owner'), 'utf8')).toBe('keep');
 });
 
@@ -467,7 +468,7 @@ test.each(['commit', 'file'] as const)(
         ...rest,
       );
     };
-    await expect(f.built.trash!.trash(reviewed)).rejects.toThrow('put back');
+    await expect(f.built.trash!.trash(reviewed, yes)).rejects.toThrow('put back');
     expect(await f.io.fileSystem.type(f.target)).toBe('directory');
     expect(await readFile(path.join(f.target, 'late.txt'), 'utf8')).toBe('late work');
     expect(f.row().trash).toBeUndefined();
@@ -487,7 +488,7 @@ test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained tr
     await setupGit(trash, 'commit', '-qm', 'work after quarantine');
   } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
   f.clock.advance(7 * 24 * 60 * 60_000);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(await f.io.fileSystem.type(trash)).toBe('directory');
   expect(f.row().removedAt).toBeUndefined();
 });
@@ -515,7 +516,7 @@ test.each(['checkout', 'git', 'common', 'string'] as const)('purge refuses a cha
       },
     };
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(closed).toBe(kind === 'checkout' ? 1 : 3);
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
@@ -529,7 +530,7 @@ test.each(['error', 'truncated'] as const)('automatic trash refuses a Git status
     if (kind === 'error') throw new Error('Git cannot answer');
     return { ...(await run(program, args, options)), stdoutTruncated: true };
   };
-  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
   expect(f.row().trash).toBeUndefined();
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
@@ -605,7 +606,7 @@ test('automatic trash refuses malformed Git metadata before recording any move',
       return { ...result, stdout: new TextEncoder().encode('malformed\n') };
     return result;
   };
-  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
   expect(f.row().trash).toBeUndefined();
 });
 
@@ -620,7 +621,7 @@ test('the next hourly purge settles a real rename interrupted before its held re
   expect(f.row().trash!.phase).toBe('moving');
   f.io.fileSystem.quarantineRename = move;
   f.clock.advance(7 * 24 * 60 * 60_000);
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
 });
@@ -632,15 +633,15 @@ test.each(
 )('index flag %s keeps a hidden edit at %s', async (flag, stage) => {
   const f = await fixture();
   const request = await f.request();
-  if (stage === 'purge') await f.built.trash!.trash(request);
+  if (stage === 'purge') await f.built.trash!.trash(request, yes);
   const folder = stage === 'move' ? f.target : quarantinePath(f.row());
   await setupGit(folder, 'update-index', flag, 'README.md');
   await Bun.write(path.join(folder, 'README.md'), 'hidden work');
   expect((await setupGit(folder, 'status', '--porcelain')).trim()).toBe('');
-  if (stage === 'move') await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  if (stage === 'move') await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
   else {
     f.clock.advance(7 * 86400000);
-    await f.build().trash!.purge();
+    await f.build().trash!.purge(yes);
   }
   expect(await readFile(path.join(folder, 'README.md'), 'utf8')).toBe('hidden work');
   expect(f.row().removedAt).toBeUndefined();
@@ -668,7 +669,7 @@ test.each([
     }
     await move(...args);
   };
-  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
@@ -691,7 +692,7 @@ test.each(
   if (kind === 'unknown-roster') f.setSessions(undefined);
   if (kind === 'unknown-terminals') f.setTerminals(undefined);
   f.clock.advance(7 * 86400000);
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(await f.io.fileSystem.type(held)).toBe('directory');
   expect(f.row().removedAt).toBeUndefined();
   expect(f.kept.length).toBeGreaterThan(0);
@@ -711,7 +712,7 @@ test('worktree-local refs keep automatic trash restorable instead of deleting it
     held = quarantinePath(row);
   await setupGit(f.repository.root, `--git-dir=${row.gitDir}`, 'update-ref', 'refs/worktree/retained', row.trash!.head);
   f.clock.advance(7 * 86400000);
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(await f.io.fileSystem.type(held)).toBe('directory');
   expect(f.row().trash!.phase).toBe('held');
   expect(
@@ -728,7 +729,7 @@ test('a private packed-ref file also preserves the checkout and metadata', async
   const packed = path.join(row.gitDir, 'packed-refs');
   await Bun.write(packed, `${row.trash!.head} refs/worktree/retained\n`);
   f.clock.advance(7 * 86400000);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('held');
   expect(await readFile(packed, 'utf8')).toContain('refs/worktree/retained');
   await f.built.trash!.restore(f.target);
@@ -760,7 +761,7 @@ test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'out
       await symlink(outside, path.join(refs, 'retained'));
     }
     f.clock.advance(7 * 86400000);
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.row().trash!.phase).toBe('held');
     expect(await f.io.fileSystem.type(quarantinePath(row))).toBe('directory');
     await f.built.trash!.restore(f.target);
@@ -790,7 +791,7 @@ test('each purge chunk excludes a new ferret launch in the held checkout', async
         ).toBe('refused');
       }
     });
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(attempts).toBeGreaterThan(0);
   expect(f.kept).toEqual([]);
   expect(f.row().removedAt).toBeString();
@@ -800,7 +801,7 @@ test('missing launch exclusion keeps a held checkout restorable', async () => {
   const f = await fixture(undefined, false);
   await f.trash();
   f.clock.advance(7 * 86400000);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('held');
   expect(f.kept.at(-1)).toContain('launch exclusion unavailable');
   await f.built.trash!.restore(f.target);
@@ -822,7 +823,7 @@ test('a crash preserves .gitignore until its ignored siblings are gone', async (
       await veto?.(relative);
       if (target === held && relative === path.join('node_modules', 'b')) throw new Error('simulated crash');
     });
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(await readFile(path.join(held, 'node_modules', 'b'), 'utf8')).toBe('remaining');
   expect(await readFile(path.join(held, '.gitignore'), 'utf8')).toContain('node_modules/');
   expect(
@@ -837,7 +838,7 @@ test('a crash preserves .gitignore until its ignored siblings are gone', async (
     ).trim(),
   ).toBe('node_modules/b');
   f.io.fileSystem.removeTree = remove;
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
 });
 
@@ -857,7 +858,7 @@ test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktr
       }
       return await remove(...args);
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.row().trash!.phase).toBe('purging');
     f.io.fileSystem.removeTree = remove;
     const git = (...args: string[]) => setupGit(held, '--git-dir=' + f.row().gitDir, '--work-tree=.', ...args);
@@ -865,7 +866,7 @@ test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktr
     const name = kind === 'untracked' ? 'new-note' : 'README.md';
     await Bun.write(path.join(held, name), 'new work after crash');
     if (kind === 'staged') await git('add', name);
-    await f.build().trash!.purge();
+    await f.build().trash!.purge(yes);
     expect(await readFile(path.join(held, name), 'utf8')).toBe('new work after crash');
     expect(f.row().removedAt).toBeUndefined();
     expect(f.kept.length).toBeGreaterThan(1);
@@ -883,12 +884,12 @@ test('a crash after checkout deletion but before its flag still finishes only th
     if (args[0] === held) throw new Error('crash before checkoutRemoved');
     return result;
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('purging');
   expect(f.row().trash!.identity.checkoutRemoved).not.toBe(true);
   expect(await f.io.fileSystem.type(held)).toBe('missing');
   f.io.fileSystem.removeTree = remove;
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
   expect(await f.io.fileSystem.type(f.row().gitDir)).toBe('missing');
 });
@@ -906,10 +907,10 @@ test('a crash after the owner marker unlink finishes metadata by its recorded di
     }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.identity.metadataCleanupStarted).toBe(true);
   f.io.fileSystem.removeTree = remove;
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
   expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
@@ -936,7 +937,7 @@ test('moving only a project repository preserves trash and tells restore where t
   await rename(f.repository.root, moved);
   try {
     f.clock.advance(7 * 86400000);
-    await f.build().trash!.purge();
+    await f.build().trash!.purge(yes);
     expect(await f.io.fileSystem.type(held)).toBe('directory');
     await expect(f.build().trash!.restore(f.target)).rejects.toThrow(held);
     expect(f.row().removedAt).toBeUndefined();
@@ -956,7 +957,7 @@ test('an original name occupied at the inverse rename leaves a held refusal inst
   await expect(f.built.trash!.restore(f.target)).rejects.toThrow();
   expect(f.row().trash!.phase).toBe('held');
   await rm(f.target, { recursive: true });
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('held');
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
@@ -984,7 +985,7 @@ test.each(['ferret', 'terminal'] as const)(
       }
       return await remove(...args);
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.kept.at(-1)).toContain(kind === 'ferret' ? 'a ferret is inside' : 'a live terminal is inside');
     expect(await f.io.fileSystem.type(held)).toBe('directory');
   },
@@ -1010,7 +1011,7 @@ test('purge samples occupancy once per monotonic second while every delete veto 
       }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(vetoes).toBe(6);
   expect(f.terminalSamples).toEqual([0, 1000, 2000]);
   expect(f.row().removedAt).toBeString();
@@ -1058,7 +1059,7 @@ test('full metadata proof is sampled between ordinary unlinks and repeated at .g
     }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.kept).toEqual([]);
   expect(f.row().removedAt).toBeString();
 });
@@ -1079,7 +1080,7 @@ test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner tok
       }
       return await remove(...args);
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.kept.at(-1)).toContain(changed === 'locked' ? 'locked' : 'recorded trash identity');
     expect(await f.io.fileSystem.type(held)).toBe('directory');
   }
@@ -1117,7 +1118,7 @@ test.each(['entries', 'elapsed'] as const)(
         walking = false;
       }
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     await other;
     expect(ran).toBe(true);
     expect(f.kept).toEqual([]);
@@ -1126,6 +1127,59 @@ test.each(['entries', 'elapsed'] as const)(
   },
 );
 
+/** Authorization is asked at every step of a move: when it turns to no at any one of them, nothing has been moved. */
+test('a move whose authorization turns to no at any step leaves the checkout exactly where it was', async () => {
+  let asked = 0;
+  const full = await fixture();
+  await full.built.trash!.trash(await full.request(), async () => {
+    asked++;
+    return true;
+  });
+  // The queue admission, before the identity is recorded, and immediately before the rename.
+  expect(asked).toBeGreaterThanOrEqual(3);
+  for (let allowed = 0; allowed < asked; allowed++) {
+    const f = await fixture();
+    let calls = 0;
+    await expect(f.built.trash!.trash(await f.request(), async () => ++calls <= allowed)).rejects.toThrow(
+      'no longer authorized',
+    );
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+    expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
+    // Even a refusal after the journal (just before the rename) is settled at once: no row left moving, no git lock left on.
+    expect(f.row().trash).toBeUndefined();
+    expect((await f.trash()).phase).toBe('held');
+  }
+  // An answer that throws is a no, never a yes.
+  const throwing = await fixture();
+  await expect(
+    throwing.built.trash!.trash(await throwing.request(), async () => {
+      throw new Error('blessings unreadable');
+    }),
+  ).rejects.toThrow('no longer authorized');
+  expect(await throwing.io.fileSystem.type(throwing.target)).toBe('directory');
+});
+test('a purge whose authorization turns to no deletes nothing more', async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.target, 'node_modules'));
+  for (let at = 0; at < 600; at++) await Bun.write(path.join(f.target, 'node_modules', `m${at}`), 'x');
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  const held = quarantinePath(f.row());
+  let asked = 0;
+  // Yes to the admission and the first proofs of the first chunk, then no: the second chunk's first proof refuses.
+  await f.built.trash!.purge(async () => ++asked <= 4);
+  expect(asked).toBeGreaterThan(4);
+  expect(f.row().removedAt).toBeUndefined();
+  expect(f.row().trash).toBeDefined();
+  expect(await f.io.fileSystem.type(held)).toBe('directory');
+  // Off from the start: nothing is even read.
+  const none = await fixture();
+  await none.trash();
+  none.clock.advance(7 * 86400000);
+  await none.built.trash!.purge(async () => false);
+  expect(none.row().trash).toBeDefined();
+  expect(await none.io.fileSystem.type(quarantinePath(none.row()))).toBe('directory');
+});
 test('only the first walk of a long purge inspects the whole tree; every reopened walk continues it', async () => {
   const f = await fixture();
   await mkdir(path.join(f.target, 'node_modules'));
@@ -1139,7 +1193,7 @@ test('only the first walk of a long purge inspects the whole tree; every reopene
     if (args[0] === held) resumed.push(args[3]);
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().removedAt).toBeDefined();
   expect(resumed.length).toBeGreaterThan(2);
   expect(resumed[0]).toBeUndefined();
@@ -1172,7 +1226,7 @@ test('after a purge queue handoff the registry is rechecked before the next unli
     }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   await other;
   expect(f.kept.at(-1)).toContain('registry row changed');
   expect(await f.io.fileSystem.type(held)).toBe('directory');
@@ -1203,7 +1257,7 @@ test('a subtree moved outside during a handoff is never reached by the reopened 
       }
     });
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   await moved;
   expect(walks).toBeGreaterThan(1);
   expect(await readFile(path.join(outside, 'b'), 'utf8')).toBe('must remain outside');

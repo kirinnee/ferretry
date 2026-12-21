@@ -107,7 +107,10 @@ export class TidyWorktreesService {
     return this.needs.projects() !== undefined && this.needs.pulls() !== undefined;
   }
 
-  async trashMergedWorktree(target: string): Promise<{ readonly trashed: boolean; readonly reason: string }> {
+  async trashMergedWorktree(
+    target: string,
+    authorized: () => Promise<boolean>,
+  ): Promise<{ readonly trashed: boolean; readonly reason: string }> {
     const keep = (reason: string) => ({ trashed: false, reason });
     const projects = this.needs.projects();
     if (projects === undefined) return keep('Projects is unavailable');
@@ -129,11 +132,16 @@ export class TidyWorktreesService {
       const identity = row?.verdict.reviewedIdentity;
       if (!row?.verdict.removable || identity === undefined)
         return keep(row?.verdict.reason ?? 'The worktree is unavailable');
-      await this.needs.ferrets.trashWorktree!({
-        path: target,
-        expectedHead: identity.head,
-        expectedIdentity: identity,
-      });
+      // The verdict above can take a while: ask again before handing the folder over (Core asks it again at its own steps).
+      if ((await authorized().catch(() => false)) !== true) return keep('No longer authorized; the folder is kept');
+      await this.needs.ferrets.trashWorktree!(
+        {
+          path: target,
+          expectedHead: identity.head,
+          expectedIdentity: identity,
+        },
+        authorized,
+      );
       return { trashed: true, reason: row.verdict.reason };
     } catch {
       return keep('Trash was refused; the folder and its record are kept');

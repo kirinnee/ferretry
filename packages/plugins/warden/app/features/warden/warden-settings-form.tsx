@@ -72,6 +72,12 @@ const ACT_ALONE: readonly {
     detail: 'Closes a browser a finished ferret left running — by rule, no AI. The ferret is not touched.',
   },
   {
+    id: 'cleanUpWorktrees',
+    label: 'Clean up old worktrees',
+    detail:
+      'Off by default. Once an hour, moves the checkout of a merged, clean, long-ended ferret into a seven-day trash, then deletes trash older than that. Needs Tidy, Projects and Pulls on. Turning it off keeps what is already in the trash.',
+  },
+  {
     id: 'kill',
     label: 'Stop a ferret that goes silent',
     detail: 'Last step of the stuck ladder: no answer to a nudge and an interrupt for 5 minutes. Its lead is told.',

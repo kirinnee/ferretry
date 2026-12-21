@@ -38,6 +38,24 @@ export class WardenDiskGuard {
     return tidy;
   }
 
+  /**
+   * The "may this still happen?" Core asks at the point of action (after its queue admits the act, immediately before the
+   * rename and before each purge chunk): armed, cleanup on, Tidy there with what its verdict reads live, and the blessings
+   * readable and not stopping this owner. A thrown read is a no.
+   */
+  private authorization(stopped: () => boolean, owner?: string): () => Promise<boolean> {
+    return async () => {
+      try {
+        const tidy = await this.allowed(stopped);
+        if (tidy === undefined || !(await tidy.trashReady())) return false;
+        const kept = await this.needs.kept();
+        return !stopped() && (owner === undefined || !kept.has(owner));
+      } catch {
+        return false;
+      }
+    };
+  }
+
   private async pass(stopped: () => boolean): Promise<void> {
     const tidy = await this.allowed(stopped);
     if (tidy === undefined) return;
@@ -46,7 +64,7 @@ export class WardenDiskGuard {
     if (!(await tidy.trashReady().catch(() => false))) return;
     const [all, kept] = await Promise.all([read(), this.needs.kept()]);
     if (stopped()) return;
-    await this.needs.ferrets.purgeTrashed!().catch(() =>
+    await this.needs.ferrets.purgeTrashed!(this.authorization(stopped)).catch(() =>
       this.needs.record('', { trashed: false, reason: 'Trash could not be read this time; kept' }),
     );
     const candidates = all
@@ -66,7 +84,10 @@ export class WardenDiskGuard {
         // The last look before the path leaves Warden's hands: still armed, still switched on, Tidy still there.
         const live = await this.allowed(stopped);
         if (live === undefined) return;
-        this.needs.record(candidate.path, await live.trashMergedWorktree(candidate.path));
+        this.needs.record(
+          candidate.path,
+          await live.trashMergedWorktree(candidate.path, this.authorization(stopped, candidate.owner)),
+        );
       } catch {
         this.needs.record(candidate.path, {
           trashed: false,

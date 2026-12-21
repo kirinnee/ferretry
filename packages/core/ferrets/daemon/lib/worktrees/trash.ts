@@ -1,4 +1,4 @@
-import type { TrashWorktreeRequest, TrashedWorktree } from '../../../contract/worktree-trash.ts';
+import type { TrashAuthorization, TrashWorktreeRequest, TrashedWorktree } from '../../../contract/worktree-trash.ts';
 import type { ManagedWorktreeRegistry } from './registry.ts';
 import type { WorktreeClock } from './ports.ts';
 import type { ManagedWorktree, WorktreeRemovalIdentity } from './types.ts';
@@ -35,6 +35,7 @@ interface TrashNeeds {
   readonly processInUse: (folder: string) => Promise<boolean | undefined>;
   readonly exclusive: <T>(act: (cooperate?: () => Promise<void>) => Promise<T>) => Promise<T>;
 }
+const refuseUnauthorized = (): never => refuse('no longer authorized; nothing was done');
 const refuse = (message: string): never => {
   throw new WorktreeError('unsafe_remove', message);
 };
@@ -72,8 +73,12 @@ export class WorktreeTrash {
     });
   }
 
-  trash(request: TrashWorktreeRequest): Promise<TrashedWorktree> {
+  trash(request: TrashWorktreeRequest, authorized: TrashAuthorization): Promise<TrashedWorktree> {
+    const allowed = async () => {
+      if ((await authorized().catch(() => false)) !== true) refuseUnauthorized();
+    };
     return this.needs.exclusive(async () => {
+      await allowed();
       const state = await this.needs.registry.read();
       const matches = state.worktrees.filter(row => row.path === request.path);
       const entry = matches.length === 1 ? matches[0] : undefined;
@@ -98,6 +103,8 @@ export class WorktreeTrash {
         return refuse('the reviewed worktree changed');
       const held = async () => {
         const refreshEvidence = async () => {
+          // Asked again with every proof, so also before the identity is recorded and immediately before the rename.
+          await allowed();
           const [sessions, terminalRoots, inUse] = await Promise.all([
             this.needs.sessions.sessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId]),
             this.needs.terminals.roots(),
@@ -119,17 +126,22 @@ export class WorktreeTrash {
         };
         const context = await refreshEvidence();
         const trashedAt = this.needs.clock.nowIso();
-        await this.needs.operations.remove({
-          ...context,
-          ...request,
-          overrides: [],
-          deleteBranch: false,
-          automaticTrash: true,
-          retainQuarantine: true,
-          refreshEvidence,
-          recordRemovalIdentity: async identity =>
-            await this.save(entry, { phase: 'moving', trashedAt, head: request.expectedHead, identity }),
-        });
+        await this.needs.operations
+          .remove({
+            ...context,
+            ...request,
+            overrides: [],
+            deleteBranch: false,
+            automaticTrash: true,
+            retainQuarantine: true,
+            refreshEvidence,
+            recordRemovalIdentity: async identity =>
+              await this.save(entry, { phase: 'moving', trashedAt, head: request.expectedHead, identity }),
+          })
+          .catch(async error => {
+            await this.settleAfterRefusal(entry.path);
+            throw error;
+          });
         const moving = await this.row(entry.path);
         await this.settle(moving);
         const current = await this.row(entry.path);
@@ -176,17 +188,24 @@ export class WorktreeTrash {
     });
   }
 
-  purge(): Promise<void> {
-    this.purging ??= this.purgeOnce().finally(() => {
+  purge(authorized: TrashAuthorization): Promise<void> {
+    this.purging ??= this.purgeOnce(authorized).finally(() => {
       this.purging = undefined;
     });
     return this.purging;
   }
 
-  private purgeOnce(): Promise<void> {
+  private purgeOnce(authorized: TrashAuthorization): Promise<void> {
+    const ok = async () => (await authorized().catch(() => false)) === true;
+    const allowed = async () => {
+      if (!(await ok())) refuseUnauthorized();
+    };
     return this.needs.exclusive(async cooperate => {
       const now = Date.parse(this.needs.clock.nowIso());
+      // Right after the queue admits the purge, and before each folder: no longer authorized means nothing is done.
+      if (!(await ok())) return;
       for (let entry of (await this.needs.registry.read()).worktrees.filter(row => row.trash)) {
+        if (!(await ok())) return;
         await (async () => {
           await this.settle(entry);
           entry = await this.row(entry.path);
@@ -196,7 +215,11 @@ export class WorktreeTrash {
           if (entry.trash.phase !== 'held' && entry.trash.phase !== 'purging') return;
           await this.needs.disk.purge(
             entry,
-            async () => await this.check(entry),
+            // Every proof of a chunk (the first unlink of each reopened walk included) asks again.
+            async () => {
+              await allowed();
+              await this.check(entry);
+            },
             async identity => {
               await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
               entry = await this.row(entry.path);
@@ -219,6 +242,20 @@ export class WorktreeTrash {
         );
       }
     });
+  }
+
+  /**
+   * A refusal after the journal (a veto, an authorization that turned to no) leaves the row saying "moving". Settle it now,
+   * as the next call would: a checkout still at its own name is put back (git's lock released) and the row cleared, so the
+   * folder is not wedged until a later purge; one that did move is recorded held. Unproved: the row stays for the next settle.
+   */
+  private async settleAfterRefusal(path: string): Promise<void> {
+    try {
+      const row = await this.row(path);
+      if (row.trash?.phase === 'moving') await this.settle(row);
+    } catch {
+      // Unproved: the journal stays, and the next settle decides.
+    }
   }
 
   private async settle(entry: ManagedWorktree): Promise<void> {

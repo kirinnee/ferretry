@@ -19,25 +19,36 @@ function world() {
   let kept = new Set<string>();
   const actions: string[] = [],
     records: { folder: string; trashed: boolean; reason: string }[] = [];
-  let act = async (path: string) => {
+  let act = async (path: string, _authorized: () => Promise<boolean>) => {
     actions.push(path);
     return { trashed: true, reason: 'merged' };
   };
+  let keptFails = false;
+  let purgeAsk: ((authorized: () => Promise<boolean>) => Promise<void>) | undefined;
   const deps: ConstructorParameters<typeof WardenDiskGuard>[0] = {
     enabled: async () => enabled,
     tidy: () =>
-      tidyOn ? { trashReady: async () => ready, trashMergedWorktree: async path => await act(path) } : undefined,
+      tidyOn
+        ? {
+            trashReady: async () => ready,
+            trashMergedWorktree: async (path, authorized) => await act(path, authorized),
+          }
+        : undefined,
     ferrets: {
       worktreeTrashCandidates: async () => {
         reads++;
         return await read();
       },
-      purgeTrashed: async () => {
+      purgeTrashed: async authorized => {
         purges++;
+        await purgeAsk?.(authorized);
         if (purgeFails) throw new Error('row unavailable');
       },
     },
-    kept: async () => kept,
+    kept: async () => {
+      if (keptFails) throw new Error('blessings damaged');
+      return kept;
+    },
     record: (folder, result) => records.push({ folder, ...result }),
   };
   return {
@@ -79,6 +90,12 @@ function world() {
     },
     purgeFails: () => {
       purgeFails = true;
+    },
+    keptFails: () => {
+      keptFails = true;
+    },
+    purgeAsk: (v: typeof purgeAsk) => {
+      purgeAsk = v;
     },
   };
 }
@@ -300,3 +317,47 @@ test('drain waits for the act Core already admitted and no later candidate start
   expect(w.actions).toEqual([row().path]);
   await w.guard.drain();
 });
+
+/** Each way the answer can turn to no between the candidate read and the act (or the purge). */
+const TURNS = [
+  'disarmed',
+  'cleanup switched off',
+  'provider lost',
+  'verdict inputs not live',
+  'blessings unreadable',
+  'owner blessed',
+] as const;
+function turn(w: ReturnType<typeof world>, why: (typeof TURNS)[number]): void {
+  if (why === 'disarmed') w.stop();
+  if (why === 'cleanup switched off') w.enable(false);
+  if (why === 'provider lost') w.tidy(false);
+  if (why === 'verdict inputs not live') w.ready(false);
+  if (why === 'blessings unreadable') w.keptFails();
+  if (why === 'owner blessed') w.keep(new Set([row().owner]));
+}
+test.each(TURNS)('the authorization handed to Core for a move turns to no when %s during the verdict', async why => {
+  const w = world();
+  const answers: boolean[] = [];
+  w.act(async (path, authorized) => {
+    answers.push(await authorized());
+    turn(w, why);
+    answers.push(await authorized());
+    return { trashed: false, reason: 'refused by Core' };
+  });
+  await w.guard.look(w.stopped);
+  expect(answers).toEqual([true, false]);
+});
+test.each(TURNS.filter(why => why !== 'owner blessed'))(
+  'the authorization handed to Core for a purge turns to no when %s',
+  async why => {
+    const w = world();
+    const answers: boolean[] = [];
+    w.purgeAsk(async authorized => {
+      answers.push(await authorized());
+      turn(w, why);
+      answers.push(await authorized());
+    });
+    await w.guard.look(w.stopped);
+    expect(answers).toEqual([true, false]);
+  },
+);

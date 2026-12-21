@@ -81,6 +81,7 @@ function world() {
   let fail = false;
   let trashFails = false;
   const calls: unknown[] = [];
+  const handed: unknown[] = [];
   const asked: (string | undefined)[] = [];
   const needs: ConstructorParameters<typeof TidyWorktreesService>[0] = {
     projects: () => ({ find: async () => project, list: async () => projects }),
@@ -93,9 +94,10 @@ function world() {
         return { commonDirectory, worktrees: rows, total: rows.length, truncated };
       },
       checkWorktreeTrash: async () => removal,
-      trashWorktree: async request => {
+      trashWorktree: async (request, authorized) => {
         if (trashFails) throw new Error('stale');
         calls.push(request);
+        handed.push(authorized);
         return {
           path: folder,
           branch: 'feature',
@@ -149,13 +151,26 @@ function world() {
       trashFails = true;
     },
     calls,
+    handed,
     asked,
     service: new TidyWorktreesService(needs),
   };
 }
+const yes = async () => true;
+test('Tidy hands Core the callers authorization, and does not even call Core once it says no', async () => {
+  const w = world();
+  await w.service.trashMergedWorktree(folder, yes);
+  expect(w.handed).toEqual([yes]);
+  for (const answer of [async () => false, async () => Promise.reject(new Error('unreadable'))]) {
+    const result = await w.service.trashMergedWorktree(folder, answer);
+    expect(result.trashed).toBe(false);
+    expect(result.reason).toContain('No longer authorized');
+  }
+  expect(w.handed).toEqual([yes]);
+});
 test('automatic Tidy delegates only a current merged verdict and exact identity to Ferrets trash', async () => {
   const w = world();
-  expect(await w.service.trashMergedWorktree(folder)).toEqual({
+  expect(await w.service.trashMergedWorktree(folder, yes)).toEqual({
     trashed: true,
     reason: 'PR #1 merged; clean, pushed and idle',
   });
@@ -164,7 +179,7 @@ test('automatic Tidy delegates only a current merged verdict and exact identity 
 });
 test('a trash verdict asks Core for the one named checkout, never the whole repository', async () => {
   const w = world();
-  await w.service.trashMergedWorktree(folder);
+  await w.service.trashMergedWorktree(folder, yes);
   expect(w.asked).toEqual([folder]);
   await w.service.list(w.project.id);
   expect(w.asked).toEqual([folder, undefined]);
@@ -180,7 +195,8 @@ test.each([
 test('Projects being off gives no automatic permission', async () => {
   const w = world();
   expect(
-    (await new TidyWorktreesService({ ...w.needs, projects: () => undefined }).trashMergedWorktree(folder)).trashed,
+    (await new TidyWorktreesService({ ...w.needs, projects: () => undefined }).trashMergedWorktree(folder, yes))
+      .trashed,
   ).toBe(false);
   expect(w.calls).toEqual([]);
 });
@@ -197,14 +213,14 @@ test.each(['missing', 'duplicate', 'removed', 'unresolved'] as const)(
               ...row,
               ...(kind === 'removed' ? { removedAt: w.project.createdAt } : { unresolved: 'unfinished' }),
             }));
-    expect((await w.service.trashMergedWorktree(folder)).trashed).toBe(false);
+    expect((await w.service.trashMergedWorktree(folder, yes)).trashed).toBe(false);
     expect(w.calls).toEqual([]);
   },
 );
 test.each(['missing', 'duplicate'] as const)('a %s project match keeps the folder', async kind => {
   const w = world();
   w.projects = kind === 'missing' ? [] : [w.project, w.project];
-  expect((await w.service.trashMergedWorktree(folder)).trashed).toBe(false);
+  expect((await w.service.trashMergedWorktree(folder, yes)).trashed).toBe(false);
   expect(w.calls).toEqual([]);
 });
 test.each([
@@ -233,7 +249,7 @@ test.each([
       blockers: [{ code: 'git_error', message: 'kept: ignored entry .env' }],
     };
   if (kind === 'trash-refused') w.trashFails();
-  const result = await w.service.trashMergedWorktree(folder);
+  const result = await w.service.trashMergedWorktree(folder, yes);
   expect(result.trashed).toBe(false);
   expect(w.calls).toEqual([]);
   if (kind === 'valuable-ignored') expect(result.reason).toContain('.env');
@@ -250,7 +266,7 @@ test('an unreadable registry keeps the folder', async () => {
             throw new Error('registry');
           },
         },
-      }).trashMergedWorktree(folder)
+      }).trashMergedWorktree(folder, yes)
     ).trashed,
   ).toBe(false);
   expect(w.calls).toEqual([]);

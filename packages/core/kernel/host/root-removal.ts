@@ -74,10 +74,12 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     through: string,
     expected: FileIdentity,
     device: bigint,
-    inspect = false,
+    inspect: boolean | 'devices' = false,
     beforeDelete?: (relativePath?: string) => Promise<void>,
     relative = '',
   ): Promise<void> {
+    // The 'devices' pre-pass of a continued walk looks at folders only: a file is never a mount.
+    if (inspect === 'devices' && expected.kind !== 'directory') return;
     if (await heldMember(scope, expected)) refuse('fenced');
     if (expected.kind !== 'directory') {
       if (!inspect) {
@@ -124,10 +126,11 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     name: string,
     expected: FileIdentity,
     device: bigint,
-    inspect = false,
+    inspect: boolean | 'devices' = false,
     beforeDelete?: (relativePath?: string) => Promise<void>,
     relative = '',
   ): Promise<void> {
+    if (inspect === 'devices' && expected.kind !== 'directory') return;
     if (await heldMember(scope, expected)) refuse('fenced');
     if (expected.kind !== 'directory') {
       if (!inspect) {
@@ -198,8 +201,16 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       return result;
     }
     // Inspect the entire tree first: a known mount must not cost even an earlier sibling's contents.
-    if (expectedIdentity !== undefined && resumed !== true)
-      await removeWithinHeld(scope, steps, removal, leaf, identity, identity.device, true);
+    if (expectedIdentity !== undefined)
+      await removeWithinHeld(
+        scope,
+        steps,
+        removal,
+        leaf,
+        identity,
+        identity.device,
+        resumed === true ? 'devices' : true,
+      );
     await removeWithinHeld(scope, steps, removal, leaf, identity, identity.device, false, beforeDelete);
     if (expectedIdentity !== undefined && (await removal.lstat(leaf).catch(error => heldFailure(error))) !== undefined)
       refuse('changed');
@@ -286,8 +297,8 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         if (result === 'deleted') await removed(scope, identity);
         return result;
       }
-      if (expectedIdentity !== undefined && resumed !== true)
-        await removeWithin(scope, through, identity, identity.device, true);
+      if (expectedIdentity !== undefined)
+        await removeWithin(scope, through, identity, identity.device, resumed === true ? 'devices' : true);
       await removeWithin(scope, through, identity, identity.device, false, beforeDelete);
       if (expectedIdentity !== undefined && (await scope.fs.identity(through)) !== undefined) refuse('changed');
       if (expectedIdentity !== undefined) await folder.sync();

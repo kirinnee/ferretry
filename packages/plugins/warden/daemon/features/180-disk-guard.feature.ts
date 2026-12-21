@@ -10,7 +10,7 @@ export default {
       tidy: () => host.tidy?.(),
       enabled: async () => {
         const config = await currentConfig();
-        return config.enabled && config.mayActAlone.closeLeftovers;
+        return config.enabled && config.mayActAlone.cleanUpWorktrees;
       },
       kept: async () => await late.service.blessedOwners(),
       record: (folder, result) => kernel.log.info('warden.work_folder', { folder, ...result }),

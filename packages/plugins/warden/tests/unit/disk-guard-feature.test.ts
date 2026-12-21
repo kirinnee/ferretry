@@ -51,7 +51,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
       }),
     },
     nowMs: () => now,
-    currentConfig: async () => ({ enabled: true, mayActAlone: { closeLeftovers: true } }),
+    currentConfig: async () => ({ enabled: true, mayActAlone: { cleanUpWorktrees: true } }),
     late: { service: { blessedOwners: async () => new Set(kept ? ['ended'] : []) } },
     boundedHold: async (value: Promise<string | undefined>) => await value,
     ladderHeld: async () => {
@@ -97,7 +97,7 @@ test('an older host with no Tidy does nothing on the hourly tick', async () => {
       },
     },
     host: {},
-    currentConfig: async () => ({ enabled: true, mayActAlone: { closeLeftovers: true } }),
+    currentConfig: async () => ({ enabled: true, mayActAlone: { cleanUpWorktrees: true } }),
   } as unknown as WardenContext;
   feature.register(context).arm!(() => false);
   tick!();
@@ -140,7 +140,7 @@ test('an unreadable blessing list is not an empty one: nothing moves and the tic
         },
       }),
     },
-    currentConfig: async () => ({ enabled: true, mayActAlone: { closeLeftovers: true } }),
+    currentConfig: async () => ({ enabled: true, mayActAlone: { cleanUpWorktrees: true } }),
     late: {
       service: {
         blessedOwners: async () => {
@@ -154,5 +154,42 @@ test('an unreadable blessing list is not an empty one: nothing moves and the tic
   await flush();
   expect(trashes).toBe(0);
   expect(warns).toBe(1);
+  await armed.drain!();
+});
+test.each([
+  ['its own switch is off (closing leftover browsers is on)', { closeLeftovers: true, cleanUpWorktrees: false }],
+  ['only the leftover-browser switch is set', { closeLeftovers: true }],
+])('the hourly cleanup does nothing when %s', async (_why, mayActAlone) => {
+  let tick: (() => void) | undefined;
+  let reads = 0;
+  const context = {
+    kernel: {
+      clock: {
+        every: (_duration: number, callback: () => void) => {
+          tick = callback;
+          return () => {};
+        },
+      },
+      log: { info: () => {}, warn: () => {} },
+    },
+    ferrets: {
+      worktreeTrashCandidates: async () => {
+        reads++;
+        return [];
+      },
+      purgeTrashed: async () => {
+        reads++;
+      },
+    },
+    host: {
+      tidy: () => ({ trashReady: async () => true, trashMergedWorktree: async () => ({ trashed: true, reason: 'x' }) }),
+    },
+    currentConfig: async () => ({ enabled: true, mayActAlone }),
+    late: { service: { blessedOwners: async () => new Set<string>() } },
+  } as unknown as WardenContext;
+  const armed = feature.register(context).arm!(() => false);
+  tick!();
+  await flush();
+  expect(reads).toBe(0);
   await armed.drain!();
 });

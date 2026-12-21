@@ -4,7 +4,12 @@ import type {
   RemovedWorktree,
   WorktreeRemovalDecision,
 } from '../worktrees.ts';
-import type { TrashWorktreeRequest, TrashedWorktree, WorktreeTrashCandidate } from '../worktree-trash.ts';
+import type {
+  TrashAuthorization,
+  TrashWorktreeRequest,
+  TrashedWorktree,
+  WorktreeTrashCandidate,
+} from '../worktree-trash.ts';
 
 /** Worktree lifecycle through the same service as the HTTP routes; grants belong to the caller. */
 export interface WorktreesApi {
@@ -12,10 +17,11 @@ export interface WorktreesApi {
   worktreeTrashCandidates?(): Promise<readonly WorktreeTrashCandidate[]>;
   checkWorktreeTrash?(path: string): Promise<WorktreeRemovalDecision>;
   /** Automatic path only: retains every file for seven days, preserving Git's registration and branch. */
-  trashWorktree?(request: TrashWorktreeRequest): Promise<TrashedWorktree>;
+  trashWorktree?(request: TrashWorktreeRequest, authorized: TrashAuthorization): Promise<TrashedWorktree>;
   listTrashed?(): Promise<readonly TrashedWorktree[]>;
   restoreWorktree?(path: string): Promise<void>;
-  purgeTrashed?(): Promise<void>;
+  /** Deletes trash older than seven days in bounded chunks; `authorized` is asked before each one. */
+  purgeTrashed?(authorized: TrashAuthorization): Promise<void>;
   /** Read-only: never settles registry intents or changes a checkout. Missing evidence refuses removal. */
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   /** Re-proves identity and occupancy through the existing managed/adopted removal path. */

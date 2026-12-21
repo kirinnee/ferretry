@@ -64,6 +64,8 @@ export const WardenMayActAloneSchema = z.strictObject({
   failover: z.boolean(),
   stop: z.boolean(),
   closeLeftovers: z.boolean(),
+  /** The hourly cleanup of ended, merged worktrees (seven-day trash, then purge). A rule, never a verdict; off by default. */
+  cleanUpWorktrees: z.boolean(),
   /** The stuck ladder's last step (S3): stop a ferret that answered neither a nudge nor an interrupt. A rule, never a verdict. */
   kill: z.boolean(),
 });
@@ -219,6 +221,7 @@ export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
     failover: true,
     stop: false,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
   jevActs: DEFAULT_WARDEN_JEV_ACTS,

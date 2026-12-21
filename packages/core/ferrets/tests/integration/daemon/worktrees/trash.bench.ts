@@ -314,11 +314,14 @@ try {
   const tidy = host.provided(FerretsPort, 'tidy');
   const reviewed = await tidy.checkWorktreeTrash!(row.path);
   assert(reviewed.reviewedIdentity !== undefined && reviewed.head !== undefined);
-  await tidy.trashWorktree!({
-    path: row.path,
-    expectedHead: reviewed.head,
-    expectedIdentity: reviewed.reviewedIdentity,
-  });
+  await tidy.trashWorktree!(
+    {
+      path: row.path,
+      expectedHead: reviewed.head,
+      expectedIdentity: reviewed.reviewedIdentity,
+    },
+    async () => true,
+  );
   await host.clock.advance(7 * 86_400_000);
   // Restart immediately before the measurement; do not time a purge whose live roster was warmed by review.
   host = await host.restart();
@@ -329,7 +332,7 @@ try {
   console.log(JSON.stringify({ restartedRoster: restarted, recentArchived: archived }));
   measuring = true;
   startedAt = performance.now();
-  await port.purgeTrashed!();
+  await port.purgeTrashed!(async () => true);
   const endedAt = performance.now();
   assert(queued !== undefined);
   await queued;

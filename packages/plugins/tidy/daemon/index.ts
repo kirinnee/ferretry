@@ -63,7 +63,7 @@ export default implementDaemon(manifest, {
       provides: {
         tidy: {
           trashReady: async () => worktrees.ready(),
-          trashMergedWorktree: path => worktrees.trashMergedWorktree(path),
+          trashMergedWorktree: (path, authorized) => worktrees.trashMergedWorktree(path, authorized),
           totals: async (): Promise<TidyTotals> => {
             const kept = await kernel.state.read(HousekeepingFile);
             const value = kept.ok ? kept.value : undefined;

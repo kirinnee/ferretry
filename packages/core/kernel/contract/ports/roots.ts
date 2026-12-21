@@ -486,9 +486,9 @@ export interface RootHandle {
       readonly beforeDelete?: (relativePath?: string) => Promise<void>;
       /**
        * Identity-bound removal that CONTINUES one whose whole tree was already inspected (a long purge that gave way to the
-       * queue and reopens from the root): the up-front inspection of everything left is skipped, because repeating it every
-       * chunk costs the square of the tree. Each folder is still proven the same device and each entry still judged as it
-       * is reached, and `beforeDelete` still vetoes every unlink.
+       * queue and reopens from the root). The full inspection is replaced by a cheaper DEVICE-ONLY pass over what is left
+       * (each folder judged, no file fenced-checked): a folder on another device refuses the whole call with nothing unlinked. Each
+       * entry is still judged as it is reached and `beforeDelete` still vetoes every unlink.
        */
       readonly resumed?: true;
     },
