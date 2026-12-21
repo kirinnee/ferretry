@@ -38,6 +38,7 @@ import {
   type WardenSweepSettings,
   wardenEscalationSourceRef,
 } from '../../daemon/lib/index.ts';
+import type { WardenInboxFix } from '../../daemon/lib/inbox-fix.ts';
 import { type AutoMoveBasePorts, OwnerSink, type ReviveBasePorts, type SweepTally } from './proof/owner-sink.ts';
 
 /**
@@ -271,6 +272,8 @@ export function harness(
     readonly stuckInput?: WardenStuckInputPort;
     /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. The harness wraps its `add` like `stuckInput`'s. */
     readonly stuckInbox?: WardenStuckInboxPort;
+    /** The fix for the screen behind a stuck queue (`inbox-fix.ts`), built over fake ports by the test. */
+    readonly inboxFix?: WardenInboxFix;
     /** Why the machine board refuses the orphan item, as the Agenda says it, read at each sync; `undefined`: it takes it. */
     readonly itemRefusal?: () => string | undefined;
     /** Make the Agenda refuse to close a per-card ask an earlier Warden left on a ferret's board. */
@@ -535,6 +538,7 @@ export function harness(
     ...(options.stuckInput === undefined
       ? {}
       : { stuckInput: noticed(options.stuckInput, 'warden:input-stuck', sink) }),
+    ...(options.inboxFix === undefined ? {} : { inboxFix: options.inboxFix }),
     ...(options.stuckInbox === undefined
       ? {}
       : { stuckInbox: noticed(options.stuckInbox, 'warden:inbox-stuck', sink) }),

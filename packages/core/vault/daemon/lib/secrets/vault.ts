@@ -16,7 +16,12 @@
 
 import type { Clock } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
-import { MAX_SECRETS_PER_DAEMON, type SecretName, type SecretSummary } from '../../../contract/index.ts';
+import {
+  MAX_SECRETS_PER_DAEMON,
+  parseScopedKey,
+  type SecretName,
+  type SecretSummary,
+} from '../../../contract/index.ts';
 
 import { KeyedMatcher } from './keyed-matcher.ts';
 import { sealedIdentity } from './sealed-identity.ts';
@@ -48,14 +53,27 @@ function requireCipherMatch(document: SecretVaultDocument, algorithm: string): S
   return document;
 }
 
-/** Name and timestamps, sorted by name so a listing is stable between reads. */
-function summaries(document: SecretVaultDocument): readonly SecretSummary[] {
-  return (
-    Object.entries(document.entries)
+/**
+ * Name and timestamps, sorted by name so a listing is stable between reads. The MACHINE's secrets only unless `scoped`:
+ * a project's or a ferret's secret is not one a plugin's `names()` or a machine `has` may report, and its key is never a name.
+ */
+function summaries(document: SecretVaultDocument, scoped = false): readonly SecretSummary[] {
+  return Object.entries(document.entries)
+    .flatMap(([key, entry]) => {
+      const parsed = parseScopedKey(key);
+      if (parsed === undefined || (!scoped && parsed.target.scope !== 'machine')) return [];
       // The instants rest as the clock wrote them; the listing hands them back as the instants they are.
-      .map(([name, entry]) => ({ name, createdAt: entry.createdAt as Instant, updatedAt: entry.updatedAt as Instant }))
-      .sort((left, right) => left.name.localeCompare(right.name))
-  );
+      return [
+        {
+          name: parsed.name,
+          createdAt: entry.createdAt as Instant,
+          updatedAt: entry.updatedAt as Instant,
+          ...(parsed.target.scope === 'machine' ? {} : { scope: parsed.target.scope, scopeId: parsed.target.id }),
+          ...(entry.kept === true ? { kept: true as const } : {}),
+        },
+      ];
+    })
+    .sort((left, right) => left.name.localeCompare(right.name));
 }
 
 /** Which entries the store holds, by name, seal nonce and ciphertext: every write draws a fresh nonce, so any change moves it. */
@@ -88,9 +106,43 @@ export class SecretDirectory {
     private readonly clock: Clock,
   ) {}
 
-  /** What this daemon holds. Raises `SecretStoreError` when it cannot tell — never an empty list. */
+  /** What this MACHINE holds. Raises `SecretStoreError` when it cannot tell — never an empty list. */
   async list(): Promise<readonly SecretSummary[]> {
     return summaries(await this.document());
+  }
+
+  /** Every secret this daemon holds at every scope (the owner's screen and `fy secret ls`), each naming its scope. */
+  async listAll(): Promise<readonly SecretSummary[]> {
+    return summaries(await this.document(), true);
+  }
+
+  /** The owner taps Keep on a ferret's secret: it outlives the ferret. Nothing is opened. `false` when there is none. */
+  async keep(key: SecretName): Promise<boolean> {
+    return await this.inTurn(async () => {
+      const document = await this.document();
+      const entry = document.entries[key];
+      if (entry === undefined || parseScopedKey(key)?.target.scope !== 'ferret') return false;
+      await this.store.write({ ...document, entries: { ...document.entries, [key]: { ...entry, kept: true } } });
+      return true;
+    });
+  }
+
+  /** A ferret ended: its secrets go with it, except the ones the owner kept. Answers how many it removed. */
+  async dropFerret(ferret: string): Promise<number> {
+    return await this.inTurn(async () => {
+      const document = await this.document();
+      const gone = Object.entries(document.entries).filter(([key, entry]) => {
+        const parsed = parseScopedKey(key);
+        return parsed?.target.scope === 'ferret' && parsed.target.id === ferret && entry.kept !== true;
+      });
+      if (gone.length === 0) return 0;
+      const doomed = new Set(gone.map(([key]) => key));
+      await this.store.write({
+        ...document,
+        entries: Object.fromEntries(Object.entries(document.entries).filter(([key]) => !doomed.has(key))),
+      });
+      return gone.length;
+    });
   }
 
   /**
@@ -221,6 +273,8 @@ export class SecretDirectory {
       ...(await this.cipher.seal(name, value)),
       createdAt: existing?.createdAt ?? at,
       updatedAt: at,
+      // Replacing a kept ferret secret's value keeps it kept: Keep is the owner's word about the secret, not the value.
+      ...(existing?.kept === true ? { kept: true as const } : {}),
     };
     await this.store.write({ ...document, entries: { ...document.entries, [name]: sealed } });
     return {

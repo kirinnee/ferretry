@@ -20,7 +20,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   sent leaves the same `agent.prompted` audit record a typed send does.
 - **Speaker lock (chat streams, owner order 2026-12-15).** The call locks onto whoever starts it: the machine learns that
   voice from the first 3 s of voiced speech after Talk (a voiceprint in memory only, never written, logged or sent, gone
-  when the stream ends). It judges **windows, not turns**: the open turn is embedded in 1.5 s windows every 0.75 s while the
+  when the stream ends — except that a stream's print is kept in memory for the SAME device and the SAME voice-mode session for 10 minutes, so the next stream the session opens (a lost link, a class change) starts locked instead of learning again; a new session, another device or a lapsed lease learns afresh, and the daemon's restart drops it). It judges **windows, not turns**: the open turn is embedded in 1.5 s windows every 0.75 s while the
   person talks, each labelled `me` (cosine >= 0.40), `other` (< 0.30) or `unsure` (between; it takes its neighbours' label), so
   a TV that never stops cannot merge with the person into one turn that passes. Once locked, an `other` window counts as
   silence for the pause that ends a turn (except in a turn that began over the reply: the reply heard back is another voice too, and ending that turn early would delay the live words the page cuts the reply on — the lock filters only what is SENT, never the open turn's live words), and only the words (by the engine's word times) that fall in the caller's windows are
@@ -80,7 +80,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Up: a constant unit every 40 ms** — the Opus area (one packet, zero padded), then the control slot: a control byte (`none`,
   `muted`, `unmuted`, `end`), the newest nonce echoed (8 bytes), the packet's length and, from a page on the audio timeline, the `heard` mark (1: the unit was captured while the page's reply was in its player or paused there; anything but 0 or 1 is a protocol error). A mute or silence is the phone encoding
   zeros (the encoder runs in the microphone, so a muted sample never reaches it), and an empty packet that is not an `end` is a protocol error. More than
-  1.25× the nominal rate over 5 s is closed (1008). **An `end` waits its turn, while the socket stays open:** it goes through the same line as the audio, so an `end` that arrives with decodes still pending ends the stream only after every unit sent before it has been decoded and counted. The phone's own End does not rely on that: it sends `end` and closes the socket straight away, and a close finishes the stream at once, so a decode still pending is dropped. What protects the person's words is the phone's drain: a class switch ends the stream only after the machine's `scanned` has reached the units sent (see [voice-mode.md](voice-mode.md)). The units sent after that snapshot, about 200 ms plus the round trip, are not scanned into a turn either way.
+  1.25× the nominal rate over 5 s is closed (1008): **one rule: the units received never pass the units real time could have sent since the first one (one per 40 ms) plus 5 s of units (125)**. A source that never gets ahead of real time is admitted for ever, however its tunnel stalls, trickles and catches up (it can only deliver what the phone really sent); one that does runs out of slack: twice real time in about 5 s, 1.2x in about 25 s. **An `end` waits its turn, while the socket stays open:** it goes through the same line as the audio, so an `end` that arrives with decodes still pending ends the stream only after every unit sent before it has been decoded and counted. The phone's own End does not rely on that: it sends `end` and closes the socket straight away, and a close finishes the stream at once, so a decode still pending is dropped. What protects the person's words is the phone's drain: a class switch ends the stream only after the machine's `scanned` has reached the units sent (see [voice-mode.md](voice-mode.md)). The units sent after that snapshot, about 200 ms plus the round trip, are not scanned into a turn either way.
 - **The machine decodes in the voice host, never in `fyd`'s main thread.** Each stream has an `opus` channel of the Voice host
   ([host.md](host.md)), on its real-time lane, running the pinned libopus (opusscript 0.1.1, libopus 1.4, WebAssembly): the
   stream copies bytes and never decodes. A stream that never hears speech or a reply never starts it. A codec that stops ends the
@@ -99,13 +99,18 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   frame is padding); a stream that did not ask for it has the same unit with an empty area.
 - **Back-pressure on the down side.** The machine queues at most **2 s of reply audio** on the socket (read from its own
   `bufferedBytes()`); beyond that, synthesis pauses until it drains. A line that has started is never dropped.
-- **Which class, and when it changes.** The class is the device's link class (the rule is Connections' RTT and slow-link mode,
-  read through `currentLinkClass`; this feature adds no threshold of its own): clean → `clean`, A → `a`, B → the phone. A class changes
-  **only on a fixed 10 s timer boundary** (never when a turn ends, so open and close times say nothing of when anyone stopped
-  talking), and a turn in flight at a boundary settles first (the change waits for the next one). **A switch drains before it closes:** the boundary only decides; the old stream is ended and the new one opened once the machine has looked at every unit sent by the boundary (`scanned`), no turn is in flight and no line of its voice is playing, bounded by `SWITCH_WAIT_MS` (30 s), after which the switch is given up, never forced, and the next boundary asks again. A reopened stream starts with its own counts (the old stream's `scanned` never stands in for it). Down is the next boundary, up needs
-  **60 s** of a steadily better link, and a loop that went to the phone because of the link comes back the same way (B → A after 60 s
-  reopens the machine stream, with the same session). **The backlog trigger**: units sent minus `scanned`, while the machine is
-  idle, above 50 (2 s of audio) for 5 s means the link is not carrying the stream: clean steps down to A, A hands the loop to the phone.
+- **Which class, and when it changes.** A call opens in **clean** and stays in one class (owner call 2026-12-20: a class change reopens the
+  stream and class A's 16 kbps reply sound is a different-sounding voice); only the person's always-on slow-link mode opens in `a`. The
+  class is asked again only on a **fixed 10 s timer boundary** (never when a turn ends, so open and close times say nothing of when anyone
+  stopped talking), and a turn in flight at a boundary settles first. It steps down to `a` **once**, and only after the link has failed to
+  carry the stream for **60 s without a break** (Connections' reading worse than clean, or the backlog trigger, at every boundary of
+  that time; the rule is read through `currentLinkClass`, this feature adds no threshold of its own); it **never steps back up**, and the
+  Talk button says "Slow connection: lower sound quality." once it has stepped down. **A switch drains before it closes:** the boundary only
+  decides; the old stream is ended and the new one opened once the machine has looked at every unit sent by the boundary (`scanned`), no
+  turn is in flight and no line of its voice is playing, bounded by `SWITCH_WAIT_MS` (30 s), after which the switch is given up, never
+  forced, and the wait starts over. A reopened stream starts with its own counts (the old stream's `scanned` never stands in for it).
+  **The backlog trigger**: units sent minus `scanned`, while the machine is idle, above 50 (2 s of audio) for 5 s means the link is not
+  carrying the stream; it counts toward the 60 s only while it holds at every boundary.
 - **The pause and the send (owner decision O1: no countdown).** Silero VAD finds the voice; a silence ends the turn: **1.0 s in voice mode (`quick`, the default for a `chat` start; owner decision D1 of the voice conversation plan)**, 1.5 s for Talk to test (`normal`), `thinker` 2.5 s (a start that names a style always wins; the numbers are **guesses**, tuned from unit 5's numbers). A turn also ends at 120 s, whatever the voice
   is doing. The final decode starts **0.3 s after the last word**, not at the pause: a turn of at most 5 s is decoded in the pause, and
   the pause uses that result when no voice came back (voice that did outdates it, and the whole turn is decoded again).

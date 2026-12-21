@@ -74,3 +74,12 @@ test('an uncertain move names its batch and exits nonzero without calling the mo
   expect(output.join('')).toContain('/work/.fy-trash/batch');
   expect(output.join('')).not.toContain('Refused');
 });
+
+test('fy rm takes -r and -f, from habit, and says they are not needed', async () => {
+  const { default: actions } = await import('../../manifest/actions/91-trash.actions.ts');
+  const rm = actions.cli?.find(entry => entry.verb === 'rm <paths...>');
+  const flags = rm?.options?.map(option => [option.flag, option.help]);
+  expect(flags).toContainEqual(['-r', 'accepted, not needed']);
+  expect(flags).toContainEqual(['-f', 'accepted, not needed']);
+  expect(flags).toContainEqual(['-rf', 'accepted, not needed']);
+});

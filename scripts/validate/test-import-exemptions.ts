@@ -224,6 +224,16 @@ const ROWS: readonly Row[] = [
     toPkg.name === '@ferretry/core-ferrets' &&
     /\/ferrets\/tail\/lib\/mirror\.ts$/u.test(edge.specifier),
 
+  // A send to a ferret just moved onto another Claude login is proved through the REAL mailbox and conversation halves over the
+  // REAL Claude Code harness: only the harness's own transcript read can show the mailbox's first look finds the message in the
+  // copy the move resumed. Only that one Conversation test may reach exactly two Claude Code adapters: the harness and its pane directory.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    edge.from.endsWith('/conversation/tests/integration/daemon/moved-ferret-send.test.ts') &&
+    toPkg.name === '@ferretry/plugin-claude-code' &&
+    /\/claude-code\/daemon\/adapters\/(claude-harness|tmux-pane)\.ts$/u.test(edge.specifier),
+
   // The exemptions named in their own files, each with its own reason.
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),

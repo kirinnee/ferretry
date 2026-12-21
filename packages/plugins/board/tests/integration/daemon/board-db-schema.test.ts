@@ -120,7 +120,7 @@ test('the dropped index holds only a dropped public live card, per stored lane, 
 
 // An existing board.sqlite holds a prefix of this list and builds only the CREATEs appended after it (a CREATE INDEX over a big
 // table is built one statement at a time after open). Train 6d's `tasks_work_assignee` is the last statement of the released list;
-// Perf B's `tasks_closed_count` comes after it, Asks' `tasks_topic_ask` after that, the later features (E20b, E3') after that, and nothing is ever inserted before any.
+// Perf B's `tasks_closed_count` comes after it, Asks' `tasks_topic_ask` after that, the later features (E20b, E3', E6h-v2) after that, and nothing is ever inserted before any. A later feature may also add a column (E6h-v2's `tasks.intent`).
 test('the released list ends at the work-assignee index, Asks’ topic index is appended after it and later features come after both', () => {
   const at = (needle: string) => BOARD_DB_SCHEMA.findIndex(statement => statement.includes(needle));
   expect(at('CREATE INDEX tasks_work_assignee')).toBeGreaterThan(at('CREATE INDEX tasks_dropped'));
@@ -130,5 +130,7 @@ test('the released list ends at the work-assignee index, Asks’ topic index is 
   expect(at('CREATE INDEX card_events_at')).toBeGreaterThan(at('CREATE INDEX tasks_topic_ask'));
   expect(at('CREATE TABLE work_spec_versions')).toBeGreaterThan(at('CREATE INDEX tasks_topic_ask'));
   for (const statement of BOARD_DB_SCHEMA.slice(at('CREATE INDEX tasks_work_assignee')))
-    expect(statement.trimStart()).toMatch(/^CREATE\s+(TABLE|(UNIQUE\s+)?INDEX|VIEW|TRIGGER)\b/i);
+    expect(statement.trimStart()).toMatch(
+      /^(CREATE\s+(TABLE|(UNIQUE\s+)?INDEX|VIEW|TRIGGER)|ALTER\s+TABLE\s+\w+\s+ADD\s+COLUMN)\b/i,
+    );
 });

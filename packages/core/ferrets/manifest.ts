@@ -1,6 +1,6 @@
 import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort, HostRevoked } from '@ferretry/core-gate/contract';
-import { VaultPort } from '@ferretry/core-vault/contract';
+import { SecretScopes, VaultPort } from '@ferretry/core-vault/contract';
 import { type ConfigDef, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
@@ -136,7 +136,13 @@ export default definePlugin({
       { hook: FerretSignal },
       { hook: FerretWake },
     ],
-    takes: [{ hook: Bearers, key: 'ferret' }, { hook: AgendaContext, key: 'ferrets' }, { hook: SyncObjects }],
+    takes: [
+      { hook: Bearers, key: 'ferret' },
+      { hook: AgendaContext, key: 'ferrets' },
+      // The Vault asks which project a ferret was started in, to resolve project secrets for it (`SecretScopes`).
+      { hook: SecretScopes, key: 'ferrets' },
+      { hook: SyncObjects },
+    ],
   },
   /** A ferret may change its own model, effort and fast mode (docs/launch-settings.md): every ferret, lead or helper, either harness. */
   instructions: [{ id: 'ferret-settings', text: 'instructions/ferret-settings.md', when: { role: 'any' } }],

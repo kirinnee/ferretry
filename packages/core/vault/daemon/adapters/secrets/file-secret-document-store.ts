@@ -133,6 +133,7 @@ export function parseVaultDocument(raw: string): SecretVaultDocument {
       ciphertext: fields.ciphertext,
       createdAt: fields.createdAt,
       updatedAt: fields.updatedAt,
+      ...(fields.kept === true ? { kept: true as const } : {}),
     };
   }
   return { format: 1, cipher: candidate.cipher, entries: sealed };
