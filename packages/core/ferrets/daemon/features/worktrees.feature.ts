@@ -82,7 +82,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         if ((old || (ownersOnly && ended)) && !owners.includes(row.id)) continue;
         const summary = await f.archivedSummary(row.id);
         if (summary === undefined) {
-          if (!old) return undefined;
+          if (!old || owners.includes(row.id)) return undefined;
           continue;
         }
         all.push(summary);

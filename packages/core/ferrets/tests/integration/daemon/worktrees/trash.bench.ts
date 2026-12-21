@@ -82,10 +82,13 @@ function observedRoot(name: string, root: RootHandle): RootHandle {
 const register = worktreesFeature.register;
 worktreesFeature.register = ctx => {
   const contribution = register(ctx);
-  diagnostics = async () => ({
-    complete: await ctx.service.rosterComplete(),
-    archived: ctx.registry.lineage.archivedRows().length,
-  });
+  diagnostics = async () => {
+    await ctx.ready();
+    return {
+      complete: await ctx.service.rosterComplete(),
+      archived: ctx.registry.lineage.archivedRows().length,
+    };
+  };
   seedArchived = async (ids, owner, endedAt) => {
     assert(await ctx.service.rosterComplete());
     const template = ctx.registry.lineage.get(owner);
