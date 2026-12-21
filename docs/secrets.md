@@ -3221,3 +3221,45 @@ command is not on the list the value reaches the tool's own output with only the
 in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
+
+## npm and docker: the account's token in one program (W3-3a: `accounts`)
+
+**What it is.** A ferret runs `fy account run npm -- publish` or `fy account run docker --registry ghcr.io -- push ghcr.io/me/app`
+and it works with the owner's registry token, while the token is in no file the ferret can read, not in its environment, not in
+an argument, not in the answer. The token is the password of an **API key** account (W3-1) whose site is the registry host
+(`registry.npmjs.org`, `ghcr.io`, `index.docker.io`, …). The design row is "npm, docker — Token from the account, in that one
+program — 0 after setup" on `ferretry-secrets.pages.dev/sign-in/`.
+
+**Who decides.** The account's switch, with the same verdicts as every other ferret use of an account: **Use automatically**
+runs silent; **Ask first** raises one just-in-time request per ferret (the call answers `waiting` with the request id; call
+again after the owner says yes); **Never** refuses in words and reads nothing. A registry that is not on any API-key account's
+sites is refused (`no saved account for that registry`), so the account's site list is the check on where the token may go.
+
+**npm.** The daemon makes a private run folder and writes a user npmrc that holds `//<registry>/:_authToken=${NPM_TOKEN_0}`
+(a reference, never the value). npm runs as the daemon's own child (the real `npm`, found outside the state home and bound by
+the kernel to its file identity, re-checked just before it runs) with `NPM_CONFIG_USERCONFIG` pointing at that file and the
+token only in **that child's** environment. Output is masked.
+
+**docker.** The run folder holds `docker/config.json` with `credHelpers: { "<registry>": "ferretry" }` and **no `auths`**, and a
+`docker-credential-ferretry` helper first on that child's `PATH`. The helper answers `get` only, by calling
+`fy account registry-credential`, which asks the daemon with a **one-run nonce** that sits in that docker child's environment.
+The daemon answers a nonce **only** for its own registry, **once**, **while** the pid it was bound to lives and the run has not
+ended; any other call, a reused, unknown or dead nonce, answers the same refusal. `store`, `erase` and `list` are refused, so a
+`docker login` by a ferret never writes a credential.
+
+**What a ferret cannot pass.** Arguments that move the token elsewhere are refused by name: npm `--registry`, `--userconfig`,
+`--globalconfig`, `--config`, `config`, `login`, `adduser`, `logout`, `token`; docker `login`, `logout`, `context`, `config`,
+`--config`, `-H`/`--host`, `-c`/`--context`, `--tls*`. The registry is named with `--registry` on `fy account run`, not to the program.
+
+**Audit.** One `agent.tool` record per run: the ferret, the account **id**, the tool, the registry and the outcome. Never a value.
+
+**Declared gaps (read before relying on this).**
+
+- _Use, never read has the same edge as `sudo`._ While the program runs, a same-user process (a ferret) can read that child's
+  environment and its nonce, exactly as "Only in one program" already says. The program's own scripts also see the token:
+  an npm lifecycle script (`prepublish`) or a Dockerfile `RUN` that the ferret wrote runs with it (for npm) or can be sent to
+  a registry the ferret named (docker).
+- _A proven docker run sends the token to the registry the ferret named._ The check is the account's site list, not the image name.
+- The program runs from its own empty folder: name paths absolutely (`npm publish /abs/pkg`, `docker build /abs/ctx`).
+- The helper reaches the daemon through the machine's own `fy` client (`FY_HOME`); a nonce is the only authority it carries.
+- Ask first's request is worded for a browser sign-in ("in browser profile registry") until the request card learns this use.

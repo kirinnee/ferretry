@@ -227,7 +227,10 @@ describe('fy account verbs', () => {
 
   it('should declare exactly the verbs the manifest declares under fy account', () => {
     const { verbs } = rig();
-    const declared = manifest.actions.cli.map(verb => verb.verb as string).filter(verb => verb.startsWith('account '));
+    // `account run` and `account registry-credential` are the registry verbs (W3-3a, cli/lib/registry-run.ts), not these controllers'.
+    const declared = manifest.actions.cli
+      .map(verb => verb.verb as string)
+      .filter(verb => verb.startsWith('account ') && !['account run', 'account registry-credential'].includes(verb));
     should([...declared].sort()).eql(Object.keys(verbs).sort());
   });
 });

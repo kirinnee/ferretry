@@ -500,6 +500,24 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
       }),
+      // `fy account run npm|docker` (W3-3a): a ferret runs the program with an api-key account's registry token; the docker helper
+      // asks for it with a one-run nonce, which is its credential. Neither answers a value except the helper, to a live nonce.
+      route('POST /v1/account-run', {
+        minimum: 'operator',
+        caller: 'any',
+        consultsGrants: true,
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/account-run/credential', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: { none: 'answers one live run nonce for its own registry, once; otherwise a refusal that says nothing' },
+      }),
       route('POST /v1/sign-in-grants/:ask/answer', {
         minimum: 'operator',
         caller: 'person',
@@ -1006,6 +1024,24 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
+      verb('account run', {
+        summary: 'run npm or docker with the registry token of an API-key account: fy account run npm -- publish',
+        args: [
+          { name: 'tool', help: 'npm or docker' },
+          { name: 'args', help: "the program's own arguments, after --", variadic: true },
+        ],
+        options: [
+          {
+            flag: '--registry <host>',
+            help: "the registry host, one of the account's sites (default: the tool's own)",
+          },
+        ],
+      }),
+      verb('account registry-credential', {
+        summary: "the docker credential helper's call (docker-credential-ferretry get); needs a live run nonce",
+        args: [],
+        options: [],
+      }),
       verb('account ls', {
         default: true,
         summary: 'list the accounts, with their 2FA keys and sign-ins',
@@ -1234,6 +1270,15 @@ export default definePlugin({
       // "Signed-in accounts" under each browser identity in Settings › Browser (Browsers' contract/slots.ts): the graph's edges.
       panel(BROWSER_IDENTITY_ACCOUNTS_SLOT, { id: 'identity-accounts', order: 10 }),
     ],
+  },
+
+  // npm and docker run with an account's registry token in that child alone (W3-3a); the helper reads its nonce from the environment.
+  permissions: {
+    spawn: ['npm', 'docker'],
+    hostFacts: true,
+    which: true,
+    checkDirectory: true,
+    cliEnvReads: ['FY_REGISTRY_NONCE', 'PWD'],
   },
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
