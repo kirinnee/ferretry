@@ -139,7 +139,8 @@ export function ferretsByRow(
 export class RepoWorktreeLister {
   constructor(private readonly evidence: RepoWorktreeEvidence) {}
 
-  async list(commonDirectory: string): Promise<RepoWorktreeListResponse> {
+  /** `only` names one checkout: Git's list is still read whole, but only that row is inspected. */
+  async list(commonDirectory: string, only?: string): Promise<RepoWorktreeListResponse> {
     if (!isListableCommonDirectory(commonDirectory)) {
       throw new WorktreeError(
         'invalid_common_directory',
@@ -150,9 +151,15 @@ export class RepoWorktreeLister {
     const timer = new AbortController();
     const started = this.evidence.clock.nowMs();
     let inspecting = false;
-    const work = this.#list(commonDirectory, started, controller.signal, () => {
-      inspecting = true;
-    });
+    const work = this.#list(
+      commonDirectory,
+      started,
+      controller.signal,
+      () => {
+        inspecting = true;
+      },
+      only,
+    );
     const late = this.evidence.clock.sleep(REPO_LIST_BUDGET_MS, timer.signal).then(async () => {
       const error = new WorktreeError('verification_failed', 'the time allowed for this list ran out');
       controller.abort(error);
@@ -173,6 +180,7 @@ export class RepoWorktreeLister {
     started: number,
     signal: AbortSignal,
     ready: () => void,
+    only?: string,
   ): Promise<RepoWorktreeListResponse> {
     const all = await this.evidence.rows(commonDirectory, signal);
     const entries: WorktreeListEntry[] = [];
@@ -201,8 +209,9 @@ export class RepoWorktreeLister {
     signal.throwIfAborted();
     const verified = new Set<string>();
     ready();
+    const shown = only === undefined ? listed : listed.filter(entry => entry.path === only);
     const lives = await this.#inspect(
-      listed,
+      shown,
       commonDirectory,
       mainPath,
       records === undefined,
@@ -210,13 +219,13 @@ export class RepoWorktreeLister {
       signal,
       verified,
     );
-    const worktrees: RepoWorktreeRow[] = listed.map((entry, index) => ({
+    const worktrees: RepoWorktreeRow[] = shown.map((entry, index) => ({
       path: entry.path,
       main: entry.path === mainPath,
       bare: entry.bare,
       tracked: verified.has(entry.path) ? (tracked.get(path.resolve(entry.path)) ?? 'none') : 'none',
       live: lives[index] ?? gitFacts(entry, ['this row was not inspected']),
-      ...(standing === undefined ? {} : { ferrets: [...(standing.get(index) ?? [])] }),
+      ...(standing === undefined ? {} : { ferrets: [...(standing.get(listed.indexOf(entry)) ?? [])] }),
     }));
     return {
       commonDirectory,
