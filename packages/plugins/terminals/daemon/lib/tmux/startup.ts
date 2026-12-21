@@ -235,9 +235,20 @@ export function modelSwitchAction(pane: string, requested: string): StartupDialo
 }
 
 /**
+ * The ACTIVE confirm, read as ONE run of text: its lead sentence, then `1. Yes, switch to <model>` and `2. No, go back`,
+ * then at most the hint. A narrow pane wraps the lead, a row or the hint over several lines, so the lines after the title are
+ * joined with single spaces before they are matched — the same text at any width. The selection arrow before a row is
+ * optional (it moves), and the match is anchored at both ends: anything drawn after the hint or the last row breaks it.
+ */
+const MODEL_SWITCH_ACTIVE = new RegExp(
+  `^${MODEL_SWITCH_LEAD}\\b.*? (?:[>›❯»] )?1[.)] Yes, switch to \\S.*? (?:[>›❯»] )?2[.)] ${MODEL_SWITCH_NO}(?: enter to confirm [·•|-] esc to cancel)?$`,
+  'iu',
+);
+
+/**
  * Whether the "Switch model?" confirm is the ACTIVE modal, for whatever model: a watch for ITS model ends on another's.
  * The title alone is not proof: a transcript line quoting it above a ready composer is just text. The confirm is up only when
- * it is the live bottom of the pane — the title's own lead sentence, numbered rows, then nothing but the hint and box edges —
+ * it is the live bottom of the pane — everything after the title, wrapped or not, is its own lead, its two rows and the hint —
  * so a composer, a prompt or any other line drawn after the title means the confirm is not the thing the pane waits on.
  */
 export const modelSwitchShown = (pane: string): boolean => {
@@ -247,11 +258,12 @@ export const modelSwitchShown = (pane: string): boolean => {
     .map(line => line.replace(BOX_SIDES, ''));
   const title = lines.findLastIndex(line => line === MODEL_SWITCH_TITLE);
   if (title === -1) return false;
-  const rest = lines.slice(title + 1).filter(line => line !== '' && !BOX_EDGE.test(line));
-  if (!(rest[0] ?? '').startsWith(MODEL_SWITCH_LEAD)) return false;
-  const firstRow = rest.findIndex(line => NUMBERED_ROW.test(line));
-  if (firstRow === -1) return false;
-  return rest.slice(firstRow).every(line => NUMBERED_ROW.test(line) || MODEL_SWITCH_FOOTER.test(line));
+  const body = lines
+    .slice(title + 1)
+    .filter(line => line !== '' && !BOX_EDGE.test(line))
+    .join(' ')
+    .replace(/\s+/gu, ' ');
+  return MODEL_SWITCH_ACTIVE.test(body);
 };
 
 /** `❯ No, keep bypass permissions` — the auto-default nudge draws its rows with no numbers. */
