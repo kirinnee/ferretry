@@ -3,6 +3,7 @@ import should from 'should';
 import { type FrameOriginCdp, trustedFrameOrigin, frameDocument } from '../../../daemon/worker/frame-origin.ts';
 
 interface Frame {
+  readonly id?: string;
   readonly url: string;
   readonly securityOrigin: string;
   readonly urlFragment?: string;
@@ -11,7 +12,13 @@ interface Frame {
 
 const cdpOf = (root: Frame | 'fails'): FrameOriginCdp => {
   const node = (frame: Frame): unknown => ({
-    frame: { url: frame.url, securityOrigin: frame.securityOrigin, urlFragment: frame.urlFragment },
+    frame: {
+      id: frame.id ?? 'main',
+      loaderId: 'loader-' + (frame.id ?? 'main'),
+      url: frame.url,
+      securityOrigin: frame.securityOrigin,
+      urlFragment: frame.urlFragment,
+    },
     childFrames: frame.children?.map(node),
   });
   return {
@@ -29,17 +36,19 @@ describe("the browser's own security origin of a frame", () => {
     should(await trustedFrameOrigin(cdpOf(GITHUB))).eql('https://github.com');
   });
 
-  it("should answer a child frame's origin by its address, fragment included", async () => {
+  it("should answer a child frame's origin by its browser identity, fragment included", async () => {
     const root = {
       ...GITHUB,
-      children: [{ url: 'https://auth.example/frame', urlFragment: '#a', securityOrigin: 'https://auth.example' }],
+      children: [
+        { id: 'auth', url: 'https://auth.example/frame', urlFragment: '#a', securityOrigin: 'https://auth.example' },
+      ],
     };
-    should(await trustedFrameOrigin(cdpOf(root), 'https://auth.example/frame#a')).eql('https://auth.example');
+    should(await frameDocument(cdpOf(root), 'auth')).eql({ loaderId: 'loader-auth', origin: 'https://auth.example' });
   });
 
   it('should refuse a sandboxed document: its address names an origin the browser says it does not have', async () => {
-    const root = { ...GITHUB, children: [{ url: 'https://evil.example/x', securityOrigin: '://' }] };
-    should(await trustedFrameOrigin(cdpOf(root), 'https://evil.example/x')).eql('null');
+    const root = { ...GITHUB, children: [{ id: 'opaque', url: 'https://evil.example/x', securityOrigin: '://' }] };
+    should(await frameDocument(cdpOf(root), 'opaque')).equal(undefined);
     should(await trustedFrameOrigin(cdpOf({ url: 'https://evil.example/', securityOrigin: 'null' }))).eql('null');
   });
 
@@ -47,15 +56,13 @@ describe("the browser's own security origin of a frame", () => {
     should(await trustedFrameOrigin(cdpOf({ url: 'https://evil.example/', securityOrigin: 'https://github.com' }))).eql(
       'null',
     );
-    should(await trustedFrameOrigin(cdpOf(GITHUB), 'https://other.example/')).eql('null');
+    should(await frameDocument(cdpOf(GITHUB), 'other')).equal(undefined);
     should(await trustedFrameOrigin(cdpOf('fails'))).eql('null');
   });
 
-  it('should refuse two frames of one address that the browser gives different origins', async () => {
-    const same = { url: 'https://a.example/f', securityOrigin: 'https://a.example' };
-    const sandboxed = { url: 'https://a.example/f', securityOrigin: '://' };
-    should(await trustedFrameOrigin(cdpOf({ ...GITHUB, children: [same, sandboxed] }), same.url)).eql('null');
-    should(await trustedFrameOrigin(cdpOf({ ...GITHUB, children: [same, same] }), same.url)).eql('https://a.example');
+  it('should read only the main document for a clipboard, even when children share its address', async () => {
+    const sandboxed = { id: 'opaque', url: GITHUB.url, securityOrigin: '://' };
+    should(await trustedFrameOrigin(cdpOf({ ...GITHUB, children: [sandboxed] }))).equal(GITHUB.securityOrigin);
   });
 });
 

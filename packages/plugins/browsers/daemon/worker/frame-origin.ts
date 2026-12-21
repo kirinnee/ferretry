@@ -31,30 +31,12 @@ function addressOf(frame: TreeFrame): string {
   );
 }
 
-/**
- * The security origin of a document, taken from where a page CANNOT write it: the browser's own frame tree (DevTools
- * `Page.getFrameTree`), never `self.origin` / `window.origin`, which is `[Replaceable]` and which any page script (a
- * sandboxed one too) overwrites. `url` names the frame (the address Playwright reports for it); absent, it is the main
- * document. The answer is an origin ONLY when the browser's origin equals the origin of that frame's own address: a
- * sandboxed document (opaque origin), a frame whose address and origin differ, a frame that cannot be told apart from
- * another of the same address with a different origin, or one that is not in the tree all answer `null` (which the
- * Vault refuses on the card).
- */
-export async function trustedFrameOrigin(cdp: FrameOriginCdp, url?: string): Promise<string> {
+/** The main document's browser-owned security origin, for clipboard attribution. No child is ever selected by URL. */
+export async function trustedFrameOrigin(cdp: FrameOriginCdp): Promise<string> {
   const tree = (await cdp.send('Page.getFrameTree', {}).catch(() => undefined)) as { frameTree?: TreeNode } | undefined;
-  const frames = flatten(tree?.frameTree);
-  const root = frames[0];
-  if (root === undefined) return 'null';
-  const named = url === undefined ? [root] : frames.filter(frame => addressOf(frame) === url);
-  if (named.length === 0) return 'null';
-  const answers = new Set(
-    named.map(frame => {
-      const claimed = documentOrigin(frame.securityOrigin);
-      return claimed !== 'null' && claimed === originOfUrl(addressOf(frame)) ? claimed : 'null';
-    }),
-  );
-  const [only] = [...answers];
-  return answers.size === 1 && only !== undefined ? only : 'null';
+  const frame = tree?.frameTree?.frame;
+  const origin = documentOrigin(frame?.securityOrigin);
+  return frame !== undefined && origin !== 'null' && origin === originOfUrl(addressOf(frame)) ? origin : 'null';
 }
 
 /** A document selected ONLY by browser frame identity, with its loader and trusted origin. */
