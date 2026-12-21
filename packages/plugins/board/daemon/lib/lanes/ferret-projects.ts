@@ -35,6 +35,8 @@ export class FerretProjects {
     private readonly registry: ProjectRegistry,
     private readonly repositories: RepositoryProbe,
     private readonly scratchRoots: readonly string[],
+    /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
+    private readonly home?: () => string,
   ) {}
 
   /** The board for a ferret about to start. */
@@ -58,6 +60,7 @@ export class FerretProjects {
       { projects: async () => listed, repoOrder: async id => await this.registry.repoOrder(id) },
       this.repositories,
       this.scratchRoots,
+      this.home,
     );
     const found = new Map<string, BoardProjectId>();
     for (let at = 0; at < ferretIds.length; at += AT_ONCE)
@@ -89,6 +92,7 @@ export class FerretProjects {
       projects,
       commonDirectory,
       scratchRoots: this.scratchRoots,
+      ...(this.home === undefined ? {} : { home: this.home() }),
     }).projectId;
   }
 }

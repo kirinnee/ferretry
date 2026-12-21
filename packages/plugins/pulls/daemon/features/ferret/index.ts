@@ -23,6 +23,8 @@ export interface FerretPullDeps {
   /** Ferrets, when it is there: a ferret's own work folder and the managed worktrees. */
   readonly ferrets: () => Pick<FerretsApi, 'workFolder' | 'workBranch' | 'managedWorktrees'> | undefined;
   readonly nowMs: () => number;
+  /** The owner's home folder: a project there or above is the home project, whose scan ranks last (the ownership table). */
+  readonly home?: () => string;
 }
 
 const unavailable = (why: keyof typeof FERRET_PULL_WORDS) =>
@@ -54,6 +56,7 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
       await deps.projects.list(),
       id => accounts.some(account => account.id === id),
       common,
+      deps.home?.(),
     );
     if (!verdict.ok) return unavailable(verdict.why);
     const tree = trees.find(each => folder === each.path || folder.startsWith(`${each.path}/`));
@@ -76,7 +79,7 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
  * GitHub account that still exists. A ferret anywhere else is given nothing new. Never required: a failure here leaves
  * the launch as it was.
  */
-export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accounts'>): LaunchPartSource => ({
+export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accounts' | 'home'>): LaunchPartSource => ({
   async parts(spec): Promise<readonly LaunchPart[]> {
     const accounts = await deps.accounts.list();
     const verdict = scopeOfFolder(
@@ -84,6 +87,7 @@ export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accou
       await deps.projects.list(),
       id => accounts.some(account => account.id === id),
       (await deps.projects.ownershipOfFolder(spec.folder)).commonDirectory,
+      deps.home?.(),
     );
     // `no-repo` is reached only after the account check, so it still means "linked".
     const linked = verdict.ok || verdict.why === 'no-repo';

@@ -148,7 +148,11 @@ export default implementDaemon(manifest, {
             logs: jobLogs,
             projects: needs.projects,
             accounts: needs.gitAccounts,
-            ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
+            ferret: {
+              ferrets: () => uses.ferrets.current(),
+              projects: needs.projects,
+              home: () => kernel.paths.home(),
+            },
             nowMs: () => kernel.clock.nowMs(),
             ferrets: () => uses.ferrets.current(),
             board: () => uses.board.current(),
@@ -175,7 +179,11 @@ export default implementDaemon(manifest, {
         'launch.parts': () => [
           {
             id: 'pulls-pr-flow',
-            item: prFlowLaunchParts({ projects: needs.projects, accounts: needs.gitAccounts }),
+            item: prFlowLaunchParts({
+              projects: needs.projects,
+              accounts: needs.gitAccounts,
+              home: () => kernel.paths.home(),
+            }),
           },
         ],
       },

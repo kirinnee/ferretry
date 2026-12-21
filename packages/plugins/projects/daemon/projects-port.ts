@@ -16,13 +16,15 @@ export const projectsPort = (
   registry: ProjectRegistry,
   config: KernelPorts['config'],
   commonDirectoryOf: (folder: string) => Promise<string | undefined>,
+  home?: () => Promise<string>,
 ): ProjectsApi => ({
   list: () => registry.list(),
   find: id => registry.find(id),
   ownershipOfFolder: async folder => {
     const projects = await registry.list();
     const commonDirectory = await commonDirectoryOf(folder).catch(() => undefined);
-    return { project: projectOwningFolder(projects, folder, commonDirectory), commonDirectory };
+    const at = await home?.().catch(() => undefined);
+    return { project: projectOwningFolder(projects, folder, commonDirectory, at), commonDirectory };
   },
   register: request => registry.register(request),
   remove: id => registry.remove(id),

@@ -273,7 +273,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const probe = new GitRepositoryProbe(kernel.spawn);
   const gitFacts = new GitProjectFacts(kernel.spawn, probe);
   const registry = new UsedProjects(needs.projects);
-  const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS);
+  const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS, () => kernel.paths.home());
   // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board, Work, the switch and the refiler all ask it.
   const archived: ArchivedBoards = async projectId => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);

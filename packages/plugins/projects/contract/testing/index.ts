@@ -110,3 +110,4 @@ export function projectsConformance(name: string, make: () => ProjectsApi): void
     });
   });
 }
+export * from './ownership-table.ts';

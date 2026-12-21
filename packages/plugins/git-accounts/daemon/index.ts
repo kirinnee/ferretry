@@ -229,6 +229,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ferrets: () => ferrets.current(),
         projects: () => projects.current(),
         commonDirectory,
+        home: () => kernel.paths.home(),
       });
       // Whether a ferret may merge (owner, Q4; point 21): a lead the owner granted for its session, or the owner's yes to this one merge.
       // The project's `always` and CLAUDE.md lines are shown as standing consent, never allowed by themselves.
@@ -261,6 +262,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       attachConsent(120);
       const gh = new GhRunner({
         commonDirectory,
+        home: () => kernel.paths.home(),
         accounts: service,
         consent,
         poke: async request => await pulls.current()?.poke(request),
@@ -272,6 +274,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       });
       const ssh = new GitSshCheck({
         commonDirectory,
+        home: () => kernel.paths.home(),
         accounts: service,
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
@@ -332,6 +335,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
               id: 'git-accounts',
               item: accountLaunchParts({
                 commonDirectory,
+                home: () => kernel.paths.home(),
                 projects: async () => (await projects.current()?.list()) ?? [],
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
@@ -353,6 +357,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                     (await projects.current()?.list()) ?? [],
                     () => true,
                     commonDirectory,
+                    kernel.paths.home(),
                   );
                   return linked !== undefined;
                 },

@@ -34,6 +34,7 @@ export const archivedStartDecision = async (
   projects: readonly ProjectInfo[],
   input: ArchiveStartInput,
   commonDirectoryOf: CommonDirectoryOf,
+  home?: string,
 ): Promise<HookDecision> => {
   if (input.by === 'resume') return { allow: true };
   const folders = [input.folder, ...(input.realFolder === undefined ? [] : [input.realFolder])];
@@ -44,7 +45,7 @@ export const archivedStartDecision = async (
     const common = projects.some(project => project.archivedAt !== undefined)
       ? await commonDirectoryOf(resolved).catch(() => undefined)
       : undefined;
-    const holder = projectOwningFolder(projects, resolved, common);
+    const holder = projectOwningFolder(projects, resolved, common, home);
     if (holder?.archivedAt !== undefined) return { allow: false, reason: archivedStartMessage(holder) };
   }
   return { allow: true };
@@ -59,6 +60,7 @@ export const startDecision = async (
   list: () => Promise<readonly ProjectInfo[]>,
   input: ArchiveStartInput,
   commonDirectoryOf: CommonDirectoryOf,
+  home?: () => Promise<string>,
 ): Promise<HookDecision> => {
   if (input.by === 'resume') return { allow: true };
   const projects = await list().then(
@@ -67,5 +69,5 @@ export const startDecision = async (
   );
   return projects === undefined
     ? { allow: false, reason: DAMAGED_PROJECTS_START_MESSAGE }
-    : await archivedStartDecision(projects, input, commonDirectoryOf);
+    : await archivedStartDecision(projects, input, commonDirectoryOf, await home?.().catch(() => undefined));
 };
