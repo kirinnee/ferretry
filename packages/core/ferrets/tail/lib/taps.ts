@@ -135,6 +135,8 @@ export function createTap(deps: TapDeps): Tap {
     let chunk = READ_CHUNK_BYTES;
     /** EVERY read of a pass trusts a saved offset only over the bytes before it (the file can be written over between two chunks of one pass); only a read that found the lead-in unchanged and got nothing past it goes on without it, once. */
     let lead = true;
+    /** The pass already read once: with nothing left to read below the bound, only the FIRST read still looks at the saved offset. */
+    let started = false;
     while (!stopped) {
       const verify = lead;
       lead = true;
@@ -148,10 +150,11 @@ export function createTap(deps: TapDeps): Tap {
         verify && from > 0 && from === deps.runtime.position(target) ? deps.runtime.proof(target) : undefined;
       const unproved = verify && from > 0 && from === deps.runtime.position(target) && saved === undefined;
       const back = saved !== undefined && saved.length <= from ? saved.length : 0;
-      if (end !== undefined && from >= end && back === 0 && !unproved) {
+      if (end !== undefined && from >= end && (started || (back === 0 && !unproved))) {
         state = 'idle';
         return;
       }
+      started = true;
       const resultRead = await read(
         target,
         from - back,
