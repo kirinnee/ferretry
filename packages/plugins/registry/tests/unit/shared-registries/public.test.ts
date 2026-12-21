@@ -217,6 +217,20 @@ it('has visibility ready before any guest is accepted, and a cold handshake wait
   expect(watch.reads).toBe(1);
 });
 
+it('starts with nothing public when the file cannot be read, never fails the start, and waits out the cooldown', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Down at start' });
+  await r.service.setVisibility(made.id, 'public');
+  const restarted = await rig();
+  restarted.documents.document = r.documents.document;
+  const watch = watchReads(restarted);
+  watch.failing = true;
+  await expect(restarted.service.initPublicVisibility()).resolves.toBeUndefined();
+  expect(await restarted.service.publicRegistry(made.id)).toBe(false);
+  await settle();
+  expect(watch.reads).toBe(1);
+});
+
 it('refreshes a stale answer outside the handshake: the stale answer is given at once, the read follows', async () => {
   const r = await rig();
   const made = await r.service.create({ name: 'Stale' });
