@@ -34,6 +34,11 @@ export interface ListedNoticesStore {
 }
 
 /** Raise or refresh the notice for one cause; close it when the cause clears. */
+/** The ONE notice for a key, for life: a second raise of the same key (a retry, a restart) says nothing more. */
+export interface MachineKeyedPort {
+  raiseOnce(ref: string, request: MachineRaise): Promise<unknown>;
+}
+
 export interface MachineAgendaPort {
   raiseOrUpdate(ref: string, request: MachineRaise, members?: readonly string[]): Promise<unknown>;
   resolve(ref: string, note?: string): Promise<unknown>;

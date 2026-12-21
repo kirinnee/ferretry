@@ -374,21 +374,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         const before = await listed.read(ref);
         const announce = members.some(member => !before.has(member));
         if (!announce && (await this.openByKey(key)).length === 0) return;
-        await this.raiseStanding(
-          key,
-          this.noticeInput(
-            { kind: 'machine' },
-            {
-              subject: request.title ?? request.subject,
-              why: request.why,
-              howToResolve: request.howToResolve,
-              context: [request.subject, request.context]
-                .filter(part => part !== undefined && part !== '')
-                .join('\n\n'),
-            },
-            request.ping === true,
-          ),
-        );
+        await this.raiseStanding(key, this.machineInput(request));
         await listed.write(ref, members);
       },
       resolve: async (ref: string) => {
@@ -396,6 +382,33 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         await listed.forget(ref);
       },
     };
+  }
+
+  /** The words of a machine notice, from what a feature says. */
+  private machineInput(request: MachineRaise): RaiseInput {
+    return this.noticeInput(
+      { kind: 'machine' },
+      {
+        subject: request.title ?? request.subject,
+        why: request.why,
+        howToResolve: request.howToResolve,
+        context: [request.subject, request.context].filter(part => part !== undefined && part !== '').join('\n\n'),
+      },
+      request.ping === true,
+    );
+  }
+
+  /**
+   * The ONE notice for `ref`, for life (a raise key without `mode: 'standing'`): the key keeps naming the first ask, even after the
+   * owner closed it, so a retry or a restart says nothing a second time. The request id is the key's AND the words', so a retry of the
+   * same words is a replay and a changed wording is never mistaken for one.
+   */
+  async raiseOnce(ref: string, request: MachineRaise): Promise<void> {
+    const key = RaiseKeySchema.parse(ref);
+    await this.asks.raise(this.machineInput(request), {
+      requestId: requestIdOf('raise-once', key, JSON.stringify(request)),
+      raiseKey: key,
+    });
   }
 
   async resolveSource(sessionId: string, source: AgendaSource, sourceRef: string, _note: string): Promise<boolean> {
