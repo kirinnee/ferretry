@@ -7,9 +7,9 @@ import {
   type SignInId,
   type SignInTreeNode,
 } from '../../../contract/routes/index.ts';
-import { type SignInApprovalStrength } from '../../../contract/sign-in-strength.ts';
+import type { SignInApprovalStrength } from '../../../contract/sign-in-strength.ts';
 import { chainAsk } from '../identity-graph.ts';
-import { type JustInTimeGrant, type JustInTimeLedger } from './ledger.ts';
+import type { JustInTimeGrant, JustInTimeLedger } from './ledger.ts';
 
 /**
  * THE JUST-IN-TIME GRANT (W1-8, docs/input-requests.md "Just-in-time grant"): before a ferret signs in through a
@@ -169,6 +169,22 @@ export class JustInTimeGrants {
     const key = cardKey(ferret, chain.profile, chain.root);
     const valid = this.#stamp(ferret, chain.profile, key);
     return this.#serial(key, async () => await this.#need(key, ferret, chain, valid));
+  }
+
+  /** A use's generation and live grant. A revoke/stop invalidates it synchronously, even if a new grant arrives. */
+  lease(ferret: string, chain: SignInChain): () => boolean {
+    const valid = this.#stamp(ferret, chain.profile, cardKey(ferret, chain.profile, chain.root));
+    return () =>
+      valid() &&
+      chain.nodes.every(node => {
+        const setting = this.deps.switchOf(node.account.id);
+        return (
+          setting !== 'never' &&
+          (setting === 'auto' ||
+            this.deps.strength() === 'off' ||
+            this.deps.ledger.covers(ferret, chain.profile, node.signIn, this.deps.nowMs()))
+        );
+      });
   }
 
   /** The generations that cover a card; `valid()` is true until a stop or a revoke over it has run. */

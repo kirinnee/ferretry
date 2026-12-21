@@ -500,8 +500,7 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
       }),
-      // `fy account run npm|docker` (W3-3a): a ferret runs the program with an api-key account's registry token; the docker helper
-      // asks for it with a one-run nonce, which is its credential. Neither answers a value except the helper, to a live nonce.
+      // Constrained npm uses return only Vault-masked output; Docker is refused until its helper channel is attested.
       route('POST /v1/account-run', {
         minimum: 'operator',
         caller: 'any',
@@ -510,13 +509,6 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
-      }),
-      route('POST /v1/account-run/credential', {
-        minimum: 'operator',
-        caller: 'any',
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: { none: 'answers one live run nonce for its own registry, once; otherwise a refusal that says nothing' },
       }),
       route('POST /v1/sign-in-grants/:ask/answer', {
         minimum: 'operator',
@@ -1025,7 +1017,7 @@ export default definePlugin({
         ],
       }),
       verb('account run', {
-        summary: 'run npm or docker with the registry token of an API-key account: fy account run npm -- publish',
+        summary: 'use an API-key account for npm: whoami, ping, or publish /absolute/prepared.tgz (docker unavailable)',
         args: [
           { name: 'tool', help: 'npm or docker' },
           { name: 'args', help: "the program's own arguments, after --", variadic: true },
@@ -1036,11 +1028,6 @@ export default definePlugin({
             help: "the registry host, one of the account's sites (default: the tool's own)",
           },
         ],
-      }),
-      verb('account registry-secret', {
-        summary: "the call docker's registry helper makes; it needs a live run nonce",
-        args: [],
-        options: [],
       }),
       verb('account ls', {
         default: true,
@@ -1278,7 +1265,7 @@ export default definePlugin({
     hostFacts: true,
     which: true,
     checkDirectory: true,
-    cliEnvReads: ['FY_REGISTRY_NONCE', 'PWD'],
+    cliEnvReads: ['PWD'],
   },
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */

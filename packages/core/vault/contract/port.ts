@@ -13,6 +13,7 @@ import type {
   SecretName,
   SecretSummary,
   SecretUseCommand,
+  SecretUseBoundary,
   SecretUseRefusal,
   SecretUseResult,
 } from './secrets.ts';
@@ -120,7 +121,11 @@ export interface VaultApi {
    * only with {@link putNew}.
    */
   takeBackNew?(name: SecretName): Promise<boolean>;
-  run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;
+  run(
+    command: SecretUseCommand,
+    ferret?: FerretId,
+    boundary?: SecretUseBoundary,
+  ): Promise<Result<SecretUseResult, SecretUseRefusal>>;
   authorizeFetch(
     name: SecretName,
     hostAllowlist: readonly string[],

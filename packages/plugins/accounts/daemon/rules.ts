@@ -376,7 +376,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     },
   });
   // `fy account run npm|docker` (W3-3a): a registry token from an api-key account, in that one program.
-  const registryRun = buildRegistryRun(ctx, core, justInTime, audit, async () => await accounts.list());
+  const registryRun = buildRegistryRun(ctx, core, justInTime, rules, audit, async () => await accounts.list());
   const half = halfB({
     rules,
     prepareAuto: core.prepareAuto,

@@ -3222,44 +3222,47 @@ in the way; programs that run code from their arguments (`git -c alias.x='!…'`
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
 
-## npm and docker: the account's token in one program (W3-3a: `accounts`)
+## npm: the account's token in the authenticated step (W3-3a: `accounts`)
 
-**What it is.** A ferret runs `fy account run npm -- publish` or `fy account run docker --registry ghcr.io -- push ghcr.io/me/app`
-and it works with the owner's registry token, while the token is in no file the ferret can read, not in its environment, not in
-an argument, not in the answer. The token is the password of an **API key** account (W3-1) whose site is the registry host
-(`registry.npmjs.org`, `ghcr.io`, `index.docker.io`, …). The design row is "npm, docker — Token from the account, in that one
-program — 0 after setup" on `ferretry-secrets.pages.dev/sign-in/`.
+**What works.** Run `fy account run npm -- whoami`, `ping`, or
+`fy account run npm -- publish /absolute/prepared.tgz`. The token is the password of an **API key** account whose
+site exactly matches the registry host (default `registry.npmjs.org`). Name another host with `--registry <host>`
+on `fy account run`. The result contains the program's masked output, never a credential.
 
-**Who decides.** The account's switch, with the same verdicts as every other ferret use of an account: **Use automatically**
-runs silent; **Ask first** raises one just-in-time request per ferret (the call answers `waiting` with the request id; call
-again after the owner says yes); **Never** refuses in words and reads nothing. A registry that is not on any API-key account's
-sites is refused (`no saved account for that registry`), so the account's site list is the check on where the token may go.
+**Prepare first, without the token.** Run package preparation, lifecycle hooks and `npm pack` in the normal working
+folder before this command. The authenticated phase accepts only an absolute prepared `.tgz`, never a directory,
+workspace, URL or package script. It always passes `--ignore-scripts=true`, pins the HTTPS registry, and runs in a private
+empty folder. The npmrc contains a reference (`${NPM_TOKEN_0}`); only that child's environment holds its value.
+Supported publish options are `--tag <tag>`, `--access public|restricted`, `--json` and `--dry-run`.
+Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
 
-**npm.** The daemon makes a private run folder and writes a user npmrc that holds `//<registry>/:_authToken=${NPM_TOKEN_0}`
-(a reference, never the value). npm runs as the daemon's own child (the real `npm`, found outside the state home and bound by
-the kernel to its file identity, re-checked just before it runs) with `NPM_CONFIG_USERCONFIG` pointing at that file and the
-token only in **that child's** environment. Output is masked.
+**Who decides, at use.** Never refuses without opening a token. Ask first raises a just-in-time request for the calling
+ferret and registry sign-in. Use automatically also requires the approved rule to cover that exact registry and the
+ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a
+caller-supplied project never grants that scope. An automatic rule outside that scope refuses; the owner can approve
+the right scope or choose Ask first. Vault's existing use executor opens the masking lease, mints the opaque child
+environment, and captures bounded output. This constrained child gets no daemon environment or configured recipes.
 
-**docker.** The run folder holds `docker/config.json` with `credHelpers: { "<registry>": "ferretry" }` and **no `auths`**, and a
-`docker-credential-ferretry` helper first on that child's `PATH`. The helper answers `get` only, by calling
-`fy account registry-secret`, which asks the daemon with a **one-run nonce** that sits in that docker child's environment.
-The daemon answers a nonce **only** for its own registry, **once**, **while** the pid it was bound to lives and the run has not
-ended; any other call, a reused, unknown or dead nonce, answers the same refusal. `store`, `erase` and `list` are refused, so a
-`docker login` by a ferret never writes a credential.
+**Revocation.** The approval is checked again after preparation, after Vault opens its mask source and after program
+lookup, immediately before spawn. A synchronous final check makes a revoke or ferret stop win over an asynchronous
+check already in flight. A new approval does not revive that old use. Revocation prevents a pending authenticated
+step from starting; it cannot undo a request already sent or remove a token from an already running npm process.
+The current run finishes or times out; rotate the registry token to invalidate a credential already delivered.
+There is no outstanding Docker helper authority: Docker runs never start.
 
-**What a ferret cannot pass.** Arguments that move the token elsewhere are refused by name: npm `--registry`, `--userconfig`,
-`--globalconfig`, `--config`, `config`, `login`, `adduser`, `logout`, `token`; docker `login`, `logout`, `context`, `config`,
-`--config`, `-H`/`--host`, `-c`/`--context`, `--tls*`. The registry is named with `--registry` on `fy account run`, not to the program.
+**Docker is not supported yet.** Every `fy account run docker` request refuses before account selection, token access
+or spawn. Use your own signed-in Docker client in an owner terminal. No registry credential route, retrieval verb,
+nonce or credential-helper script is installed. This also refuses every Engine/context/config override spelling.
 
-**Audit.** One `agent.tool` record per run: the ferret, the account **id**, the tool, the registry and the outcome. Never a value.
+**Audit.** One `agent.tool` record per attempted authenticated run: ferret, account id, tool, registry and outcome.
+No token, child environment or internal exception is included.
 
-**Declared gaps (read before relying on this).**
+**Declared gaps.**
 
-- _Use, never read has the same edge as `sudo`._ While the program runs, a same-user process (a ferret) can read that child's
-  environment and its nonce, exactly as "Only in one program" already says. The program's own scripts also see the token:
-  an npm lifecycle script (`prepublish`) or a Dockerfile `RUN` that the ferret wrote runs with it (for npm) or can be sent to
-  a registry the ferret named (docker).
-- _A proven docker run sends the token to the registry the ferret named._ The check is the account's site list, not the image name.
-- The program runs from its own empty folder: name paths absolutely (`npm publish /abs/pkg`, `docker build /abs/ctx`).
-- The helper reaches the daemon through the machine's own `fy` client (`FY_HOME`); a nonce is the only authority it carries.
-- Ask first's request is worded for a browser sign-in ("in browser profile registry") until the request card learns this use.
+- **docker credential helper: needs a peer-attested helper channel**. A readable environment nonce and a live Docker PID
+  do not authenticate its helper. Before enabling Docker, bind delivery to the exact helper process on a daemon-owned
+  private channel; pin an owner-approved local Engine with a command/option allowlist; check scope and revocation again
+  before delivery; prove the installed helper, Docker Hub's canonical key and saved credential types with a real client.
+- A same-user process can inspect the running npm child's environment, as the general use boundary already declares.
+  Masking does not protect against transformed output or an approved program deliberately exfiltrating a credential.
+- Ask first's existing card still says browser profile `registry`; it authorizes this registry sign-in for that ferret.

@@ -21,6 +21,7 @@ import {
   type SecretName,
   SecretUseRequestSchema,
   type SecretUseCommand,
+  type SecretUseBoundary,
   type SecretUseRefusal,
   type SecretUseResult,
   type VaultApi,
@@ -221,9 +222,10 @@ export default implementDaemon(manifest, {
     const run = async (
       command: SecretUseCommand,
       _ferret?: FerretId,
+      boundary?: SecretUseBoundary,
     ): Promise<Result<SecretUseResult, SecretUseRefusal>> => {
       try {
-        return ok(await uses.run(command));
+        return ok(await uses.run(command, boundary));
       } catch (error) {
         if (error instanceof SecretUseError) return err(error.refusal);
         if (error instanceof UnknownSecretError) return err('unknown_secret');
@@ -593,13 +595,13 @@ export default implementDaemon(manifest, {
           : {}),
         // Every narrowed call reads what the caller passed ONCE, into plain data of its own, checks that copy and uses
         // only that copy: a getter on the caller's object cannot show a declared value to the check and another to the use.
-        run: async (asked, ferret) => {
+        run: async (asked, ferret, boundary) => {
           const command = SecretUseRequestSchema.parse(asked);
           const program = command.command[0];
           if (program === undefined || !mayRunProgram(needer, program))
             throw new UndeclaredProgramError(needer, program ?? '');
           if (!secretsNamedBy(command).every(name => mayUseSecret(needer, name))) return err('unknown_secret');
-          return await full.run(command, ferret);
+          return await full.run(command, ferret, boundary);
         },
         authorizeFetch: async (name, hostAllowlist, request, placement) => {
           const secret = String(name);

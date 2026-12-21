@@ -1,12 +1,7 @@
 import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
-import { RegistryCredentialSchema, RegistryRunResultSchema, RegistryToolSchema } from '../../contract/registry-run.ts';
+import { RegistryRunResultSchema, RegistryToolSchema } from '../../contract/registry-run.ts';
 
-/**
- * `fy account run <npm|docker> [--registry <host>] -- <args>` (W3-3a) and the docker helper's `fy account registry-secret`.
- * The daemon alone decides; nothing here holds a token. The helper reads docker's server URL on stdin and the run's
- * one-time nonce from the environment, and prints docker's credential JSON only when the daemon answered one.
- */
-const OK = 0;
+/** The CLI sends a constrained execution request; no verb can retrieve a registry credential. */
 const FAILED = 1;
 const USAGE = 2;
 
@@ -18,7 +13,7 @@ function split(invocation: VerbInvocation): { readonly mine: readonly string[]; 
 }
 
 export function registryVerbs(
-  context: Pick<CliContext<never>, 'client' | 'io' | 'env' | 'readText'>,
+  context: Pick<CliContext<never>, 'client' | 'io'>,
 ): Readonly<Record<string, VerbHandler>> {
   const { client, io } = context;
   return {
@@ -50,21 +45,6 @@ export function registryVerbs(
         return answer.outcome === 'exited' ? (answer.exitCode ?? FAILED) : FAILED;
       } catch (error) {
         io.err(`${error instanceof Error ? error.message : 'the daemon did not answer'}\n`);
-        return FAILED;
-      }
-    },
-    'account registry-secret': async () => {
-      const nonce = context.env?.FY_REGISTRY_NONCE ?? '';
-      const serverUrl = ((await context.readText?.('-').catch(() => '')) ?? '').trim();
-      if (nonce === '' || serverUrl === '') return FAILED;
-      try {
-        const credential = RegistryCredentialSchema.parse(
-          await client.call<unknown>('POST /v1/account-run/credential', { body: { nonce, serverUrl } }),
-        );
-        io.out(`${JSON.stringify(credential)}\n`);
-        return OK;
-      } catch {
-        // Docker reads this as "no credential" and goes on anonymously; the reason is the daemon's, never printed here.
         return FAILED;
       }
     },

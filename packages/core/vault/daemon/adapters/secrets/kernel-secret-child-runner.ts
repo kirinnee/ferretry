@@ -52,12 +52,17 @@ export class KernelSecretChildRunner implements SecretChildRunner {
     }
     let child: ReturnType<SpawnPort['start']>;
     try {
+      if (spec.boundary !== undefined && !(await spec.boundary.verify()))
+        return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
+      if (spec.boundary !== undefined && !spec.boundary.holds())
+        return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
       // The route already refused a relative directory (`invalid_cwd`); the use runs where the caller named, as
       // today. The kernel's fence types it; this is the one place a use's own directory becomes that type.
       child = this.spawn.start(ran.program ?? program, rest, {
         cwd: spec.cwd as FencedPath,
         env: spec.env,
         ...(this.sealed ? { sealed: true as const } : {}),
+        ...(spec.boundary === undefined ? {} : { sealed: true as const, inheritEnv: false as const }),
         // Never an open stdin: every use is non-interactive, and an open stdin with nothing written can only hang
         // the daemon on a prompt nobody will answer. An empty write closes it.
         stdin: '',

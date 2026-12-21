@@ -79,7 +79,7 @@ export default implementCli(manifest, {
       ...rulesVerbs({ client, io, clock: ctx.clock, sleep: ctx.sleep }),
       ...copyVerbs(copyControllers, io, exit),
       ...accountVerbs(controllers, io, exit),
-      ...registryVerbs({ client, io, env: ctx.env, readText: ctx.readText }),
+      ...registryVerbs({ client, io }),
     };
     return {
       verbs: Object.fromEntries(manifest.actions.cli.map(each => [each.verb, answered[each.verb] ?? notBuilt])),

@@ -1,24 +1,24 @@
 import type { RegistryTool } from '../../../../contract/registry-run.ts';
 
-/**
- * ARGUMENTS A REGISTRY RUN REFUSES. They either point the program at other configuration, another registry or another
- * docker host (so the token would go where the account's sites do not say), or write a login of the ferret's own.
- * A refusal names the argument, never anything else. This is a list of the ways found, not a proof: the sentence in
- * docs/secrets.md says what the program itself can still do.
- */
-const FLAGS: Readonly<Record<RegistryTool, RegExp>> = {
-  npm: /^(?:--userconfig|--globalconfig|--registry|--config|--@[^=]*:registry|--\/\/.*)(?:=|$)/u,
-  docker: /^(?:--config|--host|-H|--context|-c|--tlscacert|--tlscert|--tlskey|--tls|--tlsverify)(?:=|$)/u,
-};
-
-const COMMANDS: Readonly<Record<RegistryTool, ReadonlySet<string>>> = {
-  npm: new Set(['login', 'adduser', 'logout', 'config', 'token', 'set', 'get']),
-  docker: new Set(['login', 'logout', 'context', 'config']),
-};
-
-/** The first argument that is refused, or `undefined`. */
+/** The authenticated phase accepts prepared tarballs and two registry queries. Everything else fails closed. */
 export function refusedArgument(tool: RegistryTool, args: readonly string[]): string | undefined {
-  const first = args.find(arg => !arg.startsWith('-'));
-  if (first !== undefined && COMMANDS[tool].has(first)) return first;
-  return args.find(arg => FLAGS[tool].test(arg));
+  if (tool === 'docker') return 'docker';
+  const [command, ...rest] = args;
+  if (command === 'whoami' || command === 'ping') return rest.find(arg => arg !== '--json');
+  if (command !== 'publish') return command ?? '(missing command)';
+  const archive = rest[0];
+  if (archive === undefined || !/^\/[^\r\n\0]*\.tgz$/u.test(archive)) return archive ?? '(prepared .tgz required)';
+  const seen = new Set<string>();
+  for (let index = 1; index < rest.length; index += 1) {
+    const arg = rest[index] as string;
+    if (seen.has(arg)) return arg;
+    seen.add(arg);
+    if (arg === '--json' || arg === '--dry-run') continue;
+    if (arg !== '--tag' && arg !== '--access') return arg;
+    const value = rest[++index];
+    if (value === undefined) return arg;
+    if (arg === '--access' ? value !== 'public' && value !== 'restricted' : !/^[a-zA-Z][a-zA-Z0-9._-]*$/u.test(value))
+      return arg;
+  }
+  return undefined;
 }

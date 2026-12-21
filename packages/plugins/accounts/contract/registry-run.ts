@@ -22,7 +22,7 @@ export const RegistryRunRequestSchema = z.strictObject({
   tool: RegistryToolSchema,
   /** A registry host such as ghcr.io. It must be one of the account's sites; absent is the tool's own default. */
   registry: z.string().toLowerCase().regex(HOST, 'a registry host like ghcr.io').optional(),
-  args: z.array(z.string().min(1).max(4_096)).max(200).readonly(),
+  args: z.array(z.string().min(1).max(4_096)).max(60).readonly(),
   timeoutMs: z.number().int().min(1_000).max(600_000).optional(),
 });
 export type RegistryRunRequest = z.infer<typeof RegistryRunRequestSchema>;
@@ -44,18 +44,3 @@ export const RegistryRunResultSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('refused'), why: z.string() }),
 ]);
 export type RegistryRunResult = z.infer<typeof RegistryRunResultSchema>;
-
-/** The docker credential helper's call: the run's one-time nonce and the server docker asked about. */
-export const RegistryCredentialRequestSchema = z.strictObject({
-  nonce: z.string().min(16).max(128),
-  serverUrl: z.string().min(1).max(512),
-});
-export type RegistryCredentialRequest = z.infer<typeof RegistryCredentialRequestSchema>;
-
-/** The helper's answer in docker's own shape. Only the live nonce for that registry ever gets one. */
-export const RegistryCredentialSchema = z.strictObject({
-  ServerURL: z.string(),
-  Username: z.string(),
-  Secret: z.string(),
-});
-export type RegistryCredential = z.infer<typeof RegistryCredentialSchema>;

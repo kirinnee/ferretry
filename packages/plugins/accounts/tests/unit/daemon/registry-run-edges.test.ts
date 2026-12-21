@@ -22,10 +22,8 @@ const contextOf = (standing: ReturnType<typeof ownerStanding>, body: unknown): C
 
 const fake = {
   run: async (ferret: string, request: { tool: string }) => ({ status: 'refused', why: `${ferret} ${request.tool}` }),
-  credential: async (nonce: string) =>
-    nonce === 'nonce-nonce-nonce-nonce' ? { ServerURL: 'ghcr.io', Username: '<token>', Secret: 'S' } : undefined,
 } as unknown as RegistryRunService;
-const [run, credential] = registryRunRoutes(fake);
+const [run] = registryRunRoutes(fake);
 
 describe('registry routes', () => {
   it('should run for a ferret and refuse anyone else', async () => {
@@ -37,17 +35,8 @@ describe('registry routes', () => {
     );
   });
 
-  it('should answer the helper for a live nonce and refuse any other', async () => {
-    const ok = await credential?.handle(
-      contextOf(ownerStanding(), { nonce: 'nonce-nonce-nonce-nonce', serverUrl: 'ghcr.io' }),
-    );
-    should(JSON.parse(String(ok?.body))).eql({ ServerURL: 'ghcr.io', Username: '<token>', Secret: 'S' });
-    await credential
-      ?.handle(contextOf(ownerStanding(), { nonce: 'other-other-other-other', serverUrl: 'ghcr.io' }))
-      .then(
-        () => should.fail(undefined, undefined, 'no nonce, no credential'),
-        (error: Error & { status?: number }) => should(error.status).equal(403),
-      );
+  it('has no credential-delivery route', () => {
+    should(registryRunRoutes(fake).map(route => route.path)).eql(['/v1/account-run']);
   });
 });
 
@@ -121,30 +110,6 @@ describe('fy account run', () => {
   });
 });
 
-describe('fy account registry-secret', () => {
-  const nonce = { FY_REGISTRY_NONCE: 'nonce-nonce-nonce-nonce' };
-
-  it("should print docker's credential JSON for the daemon's answer", async () => {
-    const { handlers, out, calls } = verbs({ ServerURL: 's', Username: '<token>', Secret: 'S' }, nonce);
-    should(await handlers['account registry-secret']?.(say([]))).equal(0);
-    should(out).eql([`${JSON.stringify({ ServerURL: 's', Username: '<token>', Secret: 'S' })}\n`]);
-    should(calls).eql([
-      [
-        'POST /v1/account-run/credential',
-        { body: { nonce: 'nonce-nonce-nonce-nonce', serverUrl: 'https://ghcr.io/v2/' } },
-      ],
-    ]);
-  });
-
-  it('should print nothing and fail with no nonce, no server, a refusal or a bad answer', async () => {
-    for (const rig of [
-      verbs({}, {}),
-      verbs({}, nonce, ''),
-      verbs(new Error('403'), nonce),
-      verbs({ nope: 1 }, nonce),
-    ]) {
-      should(await rig.handlers['account registry-secret']?.(say([]))).equal(1);
-      should(rig.out).eql([]);
-    }
-  });
+it('exposes no credential-retrieval verb', () => {
+  should(Object.keys(verbs({}).handlers)).eql(['account run']);
 });

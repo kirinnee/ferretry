@@ -162,3 +162,49 @@ describe('the secret child runner', () => {
     expect(clock.pending()).toBe(0);
   });
 });
+
+describe('a constrained use is rechecked after the final locator await', () => {
+  test('revocation during the lookup refuses the spawn', async () => {
+    let live = true;
+    const { runner, started } = machine(
+      {},
+      {
+        locate: async () => {
+          await Promise.resolve();
+          live = false;
+          return undefined;
+        },
+      },
+    );
+    expect(
+      await runner.run({ ...SPEC, boundary: { verify: async () => live, holds: () => live, secretVariables: [] } }),
+    ).toEqual(SPAWN_FAILED);
+    expect(started).toEqual([]);
+  });
+  test('revocation during async verification refuses the spawn even when the stale check answers yes', async () => {
+    let live = true;
+    const { runner, started } = machine({});
+    expect(
+      await runner.run({
+        ...SPEC,
+        boundary: {
+          verify: async () => {
+            live = false;
+            return true;
+          },
+          holds: () => live,
+          secretVariables: [],
+        },
+      }),
+    ).toEqual(SPAWN_FAILED);
+    expect(started).toEqual([]);
+  });
+  test('a live constrained child inherits no daemon variables', async () => {
+    const { runner, started } = machine({});
+    expect(
+      (await runner.run({ ...SPEC, boundary: { verify: async () => true, holds: () => true, secretVariables: [] } }))
+        .outcome,
+    ).toBe('exited');
+    expect(started[0]?.options).toEqual({ cwd: '/work/app', env: ENV, sealed: true, inheritEnv: false, stdin: '' });
+  });
+});

@@ -36,6 +36,7 @@ import {
   secretReferencesIn,
   type SecretName,
   type SecretUseCommand,
+  type SecretUseBoundary,
   type SecretUseResult,
 } from '../../../contract/index.ts';
 import { isAbsolute } from 'node:path';
@@ -158,7 +159,7 @@ export class SecretUseService {
     }
   }
 
-  async run(request: SecretUseCommand): Promise<SecretUseResult> {
+  async run(request: SecretUseCommand, boundary?: SecretUseBoundary): Promise<SecretUseResult> {
     // A relative directory would run the child wherever this daemon happens to be, which is its own
     // state home. Refused rather than resolved: guessing here means running the caller's command
     // somewhere they did not name.
@@ -178,7 +179,10 @@ export class SecretUseService {
       admission.proven === undefined ? request.command : [admission.proven.path, ...request.command.slice(1)];
     const values = await this.vault.values();
     const named: readonly SecretName[] = request.secrets;
-    const asked = { ...earnedRecipes(await this.recipes.read(), named), ...request.env };
+    const asked = {
+      ...(boundary === undefined ? earnedRecipes(await this.recipes.read(), named) : {}),
+      ...request.env,
+    };
     // A PROVEN program is only the program the owner listed while the caller cannot make it run other code: the run's
     // environment (the recipes merged in first, so one cannot smuggle a variable in either) is an allowlist, and PATH is
     // always the daemon's own (the one the program was proven against), never the caller's.
@@ -192,7 +196,16 @@ export class SecretUseService {
     const environment = resolveChildEnvironment(named, asked, values);
     // Keep the injected snapshot even if the vault rotates during the child. It joins current,
     // contributed and typed values BEFORE any of them can rewrite the original output.
-    const injected = namedMasks(values);
+    const injected = [
+      ...namedMasks(values),
+      ...namedMasks(
+        new Map(
+          (boundary?.secretVariables ?? []).flatMap(key =>
+            environment[key] === undefined ? [] : [[key as SecretName, environment[key]]],
+          ),
+        ),
+      ),
+    ];
     // The masks open BEFORE anything spawns, and this one snapshot masks the output afterwards. A declared mask
     // provider that cannot open refuses here (S19) — after a spawn the command's side effects would be done and its
     // output lost, and every retry would run it again.
@@ -200,7 +213,10 @@ export class SecretUseService {
       // The identity proven above is rechecked at the last moment before it runs.
       if (admission.proven !== undefined && !(await admission.proven.verify()))
         throw new SecretUseError('secret_limited', 'the program changed after it was proven, so nothing was run');
+      if (boundary !== undefined && !(await boundary.verify()))
+        throw new SecretUseError('secret_limited', 'the credential use is no longer authorized, so nothing was run');
       const outcome = await this.runner.run({
+        ...(boundary === undefined ? {} : { boundary }),
         command,
         cwd: request.cwd,
         env: this.environments.mint(environment),
