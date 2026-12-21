@@ -217,6 +217,27 @@ describe('sealed documents: a snapshot is one read', () => {
   });
 });
 
+describe('sealed documents: a key that goes between the read and the open', () => {
+  test('is key_missing, never an empty answer', async () => {
+    const w = world();
+    const own = w.plugin('mcp', MCP_SECRETS);
+    const name = 'MCP_A_REFRESH' as SealedName;
+    await w.port.open(own, MCP_SECRETS).put(name, 'secret-a-value');
+    let reads = 0;
+    const fleeting = {
+      ensure: () => w.key.ensure(),
+      read: async () => (++reads === 1 ? await w.key.read() : undefined),
+    } as unknown as FileSecretKey;
+    const handle = new KernelSealedDocuments(fleeting, CLOCK).open(own, MCP_SECRETS);
+    const refused = await handle.snapshot!([name], () => true).then(
+      () => undefined,
+      (error: unknown) => error as { failure?: string; message: string },
+    );
+    expect(refused?.failure).toBe('key_missing');
+    expect(refused?.message).not.toContain('secret-');
+  });
+});
+
 describe('sealed documents: D16 a lost key never orphans existing entries', () => {
   for (const document of [MCP_SECRETS, LINK_KEYS]) {
     for (const name of ['EXISTING', 'NEW'] as const) {
