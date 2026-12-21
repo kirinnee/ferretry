@@ -43,9 +43,12 @@ const request = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const callWith = (body: unknown, params: Record<string, string>): CallContext =>
+const callWith = (body: unknown, params: Record<string, string>, query: Record<string, string> = {}): CallContext =>
   ({
-    request: { text: async () => JSON.stringify(body) },
+    request: {
+      text: async () => JSON.stringify(body),
+      query: new Map(Object.entries(query).map(([key, value]) => [key, [value]])),
+    },
     params: new Map(Object.entries(params)),
   }) as unknown as CallContext;
 const failure = async (run: () => Promise<unknown>) => {
@@ -57,12 +60,16 @@ const failure = async (run: () => Promise<unknown>) => {
   throw new Error('the route answered');
 };
 
+let counter = 0;
+/** A fresh revision id on every call, like the daemon's random one. */
+const revisions = () => () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`;
+
 const setup = async (damaged = false) => {
   const world = registryOver(fakeMachine(['/home/me/work/alpha']));
   const made = await world.registry.register({ kind: 'existing-folder', path: '/home/me/work/alpha' });
   if (!made.ok) throw new Error('not registered');
   const memory = memoryState(damaged);
-  const proposals = new SettingsProposals({ state: memory.state, now: () => NOW });
+  const proposals = new SettingsProposals({ state: memory.state, now: () => NOW, newRevision: revisions() });
   const lines: AuditDraft[] = [];
   const deps = {
     record: () => async (draft: AuditDraft) => {
@@ -185,7 +192,12 @@ describe('SettingsProposals', () => {
     const { proposals, id, memory } = await setup();
     const others = Array.from({ length: MAX_PENDING_COPIES }, (_, index) => ({
       project: ProjectIdSchema.parse(`00000000-0000-4000-8000-${String(index + 5000).padStart(12, '0')}`),
-      proposal: { from: 'x', receivedAt: NOW, files: [{ collection: 'projects' as const, text: FILE_PROJECTS }] },
+      proposal: {
+        from: 'x',
+        receivedAt: NOW,
+        revision: revisions()(),
+        files: [{ collection: 'projects' as const, text: FILE_PROJECTS }],
+      },
     }));
     await memory.state.update({} as never, () => ({ format: 1, proposals: others }) as never);
     const refused = await proposals.hold(id, request() as never);
@@ -193,6 +205,34 @@ describe('SettingsProposals', () => {
     if (!refused.ok) expect(refused.error.status).toBe(429);
     const replaced = await proposals.hold(others[0]?.project as ProjectId, request() as never);
     expect(replaced.ok).toBe(true);
+  });
+
+  test('clears only the revision the owner reviewed: a newer proposal that replaced it stays held', async () => {
+    const { proposals, id } = await setup();
+    await proposals.hold(id, request() as never);
+    const reviewed = (await proposals.get(id))?.revision as string;
+    // A newer proposal arrives while the owner is reading the first.
+    await proposals.hold(id, request({ from: 'tablet' }) as never);
+
+    expect(await proposals.clear(id, reviewed)).toBe(false);
+    const held = await proposals.get(id);
+    expect(held?.from).toBe('tablet');
+    expect(await proposals.clear(id, held?.revision as string)).toBe(true);
+    expect(await proposals.get(id)).toBeUndefined();
+  });
+
+  test('two proposals received in the same millisecond have their own revisions: the reviewed one cannot delete the newer', async () => {
+    // The clock is frozen (NOW for both), so a time-based identity could not tell them apart.
+    const { proposals, id } = await setup();
+    await proposals.hold(id, request({ from: 'laptop' }) as never);
+    const first = await proposals.get(id);
+    await proposals.hold(id, request({ from: 'tablet' }) as never);
+    const second = await proposals.get(id);
+    expect(first?.receivedAt).toBe(second?.receivedAt);
+    expect(first?.revision).not.toBe(second?.revision);
+
+    expect(await proposals.clear(id, first?.revision as string)).toBe(false);
+    expect((await proposals.get(id))?.from).toBe('tablet');
   });
 
   test('clears what is held, and says whether there was anything', async () => {
@@ -247,8 +287,9 @@ describe('the settings-proposal routes', () => {
     expect(JSON.parse(String(read.body)).proposal.files).toHaveLength(1);
 
     const clear = proposalClearRoute(registry, proposals, deps);
-    await clear(callWith(null, { id }));
-    await clear(callWith(null, { id }));
+    const reviewed = { revision: (await proposals.get(id))?.revision as string };
+    await clear(callWith(null, { id }, reviewed));
+    await clear(callWith(null, { id }, reviewed));
     expect(JSON.parse(String((await proposalReadRoute(registry, proposals)(callWith(null, { id }))).body))).toEqual({
       proposal: null,
     });
@@ -257,6 +298,19 @@ describe('the settings-proposal routes', () => {
       'project.settings-proposed',
       'project.settings-proposal-cleared',
     ]);
+  });
+
+  test('Discard names the revision it reviewed: none is a 400, an older one drops nothing and answers the held one', async () => {
+    const { registry, proposals, deps, lines, id } = await setup();
+    await proposalPutRoute(registry, proposals, deps)(callWith(request(), { id }));
+    const clear = proposalClearRoute(registry, proposals, deps);
+    expect((await failure(() => clear(callWith(null, { id })))).status).toBe(400);
+    expect(await proposals.get(id)).toBeDefined();
+
+    const stale = await clear(callWith(null, { id }, { revision: '00000000-0000-4000-8000-ffffffffffff' }));
+    expect(JSON.parse(String(stale.body)).proposal.from).toBe('laptop');
+    expect(lines.map(line => String(line.event))).toEqual(['project.settings-proposed']);
+    expect(await proposals.get(id)).toBeDefined();
   });
 
   test('a raw secret is a 422 and no audit line; a missing project is a 404; a bad id is a 400; a bad body is a 400', async () => {
@@ -274,6 +328,7 @@ describe('the settings-proposal routes', () => {
     expect(
       (await failure(() => proposalClearRoute(registry, proposals, deps)(callWith(null, { id: missing })))).status,
     ).toBe(404);
+
     expect((await failure(() => put(callWith(request(), { id: 'nope' })))).status).toBe(400);
     expect((await failure(() => put(callWith({ from: 'x', files: [] }, { id })))).status).toBe(400);
     expect(
@@ -322,7 +377,12 @@ describe('the settings-proposal routes', () => {
     expect(logged).toHaveLength(1);
     const others = Array.from({ length: MAX_PENDING_COPIES }, (_, index) => ({
       project: `00000000-0000-4000-8000-${String(index + 5000).padStart(12, '0')}`,
-      proposal: { from: 'x', receivedAt: NOW, files: [{ collection: 'projects', text: FILE_PROJECTS }] },
+      proposal: {
+        from: 'x',
+        receivedAt: NOW,
+        revision: revisions()(),
+        files: [{ collection: 'projects', text: FILE_PROJECTS }],
+      },
     }));
     await memory.state.update({} as never, () => ({ format: 1, proposals: others }) as never);
     const full = await failure(() => proposalPutRoute(registry, proposals, noGate)(callWith(request(), { id })));

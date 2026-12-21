@@ -77,8 +77,9 @@ An org may also restrict classic tokens by policy; then only an org owner can al
     token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
     try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).
     Fetches are not affected. Like the repository fence, this is the one place the check can stand; it is not a defence
-    against a ferret that runs ssh itself with the project's agent socket. The repository's own branch protection is the
-    second lock.
+    against a ferret that runs ssh itself. The ferret's own `SSH_AUTH_SOCK` is a signing-only proxy that refuses authentication, but the real agent is named to the managed helper, which runs as the same user.
+    **GAP:** a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account. The
+    repository's own branch protection is the second lock.
 
 ## Never
 

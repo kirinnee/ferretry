@@ -56,9 +56,12 @@ function world(initial = [project()]) {
   const live = new Set<string>();
   const publicFiles = new Set<string>();
   const locks = new AccountLocks();
+  /** Every signing-only socket a boot (or a launch) asked for: account, project and the real agent socket in front of it. */
+  const signingStarted: string[] = [];
   let next = 100;
   let intercept: ((id: string, call: GitApiCall) => Promise<void>) | undefined;
-  const flags = { offline: false, refuseDelete: false, losePost: false };
+  const flags = { offline: false, refuseDelete: false, losePost: false, signingFails: 0 };
+  const warnings: string[] = [];
   const agents = {
     release: async (project: string, account: string) => {
       live.delete(nameOf(project, account));
@@ -111,8 +114,16 @@ function world(initial = [project()]) {
     },
     machineName: () => 'test',
     now: () => '2026-12-01T00:00:00.000Z',
-    log: { warn: () => {} },
+    log: { warn: (message: string) => void warnings.push(message) },
     audit: async () => {},
+    signingSocket: async (account: string, project: string, real: string) => {
+      if (flags.signingFails > 0) {
+        flags.signingFails -= 1;
+        throw new Error('cannot bind');
+      }
+      signingStarted.push(`${account} ${project} ${real}`);
+      return real.replace('.sock', '.sig');
+    },
   };
   const service = new ProjectKeyService(deps);
   return {
@@ -127,6 +138,8 @@ function world(initial = [project()]) {
     registrations,
     flags,
     live,
+    signingStarted,
+    warnings,
     publicFiles,
     locks,
     intercept: (fn: typeof intercept) => {
@@ -315,6 +328,46 @@ describe('durable project key recovery', () => {
     await w.restart().warm();
     expect(w.live.size).toBe(0);
     expect(await w.service.agentSocket(A, P)).toBeUndefined();
+  });
+
+  test("a boot brings back the signing-only socket of every finished key that signs, in front of that key's own agent", async () => {
+    const w = world([project(P, [A]), project(Q, [A, B])]);
+    await w.service.reconcile();
+    const keys = (await w.service.read()).keys.filter(key => key.complete);
+    expect(keys).toHaveLength(3);
+    expect(keys.every(key => key.signingKeyId !== undefined)).toBe(true);
+    expect(w.signingStarted).toEqual([]);
+    await w.restart().warm();
+    expect([...w.signingStarted].sort()).toEqual(
+      keys
+        .map(key => {
+          return `${key.accountId} ${key.projectId} /agent/${key.projectId}:${key.accountId}.sock`;
+        })
+        .sort(),
+    );
+  });
+
+  test('a boot starts no signing socket for a key that cannot sign', async () => {
+    const w = world();
+    await w.service.reconcile();
+    const file = await w.service.read();
+    await w.state.update(GitProjectKeysState, current => ({
+      ...(current ?? { format: 1 as const, keys: [], pending: [] }),
+      keys: file.keys.map(key => ({ ...key, signingKeyId: undefined })),
+    }));
+    await w.restart().warm();
+    expect(w.signingStarted).toEqual([]);
+    expect(w.live.size).toBe(1);
+  });
+
+  test('a signing socket that cannot start is said in the log and does not stop the boot: the next key is still brought back', async () => {
+    const w = world([project(P, [A]), project(Q, [A])]);
+    await w.service.reconcile();
+    w.flags.signingFails = 1;
+    await w.restart().warm();
+    expect(w.warnings).toEqual(['git-accounts: a project key agent was not brought back at boot']);
+    expect(w.signingStarted).toHaveLength(1);
+    expect(w.live.size).toBe(2);
   });
 
   test('a valid very long name provisions with a bounded project label and title', async () => {
