@@ -121,8 +121,6 @@ export interface HarnessForm {
   paste(text: string): Promise<Result<void, HarnessDeliveryFailure>>;
   /** Additive (live model switch): a numbered picker's row digit, from its own closed set (never a {@link FormKey}). */
   pickerKey?(key: PickerKey): Promise<Result<void, HarnessDeliveryFailure>>;
-  /** Additive (ST-C): the harness's confirm after a Ferretry-sent model change, answered for `requested` only (`Runner.answerModelSwitch`). */
-  answerModelSwitch?(requested: string): Promise<Result<'answered' | 'absent', HarnessDeliveryFailure>>;
 }
 /**
  * The harness seam (decision #18): what Conversation needs to type into a ferret, interrupt it and read its transcript.

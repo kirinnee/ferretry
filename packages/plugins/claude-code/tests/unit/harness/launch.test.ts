@@ -16,11 +16,7 @@ import {
   API_KEY_SEED_SHELL,
 } from '../../../daemon/lib/harness/api-key-seed.ts';
 import { parseEntries, parseEntry, parseUsage } from '../../../daemon/lib/harness/transcript.ts';
-import {
-  CLAUDE_AUTO_COMPACT_WINDOW,
-  CLAUDE_PROMPTS_SEEN,
-  fixedLayer,
-} from '../../../daemon/lib/harness/fixed-layer.ts';
+import { CLAUDE_PROMPTS_SEEN, fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { CLAUDE_COMPACTION_HOOKS } from '../../../daemon/lib/harness/compaction.ts';
 import { withSignalHooks } from '../../../daemon/lib/harness/signal-hook.ts';
 import { readdirSync } from 'node:fs';
@@ -113,7 +109,6 @@ describe('homeText', () => {
       should(overlay).eql({
         permissions: { defaultMode: mode },
         remoteControlAtStartup: false,
-        autoCompactWindow: CLAUDE_AUTO_COMPACT_WINDOW,
         ...(permissionMode === 'skip'
           ? { skipDangerousModePermissionPrompt: true }
           : { skipAutoPermissionPrompt: true }),
@@ -218,8 +213,7 @@ describe('homeText', () => {
           ],
         }).autoCompactWindow,
       ).equal(250_000);
-      // With no `compact` part the fixed default stands, so no model is left on auto.
-      should(overlayOf({}).autoCompactWindow).equal(CLAUDE_AUTO_COMPACT_WINDOW);
+      should('autoCompactWindow' in overlayOf({})).be.false();
     });
 
     it('carries fast mode and the compaction trigger together in the one overlay, and into no other file; env parts are not in it', () => {
