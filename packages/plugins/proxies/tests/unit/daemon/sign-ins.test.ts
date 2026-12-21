@@ -62,6 +62,21 @@ const without = (name: string) => ({
 });
 
 describe('credential lifecycle security regressions', () => {
+  test('a host without other-reference checks refuses filing and retains cleanup candidates', async () => {
+    const w = world();
+    const unsupported = new ProxySignIns(
+      { withFile: async (_def, run) => await run(GOOD as never, 'revision-1') },
+      w.vault,
+      w.state,
+      { warn: () => {} },
+    );
+    expect(await unsupported.file('us1', 'a', 'b', w.binding('us1'))).toMatchObject({ status: 503 });
+    expect(await w.held()).toEqual([]);
+    await w.state.update(PROXIES_FILED, () => ({ names: US1.map(String), receipts: [] }));
+    await unsupported.sweep();
+    expect(await w.filed()).toEqual(US1.map(String));
+  });
+
   test('rollback keeps a newly created credential referenced by another effective config', async () => {
     const w = world(GOOD, new Set(['PROXY_POOL_US1_USER']));
     w.vault.plant('PROXY_POOL_US1_PASS' as SecretName, 'owner-value');
