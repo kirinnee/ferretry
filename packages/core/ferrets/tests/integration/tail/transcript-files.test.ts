@@ -134,6 +134,24 @@ describe('transcript files on disk', () => {
     expect(inner.ok && text(inner.value.bytes)).toBe('inner');
   });
 
+  test('a path that climbs out of the home, repeats a separator or names the current folder is refused, even though it starts with the home', async () => {
+    const dir = await folder();
+    await mkdir(join(dir, 'inner'));
+    await writeFile(join(dir, 'inner', 'a.jsonl'), 'inside');
+    const sibling = `${dir}-sibling`;
+    await mkdir(sibling);
+    parents.push(sibling);
+    await writeFile(join(sibling, 'a.jsonl'), 'outside');
+    const files = nodeTranscriptFiles({ roots: [dir] });
+    const refused = { ok: false, error: 'unreadable' } as const;
+    expect(await files.read(`${dir}/../${sibling.split('/').at(-1)}/a.jsonl`, 0, 10)).toEqual(refused);
+    expect(await files.read(`${dir}/inner/../inner/a.jsonl`, 0, 10)).toEqual(refused);
+    expect(await files.read(`${dir}/./inner/a.jsonl`, 0, 10)).toEqual(refused);
+    expect(await files.read(`${dir}//inner/a.jsonl`, 0, 10)).toEqual(refused);
+    const plain = await files.read(`${dir}/inner/a.jsonl`, 0, 10);
+    expect(plain.ok && text(plain.value.bytes)).toBe('inside');
+  });
+
   test('a read or a close that fails is a value, never a throw', async () => {
     const broken = (over: Record<string, unknown>) => ({
       pin: async () => ({

@@ -143,6 +143,10 @@ jobs:
       - name: Choose where the test homes live
         run: ./scripts/ci/test-tmp-base.sh
       - name: Run this part's integration groups
+        # Same stream limit as ci.yaml's shards: part b's memory-heavy chunks were OOM-killed (exit 137) here at 5e049a813b
+        # (run 50827021579) while ci.yaml, already limited, passed the same tree.
+        env:
+          FY_INT_MAX_STREAMS: ${{ matrix.part == 'b' && '3' || '6' }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()
