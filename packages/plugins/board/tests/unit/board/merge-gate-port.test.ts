@@ -87,7 +87,7 @@ describe('taskWaitWords and mergeHoldWords', () => {
     expect(mergeHoldWords({ waits: [], repoWaits: [] })).toBeUndefined();
   });
 
-  test('lists at most ten waits of each kind and says how many more, so no sentence outgrows a route’s limit', () => {
+  test('lists at most ten waits and says how many more, so no sentence outgrows a route’s limit', () => {
     const waits = Array.from({ length: 12 }, (_, index) => ({
       card: { id: 'F2' },
       on: { id: `F${String(10 + index)}` },
@@ -102,14 +102,14 @@ describe('taskWaitWords and mergeHoldWords', () => {
       first: `https://github.com/octo/argon/pull/${String(index + 1)}`,
     }));
     expect(repoWaitWords(prs)).toContain('octo/argon#10 and 1 more (the project');
-    // Both lists full and long names: the whole sentence is cut to 1000 characters, ending in an ellipsis.
+    // Both lists full: the ten waits are all tasks, the repo waits are counted in `and K more`, and the sentence stays inside its limit.
     const long = Array.from({ length: 10 }, (_, index) => ({
       first: `https://github.com/some-organisation/a-very-long-repository-name-${'x'.repeat(60)}/pull/${String(index + 1)}`,
     }));
-    const cut = mergeHoldWords({ waits, repoWaits: [...long, ...long.map(w => ({ first: `${w.first}0` }))] as never });
-    expect(cut?.length).toBeLessThanOrEqual(1000);
-    expect(cut).toContain('…');
-    expect(cut?.endsWith('lists every wait.')).toBe(true);
+    const full = mergeHoldWords({ waits, repoWaits: long as never });
+    expect(full?.length).toBeLessThanOrEqual(1000);
+    expect(full).toContain('and 12 more.');
+    expect(full?.endsWith('lists every wait.')).toBe(true);
     expect(MAX_MERGE_HOLD_LISTED).toBe(10);
   });
 
