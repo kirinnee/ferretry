@@ -36,6 +36,8 @@ export interface CoachLastWords {
 }
 
 export interface RequestCoachPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
   /** Whether the Warden may speak right now: it is on, the owner lets it nudge alone and the machine is not overloaded. */
   allowed(): Promise<boolean>;
   fleet(): Promise<readonly WardenSessionView[]>;
@@ -75,6 +77,7 @@ export class WardenRequestCoach {
 
   async look(): Promise<CoachLook> {
     const ports = this.ports;
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return EMPTY;
     if (!(await ports.allowed())) return EMPTY;
     const fleet = await ports.fleet();
     const byId = new Map(fleet.map(session => [session.config.id, session]));
@@ -137,6 +140,7 @@ export class WardenRequestCoach {
       // THE CLAIM COMES FIRST, one ferret at a time: this turn is written down as taken BEFORE a word is typed, so a
       // restart, a refused write or a send nobody saw land can never make a second note for the same turn. A claim that
       // cannot be written means nothing is sent, and the ferret stays quiet until the next look.
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) break;
       const { [id]: earlier } = memory;
       remember(id, turnKey, 'claimed');
       if (!(await persist())) {
@@ -163,6 +167,10 @@ export class WardenRequestCoach {
         await giveBack('it may not be spoken to just now');
         continue;
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+        await giveBack('internet offline');
+        break;
+      }
       try {
         if ((await ports.nudge(id, coachMessage())) === 'withdrawn') {
           this.withdrawnAt.set(id, ports.nowMs());
@@ -179,7 +187,7 @@ export class WardenRequestCoach {
       }
     }
     // The outcomes are only for the log's sake: the claim already holds the turn, so a refused write here costs nothing.
-    if (changed) await persist();
+    if (changed && !((await this.ports.offlineNow?.().catch(() => false)) === true)) await persist();
     return { coached, checked, failed };
   }
 

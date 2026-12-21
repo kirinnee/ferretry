@@ -1,4 +1,5 @@
-import { describe, it } from 'bun:test';
+import { NETWORKS, offlineGate } from '../support/offline.ts';
+import { describe, expect, it } from 'bun:test';
 import should from 'should';
 import { CLAUDE_DIALOG_RULES, CODEX_DIALOG_RULES, DIALOG_NUDGES } from '../support/dialog-rules.ts';
 import type { FerretHarness, FerretsApi } from '@ferretry/core-ferrets/contract';
@@ -1271,4 +1272,132 @@ describe('dialog keys share the conditional live launch', () => {
         should(fake.state.pressed).eql(later === 'idle' ? ['Escape'] : []);
         should(result.cleared).equal(later === 'idle' ? 1 : 0);
       });
+});
+
+for (const network of NETWORKS)
+  it('offline dialog clear: ' + network, async () => {
+    const screen = SCREENS[0]!;
+    const pane = fakePane(screen);
+    const h = stand(pane.ports, BUILT_IN, { offlineNow: offlineGate(network) });
+    await h.clear.clear([watched(screen)]);
+    should(h.events.filter(e => e.type === 'fleet.warden_dialog_autocleared').length).equal(
+      network === 'refused' ? 0 : 1,
+    );
+    if (network === 'refused') {
+      should(h.memory()).eql({});
+      should(h.nudges).eql([]);
+    }
+  });
+
+it('skips a dialog key if connectivity fails during its frame read', async () => {
+  const screen = SCREENS[0]!;
+  const pane = fakePane(screen);
+  let down = false;
+  const h = stand(
+    {
+      ...pane.ports,
+      frame: async () => {
+        const f = await pane.ports.frame();
+        down = true;
+        return f;
+      },
+    },
+    BUILT_IN,
+    { offlineNow: async () => down },
+  );
+  await h.clear.clear([watched(screen)]);
+  should(pane.state.pressed).eql([]);
+  should(h.memory()).eql({});
+});
+
+it('a guarded prompt hint is checked after acquiring the harness and never queued for later', async () => {
+  for (const allow of [false, true])
+    for (const accepts of [false, true]) {
+      const trace: string[] = [];
+      const pane = ferretClearPane(
+        {
+          harness: async () => {
+            trace.push('harness');
+            return {
+              deliver: async () => {
+                trace.push('deliver');
+                return { ok: accepts };
+              },
+              queue: async () => {
+                trace.push('queue');
+              },
+            } as never;
+          },
+          prompt: async () => undefined,
+        },
+        async () => {
+          trace.push('guard');
+          return allow;
+        },
+      );
+      pane.nudge('f1', 'try again');
+      await new Promise(resolve => setImmediate(resolve));
+      should(trace).eql(allow ? ['harness', 'guard', 'deliver'] : ['harness', 'guard']);
+    }
+});
+
+it('keeps the receipt of a dialog key completed just before an outage', async () => {
+  const screen = SCREENS[0]!;
+  const pane = fakePane(screen, { stuck: true });
+  let down = false;
+  const h = stand(
+    {
+      ...pane.ports,
+      key: async (id, key) => {
+        const result = await pane.ports.key(id, key);
+        down = true;
+        return result;
+      },
+    },
+    BUILT_IN,
+    { offlineNow: async () => down },
+  );
+  await h.clear.clear([watched(screen)]);
+  expect(pane.state.pressed).toEqual(['Escape']);
+  expect(Object.values(h.memory())).toEqual([[screen.dialog.id]]);
+  down = false;
+  await h.clear.clear([watched(screen)]);
+  expect(pane.state.pressed).toEqual(['Escape']);
+});
+
+it('an outage holds later dialogs without losing the first dialog receipt', async () => {
+  const screen = SCREENS[0]!;
+  const pane = fakePane(screen, { stuck: true });
+  let down = false;
+  const h = stand(
+    {
+      ...pane.ports,
+      key: async (id, key) => {
+        const sent = await pane.ports.key(id, key);
+        down = true;
+        return sent;
+      },
+    },
+    BUILT_IN,
+    { offlineNow: async () => down },
+  );
+  await h.clear.clear([watched(screen), { ...watched(screen), sessionId: 'later' }]);
+  expect(pane.state.pressed).toEqual(['Escape']);
+  expect(Object.values(h.memory())).toEqual([[screen.dialog.id]]);
+});
+it('connectivity is rechecked after the interactive hold read, before a dialog key', async () => {
+  const screen = SCREENS.find(each => each.rule === 'claude-chrome-notice')!;
+  const pane = fakePane(screen);
+  let down = false;
+  let holds = 0;
+  const h = stand(pane.ports, BUILT_IN, {
+    offlineNow: async () => down,
+    screenState: async () => {
+      if (++holds === 2) down = true;
+      return 'idle';
+    },
+  });
+  await h.clear.clear([watched(screen, 'claude', 'interactive')]);
+  expect(pane.state.pressed).toEqual([]);
+  expect(h.memory()).toEqual({});
 });

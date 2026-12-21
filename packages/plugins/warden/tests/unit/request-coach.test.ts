@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -84,7 +85,7 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     },
     nowMs: () => world.now,
   };
-  return { world, coach: new WardenRequestCoach(ports) };
+  return { world, ports, coach: new WardenRequestCoach(ports) };
 }
 
 describe('the request coach', () => {
@@ -372,4 +373,31 @@ describe('the request coach', () => {
   it('should keep its memory under one ref', () => {
     should(REQUEST_COACH_REF).equal('warden:request-coach');
   });
+});
+
+for (const network of NETWORKS)
+  it('offline coach: ' + network, async () => {
+    const h = stand();
+    Object.assign(h.ports, { offlineNow: offlineGate(network) });
+    await h.coach.look();
+    should(h.world.sent.length).equal(network === 'refused' ? 0 : 1);
+    if (network === 'refused') {
+      should(h.world.memory).eql({});
+      should(h.world.writes).equal(0);
+    }
+  });
+
+it('gives a claim back without spending the coach attempt if the link fails during the claim write', async () => {
+  const h = stand();
+  let down = false;
+  Object.assign(h.ports, { offlineNow: async () => down });
+  h.world.afterWrite = () => {
+    down = true;
+  };
+  await h.coach.look();
+  should(h.world.sent).eql([]);
+  should(h.world.memory).eql({});
+  down = false;
+  await h.coach.look();
+  should(h.world.sent).have.length(1);
 });

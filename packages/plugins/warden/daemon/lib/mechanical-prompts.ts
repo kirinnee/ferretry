@@ -46,6 +46,8 @@ export function mechanicalKeys(
 }
 
 export interface MechanicalPromptPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
   readonly memory: MachineMembersStore;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
   read(sessionId: string): Promise<{ readonly id: string; readonly kind: string } | undefined>;
@@ -72,11 +74,13 @@ export class MechanicalPrompts {
 
   clear(watched: readonly WatchedDialog[]): Promise<DialogClearResult> {
     return this.serial.run(async () => {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: watched, cleared: 0 };
       // A roster that cannot be read presses nothing: every dialog goes back, so the base clear and the notice path still run.
       const roster = await this.ports.live().catch(() => undefined);
       if (roster === undefined) return { toTell: [...watched], cleared: 0 };
       const live = new Set(roster);
       const stored = await this.ports.memory.read();
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: watched, cleared: 0 };
       const memory = Object.fromEntries(Object.entries(stored).filter(([id]) => live.has(id)));
       // Receipts of ended launches go whenever a complete live roster was read, not only when another key is pressed.
       if (Object.keys(memory).length !== Object.keys(stored).length) await this.ports.memory.write(memory);
@@ -105,8 +109,12 @@ export class MechanicalPrompts {
     if (keys === undefined) return 'untouched';
     const receipt = [frame.launch, item.dialog.id];
     if (JSON.stringify(memory[item.sessionId]) === JSON.stringify(receipt)) return 'untouched';
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'untouched';
+    const earlier = memory[item.sessionId];
     memory[item.sessionId] = receipt;
     await this.ports.memory.write(memory);
+    let offline = false;
+    let sentAny = false;
     for (const [index, key] of keys.entries()) {
       // The redraw after a Down is waited for (bounded), then the key is checked again inside keyOnly.
       if (index > 0 && !(await this.redrawn(item, folder, key))) return 'untouched';
@@ -120,10 +128,22 @@ export class MechanicalPrompts {
           if (current?.id !== item.dialog.id || current.kind !== item.dialog.kind) return false;
           if ((await this.ports.folder(item.sessionId)) !== folder) return false;
           const fresh = await this.ports.frame(item.sessionId);
+          if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+            offline = true;
+            return false;
+          }
           return fresh !== undefined && fresh.launch === frame.launch && matches(fresh);
         },
       });
-      if (!sent) return 'untouched';
+      if (!sent) {
+        if (offline && !sentAny) {
+          if (earlier === undefined) delete memory[item.sessionId];
+          else memory[item.sessionId] = earlier;
+          await this.ports.memory.write(memory);
+        }
+        return 'untouched';
+      }
+      sentAny = true;
     }
     return 'cleared';
   }

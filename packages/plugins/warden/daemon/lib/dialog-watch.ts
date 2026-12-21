@@ -351,6 +351,8 @@ export interface DialogInventory {
 }
 
 export interface DialogWatchPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
   /** Every ferret that is parked on a dialog right now. Throws when it cannot be read. */
   dialogs(): Promise<DialogInventory>;
   readonly memory: MachineMembersStore;
@@ -435,6 +437,7 @@ export class WardenDialogWatch {
   /** `enabled` false (the Warden is off): nothing is raised, and what stands is closed. */
   look(enabled: boolean): Promise<DialogPlan | undefined> {
     return this.queue.run(async () => {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
       const memory = await this.ports.memory.read();
       let dialogs: readonly WatchedDialog[];
       let unreadable: readonly string[] = [];
@@ -463,6 +466,7 @@ export class WardenDialogWatch {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
       const waits = await this.readWaits(enabled, dialogs, memory);
       const open = await this.readOpenNotices(memory);
       const plan = planDialogNotices({
@@ -485,8 +489,12 @@ export class WardenDialogWatch {
           this.ports.record('fleet.warden_dialog_clear_failed', { sessionId, reason: String(error).slice(0, 200) });
         }
       };
-      for (const { sessionId, dialogId } of plan.clear) await close(sessionId, dialogId, true);
+      for (const { sessionId, dialogId } of plan.clear) {
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
+        await close(sessionId, dialogId, true);
+      }
       for (const { sessionId, dialogId } of plan.resolve) {
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
         await close(sessionId, dialogId, false);
       }
       for (const sessionId of stuck) {
@@ -500,6 +508,7 @@ export class WardenDialogWatch {
           dialogId: watched.dialog.id,
         });
       for (const { watched, episode } of plan.persistent) {
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
         const told = await this.ports.lead?.(watched, episode).catch(() => false);
         const kept = next[watched.sessionId];
         if (told === true && kept !== undefined) {
@@ -518,6 +527,7 @@ export class WardenDialogWatch {
       }
       for (const watched of plan.raise) {
         if (stuck.has(watched.sessionId)) continue;
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
         const written = await this.ports.notices.raise(dialogNotice(watched));
         if (written === 'rejected') {
           this.ports.record('fleet.warden_dialog_notice_failed', { sessionId: watched.sessionId });
@@ -531,6 +541,7 @@ export class WardenDialogWatch {
             kind: watched.dialog.kind,
           });
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
       if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return plan;
     });

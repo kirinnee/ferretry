@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'bun:test';
 import type { GuardedKey } from '../../daemon/lib/guarded-key.ts';
@@ -2195,4 +2196,83 @@ describe('the prompt adapter reads one launch on both sides of transcript proven
       if (outcome === 'same') should(read?.launch).equal('launch-1');
       else should(read).equal(undefined);
     });
+});
+
+for (const network of NETWORKS)
+  it('offline command prompt: ' + network, async () => {
+    const h = stand({}, { offlineNow: offlineGate(network) });
+    await h.prompts.handle([watched()]);
+    should(h.pressed).eql(network === 'refused' ? [] : ['Enter']);
+    if (network === 'refused') {
+      should(h.memory()).eql({});
+      should(h.writes()).equal(0);
+      should(h.acts).eql([]);
+    }
+  });
+
+it('offline in the conditional key spends no command attempt or owner allowance', async () => {
+  let down = false;
+  let spent = 0;
+  const h = stand(
+    {
+      launch: 'L1',
+      beforeKey: () => {
+        down = true;
+      },
+    },
+    {
+      offlineNow: async () => down,
+      overrule: {
+        generation: () => 0,
+        matching: async () => 'once',
+        take: async () => {
+          spent++;
+          return true;
+        },
+        remember: async () => undefined,
+        pressed: async () => undefined,
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql([]);
+  should(h.memory()).eql({});
+  should(spent).equal(0);
+  should(h.acts).eql([]);
+});
+
+it('keeps an online key attempt when the network fails before its result is recorded', async () => {
+  let down = false;
+  const h = stand(
+    { stuck: true },
+    {
+      offlineNow: async () => down,
+      sleep: async () => {
+        down = true;
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql(['Enter']);
+  should(h.memory().s1?.[2]).equal('1');
+  down = false;
+  await h.prompts.handle([watched()]);
+  should(h.memory().s1?.[2]).equal('2');
+});
+
+it('keeps the first command key attempt when an outage holds the next prompt', async () => {
+  let down = false;
+  const h = stand(
+    { stuck: true },
+    {
+      offlineNow: async () => down,
+      sleep: async () => {
+        down = true;
+      },
+    },
+  );
+  await h.prompts.handle([watched(), { ...watched(), sessionId: 'later' }]);
+  should(h.pressed).eql(['Enter']);
+  should(h.memory().s1?.[2]).equal('1');
+  should(h.memory().later).be.undefined();
 });

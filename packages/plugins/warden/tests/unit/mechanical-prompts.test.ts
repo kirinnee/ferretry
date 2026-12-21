@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { expect, test } from 'bun:test';
 import { MechanicalPrompts, mechanicalKeys } from '../../daemon/lib/mechanical-prompts.ts';
 import type { MechanicalPromptPorts } from '../../daemon/lib/mechanical-prompts.ts';
@@ -274,4 +275,49 @@ test('a roster that cannot be read presses nothing and hands every dialog back, 
   const items = [watched(), watched({ sessionId: 'f2' })];
   expect(await f.run.clear(items)).toEqual({ toTell: items, cleared: 0 });
   expect(f.keys).toEqual([]);
+});
+
+for (const network of NETWORKS)
+  test('offline mechanical prompt: ' + network, async () => {
+    const f = rig();
+    Object.assign(f.ports, { offlineNow: offlineGate(network) });
+    await f.run.clear([watched()]);
+    expect(f.keys).toEqual(network === 'refused' ? [] : ['Down', 'Enter']);
+    if (network === 'refused') expect(f.memory()).toEqual({});
+  });
+
+test('an outage in the conditional key returns an unused mechanical claim', async () => {
+  const f = rig();
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down });
+  f.before(() => {
+    down = true;
+  });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual([]);
+  expect(f.memory()).toEqual({});
+});
+test('an outage between cursor movement and Enter presses no Enter', async () => {
+  const f = rig();
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down });
+  f.before(() => {
+    if (f.keys.length > 0) down = true;
+  });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual(['Down']);
+  expect(f.memory().f1).toEqual(['%1', 'trust-1']);
+});
+
+test('an unused mechanical claim restores the earlier receipt exactly', async () => {
+  const f = rig();
+  await f.ports.memory.write({ f1: ['old-launch', 'old-dialog'] });
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down });
+  f.before(() => {
+    down = true;
+  });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual([]);
+  expect(f.memory()).toEqual({ f1: ['old-launch', 'old-dialog'] });
 });

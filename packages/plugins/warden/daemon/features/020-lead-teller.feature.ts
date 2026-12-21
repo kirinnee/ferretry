@@ -15,12 +15,14 @@ function register({
   nowMs,
   agenda,
   fleetNow,
-}: Pick<WardenContext, 'host' | 'kernel' | 'conversation' | 'asks' | 'nowMs' | 'agenda' | 'fleetNow'>) {
+  late,
+}: Pick<WardenContext, 'host' | 'kernel' | 'conversation' | 'asks' | 'nowMs' | 'agenda' | 'fleetNow' | 'late'>) {
   // ── telling the lead: a ferret that died, a move that was refused, a ferret that cannot move (`lead-teller.ts`) ─────────
   // One passive inbox receipt per ferret and cause, drained independently of remedies to the live autonomous lead; where nobody leads the
   // ferret (top-level, an interactive lead, a lead gone) the owner gets a QUIET notice on their agenda, never a phone buzz.
   const leadMemory = new StateLeadTold(kernel.state);
   const leadTeller = new WardenLeadTeller({
+    offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
     fleet: fleetNow,
     nudge: async (lead, message, sendId) => {
       // Accounts' owner hold includes handed-over surfaces and pending owner input. Unknown is held, never typed blind.

@@ -42,6 +42,8 @@ export interface CiPull {
 }
 
 export interface CiWaitsPorts {
+  /** Fresh at each GitHub read/judgement pass; unknown preserves existing behavior. */
+  offlineNow?(): Promise<boolean>;
   config(): Promise<{ readonly enabled: boolean }>;
   /** The roster read afresh and proved COMPLETE; `undefined` when it is incomplete or cannot be read. */
   fresh(): Promise<readonly WardenSessionView[] | undefined>;
@@ -80,6 +82,7 @@ export class WardenCiWaits {
   /** One look. Total. */
   async look(): Promise<void> {
     try {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
       if (!(await this.ports.config()).enabled) return;
       const fleet = await this.ports.fresh();
       if (fleet === undefined) return;
@@ -96,16 +99,19 @@ export class WardenCiWaits {
       const unread = new Set<string>();
       const failing: Failing[] = [];
       const remember = async (key: string): Promise<void> => {
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
         told.add(key);
         memory = { ...memory, told: [...told] };
         await this.ports.memory.write(encodeCiMemory(memory));
       };
 
       for (const pull of watched) {
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
         const scope = `${repoOf(pull)}#${pull.number}`;
         const answer = await this.ports
           .ciRuns(pull, { pr: pull.number })
           .catch((): CiRunsRead => ({ kind: 'unknown', why: 'read failed' }));
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
         if (answer.kind !== 'read') {
           unread.add(scope);
           continue;
@@ -123,6 +129,7 @@ export class WardenCiWaits {
       // An episode that is over (or whose head moved on) is forgotten; one whose scope was not read this look is kept.
       const kept = [...told].filter(key => live.has(key) || unread.has(scopeOf(key)) || !read.has(scopeOf(key)));
       memory = { ...memory, told: kept };
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
       await this.ports.memory.write(encodeCiMemory(memory));
     } catch (error) {
       this.ports.journal.record('fleet.warden_ci_wait_failed', { reason: reasonOf(error).slice(0, 200) });
@@ -131,6 +138,7 @@ export class WardenCiWaits {
 
   /** Tell the lead of a hung check, or note a queued one. `true` once the episode is settled and may be written down. */
   private async tellWait(pull: CiPull, wait: CiWait, byId: ReadonlyMap<string, WardenSessionView>): Promise<boolean> {
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return false;
     const facts = {
       kind: wait.kind,
       repo: repoOf(pull),
@@ -186,6 +194,7 @@ export class WardenCiWaits {
       groups.set(scope, [...(groups.get(scope) ?? []), entry]);
     }
     for (const [scope, entries] of groups) {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
       const candidates = widelyFailing(entries.map(entry => entry.names));
       const open = [...look.told].filter(key => key.startsWith(`${scope}|`));
       const first = entries[0];
@@ -193,6 +202,7 @@ export class WardenCiWaits {
       const answer = await this.ports
         .ciRuns(first.pull, { branch: first.pull.base })
         .catch((): CiRunsRead => ({ kind: 'unknown', why: 'read failed' }));
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
       if (answer.kind !== 'read') {
         look.unread.add(scope);
         continue;
@@ -232,6 +242,7 @@ export class WardenCiWaits {
     entries: readonly Failing[],
     byId: ReadonlyMap<string, WardenSessionView>,
   ): Promise<boolean> {
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return false;
     const tops = entries
       .filter(entry => entry.names.has(check))
       .flatMap(entry => topLeadOf(entry.pull.holder, byId)?.top ?? [])

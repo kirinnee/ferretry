@@ -1,3 +1,4 @@
+import { NETWORKS, providerNetwork } from '../support/offline.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
@@ -28,8 +29,9 @@ const PLAN = {
   escape: 'cancel',
 };
 
-function world(options: { readonly screen?: boolean } = {}) {
+function world(options: { readonly network?: (typeof NETWORKS)[number]; readonly screen?: boolean } = {}) {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-19T18:00:00.000Z' });
+  if (options.network !== undefined) Object.assign(fake.kernel, { fetch: providerNetwork(options.network) });
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1'), mode: 'interactive', state: 'idle' });
   if (options.screen !== false) ferrets.setPrompt(ferretId('f1'), { dialog: PLAN } as never);
@@ -198,4 +200,25 @@ describe('one dialog wait is one Inbox item, through the real Warden registratio
     should(await w.inbox()).eql([]);
     w.stop();
   });
+});
+
+for (const network of NETWORKS)
+  it('offline dialog notices through late.outage: ' + network, async () => {
+    const w = world({ network });
+    try {
+      await w.look(3);
+      should((await w.inbox()).length).equal(network === 'refused' ? 0 : 1);
+    } finally {
+      w.stop();
+    }
+  });
+it('keeps an older dialog notice open during an outage', async () => {
+  const w = world({ network: 'refused' });
+  try {
+    await w.olderNotice();
+    await w.look(3);
+    should(await w.inbox()).eql(['warden']);
+  } finally {
+    w.stop();
+  }
 });

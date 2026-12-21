@@ -1,3 +1,4 @@
+import { hasOpenQuestion } from '../fleet.ts';
 import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
 import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
@@ -31,6 +32,7 @@ function register({
   kernel,
   ferrets,
   conversation,
+  asks,
   nowMs,
   agenda,
   nowIso,
@@ -46,6 +48,7 @@ function register({
   | 'kernel'
   | 'ferrets'
   | 'conversation'
+  | 'asks'
   | 'nowMs'
   | 'agenda'
   | 'nowIso'
@@ -55,11 +58,12 @@ function register({
   | 'fleetNow'
   | 'currentConfig'
 > & {
-  readonly late: Pick<WardenBindings, 'service' | 'leadTeller' | 'dialogProposals' | 'dialogLearn'>;
+  readonly late: Pick<WardenBindings, 'service' | 'leadTeller' | 'dialogProposals' | 'dialogLearn' | 'outage'>;
 }) {
   // ── dialog watch: a ferret parked on a harness screen nothing pre-answered is told to the owner ONCE per episode ───
   // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
   // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
+  const offlineNow = async () => (await late.outage?.offlineNow().catch(() => false)) ?? false;
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
   const screenStateOf = ferretScreenState(ferrets, {
@@ -72,9 +76,17 @@ function register({
     // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
+  const mayNudge = async (id: string): Promise<boolean> => {
+    const target = await ferrets.get(id as FerretId);
+    if (target?.mode !== 'auto' || target.state !== 'idle') return false;
+    if (await hasOpenQuestion(asks, id as FerretId)) return false;
+    if ((await screenStateOf(id)) !== 'idle') return false;
+    return !(await offlineNow());
+  };
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
-  const pane = ferretClearPane(ferrets);
+  const pane = ferretClearPane(ferrets, mayNudge);
   const mechanical = new MechanicalPrompts({
+    offlineNow,
     frame: pane.frame,
     key: pane.key,
     read: async id => await pane.words?.(id),
@@ -86,11 +98,12 @@ function register({
   });
   const newDialogClear = (ref: string): WardenDialogClear =>
     new WardenDialogClear({
+      offlineNow,
       rules: dialogRules.rules,
       builtIn: dialogRules.isBuiltIn,
       screenState: screenStateOf,
       nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
-      ...ferretClearPane(ferrets),
+      ...ferretClearPane(ferrets, mayNudge),
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
       memory: new StateMachineMembers(kernel.state, ref),
       record: (type, data) => kernel.log.info(type, data),
@@ -112,6 +125,7 @@ function register({
     fingerprint,
   });
   const commandPrompts = new WardenCommandPrompts({
+    offlineNow,
     overrule: {
       matching: async (id, read) =>
         read.launch === undefined || read.command === undefined
@@ -130,7 +144,7 @@ function register({
     },
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
-    ...ferretClearPane(ferrets),
+    ...ferretClearPane(ferrets, mayNudge),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
     fingerprint,
@@ -153,6 +167,7 @@ function register({
     record: (type, data) => kernel.log.info(type, data),
   });
   const dialogWatch = new WardenDialogWatch({
+    offlineNow,
     // Codex's hooks review screen is the hooks trust feature's alone (`200-hooks-trust.feature.ts`): neither cleared nor told here.
     dialogs: async () => apartFromHooksReview(await watchableDialogs(ferrets, fleetNow)),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),

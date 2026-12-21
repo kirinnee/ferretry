@@ -31,12 +31,14 @@ interface Written {
   readonly send: ReturnType<typeof PendingSchema.safeParse>;
 }
 /** `refused`: Mailbox kept nothing under this id. `unknown`: it may have arrived. */
-type WaitSendOutcome = 'sent' | 'refused' | 'unknown';
+type WaitSendOutcome = 'sent' | 'refused' | 'unknown' | 'offline';
 export interface WaitListSnapshot {
   readonly waits: readonly FerretWait[];
   readonly fleet: readonly WardenSessionView[];
 }
 export interface WaitListPorts {
+  /** Fresh connectivity check before claiming or sending a notice to a ferret. */
+  offlineNow?(): Promise<boolean>;
   read(): Promise<WaitListSnapshot | undefined>;
   allowed(): Promise<boolean>;
   held(id: string): Promise<string | undefined>;
@@ -113,6 +115,7 @@ export class WardenWaitList {
   }
 
   private async once(): Promise<void> {
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
     if (!(await this.ports.allowed())) return;
     const snapshot = await this.ports.read();
     if (snapshot === undefined) return;
@@ -125,9 +128,11 @@ export class WardenWaitList {
       ...loops.flatMap(key => [key, toldKey(key)]),
     ]);
     const stored = MemorySchema.parse(raw);
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
     this.memory = Object.fromEntries(Object.entries(stored).filter(([key]) => keys.has(key)));
     if (Object.keys(this.memory).length !== Object.keys(stored).length) await this.ports.memory.write(this.memory);
     for (const notice of notices) {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
       const entry = this.memory[notice.key] ?? [this.ports.token()];
       const untold = notice.members.filter(member => !this.told(notice.step, member));
       if (untold.length === 0) continue;
@@ -163,6 +168,8 @@ export class WardenWaitList {
     const message = await this.ports.mask(notice.compose(plan.members));
     const word = `${notice.step}@${JSON.stringify([to, plan.members])}`;
     const others = entry.filter(each => each !== word);
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
+    const previous = { ...this.memory };
     await this.save({ [plan.holder]: [...others, word] });
     // Re-read after asynchronous work: a freed wait, working target, dead lead or held screen is left alone, and so is a
     // changed member set (never a closed card's words).
@@ -184,9 +191,19 @@ export class WardenWaitList {
       plan.members.every(member => again.members.includes(member)) &&
       // A fresh plan is everything due: a wait that just joined is named with the others on the next look.
       (plan.replay || again.members.every(member => plan.members.includes(member) || accounted(member)));
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+      this.memory = previous;
+      await this.ports.memory.write(previous);
+      return;
+    }
     const outcome = stands
       ? await this.ports.send(to, message, sendIdOf(entry[0]!, notice.step, to, plan.members))
       : undefined;
+    if (outcome === 'offline') {
+      this.memory = previous;
+      await this.ports.memory.write(previous);
+      return;
+    }
     if (outcome === 'sent')
       await this.save({
         [plan.holder]: others,

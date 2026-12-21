@@ -73,6 +73,8 @@ const blocksAs = (rule: DialogRule, dialog: ClearableDialogWords, frame: ClearFr
   frame.blocking === ('press' in rule.action && dialog.kind === 'permission' ? 'permission' : 'dialog');
 
 export interface DialogClearPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
   /** The rules in effect right now: the built-in ones the harness plugins provide and the ones the owner taught. */
   rules(): Promise<readonly DialogRule[]>;
   /**
@@ -120,12 +122,21 @@ export class WardenDialogClear {
   /** Clear what a rule knows how to clear; answer what is left to tell. */
   clear(dialogs: readonly WatchedDialog[]): Promise<DialogClearResult> {
     return this.queue.run(async () => {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: dialogs, cleared: 0 };
       const rules = await this.ports.rules();
       const memory = await this.ports.memory.read();
       const next: Record<string, readonly string[]> = {};
+      const completed: Record<string, readonly string[]> = { ...memory };
+      const saveCompleted = async (): Promise<void> => {
+        if (JSON.stringify(completed) !== JSON.stringify(memory)) await this.ports.memory.write(completed);
+      };
       const toTell: WatchedDialog[] = [];
       let cleared = 0;
       for (const watched of dialogs) {
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+          await saveCompleted();
+          return { toTell: dialogs, cleared };
+        }
         const { sessionId } = watched;
         // A ferret whose registered harness has no family row is never keyed: no rule, no key, the owner is told.
         // The screen's own words may only CONFIRM the registered family, never choose one.
@@ -194,6 +205,11 @@ export class WardenDialogClear {
           next[sessionId] = [dialog.id];
           cleared += 1;
         }
+        completed[sessionId] = next[sessionId]!;
+      }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+        await saveCompleted();
+        return { toTell: dialogs, cleared };
       }
       if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return { toTell, cleared };
@@ -222,6 +238,10 @@ export class WardenDialogClear {
         handedOver = true;
         return false;
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+        handedOver = true;
+        return false;
+      }
       return await this.ports.key(
         sessionId,
         key,
@@ -231,7 +251,9 @@ export class WardenDialogClear {
           : {
               launch,
               confirm: async () => {
-                const allowed = stateAllows(await this.screenStateOf(sessionId)) === 'press';
+                const allowed =
+                  stateAllows(await this.screenStateOf(sessionId)) === 'press' &&
+                  !((await this.ports.offlineNow?.().catch(() => false)) === true);
                 if (!allowed) handedOver = true;
                 return allowed;
               },
@@ -241,6 +263,7 @@ export class WardenDialogClear {
     const failed = (): 'failed' | 'stale' => (handedOver ? 'stale' : 'failed');
     const frame = await this.ports.frame(sessionId);
     if (frame === undefined || !blocksAs(rule, dialog, frame) || !frameShows(rule, dialog, frame)) return 'stale';
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'stale';
     const launch = frame.launch;
     const stillOn = (live: ClearFrame): boolean => blocksAs(rule, dialog, live) && frameShows(rule, dialog, live);
     const plan = planKeys(rule, dialog, frame.visible);
@@ -265,7 +288,8 @@ export class WardenDialogClear {
       stillOn(live) && (plan.row === undefined || cursorRow(live.visible, dialog) === plan.row);
     if (!(await send(plan.confirm, onRow))) return failed();
     const nudge = this.ports.nudgeOf?.(rule.id);
-    if (nudge !== undefined) this.ports.nudge(sessionId, nudge);
+    if (nudge !== undefined && !((await this.ports.offlineNow?.().catch(() => false)) === true))
+      this.ports.nudge(sessionId, nudge);
     this.ports.record('fleet.warden_dialog_autocleared', {
       sessionId,
       harness: rule.harness,

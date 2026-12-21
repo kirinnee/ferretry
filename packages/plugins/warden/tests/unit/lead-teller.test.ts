@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -1344,4 +1345,94 @@ describe('N: transcript-loop words through the durable outbox', () => {
       should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
     },
   );
+});
+
+for (const network of NETWORKS)
+  for (const recipient of ['lead', 'owner'])
+    it('offline teller ' + recipient + ': ' + network, async () => {
+      const h = harness(
+        recipient === 'lead' ? [view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })] : [view({ id: 'child' })],
+      );
+      Object.assign(h.ports, { offlineNow: offlineGate(network) });
+      await h.tell(request());
+      should(h.nudges.length + h.notes.length).equal(network === 'refused' ? 0 : 1);
+      if (network === 'refused') should(h.stored()).be.undefined();
+    });
+it('holds a pending lead delivery without spending a retry, then resumes it', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  await h.teller.tell(request({ cause: { kind: 'prompt_stuck', why: { code: 'standing' } } }));
+  const before = structuredClone(h.stored());
+  Object.assign(h.ports, { offlineNow: offlineGate('refused') });
+  await h.teller.reconcile();
+  should(h.stored()).eql(before);
+  should(h.nudges).eql([]);
+  Object.assign(h.ports, { offlineNow: offlineGate('one-answer') });
+  await h.teller.reconcile();
+  should(h.nudges).have.length(1);
+});
+
+it('does not spend a lead-only attempt if the link fails while masking the delivery', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  await h.teller.tell(request({ cause: { kind: 'prompt_stuck', why: { code: 'standing' } } }));
+  const before = structuredClone(h.stored());
+  let down = false;
+  Object.assign(h.ports, {
+    offlineNow: async () => down,
+    mask: async (text: string) => {
+      down = true;
+      return text;
+    },
+  });
+  await h.teller.reconcile();
+  should(h.nudges).eql([]);
+  should(h.stored()).eql(before);
+});
+it('does not raise or spend an owner fallback if the link fails during redaction', async () => {
+  const h = harness([view({ id: 'child' })]);
+  await h.teller.tell(request());
+  const before = structuredClone(h.stored());
+  let down = false;
+  Object.assign(h.ports, {
+    offlineNow: async () => down,
+    mask: async (text: string) => {
+      down = true;
+      return text;
+    },
+  });
+  await h.teller.reconcile();
+  should(h.notes).eql([]);
+  should(h.stored()).eql(before);
+});
+it('holds CI judgement when a pending lead report is offline', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  const still = { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'a', check: 'test' };
+  await h.teller.tell(request({ still }));
+  let looked = 0;
+  Object.assign(h.ports, {
+    offlineNow: offlineGate('refused'),
+    stillTrue: async () => {
+      looked++;
+      return false;
+    },
+  });
+  const before = structuredClone(h.stored());
+  await h.teller.reconcile();
+  should(looked).equal(0);
+  should(h.stored()).eql(before);
+});
+
+it('returns an owner fallback claim when connectivity fails during its write', async () => {
+  const h = harness([view({ id: 'child' })]);
+  await h.teller.tell(request());
+  const before = structuredClone(h.stored());
+  let down = false;
+  Object.assign(h.ports, { offlineNow: async () => down });
+  const write = h.ports.memory.write;
+  h.ports.memory.write = async memory => {
+    await write(memory);
+    if (Object.values(memory).some(row => row.to === 'owner' && row.pending === true)) down = true;
+  };
+  await h.teller.reconcile();
+  should(h.notes).eql([]);
+  should(h.stored()).eql(before);
 });

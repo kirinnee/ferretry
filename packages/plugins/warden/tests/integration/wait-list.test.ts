@@ -1,3 +1,4 @@
+import { NETWORKS, providerNetwork } from '../support/offline.ts';
 import { describe, expect, it } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
@@ -113,9 +114,10 @@ describe('board wait reader through its snapshot port', () => {
   });
 });
 
-function subsystemWorld() {
+function subsystemWorld(network?: (typeof NETWORKS)[number]) {
   const config = wardenConfig({ enabled: true });
   const k = fakeKernel({ start: START, config });
+  if (network !== undefined) Object.assign(k.kernel, { fetch: providerNetwork(network) });
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('a'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('b') });
   ferrets.add({ id: ferretId('b'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
@@ -513,3 +515,17 @@ describe('wait list in the armed Warden', () => {
     await expect(new StateWaitList(broken).read()).rejects.toThrow('disk damaged');
   });
 });
+
+for (const network of NETWORKS)
+  it('offline wait-list through late.outage: ' + network, async () => {
+    const w = subsystemWorld(network);
+    try {
+      const before = await new StateWaitList(w.k.kernel.state).read();
+      await w.tick();
+      await w.tick();
+      expect((await w.sent('b')).length + (await w.sent('top')).length).toBe(network === 'refused' ? 0 : 2);
+      if (network === 'refused') expect(await new StateWaitList(w.k.kernel.state).read()).toEqual(before);
+    } finally {
+      w.stop();
+    }
+  });

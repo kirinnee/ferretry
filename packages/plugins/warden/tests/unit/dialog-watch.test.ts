@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { fakeAsks, wardenAsks } from '../support/asks.ts';
@@ -63,7 +64,7 @@ function stand(
     unreadable: false,
     unreadablePrompts: [] as readonly string[],
   };
-  const watch = new WardenDialogWatch({
+  const ports: ConstructorParameters<typeof WardenDialogWatch>[0] = {
     dialogs: async () => {
       if (state.unreadable) throw new Error('the fleet could not be read');
       return { dialogs: state.dialogs, unreadable: state.unreadablePrompts };
@@ -91,8 +92,10 @@ function stand(
     record: type => {
       log.events.push(type);
     },
-  });
+  };
+  const watch = new WardenDialogWatch(ports);
   return {
+    ports,
     watch,
     state,
     log,
@@ -1689,4 +1692,21 @@ describe('reading a dialog’s wait over the real Asks', () => {
     ).be.rejectedWith('asks refused the close');
     should(await itemsOpen(rig)).equal(1);
   });
+});
+
+for (const network of NETWORKS)
+  it('offline dialog notice: ' + network, async () => {
+    const h = stand();
+    Object.assign(h.ports, { offlineNow: offlineGate(network) });
+    h.state.dialogs = [{ sessionId: 's1', name: 'builder', mode: 'interactive', dialog: { id: 'd1', kind: 'other' } }];
+    await h.watch.look(true);
+    should(h.log.raised.length).equal(network === 'refused' ? 0 : 1);
+    if (network === 'refused') should(h.memory()).eql({});
+  });
+it('holds notice closes and memory cleanup during an outage', async () => {
+  const h = stand({ s1: ['old', '1'] });
+  Object.assign(h.ports, { offlineNow: offlineGate('refused') });
+  await h.watch.look(false);
+  should(h.log.cleared).eql([]);
+  should(h.memory()).eql({ s1: ['old', '1'] });
 });

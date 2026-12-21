@@ -18,12 +18,13 @@ const KEPT_NOTHING = new Set(['composer_occupied', 'session_launching', 'not_fou
 /** People cases 1, 3 and 5: passive Mailbox receipts only (one message per ferret waited on); never a remedy or an owner notice. */
 export default {
   id: 'wait-list',
-  register: ({ host, kernel, fleetNow, boundedHold, ladderHeld, currentConfig, conversation, nowMs }) => {
+  register: ({ host, kernel, fleetNow, boundedHold, ladderHeld, currentConfig, conversation, nowMs, late }) => {
     let stopping = (): boolean => true;
     const journal = {
       record: (type: string, data: Readonly<Record<string, unknown>>) => kernel.log.info(type, scalars(data)),
     };
     const waitList = new WardenWaitList({
+      offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
       read: async () => await readWaitList(host.board(), await fleetNow()),
       allowed: async () => {
         if (stopping() || kernel.loop?.machineHold?.().shedOptional === true) return false;
@@ -34,6 +35,7 @@ export default {
       mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
       send: async (lead, message, sendId) => {
         let refused = false;
+        let offline = false;
         const sent = await sendToLead(
           {
             journal,
@@ -42,6 +44,10 @@ export default {
                 // Warden's own refusal, before Mailbox is asked: nothing was sent.
                 refused = true;
                 throw new Error('wait recipient held');
+              }
+              if ((await late.outage?.offlineNow().catch(() => false)) === true) {
+                offline = true;
+                throw new Error('internet offline');
               }
               const sent = await conversation.send(
                 lead as FerretId,
@@ -54,7 +60,7 @@ export default {
           },
           { sessionId: lead, lead, message, sendId, anomalyKind: 'wait_list' },
         );
-        return sent ? 'sent' : refused ? 'refused' : 'unknown';
+        return sent ? 'sent' : offline ? 'offline' : refused ? 'refused' : 'unknown';
       },
       memory: new StateWaitList(kernel.state),
       unled: message => journal.record('warden.wait_list_unled', { message }),

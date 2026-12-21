@@ -19,12 +19,13 @@ function register({
 }: Pick<
   WardenContext,
   'kernel' | 'conversation' | 'asks' | 'nowMs' | 'remedies' | 'fleetNow' | 'ladderHeld' | 'currentConfig'
-> & { readonly late: Pick<WardenBindings, 'investigationsHeld' | 'service'> }) {
+> & { readonly late: Pick<WardenBindings, 'investigationsHeld' | 'service' | 'outage'> }) {
   // ── request coaching: a ferret that ended its turn on a question to the owner, with no Request open, is told once to raise one ──
   // Not a flag and not a sweep step: its own look on its own tick (`lib/request-coach.ts`). It types nothing at a ferret someone holds.
   const requestCoach = new WardenRequestCoach(
     ferretRequestCoachPorts(
       {
+        offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
         asks,
         conversation,
         fleet: fleetNow,

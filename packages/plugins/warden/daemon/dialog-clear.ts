@@ -48,6 +48,7 @@ async function readFrame(seam: HarnessForm | undefined): Promise<ClearFrame | un
  */
 export function ferretClearPane(
   ferrets: Pick<FerretsApi, 'harness' | 'prompt'> & Partial<Pick<FerretsApi, 'handle'>>,
+  mayNudge?: (sessionId: string) => Promise<boolean>,
 ): Pick<DialogClearPorts, 'frame' | 'key' | 'nudge' | 'words'> {
   const form = async (sessionId: string) => (await ferrets.harness?.(sessionId as FerretId))?.form;
   const launch = async (id: string) => await ferrets.handle?.(id as FerretId).catch(() => undefined);
@@ -84,11 +85,12 @@ export function ferretClearPane(
       const typed = await seam?.key(key).catch(() => undefined);
       return typed?.ok === true;
     },
-    // After a declined prompt the pane is idle (or its turn goes on): type the message, else queue it. Never awaited.
+    // Automatic hints are guarded at delivery and never queued: a delayed hint could reach another turn or a person.
     nudge: (sessionId, text) => {
       void (async () => {
         const harness = await ferrets.harness?.(sessionId as FerretId);
-        if ((await harness?.deliver({ text }))?.ok !== true) await harness?.queue(text);
+        if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
+        if ((await harness?.deliver({ text }))?.ok !== true && mayNudge === undefined) await harness?.queue(text);
       })().catch(() => undefined);
     },
   };

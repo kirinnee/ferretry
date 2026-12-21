@@ -183,6 +183,8 @@ interface LeadOwnerNotice {
 }
 
 export interface WardenLeadTellerPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
   /** The fleet as it is now, to find the lead. */
   fleet(): Promise<readonly WardenSessionView[]>;
   /** Store through Mailbox’s passive live-lead route using the incident’s id. Only a confirmed inbox receipt succeeds. */
@@ -289,6 +291,7 @@ export class WardenLeadTeller {
   }
 
   private async once(request: LeadRequest): Promise<LeadOutcome> {
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
     const nowMs = this.ports.nowMs();
     let memory: LeadToldMemory;
     let fleet: readonly WardenSessionView[];
@@ -380,6 +383,7 @@ export class WardenLeadTeller {
         memory = { ...memory, [oldKey]: { ...settled, payload: { ...old.payload, unresolved: false } } };
       }
     }
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
     try {
       await this.ports.memory.write({
         ...memory,
@@ -404,6 +408,7 @@ export class WardenLeadTeller {
       for (const key of keys) {
         if (budget === 0 && probes === 0) break;
         const plan = this.chain.then(async () => {
+          if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
           let memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
           const record = memory[key];
           const payload = record?.payload;
@@ -420,6 +425,7 @@ export class WardenLeadTeller {
                 : child.config.agent !== payload.from ||
                   (['rate_limited', 'budget_exceeded', 'login_ended'].includes(payload.status ?? '') &&
                     child.state.status !== payload.status);
+          if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
           if (payload.unresolved && resolved) {
             const { pending: _pending, ...settled } = record;
             memory = { ...memory, [key]: { ...settled, payload: { ...payload, unresolved: false } } };
@@ -453,6 +459,7 @@ export class WardenLeadTeller {
         this.chain = plan.catch(() => undefined);
         const next = await plan;
         if (next === undefined) continue;
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) break;
         if (next.probe !== undefined) {
           // A probe spends the PROBE budget, not the delivery budget: one drain asks at most MAX_PROBES questions.
           if (probes === 0) continue;
@@ -486,6 +493,7 @@ export class WardenLeadTeller {
   private async markRead(key: string): Promise<void> {
     const write = this.chain.then(async () => {
       const current = parseLeadToldMemory(await this.ports.memory.read());
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
       const existing = current[key];
       if (existing !== undefined) await this.ports.memory.write({ ...current, [key]: { ...existing, read: true } });
     });
@@ -501,8 +509,13 @@ export class WardenLeadTeller {
     /** The lead that was told and never read it: this delivery is the owner's quiet fallback for that, nothing else. */
     unreadNow?: string,
   ): Promise<LeadOutcome> {
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
     const at = isoFromMs(this.ports.nowMs());
     const previous = memory[key];
+    // This row came from the serialized plan; restoring it gives back a claim no recipient saw.
+    const release = async (): Promise<void> => {
+      if (previous !== undefined) await remember(previous);
+    };
     // A fallback whose write was interrupted keeps saying why it is one.
     const unreadBy = unreadNow ?? previous?.unreadBy;
     const lead =
@@ -546,7 +559,9 @@ export class WardenLeadTeller {
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
       // A report that says something about the world is true when it is sent, or it is never sent: read again, not at the sweep that wrote it.
-      if (payload.still !== undefined && !(await this.ports.stillTrue?.(payload.still).catch(() => false))) {
+      const still = payload.still === undefined || (await this.ports.stillTrue?.(payload.still).catch(() => false));
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
+      if (!still) {
         this.ports.journal.record('fleet.warden_lead_dropped', {
           sessionId: payload.sessionId,
           anomalyKind: payload.anomalyKind,
@@ -554,9 +569,14 @@ export class WardenLeadTeller {
         await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
         return 'unsent';
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+        await release();
+        return 'unsent';
+      }
       if (
         await sendToLead(this.ports, {
           sessionId: payload.sessionId,
@@ -578,28 +598,33 @@ export class WardenLeadTeller {
     // A caller's boolean is not evidence that the owner actually has an item for this exact cause. The notice's
     // stable sourceRef deduplicates it; every unreachable report gets a quiet fallback, including failed sends.
     const unread = unreadBy === undefined ? {} : { unreadBy };
-    if (!(await remember({ at, to: 'owner', pending: true, ...unread, payload }))) return 'unsent';
     const covered =
       payload.ownerItem === undefined
         ? false
         : await this.ports.ownerItemExists?.(payload.ownerItem).catch(() => false);
-    const written =
+    const notice =
       covered === true
-        ? 'unchanged'
-        : await this.ports
-            .noteOwner({
-              sessionId: payload.sessionId,
-              sourceRef: payload.sourceRef,
-              subject: await this.ports.mask(payload.subject),
-              why: await this.ports.mask(
-                unreadBy === undefined
-                  ? payload.why
-                  : payload.why.includes(NO_LEAD_TAIL)
-                    ? payload.why.replace(NO_LEAD_TAIL, UNREAD_TAIL)
-                    : `${payload.why}\n${UNREAD_TAIL}`,
-              ),
-            })
-            .catch((): 'rejected' => 'rejected');
+        ? undefined
+        : {
+            sessionId: payload.sessionId,
+            sourceRef: payload.sourceRef,
+            subject: await this.ports.mask(payload.subject),
+            why: await this.ports.mask(
+              unreadBy === undefined
+                ? payload.why
+                : payload.why.includes(NO_LEAD_TAIL)
+                  ? payload.why.replace(NO_LEAD_TAIL, UNREAD_TAIL)
+                  : `${payload.why}\n${UNREAD_TAIL}`,
+            ),
+          };
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
+    if (!(await remember({ at, to: 'owner', pending: true, ...unread, payload }))) return 'unsent';
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+      await release();
+      return 'unsent';
+    }
+    const written =
+      notice === undefined ? 'unchanged' : await this.ports.noteOwner(notice).catch((): 'rejected' => 'rejected');
     const to = written === 'rejected' ? 'unsent' : 'owner';
     const noted = unreadBy === undefined ? 'fleet.warden_lead_owner_noted' : 'fleet.warden_lead_unread';
     this.ports.journal.record(written === 'rejected' ? 'fleet.warden_lead_unsent' : noted, {
