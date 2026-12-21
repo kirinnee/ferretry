@@ -240,6 +240,70 @@ const exec = async (program: string, argv: readonly string[]) =>
   });
 
 describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it cannot read', () => {
+  test.each([false, true])(
+    'a file Never edit revokes the live agent and approval (immediate Ask first: %s)',
+    async restore => {
+      const w = await world();
+      await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
+      const made = await w.keys.putKey('DEPLOY', { make: true });
+      const { port } = await sshServer(w.dir, made.ssh?.publicKey as string);
+      const user = userInfo().username;
+      const server = (await w.keys.addServer('DEPLOY', `${user}@127.0.0.1:${String(port)}`)).ssh?.servers[0]
+        ?.id as never;
+      const seen = await w.keys.lookAtHostKeys('DEPLOY', server);
+      await w.keys.pinHostKey(
+        'DEPLOY',
+        server,
+        (seen.seen.find(key => key.type === 'ssh-ed25519') as { fingerprint: string }).fingerprint,
+      );
+      const args = ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'before-never'];
+      await w.approve('ferret-a', args);
+      const plan = await w.use.plan('ferret-a', args);
+      expect(plan.kind).toBe('run');
+      if (plan.kind !== 'run') return;
+      expect((await exec(plan.program, plan.argv)).status).toBe(0);
+
+      const endGrants = SshGrants.prototype.accountEnded;
+      const endAgents = GrantAgents.prototype.accountEnded;
+      const grantsRevoked = spyOn(SshGrants.prototype, 'accountEnded').mockImplementation(async id => {
+        await endGrants.call(w.grants, id);
+      });
+      const agentsRevoked = spyOn(GrantAgents.prototype, 'accountEnded').mockImplementation(async (id, reason) => {
+        await endAgents.call(w.agents, id, reason);
+      });
+      const h = await testHost({
+        plugins: [accounts],
+        fakes: {
+          gate: { audit: async () => undefined },
+          vault: new FakeVault(),
+          asks: new StubAsksV2Store().view('accounts'),
+          sealed: new FakeSealedDocuments(),
+        },
+      });
+      try {
+        expect(
+          (await h.request('PUT', '/v1/accounts/DEPLOY', { as: owner(), body: { label: 'Deploy', kind: 'ssh-key' } }))
+            .status,
+        ).toBe(200);
+        // This is the effective config watcher, without the account switch route. Never cannot be skipped by a quick toggle.
+        h.setConfig('accounts.yaml', { switches: { DEPLOY: 'never' } });
+        if (restore) h.setConfig('accounts.yaml', { switches: { DEPLOY: 'ask-first' } });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(grantsRevoked).toHaveBeenCalledWith('DEPLOY');
+        expect(agentsRevoked).toHaveBeenCalledWith('DEPLOY', 'switch-changed');
+        expect((await exec(plan.program, plan.argv)).status).not.toBe(0);
+        // w reads Ask first: the old yes must be gone even after Never is removed.
+        expect(await w.use.plan('ferret-a', args)).toMatchObject({ kind: 'refused' });
+        expect((await w.grants.cards()).some(card => card.ferret === 'ferret-a')).toBe(true);
+      } finally {
+        await h.stop();
+        grantsRevoked.mockRestore();
+        agentsRevoked.mockRestore();
+      }
+    },
+    60_000,
+  );
+
   test('renaming DEPLOY to NEW then archiving NEW retires the original grant agent', async () => {
     const w = await world();
     await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
