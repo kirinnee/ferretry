@@ -177,12 +177,18 @@ export class SshGrants {
   /** Archive, key replacement or deletion invalidates both standing approvals and pending requests. */
   async accountEnded(account: string): Promise<void> {
     this.#accountEpoch.set(account, (this.#accountEpoch.get(account) ?? 0) + 1);
+    for (const [key, lease] of [...this.#granted]) if (lease.account === account) this.#granted.delete(key);
+    const closing: Promise<unknown>[] = [];
     for (const [key, card] of [...this.#cards]) {
       if (card.account !== account) continue;
       this.#cards.delete(key);
-      await this.deps.asks.close(card.ask, 'source-gone', 'The SSH account changed or was archived.');
+      closing.push(
+        Promise.resolve().then(() =>
+          this.deps.asks.close(card.ask, 'source-gone', 'The SSH account changed or was archived.'),
+        ),
+      );
     }
-    for (const [key, lease] of [...this.#granted]) if (lease.account === account) this.#granted.delete(key);
+    await Promise.allSettled(closing);
   }
 
   isLive(lease: SshGrantLease): boolean {
@@ -192,12 +198,13 @@ export class SshGrants {
   /** The ferret stopped or is gone: its yeses end and its cards close. */
   async ferretEnded(ferret: string): Promise<void> {
     this.#epoch.set(ferret, (this.#epoch.get(ferret) ?? 0) + 1);
+    for (const [key, lease] of [...this.#granted]) if (lease.ferret === ferret) this.#granted.delete(key);
+    const closing: Promise<unknown>[] = [];
     for (const [key, card] of [...this.#cards]) {
       if (card.ferret !== ferret) continue;
       this.#cards.delete(key);
-      await this.deps.asks.close(card.ask, 'source-gone', 'The ferret stopped.');
+      closing.push(Promise.resolve().then(() => this.deps.asks.close(card.ask, 'source-gone', 'The ferret stopped.')));
     }
-    for (const key of [...this.#granted.keys()])
-      if ((JSON.parse(key) as string[])[0] === ferret) this.#granted.delete(key);
+    await Promise.allSettled(closing);
   }
 }

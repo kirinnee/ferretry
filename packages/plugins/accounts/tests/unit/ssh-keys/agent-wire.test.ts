@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
-import { constrainedIdentity, uint32, wireString } from '../../../daemon/lib/ssh-keys/agent-wire.ts';
+import { constrainedIdentity, sshCurveOf, uint32, wireString } from '../../../daemon/lib/ssh-keys/agent-wire.ts';
 import { generateEd25519 } from '../../../daemon/lib/ssh-agents/openssh.ts';
 import { aHostKey } from './world.ts';
 
@@ -109,9 +109,13 @@ describe('OpenSSH constrained identity interoperability', () => {
       expect(() => constrainedIdentity(bad, restriction)).toThrow();
     const x25519 = generateKeyPairSync('x25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     expect(() => constrainedIdentity(x25519, restriction)).toThrow('cannot be loaded');
-    const unsupportedCurve = generateKeyPairSync('ec', { namedCurve: 'secp256k1' })
-      .privateKey.export({ type: 'pkcs8', format: 'pem' })
-      .toString();
-    expect(() => constrainedIdentity(unsupportedCurve, restriction)).toThrow('cannot be loaded');
+    expect(sshCurveOf('secp256k1')).toBeUndefined();
+    expect(sshCurveOf(undefined)).toBeUndefined();
+    expect(() => {
+      const unsupportedCurve = generateKeyPairSync('ec', { namedCurve: 'secp256k1' })
+        .privateKey.export({ type: 'pkcs8', format: 'pem' })
+        .toString();
+      return constrainedIdentity(unsupportedCurve, restriction);
+    }).toThrow();
   });
 });

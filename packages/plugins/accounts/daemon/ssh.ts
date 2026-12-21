@@ -102,8 +102,7 @@ export function buildSsh(
   });
   kernel.lifecycle.onStop(() => agents.stopAll());
   const endAccount = async (id: string, reason: string) => {
-    await grants.accountEnded(id);
-    await agents.accountEnded(id, reason);
+    await Promise.all([grants.accountEnded(id), agents.accountEnded(id, reason)]);
   };
   const keys = new SshKeyService({
     accounts: parts.logins.accounts,
@@ -161,8 +160,7 @@ export function buildSsh(
     launchParts,
     /** A ferret stopped or is gone: its yeses end and its cards close. */
     ferretEnded: async (ferret: string): Promise<void> => {
-      await grants.ferretEnded(ferret);
-      await agents.ferretEnded(ferret);
+      await Promise.all([grants.ferretEnded(ferret), agents.ferretEnded(ferret)]);
     },
     /** An account (and its key) is gone for good: its agent ends and its files go. */
     release: async (account: string): Promise<void> => await endAccount(account, 'deleted'),

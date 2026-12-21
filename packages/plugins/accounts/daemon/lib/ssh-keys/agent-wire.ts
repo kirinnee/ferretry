@@ -43,6 +43,10 @@ class Reader {
 const mpint = (value: Buffer): Buffer =>
   wireString(value[0] !== undefined && value[0] >= 128 ? Buffer.concat([Buffer.from([0]), value]) : value);
 
+/** The three NIST curve names shared by JWK and the OpenSSH wire; unknown curves have no encoding here. */
+export const sshCurveOf = (curve: string | undefined): string | undefined =>
+  curve === 'P-256' ? 'nistp256' : curve === 'P-384' ? 'nistp384' : curve === 'P-521' ? 'nistp521' : undefined;
+
 /** Key serialization only: OpenSSH's unencrypted private record or the platform crypto library's PEM decoder. */
 function identity(privateKey: string): Buffer {
   if (privateKey.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----')) {
@@ -87,14 +91,7 @@ function identity(privateKey: string): Buffer {
     return Buffer.concat([wireString('ssh-ed25519'), wireString(pub), wireString(Buffer.concat([part('d'), pub]))]);
   }
   if (jwk.kty === 'EC') {
-    const curve =
-      jwk.crv === 'P-256'
-        ? 'nistp256'
-        : jwk.crv === 'P-384'
-          ? 'nistp384'
-          : jwk.crv === 'P-521'
-            ? 'nistp521'
-            : undefined;
+    const curve = sshCurveOf(jwk.crv);
     if (curve !== undefined)
       return Buffer.concat([
         wireString(`ecdsa-sha2-${curve}`),

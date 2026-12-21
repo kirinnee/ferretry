@@ -12,7 +12,9 @@ const lease: SshGrantLease = {
 };
 const server = { id: 'ss_00000001', host: 'box.example', user: 'deploy', hostKeys: [aHostKey()] };
 
-function world(options: Partial<ConstructorParameters<typeof GrantAgents>[0]> = {}) {
+function world(
+  options: Partial<ConstructorParameters<typeof GrantAgents>[0]> & { exitReject?: boolean; killError?: boolean } = {},
+) {
   let now = 0;
   let pid = 10;
   const stopped: number[] = [];
@@ -22,6 +24,7 @@ function world(options: Partial<ConstructorParameters<typeof GrantAgents>[0]> = 
   const timers: Array<() => void> = [];
   const removed: string[] = [];
   const exits = new Map<number, (code: number) => void>();
+  const rejects = new Map<number, (error: Error) => void>();
   const streams = new Map<number, ReadableStreamDefaultController<Uint8Array>>();
   const agents = new GrantAgents({
     markerKnown: async () => true,
@@ -33,7 +36,10 @@ function world(options: Partial<ConstructorParameters<typeof GrantAgents>[0]> = 
           pid: id,
           stdout: new ReadableStream({ start: c => c.close() }),
           stderr: new ReadableStream({ start: c => streams.set(id, c) }),
-          exited: new Promise<number>(resolve => exits.set(id, resolve)),
+          exited: new Promise<number>((resolve, reject) => {
+            exits.set(id, resolve);
+            rejects.set(id, reject);
+          }),
           kill: () => {
             stopped.push(id);
             try {
@@ -41,7 +47,9 @@ function world(options: Partial<ConstructorParameters<typeof GrantAgents>[0]> = 
             } catch {
               /* Stream may already have ended. */
             }
-            exits.get(id)?.(0);
+            if (options.exitReject === true) rejects.get(id)?.(new Error('exit unavailable'));
+            else exits.get(id)?.(0);
+            if (options.killError === true) throw new Error('already exited');
           },
         } as never;
       },
@@ -89,6 +97,14 @@ const get = (w: ReturnType<typeof world>, grant = lease) =>
   w.agents.forGrant(grant, server, 'ssh-ed25519 public', async () => 'private');
 
 describe('one destination-constrained agent per live SSH grant', () => {
+  test('an unreadable child exit and an already-ended process still release the grant and its folder', async () => {
+    const w = world({ exitReject: true, killError: true });
+    await get(w);
+    await w.agents.stopAll();
+    expect(w.removed).toEqual(['/run/grant-10']);
+    expect(w.audits.at(-1)).toMatchObject({ kind: 'ended', reason: 'daemon-stopped' });
+  });
+
   test('a grant with less than one second remaining refuses without loading a key', async () => {
     const w = world();
     await expect(get(w, { ...lease, expiresAt: 500 })).rejects.toThrow();

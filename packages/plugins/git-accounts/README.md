@@ -14,7 +14,7 @@ plugin's own (`daemon/features/ssh-keys/`), so they run with Accounts off too. W
 and a push says so.
 
 Accounts also owns an **SSH key for any other server** (W3-3b part 2: "An SSH key for any server" in [docs/secrets.md](../../../docs/secrets.md)):
-its own agents (names `ak-…`, never `pk-…`), its own folder and an `ssh` shim a ferret finds first on its `PATH`. This plugin's behaviour is
+its own per-grant agents (fresh `sg-…` directories, never this plugin's `pk-…` sockets), its own folder and an `ssh` shim a ferret finds first on its `PATH`. This plugin's behaviour is
 unchanged: its helper runs the real `ssh` by absolute path, and a destination the shim does not know (GitHub included) passes through to the
 plain `ssh` with no Ferretry identity.
 
