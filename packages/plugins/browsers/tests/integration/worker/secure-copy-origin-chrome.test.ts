@@ -2,6 +2,7 @@ import { SESSION as VAULT_SESSION } from '../../../../../core/vault/tests/unit/d
 import { chromium } from 'playwright-core';
 import { world as vaultWorld, OWNER, PASTE_RAISE } from '../../../../../core/vault/tests/unit/daemon/inputs/world.ts';
 import { copyPageOf } from '../../../daemon/worker/adapters/copy-page.ts';
+import { cdpOf, pageSession } from '../../../daemon/worker/adapters/page-cdp.ts';
 import { readCopyElement } from '../../../daemon/worker/copy-read.ts';
 import type { BrowserCopyRead } from '../../../daemon/pages/copy-contracts.ts';
 import { afterAll, beforeAll, describe, it } from 'bun:test';
@@ -228,12 +229,9 @@ it('should refuse a node the browser describes without a usable backend node id'
   try {
     const page = await chromeBrowser.newPage();
     await page.goto(base + '/plain');
-    const session = await page.context().newCDPSession(page);
-    const cdp = {
-      send: async (method: string, params: Readonly<Record<string, unknown>>) =>
-        await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
-    };
-    const subject = copyPageOf(page, async () => cdp);
+    const subject = copyPageOf(page, async () => await cdpOf(page));
+    should(await pageSession(page)).equal(await pageSession(page));
+    should(await subject.frameOrigin()).equal(base);
     const handle = await subject.locator('#k').elementHandle({ timeout: 5_000 });
     if (handle === null) throw new Error('no element handle');
     const frame = await handle.ownerFrame();
