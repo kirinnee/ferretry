@@ -41,7 +41,6 @@ import {
   AEAD_KEY_BYTES,
   AEAD_NONCE_BYTES,
   type CloneCrypto,
-  type DaemonIdentity,
   ED25519_SIGNATURE_BYTES,
   type PrivateKeyHandle,
   publicKeyMatchesDaemonId,
@@ -101,9 +100,23 @@ export class SecretCloneError extends Error {
   }
 }
 
-/** This daemon's own identity, read when a clone needs it. `undefined` when it cannot be read. */
+/** What this machine's identity says of an offer it signed: its id, its public key (SPKI, base64url) and the signature. */
+export interface SignedCloneOffer {
+  readonly daemonId: DaemonId;
+  readonly identityKey: string;
+  readonly signature: string;
+}
+
+/**
+ * This daemon's own identity, read when a clone needs it. The KEY NEVER REACHES THIS FILE: the kernel signs the offer's
+ * fields under the secret-offer label (`kernel.signer.signSecretOffer`) and nothing else, so there is no "sign these
+ * bytes" here. `undefined`: it cannot be read.
+ */
 export interface SecretCloneIdentitySource {
-  load(): Promise<DaemonIdentity | undefined>;
+  daemonId(): Promise<DaemonId | undefined>;
+  signOffer(
+    fields: Omit<SecretImportOffer, 'daemonId' | 'identityKey' | 'signature'>,
+  ): Promise<SignedCloneOffer | undefined>;
 }
 
 /**
@@ -167,14 +180,16 @@ async function bundleKey(
   return await crypto.deriveKey(shared, utf8Bytes(importId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
 }
 
-async function ownIdentity(source: SecretCloneIdentitySource): Promise<DaemonIdentity> {
-  const identity = await source.load();
-  if (identity === undefined)
-    throw new SecretCloneError(
-      'identity_unavailable',
-      'this machine cannot read its own identity, so it cannot take part in copying secrets',
-    );
-  return identity;
+const identityUnavailable = (): SecretCloneError =>
+  new SecretCloneError(
+    'identity_unavailable',
+    'this machine cannot read its own identity, so it cannot take part in copying secrets',
+  );
+
+async function ownDaemonId(source: SecretCloneIdentitySource): Promise<DaemonId> {
+  const id = await source.daemonId();
+  if (id === undefined) throw identityUnavailable();
+  return id;
 }
 
 /** Everything the TARGET needs. */
@@ -209,7 +224,6 @@ export class SecretImportService {
 
   /** Opens one import: a fresh key pair, signed by this machine's identity. */
   async open(): Promise<SecretImportOffer> {
-    const identity = await ownIdentity(this.deps.identity);
     const nowMs = Date.parse(this.deps.clock.now());
     this.#prune(nowMs);
     while (this.#open.size >= MAX_OPEN_SECRET_IMPORTS) {
@@ -221,13 +235,12 @@ export class SecretImportService {
     const unsigned = {
       v: SECRET_CLONE_SCHEMA_VERSION,
       importId: `${IMPORT_ID_PREFIX}${toBase64Url(this.deps.crypto.randomBytes(IMPORT_ID_BYTES))}`,
-      daemonId: identity.daemonId,
-      identityKey: toBase64Url(identity.publicKeySpki),
       publicKey: toBase64Url(keys.publicKey),
       expiresAt: instantFromEpochMs(expiresAtMs),
     };
-    const signature = await this.deps.crypto.signEd25519(identity.privateKey, offerSignedBytes(unsigned));
-    const offer: SecretImportOffer = { ...unsigned, signature: toBase64Url(signature) };
+    const signed = await this.deps.identity.signOffer(unsigned);
+    if (signed === undefined) throw identityUnavailable();
+    const offer: SecretImportOffer = { ...unsigned, ...signed };
     this.#open.set(offer.importId, { offer, privateKey: keys.privateKey, expiresAtMs });
     return offer;
   }
@@ -345,11 +358,10 @@ export class SecretExportService {
 
   async seal(importId: SecretImportId, request: SecretExportRequest): Promise<SecretExportResponse> {
     const { offer, names } = request;
-    const identity = await ownIdentity(this.deps.identity);
+    const ownId = await ownDaemonId(this.deps.identity);
     if (offer.importId !== importId)
       throw new SecretCloneError('offer_invalid', 'the offer is for another import than the one asked for');
-    if (offer.daemonId === identity.daemonId)
-      throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
+    if (offer.daemonId === ownId) throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
     const offerKey = await this.#verifiedOfferKey(offer);
     // The machine's secrets only: a project's or a ferret's value is never one that is copied to another machine.
     const values = lookupFor(await this.deps.vault.values(), {});
@@ -361,7 +373,7 @@ export class SecretExportService {
     const header = {
       v: SECRET_CLONE_SCHEMA_VERSION,
       importId: offer.importId,
-      sourceDaemonId: identity.daemonId,
+      sourceDaemonId: ownId,
       targetDaemonId: offer.daemonId,
       expiresAt: offer.expiresAt,
       names,

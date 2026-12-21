@@ -23,7 +23,7 @@ import {
 } from '../../../../daemon/lib/secrets/clone.ts';
 import { SecretDirectory, SecretVault } from '../../../../daemon/lib/secrets/vault.ts';
 import { SecretStoreError, UnknownSecretError } from '../../../../daemon/lib/secrets/types.ts';
-import { FakeSecretCipher, MemorySecretDocuments } from '../support.ts';
+import { cloneIdentity, FakeSecretCipher, MemorySecretDocuments } from '../support.ts';
 
 const crypto_ = new WebCryptoCloneCrypto();
 const START = Date.parse('2026-10-20T10:00:00.000Z');
@@ -76,7 +76,7 @@ function machine(identity: DaemonIdentity | undefined, clock: Clock, exportCrypt
   const documents = new MemorySecretDocuments();
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, kernel(clock));
-  const source = { load: async () => identity };
+  const source = cloneIdentity(crypto_, identity);
   return {
     documents,
     directory,
@@ -257,7 +257,7 @@ describe('copying secrets between machines', () => {
       }) as SecretDirectory;
       const imports = new SecretImportService({
         crypto: crypto_,
-        identity: { load: async () => targetIdentity },
+        identity: cloneIdentity(crypto_, targetIdentity),
         directory: racing,
         clock: kernel(clock),
       });
@@ -749,7 +749,7 @@ describe('what a copy carries and never carries', () => {
     }) as SecretDirectory;
     const imports = new SecretImportService({
       crypto: crypto_,
-      identity: { load: async () => targetIdentity },
+      identity: cloneIdentity(crypto_, targetIdentity),
       directory: racing,
       clock: kernel(clock),
     });

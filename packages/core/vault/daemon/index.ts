@@ -1,4 +1,4 @@
-import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
+import type { FerretId, KernelPorts, SecretResolver } from '@ferretry/kernel/contract';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { implementDaemon, type Needer, neederMayReach, perNeeder } from '@ferretry/kernel/manifest';
@@ -19,6 +19,7 @@ import {
   OutboundHttpRequestSchema,
   RedactionSources,
   ProfileSecrets,
+  type DaemonId,
   SecretScopes,
   SecretsChanged,
   type SecretName,
@@ -83,11 +84,16 @@ import { allowedDestination, optionalSecretReferenceOf, secretReferencesIn } fro
 import { SecretDirectory, SecretVault } from './lib/secrets/vault.ts';
 
 /**
- * The machine's own identity, for copying secrets between machines. GAP (for the lead): the kernel holds the
- * identity key (spine D17) and offers no port to sign with it, so a copy answers `identity_unavailable` (503) until
- * one exists; nothing here reads `state/kernel/identity.json` around the kernel.
+ * The machine's own identity, for copying secrets between machines: the kernel keeps the key and signs an offer's fields
+ * under the secret-offer label (`kernel.signer.signSecretOffer`, allowed to the Vault alone) — nothing reads the key.
  */
-const IDENTITY_NOT_OFFERED: SecretCloneIdentitySource = { load: async () => undefined };
+const kernelCloneIdentity = (kernel: Pick<KernelPorts, 'identity' | 'signer'>): SecretCloneIdentitySource => ({
+  daemonId: async () => kernel.identity.daemonId as DaemonId,
+  signOffer: async fields => {
+    const signed = await kernel.signer.signSecretOffer({ ...fields });
+    return { ...signed, daemonId: signed.daemonId as DaemonId };
+  },
+});
 
 /** The one plugin that looks at a page's number and a terminal's prompt for a phone approval, and may ask whether a ferret steered. */
 const PHONE_APPROVAL_LOOKER = 'accounts';
@@ -258,8 +264,18 @@ export default implementDaemon(manifest, {
       limitRefusals,
     );
     const crypto = new WebCryptoCloneCrypto();
-    const imports = new SecretImportService({ crypto, identity: IDENTITY_NOT_OFFERED, directory, clock: kernel.clock });
-    const exports = new SecretExportService({ crypto, identity: IDENTITY_NOT_OFFERED, vault, clock: kernel.clock });
+    const imports = new SecretImportService({
+      crypto,
+      identity: kernelCloneIdentity(kernel),
+      directory,
+      clock: kernel.clock,
+    });
+    const exports = new SecretExportService({
+      crypto,
+      identity: kernelCloneIdentity(kernel),
+      vault,
+      clock: kernel.clock,
+    });
 
     let generation = 0;
     const changed = (): void => {

@@ -25,6 +25,7 @@ import { NO_REFERENCES } from '../../../daemon/lib/secrets/view.ts';
 import { SecretDirectory, SecretVault } from '../../../daemon/lib/secrets/vault.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import {
+  cloneIdentity,
   EchoSecretChildRunner,
   FakeSecretCipher,
   fakeLimitsConfig,
@@ -57,7 +58,7 @@ function world(store = new MemoryEveryTerminalStore()) {
     names => paused.push(names),
   );
   const crypto = new WebCryptoCloneCrypto();
-  const identity = { load: async () => undefined };
+  const identity = cloneIdentity(new WebCryptoCloneCrypto(), undefined);
   let changes = 0;
   const handlers = secretRouteHandlers({
     directory,

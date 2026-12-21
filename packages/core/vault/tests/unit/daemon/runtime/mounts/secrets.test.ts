@@ -24,6 +24,7 @@ import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
 import { ConfigSecretLimits } from '../../../../../daemon/adapters/secrets/config-secret-limits.ts';
 import { EveryTerminalMarks } from '../../../../../daemon/lib/secrets/every-terminal.ts';
 import {
+  cloneIdentity,
   EchoSecretChildRunner,
   FakeSecretCipher,
   fakeLimitsConfig,
@@ -66,7 +67,7 @@ function subsystem(
   const vault = new SecretVault(documents, cipher);
   const runner = new EchoSecretChildRunner(ENVS, env => `token=${env.TOKEN ?? ''}`);
   const crypto = CLONE_CRYPTO;
-  const identity = { load: async () => identityKey };
+  const identity = cloneIdentity(crypto, identityKey);
   let changes = 0;
   let seals = 0;
   // Counts every seal that actually ran, so a refusal before it is visible as zero.
