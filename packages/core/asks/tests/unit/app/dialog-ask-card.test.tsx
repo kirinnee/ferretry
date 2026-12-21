@@ -42,7 +42,7 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const WHY = 'Answer it in its console.';
+const WHY = 'Answer it in its console window.';
 const hash = 'a'.repeat(40);
 /** The prompt's own id: the one the card's panel reports and the raise key ends in. */
 const ID = '0123456789abcdef';

@@ -17,7 +17,7 @@ const hash = 'b'.repeat(40);
 const task = (title: string): RaiseInput => ({
   kind: 'task',
   title,
-  why: 'Answer it in its console.',
+  why: 'Answer it in its console window.',
   raisedBy: 'daemon',
 });
 const KEYS = {

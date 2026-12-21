@@ -127,7 +127,7 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
   });
 
   test('the why is one short sentence of what to do; how to resolve adds, never repeats, it (fy agenda prints both)', () => {
-    expect(PROMPT_WHY).toBe('Answer it in its console.');
+    expect(PROMPT_WHY).toBe('Answer it in its console window.');
     expect(PROMPT_WHY).not.toContain('waiting');
     expect(PROMPT_HOW_TO_RESOLVE).not.toContain(PROMPT_WHY.replace('.', ''));
     expect(PROMPT_HOW_TO_RESOLVE).not.toBe(PROMPT_WHY);

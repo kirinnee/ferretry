@@ -139,7 +139,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
       subject: 'A ferret is waiting on a permission prompt',
-      why: 'Answer it in its console.',
+      why: 'Answer it in its console window.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -167,7 +167,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
       subject: 'Zelda is waiting on a dialog',
-      why: 'Answer it in its console.',
+      why: 'Answer it in its console window.',
       howToResolve: 'Nothing to answer on this card; it closes by itself when the wait ends.',
       context: 'Dialog: Hooks need review',
       ferret: id,

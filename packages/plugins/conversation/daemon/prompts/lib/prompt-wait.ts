@@ -99,7 +99,7 @@ export const promptSubject = (name: string | undefined, ref: PromptAskRef): stri
   `${displayCallsign(name?.trim()) || UNNAMED} is waiting on ${SUBJECT_KIND[ref.kind]}`;
 
 /** The card's one line of what to do: the subject already says who and on what, so this only says where. */
-export const PROMPT_WHY = 'Answer it in its console.';
+export const PROMPT_WHY = 'Answer it in its console window.';
 
 /**
  * What `fy agenda` prints under the why, and only what the why does not say: the card takes no answer, and
