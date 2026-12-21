@@ -31,6 +31,7 @@ if (root !== null)
         onPut={async () => undefined}
         onRemove={async () => undefined}
         onEveryTerminal={async () => undefined}
+        onKeep={async () => undefined}
       />
     </div>,
   );

@@ -254,11 +254,15 @@ describe('what the types refuse', () => {
     // Assert — the directory a route holds can list, write and remove; nothing on it opens ciphertext.
     const methods = Object.getOwnPropertyNames(SecretDirectory.prototype).filter(name => name !== 'constructor');
     should(methods.filter(name => !name.startsWith('#')).sort()).deepEqual(
-      // `putIdentified` and `writeIdentity` answer a write's random seal nonce (a mint ledger's identity), never a value.
+      // `putIdentified` and `writeIdentity` answer a write's random seal nonce (a mint ledger's identity), never a value;
+      // `keep` and `dropFerret` change a scoped entry's life without opening it, and `listAll` names scopes, never values.
       [
         'document',
+        'dropFerret',
         'inTurn',
+        'keep',
         'list',
+        'listAll',
         'put',
         'putIdentified',
         'putIf',

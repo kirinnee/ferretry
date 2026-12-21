@@ -1,6 +1,6 @@
 /**
- * Stored servers: every `config/mcp/<name>.yaml`, who has it, and turning it on or off. A yes is bound to the digest of
- * the item as it was shown, and only `everywhere` and the profile layers are written.
+ * Stored servers: every `config/mcp/<name>.yaml`, who has it, turning it on or off, and always loading it. A yes is
+ * bound to the digest of the item as it was shown, and only `everywhere`, `pinned` and the profile layers are written.
  */
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
@@ -58,6 +58,7 @@ export class McpStoredService {
           etag: itemDigest(this.deps.key, name, item),
           everywhere: item.everywhere === true,
           profiles: carrying(profiles ?? [], name),
+          pinned: item.pinned === true,
           ...(origin === undefined ? {} : { origin }),
         };
       }),
@@ -89,6 +90,11 @@ export class McpStoredService {
     const on = item.everywhere === true;
     const waiting = this.deps.waiting(name);
     if (waiting !== undefined) return answer(on, has, waiting);
+
+    if ('pinned' in request) {
+      const sentences = written(await this.deps.write(name, { pinned: request.pinned ? true : undefined }, etag));
+      return answer(on, has, sentences);
+    }
 
     if ('off' in request) {
       const held: string[] = [];

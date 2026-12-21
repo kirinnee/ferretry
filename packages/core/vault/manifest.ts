@@ -22,6 +22,7 @@ import {
   ProfileSecrets,
   SealedDocumentsPort,
   SecretResolverPort,
+  SecretScopes,
   SecretsChanged,
   VaultConfigFile,
   MintsFile,
@@ -179,6 +180,15 @@ export default definePlugin({
         audit: audit('secrets.changed'),
         guard: { none: 'answers a name and a flag; a value is never carried' },
       }),
+      route('POST /v1/secrets/:name/keep', {
+        naturallyIdempotent: 'keeping a ferret secret that is already kept leaves it kept',
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('secrets', 'configure'),
+        noStore: true,
+        audit: audit('secrets.changed'),
+        guard: { none: 'answers a name and a literal true; nothing is opened' },
+      }),
       route('POST /v1/secrets/imports', {
         minimum: 'operator',
         caller: 'person',
@@ -234,6 +244,13 @@ export default definePlugin({
         args: [
           { name: 'name', help: 'the secret’s name (the value is read from stdin, never typed on the command line)' },
         ],
+        options: [
+          {
+            flag: '--project <id>',
+            help: 'apply it to this project only (ferrets started in it; the narrower value wins)',
+          },
+          { flag: '--ferret <id>', help: 'apply it to this one ferret only; it ends with the ferret unless kept' },
+        ],
       }),
       verb('secret ls', {
         summary: 'list the secrets this daemon holds — names and when they changed, never values',
@@ -243,6 +260,15 @@ export default definePlugin({
       verb('secret rm', {
         summary: 'delete a secret',
         args: [{ name: 'name', help: 'the secret to delete' }],
+        options: [
+          { flag: '--project <id>', help: 'the project’s secret of that name, not the machine’s' },
+          { flag: '--ferret <id>', help: 'the ferret’s secret of that name, not the machine’s' },
+        ],
+      }),
+      verb('secret keep', {
+        summary: 'keep a ferret’s secret after the ferret ends',
+        args: [{ name: 'name', help: 'the secret to keep' }],
+        options: [{ flag: '--ferret <id>', help: 'the ferret the secret belongs to', required: true }],
       }),
       verb('secret limits', {
         summary: 'show or set the hosts a secret may be sent to and the programs that may receive it (empty = any)',
@@ -319,6 +345,7 @@ export default definePlugin({
       { hook: InputSavedLogins },
       { hook: RedactionSources },
       { hook: ProfileSecrets },
+      { hook: SecretScopes },
     ],
   },
 });

@@ -19,6 +19,7 @@ describe('the Secrets add row height', () => {
         onPut={async () => {}}
         onRemove={async () => {}}
         onEveryTerminal={async () => {}}
+        onKeep={async () => {}}
       />,
     );
     try {

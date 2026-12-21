@@ -30,6 +30,7 @@ import { LaneEditorPage } from './lane-editor.tsx';
 import { ChatTasks } from './chat-tasks.tsx';
 import { TaskEmbed } from './embed.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
+import { specGate } from './spec-gate.tsx';
 import { topicTasks, topicHealthLine } from './topic-tasks.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
@@ -295,6 +296,7 @@ export interface BoardSurfaces {
     readonly 'card-progress': AppComponent<PanelProps>;
     readonly 'topic-tasks': AppComponent<PanelProps>;
     readonly 'topic-health': AppComponent<PanelProps>;
+    readonly 'decision-action': AppComponent<PanelProps>;
   };
   readonly settings: { readonly board: AppComponent<SettingsProps> };
   readonly renderers: {
@@ -313,6 +315,7 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
       'card-progress': taskProgress(runtime),
       'topic-tasks': topicTasks(runtime),
       'topic-health': topicHealthLine(runtime),
+      'decision-action': specGate(runtime),
     },
     settings: { board: createBoardSettings(client) },
     renderers: {

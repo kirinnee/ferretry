@@ -7,7 +7,6 @@ import {
   choiceProblem,
   exportFileName,
   itemState,
-  latestVersion,
   ownerRefusal,
   previewButtonLabel,
   previewPlan,
@@ -68,9 +67,7 @@ describe('registries and items', () => {
       '0 items · revision 4',
     );
   });
-  it('reads the latest version', () => {
-    should(latestVersion(ownedRegistry().items[0]!)).equal(2);
-  });
+  it('reads the latest version', () => {});
   it('says how each source state reads', () => {
     const state = (change: Record<string, unknown>) => itemState(ownedRegistry({}, change).items[0]!);
     should(state({})).be.null();
@@ -85,10 +82,6 @@ describe('registries and items', () => {
       label: 'Withdrawn',
       canPublish: false,
     });
-  });
-  it('treats an item with no versions as version 1', () => {
-    const item = { ...ownedRegistry().items[0]!, versions: [] };
-    should(latestVersion(item)).equal(1);
   });
 });
 

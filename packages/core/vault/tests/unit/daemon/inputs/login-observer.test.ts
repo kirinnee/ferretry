@@ -694,6 +694,14 @@ describe('checked by use: did a code Ferretry made go through?', () => {
     should(w.verdicts).deepEqual([['GITHUB', FACTOR, true]]);
   });
 
+  it('W1-18 should judge a code the owner typed (no account, no key) and keep nothing on any key', async () => {
+    const w = checking({ where: () => ({ navigationId: 'doc-1', host: 'github.com' }) });
+    const { account: _account, factor: _factor, ...typedByOwner } = onPage;
+
+    should(await w.observer.codeTyped(typedByOwner)).be.false();
+    should(w.verdicts).deepEqual([]);
+  });
+
   it('should call a page that stayed for the whole window a code that did not', async () => {
     const w = checking({ where: () => ({ navigationId: 'doc-1', host: 'github.com' }) });
     should(await w.observer.codeTyped(onPage)).be.false();
@@ -792,9 +800,8 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     should((await tapOn(proved()))?.tapped).equal(true);
     for (const weaker of [proved({ echo: 'on' }), proved({ trustedProgram: false }), proved({ canonical: false })])
       should((await tapOn(weaker))?.tapped).equal(false);
-    // Never set by a plan fill, a rule fill or the admin token's delivery, whatever the prompt proved.
-    for (const by of ['plan', 'rule', 'host'] as const)
-      should(await tapOn(proved(), { by })).not.have.property('tapped');
+    // Never set by a rule fill or the admin token's delivery, whatever the prompt proved.
+    for (const by of ['rule', 'host'] as const) should(await tapOn(proved(), { by })).not.have.property('tapped');
     // Nor once the ferret acted on a terminal after the card was raised.
     const steered = world({ shows: false });
     steered.observer.acted('s1', 'terminal');
@@ -811,7 +818,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     );
     should(steered.seen[0]?.observation).not.have.property('tapped');
 
-    // A page: the owner's device fill writes it beside the page moving on; the admin token, a plan or a rule never does.
+    // A page: the owner's device fill writes it beside the page moving on; the admin token or a rule never does.
     const left = async (by: LoginDelivery['by'], steer = false) => {
       const w = world({
         shows: false,
@@ -826,7 +833,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
       return facts(w.seen);
     };
     should((await left('device')).tapped).equal(true);
-    for (const by of ['plan', 'rule', 'host'] as const) should(await left(by)).not.have.property('tapped');
+    for (const by of ['rule', 'host'] as const) should(await left(by)).not.have.property('tapped');
     should(await left('device', true)).not.have.property('tapped');
   });
 
@@ -861,8 +868,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
   });
 
   it('I137 should say nothing about a tap for a write that is not the owner’s device, or that carries no password', async () => {
-    for (const by of ['plan', 'rule', 'host'] as const)
-      should(await tapOn(proved(), { by })).not.have.property('tapped');
+    for (const by of ['rule', 'host'] as const) should(await tapOn(proved(), { by })).not.have.property('tapped');
     should(await tapOn(proved(), { by: undefined })).not.have.property('tapped');
     should(await tapOn(proved(), { fields: [field('code')] })).not.have.property('tapped');
   });
@@ -911,10 +917,9 @@ describe('the rows of who filled it and what was looked at', () => {
       device: observerByOf({ kind: 'device', deviceId: 'd1' }),
       host: observerByOf({ kind: 'host' }),
       rule: observerByOf({ kind: 'rule', ruleId: 'a'.repeat(32) }),
-      plan: observerByOf({ kind: 'plan', planId: 'p' as never, line: 1 as never }),
       'sign-in-rule': observerByOf({ kind: 'sign-in-rule', rule: 'r' as never, revision: 1 as never }),
     };
-    should(mapped).deepEqual({ device: 'device', host: 'host', rule: 'rule', plan: 'plan', 'sign-in-rule': 'rule' });
+    should(mapped).deepEqual({ device: 'device', host: 'host', rule: 'rule', 'sign-in-rule': 'rule' });
     // Exhaustive: the table holds exactly the kinds the actor schema holds.
     should(Object.keys(INPUT_ACTOR_OBSERVER_BY).sort()).deepEqual(
       InputActorSchema.options.map(option => option.shape.kind.value).sort(),

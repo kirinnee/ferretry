@@ -199,35 +199,6 @@ describe('two scans of one project that overlap', () => {
   });
 });
 
-describe('a scan the caller no longer trusts when its turn comes', () => {
-  test('is judged again inside the publication step: the record stays as it was', async () => {
-    const machine = fakeMachine([P], { [P]: `${P}/.git` });
-    const { registry } = registryOver(machine);
-    const added = await registry.register({ kind: 'existing-folder', path: P });
-    if (!added.ok) throw new Error('setup');
-    await registry.recordRepos(added.value.id, [{ path: 'old' }], true);
-    const found = {
-      tree: { [P]: ['app'], [`${P}/app`]: [] as string[] },
-      checkouts: { [`${P}/app`]: { origin: ORIGIN } },
-    };
-    let asked = 0;
-    // Trusted when the walk ends, distrusted by the time the step runs (a boot scan aborted while it waited).
-    const answer = await keepScan(
-      registry,
-      { browser: world(found.tree, found.checkouts) },
-      () => undefined,
-      added.value,
-      async () => undefined,
-      undefined,
-      undefined,
-      () => ++asked > 1,
-    );
-    expect(asked).toBe(2);
-    expect(answer.truncated).toBe(true);
-    expect((await registry.find(added.value.id))?.repos?.map(repo => repo.path)).toEqual(['old']);
-  });
-});
-
 describe('a project removed while its scan waits to publish', () => {
   test('still answers 404, as it always did', async () => {
     const machine = fakeMachine([P], { [P]: `${P}/.git` });

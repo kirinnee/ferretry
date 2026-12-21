@@ -104,6 +104,16 @@ export async function removeAccount(client: AccountsClient, id: AccountId): Prom
   await ask(client, 'DELETE /v1/accounts/:id', RemovedAccountSchema, { params: { id } });
 }
 
+/** Hides the account from ferrets and the default list; only ever narrows, so no passkey. */
+export async function archiveAccount(client: AccountsClient, id: AccountId): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/archive', AccountSummarySchema, { params: { id }, body: {} });
+}
+
+/** Brings it back to Ask first (never Use automatically). */
+export async function unarchiveAccount(client: AccountsClient, id: AccountId): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/unarchive', AccountSummarySchema, { params: { id }, body: {} });
+}
+
 export async function addSignIn(client: AccountsClient, id: AccountId, body: AddSignInRequest): Promise<SignInSummary> {
   return await ask(client, 'POST /v1/accounts/:id/sign-ins', SignInSummarySchema, {
     params: { id },
@@ -218,6 +228,17 @@ export async function keepApart(client: AccountsClient, one: AccountId, other: A
 
 export async function readAccounts(client: AccountsClient, read: ReadMode = {}): Promise<AccountList> {
   return await ask(client, 'GET /v1/accounts', AccountListSchema, quietInit(read));
+}
+
+/**
+ * The OWNER'S full list: archived accounts too, each marked `archived`. Only the Accounts screen reads this (it filters the
+ * archived ones out of its default view); every other reader takes {@link readAccounts}, which leaves them out.
+ */
+export async function readAccountsWithArchived(client: AccountsClient, read: ReadMode = {}): Promise<AccountList> {
+  return await ask(client, 'GET /v1/accounts', AccountListSchema, {
+    query: { archived: 'include' },
+    ...quietInit(read),
+  });
 }
 
 export async function putAccountDefault(

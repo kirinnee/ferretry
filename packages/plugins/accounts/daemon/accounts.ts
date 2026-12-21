@@ -80,7 +80,9 @@ export interface AccountsCore {
   /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => Promise<AccountSwitch>;
+  /** Whether the account's rule reads Use automatically right now (synchronous; the fill's offer list reads it). */
+  readonly ruleInForce: (account: AccountId) => boolean;
   /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
   readonly bindSwitchRules: (rules: SwitchRulePort) => void;
   /** Before a rule is staged for Use automatically: refuses Never. Writes nothing. */
@@ -138,6 +140,8 @@ export function buildAccounts(
     inEffect,
     writer: new KernelAccountDefaultsWriter(kernel.config, configDef),
     listing: async () => await logins.accounts.list(),
+    archived: async () =>
+      new Set((await logins.accounts.listAll()).accounts.filter(each => each.archived === true).map(each => each.id)),
   });
   const logins: LoginDirectory = new LoginDirectory(index, sealed, cipher, kernel.clock, {
     hostName: machineName(),
@@ -360,7 +364,8 @@ export function buildAccounts(
     relink,
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
-    switchOf: account => defaults.switchOf(account),
+    switchOf: async account => await defaults.switchOf(account),
+    ruleInForce: account => defaults.ruleInForce(account),
     bindSwitchRules: rules => defaults.bindRules(rules),
     prepareAuto: async account => await defaults.prepareAuto(account),
     settleAuto: async account => await defaults.settleAuto(account),

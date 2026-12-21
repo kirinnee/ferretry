@@ -127,4 +127,9 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   'CREATE INDEX card_events_at ON card_events (at DESC, card_id DESC, seq DESC) WHERE bulk = 0',
   // Work wiring E3' (appended): every spec VERSION, kept as written (one row per task and version, never updated): `work_specs` holds only the version that stands, and a change of mind needs the old ones.
   'CREATE TABLE work_spec_versions (task_id TEXT NOT NULL, version INTEGER NOT NULL, markdown TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (task_id, version)) WITHOUT ROWID',
+  // Work dispatch E6h-v2 (appended): 1 while a Work task holds an OPEN dispatcher intent (`work.intent` with no outcome), else NULL. The
+  // reconciler reads every open intent by this index, whatever became of the task (dropped and archived rows included): an intent
+  // is only ever closed by the reconciler, so no row can hide an effect it still owes.
+  'ALTER TABLE tasks ADD COLUMN intent INTEGER',
+  'CREATE INDEX tasks_intent ON tasks (idk) WHERE intent = 1',
 ];

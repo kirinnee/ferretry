@@ -23,8 +23,22 @@ pane, approvals and the queue.
 A pane draft is a masked capture of the ferret's pane (`Runner.replyPane`: the screen and at most 400 lines of scrollback,
 held 150 ms so any number of readers cost one capture), read by the harness's own pure parser: the last assistant block after
 the last user prompt, never a tool call, with the TUI's hard wraps re-joined where it had to wrap. Anything that is not the
-assistant's words is skipped: Claude's tool headings (also wrapped ones and a collapsed or live group's
-`(ctrl+o to expand)` row) and status rows; Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
+assistant's words is skipped: Claude's tool headings and status rows, in the forms measured on 2.1.353 and no
+others. A tool block is read by how it OPENS, never by counting its parentheses or quotes: a row that begins `Name(` with a name
+of capitalised words (`Bash(…)`, `Fetch(…)`, `Web Search("…")`, `Read Notebook(…)`) or `server - tool (MCP)(` is a tool heading, and
+from that row on nothing of the block is words, however the heading wraps, closes or is cut, and whatever quotes it holds.
+A heading whose `●` has blinked off is an indented row under the words above it, which keep showing. When unsure there is
+no draft: the final reply still lands from the transcript, so a missed draft is the old behaviour, never a wrong reply.
+A status row is dropped alone and the words around it stay: a live group (`Searching for 2 patterns… · 2s…`,
+`Reading 2 files…`), a collapsed group (`Searched for 2 patterns, read 1 file · 3 failed`: the measured verbs and counted
+nouns only), `Waiting · 7s`, `Calling deploy…` and the `(ctrl+o to expand)` row. A plain sentence is words even when it
+starts like one (`Found 3 viable options`, `Reading the config carefully…`, `See (1) below`). A heading, or a `⎿` result
+row, ends the block's words: what follows it is the tool's own output. **Known gaps**: a reply paragraph that begins like
+a call (`String(value) handles a literal " correctly`) shows no live draft, and the words after it in that block are not
+shown either; the final reply is unaffected. Not drawn as a tool block (shown as words, not measured): a heading whose
+opening parenthesis is on the next row, and a tool name that starts lowercase or holds a dot or hyphen (an MCP server or
+plugin tool shown without the `(MCP)` suffix). (`4 tools · WebSearch ×4` is the chat's own group label,
+never a pane row.) Also skipped: Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
 an approval overlay (`Would you like to …`, or a choice open in the composer) and the `Worked for` row that ends a turn,
 indented or ruled. It is offered only while the turn runs. It is `covered`, and so not offered, once the transcript's newest
 assistant text opens with the draft's first 60 letters and digits (a draft shorter than 60 is covered only when it equals

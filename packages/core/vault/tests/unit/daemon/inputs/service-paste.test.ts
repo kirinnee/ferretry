@@ -148,7 +148,7 @@ describe('raising a paste', () => {
       source: { kind: 'sealed', name: 'vercel' },
     });
 
-    should(store.cards[0]?.ask).containEql('into the secret TOKEN, replacing its value.');
+    should(store.cards[0]?.ask).containEql('into the secret TOKEN on this machine, replacing its value.');
     should(browser.cards[0]?.ask).containEql('from https://vercel.com) into a field on github.com.');
   });
 
@@ -819,3 +819,108 @@ function githubPageFacts(): InputTargetFacts {
 }
 
 void PAGE_LOGIN;
+
+describe('a paste into a project or a ferret secret (docs/secure-copy.md › Where a copy can go)', () => {
+  const SHOP = (exists: boolean): InputTargetFacts => ({
+    kind: 'secret',
+    name: 'TOKEN',
+    exists,
+    scope: 'project',
+    scopeId: 'shop',
+  });
+  const MINE = (exists: boolean): InputTargetFacts => ({
+    kind: 'secret',
+    name: 'TOKEN',
+    exists,
+    scope: 'ferret',
+    scopeId: SESSION_ID,
+  });
+
+  it('should say the scope on the card, and amber "replaces" only when the SCOPED key exists', async () => {
+    const fresh = world({ withSealed: true, facts: SHOP(false) });
+    fresh.copy();
+    const replacing = world({ withSealed: true, facts: SHOP(true) });
+    replacing.copy();
+    const mine = world({ withSealed: true, facts: MINE(false) });
+    mine.copy();
+
+    await fresh.service.raise(SESSION_ID, STORE_RAISE);
+    await replacing.service.raise(SESSION_ID, STORE_RAISE);
+    await mine.service.raise(SESSION_ID, STORE_RAISE);
+
+    should(fresh.cards[0]?.ask).containEql('into the secret TOKEN in project shop.');
+    should((await fresh.pending()).risk?.level).equal('green');
+    should((await fresh.pending()).risk?.reason).containEql('in project shop');
+    should(replacing.cards[0]?.ask).containEql('into the secret TOKEN in project shop, replacing its value.');
+    should((await replacing.pending()).risk).match({ level: 'amber', reason: /old value is gone for good/u });
+    should(mine.cards[0]?.ask).containEql('into the secret TOKEN for this ferret only.');
+
+    // A machine save says so too, however it came about (the ferret asked for the machine, or it was the default).
+    const machine = world({ withSealed: true, facts: { kind: 'secret', name: 'TOKEN', exists: false } });
+    machine.copy();
+    await machine.service.raise(SESSION_ID, STORE_RAISE);
+    should(machine.cards[0]?.ask).containEql('into the secret TOKEN on this machine.');
+    should((await machine.pending()).risk?.reason).equal(
+      'Saved encrypted on this machine; ferrets can use it by name and never read it.',
+    );
+  });
+
+  it('should audit a scoped save by name, scope and source host, never a value', async () => {
+    const w = world({ withSealed: true, facts: SHOP(false) });
+    w.copy({ from: { kind: 'browser', origin: 'https://platform.openai.com' } });
+    await w.service.raise(SESSION_ID, STORE_RAISE);
+    const request = await w.pending();
+
+    await w.service.deliver(SESSION_ID, request.id, w.send(request, { sealed: true }), OWNER);
+
+    should(w.writes.map(write => write.values)).eql([[COPY_VALUE]]);
+    should(w.stores).match([
+      { name: 'TOKEN', replaced: false, scope: 'project', scopeId: 'shop', from: 'platform.openai.com' },
+    ]);
+    should(JSON.stringify([w.stores, w.audits])).not.containEql(COPY_VALUE);
+  });
+
+  it('should never reserve a rule for a paste that would replace a scoped secret, and keep one that adds', async () => {
+    const replacing = world({ withSealed: true, withRules: true, facts: SHOP(true) });
+    replacing.copy();
+    const fresh = world({ withSealed: true, withRules: true, facts: SHOP(false) });
+    fresh.copy();
+    for (const each of [replacing, fresh]) each.state.ruleId = 'rule-1';
+
+    await replacing.service.raise(SESSION_ID, STORE_RAISE);
+    await fresh.service.raise(SESSION_ID, STORE_RAISE);
+
+    should(replacing.ruleLog.reserved).eql([]);
+    should(fresh.ruleLog.reserved).have.length(1);
+  });
+
+  it('should raise the owner a request, and save nothing, when no rule names this scope (a rule approved for the machine does not)', async () => {
+    const w = world({ withSealed: true, withRules: true, facts: SHOP(false) });
+    w.copy();
+    // The rule the machine holds names the MACHINE place, so its matcher answers nothing for a project save.
+    w.state.ruleId = undefined;
+
+    await w.service.raise(SESSION_ID, STORE_RAISE);
+    const request = await w.pending();
+
+    should(w.ruleLog.reserved).have.length(1);
+    should(w.ruleLog.reserved[0]?.[2]).match({ scope: 'project', scopeId: 'shop' });
+    should(request.state).equal('pending');
+    should(w.writes).eql([]);
+    should(w.stores).eql([]);
+  });
+
+  it('should tell the ferret in words when the target refuses its scope', async () => {
+    const w = world({
+      withSealed: true,
+      observe: () => ({ ok: false, reason: 'unsupported', sentence: 'this ferret is not in a project' }),
+    });
+    w.copy();
+
+    const error = await refusal(
+      w.service.raise(SESSION_ID, { ...STORE_RAISE, target: { kind: 'secret', key: 'TOKEN', scope: 'project' } }),
+    );
+
+    should(error.message).equal('this ferret is not in a project');
+  });
+});

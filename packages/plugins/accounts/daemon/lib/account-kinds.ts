@@ -9,6 +9,7 @@ import {
   type NoteRecord,
   type PutAccountRequest,
   type RecoveryCodeRecord,
+  MAX_RECOVERY_CODES,
 } from '../../contract/routes/index.ts';
 
 /** The sealed fields an account can hold, as the directory names a seal. */
@@ -94,7 +95,20 @@ export async function appliedKindParts(
         ? undefined
         : await appliedExtras(existing?.extras, change.extras, seal);
   let recoveryCodes: readonly RecoveryCodeRecord[] | undefined = existing?.recoveryCodes;
-  if (change.recoveryCodes !== undefined) {
+  if (change.addRecoveryCodes !== undefined) {
+    if (change.recoveryCodes !== undefined)
+      throw new KindPartsRefused('invalid_change', 'add codes or replace them all, not both');
+    if (new Set(change.addRecoveryCodes).size !== change.addRecoveryCodes.length)
+      throw new KindPartsRefused('invalid_change', 'a recovery code is listed twice');
+    if ((recoveryCodes?.length ?? 0) + change.addRecoveryCodes.length > MAX_RECOVERY_CODES)
+      throw new KindPartsRefused(
+        'invalid_change',
+        `an account keeps at most ${String(MAX_RECOVERY_CODES)} recovery codes`,
+      );
+    const added: RecoveryCodeRecord[] = [];
+    for (const code of change.addRecoveryCodes) added.push({ seal: await seal('code', code) });
+    recoveryCodes = [...(recoveryCodes ?? []), ...added];
+  } else if (change.recoveryCodes !== undefined) {
     recoveryCodes = undefined;
     if (change.recoveryCodes !== null) {
       if (new Set(change.recoveryCodes).size !== change.recoveryCodes.length)

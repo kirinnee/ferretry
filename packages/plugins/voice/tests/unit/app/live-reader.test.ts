@@ -174,10 +174,10 @@ describe('what the end-of-turn reading still has to say', () => {
   /** The reply the reading picked: one row, `a1`, whose lines are `a1#0` and `a1#1`. */
   const pick = (markdown: string, id = 'a1') => ({ markdown, rows: [{ id, text: markdown }] });
 
-  test('text nothing of which was said live is read as it stands', () => {
+  test('voice mode speaks nothing that is not inside a <voice> block: a reply with none says nothing at the turn end (review 4015, round 1)', () => {
     const reader = createLiveReader();
     expect(reader.unsaid(pick(text))).toBe(text);
-    expect(reader.unsaid(pick('No spoken lines here.'))).toBe('No spoken lines here.');
+    expect(reader.unsaid(pick('No spoken lines here.'))).toBe('');
     expect(reader.unsaid(pick(''))).toBe('');
   });
 
@@ -413,14 +413,24 @@ describe('a growing reply draft and the message that covers it (docs/reply-strea
     expect(reading).toBe('');
   });
 
-  test('the answer that never closed a line is still said once at turn end', () => {
+  test('a final answer whose block never closed is still said once at turn end; one with no block says nothing', () => {
     const reader = createLiveReader();
     reader.observe([person('u0')], LIVE);
     const ask = person('u1');
-    const text = 'The whole answer, written without a tag.';
+    const text = '<voice>The whole answer, written without a closing tag.';
     expect(hand(reader, reader.observe([person('u0'), ask, draft(text)], LIVE)).lines).toEqual([]);
     reader.observe([person('u0'), ask, covering(text)], LIVE);
     expect(reader.unsaid({ markdown: text, rows: [{ id: 'a9', speechId: 'draft:d1', text }] })).toBe(text);
+    // The reply with no <voice> block at all: voice mode speaks nothing that is not inside one (review 4015, round 1).
+    const plain = createLiveReader();
+    plain.observe([person('u0')], LIVE);
+    plain.observe([person('u0'), ask, covering('Plain words, no tag.')], LIVE);
+    expect(
+      plain.unsaid({
+        markdown: 'Plain words, no tag.',
+        rows: [{ id: 'a9', speechId: 'draft:d1', text: 'Plain words, no tag.' }],
+      }),
+    ).toBe('');
   });
 
   test('the unclosed block of the final message is the rest said at turn end, after the lines already spoken', () => {
@@ -490,5 +500,225 @@ describe("a multi-block turn: an earlier block is not spoken again under the nex
     const a3: LiveRow = { id: 'a3', speechId: 'draft:d3', kind: 'assistant', text: `${grown} the output.` };
     expect(reader.observe([...base, a3], LIVE).lines).toEqual([]);
     expect(reader.observe([...base, a3], LIVE).lines).toEqual([]);
+  });
+});
+
+describe('a block is spoken as soon as it is final, in the draft or in the transcript, once (owner call 2026-12-20)', () => {
+  const draft = (text: string, id = 'draft:d1'): LiveRow => ({ id, kind: 'assistant', text });
+  /** The transcript's message that covered the draft: landed, and the same reply by `speechId`. */
+  const landed = (text: string): LiveRow => ({ id: 'a9', speechId: 'draft:d1', kind: 'assistant', text, landed: true });
+  const start = (): { reader: ReturnType<typeof createLiveReader>; ask: LiveRow } => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    return { reader, ask: person('u1') };
+  };
+
+  test('a draft block that closed is spoken from the draft; the transcript block that lands says only what the draft had not', () => {
+    const { reader, ask } = start();
+    expect(
+      reader.observe([ask, draft('<voice>On it.</voice>\n\n<voice>Second.</voice>\n\nworking')], LIVE).lines,
+    ).toEqual([
+      { id: 'draft:d1#0', text: 'On it.', kind: 'first' },
+      { id: 'draft:d1#1', text: 'Second.', kind: 'line' },
+    ]);
+    // The same reply lands as the transcript's message: the draft's two lines are not said again, the rest is said once.
+    const final = '<voice>On it.</voice>\n\n<voice>Second.</voice>\n\nworking\n\n<voice>Done.</voice>';
+    expect(reader.observe([ask, landed(final)], LIVE).lines).toEqual([
+      { id: 'draft:d1#2', text: 'Done.', kind: 'line' },
+    ]);
+    expect(reader.observe([ask, landed(final)], LIVE).lines).toEqual([]);
+  });
+
+  test('a block the draft never closed is spoken the moment its transcript message lands, not at the end of the turn, and once', () => {
+    const { reader, ask } = start();
+    // The draft's tail is still open: it is drawn, never said.
+    expect(reader.observe([ask, draft('<voice>Give me about a minute.')], LIVE).lines).toEqual([]);
+    expect(reader.observe([ask, draft('<voice>Give me about a minute.')], LIVE).lines).toEqual([]);
+    // The transcript's message lands (the draft is gone), its block unclosed, and NOTHING comes after it: it is final all the same.
+    const message = landed('<voice>Give me about a minute.');
+    expect(reader.observe([ask, message], LIVE).lines).toEqual([
+      { id: 'draft:d1#0', text: 'Give me about a minute.', kind: 'first' },
+    ]);
+    reader.accepted('draft:d1#0')('played');
+    // The reply's end finds it said: nothing is owed.
+    expect(
+      reader.unsaid({ markdown: message.text, rows: [{ id: 'a9', speechId: 'draft:d1', text: message.text }] }),
+    ).toBe('');
+  });
+
+  test('a transcript message that was never a draft may still be growing: its unclosed last block waits for the end of the turn', () => {
+    const { reader, ask } = start();
+    const message: LiveRow = { id: 'a1', kind: 'assistant', text: '<voice>All green.' };
+    expect(reader.observe([ask, message], LIVE).lines).toEqual([]);
+    // The turn's end reading finds it owed and says it, once.
+    expect(reader.unsaid({ markdown: message.text, rows: [{ id: 'a1', text: message.text }] })).toBe(
+      message.text, // nothing was said live, so the whole reply is owed
+    );
+  });
+
+  test("without `landed` (a draft, or the tail host's growing records) an unclosed last block still waits", () => {
+    const { reader, ask } = start();
+    expect(reader.observe([ask, ferret('<voice>Half a sen')], LIVE).lines).toEqual([]);
+  });
+});
+
+describe('voice mode speaks only the `<voice>` blocks that arrive after it was turned on (owner call 2026-12-20)', () => {
+  const ask = person('u1');
+  const pickOf = (row: LiveRow) => ({ markdown: row.text, rows: [{ id: row.id, text: row.text }] });
+
+  test('turned on mid-reply: the reply on screen is history, said by nobody, at the turn’s end either (its plain text is never read)', () => {
+    const reader = createLiveReader();
+    const onScreen = ferret('Plain text first.\n\n<voice>Old line.</voice>\n\nMore plain text.');
+    // The first look finds the reply under way: nothing is said now…
+    expect(reader.observe([ask, onScreen], LIVE).lines).toEqual([]);
+    // …and the turn's end reading, which used to say the whole reply, owes nothing of it.
+    expect(reader.unsaid(pickOf(onScreen))).toBe('');
+  });
+
+  test('the next new block of that very reply IS spoken, once, and only it is owed at the end', () => {
+    const reader = createLiveReader();
+    const onScreen = ferret('Plain text first.\n\n<voice>Old line.</voice>\n\nMore plain text.');
+    reader.observe([ask, onScreen], LIVE);
+    const grown = ferret(`${onScreen.text}\n\n<voice>New line.</voice>`);
+    expect(reader.observe([ask, grown], LIVE).lines).toEqual([{ id: 'a1#1', text: 'New line.', kind: 'first' }]);
+    reader.accepted('a1#1')('played');
+    expect(reader.unsaid(pickOf(grown))).toBe('');
+    // A line that failed is still owed, and only that one, as a voice block (never the old line or the plain text).
+    const failing = createLiveReader();
+    failing.observe([ask, onScreen], LIVE);
+    failing.observe([ask, grown], LIVE);
+    failing.accepted('a1#1')('failed');
+    expect(failing.unsaid(pickOf(grown))).toBe('<voice>New line.</voice>');
+  });
+
+  test('a draft on screen when it was turned on is history; a new block closed in it afterwards, or in the transcript that covers it, is spoken once', () => {
+    const reader = createLiveReader();
+    const draft = (text: string): LiveRow => ({ id: 'draft:d1', kind: 'assistant', text });
+    reader.observe([ask, draft('<voice>Old one.</voice>\n\n<voice>Half a sen')], LIVE);
+    expect(
+      reader.observe([ask, draft('<voice>Old one.</voice>\n\n<voice>Half a sentence.</voice>')], LIVE).lines,
+    ).toEqual([{ id: 'draft:d1#1', text: 'Half a sentence.', kind: 'first' }]);
+    const landed: LiveRow = {
+      id: 'a9',
+      speechId: 'draft:d1',
+      kind: 'assistant',
+      landed: true,
+      text: '<voice>Old one.</voice>\n\n<voice>Half a sentence.</voice>\n\n<voice>Tail never closed',
+    };
+    expect(reader.observe([ask, landed], LIVE).lines).toEqual([
+      { id: 'draft:d1#2', text: 'Tail never closed', kind: 'line' },
+    ]);
+  });
+
+  test('a reply that began after it was turned on, with nothing said live, is read whole at its end, as before', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const fresh = ferret('Plain intro.\n\n<voice>All done.</voice>');
+    reader.observe([ask, fresh], LIVE);
+    reader.accepted('a1#0')('failed');
+    expect(reader.unsaid(pickOf(fresh))).toBe(fresh.text);
+  });
+});
+
+describe('every block is said once, as soon as it is final (review 4015, round 1)', () => {
+  test('a block the transcript row left unclosed is said when the turn ends: its row is final then, with nothing after it', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const rows = [person('u0'), person('u1'), ferret('<voice>The answer, never closed.')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    const ended = reader.observe(rows, { ...LIVE, ended: true });
+    expect(ended.lines).toEqual([{ id: 'a1#0', text: 'The answer, never closed.', kind: 'first' }]);
+    reader.accepted('a1#0')('played');
+    expect(reader.observe(rows, { ...LIVE, ended: true }).lines).toEqual([]);
+    expect(reader.unsaid({ markdown: rows[2]?.text ?? '', rows: [{ id: 'a1', text: rows[2]?.text ?? '' }] })).toBe('');
+  });
+
+  test('voice mode turned on while the transcript reconnects: a block that closes after the switch-on is said when the daemon answers, never taken for history', () => {
+    const reader = createLiveReader();
+    const unconfirmed = { live: false, visible: true } as const;
+    const old = [person('u0'), ferret('<voice>Old.</voice>', 'a0')];
+    // The first look, whatever copy it is, is the history mark.
+    expect(reader.observe(old, unconfirmed).lines).toEqual([]);
+    const rows = [...old, person('u1'), ferret('<voice>New block.</voice>', 'a1')];
+    expect(reader.observe(rows, unconfirmed).lines).toEqual([]);
+    expect(reader.observe(rows, unconfirmed).lines).toEqual([]);
+    expect(reader.observe(rows, LIVE).lines).toEqual([{ id: 'a1#0', text: 'New block.', kind: 'first' }]);
+    // The old reply stays history: the end-of-turn reading owes nothing of it, and of the new one only what was not said.
+    reader.accepted('a1#0')('played');
+    expect(reader.unsaid({ markdown: 'x', rows: [{ id: 'a1', text: '<voice>New block.</voice>' }] })).toBe('');
+    expect(reader.unsaid({ markdown: 'x', rows: [{ id: 'a0', text: '<voice>Old.</voice>' }] })).toBe('');
+  });
+
+  test("a block that closes in the same look as the person's next message is the turn before's last words: said, in order, and reported as earlier", () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(
+      reader.observe([person('u0'), ask, ferret('<voice>Part one.</voice>\n\n<voice>Final bit')], LIVE).lines,
+    ).toEqual([{ id: 'a1#0', text: 'Part one.', kind: 'first' }]);
+    const closed = ferret('<voice>Part one.</voice>\n\n<voice>Final bit.</voice>');
+    const looked = reader.observe([person('u0'), ask, closed, person('u2')], LIVE);
+    expect(looked.lines).toEqual([{ id: 'a1#1', text: 'Final bit.', kind: 'line' }]);
+    expect(looked.earlier).toEqual(['a1#1']);
+    expect(looked.newTurn).toBe(true);
+
+    // A whole reply that arrives together with the next message is said too, and the new turn's first line is first again.
+    const fresh = createLiveReader();
+    fresh.observe([person('u0')], LIVE);
+    const both = fresh.observe(
+      [person('u0'), ask, ferret('<voice>All of it.</voice>'), person('u2'), ferret('<voice>Next.</voice>', 'a2')],
+      LIVE,
+    );
+    expect(both.lines).toEqual([
+      { id: 'a1#0', text: 'All of it.', kind: 'line' },
+      { id: 'a2#0', text: 'Next.', kind: 'first' },
+    ]);
+  });
+
+  test("a reply the person's bare stop began is never said, and what closed with it is not said either", () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    reader.observe([person('u0'), ask, ferret('<voice>Part one.</voice>\n\n<voice>Final bit')], LIVE);
+    const looked = reader.observe(
+      [
+        person('u0'),
+        ask,
+        ferret('<voice>Part one.</voice>\n\n<voice>Final bit.</voice>'),
+        person('u2', formatCutOnlyTurn('[cut after: "Almost"]')),
+      ],
+      LIVE,
+    );
+    expect(looked.lines).toEqual([]);
+  });
+});
+
+describe('barge-in memory (review 4015, round 2)', () => {
+  test('a cut stays in force when the old block closes in the update that carries the next message: the cut block is never said', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret('<voice>Part one.</voice>')], LIVE).lines).toEqual([
+      { id: 'a1#0', text: 'Part one.', kind: 'first' },
+    ]);
+    // The person talks over the voice: the rest of this turn is never said.
+    reader.cut();
+    const closed = ferret('<voice>Part one.</voice>\n\n<voice>The block the person cut off.</voice>');
+    const looked = reader.observe([person('u0'), ask, closed, person('u2')], LIVE);
+    expect(looked.lines).toEqual([]);
+    // The next turn starts clean: its own blocks are said.
+    const next = reader.observe(
+      [person('u0'), ask, closed, person('u2'), ferret('<voice>A new answer.</voice>', 'a2')],
+      LIVE,
+    );
+    expect(next.lines).toEqual([{ id: 'a2#0', text: 'A new answer.', kind: 'first' }]);
+  });
+
+  test('an unclosed finished reply seen in a cached copy is not said again when an identical authoritative copy arrives', () => {
+    const reader = createLiveReader();
+    const rows = [person('u0'), person('u1'), { ...ferret('<voice>Done, but never closed.'), landed: true as const }];
+    expect(reader.observe(rows, { live: false, visible: true }).lines).toEqual([]);
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    expect(reader.observe(rows, { ...LIVE, ended: true }).lines).toEqual([]);
   });
 });

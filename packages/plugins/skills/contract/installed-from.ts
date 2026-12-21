@@ -51,10 +51,4 @@ const linkOrigin = registryOrigin.omit({ registryId: true, registryName: true })
   kind: z.enum(['skill', 'mcp']),
 });
 
-export const InstalledFromSchema = z.preprocess(
-  value => {
-    if (typeof value !== 'object' || value === null || Array.isArray(value) || 'source' in value) return value;
-    return { ...value, source: 'registry' };
-  },
-  z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]),
-);
+export const InstalledFromSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]);

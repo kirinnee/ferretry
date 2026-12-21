@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, WorkBlock } from '../../../contract/index.ts';
-import { unitStepsOf } from '../../../daemon/lib/work/unit-steps.ts';
+import { occupancyOf } from '../../../daemon/lib/work/occupancy.ts';
+import { unitStepsOf as stepsOf, type UnitContext } from '../../../daemon/lib/work/unit-steps.ts';
 import { workTask } from '../../support/work.ts';
 
 /** A leaf Work task: `files` decide the unit it is in, `assignee` is who holds it. */
@@ -10,6 +11,25 @@ const step = (id: string, files: string[], work: Partial<WorkBlock> = {}, over: 
 });
 
 const live = (...ferrets: string[]): ReadonlySet<string> => new Set(ferrets);
+
+/** The unit steps over the ONE occupancy list: the assignees, the live rounds (`context.rounds`) and the open intents of the tasks. */
+const unitStepsOf = (
+  eligible: readonly Task[],
+  alive: ReadonlySet<string>,
+  context: Pick<UnitContext, 'all'> & { readonly rounds?: Parameters<typeof occupancyOf>[1] } = {},
+) =>
+  stepsOf(
+    eligible,
+    occupancyOf(
+      [...new Map([...eligible, ...(context.all ?? [])].map(t => [t.id, t])).values()],
+      context.rounds ?? [],
+      alive,
+    ),
+    {
+      ...(context.all === undefined ? {} : { all: context.all }),
+      live: alive,
+    },
+  );
 const entries = <T>(map: ReadonlyMap<string, T>): [string, T][] => [...map];
 
 describe('the facts one agent per unit needs: the unit of a step, the busy units, and the idle agents that could take a ready step', () => {

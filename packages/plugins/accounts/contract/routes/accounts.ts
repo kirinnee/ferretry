@@ -71,6 +71,7 @@ import {
   RecoveryCodesSummarySchema,
   RecoveryCodeValueSchema,
 } from './account-kinds.ts';
+import { AccountOrganisingSchema, TagSchema, TagsInputSchema, MAX_TAGS } from './account-organise.ts';
 
 /**
  * ACCOUNTS AND SIGN-INS: the saved login split in two (docs/input-requests.md, "Accounts and sign-ins").
@@ -386,6 +387,8 @@ const AccountRecordSchema = z.strictObject({
   history: z.array(PasswordHistoryRecordSchema).max(MAX_PASSWORD_HISTORY).optional(),
   /** The last {@link MAX_USES} times the password was typed: names and times only. Absent: none. */
   uses: z.array(UseRecordSchema).max(MAX_USES).optional(),
+  /** Tags, favourite and when it was archived (W3-1): how the owner keeps their list, never secret. */
+  ...AccountOrganisingSchema.shape,
   /** Accounts the owner said are NOT one account ("these look like one account" → "Keep apart"), by key. */
   apartFrom: z.array(AccountKeySchema).max(MAX_LOGIN_ENTRIES).optional(),
   createdAt: z.string().min(1),
@@ -667,6 +670,10 @@ export const AccountSummarySchema = z.strictObject({
   note: NoteSummarySchema.optional(),
   /** How many old passwords are kept and when the password last changed. OWNER VIEW ONLY. */
   history: PasswordHistorySummarySchema.optional(),
+  tags: z.array(TagSchema).max(MAX_TAGS).readonly().optional(),
+  favourite: z.literal(true).optional(),
+  /** Archived: hidden from ferrets (they read it as Never) and from the default list. */
+  archived: z.literal(true).optional(),
   /** The account's 2FA keys, in the owner's order: kind, label and plain facts, and whether Ferretry makes the codes. */
   factors: z.array(TwoFactorKeySummarySchema).max(MAX_FACTORS_PER_ACCOUNT).readonly(),
   signIns: z.array(SignInIdSchema).max(MAX_SIGN_INS_PER_ACCOUNT).readonly(),
@@ -733,7 +740,12 @@ export const PutAccountRequestSchema = z.strictObject({
   extras: z.array(ExtraFieldInputSchema).max(MAX_EXTRA_FIELDS).nullable().optional(),
   /** The list replaces ALL recovery codes (every one fresh, none crossed off); `null` removes them. Sealed on arrival. */
   recoveryCodes: z.array(RecoveryCodeValueSchema).min(1).max(MAX_RECOVERY_CODES).nullable().optional(),
+  /** Adds to the list: the codes already saved, and which are crossed off, stay as they are. Not with `recoveryCodes`. */
+  addRecoveryCodes: z.array(RecoveryCodeValueSchema).min(1).max(MAX_RECOVERY_CODES).optional(),
   note: NoteInputSchema.nullable().optional(),
+  /** The list replaces the account's tags; `null` removes them. */
+  tags: TagsInputSchema.nullable().optional(),
+  favourite: z.boolean().optional(),
 });
 export type PutAccountRequest = z.infer<typeof PutAccountRequestSchema>;
 

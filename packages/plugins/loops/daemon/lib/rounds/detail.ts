@@ -10,6 +10,7 @@ import {
 import type { RoundRecord } from '../round-store.ts';
 import type { NeedsLedger } from './assess.ts';
 import { tripAsk } from './breaker.ts';
+import type { DesignDecision } from './design-store.ts';
 import type { PendingEntry } from './ledger.ts';
 import { currentVerdicts } from './snapshot.ts';
 import { pendingName, verifySlot, type VerifyQueue } from './verify.ts';
@@ -27,6 +28,8 @@ export interface DetailFacts {
   readonly decision: PendingEntry | undefined;
   readonly watch: WatchRow | null;
   readonly askId: string | null;
+  /** The run's design review once it answered (step back after round 3). */
+  readonly stepBack?: Pick<DesignDecision, 'round' | 'decision' | 'invariant' | 'why'>;
 }
 
 export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
@@ -106,6 +109,15 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
     judge,
     headStatus,
     breaker: ask === null ? null : { choices: [...ask.options], askKey: ask.key, askId: input.askId },
+    stepBack:
+      input.stepBack === undefined
+        ? null
+        : {
+            afterRound: input.stepBack.round,
+            decision: input.stepBack.decision,
+            invariant: input.stepBack.invariant,
+            why: input.stepBack.why,
+          },
     watch: input.watch,
   });
 };

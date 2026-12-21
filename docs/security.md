@@ -185,6 +185,8 @@ keys or add a device.
 
 A machine can serve the client half of a plugin you added to it; the app runs it in a sealed frame that reaches only that machine's own plugin routes. The app's signed-release check does not cover it: it is trusted because the machine signed it and you approved it. Declared in full on one page: [Plugins from a daemon](security/plugins-from-a-daemon.md).
 
+What an added plugin may do, what its approvals ask, and which bridges, jobs and OS limits are built or still planned: [Code plugins: what it may do](code-plugins.md#what-an-added-plugin-may-do-and-what-nobody-checks).
+
 ## MCP Apps, and the two token exceptions
 
 An MCP App is code written by whoever runs the MCP server, drawn inside your chat; and a running ferret can ask for a renewed token in exactly two places. Both are declared on one page: [MCP Apps and the two token exceptions](security/mcp-apps-and-tokens.md).

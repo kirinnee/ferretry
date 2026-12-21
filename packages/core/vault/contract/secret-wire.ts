@@ -11,6 +11,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { SecretLimitsViewSchema } from './limits.ts';
+import { SecretTargetSchema } from './secret-scopes.ts';
 import { MAX_SECRETS_PER_DAEMON, SecretNameSchema, SecretSummarySchema, SecretValueSchema } from './secrets.ts';
 
 // ─── listing ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -67,6 +68,8 @@ export const PutSecretBodySchema = z
   .object({
     name: SecretNameSchema,
     value: SecretValueSchema,
+    /** Which scope the value applies to; absent means the machine. Only the owner writes any of them. */
+    target: SecretTargetSchema.optional(),
   })
   .strict();
 export type PutSecretBody = z.infer<typeof PutSecretBodySchema>;

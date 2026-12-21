@@ -59,6 +59,8 @@ import {
   type GeneratePasswordRequest,
   type AccountHistoryView,
   kindPartsOf,
+  normalisedTag,
+  organisingOf,
   recipeRenamed,
   upgradedKind,
   sealedNamesOf,
@@ -93,6 +95,7 @@ export interface LoginIndexStore {
 /** Why a change to an account or sign-in was refused: each is a different thing for the person to do. */
 export type LoginRefusal =
   | 'unknown_login'
+  | 'account_archived'
   | 'login_exists'
   | 'label_required'
   | 'no_such_field'
@@ -122,6 +125,12 @@ export class LoginEntryError extends Error {
 /** A FRESH sealed name for one value of one field: the account's immutable key, the field, a random generation. */
 function freshSealedName(key: string, role: SealRole): string {
   return `${key}_${role.toUpperCase()}_${randomBytes(4).toString('hex').toUpperCase()}`;
+}
+
+/** An archived account is hidden from ferrets entirely: nothing is typed from it, whoever asks (W3-1). */
+export function refuseArchived(account: Pick<AccountRecord, 'label' | 'archivedAt'>): void {
+  if (account.archivedAt !== undefined)
+    throw new LoginEntryError('account_archived', `${account.label} is archived, so nothing is typed from it`);
 }
 
 /** A fresh immutable account key: 96 random bits. */
@@ -274,15 +283,30 @@ export interface KeyedAccountListing extends AccountListing {
 }
 
 /** The listing of one committed index document: accounts by label, sign-ins in their account's order. */
-function listingOf(document: Pick<AccountIndexDocument, 'accounts' | 'signIns'>): KeyedAccountListing {
+function listingOf(
+  document: Pick<AccountIndexDocument, 'accounts' | 'signIns'>,
+  archived: 'hide' | 'include',
+): KeyedAccountListing {
+  const shown = (account: AccountRecord): boolean => archived === 'include' || account.archivedAt === undefined;
   const accounts = Object.entries(document.accounts)
+    .filter(([, account]) => shown(account))
     .map(([id, account]) => accountSummary(id, account, document.signIns))
     .sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
   const order = new Map(accounts.map((account, index) => [account.id, index]));
+  const hidden = new Set(
+    Object.values(document.accounts)
+      .filter(account => !shown(account))
+      .map(account => account.key),
+  );
   const signIns = Object.entries(document.signIns)
+    .filter(([, signIn]) => !hidden.has(signIn.account))
     .map(([id, signIn]) => signInSummary(id, signIn, document.accounts, document.signIns))
     .sort((left, right) => (order.get(left.account) ?? 0) - (order.get(right.account) ?? 0));
-  const keys = new Map(Object.entries(document.accounts).map(([handle, account]) => [handle, account.key]));
+  const keys = new Map(
+    Object.entries(document.accounts)
+      .filter(([, account]) => shown(account))
+      .map(([handle, account]) => [handle, account.key]),
+  );
   return { accounts, signIns, keys };
 }
 
@@ -310,6 +334,7 @@ function accountSummary(
     label: account.label,
     ...kindPartsOf(account),
     ...(historySummaryOf(account.history) === undefined ? {} : { history: historySummaryOf(account.history) }),
+    ...organisingOf(account),
     ...(account.username === undefined ? {} : { username: account.username }),
     fields: { password: account.seals.password !== undefined },
     factors,
@@ -476,7 +501,11 @@ export class AccountDirectory {
     this.followRules = follow;
   }
 
-  /** Every account by label, and every sign-in. Raises `SecretStoreError` when it cannot tell — never an empty list. */
+  /**
+   * Every ACTIVE account by label, and every sign-in of one. An archived account is left out (W3-1): this is the listing
+   * a ferret's hint, a fill, a rule and the sign-in tree read, so an archived account is never offered to any of them.
+   * Raises `SecretStoreError` when it cannot tell — never an empty list.
+   */
   async list(): Promise<AccountListing> {
     const { accounts, signIns } = await this.keyedList();
     return { accounts, signIns };
@@ -484,9 +513,19 @@ export class AccountDirectory {
 
   /** {@link list}, with each account's immutable key: what a standing sign-in rule pins and checks. */
   async keyedList(): Promise<KeyedAccountListing> {
+    return await this.read('hide');
+  }
+
+  /** The OWNER'S listing: archived accounts too (each says `archived`). Only the owner's own routes read this. */
+  async listAll(): Promise<AccountListing> {
+    const { accounts, signIns } = await this.read('include');
+    return { accounts, signIns };
+  }
+
+  private async read(archived: 'hide' | 'include'): Promise<KeyedAccountListing> {
     const { document } = await this.documents.read();
     await this.documents.readSealed();
-    return listingOf(document);
+    return listingOf(document, archived);
   }
 
   /**
@@ -538,7 +577,7 @@ export class AccountDirectory {
       await this.documents.commit(next);
       if (sealed !== undefined) await this.sweep(next, staged);
       await this.followDefaults(read.document.accounts, next.accounts, draft.repoints);
-      await this.followRules?.(listingOf(next)).catch(() => undefined);
+      await this.followRules?.(listingOf(next, 'hide')).catch(() => undefined);
       return result;
     });
   }
@@ -704,12 +743,24 @@ export class AccountDirectory {
       recoveryCodes: _codes,
       note: _note,
       history: _history,
+      tags: _tags,
+      favourite: _favourite,
       ...rest
     } = existing ?? { key, seals: {}, createdAt: draft.at };
+    // One spelling each, whoever calls: the wire schema already does this, and the store does not rely on it.
+    const tags =
+      change.tags === undefined
+        ? existing?.tags
+        : change.tags === null
+          ? undefined
+          : [...new Set(change.tags.map(normalisedTag).filter(tag => tag !== ''))];
+    const favourite = change.favourite === undefined ? existing?.favourite : change.favourite ? true : undefined;
     const next: AccountRecord = {
       ...rest,
       ...parts,
       ...(history === undefined ? {} : { history }),
+      ...(tags === undefined || tags.length === 0 ? {} : { tags }),
+      ...(favourite === true ? { favourite: true as const } : {}),
       key,
       label: change.label ?? (existing?.label as string),
       ...(username === undefined ? {} : { username }),
@@ -1279,6 +1330,28 @@ export class AccountDirectory {
       }
     });
     await marker.mark();
+  }
+
+  /**
+   * ARCHIVE (W3-1): hides the account from ferrets and from the default list. The caller writes its switch down FIRST (so
+   * no path leaves it Use automatically); this marks it. Archiving twice is the same answer.
+   */
+  async archive(id: AccountId): Promise<AccountSummary> {
+    return await this.transact(draft => {
+      const account = this.accountIn(draft, id);
+      if (account.archivedAt === undefined)
+        draft.accounts[id] = { ...account, archivedAt: draft.at, updatedAt: draft.at };
+      return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
+    });
+  }
+
+  /** Brings an archived account back to the list. What ferrets may then do is the caller's: it returns to Ask first. */
+  async unarchive(id: AccountId): Promise<AccountSummary> {
+    return await this.transact(draft => {
+      const { archivedAt: _archived, ...rest } = this.accountIn(draft, id);
+      draft.accounts[id] = { ...rest, updatedAt: draft.at };
+      return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
+    });
   }
 
   /** "THESE ARE NOT ONE ACCOUNT": each account's key in the other's `apartFrom`, so look-alike leaves the pair out. */

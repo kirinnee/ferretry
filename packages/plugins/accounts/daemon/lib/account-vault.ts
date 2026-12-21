@@ -21,6 +21,7 @@ import {
   LoginEntryError,
   type LoginIndexStore,
   type LoginStoreLock,
+  refuseArchived,
 } from './accounts.ts';
 import { type SecretCipherPort, type SecretDocumentStore, SecretStoreError } from './seal.ts';
 import { totpCode } from './totp.ts';
@@ -109,6 +110,7 @@ export class AccountVault implements AccountSealPort {
       const { document } = await this.documents.read();
       const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
       if (account === undefined) throw new LoginEntryError('unknown_login', `there is no account ${id}`);
+      refuseArchived(account);
       const codes = account.recoveryCodes ?? [];
       const at = codes.findIndex(code => code.usedAt === undefined);
       if (at === -1) throw new LoginEntryError('no_such_field', `${account.label} has no recovery code left`);
@@ -176,6 +178,7 @@ export class AccountVault implements AccountSealPort {
     const { document } = await this.documents.read();
     const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
     if (account === undefined) throw new LoginEntryError('unknown_login', `there is no account ${id}`);
+    refuseArchived(account);
     if (role === 'username') {
       if (account.username === undefined)
         throw new LoginEntryError('no_such_field', `${account.label} has no username saved`);

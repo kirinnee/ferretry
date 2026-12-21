@@ -8,3 +8,4 @@ export * from './judge.ts';
 export * from './repeats.ts';
 export * from './review-plan.ts';
 export * from './ruling.ts';
+export * from './step-back.ts';
