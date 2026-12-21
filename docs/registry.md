@@ -130,6 +130,15 @@ The official MCP Registry is the first public list: its own small plugin (`packa
   (`GET /v1/registry-mcp` says where it stands). The switch is the plugin's own file, `state/registry-mcp/switch.json`
   (absent or damaged reads as off). The route is a **person's** (a ferret cannot) on `sharing.use`, the same grant, passkey
   step-up and `registry.changed` audit line as making any other registry. Off, the list is not in Find and nothing is asked.
+- **A first look before Add.** The row calls `POST /v1/registry-mcp/offers` once while it is off: ONE page of 10 servers
+  (`limit=10`) through the same guarded request, from the same one host, newest version only. A person's route on
+  `sharing.use` (it reaches an outside host), no audit line (it records nothing and keeps nothing: no cache, no switch,
+  no count). It answers `{ state: "read", offers: [{ name, version? }], more }` (servers that are gone or whose name
+  hides a character are left out) or `{ state: "unavailable", sentence }`; a failed look is **not** a failed read: it
+  sets no failure and never makes the next real read wait, though while the registry has asked to be left alone it asks
+  nothing. The row shows the names and the kind ("MCP server · 1.4.2"), "A first look at what this list offers today; it
+  can change.", and the disclosure line; if the look fails, or has no names to show (even when the registry says it goes on), it says the list could not be read just now, still names the
+  kind, and still offers Add.
 - **Read in the background, gently.** Find reads it at boot and hourly, never during a search. A first read is the whole
   list, a pause of 100 ms between pages. After that it asks only for what changed since the last read began
   (`updated_since`, minus five minutes of overlap), merges it into the kept rows (a server the registry marks deleted or
@@ -391,8 +400,57 @@ what gets written can never disagree:
     prefix, or a long value right after `token`, `key`, `password` and the like). A guess and a warning, not a
     refusal: a skill may show an example key. The publisher's freeze also leaves out credential files by
     name (see [What a freeze does](#what-a-freeze-does)).
-  - Only the installer can know `first-publisher`, `older-version` and `edited-locally`, so it adds those
-    itself.
+  - `tells-to-run` (RG-15): a skill's own text — every file that is not a script — asks a ferret to run
+    commands or reach the web. A word-based guess (a shell code block, a `$ ` prompt line, "run `npm test`",
+    `allowed-tools: Bash`, `curl`, "fetch https://…", a web tool by name), so a warning and never a verdict.
+    It is computed from the item alone, so it shows for every source: a registry, a public download and a link.
+  - Only the installer can know `first-publisher`, `older-version`, `edited-locally`, `brand-new` and
+    `looks-like-another`, so it adds those itself.
+
+### Safety signals (RG-15)
+
+Computed by this machine's daemon at preview, from pure functions in `contract/wire/safety-signals.ts`. No network.
+
+- **Age.** The preview carries `publishedAt` only when a source the machine trusts to date its own entries says so:
+  the **official MCP Registry's own `publishedAt`** (the compiled-in list), a joined registry's signed version line,
+  a link's `issuedAt`. **Nothing else dates an item.** A marketplace site (including one Ferretry's own site maker
+  wrote, which has no dates), a signed export reached through the public door, a GitHub folder and a bare SKILL.md
+  address have no trustworthy date (a site, a signer, a committer or a host says whatever it likes), so the age reads
+  **"Age unknown"** and a missing date is **never** treated as old. Under 3 days old (`NEW_PUBLIC_ITEM_WAIT_DAYS`, one
+  constant) the age line is yellow and a `brand-new` warning is added.
+- **The wait.** The **intake door** decides, not the signature: an item reached through the public door as a public
+  list, a marketplace site or a signed public export waits when it is under 3 days old **or its age is unknown**. An
+  unknown age counts from **this daemon's first look**: the first time it saw that exact source, item, version and
+  digest (`<FY_HOME>/state/first-seen.json`, `0600`; keys are SHA-256 hex, at most 2,000 entries, none kept past 90
+  days, the oldest dropped first). The same unchanged item previewed again after 3 days opens normally; a new version
+  or digest is a new key and starts a new wait. The shown age stays **"Age unknown"** (the first look is when we
+  saw it, never when it was published), and a file that cannot be read only restarts waits, never shortens one. The preview carries `waitsUntil`, the install button says when it
+  opens, and **Download now** applies with `installBeforeWait: true` and the same confirm and passkey as any install.
+  An apply without it, before that time, is refused `registry_waiting` (409), nothing is installed, and the held review
+  stays. Joined registries and private download links never wait. A direct one-item address (a GitHub folder, a bare
+  SKILL.md) shows "Age unknown" and stays outside the wait (the brief scopes the hold to lists and sites).
+- **Look-alike names.** `looks-like-another`: "Looks like ‹name›, which you already have." for a near miss of
+  anything of the same kind this machine has: this daemon's install records AND the whole inventory (every skill and
+  MCP setup the Skills and MCP inventories declare, from any path); the same name from a different publisher (a public
+  origin is identified by the list or site it came through, so the official registry and a custom site are two
+  publishers even for one namespace); or a near miss of a well-known name ("Looks like ‹name›, a well-known name.").
+  A near miss is a different separator or case, a digit or symbol for a letter, a swapped, doubled or dropped letter,
+  or 1 edit from 4 letters / 2 edits from 7. A name that only adds or drops a common ending (`postgres` /
+  `postgresql`, `-mcp`, `-server`) is not a near miss. At most 3 flags.
+- **Tells a ferret to run things.** The scan covers every skill file, including the skills carried inside a tool
+  bundle (read in the bundle preview), and counts `fy` among the commands. A negated mention ("never use curl") is not
+  an ask, but a ban covers only its own action: "Never use curl, but visit https://…" and
+  "Without signing in, visit https://…" still warn, because "without …" is an introductory phrase that ends at its
+  comma and a ", but" / ", instead" starts a new request. The comparison reads a receipt and an inventory entry as the
+  same thing only when **kind and name** both match, so an MCP setup named `linear-tracker` never hides a skill of that
+  name.
+- **The will-install list.** Shown wherever a list is added: the built-in MCP Registry's row (real server names from one
+  first page of the official list and the kind, labelled "A first look at what this list offers today; it can
+  change.", or a plain "could not be read just now" with the kind and the line, before Add), a marketplace site (its first page read once through `POST /v1/registry-sites/offers`, nothing kept,
+  labelled "A first look at what this site lists today; it can change." because adding reads the site again), a source
+  that opens as one or several items (each with its kind), and a registry joined by a share link: its catalog is
+  private before admission, so the join page says "The list appears after you join" and the list follows right after
+  admission, from the publisher's verified manifest. Every list ends with "This lists what it installs, not what it does."
 
 ## The publisher side
 

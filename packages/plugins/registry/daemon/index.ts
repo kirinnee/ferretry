@@ -16,7 +16,13 @@ import {
   RegistryInstallSummarySchema,
   RegistryParts,
 } from '../contract/index.ts';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from '../contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistrySites,
+} from '../contract/storage.ts';
 import { RegistryConfigFile, MEMBER_UNLOCK_DAYS } from '../contract/config.ts';
 import {
   documentStore,
@@ -27,6 +33,7 @@ import {
   registriesDamage,
   installsDamage,
   sitesDamage,
+  firstSeenDamage,
 } from './adapters/state.ts';
 import { itemProviders } from './adapters/items.ts';
 import { FIND_INDEX_WORKER_URL, findIndexClient } from './adapters/find/index-client.ts';
@@ -63,9 +70,11 @@ import {
 } from './lib/registry-members/document.ts';
 import { ChallengeLedger } from './lib/member-passkeys/challenges.ts';
 import { RegistryInstallService } from './lib/registry-installs/service.ts';
+import { machineInventory } from './lib/registry-installs/safety.ts';
 import { RegistryPartInstalls } from './lib/registry-installs/parts.ts';
 import { RegistryApprovedReaders } from './lib/registry-installs/approved-readers.ts';
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
+import { EMPTY_FIRST_SEEN, FirstSeenStateSchema } from './lib/registry-installs/first-seen.ts';
 import { RegistryInstallPrefsStateSchema, EMPTY_REGISTRY_INSTALL_PREFS } from './lib/registry-installs/prefs.ts';
 import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
 import { registryMemberRoutes } from './lib/routes/registry-members.ts';
@@ -304,11 +313,19 @@ export default implementDaemon(manifest, {
         EMPTY_REGISTRY_INSTALL_PREFS,
         installsDamage('preference', 'preferences'),
       ),
+      firstSeen: documentStore(
+        kernel.state,
+        RegistryFirstSeen,
+        FirstSeenStateSchema,
+        EMPTY_FIRST_SEEN,
+        firstSeenDamage,
+      ),
       projectRoots: providers.projectRoots,
       mcpFiles: providers.mcpFiles,
       skillFiles: providers.skillFiles,
       runtimeSkills: providers.assets,
       fleet: providers.runtime,
+      inventory: async () => await machineInventory(providers.skills, providers.mcp),
       packageTargets: async () => ({
         projectRoots: ((await ctx.uses.projects.current()?.list()) ?? []).map(project => project.path),
         runtimes: ((await ctx.uses.runtimes.current()?.list()) ?? []).map(({ id, profile, harness }) => ({
@@ -374,6 +391,7 @@ export default implementDaemon(manifest, {
       ...registrySiteRoutes({
         list: async () => await sites.list(),
         add: async address => await sites.add(address),
+        offers: async address => await sites.offers(address),
         remove: async id => {
           await sites.remove(id);
         },

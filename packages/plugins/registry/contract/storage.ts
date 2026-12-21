@@ -31,3 +31,16 @@ export const RegistrySites = defineState({
   maxBytes: 65_536,
   onDamaged: { narrower: 'no site is read until the file is restored or the sites are added again' },
 });
+/**
+ * When this daemon first saw each undated public item (see `first-seen.ts`): a bounded, pruned map of hashes to
+ * instants. It decides only when a 3-day wait ends; a lost or damaged file restarts waits, never shortens one.
+ */
+export const RegistryFirstSeen = defineState({
+  name: 'first-seen',
+  path: 'first-seen.json',
+  store: 'json',
+  format: 1,
+  // 2,000 entries of a 64-character key and an instant: well under this.
+  maxBytes: 262_144,
+  onDamaged: { narrower: 'every undated public item waits its full 3 days again' },
+});

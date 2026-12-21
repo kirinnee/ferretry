@@ -1,6 +1,30 @@
 import { describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
-import { namespaceProblem, reviewFiles, siteCommand, siteFailure } from '../../../../app/features/sites/sites-model.ts';
+import {
+  namespaceProblem,
+  offersHeading,
+  offersNotShown,
+  reviewFiles,
+  siteCommand,
+  siteFailure,
+} from '../../../../app/features/sites/sites-model.ts';
+import { offersOf } from './support.ts';
+
+describe('the will-install list words', () => {
+  it('counts the servers, and says when it is only a first page', () => {
+    expect(offersHeading(offersOf({ total: 0, offers: [] }))).toBe('It lists no servers.');
+    expect(offersHeading(offersOf({ total: 1 }))).toBe('It offers 1 MCP server.');
+    expect(offersHeading(offersOf({ total: 7 }))).toBe('It offers 7 MCP servers.');
+    expect(offersHeading(offersOf({ total: 7, more: true }))).toBe(
+      'It offers at least 7 MCP servers, on its first page.',
+    );
+  });
+  it('counts what is not drawn, never below zero', () => {
+    expect(offersNotShown(offersOf({ total: 9 }))).toBe(7);
+    expect(offersNotShown(offersOf({ total: 2 }))).toBe(0);
+    expect(offersNotShown(offersOf({ total: 0 }))).toBe(0);
+  });
+});
 
 describe('marketplace choices and words', () => {
   it('uses the contract namespace check, including the official namespace refusal', () => {

@@ -107,6 +107,49 @@ test('an exact Find MCP opening shows its whole command and host, never asks for
   await w.view.unmount();
 });
 
+test('a public item under 3 days old says when it opens, and Download now asks the same confirm and says so', async () => {
+  const published = new Date(Date.now() - 86_400_000).toISOString();
+  const waitsUntil = new Date(Date.now() + 2 * 86_400_000 + 60_000).toISOString();
+  const preview = previewOf({
+    publishedAt: published,
+    waitsUntil,
+    warnings: [{ code: 'brand-new', text: 'Published 1 day ago. New items have had little time.' }],
+  });
+  const w = await show({
+    'POST /v1/registry-installs/machine/public-preview': () => preview,
+    'POST /v1/registry-installs/machine': () => installedOf(preview),
+  });
+  expect(q('[data-registry-age]')?.textContent).toBe('Published 1 day ago');
+  expect(q('[data-registry-age]')?.getAttribute('data-registry-age')).toBe('new');
+  expect(text()).toContain('Brand new');
+  expect(q('[data-registry-install]')?.textContent).toBe('Opens in 2 days');
+  expect(q('[data-registry-install]')?.hasAttribute('disabled')).toBe(true);
+  expect(q('[data-registry-wait-note]')?.textContent).toContain('Download now skips the wait');
+  expect(q('[data-registry-download-now]')?.textContent).toBe('Download now');
+  await click(q('[data-registry-install]'));
+  expect(w.calls).toHaveLength(1);
+  await click(q('[data-registry-download-now]'));
+  await settle();
+  expect(w.calls[1]?.body).toEqual({ previewId: preview.previewId, secretBindings: {}, installBeforeWait: true });
+  expect(text()).toContain('Installed, switched off.');
+  await w.view.unmount();
+});
+
+test('an old public item shows its age plainly and the ordinary install button', async () => {
+  const preview = previewOf({ publishedAt: new Date(Date.now() - 20 * 86_400_000).toISOString() });
+  const w = await show({
+    'POST /v1/registry-installs/machine/public-preview': () => preview,
+    'POST /v1/registry-installs/machine': () => installedOf(preview),
+  });
+  expect(q('[data-registry-age]')?.textContent).toBe('Published 20 days ago');
+  expect(q('[data-registry-age]')?.getAttribute('data-registry-age')).toBe('old');
+  expect(q('[data-registry-download-now]')).toBeNull();
+  await click(q('[data-registry-install]'));
+  await settle();
+  expect(w.calls[1]?.body).toEqual({ previewId: preview.previewId, secretBindings: {} });
+  await w.view.unmount();
+});
+
 test('an update describes preserved activation instead of claiming it will switch the server off', async () => {
   const preview = previewOf({
     replaces: { installId: INSTALL_ID, version: '1.0.0' },
@@ -260,6 +303,54 @@ test('a download query is used privately for the fresh review and never shown as
     target: { scope: 'machine' },
   });
   expect(w.projects).toEqual([]);
+  await w.view.unmount();
+});
+
+test('a source that offers several items lists each with its kind, and says it lists what installs, not what it does', async () => {
+  const url = 'https://example.org/export.json';
+  const w = await show(
+    {
+      'POST /v1/registry/public/open': () => ({
+        locator: { type: 'https', url },
+        source: 'registry',
+        fetchedFrom: url,
+        items: [
+          { kind: 'mcp', name: 'weather', summary: 'Forecasts' },
+          { kind: 'skill', name: 'notes', summary: 'Meeting notes' },
+        ],
+      }),
+    },
+    null,
+  );
+  await typeInto(q('[data-public-address]'), url);
+  await click(q('[data-public-open]'));
+  await settle();
+  expect([...document.querySelectorAll('[data-public-item-kind]')].map(node => node.textContent)).toEqual([
+    'MCP server',
+    'Skill',
+  ]);
+  expect(q('[data-will-install-line]')?.textContent).toBe('This lists what it installs, not what it does.');
+  await w.view.unmount();
+});
+
+test('a source that offers ONE item names it with its kind and says the same honest line', async () => {
+  const url = 'https://example.org/export.json';
+  const w = await show(
+    {
+      'POST /v1/registry/public/open': () => ({
+        locator: { type: 'https', url },
+        source: 'registry',
+        fetchedFrom: url,
+        items: [{ kind: 'skill', name: 'notes', summary: 'Meeting notes' }],
+      }),
+    },
+    null,
+  );
+  await typeInto(q('[data-public-address]'), url);
+  await click(q('[data-public-open]'));
+  await settle();
+  expect([...document.querySelectorAll('[data-public-item-kind]')].map(node => node.textContent)).toEqual(['Skill']);
+  expect(q('[data-will-install-line]')?.textContent).toBe('This lists what it installs, not what it does.');
   await w.view.unmount();
 });
 

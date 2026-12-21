@@ -171,3 +171,10 @@ export const sitesDamage: DocumentDamage = {
   invalid: (file, problem) => new Error(`${file} cannot be read: ${malformed(problem)}.`),
   unwritable: (file, problem) => new Error(`${file} was not written: ${malformed(problem)}.`),
 };
+
+/** `first-seen.json`: when each undated public item was first seen. A damaged file reads as nothing seen (waits restart). */
+export const firstSeenDamage: DocumentDamage = {
+  unreadable: file => new Error(`${file} cannot be read: it is not JSON.`),
+  invalid: (file, problem) => new Error(`${file} cannot be read: ${malformed(problem)}.`),
+  unwritable: (file, problem) => new Error(`${file} was not written: ${malformed(problem)}.`),
+};
