@@ -447,6 +447,15 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     body: JSON.stringify(record),
     atMs: record.at === undefined ? deps.clock.nowMs() : epochMs(record.at),
     sourceOffset: checkpoint.transcriptOffset,
+    // The line's own place, for a search hit or a fork to find the row by.
+    ...(record.source === undefined
+      ? {}
+      : {
+          place: {
+            ...(record.source.identity === undefined ? {} : { identity: record.source.identity }),
+            start: record.source.offset,
+          },
+        }),
   });
 
   const translate = async (
