@@ -349,14 +349,15 @@ describe('every spec version is kept as written (Work wiring E3′)', () => {
     db.close();
   });
 
-  it('should be one CREATE appended at the END of the list, so a file built before it takes it and keeps every row', () => {
-    // Arrange: a file built by the list as it stood before this table, holding a task and its spec
+  it('should be one CREATE appended to the list, so a file built before it takes it and keeps every row', () => {
+    // Arrange: a file built by the list as it stood before this table (later features append after it), holding a task and its spec
     const db = new Database(':memory:');
-    const last = BOARD_DB_SCHEMA.at(-1) as string;
-    for (const statement of BOARD_DB_SCHEMA.slice(0, -1)) db.run(statement);
+    const at = BOARD_DB_SCHEMA.findIndex(statement => statement.startsWith('CREATE TABLE work_spec_versions'));
+    const last = BOARD_DB_SCHEMA[at] as string;
+    for (const statement of BOARD_DB_SCHEMA.slice(0, at)) db.run(statement);
     db.run("INSERT INTO work_specs (task_id, version, markdown) VALUES ('F1', 1, 'kept')");
 
-    // Act: the kernel runs only the new tail
+    // Act: the kernel runs the tail that starts with it
     db.run(last);
 
     // Assert
