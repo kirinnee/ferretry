@@ -51,6 +51,7 @@ import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
+import { quickStart } from './quick-path.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -213,6 +214,35 @@ export class WorkService {
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
     return done.response;
+  }
+
+  /**
+   * A ferret started work on a task nobody triaged (docs/board.md "A task nobody triaged"): the Board writes the smallest true
+   * triage record and moves the task to work with no spec step. `null` when the task is not untriaged (nothing is written).
+   */
+  async quickStart(id: TaskId, caller: BoardCaller): Promise<Task | null> {
+    const started = await this.host.write<Task | null>(id, async current => {
+      const read = this.requireCard(current, id);
+      // A ferret that starts on a task nobody holds holds it from then on (it shows in Doing, not Ready).
+      const held: Task =
+        read.assignee === null && caller.kind === 'ferret' ? { ...read, assignee: caller.ferret } : read;
+      const now = this.ports.clock.now();
+      const change = quickStart(held, now);
+      if (change === null) return { task: null, result: null };
+      const actor = await this.ports.actorOf(caller);
+      const stored = this.ports.valid(
+        withEvent(
+          { ...held, work: change.work, laneId: change.lane },
+          { type: 'staged', from: change.from, to: change.to, reason: change.reason, lane: change.lane },
+          { now, actor },
+        ),
+      );
+      return { task: stored, result: stored };
+    });
+    if (started === null) return null;
+    await this.host.afterWrite(caller, started, [started.projectId]);
+    await this.workStarted?.(started, caller);
+    return started;
   }
 
   /** `fy task stage`: moves the task to `request.stage` by part A's table, or records what discovery found. */

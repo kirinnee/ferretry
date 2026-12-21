@@ -108,7 +108,7 @@ export const triagedWork = (
     ...withoutTriageFacts(task.work),
     kind,
     stage: 'triage',
-    triage: { ...record, kind },
+    triage: { ...withoutQuick(record), kind },
     discovery: { outcome: null, assumptions: [...tracked.value] },
     ...(record.emergency || mitigation ? { emergency: true } : {}),
   };
@@ -386,4 +386,10 @@ export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRou
     case 'discovery':
       return null;
   }
+};
+
+/** A person's or ferret's triage never sets the Board's own `quick` mark: only a quick start does. */
+const withoutQuick = (record: TriageRecord): TriageRecord => {
+  const { quick: _quick, ...rest } = record;
+  return rest;
 };

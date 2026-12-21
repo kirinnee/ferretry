@@ -18,12 +18,12 @@ test('the board schema is a list of statements that build the board tables in an
   }
 });
 
-// An existing board.sqlite holds a prefix of this list and builds only the CREATEs appended after it (a CREATE INDEX over a big
-// table is built one statement at a time after open). Train 6d's `tasks_work_assignee` is the last statement of the released list;
-// Perf B's `tasks_closed_count` comes after it, Asks' `tasks_topic_ask` after that, the later features (E20b, E3') after that, and nothing is ever inserted before any.
-test('the released list ends at the work-assignee index, Asks’ topic index is appended after it and later features come after both', () => {
+// The order the list is in today: Train 6d's `tasks_work_assignee` follows the earlier task indexes, Perf B's `tasks_closed_count` comes
+// after it, Asks' `tasks_topic_ask` after that, and the later features (E20b, E3') after that. (5.0 keeps no migrations, so this pins the
+// current order only; a file built from another list is refused as damaged.)
+test('the task indexes, then the work-assignee index, Asks’ topic index and the later features come in that order', () => {
   const at = (needle: string) => BOARD_DB_SCHEMA.findIndex(statement => statement.includes(needle));
-  expect(at('CREATE INDEX tasks_work_assignee')).toBeGreaterThan(-1);
+  expect(at('CREATE INDEX tasks_work_assignee')).toBeGreaterThan(at('CREATE INDEX tasks_topic '));
   expect(at('CREATE INDEX tasks_closed_count')).toBe(at('CREATE INDEX tasks_work_assignee') + 1);
   expect(at('CREATE INDEX tasks_topic_ask')).toBe(at('CREATE INDEX tasks_closed_count') + 1);
   // Later features append after them (E20b card_events_at): the two released statements stay in order and nothing before them moved.

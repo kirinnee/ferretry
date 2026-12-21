@@ -14,6 +14,7 @@ import { livePrs, specSection, type Task, workLaneOfTask } from '../../../contra
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
+import { isQuick } from './quick-path.ts';
 import { stagedWork } from './stage-rules.ts';
 
 /** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
@@ -180,8 +181,12 @@ export const githubMoved = async (
 ): Promise<PrUpdateOutcome> => {
   const current = applied.task ?? task;
   if (!mayBeBuiltByMerge(current)) return applied;
-  if (!asksMergedGreen(current.work?.spec?.markdown)) return { ...applied, declinedBuild: true };
-  const reason = 'every pull request is merged with green checks, and the spec asks for no more';
+  // A quick task has no spec: a green merge is its whole build check.
+  const quick = isQuick(current);
+  if (!quick && !asksMergedGreen(current.work?.spec?.markdown)) return { ...applied, declinedBuild: true };
+  const reason = quick
+    ? 'every pull request is merged with green checks'
+    : 'every pull request is merged with green checks, and the spec asks for no more';
   const change = stagedWork(current, { stage: 'built', reason }, context.now, await waiting(current));
   if (!change.ok) return applied;
   const moved = { ...current, work: change.value.work };

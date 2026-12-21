@@ -91,7 +91,7 @@ describe('an orphaned card', () => {
 
     // Assert
     should(listed?.subject).equal('A task has nobody working on it');
-    should(listed?.context).containEql('&F1 Board store is waiting in Implement');
+    should(listed?.context).containEql('&F1 Board store is waiting in Doing');
     should(subject.orphanItem.current).be.undefined();
     should(subject.orphanItem.writes).equal(2);
     should(subject.state()).not.have.property('orphans');

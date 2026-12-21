@@ -305,8 +305,8 @@ name or id, wherever the flag is written on the line.
 A board has nine **lanes**, fixed: New, Discovery, Spec, Ready, Doing, Built, Proving, Done and Parked. A task's **stage**
 (`work.stage`) is the one fact; its lane is derived from the stage and stored beside it, so a lane page is one indexed
 read ([The `work` block](#the-work-block-a-tasks-stage-and-the-lane-that-follows-it)). Nothing edits a lane on its own.
-Every task is born in New (stage `triage`), whatever its kind: triage's sizing decides the path, and a quick task skips the
-spec step.
+Every task is born in New (stage `triage`), whatever its kind: triage's sizing decides the path ([A task nobody triaged](#a-task-nobody-triaged)
+is the one that skips the spec step).
 
 | Category  | Means                                    | Lanes                  |
 | --------- | ---------------------------------------- | ---------------------- |
@@ -315,6 +315,22 @@ spec step.
 | `shipped` | built, merged or released                | Built                  |
 | `verify`  | being proved                             | Proving                |
 | `closed`  | finished                                 | Done                   |
+
+### A task nobody triaged
+
+A helper's task, or one a person asked a ferret for, is born in New and nobody writes its triage. So that it never sits in New for
+good, the Board gives it a **quick path**:
+
+1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
+   record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
+   (Doing). There is **no spec step**: the move from triage to work is allowed for a task that carries the `quick` mark and for
+   no other.
+2. A merged PR whose checks are green moves it to **built** (Built); it needs no spec to ask for it.
+3. `fy signal done` from its helper moves a quick task to **done** (through built when it has not been built yet); an open PR of
+   the task holds it back until that PR is merged or closed.
+
+A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
+The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
 
 **Retired in 5.0** (owner rule 2026-12-20: no backward compatibility): there is no lane set to propose, edit or confirm,
 no lane template, no `enterOn` trigger, no gate lane or `ownerGate`, no workflow, no lane proposal ask and no lane editor;
@@ -346,7 +362,7 @@ over the events a write adds): whether a person put it on Unfiled, when each cla
 `file` rows, `state_at`), the waits a ferret released on purpose (`undepended` rows) and the dependencies the daemon
 wrote when a claim queued it (`depends` rows, `state = 'claim'`). The merge gate, the clash queue, the
 Unfiled refiler and the watcher read those, never the history. The default board page reads the open set from its
-index, and counts the closed tasks it hides in SQL. The schema is an append-only list: later PRs append CREATE TABLE/INDEX statements (kernel CORE-9a); an existing statement is never edited or reordered. It already holds
+index, and counts the closed tasks it hides in SQL. The schema is a list of CREATE statements (kernel CORE-9a), and 5.0 keeps no migrations: the list may change between releases, a file built from an older list is refused as damaged (`StoreDamagedError`, the file is left untouched) and the board store is wiped (delete `state/board/board.sqlite`). It holds
 the columns and indexes the archive and the steps read by (`closed_at`, `ferret`, `(category, closed_at)`,
 `(ferret)`, `(parent)`). The archive's "archived with its ferret" `UPDATE` uses `(ferret)`; the archive pass uses
 `(category, closed_at)`; the 30-day purge and the removal of an archived task's events use `archived_at` (`tasks_archived`,
@@ -781,11 +797,7 @@ ferret (a miner, guide builder or warden takes no task); all of it is judged bef
 re-judges the task, so a task dropped, closed or reassigned after that check is refused there: the new session is stopped with the reason, the task is
 left as it was, and the start answers `card_refused`. Nothing launches on a task it was not given.
 
-Re-plan means retitle, rewrite the brief, reassign, drop and reorder. The one re-plan write an `assignee` has is handing the task DOWN: it may assign it to one of its own descendants (`fy new --task`, `fy task assign <child>`), recorded as "handed down by" the assignee; never sideways, upward or to nobody. A sub-ferret that is the assignee may do it too: it is the one reassign the sub-ferret limit lets through. A ferret never moves a task on out of a gate
-or past one (a lane whose stage is a gate, owner-gated or a `verify` lane), and only the owner closes — except on an internal task, whose owner ferret and its leads pass its gates
-and close it ([Tasks show progress](#tasks-show-progress-their-asks-ride-the-agenda)), and a sub-task, which the daemon closes when its work
-ships or its helper finishes ([Sub-tasks close themselves](#sub-tasks-close-themselves)). A ferret's change to a project's lanes waits for the owner
-([above](#a-ferrets-lane-change-waits-for-the-owner)). Reaching the routes at all is a `fleet` capability matter for a caller
+Re-plan means retitle, rewrite the brief, reassign, drop and reorder. The one re-plan write an `assignee` has is handing the task DOWN: it may assign it to one of its own descendants (`fy new --task`, `fy task assign <child>`), recorded as "handed down by" the assignee; never sideways, upward or to nobody. A sub-ferret that is the assignee may do it too: it is the one reassign the sub-ferret limit lets through. A ferret never moves a task past an approval: the spec's yes is the owner's (or the lead's, by the spec's own rule), and a proof is the loop's. A task nobody triaged is finished by its helper (see [A task nobody triaged](#a-task-nobody-triaged)). Reaching the routes at all is a `fleet` capability matter for a caller
 who is not on this host ([grants.md](grants.md)).
 
 ### An orphaned task is adopted
@@ -811,9 +823,9 @@ An adoption makes the caller the task's **owner ferret and assignee**, in one wr
 `adopted: { from: <the ended owner ferret>, reason }` (read as "adopted by <ferret> from <ferret>, whose ferrets ended: <reason>").
 `reason` is the lead's own words, else "owner ferret X and assignee Y ended". From then on the adopter is judged as an owner
 ferret: it may `assign`, `drop`, `edit` and re-plan the task like any other. **Nothing else about the task's authority changes.**
-A task a person asked for (`askedBy: person`, public) still closes only through the owner's agenda answer; an internal task
-(a ferret's own errand, private) is closed by its owner ferret, which after an adoption is the adopter. So "orphaned and
-private" is the case a lead can close.
+A task a person asked for (`askedBy: person`, public) is still finished only by its own stages and the owner's yes at its spec, never by its adopter's say-so; an internal task
+(a ferret's own errand, private) is dropped by its owner ferret, which after an adoption is the adopter. So "orphaned and
+private" is the case a lead can drop.
 
 ## Tasks show progress; their asks ride the agenda
 
@@ -831,19 +843,19 @@ and the `to_test` and `waiting_on_you` filters are not drawn: the daemon sends `
 Activity is attributed to a session's focus task (`config.focusTask`, set by `fy task focus` and by creating a
 task). The first state that applies wins:
 
-| State      | When                                                                                                                                                                           |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `active`   | an attributed session is working now                                                                                                                                           |
-| `orphaned` | its ferrets are gone while the task sits in an active or review lane, and no lead above them is alive ([returned to its lead](#a-finished-helpers-task-goes-back-to-its-lead)) |
-| `idle`     | blocked, waiting on another task, or its agenda carries its open task ask: someone else's clock, never stale (`waiting` is deprecated, never derived)                          |
-| `stale`    | idle past its lane's `staleAfter`                                                                                                                                              |
-| `idle`     | none of the above                                                                                                                                                              |
+| State      | When                                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `active`   | an attributed session is working now                                                                                                                  |
+| `orphaned` | its ferrets are gone while the task sits in an active or review lane, and no lead above them is alive                                                 |
+| `idle`     | blocked, waiting on another task, or its agenda carries its open task ask: someone else's clock, never stale (`waiting` is deprecated, never derived) |
+| `stale`    | idle past its lane's `staleAfter`                                                                                                                     |
+| `idle`     | none of the above                                                                                                                                     |
 
 A lane without its own `staleAfter` uses the category default: backlog 3 days, active 2 hours, review 24 hours,
 shipped 3 days. Verify and closed never go stale. An unassigned child task still in a backlog lane is nobody's work yet, so it
 never keeps its parent from being `orphaned`; an assigned or started child does.
 
-The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It closes a helper whose ferret ended and hands any other task of an ended ferret back to its lead ([above](#a-finished-helpers-task-goes-back-to-its-lead)). It nudges the ferret
+The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It hands a task of an ended ferret back to its lead. It nudges the ferret
 of a stale task ([who a board alert is for](#who-a-board-alert-is-for)), at most once per task per `staleAfter`
 however the recipient changes, never one that declared a wait, never for a task that is blocked or whose ask is open.
 It also queues quiet events: a child's move, block, drop or new blocking ask goes to its lead, and `&F20 unblocked`

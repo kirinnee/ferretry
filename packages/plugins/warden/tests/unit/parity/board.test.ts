@@ -194,7 +194,7 @@ describe('Board, an optional use of the Warden', () => {
     expect(typed[0]).not.toContain('Ferretry resume');
   });
 
-  test('the owner’s message names the lane by its name, from Board’s lane sets (“waiting in Implement”)', async () => {
+  test('the owner’s message names the lane by its name, from Board’s lane sets (“waiting in Doing”)', async () => {
     // Arrange
     const { board } = boardWithOrphan(ownedByLead);
     const { run, typed } = await wardenWith(board, { liveOwner: true });
@@ -204,7 +204,7 @@ describe('Board, an optional use of the Warden', () => {
 
     // Assert
     expect(typed).toHaveLength(1);
-    expect(typed[0]).toContain('It is waiting in Implement,');
+    expect(typed[0]).toContain('It is waiting in Doing,');
     expect(typed[0]).not.toContain('waiting in implement');
   });
 

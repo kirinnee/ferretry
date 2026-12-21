@@ -532,6 +532,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // ── a started ferret's task (Ferrets' `ferret.started`; today's SessionCards) ───────────────────────────────
   const ferretTasks = new FerretTasks({
     board: service,
+    work,
     projectBoards,
     starts: {
       projectForStart: async start =>

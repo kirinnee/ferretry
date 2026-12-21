@@ -71,6 +71,10 @@ export interface FerretTasksPorts {
     | 'assignForOwner'
     | 'mayAdoptUnder'
   >;
+  /** A task nobody triaged takes the quick path when a ferret starts on it (`WorkService.quickStart`). */
+  readonly work: {
+    quickStart(id: TaskId, caller: { readonly kind: 'ferret'; readonly ferret: string }): Promise<Task | null>;
+  };
   readonly projectBoards: ProjectBoards;
   /** The board a session about to start in a folder will work on, for a `fy new --cwd` (`FerretProjects`). */
   readonly starts: {
@@ -463,11 +467,24 @@ export class FerretTasks {
         );
       }
       for (const note of placed.notes) this.ports.diagnostics.warn(`${formatTaskRef(task)}: ${note}`);
-      return { card: task, project: placed.project, notes: placed.notes };
+      return { card: await this.workStarted(task, start.ferret), project: placed.project, notes: placed.notes };
     } catch (error) {
       const note = `No task was made for ${start.ferret}: ${said(error)}`;
       this.ports.diagnostics.warn(note);
       return { notes: [note] };
+    }
+  }
+
+  /**
+   * A start IS the work starting: a task nobody triaged takes the quick path (the smallest true triage record, then work, with
+   * no spec step). A task someone triaged is left as it is. Best effort: the start goes on whatever this says.
+   */
+  private async workStarted(task: Task, ferret: string): Promise<Task> {
+    try {
+      return (await this.ports.work.quickStart(task.id, { kind: 'ferret', ferret })) ?? task;
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not start ${formatTaskRef(task)} on its quick path: ${said(error)}`);
+      return task;
     }
   }
 
@@ -494,7 +511,7 @@ export class FerretTasks {
       return undefined;
     });
     return {
-      card: task,
+      card: await this.workStarted(task, ferret),
       ...(project === undefined ? {} : { project }),
       notes: [],
     };

@@ -38,6 +38,7 @@ import {
   type WorkBlock,
   workLaneOfTask,
 } from '../../../contract/index.ts';
+import { quickStart } from '../work/quick-path.ts';
 import { stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
   type BoardCaller,
@@ -723,15 +724,25 @@ const applyOne = (
         throw new BoardError('forbidden', claimRefusalMessage(task, caller));
       }
       const claimer = actor.ferret;
+      const claimed: Task = {
+        ...withEvent(
+          task,
+          { type: 'assigned', from: task.assignee, to: claimer, claimedFrom: context.claimedFrom },
+          context,
+        ),
+        assignee: claimer,
+      };
+      // A claim is work starting: a task nobody triaged takes the quick path (the smallest true triage, then work).
+      const quick = quickStart(claimed, context.now);
       return {
-        task: {
-          ...withEvent(
-            task,
-            { type: 'assigned', from: task.assignee, to: claimer, claimedFrom: context.claimedFrom },
-            context,
-          ),
-          assignee: claimer,
-        },
+        task:
+          quick === null
+            ? claimed
+            : withEvent(
+                { ...claimed, work: quick.work, laneId: quick.lane },
+                { type: 'staged', from: quick.from, to: quick.to, reason: quick.reason, lane: quick.lane },
+                context,
+              ),
       };
     }
     case 'adopt': {

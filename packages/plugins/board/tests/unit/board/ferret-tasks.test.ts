@@ -1,9 +1,12 @@
 import { describe, it } from 'bun:test';
 import { type BoardProjectId, type Task, MAX_TASK_BRIEF_LENGTH, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import should from 'should';
+import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
 import {
+  actorOf,
   askOf,
   BoardService,
+  requireValidTask,
   taskFooterLine,
   taskOrigin,
   taskTitle,
@@ -59,8 +62,21 @@ const build = (options: Options = {}) => {
   const service = new BoardService(ports);
   const board: FerretTasksPorts['board'] = service;
   const warnings: string[] = [];
+  const work = new WorkService(
+    {
+      store: ports.store,
+      clock: ports.clock,
+      names: ports.names,
+      machineId: ports.machineId,
+      serial: ports.serial,
+      valid: requireValidTask,
+      actorOf: caller => actorOf(caller, ports.names),
+    },
+    service,
+  );
   const tasksPorts: FerretTasksPorts = {
     board,
+    work,
     projectBoards: projectsSource,
     starts: { projectForStart: async ({ cwd }) => options.folders?.[cwd] ?? PROJECT },
     switches: { isOn: async projectId => !(options.off ?? []).includes(projectId) },
@@ -104,7 +120,7 @@ describe('what a start card is called and asks', () => {
 });
 
 describe('a session started with a brief', () => {
-  it('should get its own card, asked by the owner, focused, and born in Triage', async () => {
+  it('should get its own card, asked by the owner, focused, and started on the quick path (Doing, no spec)', async () => {
     // Arrange
     const { subject, ports, focus } = build();
 
@@ -119,12 +135,13 @@ describe('a session started with a brief', () => {
       brief: 'Move the theme switch',
       ask: { text: 'Move the theme switch', source: 'owner' },
       owner: 'worker',
-      assignee: null,
+      assignee: 'worker',
       parent: null,
-      laneId: 'new',
+      laneId: 'doing',
       projectId: PROJECT,
+      work: { stage: 'work', triage: { quick: true } },
     });
-    should(opened.card).match({ id: 'F1', laneId: 'new' });
+    should(opened.card).match({ id: 'F1', laneId: 'doing' });
     should(focus.focused.get('worker')).deepEqual({ id: 'F1' });
   });
 
@@ -527,7 +544,7 @@ describe('a session started with a brief', () => {
       const opened = await subject.open({ ferret: 'child', brief: 'take over', delegation });
 
       // Assert
-      should(opened.card).match({ id: 'F9', owner: 'lead', assignee: 'child', laneId: 'new' });
+      should(opened.card).match({ id: 'F9', owner: 'lead', assignee: 'child', laneId: 'doing' });
       should(opened.card?.parent).deepEqual({ id: 'F1' });
       should(stored(ports, 'F9').history.find(event => event.type === 'assigned')).match({
         to: 'child',
@@ -902,7 +919,7 @@ describe('a session started with a brief', () => {
 
       // Assert
       should(taken.refusal).be.undefined();
-      should(taken.opened?.card).match({ id: 'F9', assignee: 'child', laneId: 'new' });
+      should(taken.opened?.card).match({ id: 'F9', assignee: 'child', laneId: 'doing' });
       should(taken.opened?.project).be.undefined();
       should(stopped).be.empty();
       should(stored(ports, 'F9').assignee).equal('child');

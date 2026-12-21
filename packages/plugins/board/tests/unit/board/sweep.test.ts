@@ -87,7 +87,7 @@ describe('the nudge words', () => {
   it('should name the card, how long and the lane, as a plain sentence with no tag', () => {
     // Assert
     should(nudgeMessage({ id: 'F412' }, 3 * HOUR, 'Doing')).equal(
-      '&F412 has had no activity for 3h in Doing. Move it, note why, block it, or drop it.',
+      '&F412 has had no activity for 3h in Doing. Note why, block it, or drop it.',
     );
   });
 });

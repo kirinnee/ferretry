@@ -109,7 +109,7 @@ export const formatIdle = (ms: number): string => {
 
 /** The nudge a stale task's ferret is sent. */
 export const nudgeMessage = (task: Pick<TaskView, 'id'>, idleMs: number, lane: string): string =>
-  `${formatTaskRef(task)} has had no activity for ${formatIdle(idleMs)} in ${lane}. Move it, note why, block it, or drop it.`;
+  `${formatTaskRef(task)} has had no activity for ${formatIdle(idleMs)} in ${lane}. Note why, block it, or drop it.`;
 
 /** What a dependent task's assignee is told once its last blocker ships: `&F20 can go ahead: &F18 merged.` */
 const unblockedMessage = (task: Pick<TaskView, 'id'>, shipped: readonly string[]): string =>

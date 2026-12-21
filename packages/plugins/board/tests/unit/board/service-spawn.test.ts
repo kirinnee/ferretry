@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { type Task, type TaskCreateRequestInput, CardCreateRequestSchema } from '../../../contract/index.ts';
 import should from 'should';
+import { quickStart } from '../../../daemon/lib/work/quick-path.ts';
 import { BoardError, BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, type ServiceWorld, world } from './support.ts';
 
@@ -113,6 +114,44 @@ describe('signal done on the card', () => {
     ]);
     should(ports.store.writes).have.length(1);
     should(ports.changes.events.map(each => each.ferret)).deepEqual(['child']);
+  });
+
+  it('should end a helper’s card in Done with no spec: started, its PR merged, signalled done', async () => {
+    // Arrange: a card nobody triaged, started on the quick path (Doing), its green PR merged (Built)
+    const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW);
+    const built = {
+      ...boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }),
+      work: { ...(quick?.work as Task['work']), stage: 'built' as const, milestones: { builtAt: NOW } },
+    };
+    const { ports, service } = serviceWith([built], { focus: focused('child', 'F2') });
+
+    // Act
+    const done = await service.signalDone('child', 'built and tested');
+
+    // Assert
+    should(done?.task.work.stage).equal('done');
+    should(done?.task.laneId).equal('done');
+    should(stored(ports, 'F2').work.spec).be.undefined();
+    should(
+      stored(ports, 'F2')
+        .history.slice(-2)
+        .map(each => each.type),
+    ).deepEqual(['note', 'staged']);
+  });
+
+  it('should leave a triaged card where it is when its helper signals done: the spec path finishes it', async () => {
+    // Arrange
+    const { ports, service } = serviceWith(
+      [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', laneId: 'doing' })],
+      { focus: focused('child', 'F2') },
+    );
+
+    // Act
+    const done = await service.signalDone('child', 'built and tested');
+
+    // Assert
+    should(done?.task.work.stage).equal('work');
+    should(stored(ports, 'F2').work.stage).equal('work');
   });
 
   it('should note a bare done on the card as signalled', async () => {

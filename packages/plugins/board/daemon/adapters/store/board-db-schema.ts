@@ -2,9 +2,9 @@ import { TASK_SEARCH_SCHEMA } from './task-search-schema.ts';
 
 /**
  * The board's own tables, built once in an empty file beside the standard `requests` / `outbox` / `changes` tables the
- * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is an append-only list: later PRs append their
- * CREATE TABLE / CREATE INDEX statements (kernel CORE-9a runs only the new tail); never edit or reorder an existing
- * statement.
+ * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is a list of CREATE TABLE / CREATE INDEX
+ * statements (kernel CORE-9a). 5.0 keeps no migrations: the list may change between releases, and a file built from an
+ * older list is refused as damaged (`StoreDamagedError`, left untouched) and the board store is wiped.
  *
  * - `tasks` holds the card MINUS its history (`body` is the rest as JSON) and the columns a read filters or orders by.
  *   `idk` is the id padded so that text order is board order (`F2` before `F10`); `ord_key` is `order`, with the

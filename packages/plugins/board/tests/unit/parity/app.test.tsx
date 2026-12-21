@@ -14,7 +14,7 @@ import manifest from '../../../manifest.ts';
 import app from '../../../app/index.ts';
 import { NO_BOARD_FILTERS, boardFiltersToSearch, parseBoardFilters } from '../../../app/lib/board-model.ts';
 import { parseWorkName } from '../../../app/lib/task-name.ts';
-import { boardTaskPath, boardPath, taskPagePath, projectLanesPath } from '../../../app/lib/paths.ts';
+import { boardTaskPath, boardPath, taskPagePath } from '../../../app/lib/paths.ts';
 import { BoardFilterSheet } from '../../../app/views/board-filters.tsx';
 import { TaskName } from '../../../app/views/task-name.tsx';
 import { boardTask, COUNTS, PROJECT } from '../app/board-support.ts';
@@ -22,9 +22,9 @@ import { boardTask, COUNTS, PROJECT } from '../app/board-support.ts';
 const LEAD = 'mvuc7tsf-0c3d50df';
 
 const TASKS = [
-  boardTask('F1', { laneId: 'todo', title: 'Fix the scroller' }),
-  boardTask('F2', { laneId: 'implement', title: 'Draw the lanes', parent: { id: 'F1' }, dependsOn: [] }),
-  boardTask('F3', { laneId: 'review', title: 'Wait on the lanes', blockedBy: [{ id: 'F2' }] }),
+  boardTask('F1', { laneId: 'new', title: 'Fix the scroller' }),
+  boardTask('F2', { laneId: 'doing', title: 'Draw the lanes', parent: { id: 'F1' }, dependsOn: [] }),
+  boardTask('F3', { laneId: 'built', title: 'Wait on the lanes', blockedBy: [{ id: 'F2' }] }),
 ];
 
 /** A daemon that answers Board's reads from the tasks above; a route it does not know fails like an old daemon. */
@@ -238,7 +238,7 @@ describe('the app half the shell builds', () => {
       'the children of F1 as a mini board',
     );
     expect(children.textContent).toContain('Draw the lanes');
-    expect(children.textContent).toContain('Implement');
+    expect(children.textContent).toContain('Doing');
     expect(children.querySelector('[data-task="F3"]')).toBeNull();
     await view?.unmount();
 
@@ -353,7 +353,7 @@ describe('the board page and its views', () => {
 
   it('S-0124 KanbanView: the default view is lanes of cards', async () => {
     const root = await drawBoard();
-    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('Todo');
+    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('New');
   });
 
   it('S-0266 TableView S-0263 SummaryRowView: ?view=list draws the summary rows', async () => {
@@ -460,21 +460,6 @@ describe('the board page and its views', () => {
 });
 
 describe('the lane editor and the board switch', () => {
-  it('S-0128 LaneEditorPage: the board app owns the editor, reached at the project’s board with ?lanes=1', async () => {
-    await at('/d/studio');
-    expect(projectLanesPath('abc')).toBe('/d/studio/board/abc?lanes=1');
-    await at(`/d/studio/board/${PROJECT}?lanes=1`);
-    const root = await draw<ScreenProps>(
-      half?.screens.board,
-      { params: { project: PROJECT } },
-      node =>
-        node.querySelector(`[data-lane-page="${PROJECT}"] [data-lane-editor], [data-lane-page="${PROJECT}"] h1`) !==
-          null && (node.querySelector('h1')?.textContent ?? '').includes('ferretry'),
-      'the lane editor page',
-    );
-    expect(root.querySelector('h1')?.textContent).toBe('Lanes · ferretry');
-  });
-
   it('S-0041 BoardSwitchView: whether a project uses the board is Board’s route, read and put by the Projects app', () => {
     const routes = (manifest.actions?.routes ?? []).map(route => route.key);
     expect(routes).toContain('GET /v1/board/projects/:projectId/switch');

@@ -80,12 +80,33 @@ describe('claiming a card', () => {
 
     // Assert
     should(response.card.assignee).equal('child');
-    should(ports.store.cards.get('F1')?.history.at(-1)).match({
+    should(ports.store.cards.get('F1')?.history.at(-2)).match({
       type: 'assigned',
       from: null,
       to: 'child',
       claimedFrom: 'lead',
       actor: { kind: 'ferret', name: 'child', ferret: 'child' },
+    });
+  });
+
+  it('should start a card nobody triaged on the quick path: Doing, no spec, a quick triage record', async () => {
+    // Arrange
+    const { ports, service } = treeWith({ owner: 'lead' });
+
+    // Act
+    const response = await service.act('F1', claim, ferret('child'));
+
+    // Assert
+    should(response.card.laneId).equal('doing');
+    const stored = ports.store.cards.get('F1');
+    should(stored?.work.stage).equal('work');
+    should(stored?.work.spec).be.undefined();
+    should(stored?.work.triage).match({ quick: true, size: 'tiny' });
+    should(stored?.history.at(-1)).match({
+      type: 'staged',
+      from: 'triage',
+      to: 'work',
+      reason: 'started without triage',
     });
   });
 
@@ -98,7 +119,7 @@ describe('claiming a card', () => {
 
     // Assert
     should(ports.store.cards.get('F1')?.assignee).equal('grandchild');
-    should(ports.store.cards.get('F1')?.history.at(-1)).match({ claimedFrom: 'lead' });
+    should(ports.store.cards.get('F1')?.history.at(-2)).match({ claimedFrom: 'lead' });
   });
 
   it('should take a card its lead holds as an assignee, whoever owns it', async () => {
@@ -110,7 +131,7 @@ describe('claiming a card', () => {
 
     // Assert
     should(ports.store.cards.get('F1')?.assignee).equal('grandchild');
-    should(ports.store.cards.get('F1')?.history.at(-1)).match({ from: 'child', claimedFrom: 'child' });
+    should(ports.store.cards.get('F1')?.history.at(-2)).match({ from: 'child', claimedFrom: 'child' });
   });
 
   for (const [name, held, caller] of [

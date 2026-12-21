@@ -594,18 +594,6 @@ describe('the done check: proof before every act', () => {
       },
     ],
     [
-      'a task sent back',
-      w => {
-        w.state.facts.f1 = done('f1', {
-          task: {
-            id: 'T-f1',
-            category: 'active',
-            prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
-          },
-        });
-      },
-    ],
-    [
       'a PR that reopened',
       w => {
         w.state.facts.f1 = done('f1', {
@@ -947,16 +935,6 @@ describe('what the done check never touches', () => {
       'a ferret whose task still has an open PR',
       done('f1', {
         task: { id: 'T', category: 'active', prs: [{ number: 12, state: 'open' }] },
-      }),
-    ],
-    [
-      'a ferret whose task was sent back after the merge',
-      done('f1', {
-        task: {
-          id: 'T',
-          category: 'active',
-          prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
-        },
       }),
     ],
     ['a ferret with no task', done('f1', { task: undefined })],

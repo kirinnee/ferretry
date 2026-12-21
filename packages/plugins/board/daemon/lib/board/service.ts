@@ -39,7 +39,15 @@ import {
   mayHandDown,
   standingOf,
 } from './authority.ts';
-import { applyAction, type TaskOutcome, newTask, requireLocalTask, requireStanding } from './task-actions.ts';
+import {
+  applyAction,
+  type TaskOutcome,
+  newTask,
+  requireLocalTask,
+  requireStanding,
+  withEvent,
+} from './task-actions.ts';
+import { quickFinish } from '../work/quick-path.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
@@ -639,7 +647,15 @@ export class BoardService {
       await refuseArchived(this.ports.archived, current.projectId);
       const context = await this.context(current, caller);
       const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
-      return { task: requireValidTask(noted), result: { task: noted } };
+      // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it.
+      let finished = noted;
+      for (const step of quickFinish(noted, context.now) ?? [])
+        finished = withEvent(
+          { ...finished, work: step.work, laneId: step.lane },
+          { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
+          context,
+        );
+      return { task: requireValidTask(finished), result: { task: finished } };
     });
     if (outcome === null) return null;
     // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
