@@ -37,6 +37,8 @@ function source(name: string, log: string[]) {
     /** The position the next poll answers (what the forward read took last). */
     scan: {} as Scan,
     failure: undefined as RowsFailure | undefined,
+    /** What the poll answers when it had to step over rows (see `PollRead.skipped`). */
+    skipped: false,
     closed: 0,
     /** What a close answers: whether the thread that held the connection said it was let go. */
     released: true,
@@ -59,6 +61,7 @@ function source(name: string, log: string[]) {
         rows: state.rows,
         truncated: state.truncated.shift() ?? false,
         scan: state.scan,
+        ...(state.skipped ? { skipped: true as const } : {}),
         identity: state.identity,
       } satisfies Polled & { identity: string });
     },
@@ -84,9 +87,12 @@ function rig(
     ingest?: () => Result<unknown, IngestFailure>;
     saved?: string;
     file?: string;
+    /** The highest incident the runtime has taken (it keeps it beside the reader's string). */
+    high?: { epoch: number; incident: number };
   } = {},
 ) {
   let saved: string | undefined = options.saved;
+  let high = options.high ?? { epoch: 0, incident: 0 };
   const log: string[] = [];
   const sources = new Map<string, ReturnType<typeof source>>();
   let now = 0;
@@ -97,6 +103,7 @@ function rig(
     lost?: unknown;
     reader?: string;
     incident?: number;
+    epoch?: number;
     durable?: true;
   }[] = [];
   let held: string | undefined = 'held-cursor';
@@ -121,6 +128,7 @@ function rig(
     runtime: {
       cursor: () => held,
       reader: () => saved,
+      incidents: () => high,
       ingest: async input => {
         const reader = (input.input as { reader?: string }).reader;
         log.push((input.input as { lost?: unknown }).lost === undefined ? 'ingest' : 'ingest lost');
@@ -130,6 +138,9 @@ function rig(
           ...((input.input as { incident?: number }).incident === undefined
             ? {}
             : { incident: (input.input as { incident?: number }).incident }),
+          ...((input.input as { epoch?: number }).epoch === undefined
+            ? {}
+            : { epoch: (input.input as { epoch?: number }).epoch }),
           ...((input.input as { lost?: unknown }).lost === undefined
             ? {}
             : { lost: (input.input as { lost?: unknown }).lost }),
@@ -139,6 +150,8 @@ function rig(
         const result = options.ingest?.() ?? ok({});
         if (result.ok) {
           held = input.cursor ?? 'after-ingest';
+          const said = input.input as { incident?: number; epoch?: number };
+          if (said.incident !== undefined) high = { epoch: said.epoch ?? 0, incident: said.incident };
           if (reader !== undefined) saved = reader;
         }
         return result as never;
@@ -1120,5 +1133,70 @@ describe('the marker is cleared durably whenever the saved state held one (N6/N1
     const reads = r.ingests.filter(ingest => ingest.lost === undefined);
     expect(reads.at(-1)?.durable).toBe(true);
     expect(decodeReader(reads.at(-1)?.reader).open).toBeUndefined();
+  });
+});
+
+describe('rows the poll had to skip are said first, and the numbers only go up (round 5)', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+
+  test('a poll that skipped rows: ONE gap row is committed BEFORE the position that skips them is saved, and that position keeps the gap’s number', async () => {
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, incident: 2, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.rows = [row('m6')];
+    r.first().state.scan = { messages: [101, -Number.MAX_VALUE] };
+    r.first().state.skipped = true;
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.log.filter(line => line.startsWith('ingest'))).toEqual(['ingest lost', 'ingest']);
+    expect(lostOf(r)).toHaveLength(1);
+    expect(lostOf(r)[0]).toMatchObject({ incident: 3 });
+    const saved = decodeReader(r.ingests.at(-1)?.reader);
+    expect(saved).toMatchObject({ scan: { messages: [101, -Number.MAX_VALUE] }, incident: 3 });
+    expect(saved.unrecognised).toBeUndefined();
+  });
+
+  test('a gap row the tail does not take leaves the position where it was: the rows are read again and the skip is said again', async () => {
+    let attempts = 0;
+    const r = rig({
+      ingest: () => (attempts++ === 0 ? err({ kind: 'masks-unavailable' } as IngestFailure) : ok({})),
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, incident: 0, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.scan = { messages: [101, -Number.MAX_VALUE] };
+    r.first().state.skipped = true;
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.ingests.filter(ingest => ingest.lost === undefined)).toHaveLength(0);
+    expect(r.tap.state()).toBe('waiting');
+  });
+
+  test('a poll that skipped nothing says nothing extra', async () => {
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, incident: 2, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.rows = [row('m6')];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(0);
+  });
+
+  test('a checkpoint that lost its incident number: the rotation is above the runtime’s high-water mark even when the clock repeats or went back', async () => {
+    // The clock is 0 (it never moved), so the old fallback would have said incident 1 again, an earlier row's id.
+    const r = rig({ saved: 'garbage', high: { epoch: 0, incident: 4 } });
+    r.first().state.rows = [row('m1')];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)[0]).toMatchObject({ incident: 5 });
+    expect(decodeReader(lostOf(r)[0]?.reader)).toMatchObject({ incident: 5 });
+  });
+
+  test('a high-water mark at the maximum starts a new epoch (incident 1, epoch 1): a number the decoder reads and a gap id that is new', async () => {
+    const r = rig({ saved: 'garbage', high: { epoch: 0, incident: Number.MAX_SAFE_INTEGER } });
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)[0]).toMatchObject({ incident: 1, epoch: 1 });
+    const text = lostOf(r)[0]?.reader;
+    expect(decodeReader(text).unrecognised).toBeUndefined();
+    expect(decodeReader(text)).toMatchObject({ incident: 1, epoch: 1 });
   });
 });

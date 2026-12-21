@@ -54,7 +54,7 @@ export interface RowsTapDeps {
   /** What the plugin contributes: where to read from, and its own events from raw rows. */
   readonly half: Pick<RowsHalf, 'plan' | 'events'>;
   readonly session: (target: string) => string;
-  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'cursor' | 'reader'>;
+  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'cursor' | 'reader' | 'incidents'>;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly onIngest: () => void;
 }
@@ -108,14 +108,15 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
    */
   const sayLost = async (open: string | undefined): Promise<boolean> => {
     const held = decodeReader(deps.runtime.reader('protocol'));
-    const incident = nextIncident(held, deps.clock.nowMs());
+    const next = nextIncident(held, deps.runtime.incidents('protocol'), deps.clock.nowMs());
     const said = await deps.runtime.ingest({
       input: {
         source: 'protocol',
         events: [],
         lost: { why: 'source-unreadable' },
-        incident,
-        reader: encodeReader({ ...held, incident, open }),
+        incident: next.incident,
+        ...(next.epoch === 0 ? {} : { epoch: next.epoch }),
+        reader: encodeReader({ ...held, ...next, open }),
       },
     });
     if (said.ok) deps.onIngest();
@@ -141,14 +142,15 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
    */
   const rotate = async (open?: string): Promise<boolean> => {
     const held = decodeReader(deps.runtime.reader('protocol'));
-    const incident = nextIncident(held, deps.clock.nowMs());
+    const next = nextIncident(held, deps.runtime.incidents('protocol'), deps.clock.nowMs());
     const said = await deps.runtime.ingest({
       input: {
         source: 'protocol',
         events: [],
         lost: { why: 'source-unreadable' },
-        incident,
-        reader: encodeReader({ scan: {}, incident, open, session: savedSession(deps.session(target)) }),
+        incident: next.incident,
+        ...(next.epoch === 0 ? {} : { epoch: next.epoch }),
+        reader: encodeReader({ scan: {}, ...next, open, session: savedSession(deps.session(target)) }),
       },
       cursor: '',
     });
@@ -171,7 +173,9 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     // Where the forward read goes on from is the tap's own state, saved with the ingest and never inside the translator's cursor.
     const held = decodeReader(deps.runtime.reader('protocol'));
     // A fresh read starts from the first row, but the number of incidents only goes up.
-    const reader = fresh ? { ...EMPTY_READER, incident: held.incident } : held;
+    let reader = fresh
+      ? { ...EMPTY_READER, incident: held.incident, ...(held.epoch === undefined ? {} : { epoch: held.epoch }) }
+      : held;
     const session = deps.session(target);
     // A saved state this reader cannot read is no empty one: it is a rotation (one gap row, a read from the source's first row), and a
     // position that belongs to another session is no position of this one.
@@ -197,6 +201,17 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       reader.db,
     );
     if (!polled.ok) return (await fail(polled.error)) ? 'rotated' : 'failed';
+    // Rows the poll had to step over (it stopped at the cap with no position it could save past them): said in the log BEFORE the
+    // position that skips them is saved, so a skip is never silent, and a gap that cannot be said leaves the position where it was.
+    if (polled.value.skipped === true && !(await sayLost(held.open))) {
+      state = 'waiting';
+      return 'failed';
+    }
+    if (polled.value.skipped === true) {
+      // The gap row took the next incident number: the state saved with the rows keeps it, and the number never goes back.
+      const said = decodeReader(deps.runtime.reader('protocol'));
+      reader = { ...reader, incident: said.incident, ...(said.epoch === undefined ? {} : { epoch: said.epoch }) };
+    }
     const events = deps.half.events(polled.value.rows);
     const ingested = await deps.runtime.ingest({
       // The position moves only with an ingest the tail took: a failed one leaves it where it was, and the same rows come again.

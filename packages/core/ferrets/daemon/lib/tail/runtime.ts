@@ -57,6 +57,8 @@ const checkpointSchema = z.object({
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
       reader: z.string().max(4096).optional(),
+      /** The highest incident (run, number) any gap row of this source carried: the reader's own copy can be lost, this cannot be. */
+      incidents: z.object({ epoch: offsetSchema, incident: offsetSchema }).optional(),
       file: z.string().max(4096).optional(),
       /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
       reads: z.string().max(160).optional(),
@@ -187,6 +189,8 @@ export interface TailRuntime<E> extends SendPort {
   cursor(source: 'protocol'): string | undefined;
   /** What the tap that reads `protocol` input last saved beside the cursor (see `SourceInput.reader`): never part of the translator's cursor. */
   reader(source: 'protocol'): string | undefined;
+  /** The highest incident (run, number) a gap row of `protocol` has carried, saved beside the reader's string and never inside it; 0, 0 before any. */
+  incidents(source: 'protocol'): { readonly epoch: number; readonly incident: number };
   /** Who read that file ({@link TailRuntimeDeps.reads}), when the checkpoint says. */
   currentReads(): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
@@ -510,6 +514,23 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         : undefined;
     // What the tap that reads a protocol source keeps beside the cursor: the new one, or the one already saved.
     const reader = source.source === 'protocol' ? (source.reader ?? held?.reader) : undefined;
+    // The highest incident taken: a new one must be strictly above it, or its gap row would have the id of an earlier one and be
+    // stored as a duplicate (silently lost).
+    const taken = source.source === 'protocol' ? held?.incidents : undefined;
+    const incidents =
+      source.source === 'protocol' && source.incident !== undefined
+        ? { epoch: source.epoch ?? 0, incident: source.incident }
+        : taken;
+    if (
+      source.source === 'protocol' &&
+      source.incident !== undefined &&
+      incidents !== undefined &&
+      (!offsetSchema.safeParse(incidents.epoch).success ||
+        !offsetSchema.safeParse(incidents.incident).success ||
+        (taken !== undefined &&
+          (incidents.epoch < taken.epoch || (incidents.epoch === taken.epoch && incidents.incident <= taken.incident))))
+    )
+      return err({ kind: 'translator', message: 'the incident number does not go up' });
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
     const previous = mine(selectedSource())?.cursor;
@@ -563,6 +584,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
           ...(reader === undefined ? {} : { reader }),
+          ...(incidents === undefined ? {} : { incidents }),
           ...(source.source === 'transcript' ? { file: source.file, ...reading } : {}),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
@@ -611,7 +633,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       source.source === 'transcript'
         ? [key, identity ?? null, start]
         : source.source === 'protocol' && source.incident !== undefined
-          ? [key, input.cursor ?? start, source.incident]
+          ? [key, input.cursor ?? start, source.incident, ...(incidents?.epoch ? [incidents.epoch] : [])]
           : [key, input.cursor ?? start],
     );
     // The send proof of this batch, by the record it shows: one record has at most one proof.
@@ -716,6 +738,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     },
     cursor: source => checkpoint.sources[source]?.cursor,
     reader: source => checkpoint.sources[source]?.reader,
+    incidents: source => checkpoint.sources[source]?.incidents ?? { epoch: 0, incident: 0 },
     currentFile: () => selectedSource()?.file,
     currentReads: () => selectedSource()?.reads,
     skipping: (file, identity) => {

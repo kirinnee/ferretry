@@ -147,12 +147,70 @@ test('two incidents of the same source are two gap rows, and one incident said t
     });
   const first = await lost(1);
   expect(first.ok && first.value.stored).toBe(1);
-  const again = await lost(1);
-  expect(again.ok && again.value.stored).toBe(0);
+  // The same number again would be the first row's id, stored as a duplicate: a silent loss. It is refused out loud instead.
+  expect(await lost(1)).toMatchObject({ ok: false, error: { kind: 'translator' } });
   const second = await lost(2);
   expect(second.ok && second.value.stored).toBe(1);
   const third = await lost(3);
   expect(third.ok && third.value.stored).toBe(1);
+});
+
+test('the incident high-water mark is kept in the checkpoint, never goes down and survives the reader string being lost', async () => {
+  const rig = subject();
+  const lost = (incident: number, epoch?: number, reader?: string) =>
+    rig.runtime.ingest({
+      input: {
+        source: 'protocol',
+        events: [],
+        lost: { why: 'source-unreadable' },
+        incident,
+        ...(epoch === undefined ? {} : { epoch }),
+        ...(reader === undefined ? {} : { reader }),
+      },
+    });
+  expect(rig.runtime.incidents('protocol')).toEqual({ epoch: 0, incident: 0 });
+  expect((await lost(7, undefined, '{"v":1,"i":7}')).ok).toBe(true);
+  // The reader's own string is replaced by one with no number: the mark stays.
+  expect(rig.runtime.reader('protocol')).toBe('{"v":1,"i":7}');
+  expect((await rig.runtime.ingest({ input: { source: 'protocol', events: [], reader: 'garbage' } })).ok).toBe(true);
+  expect(rig.runtime.incidents('protocol')).toEqual({ epoch: 0, incident: 7 });
+  // An input that names no incident leaves the mark alone, and a rebuilt runtime has it from the checkpoint.
+  await rig.runtime.flush();
+  const head = await rig.reader.head(ferret('oak'));
+  if (!head.ok || head.value === undefined) throw new Error('missing checkpoint');
+  const restored = createTailRuntime({ ...rig.deps, boot: 'next', cursor: head.value.cursors });
+  expect(restored.incidents('protocol')).toEqual({ epoch: 0, incident: 7 });
+  // A number that does not go up is refused, whether it repeats or rolls back.
+  expect(await lost(7)).toMatchObject({ ok: false, error: { kind: 'translator' } });
+  expect(await lost(3)).toMatchObject({ ok: false, error: { kind: 'translator' } });
+  expect(rig.runtime.incidents('protocol')).toEqual({ epoch: 0, incident: 7 });
+});
+
+test('a new epoch is a distinct gap row even at the same incident number, and an older epoch is refused', async () => {
+  const rig = subject();
+  const lost = (incident: number, epoch?: number) =>
+    rig.runtime.ingest({
+      input: {
+        source: 'protocol',
+        events: [],
+        lost: { why: 'source-unreadable' },
+        incident,
+        ...(epoch === undefined ? {} : { epoch }),
+      },
+    });
+  const max = Number.MAX_SAFE_INTEGER;
+  const atMax = await lost(max);
+  expect(atMax.ok && atMax.value.stored).toBe(1);
+  // The run is over: incident 1 of the next run is a row of its own, and so is incident 1 of the first run's first row.
+  const next = await lost(1, 1);
+  expect(next.ok && next.value.stored).toBe(1);
+  expect(rig.runtime.incidents('protocol')).toEqual({ epoch: 1, incident: 1 });
+  expect(await lost(max, 0)).toMatchObject({ ok: false, error: { kind: 'translator' } });
+  expect(await lost(1, 1)).toMatchObject({ ok: false, error: { kind: 'translator' } });
+  const after = await lost(2, 1);
+  expect(after.ok && after.value.stored).toBe(1);
+  // Not an epoch or incident the checkpoint could hold.
+  expect(await lost(max + 1)).toMatchObject({ ok: false });
 });
 
 test('what the tap keeps beside a protocol cursor is saved with it, never given to the translator, kept when an input names none, and restored after a restart', async () => {

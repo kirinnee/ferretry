@@ -8,6 +8,8 @@ import {
   savedSession,
 } from '../../../tail/lib/rows-state.ts';
 
+const NONE = { epoch: 0, incident: 0 };
+
 describe('the rows tap’s saved state', () => {
   test('a state it wrote reads back as it was', () => {
     const state = {
@@ -86,7 +88,7 @@ describe('an unrecognised string still says how many incidents it had (R4-1b)', 
   test('a safe integer in the raw JSON is carried, so the next incident goes up from it', () => {
     const state = decodeReader(JSON.stringify({ v: 1, i: 7, x: 1 }));
     expect(state.unrecognised).toBe(true);
-    expect(nextIncident(state, 99_000)).toBe(8);
+    expect(nextIncident(state, NONE, 99_000)).toEqual({ epoch: 0, incident: 8 });
   });
 
   test.each([
@@ -98,11 +100,54 @@ describe('an unrecognised string still says how many incidents it had (R4-1b)', 
     ['an unsafe one', '{"v":1,"i":9007199254740993,"x":1}'],
     ['the largest safe one', JSON.stringify({ v: 1, i: Number.MAX_SAFE_INTEGER, x: 1 })],
   ])('%s: the clock is the number, so it only goes up', (_name, text) => {
-    expect(nextIncident(decodeReader(text), 123_456)).toBe(123_456);
+    expect(nextIncident(decodeReader(text), NONE, 123_456)).toEqual({ epoch: 0, incident: 123_456 });
   });
 
   test('a recognised state goes up by one, whatever the clock says', () => {
-    expect(nextIncident(decodeReader(encodeReader({ scan: {}, incident: 5 })), 123_456)).toBe(6);
-    expect(nextIncident(decodeReader(undefined), 123_456)).toBe(1);
+    expect(nextIncident(decodeReader(encodeReader({ scan: {}, incident: 5 })), NONE, 123_456)).toEqual({
+      epoch: 0,
+      incident: 6,
+    });
+    expect(nextIncident(decodeReader(undefined), NONE, 123_456)).toEqual({ epoch: 0, incident: 1 });
+  });
+});
+
+describe('the next incident is strictly above every one this tail used (round 5, blocker 2)', () => {
+  const lostText = 'not json';
+  test('a clock that REPEATS never repeats a number: the runtime’s high-water mark is the floor', () => {
+    const first = nextIncident(decodeReader(lostText), NONE, 1_700_000_000_000);
+    expect(first).toEqual({ epoch: 0, incident: 1_700_000_000_000 });
+    const again = nextIncident(decodeReader(lostText), first, 1_700_000_000_000);
+    expect(again).toEqual({ epoch: 0, incident: 1_700_000_000_001 });
+  });
+
+  test('a clock that goes BACK never goes back: the number is above the high-water mark, not the clock', () => {
+    const high = { epoch: 0, incident: 1_700_000_000_005 };
+    expect(nextIncident(decodeReader(lostText), high, 1_000)).toEqual({ epoch: 0, incident: 1_700_000_000_006 });
+  });
+
+  test('a string that lost its number still gets a number above the high-water mark', () => {
+    expect(nextIncident(decodeReader(lostText), { epoch: 0, incident: 40 }, 5)).toEqual({ epoch: 0, incident: 41 });
+  });
+
+  test('a state ahead of the mark is not gone back on, and the mark ahead of the state wins', () => {
+    const state = decodeReader(encodeReader({ scan: {}, incident: 9 }));
+    expect(nextIncident(state, { epoch: 0, incident: 3 }, 0)).toEqual({ epoch: 0, incident: 10 });
+    expect(nextIncident(state, { epoch: 0, incident: 30 }, 0)).toEqual({ epoch: 0, incident: 31 });
+  });
+
+  test('AT THE MAXIMUM the number does not saturate (a repeat) and is never one the decoder refuses: a NEW EPOCH, incident 1', () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    const next = nextIncident(decodeReader(lostText), { epoch: 0, incident: max }, 123);
+    expect(next).toEqual({ epoch: 1, incident: 1 });
+    const saved = decodeReader(encodeReader({ scan: {}, ...next }));
+    expect(saved.unrecognised).toBeUndefined();
+    expect(saved).toMatchObject({ epoch: 1, incident: 1 });
+    // A clock that is itself past the bound does not leak out of it either.
+    expect(nextIncident(decodeReader(lostText), NONE, 2 ** 60)).toEqual({ epoch: 0, incident: 1 });
+    // The new epoch goes on from there, and a state still holding the old epoch's maximum never beats it.
+    expect(nextIncident(saved, next, 0)).toEqual({ epoch: 1, incident: 2 });
+    const old = decodeReader(encodeReader({ scan: {}, incident: max }));
+    expect(nextIncident(old, next, 0)).toEqual({ epoch: 1, incident: 2 });
   });
 });

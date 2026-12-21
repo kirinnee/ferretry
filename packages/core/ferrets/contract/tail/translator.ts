@@ -58,6 +58,11 @@ export type SourceInput<E> =
        */
       readonly incident?: number;
       /**
+       * The run the incident number belongs to (0 when absent): a tap whose numbers ran out starts the next run at 1, and the gap
+       * row's id carries both. The runtime refuses a (run, incident) that is not strictly above the highest it took for this source.
+       */
+      readonly epoch?: number;
+      /**
        * This input's progress must be in the log's checkpoint before the ingest answers, even when it has no row to carry it (an
        * incident that ends with an empty read: a restart before the coalesced save would bring the old marker back). The ingest
        * fails when the checkpoint is refused, so the tap reads again.

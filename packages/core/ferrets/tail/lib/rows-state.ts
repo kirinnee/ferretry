@@ -8,8 +8,10 @@
  *   host's descriptor walk proved it: a database recreated under the same inode is another one) and which session the position
  *   belongs to. A read that finds another of either does not go on from this position: it starts the new one from its first row and
  *   says so with a gap row.
- * - `incident`: how many incidents (a source that could not be read, a source that was replaced) this one has had. It only goes up:
- *   the gap row of an incident has an id of its own because the number is in it.
+ * - `incident` (and `epoch`, 0 unless the number ran out): how many incidents (a source that could not be read, a source that was
+ *   replaced) this one has had. It only goes up: the gap row of an incident has an id of its own because the number is in it. The
+ *   RUNTIME also keeps the highest (epoch, incident) it has taken for this source, outside this string, so a string that is lost does
+ *   not lose the count: the next number is always above both (see {@link nextIncident}).
  * - `open`: the target (session and file) whose latest incident has been said in the log and which no read has worked on since, so a look
  *   that fails again on THAT target says nothing more. Another target's incident never stands in for it: its own gap is its own.
  *   It is saved as an OPAQUE id (the target's sha256, 64 hex): never a database path, and never longer than any target is.
@@ -18,18 +20,20 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { Scan } from '../../daemon/lib/tail-rows/read.ts';
+import { SAVED_KEY_PARTS_MAX, SAVED_KEY_TEXT_MAX, type Scan, isSavableKey } from '../../daemon/lib/tail-rows/read.ts';
 
 const SESSION_MAX = 400;
+// The bounds are the reader's (`read.ts`): it only ever answers a position that fits them, and this is where they are held to.
 const key = z
-  .array(z.union([z.string().max(400), z.number().finite()]))
+  .array(z.union([z.string().max(SAVED_KEY_TEXT_MAX), z.number().finite()]))
   .min(1)
-  .max(8);
+  .max(SAVED_KEY_PARTS_MAX);
 const schema = z.strictObject({
   v: z.literal(1),
   m: key.optional(),
   p: key.optional(),
   i: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
+  e: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
   o: z
     .string()
     .regex(/^[0-9a-f]{64}$/)
@@ -41,6 +45,8 @@ const schema = z.strictObject({
 export interface ReaderState {
   readonly scan: Scan;
   readonly incident: number;
+  /** Which run of incident numbers `incident` belongs to: 0 until the numbers ran out (see {@link nextIncident}). */
+  readonly epoch?: number;
   readonly open?: string | undefined;
   /** The object the position was taken on; `undefined` before the first read of a database. */
   readonly db?: string;
@@ -73,16 +79,39 @@ function rawIncident(text: string): ReaderState {
   }
 }
 
+/** An incident number and the run it belongs to; compared run first. */
+export interface IncidentMark {
+  readonly epoch: number;
+  readonly incident: number;
+}
+
+const later = (a: IncidentMark, b: IncidentMark): IncidentMark =>
+  a.epoch !== b.epoch ? (a.epoch > b.epoch ? a : b) : a.incident >= b.incident ? a : b;
+
 /**
- * The number of the incident that follows this state's. An unrecognised string with no incident that can be read takes the clock, so
- * the number still only goes up: a gap row's id carries it, and a number that went back to 1 would repeat an earlier row's id.
+ * The incident that follows every one this tail has used: STRICTLY above the runtime's high-water mark (`high`, kept in the
+ * checkpoint beside, not inside, the string this reader writes) and above this state's own, so a lost or repeated clock, or a string
+ * that lost its number, can never hand back a number an earlier gap row already carries (the log keeps the first content of an id,
+ * so a repeat would be a silent loss). A string with no number that can be read also takes the clock when that is higher.
+ *
+ * THE MAXIMUM: a number the saved state would refuse (above the safe-integer bound) starts a NEW EPOCH instead: the epoch goes up
+ * by one and the incident starts again at 1, and the epoch is part of the gap row's id, so the id is distinct from every earlier
+ * one. (No saturation: a saturated number repeats, and a repeat is exactly the silent loss.) The epoch itself is bounded by the same
+ * safe-integer limit; running through that one needs 2^53 runs of 2^53 incidents, and the runtime refuses a number that does not go
+ * up rather than take it.
  */
-export const nextIncident = (held: ReaderState, nowMs: number): number =>
-  held.unrecognised === true && held.incidentKnown !== true ? Math.max(1, Math.trunc(nowMs)) : held.incident + 1;
+export function nextIncident(held: ReaderState, high: IncidentMark, nowMs: number): IncidentMark {
+  const known = held.unrecognised !== true || held.incidentKnown === true;
+  const top = later(high, known ? { epoch: held.epoch ?? 0, incident: held.incident } : { epoch: 0, incident: 0 });
+  const clock = known || !Number.isSafeInteger(Math.trunc(nowMs)) ? 0 : Math.trunc(nowMs);
+  const want = Math.max(top.incident + 1, clock);
+  if (want <= Number.MAX_SAFE_INTEGER) return { epoch: top.epoch, incident: want };
+  return { epoch: Math.min(top.epoch + 1, Number.MAX_SAFE_INTEGER), incident: 1 };
+}
 
 /** A position the decoder accepts: what is saved is always a state that can be read back, so a position it would refuse is left out. */
 const usable = (position: Scan['messages']): position is NonNullable<Scan['messages']> =>
-  position !== undefined && key.safeParse(position).success;
+  isSavableKey(position) && key.safeParse(position).success;
 
 export const encodeReader = (state: ReaderState): string =>
   JSON.stringify({
@@ -92,6 +121,7 @@ export const encodeReader = (state: ReaderState): string =>
     ...(usable(state.scan.messages) ? { m: state.scan.messages } : {}),
     ...(usable(state.scan.parts) ? { p: state.scan.parts } : {}),
     i: state.incident,
+    ...(state.epoch === undefined || state.epoch === 0 ? {} : { e: state.epoch }),
     ...(state.open === undefined ? {} : { o: state.open }),
     ...(state.db === undefined ? {} : { d: state.db }),
     ...(state.session === undefined ? {} : { s: state.session }),
@@ -103,10 +133,11 @@ export function decodeReader(text: string | undefined): ReaderState {
   try {
     const parsed = schema.safeParse(JSON.parse(text));
     if (!parsed.success) return rawIncident(text);
-    const { m, p, i, o, d, s } = parsed.data;
+    const { m, p, i, e, o, d, s } = parsed.data;
     return {
       scan: { ...(m === undefined ? {} : { messages: m }), ...(p === undefined ? {} : { parts: p }) },
       incident: i,
+      ...(e === 0 ? {} : { epoch: e }),
       ...(o === undefined ? {} : { open: o }),
       ...(d === undefined ? {} : { db: d }),
       ...(s === undefined ? {} : { session: s }),
