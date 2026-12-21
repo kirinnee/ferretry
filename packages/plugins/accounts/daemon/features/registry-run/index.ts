@@ -1,3 +1,4 @@
+import { readArchive } from './adapters/archive.ts';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { AccountList } from '../../../contract/routes/index.ts';
 import type { AccountsContext, AccountsCore } from '../../accounts.ts';
@@ -43,6 +44,7 @@ export function buildRegistryRun(
       return await core.vault.fill(account, 'password', kernel.clock.nowMs());
     },
     program: async tool => await locateProgram(tool, ports),
+    archive: async absolute => await readArchive(kernel.roots, absolute),
     folder: async () => await kernel.scratch.open(),
     use: async (ferret, command, boundary) => {
       const result = await ctx.needs.vault.run(command, ferret as FerretId, boundary);

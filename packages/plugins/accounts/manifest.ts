@@ -1259,9 +1259,10 @@ export default definePlugin({
     ],
   },
 
-  // npm and docker run with an account's registry token in that child alone (W3-3a); the helper reads its nonce from the environment.
+  // Only the constrained npm phase runs; tarballs are snapshotted through the fenced read-only imports root.
   permissions: {
-    spawn: ['npm', 'docker'],
+    spawn: ['npm'],
+    roots: ['imports'],
     hostFacts: true,
     which: true,
     checkDirectory: true,

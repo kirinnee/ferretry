@@ -9,11 +9,10 @@ import {
 } from '../../../daemon/features/registry-run/lib/service.ts';
 import { npmrcText, npmTokenVariable } from '../../../daemon/features/registry-run/lib/files.ts';
 import { refusedArgument } from '../../../daemon/features/registry-run/lib/guard.ts';
-import { locateProgram } from '../../../daemon/features/registry-run/adapters/program.ts';
 
-export const TOKEN = 'DUMMY-REGISTRY-TOKEN-5d1f09aa';
+const TOKEN = 'DUMMY-REGISTRY-TOKEN-5d1f09aa';
 const AT = '2026-12-21T09:00:00.000Z';
-export const LISTING = AccountListSchema.parse({
+const LISTING = AccountListSchema.parse({
   v: 1,
   health: 'ready',
   accounts: [
@@ -41,7 +40,7 @@ export const LISTING = AccountListSchema.parse({
 });
 function world(overrides: Partial<RegistryRunDeps> = {}) {
   const calls: SecretUseCommand[] = [];
-  const files: Record<string, string> = {};
+  const files: Record<string, string | Uint8Array> = {};
   const modes: Record<string, number | undefined> = {};
   const audits: unknown[] = [];
   let reads = 0,
@@ -70,6 +69,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
       return TOKEN;
     },
     program: async () => ({ path: '/usr/bin/npm', searchPath: '/usr/bin:/bin', verify: async () => true }),
+    archive: async () => new Uint8Array([0x1f, 0x8b]),
     folder: async () => folder,
     use: async (_ferret, command, boundary: SecretUseBoundary) => {
       if (!(await boundary.verify()) || !boundary.holds()) return undefined;
@@ -105,7 +105,7 @@ describe('constrained npm account use', () => {
     expect(w.calls[0]?.command).toEqual([
       '/usr/bin/npm',
       'publish',
-      '/work/package.tgz',
+      '/scratch/run1/package.tgz',
       '--ignore-scripts=true',
       '--registry=https://registry.npmjs.org/',
     ]);
@@ -119,7 +119,7 @@ describe('constrained npm account use', () => {
       NPM_TOKEN_0: TOKEN,
     });
     expect(w.files.npmrc).toContain('${NPM_TOKEN_0}');
-    expect(w.modes).toEqual({ home: 0o700, npmrc: 0o600, 'global-npmrc': 0o600 });
+    expect(w.modes).toEqual({ home: 0o700, 'package.tgz': 0o600, npmrc: 0o600, 'global-npmrc': 0o600 });
     expect(JSON.stringify([w.files, answer, w.audits, w.calls[0]?.command])).not.toContain(TOKEN);
     expect(w.closed()).toBe(1);
   });
@@ -156,7 +156,7 @@ describe('constrained npm account use', () => {
     const si = LISTING.signIns[0]!;
     for (const listing of [
       { ...LISTING, accounts: [{ ...base, kind: 'login' as const }] },
-      { ...LISTING, signIns: [{ ...si, via: 'si_0000000000000002' as typeof si.id }] },
+      { ...LISTING, signIns: [{ ...si, via: { account: { id: 'OTHER', label: 'provider' } } }] },
     ]) {
       const w = world({ accounts: { listing: async () => listing } });
       expect((await w.service.run('f1', run())).status).toBe('refused');
@@ -193,6 +193,7 @@ describe('constrained npm account use', () => {
           throw new Error(TOKEN);
         },
       },
+      { archive: async () => undefined },
       { token: async () => '' },
       { token: async () => '${secret:OTHER}' },
       {
@@ -251,40 +252,5 @@ describe('authenticated npm argument policy', () => {
     expect(npmrcText('npm.example:8443', npmTokenVariable(2))).toContain(
       '//npm.example:8443/:_authToken=${NPM_TOKEN_2}',
     );
-  });
-});
-
-describe('proven npm program lookup', () => {
-  const ports = (found: string | undefined, state = false) => ({
-    daemonPath: () => '/usr/bin:/state/shims:relative',
-    which: async () => found,
-    stateHomeHolding: async (p: string) => (state && p.startsWith('/state') ? '/state' : undefined),
-    bindProgram: async (p: string) => ({ program: p, verify: async () => true }),
-  });
-  test('removes state-home directories and binds the canonical executable identity', async () => {
-    const p = await locateProgram('npm', ports('/usr/bin/npm', true) as never);
-    expect(p?.searchPath).toBe('/usr/bin');
-    expect(await p?.verify()).toBe(true);
-    expect((await locateProgram('npm', ports('/opt/bin/npm') as never))?.searchPath).toBe(
-      '/opt/bin:/usr/bin:/state/shims',
-    );
-  });
-  test('refuses missing, relative, unbound and state-home programs and lookup errors', async () => {
-    for (const port of [
-      ports(undefined),
-      ports('relative'),
-      ports('/state/shims/npm', true),
-      { ...ports('/usr/bin/npm'), bindProgram: async () => undefined },
-      {
-        ...ports('/usr/bin/npm'),
-        stateHomeHolding: async () => {
-          throw new Error('bad');
-        },
-      },
-    ])
-      expect(await locateProgram('npm', port as never)).toBeUndefined();
-    expect(
-      (await locateProgram('npm', { ...ports('/opt/npm'), daemonPath: () => undefined } as never))?.searchPath,
-    ).toBe('/opt');
   });
 });

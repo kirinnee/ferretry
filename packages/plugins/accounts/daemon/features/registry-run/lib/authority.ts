@@ -1,6 +1,6 @@
+import type { AccountSwitch } from '../../../../contract/wire.ts';
 import {
   type AccountList,
-  type AccountSwitch,
   type SignInChain,
   type SignInRuleRecord,
   type SignInSummary,

@@ -21,7 +21,7 @@ export interface RegistryProgram {
 export interface RunFolder {
   readonly path: string;
   makeDirectory(rel: string, mode?: number): Promise<void>;
-  writeFile(rel: string, data: string, mode?: number): Promise<void>;
+  writeFile(rel: string, data: string | Uint8Array, mode?: number): Promise<void>;
   close(): Promise<void>;
 }
 export interface RegistryRunDeps {
@@ -31,6 +31,7 @@ export interface RegistryRunDeps {
   readonly authority: Pick<RegistryAuthority, 'acquire'>;
   readonly token: (account: AccountId) => Promise<string>;
   readonly program: (tool: RegistryTool) => Promise<RegistryProgram | undefined>;
+  readonly archive: (absolute: string) => Promise<Uint8Array | undefined>;
   readonly folder: () => Promise<RunFolder>;
   /** Vault's existing use executor: opaque child environment, bounded output and scoped redaction. */
   readonly use: (
@@ -74,6 +75,16 @@ export class RegistryRunService {
     let succeeded = false;
     try {
       await folder.makeDirectory('home', 0o700);
+      let args = request.args;
+      if (request.args[0] === 'publish') {
+        const archive = await this.deps.archive(request.args[1] as string);
+        if (archive === undefined)
+          return refused(
+            'Publishing requires a regular gzip .tgz file of at most 64 MiB outside Ferretry’s private folders. Run npm pack without the token first.',
+          );
+        await folder.writeFile('package.tgz', archive, 0o600);
+        args = ['publish', `${folder.path}/package.tgz`, ...request.args.slice(2)];
+      }
       await folder.writeFile('npmrc', npmrcText(registry, npmTokenVariable(0)), 0o600);
       await folder.writeFile('global-npmrc', '', 0o600);
       if (!(await authorization.lease.check()))
@@ -99,7 +110,7 @@ export class RegistryRunService {
       const outcome = await this.deps.use(
         ferret,
         {
-          command: [program.path, ...request.args, '--ignore-scripts=true', `--registry=https://${registry}/`],
+          command: [program.path, ...args, '--ignore-scripts=true', `--registry=https://${registry}/`],
           cwd: folder.path,
           secrets: [],
           env,
