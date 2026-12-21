@@ -1,12 +1,13 @@
 /**
- * THE ONE RULE FOR "THIS ASK IS A FERRET'S WAIT ON A HARNESS PROMPT". Conversation raises a card for a ferret parked on a
- * permission prompt or one of the harness's own dialogs under the raise key `conversation.prompt:p:<kind>:<hash>`; the
- * harness draws its own card for that wait in the ferret's chat, so a chat surface that also drew this ask would say
- * the same thing twice. The Inbox keeps it. Core never imports the plugin: the key is the whole agreement, and it is spelled
- * here once, whichever form of the ask a reader holds (the raise key, an item's `sourceRef`, a list row's flag).
+ * THE ONE RULE FOR "THIS ASK IS A FERRET'S WAIT ON A HARNESS PROMPT". Two plugins raise one for a ferret parked on a
+ * permission prompt or one of the harness's own dialogs: Conversation, under `conversation.prompt:p:<kind>:<hash>`, and the
+ * Warden's dialog notice, under `f.<ferret>.warden-dialog:<id>`. The harness draws its own card for that wait in the
+ * ferret's chat, so a chat surface that also drew either ask would say the same thing twice. The Inbox keeps them. Core never
+ * imports the plugins: the keys are the whole agreement, and they are spelled here once, whichever form of the ask a reader
+ * holds (the raise key, an item's `sourceRef`, a list row's flag).
  */
 
-const HARNESS_PROMPT_KEY = /^conversation\.prompt:p:(?:permission|dialog):/u;
+const HARNESS_PROMPT_KEY = /^(?:conversation\.prompt:p:(?:permission|dialog):|f\.[A-Za-z0-9_-]+\.warden-dialog:)/u;
 
 /** `standing:<raiser>:<raise key>`: how a daemon's keyed task names its source on an agenda item. */
 const STANDING_SOURCE = /^standing:[^:]+:/u;

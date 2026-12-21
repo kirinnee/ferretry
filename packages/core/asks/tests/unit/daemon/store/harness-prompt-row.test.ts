@@ -24,6 +24,7 @@ const KEYS = {
   dialog: `conversation.prompt:p:dialog:${hash}`,
   permission: `conversation.prompt:p:permission:${hash}`,
   prompt: `conversation.prompt:p:prompt:${hash}`,
+  warden: 'f.mxkpfrbl-1dcb94eb.warden-dialog:abc123',
   other: 'budget.paid-call-blocked:1',
 } as const;
 
@@ -40,7 +41,14 @@ test('the real store flags a dialog or permission wait, and no other ask', async
 
   const page = await view.find({ state: ['open'] });
 
-  expect(flagged(page.rows)).toEqual({ dialog: true, permission: true, prompt: false, other: false, plain: false });
+  expect(flagged(page.rows)).toEqual({
+    dialog: true,
+    permission: true,
+    prompt: false,
+    warden: true,
+    other: false,
+    plain: false,
+  });
   for (const row of page.rows) expect(AskRowSchema.safeParse(row).success).toBe(true);
 });
 
@@ -51,5 +59,5 @@ test('the stub flags them the same way', async () => {
 
   const page = await view.find({ state: ['open'] });
 
-  expect(flagged(page.rows)).toEqual({ dialog: true, permission: true, prompt: false, other: false });
+  expect(flagged(page.rows)).toEqual({ dialog: true, permission: true, prompt: false, warden: true, other: false });
 });

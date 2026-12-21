@@ -74,6 +74,10 @@ describe('which asks are a harness prompt wait', () => {
     expect(isHarnessPromptKey(`conversation.prompt:p:dialog:${hash}`)).toBe(true);
     expect(isHarnessPromptKey(`conversation.prompt:p:permission:${hash}`)).toBe(true);
     expect(isHarnessPromptKey(`conversation.prompt:p:prompt:${hash}`)).toBe(false);
+    // The Warden's notice for the same wait stands under its own key.
+    expect(isHarnessPromptKey('f.mxkpfrbl-1dcb94eb.warden-dialog:abc123')).toBe(true);
+    expect(isHarnessPromptKey('f.mxkpfrbl-1dcb94eb.warden:stuck-loop')).toBe(false);
+    expect(isHarnessPromptAsk({ sourceRef: 'standing:warden:f.mxkpfrbl-1dcb94eb.warden-dialog:abc123' })).toBe(true);
     expect(isHarnessPromptKey('budget.paid-call-blocked:1')).toBe(false);
     expect(isHarnessPromptKey(null)).toBe(false);
     expect(isHarnessPromptKey(undefined)).toBe(false);
