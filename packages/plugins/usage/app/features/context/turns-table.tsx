@@ -7,6 +7,12 @@ import { colourOfFerret } from './growth-chart.tsx';
 /** The newest turns the table draws, and how many more a press adds. */
 const TURNS_PAGE = 50;
 
+/**
+ * A pack with more turns than this opens on "Costliest first": by start time a pack of thousands of turns shows only its
+ * newest page and hides the expensive ones. The person can still switch to the newest turns.
+ */
+const BIG_PACK_TURNS = 500;
+
 const turnKey = (turn: ContextTurn): string => `${turn.ferret}#${String(turn.n)}`;
 
 /** The context bar of a turn: its size after the turn against the window (or the largest seen), the growth shaded. */
@@ -78,8 +84,10 @@ function Detail({ turn }: { readonly turn: ContextTurn }) {
 export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis }) {
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [shown, setShown] = useState(TURNS_PAGE);
-  const [order, setOrder] = useState<'newest' | 'costliest'>('newest');
+  const [chosen, setChosen] = useState<'newest' | 'costliest' | undefined>(undefined);
   const { turns: all, costliest, members, turnsTotal } = analysis;
+  // Until the person picks an order, a big pack opens on its costliest turns (the daemon's list is never empty when it has turns).
+  const order = chosen ?? (turnsTotal > BIG_PACK_TURNS && costliest.length > 0 ? 'costliest' : 'newest');
   // The newest turns: a pack's table is long, and a phone draws a page of it at a time. Costliest first is the daemon's own
   // list, which reaches turns the newest rows do not.
   const turns = order === 'costliest' ? costliest : all.slice(-shown);
@@ -95,7 +103,7 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
         <SegmentedChoice
           label="Order of turns"
           layout="fit"
-          onChange={setOrder}
+          onChange={setChosen}
           options={[
             { value: 'newest', label: 'Newest' },
             { value: 'costliest', label: 'Costliest first' },
