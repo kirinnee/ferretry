@@ -11,7 +11,7 @@ export interface CopyFrame {
   isDetached(): boolean;
 }
 
-export interface CopyIdentity {
+interface CopyIdentity {
   readonly frameId: string;
   readonly backendNodeId: number;
   readonly cdp: FrameOriginCdp;
