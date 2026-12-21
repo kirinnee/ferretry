@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { McpWrappers } from '../../daemon/lib/wrapper/directory.ts';
+import { WRAPPER_END_WAIT_MS } from '../../daemon/lib/wrapper/lane.ts';
 import { FakeClock, FakeLauncher, settle } from '../support/wrapper-fakes.ts';
 import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
 
@@ -9,9 +10,10 @@ function rig() {
   const launcher = new FakeLauncher();
   let issued = 0;
   const accessSeen: string[] = [];
+  const clock = new FakeClock();
   const wrappers = new McpWrappers({
     launcher,
-    clock: new FakeClock(),
+    clock,
     address: () => ({ host: '127.0.0.1', port: 0 }),
     credential: () => credentialOf(++issued),
     tokens: access => {
@@ -19,7 +21,7 @@ function rig() {
       return { renew: async () => undefined, current: async () => ({ token: `fake-${access}` }) };
     },
   });
-  return { wrappers, launcher, accessSeen };
+  return { wrappers, launcher, accessSeen, clock };
 }
 
 const request = (server: string, ferret: string, url = `https://${server}.example.test/mcp`) => ({
@@ -30,6 +32,38 @@ const request = (server: string, ferret: string, url = `https://${server}.exampl
 });
 
 describe('one wrapper per server', () => {
+  test('a timed-out URL change followed by a revert replaces the retired lane only after confirmed exit', async () => {
+    const { wrappers, launcher, clock } = rig();
+    await wrappers.endpoint(request('linear', 'f1'));
+    const old = launcher.processes[0]!;
+    old.holdKill = true;
+    const changed = wrappers.endpoint(request('linear', 'f1', 'https://linear2.example.test/mcp'));
+    await settle();
+    await clock.advance(WRAPPER_END_WAIT_MS);
+    expect(await changed).toBeUndefined();
+    const reverted = wrappers.endpoint(request('linear', 'f2'));
+    await settle();
+    await clock.advance(WRAPPER_END_WAIT_MS);
+    expect(await reverted).toBeUndefined();
+    expect(launcher.processes).toHaveLength(1);
+    old.crash(0);
+    await settle();
+    expect(await wrappers.endpoint(request('linear', 'f1'))).toBeDefined();
+    expect(launcher.processes).toHaveLength(2);
+    expect(launcher.processes[1]!.ofType('configure')[0]?.upstream).toBe(request('linear', 'f1').url);
+  });
+
+  test('a stale version cannot revoke a grant rewritten with the same launch identity', async () => {
+    const { wrappers } = rig();
+    await wrappers.endpoint({ ...request('linear', 'f1'), attempt: 'pending' });
+    const launch = credentialDigest('committed');
+    wrappers.commit('f1', 'pending', launch);
+    const inspected = wrappers.grants()[0]!;
+    wrappers.commit('f1', 'pending', launch);
+    wrappers.revokeGrant('linear', 'f1', inspected.digest, inspected);
+    expect(wrappers.grants()).toHaveLength(1);
+  });
+
   test('revocation requires the captured launch identity as well as its digest', async () => {
     const { wrappers } = rig();
     await wrappers.endpoint({ ...request('linear', 'f1'), attempt: 'pending' });
