@@ -145,8 +145,12 @@ describe('a Codex pane call is offered only from the conversation file, and the 
   });
 
   test('a moved conversation, stamped far in the future by a source clock that was ahead, answers nothing', async () => {
-    const run = { state: 'working' as const, launch: async () => resumed('conv-1', bytes.length) };
-    expect(await pendingOf({ ...run, callAt: '2099-01-01T00:00:00.000Z' })).toBeUndefined();
+    const future = '2099-01-01T00:00:00.000Z';
+    // The stamp decides nothing: began just before the call it is live, began after the whole imported file it is not.
+    const live = { state: 'working' as const, launch: async () => resumed('conv-1', callStart), callAt: future };
+    expect(await pendingOf(live)).toEqual(CALL);
+    const moved = { ...live, launch: async () => resumed('conv-1', length) };
+    expect(await pendingOf(moved)).toBeUndefined();
   });
 
   test("a position in another conversation's file proves nothing about this one", async () => {
