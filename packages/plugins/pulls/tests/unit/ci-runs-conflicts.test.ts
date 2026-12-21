@@ -76,6 +76,24 @@ describe('ciRuns says what a pull request’s own answer holds about its base', 
     }
   });
 
+  test('whether GitHub calls it open: open is true, closed or merged is false, no state is left out (r17)', async () => {
+    for (const [state, expected] of [
+      ['open', true],
+      ['closed', false],
+    ] as const) {
+      const github = seeded('clean');
+      github.set(`${BASE}/pulls/7`, {
+        number: 7,
+        state,
+        head: { sha: SHA },
+        base: { ref: 'main' },
+        mergeable_state: 'clean',
+      });
+      expect(await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { open: expected } });
+    }
+    expect(await (await boot(seeded('clean'))).ciRuns(PROJECT, REPO, { pr: 7 })).not.toHaveProperty('pull.open');
+  });
+
   test('a base the answer does not name is left out', async () => {
     const github = seeded('dirty');
     github.set(`${BASE}/pulls/7`, { number: 7, head: { sha: SHA }, mergeable_state: 'dirty', base: {} });

@@ -593,3 +593,117 @@ describe('a lead report is built again, whole, before it is sent, and anything c
     should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
   });
 });
+
+describe('the rebuilt report also holds GitHub’s answer for each pull request and the usual time read afresh (r17)', () => {
+  const BASE_SHA = 'b'.repeat(40);
+  const open = { mergeState: 'clean' as const, base: 'main', open: true, seen: true };
+  const running: CiRunsRead = {
+    kind: 'read',
+    sha: SHA,
+    checks: [check('integration', 'running', { start: clock(0).start, live: true }), clock(25 * MIN)],
+    pull: open,
+  };
+  const failed = (sha: string, runId: number, pr: object | undefined = open): CiRunsRead => ({
+    kind: 'read',
+    sha,
+    checks: [check('unit', 'failed', { runId })],
+    ...(pr === undefined ? {} : { pull: pr as typeof open }),
+  });
+
+  it('should not report a hung check whose pull request GitHub retargeted while the board still names the old base', async () => {
+    const m = machine();
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(10 * MIN) }, told: [] });
+    m.state.reads = { 'pr:7': running };
+    m.state.duringLook = () => {
+      m.state.reads['pr:7'] = { ...running, pull: { ...open, base: 'release/2' } };
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+  });
+
+  it('should not report a broken base after one of its failing pull requests got a new head and run', async () => {
+    const m = machine();
+    m.state.pulls = [7, 8, 9].map(id => pull(id));
+    m.state.reads = {
+      'pr:7': failed(SHA, 7),
+      'pr:8': failed(SHA, 8),
+      'pr:9': failed(SHA, 9),
+      'branch:main': failed(BASE_SHA, 10, undefined),
+    };
+    m.state.duringLook = () => {
+      m.state.reads['pr:7'] = failed('c'.repeat(40), 70);
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+  });
+
+  it('should not report a hung check after a newer run elsewhere in the repository moved its usual time', async () => {
+    const history = samples(10 * MIN).map((sample, index) => (index < 3 ? sample : { ...sample, run: 60 * MIN }));
+    const finished: CiRunsRead = {
+      kind: 'read',
+      sha: SHA,
+      checks: [
+        check('integration', 'passed', {
+          runId: 100,
+          start: clock(0).start,
+          end: clock(60 * MIN).end,
+          runMs: 60 * MIN,
+        }),
+      ],
+    };
+    const build = () => {
+      const m = machine();
+      m.state.pulls = [pull(6), pull(7)];
+      m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': history }, told: [] });
+      m.state.reads = { 'pr:6': { kind: 'read', sha: SHA, checks: [] }, 'pr:7': running };
+      return m;
+    };
+    // The control: with that run seen from the start, the check is not hung.
+    const control = build();
+    control.state.reads['pr:6'] = finished;
+    await control.look();
+    should(control.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+
+    const m = build();
+    m.state.duringLook = () => {
+      m.state.reads['pr:6'] = finished;
+    };
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+  });
+
+  it('should not count a pull request GitHub closed while the board still links it', async () => {
+    const m = machine();
+    m.state.pulls = [7, 8, 9].map(id => pull(id));
+    m.state.reads = {
+      'pr:7': failed(SHA, 7),
+      'pr:8': failed(SHA, 8),
+      'pr:9': failed(SHA, 9),
+      'branch:main': failed(BASE_SHA, 10, undefined),
+    };
+    m.state.duringLook = () => {
+      m.state.reads['pr:7'] = failed(SHA, 7, { ...open, open: false });
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+  });
+
+  it('should judge nothing of a pull request GitHub already calls closed', async () => {
+    const m = machine();
+    m.stop('worker');
+    m.state.reads = {
+      'pr:7': { kind: 'read', sha: SHA, checks: [], pull: { ...open, mergeState: 'dirty', seen: false, open: false } },
+    };
+
+    await m.look();
+
+    should(m.mailbox.committed).eql([]);
+  });
+});

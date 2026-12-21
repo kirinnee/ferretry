@@ -163,6 +163,12 @@ export function mergeStateOf(body: unknown): 'dirty' | 'clean' | 'unknown' {
       : 'unknown';
 }
 
+/** Whether a pull request answer says it is open: `state` `open` is, any other state (closed, merged) is not, and none is `undefined`. */
+export function openOf(body: unknown): boolean | undefined {
+  const state = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).state : undefined;
+  return typeof state === 'string' && state !== '' ? state === 'open' : undefined;
+}
+
 /** The base branch a pull request answer names (`base.ref`), or `undefined`. */
 export function baseRefOf(body: unknown): string | undefined {
   const base = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).base : undefined;

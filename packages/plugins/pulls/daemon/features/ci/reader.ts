@@ -6,6 +6,7 @@ import { nextPage, nextPagePath } from '../../adapters/github/link.ts';
 import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts';
 import {
   baseRefOf,
+  openOf,
   classifyCheckRun,
   headShaOf,
   mergeStateOf,
@@ -61,6 +62,8 @@ export interface CiHead {
   readonly sha: string;
   readonly mergeState?: 'dirty' | 'clean' | 'unknown';
   readonly base?: string;
+  /** For a pull request: whether its answer says it is open (closed and merged are not); absent when it does not say. */
+  readonly open?: boolean;
 }
 
 export class CiReader {
@@ -86,10 +89,15 @@ export class CiReader {
     const sha = headShaOf(read.value.body, isPull ? 'pull' : 'branch');
     if (sha === undefined) return err(wrong());
     const baseRef = baseRefOf(read.value.body);
+    const open = openOf(read.value.body);
     return ok({
       sha,
       ...(isPull
-        ? { mergeState: mergeStateOf(read.value.body), ...(baseRef === undefined ? {} : { base: baseRef }) }
+        ? {
+            mergeState: mergeStateOf(read.value.body),
+            ...(open === undefined ? {} : { open }),
+            ...(baseRef === undefined ? {} : { base: baseRef }),
+          }
         : {}),
     });
   }

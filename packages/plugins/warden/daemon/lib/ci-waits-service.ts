@@ -153,6 +153,9 @@ const watchedOf = (view: View): readonly CiPull[] => {
   return [...mine.filter(working), ...mine.filter(pull => !working(pull))].slice(0, CI_MAX_PULLS);
 };
 
+/** Whether GitHub's own answer still calls the pull request open (an answer that does not say is not proof of closed). */
+const openOn = (answer: Extract<CiRunsRead, { kind: 'read' }>): boolean => answer.pull?.open !== false;
+
 /** The fields of a check's run that say WHICH run it is (a re-run is another), never a duration that grows. */
 const runOf = (answer: Extract<CiRunsRead, { kind: 'read' }>, check: string): unknown => {
   const run = answer.checks.find(each => each.name === check);
@@ -160,6 +163,19 @@ const runOf = (answer: Extract<CiRunsRead, { kind: 'read' }>, check: string): un
     ? null
     : { runId: run.runId, jobId: run.jobId ?? null, attempt: run.attempt, runs: run.runs, start: run.start ?? null };
 };
+
+/**
+ * What a report rests on for one pull request: which one, who holds it, the board's base, and GitHub's whole answer for it (its
+ * head, its own base, mergeability, open or not) with the run of `check`. Any of it changing is another report.
+ */
+const evidenceOf = (pull: CiPull, answer: Extract<CiRunsRead, { kind: 'read' }>, check?: string): unknown => ({
+  pull: identityOf(pull),
+  holder: pull.holder,
+  boardBase: pull.base ?? null,
+  sha: answer.sha,
+  pr: answer.pull ?? null,
+  run: check === undefined ? null : runOf(answer, check),
+});
 
 export class WardenCiWaits {
   constructor(private readonly ports: CiWaitsPorts) {}
@@ -194,6 +210,7 @@ export class WardenCiWaits {
       const view = this.view(byId, board.pulls);
       // The memory is a cache and the samples: one that cannot be read is an empty one (a Mailbox call more, never a notice).
       let memory = decodeCiMemory(await this.ports.memory.read().catch(() => ({})));
+      const known = memory.history;
       const told = new Set(memory.told);
       /** An episode the Mailbox took, or already held: never asked of it again while the cache keeps it. */
       const note = (key: string): void => {
@@ -208,7 +225,8 @@ export class WardenCiWaits {
 
       for (const pull of watchedOf(view)) {
         const answer = await view.read(pull, { pr: pull.number });
-        if (answer.kind !== 'read') continue;
+        // A pull request GitHub says is closed or merged is not judged, whatever the board still links.
+        if (answer.kind !== 'read' || !openOn(answer)) continue;
         const identity = identityOf(pull);
         const running = runningIn(byId, pull.holder);
         const conflict = conflictKey(repoOf(pull), pull.number, answer);
@@ -224,9 +242,8 @@ export class WardenCiWaits {
         // A pull request whose ferret has ended has no wait to name but the conflict: nobody is stuck on its checks.
         if (!running) continue;
         memory = { ...memory, history: recordSamples(memory.history, repoOf(pull), answer.checks) };
-        const history = memory.history;
         failing.push({ pull, names: failedNames(answer.checks) });
-        for (const wait of waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, history)) {
+        for (const wait of waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, memory.history)) {
           if (told.has(wait.key)) continue;
           const facts = {
             kind: wait.kind,
@@ -243,7 +260,7 @@ export class WardenCiWaits {
           }
           spent(
             wait.key,
-            await this.tellLead(view, wait.key, facts, told, at => this.hungPlan(at, identity, wait.key, history)),
+            await this.tellLead(view, wait.key, facts, told, at => this.hungPlan(at, identity, wait.key, known)),
           );
         }
       }
@@ -308,7 +325,8 @@ export class WardenCiWaits {
     const pull = watchedOf(view).find(each => identityOf(each) === identity);
     if (pull === undefined || runningIn(view.byId, pull.holder)) return undefined;
     const answer = await view.read(pull, { pr: pull.number });
-    if (answer.kind !== 'read' || conflictKey(repoOf(pull), pull.number, answer) !== key) return undefined;
+    if (answer.kind !== 'read' || !openOn(answer) || conflictKey(repoOf(pull), pull.number, answer) !== key)
+      return undefined;
     // The base branch is what GitHub's own pull request answer says, never the board's copy of it.
     const base = answer.pull?.base;
     return {
@@ -316,13 +334,7 @@ export class WardenCiWaits {
       lead: leadOf(pull.holder, view.byId),
       episode: ciEpisode(key),
       cause: { kind: 'ci_wait', why: { code: 'conflict', pr: pull.url, ...(base === undefined ? {} : { base }) } },
-      basis: {
-        pull: identity,
-        holder: pull.holder,
-        boardBase: pull.base ?? null,
-        sha: answer.sha,
-        pr: answer.pull ?? null,
-      },
+      basis: { pull: evidenceOf(pull, answer) },
     };
   }
 
@@ -331,12 +343,20 @@ export class WardenCiWaits {
     view: View,
     identity: string,
     key: string,
-    history: Parameters<typeof waitsOf>[4],
+    known: Parameters<typeof waitsOf>[4],
   ): Promise<LeadPlan | undefined> {
     const pull = watchedOf(view).find(each => identityOf(each) === identity);
     if (pull === undefined || !runningIn(view.byId, pull.holder)) return undefined;
     const answer = await view.read(pull, { pr: pull.number });
-    if (answer.kind !== 'read') return undefined;
+    if (answer.kind !== 'read' || !openOn(answer)) return undefined;
+    // The usual time from what the look started with and every run this view reads in the repository (the same pull requests
+    // the look samples): a newer run elsewhere that moves the median is another report.
+    let history = known;
+    for (const each of watchedOf(view)) {
+      if (!runningIn(view.byId, each.holder) || repoOf(each) !== repoOf(pull)) continue;
+      const read = await view.read(each, { pr: each.number });
+      if (read.kind === 'read' && openOn(read)) history = recordSamples(history, repoOf(each), read.checks);
+    }
     const wait = waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, history).find(
       each => each.kind === 'hung' && each.key === key,
     );
@@ -355,13 +375,7 @@ export class WardenCiWaits {
           usualMin: minutes(wait.usualMs),
         },
       },
-      basis: {
-        pull: identity,
-        holder: pull.holder,
-        boardBase: pull.base ?? null,
-        sha: answer.sha,
-        run: runOf(answer, wait.check),
-      },
+      basis: { pull: evidenceOf(pull, answer, wait.check) },
     };
   }
 
@@ -413,12 +427,13 @@ export class WardenCiWaits {
     check: string,
     key: string,
   ): Promise<LeadPlan | undefined> {
-    const entries: Failing[] = [];
+    const entries: (Failing & { readonly evidence: unknown })[] = [];
     for (const pull of watchedOf(view)) {
       if (!runningIn(view.byId, pull.holder) || repoOf(pull) !== repo || pull.base !== base) continue;
       const answer = await view.read(pull, { pr: pull.number });
-      if (answer.kind !== 'read' || (answer.pull?.base !== undefined && answer.pull.base !== base)) continue;
-      entries.push({ pull, names: failedNames(answer.checks) });
+      if (answer.kind !== 'read' || !openOn(answer)) continue;
+      if (answer.pull?.base !== undefined && answer.pull.base !== base) continue;
+      entries.push({ pull, names: failedNames(answer.checks), evidence: evidenceOf(pull, answer, check) });
     }
     const reader = entries[0]?.pull;
     if (reader === undefined || !widelyFailing(entries.map(entry => entry.names)).includes(check)) return undefined;
@@ -444,11 +459,8 @@ export class WardenCiWaits {
           since: failed.end ?? failed.start ?? failed.createdAt ?? '',
         },
       },
-      basis: {
-        pulls: qualifying.map(pull => `${identityOf(pull)}@${pull.holder}`).sort(),
-        sha: onBase.sha,
-        run: runOf(onBase, check),
-      },
+      // Every pull request counted (failing or not: the count is the rule), as GitHub answered for it, and the base head's run.
+      basis: { pulls: entries.map(entry => entry.evidence), sha: onBase.sha, run: runOf(onBase, check) },
     };
   }
 }

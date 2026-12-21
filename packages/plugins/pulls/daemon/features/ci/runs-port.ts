@@ -79,6 +79,7 @@ export const ciRunsPort = (deps: CiRunsPortDeps): Pick<PullsApi, 'ciRuns'> => {
                 pull: {
                   mergeState: head.mergeState,
                   ...(head.base === undefined ? {} : { base: head.base }),
+                  ...(head.open === undefined ? {} : { open: head.open }),
                   seen: runs.value.length > 0,
                 },
               };
