@@ -17,7 +17,10 @@ type Job = {
   steps?: { id?: string; if?: string; name?: string; env?: Record<string, string> }[];
 };
 type Workflow = {
-  on?: { pull_request?: { types?: string[] } };
+  on?: {
+    pull_request?: { types?: string[]; branches?: string[]; 'branches-ignore'?: string[] };
+    push?: { branches?: string[] };
+  };
   jobs: Record<string, Job>;
   env?: Record<string, string>;
   concurrency: { group: string; 'cancel-in-progress': string };
@@ -186,6 +189,25 @@ for (const action of ['opened', 'synchronize', 'reopened']) {
   for (const name of [...fullJobs, 'full'])
     assert.equal(evaluate(conditionOf(ci, name), quick, successful), false, `${name} ran without full-ci`);
 }
+// GitHub CI runs only for the last train (task I39): the trigger lists exactly the bases `main` and `rebuild/5.0-after` (a node of a
+// merge tree is proved on the test servers, so an ignore-list that lets every other stack branch through is the bug this pins),
+// pushes run on `main` only, a dispatch stays, and every job's `if` starts with the head guard that silences a member pull
+// request into `rebuild/5.0-after` (a trigger cannot filter by head).
+assert.deepEqual(
+  ci.on?.pull_request?.branches,
+  ['main', 'rebuild/5.0-after'],
+  'the pull_request trigger is an allow-list of exactly main and rebuild/5.0-after',
+);
+assert.equal(ci.on?.pull_request?.['branches-ignore'], undefined, 'branches and branches-ignore cannot be combined');
+assert.deepEqual(ci.on?.push?.branches, ['main'], 'a push runs CI on main only');
+assert.ok(ci.on && 'workflow_dispatch' in ci.on, 'workflow_dispatch stays');
+const MEMBER_GUARD =
+  "!(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/'))";
+for (const [name, job] of Object.entries(ci.jobs))
+  assert.ok(
+    need(job.if, `if of ${name}`).startsWith('${{ ' + MEMBER_GUARD + ' && ('),
+    `${name} must start with the member guard`,
+  );
 // A retarget re-runs the selection: the `edited` type is on, and only a changed base acts on it.
 assert.deepEqual(
   need(ci.on?.pull_request?.types, 'on.pull_request.types'),
@@ -779,11 +801,12 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   );
 }
 
-// ─── Ready CI, and no CI while a pull request is in progress (base rebuild/5.0-after) ─────────────
-// docs/standards/ci-cd/merge-train.md. On THIS base a push starts nothing on Namespace; the `ready` label starts one cheap run
-// (local-proof -> scoped Quick + Static + Counter Gates); a `train/*` head or the `full-ci` label starts the full set. Every
-// other base, `main` included, behaves exactly as the rows above prove. Each row below is an event, and the assertion is the
-// exact set of jobs GitHub would start for it, resolved in dependency order against the workflow's own `if:` expressions.
+// ─── GitHub CI runs only for the last train (base rebuild/5.0-after) ──────────────────────────────
+// Owner, 2026-12-21 (task I39): a pull request into `main` runs what it always ran; into `rebuild/5.0-after` ONLY the train head
+// (`train/*`) runs anything (the full set); every other pull request into `rebuild/5.0-after` - the `ready` and `full-ci`
+// labels included - starts NO job, because it is proved on the test servers (docs/standards/ci-cd). The Ready CI jobs are
+// therefore unreachable on GitHub and kept only until their removal. Each row below is an event, and the assertion is the exact
+// set of jobs GitHub would start for it, resolved in dependency order against the workflow's own `if:` expressions.
 {
   type Outcome = { result: string; outputs: Record<string, string> };
   const jobsThatStart = (github: object, vars = {}): string[] => {
@@ -819,32 +842,27 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     .sort();
   const none: string[] = [];
 
-  // The Ready CI jobs and nothing else on a member pull request.
+  // A member pull request (a head that is not `train/*`) into rebuild/5.0-after starts NO job, whatever its action or labels.
   assert.deepEqual(
     readyRun.filter(name => !(name in ci.jobs)),
     [],
     'every Ready CI job exists',
   );
-  assert.deepEqual(jobsThatStart(pr('labeled', ['ready'], 'ready')), readyRun, 'labeled ready starts Ready CI');
-  for (const action of ['opened', 'reopened'])
-    assert.deepEqual(jobsThatStart(pr(action, ['ready'])), readyRun, `${action} with ready on starts Ready CI`);
-  assert.deepEqual(jobsThatStart(pr('edited', ['ready'], '', retargeted)), readyRun, 'a retarget reruns Ready CI');
   assert.ok(!fullRun.includes('perf') === false, 'the full set has perf');
   assert.ok(!readyRun.includes('perf'), 'Ready CI runs no perf');
-  // No `ready`: nothing on Namespace, and `Full CI Pending` does not run either (no `Full CI` status on a member).
-  for (const action of ['opened', 'reopened', 'synchronize'])
-    assert.deepEqual(jobsThatStart(pr(action)), none, `${action} without ready starts no job at all`);
-  assert.deepEqual(jobsThatStart(pr('edited', [], '', retargeted)), none, 'a retarget without ready starts nothing');
+  for (const labels of [[], ['ready'], ['full-ci'], ['full-ci', 'ready']])
+    for (const action of ['opened', 'reopened', 'synchronize', 'edited'])
+      assert.deepEqual(
+        jobsThatStart(pr(action, labels, '', action === 'edited' ? retargeted : {})),
+        none,
+        `a member ${action} with ${JSON.stringify(labels)} starts no job at all`,
+      );
+  for (const label of ['ready', 'full-ci'])
+    assert.deepEqual(jobsThatStart(pr('labeled', [label], label)), none, `labeled ${label} on a member starts nothing`);
   assert.deepEqual(
     jobsThatStart(pr('edited', ['ready'], '', { title: { from: 'old' } })),
     none,
     'a retitle starts nothing',
-  );
-  // A push while `ready` is on: only the free job that drops the label.
-  assert.deepEqual(
-    jobsThatStart(pr('synchronize', ['ready'])),
-    ['ready-drop'],
-    'push while ready: drop it, run nothing paid',
   );
   // Every other label is the unrelated-label shape: no job, its own group, nothing cancelled.
   for (const other of ['reviewing', 'train', 'train-ejected', 'train-now', 'hotfix'])
@@ -875,23 +893,12 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     false,
   );
   assert.equal(jobOf(ci, 'train-verdict')['runs-on'], 'ubuntu-latest');
-  // The manual override stays: `full-ci` on a member is the full set. `ready` on top of it neither reruns nor cancels it.
-  assert.deepEqual(jobsThatStart(pr('labeled', ['full-ci'], 'full-ci')), fullRun);
-  assert.deepEqual(jobsThatStart(pr('synchronize', ['full-ci'])), fullRun);
-  assert.deepEqual(
-    jobsThatStart(pr('labeled', ['full-ci', 'ready'], 'ready')),
-    none,
-    'ready beside full-ci starts nothing',
-  );
+  // `full-ci` no longer overrides on a member: it is proved on the test servers. The train head is the one full run.
+  assert.deepEqual(jobsThatStart(pr('synchronize', ['full-ci', 'ready'])), none, 'a member with full-ci runs nothing');
   assert.equal(
     evaluate(groupOf(ci), pr('labeled', ['full-ci', 'ready'], 'ready')),
     123,
     'and cancels no running full set',
-  );
-  assert.deepEqual(
-    jobsThatStart(pr('synchronize', ['full-ci', 'ready'])),
-    [...fullRun, 'ready-drop'].sort(),
-    'a push to a ready member with full-ci: the full set reruns and ready drops',
   );
   // `ready` on a pull request into main (or any other base) has NO effect; main keeps today's graph exactly.
   const mainToday = ['counters', 'full-pending', 'perf', 'perf-scope', 'proof', 'quick', 'static'];
@@ -933,7 +940,7 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
       ['cancelled', false],
     ] as const)
       assert.equal(
-        evaluate(conditionOf(ci, name), pr('labeled', ['ready'], 'ready'), {
+        evaluate(conditionOf(ci, name), pr('opened', [], '', {}, 'train/12'), {
           ...successful,
           'local-proof': { result },
         }),

@@ -91,21 +91,23 @@ model, which adds ejections and reruns, gives ~362 (~$0.54) at a cap of 15.
 
 ## Ready CI and no CI while in progress
 
+**Since 2026-12-21 (owner, task I39) GitHub CI runs only for the last train:** a pull request runs only when its head is `train/**` (base `rebuild/5.0-after`) or its base is `main`, and a push runs only on `main` (plus `workflow_dispatch`). Every other pull request into `rebuild/5.0-after`, the `ready` and `full-ci` labels included, starts **no job** (each job's `if` opens with that head guard; a trigger cannot filter by head) and is proved on the test servers. The `ready`, `ready-drop` and manual `full-ci` rows below are therefore historical until the Ready CI jobs are removed.
+
 On a pull request whose base is exactly `rebuild/5.0-after` a push starts **no Namespace job**; a reviewed pull request gets
 **one cheap run**; the full set belongs to a merge-train head. `main` and every other base keep the rows above untouched.
 The merge-train doctrine (why, the cutter, the ruleset) is `docs/standards/ci-cd/merge-train.md`; this section owns what
 `ci.yaml` does about it, and `scripts/test/ci-sets.ts` pins every row.
 
-| Event (base `rebuild/5.0-after`)                            | Runs                                                                                          | Status                                                                      |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| opened / reopened / pushed, no `ready`, head not `train/*`  | nothing (no `Full CI Pending` either)                                                         | none                                                                        |
-| pushed while `ready` is on                                  | `ready-drop` (GitHub): removes `ready`                                                        | `Ready CI` pending: "pushed after ready: re-review, then re-add ready"      |
-| `ready` labeled (or a retarget while `ready`)               | `local-proof` -> scoped `quick` + `static` + `counters`                                       | `Ready CI` pending, then success or failure                                 |
-| head `train/*`: opened, pushed, `full-ci` labeled           | the full set, always unscoped, with or without its labels yet                                 | `Full CI` with `; tree <hex>`, and `Train CI` once the head is the cutter's |
-| `full-ci` labeled by hand on a member                       | the full set (manual override, kept); `ready` on top of it starts nothing and cancels nothing | `Full CI` only, never `Train CI`                                            |
-| `reviewing`, `train-ejected`, `train-now`, `hotfix` labeled | nothing; own run-id group, cancels nothing                                                    | none                                                                        |
-| `train` labeled on a train head                             | `train-verdict` (GitHub) reads the original completed full run; no second suite               | `Train CI` copies that run’s success/failure and evidence URL               |
-| `ready` labeled on a pull request into any other base       | nothing                                                                                       | none                                                                        |
+| Event (base `rebuild/5.0-after`)                            | Runs                                                                            | Status                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| opened / reopened / pushed, no `ready`, head not `train/*`  | nothing (no `Full CI Pending` either)                                           | none                                                                        |
+| pushed while `ready` is on                                  | nothing since 2026-12-21 (was `ready-drop`)                                     | `Ready CI` pending: "pushed after ready: re-review, then re-add ready"      |
+| `ready` labeled (or a retarget while `ready`)               | nothing since 2026-12-21 (was `local-proof` -> scoped Quick)                    | `Ready CI` pending, then success or failure                                 |
+| head `train/*`: opened, pushed, `full-ci` labeled           | the full set, always unscoped, with or without its labels yet                   | `Full CI` with `; tree <hex>`, and `Train CI` once the head is the cutter's |
+| `full-ci` labeled by hand on a member                       | nothing since 2026-12-21 (a member is proved on the test servers)               | `Full CI` only, never `Train CI`                                            |
+| `reviewing`, `train-ejected`, `train-now`, `hotfix` labeled | nothing; own run-id group, cancels nothing                                      | none                                                                        |
+| `train` labeled on a train head                             | `train-verdict` (GitHub) reads the original completed full run; no second suite | `Train CI` copies that run’s success/failure and evidence URL               |
+| `ready` labeled on a pull request into any other base       | nothing                                                                         | none                                                                        |
 
 - **`Train CI`** is posted beside `Full CI` by the verdict (`full-status.sh`) only on a train head: head ref `train/*` into
   `rebuild/5.0-after`, label `train`, and a last commit that is the cutter's `chore(train): manifest` (labels and commit are read
