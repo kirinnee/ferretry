@@ -82,6 +82,7 @@ export interface QueueDeliveryPorts {
    * The lock the queue's `cancel` and `edit` take (the SAME instance as the queue service's, or a cancel is never ordered against a
    * hand-over). A look holds it only for the instant it re-reads the rows it is about to type and marks them `typing`: a row taken
    * back before that is dropped, and one taken back after it is already handed over, so `cancel` refuses it (`not_waiting`).
+   * NEVER the same executor as `serial`: the re-check runs inside a look, and a keyed lock is not re-entrant.
    */
   readonly rows: SerialExecutor;
   readonly clock: ClockPort;

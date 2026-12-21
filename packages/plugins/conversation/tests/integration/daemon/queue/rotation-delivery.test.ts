@@ -67,7 +67,8 @@ function world(rotateEvents: number) {
     {
       store,
       serial,
-      rows: serial,
+      // Never the look's own lock: the re-check runs INSIDE a look, and a keyed lock is not re-entrant.
+      rows: new KeyedSerialExecutor(),
       clock,
       scheduler: { schedule: () => undefined, cancelAll: () => undefined },
       view: async (): Promise<DeliveryView> => ({
