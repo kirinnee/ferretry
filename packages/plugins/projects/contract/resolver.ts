@@ -56,9 +56,23 @@ export const projectCommonDirectories = (project: OwningProject): ReadonlySet<st
   ]);
 
 /**
+ * Whether a project HOLDS the main checkout of this common directory for real, not just lists a work tree of it: a checkout its
+ * scan names whose own `.git` is the directory, or a repository attached from elsewhere. A scan row that names the directory
+ * only through a linked checkout (a work tree under a broad folder; its `.git` is a file pointing at the directory) does not.
+ */
+const holdsMainCheckout = (project: OwningProject, target: string): boolean =>
+  (project.repos ?? []).some(repo =>
+    [repo.path, ...(repo.checkoutPaths ?? [])].some(checkout => gitOf(project.path, checkout) === target),
+  ) ||
+  (project.extraRepos ?? []).some(
+    extra => plain(extra.commonDirectory) === target || gitOf(extra.path, '.') === target,
+  );
+
+/**
  * The project that owns a Git common directory, or `undefined`. When several own it (a project that ENCLOSES another also lists
- * the inner one's repository in its scan), the one whose own repository it is wins, then the deepest folder; list order only
- * breaks a tie, so the answer never depends on which project was registered first.
+ * the inner one's repository in its scan), the one whose own repository it is wins, then the one whose scan holds the main
+ * checkout (over a broad scan that only lists a work tree of it), then the deepest folder; list order only breaks a tie, so the
+ * answer never depends on which project was registered first.
  */
 export const projectOwningCommon = <T extends OwningProject>(
   projects: readonly T[],
@@ -71,8 +85,9 @@ export const projectOwningCommon = <T extends OwningProject>(
   for (const project of projects) {
     if (!projectCommonDirectories(project).has(target)) continue;
     const own = project.git !== undefined && plain(project.git.commonDirectory) === target;
-    // Own repository outranks any depth: the folder lengths are far below 2^20.
-    const score = (own ? 2 ** 20 : 0) + plain(project.path).length;
+    // Own repository outranks a held main checkout, and that outranks any depth: the folder lengths are far below 2^20.
+    const tier = own ? 2 : holdsMainCheckout(project, target) ? 1 : 0;
+    const score = tier * 2 ** 20 + plain(project.path).length;
     if (score > rank) {
       best = project;
       rank = score;

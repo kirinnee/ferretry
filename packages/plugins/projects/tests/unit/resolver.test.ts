@@ -184,6 +184,26 @@ describe('one answer when a project encloses another', () => {
         expect(projectOwningFolder(list, tree, '/srv/box/demo/.git')).toBe(deeper);
     });
 
+    test('the scan that holds the main checkout beats a broad scan that only lists a work tree of it, in either order', () => {
+      // A home project lists a linked checkout under its own folder; a container OUTSIDE home lists the main checkout.
+      const broad = make('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '/home/alex', {
+        repos: [{ path: 'wt/app', commonDirectories: ['/srv/w/app/.git'] }],
+      });
+      const container = make('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '/srv/w', {
+        repos: [{ path: 'app', commonDirectories: ['/srv/w/app/.git'] }],
+      });
+      for (const list of [
+        [broad, container],
+        [container, broad],
+      ]) {
+        expect(projectOwningCommon(list, '/srv/w/app/.git')).toBe(container);
+        expect(projectOwningFolder(list, '/home/alex/wt/app', '/srv/w/app/.git')).toBe(container);
+        expect(projectOwningFolder(list, '/srv/w/app/src', '/srv/w/app/.git')).toBe(container);
+      }
+      // Alone, the broad project still owns the work tree it lists (nobody else knows the repository).
+      expect(projectOwningFolder([broad], '/home/alex/wt/app', '/srv/w/app/.git')).toBe(broad);
+    });
+
     test('the ordinary cases stay: a plain checkout in its own project, the home project’s own repositories, and a folder in no scan', () => {
       const plain = make('0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a', '/home/k/plain', {
         git: { commonDirectory: '/home/k/plain/.git' },

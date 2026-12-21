@@ -36,6 +36,7 @@ import { MergeConsent } from './features/merge-consent/resolver.ts';
 import { MergeClaims } from './features/merge-consent/claims.ts';
 import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { mergeGrantWiring } from './features/merge-consent/wiring.ts';
+import { bootGitAccounts } from './lib/boot.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { accountForFolder, type CommonDirectory } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
@@ -293,17 +294,6 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       });
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
-      const boot = async (): Promise<void> => {
-        const accounts = await service.list();
-        const gpgOwn = accounts.filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing));
-        // Leftover agents first, so a warmed agent never meets (or is mistaken for) one an earlier run left behind.
-        await agents.sweepLeftovers();
-        await keyService.warm();
-        await gpgService.warm(
-          gpgOwn.map(account => account.id),
-          account => kernel.log.warn('git-accounts: an account GPG key was not brought back at boot', { account }),
-        );
-      };
       // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
       const reconcile = () => {
         void keyService.reconcile();
@@ -387,9 +377,18 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
           merge.sweep();
-          overrides.booted?.(
-            boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot')),
-          );
+          // Always started; the test hook only watches it.
+          const booting = bootGitAccounts({
+            gpgAccounts: async () =>
+              (await service.list())
+                .filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing))
+                .map(account => account.id),
+            sweepLeftovers: () => agents.sweepLeftovers(),
+            warmKeys: () => keyService.warm(),
+            warmGpg: (ids, failed) => gpgService.warm(ids, failed),
+            warn: (message, context) => kernel.log.warn(message, context),
+          });
+          overrides.booted?.(booting);
         },
         provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
       };

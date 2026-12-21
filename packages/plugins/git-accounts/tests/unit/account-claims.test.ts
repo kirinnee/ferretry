@@ -100,6 +100,23 @@ describe('the project that owns the checkout is chosen before the account', () =
         });
     });
 
+    test('the scan that holds the main checkout beats the home scan that only lists a work tree of it, in either order', async () => {
+      const OUT = '/srv/w/app/.git';
+      const listing = home({ repos: [{ path: 'wt/app-fix', commonDirectories: [OUT] }] });
+      const container = project('srv', '/srv/w', {
+        accounts: ['github-2'],
+        repos: [{ path: 'app', commonDirectories: [OUT] }],
+      });
+      for (const projects of [
+        [listing, container],
+        [container, listing],
+      ])
+        expect(await decideAccountForFolder(TREE, projects, exists, async () => OUT)).toMatchObject({
+          project: 'srv',
+          account: 'github-2',
+        });
+    });
+
     test('a plain checkout in the home project itself still answers with the home project', async () => {
       expect(await decideAccountForFolder(CHECKOUT, [home(), box], exists, ofCheckout)).toMatchObject({
         project: 'home',

@@ -64,13 +64,14 @@ export function scopeOfFolder(
     common === undefined
       ? undefined
       : repos.find(candidate => repoCommonDirectories(root, candidate).includes(plain(common)));
-  // A repository from elsewhere (its folder, or a work tree of it) names no account of its own: the project's first.
-  const extra = (project.extraRepos ?? []).find(
-    candidate =>
-      holds(plain(candidate.path), at) || (common !== undefined && plain(candidate.commonDirectory) === plain(common)),
-  );
+  // A repository from elsewhere (its folder, or a work tree of it) names no account of its own: the project's first. Its Git
+  // identity answers before where the folder stands: a hand-made work tree of it inside the project folder is still ITS repository.
+  const extras = project.extraRepos ?? [];
+  const extraByCommon =
+    common === undefined ? undefined : extras.find(candidate => plain(candidate.commonDirectory) === plain(common));
+  const extra = extraByCommon ?? extras.find(candidate => holds(plain(candidate.path), at));
   const only = repos.filter(candidate => repoOfRemote(candidate.remote) !== undefined);
-  const chosen = byCommon ?? held ?? extra ?? (only.length === 1 ? only[0] : undefined);
+  const chosen = byCommon ?? extraByCommon ?? held ?? extra ?? (only.length === 1 ? only[0] : undefined);
   const named = (chosen !== undefined && 'account' in chosen ? chosen.account : undefined) ?? project.accounts?.[0];
   if (named === undefined || !exists(named)) return { ok: false, why: 'no-account' };
   const repo = repoOfRemote(chosen?.remote);

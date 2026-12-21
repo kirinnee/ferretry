@@ -135,6 +135,46 @@ describe('scopeOfFolder: which project, repository and account a folder is', () 
   });
 });
 
+describe('a repository attached from elsewhere keeps its own identity inside a project whose root is a Git repository', () => {
+  // The project root is a repository (the scanner lists only `.` for it) with an account pinned on that row, and `tool` is attached
+  // from elsewhere. A work tree of `tool` made by hand inside the project root is `tool`'s, not the root repository's.
+  const root = info({
+    git: { commonDirectory: '/work/demo/.git' },
+    repos: [{ path: '.', remote: 'https://github.com/octo/demo.git', provider: 'github', account: 'gha_pinned' }],
+    extraRepos: [
+      {
+        path: '/elsewhere/tool',
+        commonDirectory: '/elsewhere/tool/.git',
+        addedAt: '2026-12-19T00:00:00.000Z',
+        remote: 'https://github.com/octo/tool',
+        provider: 'github',
+      },
+    ],
+  } as Partial<ProjectInfo>);
+  const tree = '/work/demo/wt/tool-x';
+
+  test('the extra repository answers by its Git identity ahead of the root scan row that holds the folder by path', () => {
+    const verdict = scopeOfFolder(
+      tree,
+      [root],
+      id => id === FAKE_ACCOUNT || id === 'gha_pinned',
+      '/elsewhere/tool/.git',
+    );
+    // The project's first account, never the root repository's pin.
+    expect(verdict).toEqual({
+      ok: true,
+      scope: { project: PROJECT, account: FAKE_ACCOUNT, repo: { provider: 'github', owner: 'octo', name: 'tool' } },
+    });
+  });
+
+  test('the root repository still answers for its own folders, and for its own work tree', () => {
+    const own = scopeOfFolder('/work/demo/src', [root], id => id === 'gha_pinned', '/work/demo/.git');
+    expect(own.ok && own.scope).toMatchObject({ account: 'gha_pinned', repo: { name: 'demo' } });
+    const blind = scopeOfFolder(tree, [root], id => id === 'gha_pinned');
+    expect(blind.ok && blind.scope).toMatchObject({ repo: { name: 'demo' } });
+  });
+});
+
 describe('a work tree made by hand under a broad home project is its repository, not the home project', () => {
   const HOME = '77777777-7777-4777-8777-777777777777';
   const home = info({

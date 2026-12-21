@@ -23,6 +23,7 @@ import {
 } from '../../contract/index.ts';
 import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
+import type { AgentProcessTable } from '../../daemon/features/ssh-keys/sweep.ts';
 import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
@@ -147,7 +148,19 @@ interface Project {
   [key: string]: unknown;
 }
 
-async function boot(github: KeyGithub, initial: Project[], sealed: SpySealed = new SpySealed()) {
+interface BootOptions {
+  /** Install the test's hook on the boot (default). Off: the daemon runs exactly as in production, where nobody watches the boot. */
+  readonly watch?: boolean;
+  /** A test's own process table for the boot sweep. */
+  readonly table?: AgentProcessTable;
+}
+
+async function boot(
+  github: KeyGithub,
+  initial: Project[],
+  sealed: SpySealed = new SpySealed(),
+  options: BootOptions = {},
+) {
   const rec = recorder();
   const gate = new FakeGate();
   const runFolder = tmpRunFolder();
@@ -157,9 +170,14 @@ async function boot(github: KeyGithub, initial: Project[], sealed: SpySealed = n
   /** The boot the host started for the latest build (it does not wait for it): a test that needs a quiet daemon waits for this. */
   let latestBoot: Promise<void> = Promise.resolve();
   const impl = gitAccountsDaemon({
-    booted: done => {
-      latestBoot = done;
-    },
+    ...(options.watch === false
+      ? {}
+      : {
+          booted: (done: Promise<void>) => {
+            latestBoot = done;
+          },
+        }),
+    ...(options.table === undefined ? {} : { agentProcesses: options.table }),
     runFolder,
     commonDirectory: folder =>
       fakeCheckouts(projects.list as never, {
@@ -498,6 +516,39 @@ describe('a launch gets the project’s key', () => {
       });
     });
     expect([...answer]).toEqual([0, 0, 0, 1, 5]);
+  });
+
+  test('a daemon with NO boot hook installed (as in production) still sweeps leftover agents and brings the signing socket back at boot', async () => {
+    let listed = 0;
+    const table: AgentProcessTable = {
+      list: () => {
+        listed += 1;
+        return Promise.resolve([]);
+      },
+      read: () => Promise.resolve(undefined),
+      terminate: () => false,
+    };
+    const github = new KeyGithub();
+    // NO hook: the daemon runs exactly as in production, where nobody watches the boot. Only its own boot can sweep or warm.
+    const world = await boot(github, [app({ accounts: [A] })], new StickySealed(), { watch: false, table });
+    const until = async (done: () => boolean): Promise<boolean> => {
+      for (let round = 0; round < 500; round += 1) {
+        await world.host.settle();
+        if (done()) return true;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return false;
+    };
+    // The first boot swept: it has no key to warm, so let it end before the key is made (or it could put the socket there).
+    expect(await until(() => listed === 1)).toBe(true);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sig`;
+    expect(existsSync(socket)).toBe(false);
+    const restarted = await world.host.restart();
+    // The second boot swept again and brought the signing socket back, with nothing watching it.
+    expect(await until(() => listed === 2 && existsSync(socket))).toBe(true);
+    await restarted.settle();
   });
 
   test('the environment is paths and words: no private key, no token, nothing in an argument', async () => {
