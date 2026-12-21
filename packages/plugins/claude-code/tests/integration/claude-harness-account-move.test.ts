@@ -8,7 +8,19 @@
  * naming an account other than the signed-in one.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LaunchRefusal, type LaunchSpec, type Runner } from '@ferretry/core-ferrets/contract';
@@ -203,11 +215,16 @@ describe('moving a Claude ferret onto another Claude login', () => {
     expect(resumedId()).toBe(SOURCE);
   });
 
-  test('a conversation that is not in the pool is left to Claude: nothing is written, the id is resumed as given', async () => {
+  test('a conversation that is not in the pool: with no account to compare it is left to Claude, with one the miss is said', async () => {
     const harness = build();
     await harness.prepareHome(spec());
-    await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
+    await harness.resume(spec(), runner(), { names: [] } as never, SOURCE);
     expect(resumedId()).toBe(SOURCE);
+    launched.command = undefined;
+    await expect(harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
+      /could not be found/u,
+    );
+    expect(launched.command).toBeUndefined();
   });
 
   test('a target whose account ids cannot be read refuses with one plain sentence and starts nothing', async () => {
@@ -274,6 +291,65 @@ describe('moving a Claude ferret onto another Claude login', () => {
     // A repeat of the same send is not typed again.
     await harness.deliver(ferret, '%7', { id: 'm1', text: 'hello after the move' } as never);
     expect(typed.filter(call => call.includes('-l'))).toHaveLength(1);
+  });
+
+  test('a same-account resume of a conversation over the copy cap is resumed as it is: the cap limits only a copy', async () => {
+    await seed(owned);
+    // 257 MiB: the file is sparse, its first bytes are the real records and the rest is never a record.
+    await truncate(poolFile(SOURCE), 257 * 1024 * 1024);
+    const harness = build();
+    const same = await harness.resume(spec({ account: A }), runner(), { names: [] } as never, SOURCE);
+    expect(same.ok && same.value.harnessConversation).toBe(SOURCE);
+    expect(resumedId()).toBe(SOURCE);
+    // A move needs the copy, so the cap applies there: one plain refusal, nothing written, nothing started.
+    launched.command = undefined;
+    const refused = harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
+    await expect(refused).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
+      /too large to copy/u,
+    );
+    expect(launched.command).toBeUndefined();
+    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual([
+      `${SOURCE}.jsonl`,
+    ]);
+  });
+
+  test('a resume on the SAME login as the last launch is never refused for unreadable account metadata, with or without a runtime name', async () => {
+    await seed(owned);
+    const state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS]);
+    const harness = build(state);
+    // The last launch ran on the login `main` with no named runtime; now the same login's account file cannot be read.
+    await harness.resume(spec({ login: 'main', account: A }), runner(), { names: [] } as never, SOURCE);
+    const again = await harness.resume(spec({ login: 'main' }), runner(), { names: [] } as never, SOURCE);
+    expect(again.ok && again.value.harnessConversation).toBe(SOURCE);
+    expect(resumedId()).toBe(SOURCE);
+    // A DIFFERENT login with unreadable metadata is a move onto an unknown account: still refused.
+    await expect(harness.resume(spec({ login: 'other' }), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
+      /belongs to a Claude account/u,
+    );
+  });
+
+  test('a transcript Claude kept under the PHYSICAL folder spelling is found and copied there, and a missing one is said', async () => {
+    await seed(owned);
+    // The ferret's folder `/work/app` is a link to `/real/app`: Claude keyed the transcript by the real path.
+    const physical = join(fyHome, 'state/claude-code/history-pool/projects', spelled('/real/app'));
+    await mkdir(physical, { recursive: true });
+    await rename(poolFile(SOURCE), join(physical, `${SOURCE}.jsonl`));
+    const before = await readFile(join(physical, `${SOURCE}.jsonl`));
+    const harness = build();
+    const started = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
+    expect(started.ok && started.value.harnessConversation).toBe(NEW_ID);
+    expect(resumedId()).toBe(NEW_ID);
+    // The copy sits beside the source, where Claude looks for this folder, and every owner record names the target.
+    const copy = await recordsOf(join(physical, `${NEW_ID}.jsonl`));
+    expect(copy.filter(record => record.type === 'session-owner')).toEqual([owner(B, NEW_ID), owner(B, NEW_ID)]);
+    expect(await readFile(join(physical, `${SOURCE}.jsonl`))).toEqual(before);
+    // A conversation found under neither spelling is said, not skipped: Claude would stop at its screen or find nothing.
+    launched.command = undefined;
+    await expect(
+      harness.resume(spec({ account: B }), runner(), { names: [] } as never, '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a'),
+    ).rejects.toThrow(/could not be found/u);
+    expect(launched.command).toBeUndefined();
   });
 
   test('a restart after the move resumes the post-move conversation and keeps what was sent after it', async () => {
