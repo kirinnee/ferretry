@@ -1,4 +1,5 @@
 import { BROWSER_MAX_PAGE_ID_LENGTH } from '../../contract/index.ts';
+import { type FaviconWhy, faviconUrlOf, faviconWhyOf } from './favicon.ts';
 import {
   type BrowserChallenge,
   BrowserChallengeProviderSchema,
@@ -91,6 +92,17 @@ function challengeOf(value: unknown): { readonly challenge?: BrowserChallenge } 
   return provider.success ? { challenge: { provider: provider.data } } : {};
 }
 
+/** The icon survives only as a URL checked again here, or as one of the known reasons it is missing. */
+function faviconOf(page: Readonly<Record<string, unknown>>): {
+  readonly favicon?: string;
+  readonly faviconWhy?: FaviconWhy;
+} {
+  const favicon = faviconUrlOf(page['favicon']);
+  if (favicon !== undefined) return { favicon };
+  const why = faviconWhyOf(page['faviconWhy']);
+  return why === undefined ? {} : { faviconWhy: why };
+}
+
 export type WorkerSnapshotResult<TSnapshot> =
   | { readonly ok: true; readonly value: TSnapshot }
   | { readonly ok: false; readonly message: string };
@@ -134,6 +146,7 @@ export function normalizeWorkerSnapshot(value: unknown): WorkerSnapshotResult<Br
         ...(typeof page['incognito'] === 'boolean' ? { incognito: page['incognito'] } : {}),
         ...(pageIdentity(page['openerId']) === undefined ? {} : { openerId: pageIdentity(page['openerId']) }),
         ...challengeOf(page['challenge']),
+        ...faviconOf(page),
       });
     }
     return pages;

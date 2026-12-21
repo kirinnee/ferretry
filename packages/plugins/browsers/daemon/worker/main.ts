@@ -91,6 +91,7 @@ import { type PointerPage, performPointerAct, pointerActParam } from '../pages/p
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
+import { FaviconCache, type FaviconReading, readFaviconVia } from './favicon.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
 const endpoint = process.argv[2];
@@ -624,6 +625,19 @@ async function pageSession(page: Page): Promise<CDPSession> {
   return await session;
 }
 
+const faviconCaches = new WeakMap<Page, FaviconCache>();
+/** What is known of the page's icon right now (never waits for a look): none for a blank, internal or still-loading page. */
+function faviconOf(page: Page): FaviconReading {
+  const address = page.url();
+  if (!/^https?:/.test(address) || pageStates.get(page)?.state === 'loading') return {};
+  let cache = faviconCaches.get(page);
+  if (cache === undefined) {
+    cache = new FaviconCache(Date.now, async () => await readFaviconVia(await cdpOf(page), within));
+    faviconCaches.set(page, cache);
+  }
+  return cache.of(address);
+}
+
 /** The page's CDP session, as the acts that need DevTools directly see it. */
 async function cdpOf(
   page: Page,
@@ -787,6 +801,7 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
           url: displayUrl(item.url() || 'about:blank', item),
           title: capture.masks(item).text(title).slice(0, MAX_TITLE_CHARS),
           ...challenge,
+          ...faviconOf(item),
         };
       } catch {
         return { ...identity, url: 'about:blank', title: '[capture withheld]' };
