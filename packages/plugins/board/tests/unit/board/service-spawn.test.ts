@@ -161,7 +161,7 @@ describe('signal done on the card', () => {
             state,
             draft: false,
             checks: state === 'open' ? 'passing' : 'none',
-            checksRevision: state === 'open' ? 'a'.repeat(40) : null,
+            checksRevision: 'a'.repeat(40),
             mergedAt: null,
             mergeSha: null,
             releasedIn: null,

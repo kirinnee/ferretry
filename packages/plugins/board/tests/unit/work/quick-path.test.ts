@@ -219,7 +219,7 @@ describe('a done that arrives while a PR is still open is not lost', () => {
 });
 
 const unpolled = (): PrLink =>
-  merged({ state: 'unknown', checks: 'none', checksRevision: null, mergedAt: null, mergeSha: null, polledAt: null });
+  merged({ state: 'unknown', checks: 'none', mergedAt: null, mergeSha: null, polledAt: null });
 
 describe('a PR just linked, which GitHub has not answered for yet, holds the done like an open one', () => {
   const working = () => ({ ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] });

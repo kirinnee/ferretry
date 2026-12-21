@@ -93,7 +93,7 @@ const holdsDone = (task: Task, watching: boolean): boolean =>
  * recorded on the task (`work.doneSignalledAt`, a typed field) instead of being lost, and the merge or close of the last open PR
  * finishes it ({@link quickDoneOwed}). `null` for any other task, and when the done is already recorded.
  */
-export const quickRecordDone = (task: Task, now: string, watching: boolean): WorkBlock | null => {
+export const quickRecordDone = (task: Task, now: string, watching = true): WorkBlock | null => {
   if (!isQuick(task) || task.dropped !== null || task.work.doneSignalledAt !== undefined) return null;
   if (task.work.stage !== 'work' && task.work.stage !== 'built') return null;
   if (!holdsDone(task, watching)) return null;
@@ -112,7 +112,7 @@ export const quickDoneOwed = (task: Task): boolean =>
  * A ferret signalled done on a quick task that is at `work` (no PR to wait for) or already `built`: it goes on to `done`,
  * through `built` when it has not been built yet. `null` for any other task, and while a pull request of it is still open.
  */
-export const quickFinish = (task: Task, now: string, watching: boolean): QuickChange[] | null => {
+export const quickFinish = (task: Task, now: string, watching = true): QuickChange[] | null => {
   if (!isQuick(task) || task.dropped !== null) return null;
   if (task.work.stage !== 'work' && task.work.stage !== 'built') return null;
   if (holdsDone(task, watching)) return null;
