@@ -15,10 +15,10 @@ const helper = { kind: 'ferret', ferret: 'child' } as const;
 const owner = { kind: 'owner' } as const;
 
 /** F2 waits on F1 (build-after) and nobody triaged it: every real start path meets the same admission. */
-async function startRig() {
+async function startRig(boardOver: object = {}) {
   const rig = workWorld([blocker(), boardTask({ id: 'F2', dependsOn: [buildAfter] })]);
   const tasks = new FerretTasks({
-    board: rig.board,
+    board: Object.assign(Object.create(rig.board), boardOver),
     work: rig.work,
     projectBoards: rig.ports.projects,
     starts: { projectForStart: async () => PROJECT },
@@ -171,5 +171,17 @@ test('the start.decide taker names the task when the early judgement gives no se
   expect(await admitNamedTask(bare, { card: 'F2', by: 'owner' })).toEqual({
     allow: false,
     reason: 'task F2 cannot be handed over',
+  });
+});
+
+test("an unexpected failure of the owner's admission reads as the board being unreadable, not a launch", async () => {
+  const { tasks } = await startRig({
+    requireHandOver: async () => {
+      throw new Error('disk gone');
+    },
+  });
+  expect(await tasks.startOn(undefined, 'F1')).toEqual({
+    refusal: 'the board could not be read: disk gone',
+    notes: [],
   });
 });
