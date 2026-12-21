@@ -20,7 +20,7 @@ export const codexLaunchStandIn = (recordedLaunch: () => Promise<object | undefi
     {
       build: () => ({
         hooks: {
-          [`${LaunchRecords.name}:${CODEX_LAUNCH_RECORD_KEY}`]: {
+          'conversation.launch-record:codex': {
             recordedLaunch: recordedLaunch as () => Promise<LaunchRecord | undefined>,
           },
         },

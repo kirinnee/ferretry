@@ -40,7 +40,9 @@ const rollout = (id: string, home: string) =>
 describe('Conversation reads the launch record through a hook, not through a use of this plugin', () => {
   test('the manifest takes conversation.launch-record under its one key and Conversation is not a use of it', () => {
     expect(
-      manifest.hooks?.takes?.some(take => take.hook.name === 'conversation.launch-record' && take.key === 'codex'),
+      manifest.hooks?.takes?.some(
+        take => take.hook.name === 'conversation.launch-record' && 'key' in take && take.key === 'codex',
+      ),
     ).toBe(true);
     expect(Object.keys(manifest.uses ?? {})).not.toContain('conversation');
   });
