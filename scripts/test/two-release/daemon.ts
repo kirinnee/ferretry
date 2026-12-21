@@ -153,10 +153,13 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
     }
   });
   const real = realAdapters(home, sink, { binary: BINARY, childEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
+  const production = real.hosted;
+  if (options.tailHost === true && production === undefined)
+    throw new Error('the real adapters carry no hosted adapters, so the Tail host cannot be run');
   const hostedAdapters =
-    options.tailHost === true
+    options.tailHost === true && production !== undefined
       ? {
-          ...real.hosted,
+          ...production,
           planner: (kind: string, environment: Readonly<Record<string, string>>) =>
             hosted.scopePlanner({
               kind,
@@ -171,7 +174,7 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
               environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...environment },
             }),
         }
-      : real.hosted;
+      : production;
   const boot = async () =>
     await bootHost({
       home,
