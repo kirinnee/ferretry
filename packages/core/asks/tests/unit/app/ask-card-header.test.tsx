@@ -33,7 +33,7 @@ describe('the header words', () => {
       [headlineOf({ kind: 'choice', options: [] }), 'Question for you'],
       [headlineOf({ kind: 'permission' }), 'Needs your OK'],
       [headlineOf({ kind: 'reply' }), 'Waiting for your answer'],
-      [headlineOf({ kind: 'cancel' }), 'Needs you to close it'],
+      [headlineOf({ kind: 'cancel' }), 'Needs your attention'],
       [headlineOf({ kind: 'answered' }), 'You answered this'],
       [headlineOf({ kind: 'elsewhere' }), 'Answer it another way'],
     ] as const;

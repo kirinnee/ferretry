@@ -14,9 +14,11 @@ import {
   hostPermitted,
   hostRefusal,
   limitsUnreadable,
+  secretLabel,
   programPermitted,
   programRefusal,
   programUnproven,
+  rowOfKey,
   type PutSecretLimitsBody,
   type SecretLimits,
   type SecretLimitsResult,
@@ -31,16 +33,29 @@ export type LimitsAnswer = { readonly kind: 'limits'; readonly limits: SecretLim
 
 /** Where limits are read: synchronous, because they are held in memory by the config service. */
 export interface SecretLimitsSource {
-  of(name: SecretName): LimitsAnswer;
-  /** The editor's view of these secrets: limits in effect, a suggestion, and any widening waiting for the owner. */
-  view(names: readonly SecretName[]): readonly SecretLimitsView[];
+  /** `key` is the stored key of the RESOLVED secret: the plain name for the machine, `project:<id>:NAME` or `ferret:<id>:NAME`. */
+  of(key: string): LimitsAnswer;
+  /** The editor's view of these secrets (by stored key): limits in effect, a suggestion, and any widening waiting for the owner. */
+  view(keys: readonly string[]): readonly SecretLimitsView[];
 }
 
 /** No limits anywhere: the source a store without the side file behaves as. */
 export const NO_LIMITS: SecretLimitsSource = {
   of: () => ({ kind: 'limits', limits: UNLIMITED }),
-  view: names => names.map(name => ({ name, hosts: [], programs: [], suggestedHosts: [...suggestedHosts(name)] })),
+  view: keys =>
+    keys.map(key => ({
+      ...rowOfKey(key),
+      hosts: [],
+      programs: [],
+      suggestedHosts: [...suggestedHosts(rowOfKey(key).name)],
+    })),
 };
+
+/** Whether a secret has ANY limit, or its limits cannot be read (fail closed): such a secret never goes in every terminal. */
+export function hasAnyLimit(source: SecretLimitsSource, name: SecretName): boolean {
+  const answer = source.of(name);
+  return answer.kind === 'unreadable' || answer.limits.hosts.length > 0 || answer.limits.programs.length > 0;
+}
 
 /** A program the daemon has proven: the canonical absolute path of the file that will run, and a recheck before exec. */
 export interface ProvenProgram {
@@ -59,7 +74,8 @@ export const NO_PROOF: ProgramProof = { prove: async () => undefined };
 
 /** One refusal, by name: the secret, what was refused, and the sentence. Never a value. */
 export interface LimitRefusal {
-  readonly secret: SecretName;
+  /** The stored key of the resolved secret (the plain name for the machine). */
+  readonly secret: string;
   readonly kind: 'host' | 'program' | 'unreadable';
   readonly target: string;
   readonly why: string;
@@ -85,7 +101,7 @@ export function hostOf(url: string): string | undefined {
 export function refuseHost(
   limits: SecretLimitsSource,
   refusals: LimitRefusals,
-  name: SecretName,
+  name: string,
   host: string,
 ): string | undefined {
   const answer = limits.of(name);
@@ -107,7 +123,7 @@ export function refuseHost(
 export function refuseUnnamedHost(
   limits: SecretLimitsSource,
   refusals: LimitRefusals,
-  name: SecretName,
+  name: string,
 ): string | undefined {
   const answer = limits.of(name);
   const refusal: LimitRefusal | undefined =
@@ -119,7 +135,7 @@ export function refuseUnnamedHost(
             secret: name,
             kind: 'host',
             target: '(no host named)',
-            why: `${name} may only be sent to ${answer.limits.hosts.join(', ')}, and this use names no host (the secret's host limit)`,
+            why: `${secretLabel(name)} may only be sent to ${answer.limits.hosts.join(', ')}, and this use names no host (the secret's host limit)`,
           };
   if (refusal === undefined) return undefined;
   refusals.refused(refusal);
@@ -128,7 +144,7 @@ export function refuseUnnamedHost(
 
 /** What admitting one run answered: go ahead (running `path` when a program was proven), or the sentence that refuses. */
 export type UseAdmission =
-  | { readonly kind: 'admitted'; readonly proven?: ProvenProgram; readonly limited?: readonly SecretName[] }
+  | { readonly kind: 'admitted'; readonly proven?: ProvenProgram; readonly limited?: readonly string[] }
   | { readonly kind: 'refused'; readonly why: string };
 
 /**
@@ -139,14 +155,14 @@ export async function admitUse(
   limits: SecretLimitsSource,
   proof: ProgramProof,
   refusals: LimitRefusals,
-  names: readonly SecretName[],
+  names: readonly string[],
   program: string,
 ): Promise<UseAdmission> {
   const refuse = (refusal: LimitRefusal): UseAdmission => {
     refusals.refused(refusal);
     return { kind: 'refused', why: refusal.why };
   };
-  const limited: { readonly name: SecretName; readonly limits: SecretLimits }[] = [];
+  const limited: { readonly name: string; readonly limits: SecretLimits }[] = [];
   for (const name of names) {
     const answer = limits.of(name);
     if (answer.kind === 'unreadable')
@@ -178,5 +194,6 @@ export type SetLimitsOutcome =
 
 /** The one writer of a secret's limits: the config service, so a widening is held for the owner and a narrowing is not. */
 export interface SecretLimitsAdmin {
-  set(name: SecretName, body: PutSecretLimitsBody): Promise<SetLimitsOutcome>;
+  /** `key` is a stored key (the plain name for the machine). */
+  set(key: string, body: PutSecretLimitsBody): Promise<SetLimitsOutcome>;
 }

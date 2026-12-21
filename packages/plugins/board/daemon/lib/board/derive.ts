@@ -2,23 +2,15 @@
  * A task's read-time view (`board-design.md` §2.4, "derived at read time, never stored"): the stored task
  * plus what follows from the other tasks, session liveness and the agenda.
  *
- * - `blockedBy`, `blocks`, `rollup`, `suggestedLane` and `shippedIn` are computed here, from the tasks.
+ * - `blockedBy`, `blocks`, `rollup` and `shippedIn` are computed here, from the tasks.
  * - `lastTouchedAt`, `touchedBy` and `activity` come from the {@link ActivityDeriver} port.
  * - `openAsks` comes from the {@link TaskAskLinkSource} port (U7).
  * - `askedBy` is the one the task was stored with, else (a task from before it was stored) read from its ask's source (`origin.ts`).
  * - `origin` and `humanParent` come from the task and its ancestors (`origin.ts`), with the lineage of the
  *   sessions a task was recorded from read through the {@link FerretParents} port.
  */
-import {
-  type Task,
-  type TaskId,
-  type TaskView,
-  firstLaneOfCategory,
-  LANE_CATEGORIES,
-  type LaneCategory,
-  type Rollup,
-} from '../../../contract/index.ts';
-import { type BoardIndex, blockedBy, danglingBy, taskCategory, type LaneSets, shippedIn } from './graph.ts';
+import { type Task, type TaskId, type TaskView, type LaneCategory, type Rollup } from '../../../contract/index.ts';
+import { type BoardIndex, blockedBy, danglingBy, taskCategory, shippedIn } from './graph.ts';
 import { askFerretOf, taskAskedBy, taskOrigin, humanParentOf, type OriginFacts } from './origin.ts';
 import type {
   ActivityDeriver,
@@ -34,10 +26,9 @@ import { workViewFacts } from '../work/view-facts.ts';
 
 export interface DerivationInputs {
   readonly index: BoardIndex;
-  readonly laneSets: LaneSets;
   readonly activity: ReadonlyMap<TaskId, TaskActivityFacts>;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
-  /** The instant the views are read at (the injected clock): a snooze that has run out no longer parks a task. */
+  /** The instant the views are read at (the injected clock). */
   readonly now: string;
   /** Which sessions a ferret started; absent, every session reads as the owner's. */
   readonly origins?: OriginFacts;
@@ -45,10 +36,8 @@ export interface DerivationInputs {
 
 /** A task the deriver said nothing about has had no activity anyone measured. */
 export const UNOBSERVED: TaskActivityFacts = { lastTouchedAt: null, touchedBy: null, activity: 'idle' };
-const NO_ASKS: TaskAsks = { open: [], asking: [] };
+const NO_ASKS: TaskAsks = { open: [] };
 const OWNER_STARTED: OriginFacts = { startedByFerret: () => false };
-
-const rank = (category: LaneCategory): number => LANE_CATEGORIES.indexOf(category);
 
 const later = (left: string | null, right: string | null): string | null =>
   left === null ? right : right === null || left >= right ? left : right;
@@ -71,12 +60,11 @@ const descendantsTouchedAt = (task: Task, inputs: DerivationInputs): string | nu
   return latest;
 };
 
-/** A parent's children, summed. A child on a board with no lanes this build knows is not counted. */
+/** A parent's children, summed.*/
 export const rollupOf = (task: Task, inputs: DerivationInputs): Rollup => {
   const byCategory: Record<LaneCategory, number> = {
     backlog: 0,
     active: 0,
-    review: 0,
     shipped: 0,
     verify: 0,
     closed: 0,
@@ -84,8 +72,7 @@ export const rollupOf = (task: Task, inputs: DerivationInputs): Rollup => {
   let children = 0;
   let active = 0;
   for (const child of liveChildren(task, inputs.index)) {
-    const category = taskCategory(child, inputs.laneSets);
-    if (category === undefined) continue;
+    const category = taskCategory(child);
     children += 1;
     byCategory[category] += 1;
     if ((inputs.activity.get(child.id) ?? UNOBSERVED).activity === 'active') active += 1;
@@ -93,42 +80,18 @@ export const rollupOf = (task: Task, inputs: DerivationInputs): Rollup => {
   return { children, byCategory, active, lastTouchedAt: descendantsTouchedAt(task, inputs) };
 };
 
-/**
- * The lane the children suggest (§2.5 "Children are Merged — move?"): once every live child is in a
- * later category than the parent, the first lane of the furthest category they have ALL reached that
- * the parent's variant walks. Never `closed`, which is the owner's; `null` when there is nothing to say.
- */
-export const suggestedLaneOf = (task: Task, inputs: DerivationInputs): string | null => {
-  const laneSet = inputs.laneSets.get(task.projectId);
-  const own = taskCategory(task, inputs.laneSets);
-  const children = liveChildren(task, inputs.index);
-  if (laneSet === undefined || own === undefined || task.dropped !== null || children.length === 0) return null;
-  let reached = rank('closed');
-  for (const child of children) {
-    const category = taskCategory(child, inputs.laneSets);
-    if (category === undefined) return null;
-    reached = Math.min(reached, rank(category));
-  }
-  for (let target = Math.min(reached, rank('verify')); target > rank(own); target -= 1) {
-    const lane = firstLaneOfCategory(laneSet, task.workflow, LANE_CATEGORIES[target] as LaneCategory);
-    if (lane.ok) return lane.value.id;
-  }
-  return null;
-};
-
 /** One task's whole view. */
 export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
   const activity = inputs.activity.get(task.id) ?? UNOBSERVED;
   const asks = inputs.asks.get(task.id) ?? NO_ASKS;
   const origins = inputs.origins ?? OWNER_STARTED;
-  const blocked = [...blockedBy(task, inputs.index, inputs.laneSets)];
+  const blocked = [...blockedBy(task, inputs.index)];
   return {
     ...task,
     lastTouchedAt: activity.lastTouchedAt,
     touchedBy: activity.touchedBy,
     activity: activity.activity,
     rollup: rollupOf(task, inputs),
-    suggestedLane: suggestedLaneOf(task, inputs),
     openAsks: [...asks.open],
     blockedBy: blocked,
     blocks: inputs.index
@@ -141,12 +104,10 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     visibility: taskVisibility(task),
     humanParent: humanParentOf(task, inputs.index, ancestor => taskOrigin(ancestor, origins)),
     ...workViewFacts(task, {
-      category: taskCategory(task, inputs.laneSets),
       index: inputs.index,
       blockedBy: blocked,
-      dangling: danglingBy(task, inputs.index, inputs.laneSets).length > 0,
+      dangling: danglingBy(task, inputs.index).length > 0,
       openAsks: [...asks.open],
-      now: inputs.now,
     }),
   };
 };
@@ -180,7 +141,6 @@ export const neighbourhoodOf = (task: Task, index: BoardIndex): readonly Task[] 
 export const gatherDerivation = async (
   tasks: readonly Task[],
   index: BoardIndex,
-  laneSets: LaneSets,
   ports: {
     readonly activity: ActivityDeriver;
     readonly asks: TaskAskLinkSource;
@@ -190,10 +150,10 @@ export const gatherDerivation = async (
   signal?: AbortSignal,
 ): Promise<DerivationInputs> => {
   const asks = await ports.asks.asksFor(tasks, signal);
-  const activity = await ports.activity.derive({ cards: tasks, index, laneSets, asks });
+  const activity = await ports.activity.derive({ cards: tasks, index, asks });
   const now = ports.clock.now();
-  if (ports.parents === undefined) return { index, laneSets, activity, asks, now };
-  return { index, laneSets, activity, asks, now, origins: await originFacts(tasks, ports.parents) };
+  if (ports.parents === undefined) return { index, activity, asks, now };
+  return { index, activity, asks, now, origins: await originFacts(tasks, ports.parents) };
 };
 
 /**
@@ -223,14 +183,13 @@ export type SweepScope = 'open' | { readonly ferret: string };
 export const sweepViews = async (
   cards: readonly Task[],
   index: BoardIndex,
-  laneSets: LaneSets,
   scope: SweepScope,
-  ports: Parameters<typeof gatherDerivation>[3],
+  ports: Parameters<typeof gatherDerivation>[2],
   signal?: AbortSignal,
 ): Promise<readonly TaskView[]> => {
   const asked =
     scope === 'open'
-      ? cards.filter(task => isOpenOnBoard(taskCategory(task, laneSets), task.dropped !== null))
+      ? cards.filter(task => isOpenOnBoard(taskCategory(task), task.dropped !== null))
       : cards.filter(task => task.owner === scope.ferret || task.assignee === scope.ferret);
   const shown = new Map<TaskId, Task>(asked.map(task => [task.id, task]));
   for (const task of asked) {
@@ -241,6 +200,6 @@ export const sweepViews = async (
   }
   const around = new Map<TaskId, Task>();
   for (const task of shown.values()) for (const near of neighbourhoodOf(task, index)) around.set(near.id, near);
-  const derivation = await gatherDerivation([...around.values()], index, laneSets, ports, signal);
+  const derivation = await gatherDerivation([...around.values()], index, ports, signal);
   return [...shown.values()].map(task => deriveView(task, derivation));
 };

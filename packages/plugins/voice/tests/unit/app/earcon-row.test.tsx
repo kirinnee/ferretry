@@ -12,7 +12,7 @@ import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-sto
 import { forgetVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
 import { daemonConnection } from '../../../app/shell-voice.ts';
 import { outputRig } from '../../support/app/output-env.ts';
-import { COLD_LINK_CLASS, downUnit } from '../../support/app/stream-wire.ts';
+import { PANEL_CLASS, downUnit } from '../../support/app/stream-wire.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /** V-4's Sounds row (this device's switch, on by default) and the listener it hangs on the voice-mode panel. */
@@ -135,7 +135,7 @@ describe('the panel listener', () => {
     await interact(() => r.store.start('f1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
     await interact(() =>
-      r.listeners().onFrame(downUnit({ nonce: 'aaaaaaaaaaaaaaaa', state: 'working', turn: 1 }, [], COLD_LINK_CLASS)),
+      r.listeners().onFrame(downUnit({ nonce: 'aaaaaaaaaaaaaaaa', state: 'working', turn: 1 }, [], PANEL_CLASS)),
     );
     expect(out.log.connected).toContain(out.node);
   });

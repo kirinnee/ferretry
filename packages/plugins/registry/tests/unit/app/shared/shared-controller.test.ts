@@ -937,6 +937,44 @@ describe('saved copies through the member lifecycle', () => {
     expect(scene.db.bodies.size).toBe(0);
   });
 
+  it('savedBrowse shows only this phone’s allowed copies, with their age, and asks the publisher nothing', async () => {
+    const scene = await savedRig();
+    expect(await scene.controller.savedBrowse(scene.sub)).toBeUndefined();
+    await scene.browse();
+    scene.fail(new MemberUnreachableError(1));
+    const shown = await scene.controller.savedBrowse(scene.sub);
+    if (shown?.kind !== 'ok') throw new Error('no saved list');
+    expect(shown.value.registries[0]).toMatchObject({ offline: true, saved: { checkedAt: NOW.toISOString() } });
+    expect(shown.value.me).toBeUndefined();
+  });
+
+  it('savedBrowse never shows a copy of a registry that was left, no longer granted, or whose key is gone', async () => {
+    const left = await savedRig();
+    await left.browse();
+    await left.controller.leave(left.sub);
+    expect(await left.controller.savedBrowse(left.sub)).toEqual({ kind: 'refused' });
+    const denied = await savedRig();
+    await denied.browse();
+    denied.deny();
+    await denied.controller.browse(denied.sub);
+    expect(await denied.controller.savedBrowse(denied.sub)).toBeUndefined();
+    const forgotten = await savedRig();
+    await forgotten.browse();
+    await forgotten.keys.forget(publisher.daemonId);
+    expect(await forgotten.controller.savedBrowse(forgotten.sub)).toEqual({ kind: 'refused' });
+  });
+
+  it('savedBrowse says so when this browser cannot read its saved copies, and is silent without a place to keep them', async () => {
+    const broken = await savedRig();
+    broken.db.fail = true;
+    expect(await broken.controller.savedBrowse(broken.sub)).toMatchObject({
+      kind: 'failed',
+      problem: { kind: 'unreachable' },
+    });
+    const bare = rig({}, {});
+    expect(await bare.controller.savedBrowse(await testSubscription(publisher.daemonId))).toBeUndefined();
+  });
+
   it('a carrier 401 cannot delete a private copy; verified publisher refusal deletes it and retains the member key evidence', async () => {
     const scene = await savedRig();
     await scene.browse();

@@ -1,3 +1,4 @@
+import type { FinishOptions } from './finish-options.ts';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import {
   type AccountId,
@@ -6,7 +7,6 @@ import {
   copyHandle,
   factorAskWords,
   fillRoleFor,
-  grantFilledLineFor,
   type GrantMissReason,
   LOGIN_PASSWORD_MIN_LENGTH,
   LOGIN_USERNAME_MAX_LENGTH,
@@ -15,7 +15,6 @@ import {
   placeKeys,
   type SignInChoiceContext,
   type SignInId,
-  TASK_PLAN_MISS_AGENT_NOTE,
   type TwoFactorId,
 } from './borrowed.ts';
 import { type AgendaId, MAX_AGENDA_TITLE_LENGTH } from './wire.ts';
@@ -37,6 +36,7 @@ import {
   type InputTarget,
   type InputTargetFacts,
   strongestSensitivity,
+  pageHostOf,
 } from '../../../contract/index.ts';
 import {
   INPUT_ERROR_CODES,
@@ -68,8 +68,9 @@ import { clearJobOf } from './borrowed-grants.ts';
 import type { GrantReservation } from './borrowed-grants.ts';
 import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant } from './borrowed-grants.ts';
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
-import { GRANT_MISS_CONTEXT_LINE, grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
+import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
+import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
 import { barredFromLoginPassword, FIELD_LABELS, pickedOnPage } from './field-kinds.ts';
@@ -102,6 +103,7 @@ import {
   type SavedListing,
   savedForFields,
   signInOfAt,
+  shortHost,
   someoneElse,
   targetMatchKey,
 } from './saved-logins.ts';
@@ -192,13 +194,10 @@ interface Held {
    * ({@link InputRequestService.pageMovedBy}): the site's own redraw or redirect, or a ferret. Once `ferret`, always.
    */
   movedBy?: PageMovedBy;
-  /** The card's title as raised, so a card opened again for a code that did not go through reads the same. */
+  /** Where a secure copy was saved, as the ferret is told once it is (the secret's name and place; never a value). */
+  saved?: string;
+  /** The card’s title as raised, so a fresh card for a code the site did not accept reads the same. */
   readonly title?: string;
-  /**
-   * The cards this request was shown on before its current one: a code Ferretry made that did not go through opens the
-   * request again on a new card ({@link InputRequestService.reopen}), and the ferret may still wait on the old id.
-   */
-  readonly formerCards: AgendaId[];
   /** The target's key for saved logins (`sudo@kirin-box`), from what the DAEMON saw; never from the agent. */
   matchKey?: string;
   /** The browser said this page has no shared profile (secure mode): no saved sign-in is offered, typed by name or filled on it. */
@@ -279,8 +278,8 @@ export interface InputRequestServiceDependencies {
   /** The owner's pre-approval rules. Absent: every paste waits for the owner. */
   readonly rules?: InputPasteRules;
   /**
-   * Sign-ins the owner approved in advance on a task plan (`sign-in-grants`): a card a line covers is filled under it
-   * after every check holds again. Absent, or not `enabled()`: every sign-in waits for the owner.
+   * Sign-ins the owner approved in advance with a standing rule (`sign-in-grants`): a card a rule covers is filled under
+   * it after every check holds again. Absent, or not `enabled()`: every sign-in waits for the owner.
    */
   readonly grants?: SignInGrantSource;
   /**
@@ -330,6 +329,8 @@ function groupBySession<T extends { readonly sessionId: string }>(events: readon
 
 export class InputRequestService {
   private readonly held = new Map<string, Held>();
+  /** Codes the sites refused, by the PLACE the daemon saw (saved or typed alike): times only, never a code. */
+  private readonly rejections = new CodeRejections();
   /**
    * What a card being raised is about, by request id, while `agenda.raise` runs: the card's push is made INSIDE that
    * raise (the deadline push, buzz.ts), before the request is held, so `pushSubjectOf` must already know it.
@@ -338,8 +339,6 @@ export class InputRequestService {
   private readonly raises = new Map<string, number[]>();
   /** Requests being filled under a grant or a rule right now: their cards do not buzz (`quietCard`). */
   private readonly quiet = new Set<string>();
-  /** Quiet requests a PLAN line was likely to fill: only those may say so on the card if it vanishes before the fill. */
-  private readonly quietForPlan = new Set<string>();
   private readonly lock = new SessionLock();
 
   constructor(private readonly deps: InputRequestServiceDependencies) {}
@@ -419,9 +418,15 @@ export class InputRequestService {
         seen.reason === 'target_gone' ? 'not_found' : 'bad_request',
         seen.reason === 'target_gone'
           ? `there is no ${target.kind} named ${target.key} in this session, or a field you named is not on it`
-          : 'that target cannot take an input request',
+          : (seen.sentence ?? 'that target cannot take an input request'),
       );
     }
+    // A place that took three refused codes in ten minutes is asked for NOTHING until the window ends: every raise at it
+    // is refused, whatever sensitivity the ferret names (a code box it calls a secret is still the same place), before
+    // any picture, projection or card.
+    const matchKey = this.matchKeyOf(seen);
+    const place = this.placeOf(target.kind, matchKey);
+    if (this.rejections.stopped(place, now)) throw new InputRequestError('conflict', codeStopSentence(place, false));
     const shown = await this.project(sessionId, seen.facts);
     const expiresAt = instant(now + (raise.expiresInSeconds ?? INPUT_DEFAULT_EXPIRY_SECONDS) * 1000);
     const requestId = this.deps.ids.requestId();
@@ -442,7 +447,6 @@ export class InputRequestService {
         ? await this.deps.target.shoot?.(sessionId, target, seen.facts).catch(() => undefined)
         : undefined;
     const step = raise.chain === undefined ? undefined : this.stepAfter(sessionId, raise.chain);
-    const matchKey = this.matchKeyOf(seen);
     const title =
       copy === undefined
         ? ((await this.codeTitle(sessionId, fields, matchKey, raise.secretHint, raise.factor)) ?? titleOf(fields))
@@ -453,7 +457,6 @@ export class InputRequestService {
       copy === undefined ? undefined : this.ruleFor(sessionId, copy, seen.facts, fields, seen.profileProgram);
     const likely = copy === undefined ? this.likelyGrants(sessionId, target, matchKey, now) : [];
     if (ruleId !== undefined || likely.length > 0) this.quiet.add(requestId);
-    if (likely.some(grant => grant.source === 'plan')) this.quietForPlan.add(requestId);
     try {
       return await this.present(sessionId, raise, target, {
         requestId,
@@ -473,7 +476,6 @@ export class InputRequestService {
       });
     } finally {
       this.quiet.delete(requestId);
-      this.quietForPlan.delete(requestId);
     }
   }
 
@@ -562,7 +564,6 @@ export class InputRequestService {
         rebinds: 0,
         binding: bindingOf(seen.facts),
         title,
-        formerCards: [],
         ...(seen.facts.kind === 'page'
           ? { raisedOn: seen.facts.navigationId, raisedActions: actionOriginsOf(seen.facts) }
           : {}),
@@ -641,7 +642,7 @@ export class InputRequestService {
   }
 
   /**
-   * While a request is being filled under a task-plan line or a pre-approval rule, its card is QUIET: it is raised and
+   * While a request is being filled under a pre-approval rule, its card is QUIET: it is raised and
    * closed at once, so the push its raise would make (an input card's deadline push fires the moment it is raised) must
    * not buzz the owner's phone. A fill that does not happen clears it, and the card then pushes as any raise does.
    * Daemon-side only: the card on the wire is unchanged.
@@ -685,14 +686,14 @@ export class InputRequestService {
   }
 
   /**
-   * A SIGN-IN THE OWNER APPROVED IN ADVANCE, on a task plan or with a standing rule (docs/input-requests.md, "Task plan
-   * fills", "Standing rule fills"): filled now, under the grant, as one guarded write with the card raised, audited and
+   * A SIGN-IN THE OWNER APPROVED IN ADVANCE, with a standing rule (docs/input-requests.md, "Standing rule
+   * fills"): filled now, under the grant, as one guarded write with the card raised, audited and
    * closed so it shows in the history. Runs inside the raise's turn of the session lock, after the card is held.
    *
    * The shared matcher runs here on the raise's facts and again in {@link attempt} on the facts looked at before the
    * write (a standing rule's stored proof and pinned facts are checked again first); every check holds or nothing is
    * typed. A miss leaves the card for the owner with `preapproval` saying which grant did not apply and why (the owner's
-   * view only), and stops a plan line or suspends a rule when the miss says so. A use is spent synchronously by the one
+   * view only), and suspends a rule when the miss says so. A use is spent synchronously by the one
    * ledger; it is given back only when nothing may have been typed. Total: a fill that cannot be tried is a normal card.
    */
   private async underGrant(held: Held, facts: InputTargetFacts, submit: InputRaise['submit']): Promise<void> {
@@ -700,10 +701,9 @@ export class InputRequestService {
     const grants = this.deps.grants?.bound?.() ?? this.deps.grants;
     const { sessionId } = held.request;
     const here = this.grantsAt(sessionId, held.matchKey, grants);
-    // A card raised quiet whose grant ended (revoked, expired) while it was raised is the owner's again, at once. Only
-    // a card a PLAN line was about says so: a ferret reads its agenda, and must learn nothing about a rule.
-    if (grants === undefined || here.length === 0)
-      return await this.unquiet(held, this.quietForPlan.has(held.request.id) ? GRANT_MISS_CONTEXT_LINE : undefined);
+    // A card raised quiet whose grant ended (revoked, expired) while it was raised is the owner's again, at once. A
+    // ferret reads its agenda, and must learn nothing about a rule.
+    if (grants === undefined || here.length === 0) return await this.unquiet(held, undefined);
     let chosen: SignInGrant | undefined;
     try {
       const decided = await this.decideGrant(held, facts, here, grants);
@@ -716,8 +716,8 @@ export class InputRequestService {
         return await this.grantMissed(held, decided.grant, decided.reason, decided.misses);
       }
       const { grant, match, reservation, project } = decided;
-      // The grants tried before this one (a plan line that missed, say) are carried to whatever this one comes to (R3,
-      // C24): a later miss still reports the plan's words, and a fill still stops a line its own miss stops.
+      // The grants tried before this one are carried to whatever this one comes to (R3, C24): a fill still suspends a
+      // rule its own miss suspends.
       const before = decided.misses;
       const actor = actorOf(grant);
       if (actor === undefined) {
@@ -797,7 +797,7 @@ export class InputRequestService {
     } catch {
       // A fill that could not be tried leaves the owner's card as it is.
       if (chosen !== undefined) await this.grantMissed(held, chosen, undefined).catch(() => undefined);
-      else await this.unquiet(held, this.quietForPlan.has(held.request.id) ? GRANT_MISS_CONTEXT_LINE : undefined);
+      else await this.unquiet(held, undefined);
     }
   }
 
@@ -805,7 +805,7 @@ export class InputRequestService {
    * Whether the Vault's own record of page scripts bars a standing rule on a page right now: an agent script is running
    * anywhere, or one ran on the rule's login domains (or somewhere unreadable) since the rule was approved. The last
    * check before the write, whatever the source says: Accounts' own record is RAM, and is empty after it was off or a
-   * plugin restart. A plan line and a terminal rule are not about page scripts.
+   * plugin restart. A terminal rule is not about page scripts.
    */
   private scriptedUnderRule(grant: SignInGrant): boolean {
     if (grant.source !== 'rule' || grant.surface !== 'page') return false;
@@ -818,9 +818,7 @@ export class InputRequestService {
 
   /**
    * Which grant fills this card: the first in force (soonest to expire) that the matcher passes and the ledger has a use
-   * and room for; else the misses, in that order, so a grant spent, stopped or suspended still says why. The one the
-   * owner reads is the first PLAN line's when there is one: a ferret that knows its plan sees the plan's words whether
-   * or not a rule was also tried, and learns nothing about the rule.
+   * and room for; else the misses, in that order, so a grant spent, stopped or suspended still says why.
    */
   private async decideGrant(
     held: Held,
@@ -846,14 +844,8 @@ export class InputRequestService {
   > {
     const first = here[0] as SignInGrant;
     const seen = await this.sightingOf(held, facts, held.request.fields, here, grants);
-    // Accounts that can't be read: a plan line says the sign-in is gone (as it always has); a rule says nothing, and
-    // is not suspended for it.
-    if (seen === undefined) {
-      const plan = here.find(grant => grant.source === 'plan');
-      return plan === undefined
-        ? { ok: false, grant: first, reason: undefined, misses: [] }
-        : { ok: false, grant: plan, reason: 'sign-in-gone', misses: [] };
-    }
+    // Accounts that can't be read: a rule says nothing, and is not suspended for it.
+    if (seen === undefined) return { ok: false, grant: first, reason: undefined, misses: [] };
     const misses: GrantMiss[] = [];
     for (const grant of here) {
       const match = matchSignInGrant(grant, seen, grants.ledger.pinned(grant.id));
@@ -884,7 +876,7 @@ export class InputRequestService {
       misses.push({ grant, reason: reservation });
     }
     // `here` is never empty, so every grant that did not fill left its miss.
-    const reported = misses.find(each => each.grant.source === 'plan') ?? (misses[0] as GrantMiss);
+    const reported = misses[0] as GrantMiss;
     return { ok: false, ...reported, misses };
   }
 
@@ -958,12 +950,10 @@ export class InputRequestService {
 
   /**
    * A grant did not fill this card: it stays for the owner, who reads which grant did not apply and why (their view
-   * only), and the card is no longer quiet. Every grant tried whose miss stops it (a plan line) or suspends it (a rule)
-   * is stopped. Audited, never a value. A request that already ended (an uncertain write) says nothing more.
+   * only), and the card is no longer quiet. Every grant tried whose miss suspends it (a rule) is stopped. Audited, never a value. A request that already ended (an uncertain write) says nothing more.
    *
-   * What the FERRET reads stays as it would be without the grant: a plan line's miss adds the one fixed context line to
-   * the card; a rule's adds nothing at all, so its agenda is byte-identical to a sign-in no rule was ever about, and the
-   * card is only made to buzz again.
+   * What the FERRET reads stays as it would be without the grant: a rule's miss adds nothing at all, so its agenda is
+   * byte-identical to a sign-in no rule was ever about, and the card is only made to buzz again.
    */
   private async grantMissed(
     held: Held,
@@ -976,11 +966,8 @@ export class InputRequestService {
       await this.stopMisses(misses);
       return;
     }
-    // The miss the owner reads, and the ferret's card is worded by, is a PLAN line's whenever one was tried, as it would
-    // be with no rule: a ferret that knows its plan learns nothing from a rule tried after it (C24).
-    const reported = misses.find(each => each.grant.source === 'plan') ?? { grant, reason };
-    const shown = reported.grant;
-    held.request = { ...held.request, preapproval: preapprovalOf(shown, 'did-not-apply', reported.reason) };
+    const shown = grant;
+    held.request = { ...held.request, preapproval: preapprovalOf(shown, 'did-not-apply', reason) };
     await this.stopMisses([...misses, { grant, reason }]);
     await this.record(
       held.request,
@@ -989,17 +976,16 @@ export class InputRequestService {
       {
         ...this.auditOf(held.request),
         preapproval: 'did-not-apply',
-        ...(shown.plan === undefined ? {} : { plan: shown.plan.id, line: shown.plan.line }),
         ...(shown.rule === undefined
           ? {}
           : { by: 'rule' as const, signInRule: shown.rule.id, revision: shown.rule.revision }),
-        ...(reported.reason === undefined ? {} : { because: reported.reason }),
+        ...(reason === undefined ? {} : { because: reason }),
       },
     );
-    await this.unquiet(held, shown.source === 'plan' ? GRANT_MISS_CONTEXT_LINE : undefined);
+    await this.unquiet(held, undefined);
   }
 
-  /** Stops every grant whose miss stops it (a plan line) or suspends it (a rule), each once. */
+  /** Suspends every grant whose miss suspends it (a rule), each once. */
   private async stopMisses(
     misses: readonly { readonly grant: SignInGrant; readonly reason: GrantMissReason | undefined }[],
   ): Promise<void> {
@@ -1447,14 +1433,15 @@ export class InputRequestService {
   }
 
   /**
-   * CHECKED BY USE: the observer watches whether a submitted code Ferretry made went through, and keeps that on the key
-   * (it orders the buttons; it grants nothing). One that did not opens the request again for a typed code. Total.
+   * CHECKED BY USE: the observer watches whether a submitted code went through. For a code Ferretry made it keeps that on
+   * the key (it orders the buttons; it grants nothing). A code the site did not accept is never sent again: it ends in
+   * {@link rejected}. Total.
    */
   private async checkCode(
     held: Held,
     typed: {
-      readonly account: AccountId;
-      readonly factor: TwoFactorId;
+      readonly account?: AccountId;
+      readonly factor?: TwoFactorId;
       readonly facts: InputTargetFacts;
       readonly deliveredAt: number;
     },
@@ -1465,33 +1452,46 @@ export class InputRequestService {
     try {
       const worked = await check.call(this.deps.observer, {
         sessionId: request.sessionId,
-        account: typed.account,
-        factor: typed.factor,
+        ...(typed.account === undefined || typed.factor === undefined
+          ? {}
+          : { account: typed.account, factor: typed.factor }),
         target: request.target,
         facts: typed.facts,
         surfaces: [...held.names],
         deliveredAt: typed.deliveredAt,
       });
-      if (worked === false) await this.reopen(held);
+      if (worked === false) await this.rejected(held);
     } catch {
       // A check not made is a check not made: the code was typed either way.
     }
   }
 
   /**
-   * A CODE FERRETRY MADE DID NOT GO THROUGH (the page stayed, the same prompt came back): the request is OPEN again, on
-   * a new card that says so, for the owner to type the code. Only a card of one-time codes, only while nothing else
-   * waits on that target and the target is still there; otherwise the ferret is told and nothing is raised.
+   * THE SITE REJECTED A CODE (the page stayed, the same prompt came back). The code is never sent again (nothing types
+   * from what is held; its redaction mask stays for its normal window, since the page or the screen may still show it),
+   * and the owner is asked for a new one on a NEW request (a new id, a new card that says the last code was not
+   * accepted). The third rejection for one PLACE (the daemon-seen host or program@host, saved and typed codes alike)
+   * inside ten minutes asks for nothing: the account would lock, so the owner is handed the page and the ferret is
+   * told to stop, and a new code request for that place is refused until the window ends. Only a card of one-time codes, only while nothing else waits on that target and the target is
+   * still there; otherwise the ferret is told and nothing is raised.
    */
-  private async reopen(held: Held): Promise<void> {
+  private async rejected(held: Held): Promise<void> {
     const { sessionId } = held.request;
     await this.lock.run(sessionId, async () => {
       const { request } = held;
       if (request.state !== 'delivered' || (await this.deps.sessions.ended(sessionId))) return;
       const before = request.agendaItemId;
-      const tell = async (message: string): Promise<void> => await this.deps.notifier.tell(sessionId, before, message);
+      // Each of these is its OWN message: the card was already told of when it was delivered (finish), under the same send id.
+      const tell = async (message: string, followUp: string): Promise<void> =>
+        await this.deps.notifier.tell(sessionId, before, message, followUp);
       const where = `%${toolWord(request.target.kind)}:${request.target.key}`;
-      const cannot = `${before}: the code Ferretry made did not go through on ${where}. Read it, and if it still asks for a code, raise a fresh ${toolWord(request.target.kind)}_request_input.`;
+      const now = this.deps.clock.now();
+      const place = this.placeOf(request.target.kind, held.matchKey);
+      if (this.rejections.record(place, now) === 'stop') {
+        await this.deps.agenda.handOver?.(sessionId, `${request.id}:stopped`, codeStopSentence(place, true));
+        return await tell(`${before}: ${codeStopSentence(place, false)} (${where}).`, 'stopped');
+      }
+      const cannot = `${before}: the code was not accepted on ${where}. Read it, and if it still asks for a code, raise a fresh ${toolWord(request.target.kind)}_request_input.`;
       const busy = [...this.held.values()].some(
         other =>
           other !== held &&
@@ -1500,16 +1500,17 @@ export class InputRequestService {
           other.request.target.kind === request.target.kind &&
           other.request.target.key === request.target.key,
       );
-      if (busy || !request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp')) return await tell(cannot);
+      if (busy || !request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp'))
+        return await tell(cannot, 'rejected');
       const seen = await this.deps.target.observe(sessionId, request.target, request.fields.map(pointerOf));
-      if (!seen.ok) return await tell(cannot);
-      const now = this.deps.clock.now();
+      if (!seen.ok) return await tell(cannot, 'rejected');
       const expiresAt = instant(now + INPUT_DEFAULT_EXPIRY_SECONDS * 1000);
       const names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
+      const upgraded = new Set(held.upgraded);
       const fields = observedAs(
         request.fields,
         seen.facts,
-        held.upgraded,
+        upgraded,
         request.prompt,
         seen.codeProgram === true,
         this.pageSteered(request.sessionId, seen.facts, request.raisedAt),
@@ -1519,50 +1520,60 @@ export class InputRequestService {
         seen.facts.kind === 'page'
           ? await this.deps.target.shoot?.(sessionId, request.target, seen.facts).catch(() => undefined)
           : undefined;
-      this.raising.set(request.id, { sessionId, subject: 'one-time-code' });
+      const id = this.deps.ids.requestId();
+      this.raising.set(id, { sessionId, subject: 'one-time-code' });
       const card = await this.deps.agenda
         .raise(sessionId, {
-          requestId: request.id,
+          requestId: id,
           title: held.title ?? titleOf(fields),
-          ask: `${CODE_DID_NOT_GO_THROUGH} ${askOf(shown, fields)}`,
+          ask: `${CODE_NOT_ACCEPTED} ${askOf(shown, fields)}`,
           prompt: request.prompt,
           blocking: true,
           expiresAt,
           ...(request.chain === undefined ? {} : { chain: request.chain }),
-          generation: held.formerCards.length + 1,
         })
-        .finally(() => this.raising.delete(request.id));
-      if (!card.ok) return await tell(cannot);
+        .finally(() => this.raising.delete(id));
+      if (!card.ok) return await tell(cannot, 'rejected');
       const { outcome: _outcome, ...rest } = request;
-      held.formerCards.push(before);
-      held.names = names;
-      held.checkFailures = 0;
-      held.rebinds = 0;
-      held.binding = bindingOf(seen.facts);
-      rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
-      if (seen.facts.kind === 'page') {
-        held.raisedOn = seen.facts.navigationId;
-        held.raisedActions = actionOriginsOf(seen.facts);
-      }
-      if (shot === undefined) delete held.shot;
-      else held.shot = shot;
-      held.request = {
-        ...rest,
-        agendaItemId: card.id,
-        state: 'pending',
-        raisedAt: instant(now),
-        expiresAt,
-        fields,
-        sensitivity: strongestSensitivity(fields),
-        observed: shown,
-        risk: worstRisk(fields.map(field => field.risk)),
-        observedDigest: digestFacts(seen.facts),
-        ...(shot === undefined ? {} : { pictured: true as const }),
+      const matchKey = this.matchKeyOf(seen);
+      const fresh: Held = {
+        request: {
+          ...rest,
+          id,
+          agendaItemId: card.id,
+          state: 'pending',
+          raisedAt: instant(now),
+          expiresAt,
+          fields,
+          sensitivity: strongestSensitivity(fields),
+          observed: shown,
+          risk: worstRisk(fields.map(field => field.risk)),
+          observedDigest: digestFacts(seen.facts),
+          ...(shot === undefined ? {} : { pictured: true as const }),
+        },
+        names,
+        checkFailures: 0,
+        rebinds: 0,
+        binding: bindingOf(seen.facts),
+        ...(held.title === undefined ? {} : { title: held.title }),
+        ...(seen.facts.kind === 'page'
+          ? { raisedOn: seen.facts.navigationId, raisedActions: actionOriginsOf(seen.facts) }
+          : {}),
+        ...(matchKey === undefined ? {} : { matchKey }),
+        ...(seen.noSavedSignIns === true ? { noSavedSignIns: true as const } : {}),
+        ...(held.hint === undefined ? {} : { hint: held.hint }),
+        ...(held.typedUsername === undefined ? {} : { typedUsername: held.typedUsername }),
+        deliveries: new Map(),
+        waiters: new Set(),
+        ...(shot === undefined ? {} : { shot }),
+        upgraded,
       };
-      await this.journalQuietly(held.request, 'requested');
-      await this.record(held.request, 'input.requested', { kind: 'daemon' }, this.auditOf(held.request));
+      this.held.set(id, fresh);
+      await this.journalQuietly(fresh.request, 'requested');
+      await this.record(fresh.request, 'input.requested', { kind: 'daemon' }, this.auditOf(fresh.request));
       await tell(
-        `${before}: the code Ferretry made did not go through on ${where}, so the owner is asked to type it on ${card.id}. Wait on ${card.id}.`,
+        `${before}: the code was not accepted on ${where} and is not sent again, so the owner is asked for a new one on ${card.id}. Wait on ${card.id}.`,
+        `rejected:${card.id}`,
       );
     });
   }
@@ -1702,7 +1713,6 @@ export class InputRequestService {
       names: [target.key],
       checkFailures: 0,
       rebinds: 0,
-      formerCards: [],
       deliveries: new Map(),
       waiters: new Set(),
       upgraded: new Set(),
@@ -1768,7 +1778,6 @@ export class InputRequestService {
       names: [request.target.key],
       checkFailures: 0,
       rebinds: 0,
-      formerCards: [],
       deliveries: new Map(),
       waiters: new Set(),
       upgraded: new Set(),
@@ -1808,12 +1817,20 @@ export class InputRequestService {
       names: [request.target.key],
       checkFailures: 0,
       rebinds: 0,
-      formerCards: [],
       deliveries: new Map(),
       waiters: new Set(),
       upgraded: new Set(),
       ...(event.reason === 'outcome_unknown' ? { reason: event.reason } : {}),
     });
+  }
+
+  /**
+   * WHERE a refused code was typed, as the DAEMON saw it: the page's host or the terminal's `program@host` (the same key
+   * the saved logins use). A target with no proved place (a terminal whose program the daemon could not prove) counts under
+   * this machine's own identity for that kind of surface, never the name the ferret gave it, so a new name starts no new count.
+   */
+  private placeOf(kind: InputTarget['kind'], matchKey: string | undefined): string {
+    return matchKey ?? `unproved-${kind}@${shortHost(this.deps.hostName ?? '') ?? 'this-machine'}`;
   }
 
   private guardRate(sessionId: string, target: InputTarget, now: number): void {
@@ -1858,7 +1875,7 @@ export class InputRequestService {
     by: InputActor,
     /** Told what the one write came to, the moment it returns: a caller that must know whether a value may be in the target. */
     wrote?: (typed: TypeResult) => void,
-    /** A fill under a task-plan line: the grant is matched again on the facts looked at, and a page password is cleared later. */
+    /** A fill under a standing rule: the grant is matched again on the facts looked at, and a page password is cleared later. */
     grant?: GrantWrite,
   ): Promise<InputDeliverResult> {
     const { request } = held;
@@ -1879,6 +1896,8 @@ export class InputRequestService {
       // The owner's card is older than the request (it was redrawn since): nothing is wrong with the target, so
       // nothing is counted; the card reads the request again and the owner checks it before sending.
       if (body.observedDigest !== request.observedDigest) throw targetRebound(request.target.kind);
+      // A paste into the store may be saved under another name or scope than the card showed: that place, or the request's.
+      const target = body.place === undefined ? request.target : placedTarget(request, pasted, body.place);
       // The fields a saved account fills with a one-time code the DAEMON makes from one of its 2FA keys.
       const codeFields =
         body.entry === undefined
@@ -1896,10 +1915,13 @@ export class InputRequestService {
           ? undefined
           : await this.guardOffered(held, body.entry, body.signIn, typed, codeFields.length > 0, body.factor);
       const submitted = body.submit && request.submit !== 'agent';
-      const looked = await this.deps.target.observe(request.sessionId, request.target, request.fields.map(pointerOf));
+      const looked = await this.deps.target.observe(request.sessionId, target, request.fields.map(pointerOf));
+      // The same place under another spelling (the default scope picked by name) is no edit; any other place saves NEW or nothing.
+      const moved = target !== request.target && !samePlaceFacts(looked, request.observed);
+      if (moved) refuseEditedPlace(looked);
       const seen =
-        looked.ok && digestFacts(looked.facts) === request.observedDigest
-          ? looked
+        moved || (looked.ok && digestFacts(looked.facts) === request.observedDigest)
+          ? (looked as Extract<ObserveResult, { readonly ok: true }>)
           : await this.lookAgain(held, looked, grant !== undefined);
       if (codeFields.length > 0) this.guardCodeTarget(held, seen, codeFields);
       // A fill under a grant: every check holds again on what was just seen, before anything is opened or typed.
@@ -1914,7 +1936,7 @@ export class InputRequestService {
         const text = typed.get(field.id) ?? (await this.fill(field, body.entry as LoginEntryId, factor));
         values.push({ field: field.id, text });
       }
-      held.names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
+      held.names = [...new Set([...held.names, target.key, ...(seen.names ?? [])])];
       // Checked again at the write, AFTER any saved value was opened (so a saved login still fills the role the owner
       // chose): a code field now going into a password is held, masked and recorded as a secret. Never back.
       const fields = observedAs(
@@ -1978,7 +2000,7 @@ export class InputRequestService {
                   throw new Error(COPY_ENDED);
                 }
                 // Bound to the capture this card is for, so the protection can never reopen another one under the name.
-                sealed.protect(request.sessionId, pasted, request.target, where, request.source?.capturedAt);
+                sealed.protect(request.sessionId, pasted, target, where, request.source?.capturedAt);
               } catch (error) {
                 if (lost.copy) throw error;
                 unprotected.sentence =
@@ -1988,10 +2010,20 @@ export class InputRequestService {
                 throw error;
               }
             };
+      // The page a copy saved into the store was read on: that host is the new secret's only host (docs/secure-copy.md). Only a
+      // copy from a command has none; a browser or clipboard copy whose origin the daemon did not observe whole, or whose
+      // origin is opaque, saves nothing and the card says so.
+      const savesToStore = pasted !== undefined && request.target.kind === 'secret';
+      const fromCommand = request.source?.from.kind === 'command';
+      const limitHost = savesToStore && !fromCommand ? pageHostOf(request.source?.from.origin) : undefined;
+      if (savesToStore && !fromCommand && limitHost === undefined) {
+        await this.finish(held, 'refused', 'interrupted', undefined, { closeCard: true, tellAgent: true });
+        throw new InputRequestError('unavailable', NO_PAGE_HOST);
+      }
       // The copy's end seen inside that same turn (secure-clip-1 fix2, R4): discarded, expired or captured again since it was opened.
       const lost = { copy: false };
       const outcome: TypeResult = await this.deps.target
-        .type(request.sessionId, request.target, values, submitted, seen.facts, {
+        .type(request.sessionId, target, values, submitted, seen.facts, {
           // A code left visible on the strength of a proven code program is typed only while one still holds it.
           codeProgram: seen.codeProgram === true && fields.some(field => field.sensitivity === 'code'),
           ...(by.kind === 'rule' && held.pastedInto !== undefined ? { profileProgram: held.pastedInto } : {}),
@@ -2009,7 +2041,7 @@ export class InputRequestService {
                     lost.copy = true;
                     return COPY_ENDED;
                   }
-                  const sentence = await this.deps.sealed?.refusal?.(request.sessionId, pasted, request.target);
+                  const sentence = await this.deps.sealed?.refusal?.(request.sessionId, pasted, target);
                   if (sentence !== undefined) takeover.sentence = sentence;
                   return sentence;
                 },
@@ -2017,6 +2049,10 @@ export class InputRequestService {
           // Asked again inside the target's own turn: a write that waited in the page's queue may find the line gone.
           ...(grant === undefined ? {} : { proceed: () => grant.held() }),
           ...(protect === undefined ? {} : { protect }),
+          // A copy read on a page is saved as a NEW secret limited to that page's host; a limit that cannot be set saves nothing.
+          ...(limitHost === undefined
+            ? {}
+            : { limitToHost: limitHost, notSaved: (sentence: string) => (unprotected.sentence = sentence) }),
           // A standing rule's terminal fill: the reader proved again before Enter, and a refused guard said as such.
           ...(grant !== undefined && by.kind === 'sign-in-rule' && request.target.kind === 'terminal'
             ? { reprove: true }
@@ -2027,10 +2063,16 @@ export class InputRequestService {
       wrote?.(outcome);
       if (lost.copy && outcome !== 'typed' && outcome !== 'uncertain') {
         // Refused inside the target's turn: the copy ended after it was opened. Nothing was typed; no value is returned.
-        await this.finish(held, 'cancelled', 'copy_gone', undefined, { closeCard: true, tellAgent: true });
+        await this.finish(held, 'cancelled', 'copy_gone', undefined, {
+          closeCard: true,
+          tellAgent: true,
+          restoration: unprotected.sentence,
+        });
         throw new InputRequestError(
           'gone',
-          `${copyHandle(pasted as string)} was discarded or expired, so there is nothing to paste`,
+          // A held hand-back of narrowed host limits (notSaved) is said too: the copy ending must not hide it.
+          `${copyHandle(pasted as string)} was discarded or expired, so there is nothing to paste` +
+            (unprotected.sentence === undefined ? '' : ` ${unprotected.sentence}`),
           INPUT_ERROR_CODES.gone,
         );
       }
@@ -2040,7 +2082,7 @@ export class InputRequestService {
         throw new InputRequestError('conflict', takeover.sentence, 'taken_over');
       }
       if (unprotected.sentence !== undefined) {
-        // Nothing was typed: the protection could not be installed first. The card ends with the sentence.
+        // Nothing was typed: the protection could not be installed first (or the new secret's host limit could not be set). The card ends with the sentence.
         await this.finish(held, 'refused', 'interrupted', undefined, { closeCard: true, tellAgent: true });
         throw new InputRequestError('unavailable', unprotected.sentence);
       }
@@ -2055,6 +2097,10 @@ export class InputRequestService {
             actor: by,
             name: seen.facts.name,
             replaced: seen.facts.exists,
+            ...(seen.facts.scope === undefined || seen.facts.scopeId === undefined
+              ? {}
+              : { scope: seen.facts.scope, scopeId: seen.facts.scopeId }),
+            ...(request.source?.from.origin === undefined ? {} : { from: hostOf(request.source.from.origin) }),
             ...(uncertain ? { uncertain: true as const } : {}),
           })
           .catch(() => undefined);
@@ -2111,7 +2157,8 @@ export class InputRequestService {
       if (body.entry !== undefined && fields.some(field => !typed.has(field.id) && field.sensitivity !== 'plain'))
         await this.deps.logins?.delivered?.(body.entry as LoginEntryId, seen.facts, deliveredAt).catch(() => undefined);
       if (clear !== undefined) grant?.typed(clear, clearMs, holdNames(request, held.names));
-      if (pasted !== undefined) this.deps.sealed?.used(request.sessionId, pasted, request.target);
+      if (pasted !== undefined) this.deps.sealed?.used(request.sessionId, pasted, target);
+      if (seen.facts.kind === 'secret') held.saved = savedWords(seen.facts);
       await stored(false);
       const saved =
         body.save === undefined || kept === undefined ? undefined : await this.save(held, body.save, kept, by);
@@ -2127,8 +2174,13 @@ export class InputRequestService {
         // EXHAUSTIVE, no default (secrev-1271 L1a): a new actor kind fails typecheck in observerByOf until it is mapped,
         // instead of reaching the observer as the owner's own tap and qualifying a sign-in for a standing rule.
         observerByOf(by),
+        // At least one landed password came from this account, even if the owner supplied another secret field.
+        // Explicitly saving a successfully delivered password also belongs to the saved account.
+        saved?.ok === true || request.fields.some(field => field.sensitivity === 'secret' && !typed.has(field.id)),
       );
       const made = codeFields.length > 0 && factor !== undefined ? factor : undefined;
+      // A code card is one whose every field is a one-time code, made by Ferretry or typed by the owner.
+      const codeCard = request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp');
       await this.finish(held, 'delivered', undefined, by, {
         closeCard: true,
         tellAgent: true,
@@ -2137,15 +2189,12 @@ export class InputRequestService {
         ...(body.entry === undefined ? {} : { entry: body.entry }),
         ...(saved === undefined ? {} : { saved: saved.ok }),
         ...(made === undefined ? {} : { factor: made }),
-        ...((by.kind === 'plan' || by.kind === 'sign-in-rule') && body.signIn !== undefined
-          ? { signIn: body.signIn }
-          : {}),
+        ...(by.kind === 'sign-in-rule' && body.signIn !== undefined ? { signIn: body.signIn } : {}),
       });
-      // Not awaited either: whether a code Ferretry made went through is seen after the submit, by the observer.
-      if (made !== undefined && submitted)
+      // Not awaited either: whether a submitted code went through is seen after the submit, by the observer.
+      if (codeCard && submitted)
         void this.checkCode(held, {
-          account: body.entry as AccountId,
-          factor: made,
+          ...(made === undefined ? {} : { account: body.entry as AccountId, factor: made }),
           facts: seen.facts,
           deliveredAt,
         });
@@ -2312,6 +2361,7 @@ export class InputRequestService {
     login: LoginEntryId | undefined,
     tapped: SignInId | undefined,
     filledBy: LoginDelivery['by'],
+    accountPassword: boolean,
   ): Promise<void> {
     const observer = this.deps.observer;
     const { request } = held;
@@ -2343,6 +2393,7 @@ export class InputRequestService {
         since: Date.parse(request.raisedAt),
         deliveredAt,
         by: filledBy,
+        accountPassword,
       });
     } catch {
       // A fact not kept is a fact not kept: the delivery already happened.
@@ -2746,24 +2797,7 @@ export class InputRequestService {
     state: 'delivered' | 'refused' | 'expired' | 'cancelled',
     reason: InputReason | undefined,
     by: InputActor | undefined,
-    options: {
-      closeCard: boolean;
-      tellAgent: boolean;
-      submitted?: boolean;
-      uncertain?: boolean;
-      /** The saved login the value was typed from. */
-      entry?: LoginEntryId;
-      /** Whether "Save as" kept the typed value. */
-      saved?: boolean;
-      /** The value was a secure copy, pasted. */
-      sealed?: boolean;
-      /** It ended because the target kept changing under the card, not because it became another target. */
-      unsettled?: boolean;
-      /** The 2FA key a code the daemon made and typed came from. */
-      factor?: TwoFactorId;
-      /** The sign-in a task-plan line filled. */
-      signIn?: SignInId;
-    },
+    options: FinishOptions,
   ): Promise<void> {
     // The request ends here: the ferret reads it as it is from now on.
     delete held.agentSees;
@@ -2836,9 +2870,8 @@ export class InputRequestService {
         request.agendaItemId,
         // A rule fill closes in a tap fill's words: every ferret reads every agenda, so naming the rule there would let
         // ferrets list which places have one (C26). The owner's input card says it, from `preapproval`.
-        state === 'delivered' && by?.kind === 'plan'
-          ? grantFilledLineFor({ by: 'plan', line: by.line }, held.matchKey)
-          : noteOf(state, reason, request.target.kind, options.unsettled === true),
+        noteOf(state, reason, request.target.kind, options.unsettled === true) +
+          (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
     if (options.tellAgent)
       await this.deps.notifier.tell(
@@ -2850,17 +2883,13 @@ export class InputRequestService {
           held.reason ?? reason,
           options.uncertain === true || held.reason === 'outcome_unknown',
           options.unsettled === true,
-        ),
+        ) + (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
   }
 
   private byCard(sessionId: string, id: AgendaId): Held | undefined {
     for (const held of this.held.values()) {
       if (held.request.sessionId === sessionId && held.request.agendaItemId === id) return held;
-    }
-    // A request opened again on a new card is still the one its first card asked about.
-    for (const held of this.held.values()) {
-      if (held.request.sessionId === sessionId && held.formerCards.includes(id)) return held;
     }
     return undefined;
   }
@@ -2888,26 +2917,21 @@ export class InputRequestService {
         ? {}
         : { submitted: request.outcome.submitted, source: request.outcome.source }),
       ...(held.reason === 'outcome_unknown' ? { reason: held.reason, note: OUTCOME_UNKNOWN_AGENT_NOTE } : {}),
+      ...(request.state === 'delivered' && held.saved !== undefined ? { note: held.saved } : {}),
       ...(pending && page?.challenge !== undefined
         ? {
             note: `The page is showing a captcha: hand it to the owner with browser_ask_owner ("complete the captcha") and wait; never try to solve it. ${request.agendaItemId} waits for the owner too.`,
           }
         : pending
           ? {
-              // One sentence for every reason a plan line did not apply: a reason could say which secret fields exist. A
-              // standing rule's miss says NOTHING: the view is byte-identical to a sign-in no rule was ever about.
-              note:
-                request.preapproval?.by === 'plan' && request.preapproval.outcome === 'did-not-apply'
-                  ? `${TASK_PLAN_MISS_AGENT_NOTE} Waiting for the owner on ${request.agendaItemId}.`
-                  : `Waiting for the owner on ${request.agendaItemId}.`,
+              // A standing rule's miss says NOTHING: the view is byte-identical to a sign-in no rule was ever about.
+              note: `Waiting for the owner on ${request.agendaItemId}.`,
             }
           : request.outcome?.by.kind === 'rule'
             ? { note: 'Pasted under a rule the owner approved in advance.' }
-            : request.outcome?.by.kind === 'plan'
-              ? { note: PLAN_FILLED_AGENT_NOTE }
-              : request.outcome?.by.kind === 'sign-in-rule'
-                ? { note: RULE_FILLED_AGENT_NOTE }
-                : {}),
+            : request.outcome?.by.kind === 'sign-in-rule'
+              ? { note: RULE_FILLED_AGENT_NOTE }
+              : {}),
     };
   }
 
@@ -3004,6 +3028,56 @@ function targetChanged(kind: InputTarget['kind']): InputRequestError {
 }
 
 /** The target changed under the card but is the same target: the card was redrawn and nothing was counted. */
+/**
+ * The target a paste is SAVED at when the owner edited the card's name or scope (`body.place`): the request's own secret
+ * target with that name and scope. Only a secure copy into the secret store may be moved; the project and the ferret are
+ * never named here, the store resolves them from who asked.
+ */
+function placedTarget(
+  request: InputRequest,
+  pasted: string | undefined,
+  place: NonNullable<InputDeliverBody['place']>,
+): InputTarget {
+  if (pasted === undefined || request.target.kind !== 'secret')
+    throw new InputRequestError(
+      'bad_request',
+      'only a secure copy saved into the secret store has a name and scope to change',
+    );
+  const scope = place.scope ?? request.target.scope;
+  return { kind: 'secret', key: place.name ?? request.target.key, ...(scope === undefined ? {} : { scope }) };
+}
+
+/** Whether the look at an edited place found the very place the card showed (so nothing was edited at all). */
+function samePlaceFacts(looked: ObserveResult, shown: InputTargetFacts | undefined): boolean {
+  return (
+    looked.ok &&
+    looked.facts.kind === 'secret' &&
+    shown?.kind === 'secret' &&
+    looked.facts.name === shown.name &&
+    looked.facts.scope === shown.scope &&
+    looked.facts.scopeId === shown.scopeId
+  );
+}
+
+/** An edited place saves a NEW secret or nothing: a place that cannot be seen, or already holds a value, is refused in words. */
+function refuseEditedPlace(looked: ObserveResult): void {
+  if (!looked.ok)
+    throw new InputRequestError(
+      'bad_request',
+      `${looked.sentence ?? 'Ferretry could not look at that place'}. Nothing was saved`,
+    );
+  if (looked.facts.kind === 'secret' && looked.facts.exists)
+    throw new InputRequestError(
+      'bad_request',
+      `the secret ${looked.facts.name}${scopeWords(looked.facts)} already holds a value: a changed name or scope saves a new secret and never replaces one. Pick another name. Nothing was saved`,
+    );
+}
+
+/** Where a saved copy is told to the ferret: the name and place, never a value. */
+function savedWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
+  return `Saved as the secret ${facts.name}${scopeWords(facts)}.`;
+}
+
 function targetRebound(kind: InputTarget['kind']): InputRequestError {
   return new InputRequestError(
     'conflict',
@@ -3032,6 +3106,9 @@ function hostOf(origin: string): string {
     return origin;
   }
 }
+
+const NO_PAGE_HOST =
+  'Ferretry could not establish which page this copy came from, so nothing was saved (a saved page copy is limited to its page)';
 
 /** The field a raise names, as the card holds it before the daemon has looked: labelled, no risk yet. */
 function cardField(field: InputFieldRaise): InputRequestField {
@@ -3223,7 +3300,10 @@ function riskOf(
   if (facts.kind === 'secret')
     return facts.exists
       ? { level: 'amber', reason: 'This replaces the value the secret holds now; the old value is gone for good.' }
-      : { level: 'green', reason: 'Saved encrypted on this machine; ferrets can use it by name and never read it.' };
+      : {
+          level: 'green',
+          reason: `Saved encrypted${scopeWords(facts)}; ferrets can use it by name and never read it.`,
+        };
   if (facts.kind === 'page') return pageRiskOf(field, facts, seen.steered);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
   // A code may echo, so the echo checks are skipped, but WHO reads it is checked first: "the ferret never sees it" is
@@ -3317,8 +3397,19 @@ function pageRiskOf(
   return { level: 'green', reason: 'A password field on a secure page, as the browser reported it.' };
 }
 
-/** What a card opened again says first: the code Ferretry made from a saved key did not go through. */
-const CODE_DID_NOT_GO_THROUGH = "The saved key's code didn't go through: type the code.";
+/** What a fresh code request says first: the site did not accept the last code. */
+const CODE_NOT_ACCEPTED = 'The last code was not accepted: send a new one.';
+
+/**
+ * What is said when a third code for one place in ten minutes was refused: nothing more is asked, so the account is not
+ * locked. The owner's line (`forOwner`) says what to do; the ferret's says to raise no more.
+ */
+function codeStopSentence(place: string, forOwner: boolean): string {
+  const said = `Ferretry stopped asking for codes for ${place} after ${String(CODE_REJECTION_LIMIT)} rejected codes in 10 minutes.`;
+  return forOwner
+    ? `${said} Take the page to finish signing in.`
+    : `${said} Do not raise another code request for it; the owner takes the page to finish signing in.`;
+}
 
 /** A title cut to what an agenda card holds, on a word where it can be. */
 function clipped(title: string): string {
@@ -3385,6 +3476,15 @@ function auditDetail(request: InputRequest): InputAuditDetail {
 
 const PASTE_TITLE = 'Wants to paste a secure copy';
 
+/** Where a secret applies, as the card and the agenda say it: a machine save says so too. */
+function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
+  return facts.scope === undefined
+    ? ' on this machine'
+    : facts.scope === 'project'
+      ? ` in project ${facts.scopeId ?? ''}`
+      : ' for this ferret only';
+}
+
 /** A paste's ask: what is pasted and where it came from, in the daemon's words. There is nothing to type. */
 function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
   const from = copy.from.origin ?? copy.from.path ?? copy.from.program ?? copy.from.kind;
@@ -3392,7 +3492,7 @@ function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
     facts.kind === 'terminal'
       ? 'the terminal'
       : facts.kind === 'secret'
-        ? `the secret ${facts.name}${facts.exists ? ', replacing its value' : ''}`
+        ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
         : `a field on ${hostOf(facts.origin)}`;
   return `Allow pasting ${copy.handle} (${String(copy.length)} characters from ${from}) into ${into}. You type nothing.`;
 }
@@ -3505,8 +3605,6 @@ function tellOf(
   if (kind === 'secret') return storeTellOf(request, state, reason, uncertain, unsettled);
   if (uncertain)
     return `${request.agendaItemId} was interrupted while the owner's value was going into %${named}:${key}; it may be partly or fully typed there. Read the ${surface} before you act at once; if you still need a value, raise a fresh ${tool}, or ask the owner to take over the ${surface}.`;
-  if (state === 'delivered' && request.outcome?.by.kind === 'plan')
-    return `${request.agendaItemId}: Ferretry filled the sign-in on %${named}:${key} under your task plan. Read the ${surface} to continue.`;
   if (state === 'delivered' && request.outcome?.by.kind === 'sign-in-rule')
     return `${request.agendaItemId}: Ferretry filled the sign-in on %${named}:${key} under a rule the owner approved in advance. Read the ${surface} to continue.`;
   if (state === 'delivered' && request.source !== undefined)
@@ -3533,9 +3631,6 @@ function storeTellOf(
   return `${request.agendaItemId} ended without saving ${handle} (${state}${reason === undefined ? '' : `: ${reasonWords(reason, request.target.kind, unsettled)}`}). If you still need it saved, ask the owner.`;
 }
 
-/** What the ferret's view says once a task-plan line filled its card. */
-const PLAN_FILLED_AGENT_NOTE = 'Filled under your task plan.';
-
 /** What the ferret's view says once a standing rule filled its card: never which rule, never the account. */
 const RULE_FILLED_AGENT_NOTE = 'Filled under a rule the owner approved in advance.';
 
@@ -3543,8 +3638,8 @@ const RULE_FILLED_AGENT_NOTE = 'Filled under a rule the owner approved in advanc
 const RULE_MISS_CONTEXT_LINE = "A paste rule you approved didn't apply here, so you're asked as usual.";
 
 /**
- * The owner's note on a card about the grant tried on it, by its source: filled, or did not apply (and why, when
- * known). `undefined` for a grant that names neither a plan line nor a rule (it fills nothing either: `actorOf`).
+ * The owner's note on a card about the grant tried on it: filled, or did not apply (and why, when
+ * known). `undefined` for a grant that names no rule (it fills nothing either: `actorOf`).
  */
 function preapprovalOf(
   grant: SignInGrant,
@@ -3552,20 +3647,16 @@ function preapprovalOf(
   reason?: GrantMissReason,
 ): InputRequest['preapproval'] {
   const why = outcome === 'did-not-apply' && reason !== undefined ? { reason } : {};
-  if (grant.source === 'rule')
-    return grant.rule === undefined
-      ? undefined
-      : { by: 'rule', rule: grant.rule.id, revision: grant.rule.revision, outcome, ...why };
-  return { by: 'plan', plan: grant.plan?.id ?? '', line: grant.plan?.line ?? 0, outcome, ...why };
+  return grant.rule === undefined
+    ? undefined
+    : { by: 'rule', rule: grant.rule.id, revision: grant.rule.revision, outcome, ...why };
 }
 
-/** Who a grant fill is recorded as: the plan line, or the standing rule at the revision the passkey approved. */
+/** Who a grant fill is recorded as: the standing rule at the revision the passkey approved. */
 function actorOf(grant: SignInGrant): InputActor | undefined {
-  if (grant.source === 'rule')
-    return grant.rule === undefined
-      ? undefined
-      : { kind: 'sign-in-rule', rule: grant.rule.id, revision: grant.rule.revision };
-  return grant.plan === undefined ? undefined : { kind: 'plan', planId: grant.plan.id, line: grant.plan.line };
+  return grant.rule === undefined
+    ? undefined
+    : { kind: 'sign-in-rule', rule: grant.rule.id, revision: grant.rule.revision };
 }
 
 /** One grant that was tried on a card and did not fill it, and why. */

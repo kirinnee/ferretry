@@ -32,6 +32,8 @@ export interface LaunchSettingsInputs {
   readonly dangerousRmWaiver?: boolean;
   /** The runtime the launch ran as: kept in the record so a later comparison selects the same components. */
   readonly runtime?: string;
+  /** The login the launch signed in as: kept in the record so a later relaunch can tell it is on the same login. */
+  readonly login?: string;
 }
 
 /** A SHA-256 of the value's one canonical spelling. Throws a fixed sentence: the canonical refusal may name a key. */
@@ -50,6 +52,7 @@ export function launchSettingsRecord(inputs: LaunchSettingsInputs): LaunchSettin
   return {
     format: 1,
     ...(inputs.runtime === undefined ? {} : { runtime: inputs.runtime }),
+    ...(inputs.login === undefined ? {} : { login: inputs.login }),
     sections: {
       'permission-mode': fingerprint(inputs.permissionMode),
       // The rm waiver's env is hashed only when it applies (setting on AND bypass mode), so a record taken before the

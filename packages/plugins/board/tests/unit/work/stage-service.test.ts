@@ -15,7 +15,7 @@ import {
   blockedBy,
   danglingBy,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, DIRECTORY, FakeLanes, lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
+import { boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
 import { APPROVED_SPEC, approveSpec, TOPIC, workTask, workWorld } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
@@ -157,18 +157,6 @@ describe('WorkService.triage', () => {
     should(stored(world, F1).dependsOn.map(each => each.task.id)).deepEqual(['F2']);
   });
 
-  it('should refuse an emergency on a project with no lanes, and make nothing', async () => {
-    // Arrange
-    const world = workWorld([boardTask()], { lanes: new FakeLanes(new Map()) });
-
-    // Act
-    const error = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, OWNER));
-
-    // Assert
-    should(error.code).equal('no-lane-set');
-    should([...world.store.cards.keys()]).deepEqual(['F1']);
-  });
-
   it('should make no child for a clear or a partly clear task', async () => {
     // Arrange
     const world = workWorld([boardTask(), boardTask({ id: 'F5' })]);
@@ -293,7 +281,6 @@ describe('WorkService.move', () => {
       reason: 'it is clear',
       lane: 'spec',
     });
-    should(task.facts?.landed).containEql({ laneId: 'spec' });
     should(answer.card.lane).equal('spec');
     should(world.ports.changes.events.length).be.aboveOrEqual(1);
   });
@@ -339,17 +326,6 @@ describe('WorkService.move', () => {
     // Assert
     should(error.message).containEql('only by the scheduler');
     should(stored(world, F1).work?.stage).equal('work');
-  });
-
-  it('should refuse a task that was never triaged', async () => {
-    // Arrange
-    const world = workWorld([boardTask()]);
-
-    // Act
-    const error = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
-
-    // Assert
-    should(error.message).containEql('has not been triaged');
   });
 
   it('should refuse the start of the work while what the task waits on is not done, and allow parking', async () => {
@@ -653,7 +629,9 @@ describe('WorkService.move', () => {
 
   it('should keep the stage where it was when card.moving says no to the lane change', async () => {
     // Arrange
-    const world = workWorld([at('triage')], { moving: async () => ({ allow: false, reason: 'not now' }) });
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }], {
+      moving: async () => ({ allow: false, reason: 'not now' }),
+    });
     const before = stored(world, F1);
 
     // Act
@@ -684,13 +662,15 @@ describe('WorkService.move', () => {
 });
 
 describe('WorkService.triage: the record, the child and the wait are ONE write', () => {
-  it('should leave no child when card.moving vetoes the lane move, and keep the task as it was', async () => {
+  it('should keep the task as it was when card.moving vetoes the lane move', async () => {
     // Arrange
-    const world = workWorld([boardTask()], { moving: async () => ({ allow: false, reason: 'not now' }) });
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }], {
+      moving: async () => ({ allow: false, reason: 'not now' }),
+    });
     const before = stored(world, F1);
 
     // Act
-    const error = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD));
+    const error = await refusal(world.work.move(F1, { stage: 'spec', reason: 'clear' }, OWNER));
 
     // Assert
     should(error.message).equal('not now');
@@ -1587,7 +1567,7 @@ describe('WorkService: standing is judged on the row the write holds (round 11)'
 
     // Assert
     should(error.code).equal('forbidden');
-    should(stored(world, F1).work).equal(undefined);
+    should(stored(world, F1).work?.stage).equal('triage');
   });
 
   it('should refuse a stage move by a ferret the task was reassigned away from, and write nothing', async () => {
@@ -1621,7 +1601,7 @@ describe('WorkService: an archived project takes no Work write (round 5)', () =>
     should(error.code).equal('forbidden');
     should(error.message).containEql('Old project is archived');
     should([...world.store.cards.keys()]).deepEqual(['F1']);
-    should(stored(world, F1).work).equal(undefined);
+    should(stored(world, F1).work?.stage).equal('triage');
   });
 
   it('should refuse a stage move, a fan-out and a replayed request on an archived board', async () => {
@@ -1669,11 +1649,10 @@ describe('WorkService: an archived project takes no Work write (round 5)', () =>
 // 3492 train 1: the waits a triage and a fan-out write are the block kind done-after (3487's block kinds). A find-out is never
 // built, so a build-after wait (what `shipped` reads as) on one reads DANGLING once it is done and never frees the parent.
 describe('the waits a parent holds on what its triage and discovery made', () => {
-  const sets = new Map([[PROJECT, lanes(PROJECT)]]);
   const waits = (world: ReturnType<typeof workWorld>, id: TaskId) => {
     const index = new BoardIndex([...world.store.cards.values()], MACHINE);
     const parent = stored(world, id);
-    return { held: blockedBy(parent, index, sets), dangling: danglingBy(parent, index, sets) };
+    return { held: blockedBy(parent, index), dangling: danglingBy(parent, index) };
   };
   const finish = (world: ReturnType<typeof workWorld>, id: TaskId, work: Partial<WorkBlock>): void => {
     const child = stored(world, id);

@@ -10,7 +10,7 @@ import {
   mergeGateLines,
 } from '../../../cli/lib/merge-gate.ts';
 import type { BoardGateway } from '../../../cli/lib/ports.ts';
-import { AT, boardTask, DENISHA, directory, laneSet, listing, response, taskResponse } from './fixtures.ts';
+import { AT, boardTask, DENISHA, directory, listing, response, taskResponse } from './fixtures.ts';
 
 const PR = 'https://github.com/kirinnee/ferretry/pull/42';
 const QUEUED =
@@ -44,7 +44,7 @@ describe('queuedLines', () => {
   it("should read the daemon's notes written after the last claim", () => {
     // Arrange
     const history = [
-      event(1, { type: 'created', laneId: 'todo' }),
+      event(1, { type: 'created', laneId: 'new' }),
       daemonNote(2, 'an older note from another claim'),
       event(3, { type: 'file-claimed', path: 'knip.json' }),
       event(4, { type: 'depended', task: { id: 'F18' }, until: 'shipped', actor: { kind: 'daemon' } }),
@@ -60,7 +60,7 @@ describe('queuedLines', () => {
   });
 
   it('should read nothing when the claim clashed with nothing', () => {
-    const history = [event(1, { type: 'created', laneId: 'todo' }), event(2, { type: 'file-claimed', path: 'a.ts' })];
+    const history = [event(1, { type: 'created', laneId: 'new' }), event(2, { type: 'file-claimed', path: 'a.ts' })];
     should(queuedLines({ history })).eql([]);
   });
 });
@@ -108,6 +108,7 @@ describe('checkMergeGate', () => {
   const answer = (overrides: Partial<BoardMergeGateResponse> = {}): BoardMergeGateResponse => ({
     pr: PR,
     unit: [],
+    linking: [],
     waits: [],
     repoWaits: [],
     unreadable: [],
@@ -171,7 +172,7 @@ describe('fy task file prints the queue', () => {
     // Arrange
     const queued = boardTask({
       history: [
-        event(1, { type: 'created', laneId: 'todo' }),
+        event(1, { type: 'created', laneId: 'new' }),
         event(2, { type: 'file-claimed', path: 'knip.json' }),
         daemonNote(3, QUEUED),
       ],
@@ -180,11 +181,11 @@ describe('fy task file prints the queue', () => {
       board: async () => response(),
       card: async () => taskResponse(),
       create: async () => taskResponse(),
-      act: async (): Promise<TaskResponse> => taskResponse(queued, laneSet()),
+      act: async (): Promise<TaskResponse> => taskResponse(queued),
       skip: async () => ({ ferret: DENISHA, skip: { reason: 'x', at: AT } }),
       projects: async () => listing(),
       ferrets: async () => directory,
-      mergeGate: async () => ({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] }),
+      mergeGate: async () => ({ pr: PR, unit: [], linking: [], waits: [], repoWaits: [], unreadable: [] }),
       related: async () => ({ matches: [] }),
     };
     const io = new Io();

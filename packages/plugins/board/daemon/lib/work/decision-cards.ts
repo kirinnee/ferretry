@@ -17,7 +17,7 @@ import {
   kindOfUntil,
   openNonCardBlocks,
 } from '../../../contract/index.ts';
-import { type BoardIndex, type LaneSets, dependencyStatus, taskCategory } from '../board/graph.ts';
+import { type BoardIndex, dependencyStatus } from '../board/graph.ts';
 import { isOwnerDecision } from './blocks.ts';
 import { rankOwnerDecisions } from './decisions.ts';
 import { freedEventOf } from './open.ts';
@@ -51,13 +51,12 @@ const STATE_OF_STAGE: Readonly<Record<string, SchedulerState>> = {
 };
 
 /**
- * What the ranking reads of a task's standing: whether it is FINISHED (done, superseded, dropped, or a legacy task in a closed lane).
+ * What the ranking reads of a task's standing: whether it is FINISHED (done, superseded or dropped).
  * The scheduler's full mapping (E5) owns the other states; ranking looks at nothing else.
  */
-const stateOf = (task: Task, laneSets: LaneSets): SchedulerState => {
+const stateOf = (task: Task): SchedulerState => {
   if (task.dropped !== null) return 'dropped';
-  if (task.work !== undefined) return STATE_OF_STAGE[task.work.stage] ?? 'ready';
-  return taskCategory(task, laneSets) === 'closed' ? 'done' : 'ready';
+  return STATE_OF_STAGE[task.work.stage] ?? 'ready';
 };
 
 const instantOr = (text: string | undefined) => {
@@ -68,7 +67,6 @@ const instantOr = (text: string | undefined) => {
 export const decisionCardsOf = (
   tasks: readonly Task[],
   index: BoardIndex,
-  laneSets: LaneSets,
   agendas: readonly OpenAgenda[],
 ): readonly SchedulerCard[] => {
   const askOf = new Map<TaskId, string>();
@@ -82,7 +80,7 @@ export const decisionCardsOf = (
           kind: kindOfUntil(dependency.until),
           on: dependency.task.id,
           freedBy: freedEventOf(dependency.until, dependency.freedBy),
-          open: dependencyStatus(dependency, index, laneSets) !== 'freed',
+          open: dependencyStatus(dependency, index) !== 'freed',
         }),
       );
     const ask = askOf.get(task.id);
@@ -103,7 +101,7 @@ export const decisionCardsOf = (
       project: task.projectId,
       priority: task.work?.priority ?? null,
       emergency: task.work?.emergency === true,
-      state: stateOf(task, laneSets),
+      state: stateOf(task),
       leaf: index.children(task.id).length === 0,
       deadline: instantOr(task.work?.deadline),
       blocks: [...edges, ...world],
@@ -116,14 +114,13 @@ export const decisionCardsOf = (
 export const rankDecisions = (input: {
   readonly tasks: readonly Task[];
   readonly index: BoardIndex;
-  readonly laneSets: LaneSets;
   readonly agendas: readonly OpenAgenda[];
   /** Keep only the decisions that block a task of this topic, or are asked on it. */
   readonly topic?: string | undefined;
 }): readonly RankedDecisionView[] => {
-  const { tasks, index, laneSets, agendas, topic } = input;
+  const { tasks, index, agendas, topic } = input;
   const byAgenda = new Map(agendas.map(agenda => [`ask:${agenda.id}`, agenda]));
-  const ranked = rankOwnerDecisions(decisionCardsOf(tasks, index, laneSets, agendas));
+  const ranked = rankOwnerDecisions(decisionCardsOf(tasks, index, agendas));
   const views = ranked.map((decision): RankedDecisionView => {
     const agenda = byAgenda.get(decision.key);
     return {

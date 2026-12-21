@@ -9,15 +9,7 @@
 
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef } from 'react';
 import type { BoardModel } from '../lib/board-model.ts';
-import {
-  type LaneStep,
-  keyStep,
-  phoneLanes,
-  shownLane,
-  stepLane,
-  swipeStep,
-  UNPLACED_LANE,
-} from '../lib/board-phone.ts';
+import { type LaneStep, keyStep, phoneLanes, shownLane, stepLane, swipeStep } from '../lib/board-phone.ts';
 import { type BoardGroupOf, groupTaskCount } from '../lib/board-view.ts';
 import { type BoardTaskEnv, PlacedTask, ShowMore } from './board-views.tsx';
 import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
@@ -107,8 +99,7 @@ function PhoneBoard({
     go(step);
   };
 
-  const tasks =
-    shown.id === UNPLACED_LANE ? group.unplaced : (group.lanes.find(lane => lane.id === shown.id)?.cards ?? []);
+  const tasks = group.lanes.find(lane => lane.id === shown.id)?.cards ?? [];
   const shownMore = group.lanes.find(lane => lane.id === shown.id)?.more ?? false;
   const panelId = `${group.key}~panel`;
 

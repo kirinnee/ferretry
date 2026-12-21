@@ -33,7 +33,7 @@ describe('the served model on a live daemon (core half)', () => {
       { kind: 'usage', at: AT, inputTokens: 10, outputTokens: 4, model: 'MiniMax-M3' },
     ]);
 
-    expect(observed).toEqual({ model: 'MiniMax-M3', at: AT });
+    expect(observed).toEqual({ model: 'MiniMax-M3', at: AT, modelAt: AT });
   });
 
   test('a Claude <synthetic> usage record is no evidence', async () => {
@@ -45,6 +45,6 @@ describe('the served model on a live daemon (core half)', () => {
       { kind: 'settings', at: AT, model: 'gpt-6.1-sol', reasoningEffort: 'high', serviceTier: 'priority' },
     ]);
 
-    expect(observed).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: true, at: AT });
+    expect(observed).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: true, at: AT, modelAt: AT });
   });
 });

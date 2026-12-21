@@ -107,7 +107,12 @@ describe('the Voice mode button', () => {
     const state = store.get('ferret-1');
     expect(state.active).toBe(false);
     expect(state.notice).toBe('Installing speech on desk…');
-    expect(state.offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: true });
+    expect(state.offer).toEqual({
+      machine: 'desk',
+      sizeBytes: 698_905_830,
+      installing: true,
+      stale: expect.any(Function),
+    });
     expect(button.disabled).toBe(false);
   });
 
@@ -122,14 +127,24 @@ describe('the Voice mode button', () => {
         : view({ state: 'not_installed', doneBytes: 0 }),
     );
     expect(store.get('ferret-1').notice).toBe('The download stopped. Try again.');
-    expect(store.get('ferret-1').offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: false });
+    expect(store.get('ferret-1').offer).toEqual({
+      machine: 'desk',
+      sizeBytes: 698_905_830,
+      installing: false,
+      stale: expect.any(Function),
+    });
   });
 
   test('D2: an install that is already going is followed, not started a second time', async () => {
     const { calls, store } = await press(async () => view({ state: 'installing', doneBytes: 1 }));
     expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
     expect(store.get('ferret-1').notice).toContain('Installing speech on desk');
-    expect(store.get('ferret-1').offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: true });
+    expect(store.get('ferret-1').offer).toEqual({
+      machine: 'desk',
+      sizeBytes: 698_905_830,
+      installing: true,
+      stale: expect.any(Function),
+    });
   });
 
   test('a machine that cannot be reached leaves a notice that says so, with Retry, and starts NOTHING on this phone', async () => {

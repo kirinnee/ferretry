@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { PROOF_BYTES } from '../../../daemon/lib/tail/line-proof.ts';
 import { MAX_LINE_BYTES, READ_CHUNK_BYTES } from '../../../tail/lib/taps.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
@@ -44,6 +45,6 @@ test('discard progress survives a failed write and a crash inside an unfinished 
     body: string;
   }[];
   expect(rows.map(row => JSON.parse(row.body).text)).toEqual(['gap:too-large', 'text of after-restart']);
-  expect(rig.files.reads.slice(readsBefore).every(read => read.max <= READ_CHUNK_BYTES)).toBe(true);
+  expect(rig.files.reads.slice(readsBefore).every(read => read.max <= READ_CHUNK_BYTES + PROOF_BYTES)).toBe(true);
   await rig.host.stop();
 });

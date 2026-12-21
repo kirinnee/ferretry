@@ -1,6 +1,7 @@
 import { defineEvent, definePort, type FerretId, type TargetRef } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
+import type { EveryTerminalOutcome } from './every-terminal.ts';
 import type { InputRaise, InputRequestId, InputRequestState } from './inputs.ts';
 import type { PhoneApprovalAgentView, PhoneApprovalAsk } from './phone.ts';
 import type { ObserveResult, PushNumberRead } from './targets.ts';
@@ -151,9 +152,32 @@ export interface VaultApi {
     env: Readonly<Record<string, string>>,
     /** Refuse an Anthropic subscription credential for this launch; enforced INSIDE the sealed use path on all resolved variable values. */
     refuseSubscriptionLogin?: boolean,
+    /**
+     * The program this launch runs (the harness's binary). Given, each secret a reference resolves to is asked its own
+     * PROGRAM limit against it, and a refused one refuses the launch (`secret_limited`, with a plain `sentence` naming the
+     * secret and its limit, never a value). `''` is "could not be told": a program-limited secret then fails closed.
+     * Absent: no program is checked (a plugin's own check or tool, which launches no harness).
+     */
+    program?: string,
   ): Promise<
-    Result<ChildEnvironment, { readonly unknown: readonly SecretName[]; readonly code?: 'subscription_login' }>
+    Result<
+      ChildEnvironment,
+      {
+        readonly unknown: readonly SecretName[];
+        readonly code?: 'subscription_login' | 'secret_limited';
+        /** The plain sentence for `secret_limited`. */
+        readonly sentence?: string;
+      }
+    >
   >;
+  /**
+   * A launch's program admission, asked AGAIN just before the harness is started, with the program that will run NOW (the
+   * harness's binary read afresh). A handle admitted for a program (`childEnvironment`'s `program`) is judged for this one by
+   * the same decision and the same limits, BEFORE the handle is opened: a sentence (never a value) says which secret's limit
+   * refuses it; `undefined` = still fine, or nothing was admitted for this handle. `''` is "could not be told".
+   * Present on the Vault's own port; a stand-in that launches nothing need not carry it.
+   */
+  stillAdmitted?(env: ChildEnvironment, program: string): Promise<string | undefined>;
   /**
    * {@link childEnvironment} for ONE command started for `runtime`: besides what the caller may use, the secrets that
    * runtime's profile references (`ProfileSecrets`, Runtimes' answer) are allowed, for this call only; nothing is kept,
@@ -163,6 +187,14 @@ export interface VaultApi {
     runtime: string,
     env: Readonly<Record<string, string>>,
   ): Promise<Result<ChildEnvironment, { readonly unknown: readonly SecretName[] }>>;
+  /**
+   * "IN EVERY TERMINAL" (docs/secrets.md): the secrets the owner marked, as `NAME → value`, for the environment of ONE
+   * terminal or job being opened, resolved afresh and kept by nothing. A marked secret the store no longer holds (or a
+   * store that cannot be read) refuses the whole answer, naming the secret and never a value, so the open is refused.
+   * Additive, and handed to Terminals ALONE (`EVERY_TERMINAL_READER`): it is the third place a value leaves the Vault, and
+   * the one the owner asked for ("all terminals and process should contain it"). Absent for every other needer.
+   */
+  everyTerminalEnvironment?(): Promise<EveryTerminalOutcome>;
   /** Input requests: a ferret raises one, the owner answers on its card. */
   raiseInput(ferret: FerretId, raise: InputRaise): Promise<Result<InputRequestId, string>>;
   cancelInput(ferret: FerretId, id: InputRequestId): Promise<void>;

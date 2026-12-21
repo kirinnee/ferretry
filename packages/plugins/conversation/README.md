@@ -6,7 +6,7 @@ What you say to a ferret and what it says back: the chat, the queue, questions, 
 
 Three pieces keep the chat usable on a slow, lossy phone link: the held tail, and two folders under `app/features/`.
 
-- **The held tail** (`chat/chat-reads.ts`, `chat/chat-refresh.ts`). The transcript tail, the send ledger and the queue are
+- **The conversation log** (`chat/use-conversation-log.ts`, `chat/chat-companions.ts`). Log rows, the send ledger and the queue are
   `keep: true` reads in the app shell's sealed device store. The chat draws them at once on a reopen, under "As of 3:42 PM"
   (Pacific) while they are more than 10 s old and no live read has landed, and the first live read of the tail sends the
   held etag (a `304` when nothing moved). **Display only:** nothing painted from the store is sent again; the outbox is the

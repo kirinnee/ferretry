@@ -2,6 +2,7 @@ import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import { countedPaths, type FileSet, MAX_BUNDLE_BYTES } from '../lib/files.ts';
 import type { ApprovedCopies, Half } from '../lib/ports.ts';
 import { fenced } from './roots.ts';
+import { RootSourceFolders } from './source-folders.ts';
 
 /** Where copies live under the plugin's own `downloads` root: `plugins/<id>/<hash>/…`, and beside each its built halves `<hash>.client.js` and `<hash>.daemon.js`. */
 const BUILT: Readonly<Record<Half, string>> = { client: '.client.js', daemon: '.daemon.js' };
@@ -59,7 +60,12 @@ export class RootApprovedCopies implements ApprovedCopies {
       if (entry.kind === 'directory') await this.#open(`${relative}/${entry.name}`);
   }
 
-  async read(id: string, hash: string): Promise<FileSet | undefined> {
+  async read(id: string, hash: string, options?: { readonly strict: true }): Promise<FileSet | undefined> {
+    if (options?.strict) {
+      const source = await new RootSourceFolders(this.root).read(`${BASE}/${id}/${hash}`, options);
+      if (source?.ok === false) throw new Error(source.reason);
+      return source?.files;
+    }
     const top = fenced(this.root, `${BASE}/${id}/${hash}`);
     if ((await this.root.lstat(top))?.kind !== 'directory') return undefined;
     const files = new Map<string, Uint8Array>();

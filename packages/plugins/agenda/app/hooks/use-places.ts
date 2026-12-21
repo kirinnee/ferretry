@@ -83,14 +83,16 @@ export function useTaskHistory(client: AgendaCall, topic?: string) {
     readonly entries: readonly LogEntry[];
     readonly next: string | null;
     readonly reading: boolean;
-  }>({ entries: [], next: null, reading: true });
+    /** A LATER page could not be read: the continuation is kept and `loadMore` tries it again. */
+    readonly failed: boolean;
+  }>({ entries: [], next: null, reading: true, failed: false });
   const generation = useRef(0);
   const reading = useRef(false);
   const read = useCallback(
     (before: string | undefined) => {
       const mine = before === undefined ? ++generation.current : generation.current;
       reading.current = true;
-      setState(was => ({ ...was, reading: true }));
+      setState(was => ({ ...was, reading: true, failed: false }));
       readTaskHistory(client, {
         ...(topic === undefined ? {} : { topic }),
         ...(before === undefined ? {} : { before }),
@@ -104,13 +106,18 @@ export function useTaskHistory(client: AgendaCall, topic?: string) {
               entries: [...kept, ...page.entries.map((entry, index) => taskEntry(entry, kept.length + index))],
               next: page.next,
               reading: false,
+              failed: false,
             };
           });
         },
         () => {
           if (generation.current !== mine) return;
           reading.current = false;
-          setState(was => ({ ...was, next: null, reading: false }));
+          // The first read of a machine with no board (or one that refuses) is no history. A LATER page that fails is only unread: the
+          // continuation and what was shown stay, so the ordering of what is merged with it holds and the next press tries again.
+          setState(was =>
+            before === undefined ? { ...was, next: null, reading: false } : { ...was, reading: false, failed: true },
+          );
         },
       );
     },
@@ -126,5 +133,5 @@ export function useTaskHistory(client: AgendaCall, topic?: string) {
   const more = useCallback(() => {
     if (next !== null && !reading.current) read(next);
   }, [next, read]);
-  return { entries: state.entries, more: next !== null, loadMore: more, reading: state.reading };
+  return { entries: state.entries, more: next !== null, loadMore: more, reading: state.reading, failed: state.failed };
 }

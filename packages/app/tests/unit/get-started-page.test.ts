@@ -335,7 +335,7 @@ describe('every emitted HTML page starts with the early-arrival script', () => {
   const publicPages = htmlPagesUnder(PUBLIC_DIR).filter(([name]) => !hasOwnPolicy(name, headers));
 
   it('the sources the build emits as served documents all begin with it (a page copied from public/ included)', () => {
-    expect(publicPages.map(([name]) => name)).toContain('oauth/mcp-callback.html');
+    expect(publicPages.map(([name]) => name)).toContain('oauth/mcp-callback/index.html');
     for (const [name, source] of [
       ['index.html', landing],
       ['app/index.html', appPage],

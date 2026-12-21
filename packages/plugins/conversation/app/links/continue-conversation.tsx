@@ -252,7 +252,7 @@ function ContinueConversationBody({
             <FerretLines
               ferret={ferret}
               harness={view.harness}
-              cwd={view.folder}
+              cwd={view.folder ?? view.machineFolder ?? ''}
               lastActivityAt={ferretActivityAt(view)}
               now={at}
             />

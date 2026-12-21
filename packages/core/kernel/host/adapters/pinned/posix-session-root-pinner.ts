@@ -588,7 +588,9 @@ class PosixPinnedRoot implements PinnedRoot {
    * which is the point; the `lstat` only decides which refusal to name.
    */
   private step(parent: number, segment: string, reported: string, rel: string, wantDirectory: boolean): number {
-    const flags = constants.O_RDONLY | constants.O_NOFOLLOW | (wantDirectory ? constants.O_DIRECTORY : 0);
+    // A leaf is opened `O_NONBLOCK`: a FIFO planted there is then opened (and refused as not a file) instead of waiting for a writer for ever.
+    const flags =
+      constants.O_RDONLY | constants.O_NOFOLLOW | (wantDirectory ? constants.O_DIRECTORY : constants.O_NONBLOCK);
     return this.directory.enter(parent, () => {
       try {
         return this.directory.fs.open(segment, flags);

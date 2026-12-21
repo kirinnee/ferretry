@@ -36,6 +36,8 @@ export class NamedSealedDocuments {
   readonly calls: string[] = [];
   failPut = false;
   failIdentity = false;
+  /** While set, a batch read waits for it: the scan is held open and the test decides when it ends. */
+  holdBatch: Promise<void> | undefined;
   open(_own: unknown, _document: unknown) {
     return {
       put: async (name: string, value: string | Uint8Array) => {
@@ -46,6 +48,18 @@ export class NamedSealedDocuments {
       get: async (name: string) => {
         this.calls.push(`get ${name}`);
         return this.values.get(name);
+      },
+      snapshot: async (names: readonly string[], changed: (identity: string) => boolean) => {
+        this.calls.push(`snapshot ${names.length}`);
+        await this.holdBatch;
+        const identity = `names:${[...this.values.keys()].sort().join(', ')}`;
+        if (!changed(identity)) return { identity };
+        return {
+          identity,
+          values: new Map(
+            names.flatMap(name => (this.values.has(name) ? [[name, this.values.get(name)!] as const] : [])),
+          ),
+        };
       },
       getBytes: async (name: string) => {
         const value = this.values.get(name);

@@ -7,8 +7,8 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardError, BoardService } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
-import { boardTask, FakeLanes, world } from '../../support/board.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
+import { boardTask, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const rigs: BoardDbRig[] = [];
@@ -23,7 +23,7 @@ const open = async () => {
   const rig = await boardDbRig();
   rigs.push(rig);
   const service = new BoardService(
-    world({ store: rig.store as never, lanes: new FakeLanes(), serial: new KeyedSerial() }),
+    world({ store: rig.store as never, projects: new FakeProjects(), serial: new KeyedSerial() }),
   );
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   await seed(boardTask({ id: 'F1' }));

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type AcpRecord, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
+import { type AcpRecord, MAX_RECORD_TEXT, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import {
   FRESH_VIEW,
@@ -31,7 +31,34 @@ const chunk = (
   update: { sessionUpdate: kind, content: { type: 'text', text } } as SessionUpdate,
 });
 
+/** An update the agent numbered (`_meta` seq). */
+const numbered = (text: string, seq: number): SessionEvent => ({ ...(chunk(text) as object), seq }) as SessionEvent;
+
+describe('the live readout when the conversation log cannot be written', () => {
+  test('the status says so, ahead of the tool, and the look changes', () => {
+    const view = { ...FRESH_VIEW, tool: 'Read soil' };
+    const quiet = lookOf(view, undefined, text => text);
+    const failing = lookOf(view, undefined, text => text, 'ENOSPC');
+    expect(quiet.status).toBe('Read soil');
+    expect(failing.status).toBe('conversation log not written: ENOSPC');
+    expect(failing.frame).not.toBe(quiet.frame);
+  });
+});
+
 describe('the session fold', () => {
+  test('a merged message over the most one record holds is still ONE record here: it is masked whole, and only then split by the file', () => {
+    const big = `${'a'.repeat(MAX_RECORD_TEXT - 1)}😀${'b'.repeat(MAX_RECORD_TEXT + 7)}`;
+    const { records } = fold([
+      { t: 'prompt-sent', at: AT, text: 'q' },
+      numbered(big.slice(0, 300_000), 4),
+      numbered(big.slice(300_000), 5),
+      { t: 'prompt-ended', at: AT, stopReason: 'end_turn' },
+    ]);
+    const said = records.filter(record => record.kind === 'assistant');
+    expect(said.map(record => [(record as { text: string }).text, record.seq])).toEqual([[big, 5]]);
+    expect(records.map(record => record.kind)).toEqual(['user', 'turn', 'assistant', 'turn']);
+  });
+
   test('chunks of one message are one record, written when the message ends, and a thought is its own', () => {
     const { records } = fold([
       { t: 'prompt-sent', at: AT, text: 'q' },

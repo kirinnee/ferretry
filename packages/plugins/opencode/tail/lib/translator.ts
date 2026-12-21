@@ -49,8 +49,9 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
   const held: RowsCursor = decodeCursor(cursor) ?? EMPTY_CURSOR;
   const seen = new Map(held.seen);
   const open = new Set(held.open);
-  const done = new Set(held.done);
-  const doneOrder = [...held.done];
+  /** The record ids written, in order, with the time of the row each came from. */
+  const doneOrder: [string, number][] = held.done.map(([id, at]) => [id, at]);
+  const done = new Set(doneOrder.map(([id]) => id));
   let skipped = held.skipped;
 
   // A row already read at the newest time is dropped, unless its message is open: those are read again whole, because a part can
@@ -87,10 +88,11 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
   const proofs: SendProof[] = [];
   const nextOpen: string[] = held.open.filter(id => !groups.has(id));
   let usage: UsageValue | undefined;
-  const write = (record: UnifiedRecord): void => {
+  let usageAt = held.usageAt;
+  const write = (record: UnifiedRecord, at: number): void => {
     if (done.has(record.recordId)) return;
     done.add(record.recordId);
-    doneOrder.push(record.recordId);
+    doneOrder.push([record.recordId, at]);
     records.push(record);
   };
 
@@ -111,8 +113,10 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
         if (isNew(row)) skipped += 1;
         continue;
       }
-      if (!done.has(read.record.recordId)) proofs.push({ key: row.id, recordId: row.id, via: 'transcript' });
-      write(read.record);
+      // A proof is given once: by the id, and by the floor when the id has left `done` (an overlap read of a row long since proved).
+      if (!done.has(read.record.recordId) && row.timeUpdated > held.floor)
+        proofs.push({ key: row.id, recordId: row.id, via: 'transcript' });
+      write(read.record, row.timeUpdated);
       continue;
     }
     // A turn's end (`idle`) carries the outcome the session row says too; an error has no record kind yet (a declared gap).
@@ -142,23 +146,30 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
         if (isNew(part)) skipped += 1;
         continue;
       }
-      for (const record of made) write(record);
+      for (const record of made) write(record, part.timeUpdated);
     }
     if (!ended) nextOpen.push(group.id);
-    else if (assistant?.tokens !== undefined && !done.has(`${group.id}:usage`)) {
+    else if (assistant?.tokens !== undefined && !done.has(`${group.id}:usage`) && row !== undefined) {
       done.add(`${group.id}:usage`);
-      doneOrder.push(`${group.id}:usage`);
-      usage = {
-        inputTokens: assistant.tokens.input,
-        outputTokens: assistant.tokens.output,
-        at: instantFromEpochMs(assistant.completed ?? assistant.created),
-      };
+      doneOrder.push([`${group.id}:usage`, row.timeUpdated]);
+      const finished = assistant.completed ?? assistant.created;
+      // The usage register never moves back: a finished message older than the one it last told (or at or below the floor) is not news.
+      if (row.timeUpdated > held.floor && finished >= usageAt) {
+        usageAt = finished;
+        usage = {
+          inputTokens: assistant.tokens.input,
+          outputTokens: assistant.tokens.output,
+          at: instantFromEpochMs(finished),
+        };
+      }
     }
   }
 
   const registers: RegisterOp[] = [];
   let turn = held.turn;
-  const now = session === undefined ? undefined : turnOf(session);
+  // The turn never goes back either: a session row older than the one last applied says nothing new.
+  const newer = session !== undefined && session.timeUpdated >= held.sessionAt ? session : undefined;
+  const now = newer === undefined ? undefined : turnOf(newer);
   if (now !== undefined && now.key !== held.turn) {
     turn = now.key;
     registers.push({
@@ -172,6 +183,12 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
   }
   if (usage !== undefined) registers.push({ register: 'usage', value: usage });
 
+  // The ids that leave `done` leave a floor behind: the newest time of the rows they came from.
+  const kept = doneOrder.slice(-MAX_DONE);
+  const floor = doneOrder
+    .slice(0, doneOrder.length - kept.length)
+    .reduce((top, [, at]) => Math.max(top, at), held.floor);
+
   return {
     records,
     registers,
@@ -181,7 +198,10 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
       mark,
       seen: nextSeen,
       open: nextOpen.slice(-MAX_OPEN),
-      done: doneOrder.slice(-MAX_DONE),
+      done: kept,
+      floor,
+      usageAt,
+      sessionAt: newer === undefined ? held.sessionAt : newer.timeUpdated,
       ...(turn === undefined ? {} : { turn }),
       skipped,
     }),

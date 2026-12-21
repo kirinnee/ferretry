@@ -238,6 +238,46 @@ describe('a spawning run', () => {
       'the lesson miner could not start: no capacity',
     );
   });
+
+  it.each(
+    [false, true].flatMap(prior =>
+      ['The disk is nearly full; try again in a few minutes.', 'no runner plugin is on'].map(
+        reason => [prior, reason] as const,
+      ),
+    ),
+  )('runner unavailable preserves the batch for retry (previous progress=%s, reason=%s)', async (prior, reason) => {
+    await spoken('f-a');
+    const before = prior
+      ? {
+          watermarkAt: '2026-11-08T09:00:00.000Z',
+          watermarkId: 'earlier',
+          lastRunAt: '2026-11-08T09:00:00.000Z',
+          lastRunId: 'previous-run',
+          lastSpawnAt: '2026-11-08T09:00:00.000Z',
+        }
+      : {};
+    await world.store.saveState(before);
+    const refusing = {
+      get: world.ferrets.get.bind(world.ferrets),
+      list: world.ferrets.list.bind(world.ferrets),
+      stop: world.ferrets.stop.bind(world.ferrets),
+      start: async () => {
+        await world.store.saveState({ ...(await world.store.loadState()), runningRunId: 'other-work' });
+        return {
+          ok: false as const,
+          error: { code: 'runner_unavailable' as const, reason },
+        };
+      },
+    };
+    await expect(minerWith({ ferrets: refusing }).run(true)).rejects.toMatchObject({
+      status: 503,
+      code: 'runner_unavailable',
+      message: reason,
+    });
+    expect(await world.store.loadState()).toEqual({ ...before, runningRunId: 'other-work' });
+    expect((await minerWith().run(true)).ferretsScanned).toBe(1);
+    expect((await world.store.loadState()).watermarkId).toBe('f-a');
+  });
 });
 
 describe('an ingest-only run', () => {

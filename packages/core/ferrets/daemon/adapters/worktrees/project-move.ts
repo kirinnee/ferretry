@@ -137,6 +137,7 @@ export class ProjectWorktreeMoves {
       entry => idOf(entry) === request.worktreeId && entry.removedAt === undefined,
     );
     if (record === undefined) refuse('that tracked worktree does not belong to this project');
+    if (record.trash !== undefined) refuse('restore retained trash before moving this checkout');
     const { recorded } = await this.projectHost(request.project, record.commonDir);
     // Imports authorize reads only. Mutations use exactly the managed create/remove host's existing work/worktrees roots.
     const host = this.#writeHost();
@@ -214,6 +215,7 @@ export class ProjectWorktreeMoves {
     managedRoot: string,
     terminals: readonly string[] | undefined,
   ): string | undefined {
+    if (record?.trash !== undefined) return 'Restore retained trash before moving this checkout.';
     if (row.main || row.bare) return 'The main checkout cannot move.';
     if (isWithinDirectory(row.path, project.folder))
       return 'This is the registered project folder; move another linked checkout.';

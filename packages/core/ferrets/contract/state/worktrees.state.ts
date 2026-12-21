@@ -10,6 +10,17 @@ const AdoptionIdentitySchema = z.strictObject({
 });
 
 export const ManagedWorktreeRecordSchema = z.strictObject({
+  trash: z
+    .strictObject({
+      phase: z.enum(['moving', 'held', 'restoring', 'purging']),
+      trashedAt: z.string().datetime(),
+      head: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u),
+      identity: AdoptionIdentitySchema.extend({
+        checkoutRemoved: z.literal(true).optional(),
+        metadataCleanupStarted: z.literal(true).optional(),
+      }),
+    })
+    .optional(),
   version: z.literal(1),
   origin: z.enum(['managed', 'adopted']).optional(),
   adoptionIdentity: AdoptionIdentitySchema.optional(),

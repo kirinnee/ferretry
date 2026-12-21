@@ -775,3 +775,16 @@ describe('filters and paging', () => {
     expect(zero.rows).toHaveLength(TRIGGERS_PAGE);
   });
 });
+
+it.each(['unknown', 'refused'] as const)(
+  'E: Activity keeps %s recovery separate from a failed or completed act',
+  kind => {
+    const detail =
+      kind === 'unknown' ? 'Unknown restart outcome: no acknowledgement.' : 'Refused resume: login unavailable.';
+    const row = only({
+      actions: [wardenAction({ action: 'restart', outcome: kind === 'unknown' ? 'failed' : 'held', detail })],
+    });
+    expect(row.result.label).toBe(kind === 'unknown' ? 'Unknown' : 'Refused');
+    expect(row.result.note).toBe(detail);
+  },
+);

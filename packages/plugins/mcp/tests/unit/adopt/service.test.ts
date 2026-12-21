@@ -293,6 +293,16 @@ describe('adopting a server into every ferret', () => {
     expect(state.writes).toEqual([]);
   });
 
+  test('a name held by the same address with a / at the end is another server, so nothing is written', async () => {
+    const { service, state } = world({ servers: [repoServer(address('web', 'https://mcp.example.test/mcp'))] });
+    state.items.set('web', { url: 'https://mcp.example.test/mcp/', everywhere: true });
+
+    const taken = await refusalOf(service.adopt({ id: await idOf(service, 'web'), layer: 'global' }, OWNER));
+
+    expect(taken.code).toBe('mcp_name_taken');
+    expect(state.writes).toEqual([]);
+  });
+
   test.each([
     ['its address asks for a sign-in', 'oauth', {}, { auth: 'oauth' }],
     ['the file names a client', 'open', { oauth: { clientId: 'c1' } }, { auth: 'oauth', oauth: { clientId: 'c1' } }],

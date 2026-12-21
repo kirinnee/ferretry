@@ -86,20 +86,22 @@ export function WhatChanged({
   readonly runtime: AgendaRuntime;
   readonly kind: ChangeKind;
   readonly id: string;
-  /** Anything that moves when the object is rewritten (its row's time): the control looks again. */
+  /** The ask's version (it moves on EVERY rewrite, premise-only ones too): the control looks again and a diff already open closes. */
   readonly version?: string;
 }) {
   const { client } = runtime;
   const subject = `${kind}:${id}`;
   const [stamp, setStamp] = useState<Stamp>({ kind: 'reading' });
   const [opened, setOpened] = useState<Opened>({ kind: 'closed' });
-  const [of, setOf] = useState(subject);
-  const current = useRef(subject);
-  current.current = subject;
-  if (of !== subject) {
+  const [of, setOf] = useState({ subject, version });
+  const identity = `${subject}@${version ?? ''}`;
+  const current = useRef(identity);
+  current.current = identity;
+  if (of.subject !== subject || of.version !== version) {
     // Another object: nothing read for the last one is true here (state set while rendering re-renders before anything is drawn).
-    setOf(subject);
-    setStamp({ kind: 'reading' });
+    // The same object rewritten: the diff that is open (or being read) is of the version it replaced, so it closes; the stamp is read again.
+    setOf({ subject, version });
+    if (of.subject !== subject) setStamp({ kind: 'reading' });
     setOpened({ kind: 'closed' });
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is the re-read signal
@@ -117,7 +119,7 @@ export function WhatChanged({
   const show = opened.kind !== 'closed';
   const open = (): void => {
     setOpened({ kind: 'reading' });
-    const asked = subject;
+    const asked = identity;
     const stale = (): boolean => current.current !== asked;
     readChanges(client, kind, id).then(
       read => stale() || setOpened(read === undefined ? { kind: 'closed' } : { kind: 'ready', read }),

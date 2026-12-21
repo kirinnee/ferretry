@@ -7,6 +7,8 @@
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState } from 'react';
 import { LiveDraftBubbles } from '../../../../app/components/live-draft.tsx';
+import { RejectedChips } from '../../../../app/features/speaker-lock/rejected-chips.tsx';
+import '../../../support/app/hold-chips.ts';
 import { attachClaimSender } from '../../../../app/features/speaker-lock/claim.ts';
 import type { LiveDraft } from '../../../../app/lib/voice-mode/draft.ts';
 
@@ -37,7 +39,8 @@ function Scene() {
       style={{ margin: '0 auto', maxWidth: 720, padding: 16, display: 'flex', flexDirection: 'column' }}
     >
       <p style={{ margin: '0 0 12px' }}>Ferret: I fixed the login redirect. Anything else?</p>
-      <LiveDraftBubbles drafts={drafts} ferretId="ferret-1" rows={[]} />
+      <LiveDraftBubbles drafts={drafts} rows={[]} />
+      <RejectedChips drafts={drafts} ferretId="ferret-1" />
       <textarea aria-label="Message" data-fake-composer="" defaultValue="" style={{ width: '100%' }} />
     </main>
   );

@@ -28,7 +28,7 @@ describe('public/_redirects app routes', () => {
   });
 
   it('keeps the MCP callback and the landing fallback after the app routes', () => {
-    expect(rules.slice(-2)).toEqual(['/oauth/mcp-callback/* /oauth/mcp-callback.html 200', '/* /index.html 200']);
+    expect(rules.slice(-2)).toEqual(['/oauth/mcp-callback/* /oauth/mcp-callback/ 200', '/* /index.html 200']);
     expect(rules.slice(0, APP_ROUTES.length)).toEqual(APP_ROUTES.map(route => `${route} /app/ 200`));
   });
 

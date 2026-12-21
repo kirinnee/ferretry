@@ -19,6 +19,7 @@ import {
   PROFILE_TARGETS_WARNING,
   parseFrom,
   parseTo,
+  toText,
 } from '../../../../cli/lib/copy/controller.ts';
 import type { CopyPorts, ICopyGateway } from '../../../../cli/lib/copy/ports.ts';
 import { OWNER_COMMAND_REFUSAL, parseLifetime } from '../../../../cli/lib/shared.ts';
@@ -224,6 +225,9 @@ describe('fy copy', () => {
     should(parseFrom('browser:https://github.com')).eql({ kind: 'browser', origin: 'https://github.com' });
     should(parseFrom('clipboard:https://x.dev:8443')).eql({ kind: 'clipboard', origin: 'https://x.dev:8443' });
     should(parseTo('secret:VERCEL_TOKEN')).eql({ kind: 'secret', name: 'VERCEL_TOKEN' });
+    should(toText({ kind: 'secret', name: 'TOKEN', scope: 'project', scopeId: 'shop' })).equal(
+      'secret:TOKEN@project:shop',
+    );
     should(parseTo('browser:https://vercel.com')).eql({ kind: 'browser', origin: 'https://vercel.com' });
     should(() => parseFrom('shell:gh')).throw(/--from "shell:gh"/u);
     should(() => parseTo('terminal:/bin/sh')).throw(/--to/u);

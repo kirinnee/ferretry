@@ -456,6 +456,7 @@ describe('ClaudeHarness', () => {
         '.claude.json',
         'CLAUDE.md',
         'conversation.json',
+        'keybindings.json',
         'launch-settings.json',
         'mcp.json',
         'settings.json',
@@ -791,7 +792,7 @@ describe('ClaudeHarness', () => {
     const plan = await harness.prepareHome(spec({ effort: 'high' }));
 
     expect(plan.files.every(path => path.startsWith(`${HOME}/`))).toBe(true);
-    expect(plan.files.length).toBe(5);
+    expect(plan.files.length).toBe(6);
     expect(await readFile(join(HOME, 'CLAUDE.md'), 'utf8')).toContain('Be brief.');
   });
 
@@ -931,7 +932,7 @@ describe('ClaudeHarness', () => {
       await harness.prepareHome(spec());
       const plan = await harness.prepareHome(spec());
       expect(plan.files as readonly string[]).not.toContain(claudeJson());
-      expect(plan.files.length).toBe(4);
+      expect(plan.files.length).toBe(5);
     });
 
     test('a .claude.json that is not JSON is left as it is, and the approvals read then answers unreadable', async () => {

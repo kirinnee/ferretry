@@ -7,7 +7,8 @@
  *  - one sentence that keeps EVERY reason, each once and in the rule's own order, deadline first when it is there: a trip for the
  *    round cap and the deadline together must still name the deadline (C r2-gpt, C r2 #7);
  *  - the ONE Inbox item that offers the owner the four choices, under a key that names the task, the run and the round, so a retry or
- *    a restart raises it once.
+ *    a restart raises it once. A stalled task is HELD for the owner: the item says that the answer records the choice and that
+ *    `fy task stage <task> work` frees the task before more rounds can start (the real command, with the real task id).
  */
 import { BREAKER_MESSAGES, type BreakerReason, type BreakerTrip, type OwnerChoice } from '../../../contract/index.ts';
 
@@ -40,6 +41,10 @@ export const CHOICE_WORDS: Readonly<Record<OwnerChoice, { readonly label: string
     description: 'Stop the work and close the task.',
   },
 };
+
+/** How the owner lifts the hold a stalled trip puts on the task: the answer records the choice, this command frees the task. */
+export const liftHoldWords = (task: string): string =>
+  `Your answer records your choice; to free the task for more rounds run \`fy task stage ${task} work\` first (until then it stays stalled and no round can start).`;
 
 /** The trip as the Board and the owner read it. Total on a parsed trip. */
 export const tripOutcome = (trip: BreakerTrip): TripOutcome => {
@@ -78,7 +83,7 @@ export const tripAsk = (input: {
   task: input.task,
   key: `loops.trip:${input.task}:g${String(input.generation)}:${String(input.round)}`,
   title: `${input.task} stopped ${stoppedWhen(input.round)}`,
-  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.`,
+  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.${input.outcome.stage === 'stalled' ? ` ${liftHoldWords(input.task)}` : ''}`,
   context: `Reasons: ${input.outcome.reasons.join(', ')}. The task is ${input.outcome.stage}. Read the rounds with \`fy round show ${input.task}\`.`,
   options: input.choices.map(choice => ({ choice, ...CHOICE_WORDS[choice] })),
 });

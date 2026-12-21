@@ -17,7 +17,6 @@ import {
   WardenReviveService,
   type WardenSessionView,
 } from '../../daemon/lib/index.ts';
-import { lanes, PROJECT } from '../support/board.ts';
 import { taskView } from './board-fixtures.ts';
 
 const NOW = Date.parse('2026-10-30T12:00:00.000Z');
@@ -1197,7 +1196,7 @@ describe('the circuit breaker', () => {
 });
 
 describe('the card a revived ferret carries on', () => {
-  const task: WardenFocusTask = { task: taskView({ title: 'Ship the thing' }), laneSet: lanes(PROJECT) };
+  const task: WardenFocusTask = { task: taskView({ title: 'Ship the thing' }) };
 
   it('should hand an auto ferret its focus card with the notice', async () => {
     // Arrange

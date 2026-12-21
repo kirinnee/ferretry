@@ -25,7 +25,7 @@ import type { LaunchStepRegistrar } from '../lib/ferrets/launch-steps.ts';
 import type { FerretsService } from '../lib/ferrets/service.ts';
 import type { ReservationStore } from '../lib/ferrets/reservations.ts';
 import type { StartGate } from '../lib/ferrets/start-gate.ts';
-import type { LaunchInstructionSectionId } from '../lib/protocol/session.ts';
+import type { OutdatedReason } from '../../contract/index.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { StateHomeLaunchReach } from '../lib/route-security/state-home.ts';
 import type { RelocationFence } from './relocation-source.feature.ts';
@@ -60,10 +60,14 @@ export interface FeatureContribution {
  * of use, never at registration (the service's ports call them lazily).
  */
 export interface LateBindings {
+  /** Releases a stopped or removed ferret's draft boundary and pending readers (the events feature). */
+  forgetReplyDraft?: (ferret: FerretId) => void;
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */
   tailLook?: (ferret: FerretId, look: RunnerLook) => void;
+  /** The process that runs a ferret's harness now, from the harness seam (the composition, which owns the service): the Tail's process proof reads it on both sides of a fence. */
+  processIdentity?: (ferret: FerretId) => Promise<string | undefined>;
   /** Opens once the auto-resume boot pass has closed its recorder; the turn watch's vanished-pane observers wait on it. */
   bootPass?: BootPassGate;
   /** Gate revoked this linked host (the remote-machines feature). */
@@ -119,6 +123,8 @@ export interface FerretsContext {
   readonly pinClock: { readonly now: () => string };
   /** The transcript through the harness that wrote it (the turn fold and both stream sources read it). */
   readonly transcripts: HarnessTranscript;
+  /** The current conversation-log head, captured before a live draft is sampled. */
+  readonly tailHead?: (ferret: FerretId) => import('../../contract/index.ts').TailVersion | undefined;
   /** The registry edge the state document's lifecycle status follows, and the ended ferret's environment file removal. */
   readonly followStatus: (ferret: FerretId, state: FerretSummary['state'], cause: 'lifecycle' | 'reconcile') => void;
   readonly removeEnvironment: (ferret: FerretId) => void;
@@ -134,7 +140,7 @@ export interface FerretsContext {
   readonly linkChanged: (ferret: FerretId) => void;
   /** What a launch now would tell a running ferret, against what its own launch told it. */
   readonly outdated: {
-    readonly sections: (ferret: FerretId) => Promise<readonly LaunchInstructionSectionId[]>;
+    readonly reasons: (ferret: FerretId) => Promise<readonly OutdatedReason[]>;
     readonly marks: OutdatedMark;
   };
   /** The lineage index's durable half: the archive pass reads the ferrets that are due from it by end time. */

@@ -470,7 +470,7 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and com
       autoCompactWindow?: number;
       env?: Record<string, string>;
     };
-  const publish = (h: TestHost, compactAt: unknown) =>
+  const publish = (h: TestHost, compactAt: unknown, context: number | null = 1_000_000) =>
     h.putRoot(
       'fleet',
       'manifest.json',
@@ -480,7 +480,7 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and com
           {
             ...manifest.accounts[0],
             compactAt,
-            models: [{ id: 'm', displayName: 'M', available: true, context: 1_000_000 }],
+            models: [{ id: 'm', displayName: 'M', available: true, ...(context === null ? {} : { context }) }],
           },
         ],
       }),
@@ -502,7 +502,7 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and com
     await h.stop();
   });
 
-  test('compactAt auto adds no compaction setting', async () => {
+  test('compactAt auto on a model KNOWN to hold 1M writes the 1M window, so Claude’s 400k autocompact screen never appears', async () => {
     const runner = new RecordingRunner();
     const h = await boot(runner);
     publish(h, 'auto');
@@ -510,9 +510,24 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and com
     const result = await row.drive(h, runner, `auto-${randomUUID()}`, async () => undefined);
 
     expect(result.status).toBeLessThan(300);
-    expect(overlay(h, result.ferret as string).autoCompactWindow).toBeUndefined();
+    expect(overlay(h, result.ferret as string).autoCompactWindow).toBe(1_000_000);
     await h.stop();
   });
+
+  test.each([200_000, null])(
+    'compactAt auto on a model whose window is %p (below 1M or unstated) adds no compaction setting: no window larger than the model can hold',
+    async context => {
+      const runner = new RecordingRunner();
+      const h = await boot(runner);
+      publish(h, 'auto', context);
+
+      const result = await row.drive(h, runner, `auto-small-${randomUUID()}`, async () => undefined);
+
+      expect(result.status).toBeLessThan(300);
+      expect(overlay(h, result.ferret as string).autoCompactWindow).toBeUndefined();
+      await h.stop();
+    },
+  );
 });
 
 describe.each(LAUNCHING.map(row => [row.name, row] as const))(
@@ -585,8 +600,15 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
       expect(await run(200_000, 1_000_000, { compactAt: 300_000 })).toBe(300_000);
     });
 
-    test('a ferret’s own Auto suppresses a numeric account default', async () => {
-      expect(await run(200_000, 1_000_000, { compactAt: 'auto' })).toBeUndefined();
+    test('a ferret’s own Auto suppresses a numeric account default: a model known to hold 1M gets the 1M window, any other nothing', async () => {
+      expect(await run(200_000, 1_000_000, { compactAt: 'auto' })).toBe(1_000_000);
+      expect(await run(200_000, 200_000, { compactAt: 'auto' })).toBeUndefined();
+    });
+
+    test('an account default of auto on a model known to hold 1M writes the 1M window (the 400k screen); on a smaller or unstated window nothing', async () => {
+      expect(await run('auto', 1_000_000)).toBe(1_000_000);
+      expect(await run('auto', 128_000)).toBeUndefined();
+      expect(await run('auto', undefined)).toBeUndefined();
     });
 
     if (row.name === 'revive') {

@@ -99,49 +99,19 @@ export async function updateRegistry(
   });
 }
 
-/** What this machine says it can do with registries. */
-export interface RegistryFeatures {
-  /** The item table, the default registry and add-existing (`registries.items.1`). */
-  readonly items: boolean;
-  /** One-tap Add and its Undo (`registries.quick-add.1`). */
-  readonly quickAdd: boolean;
-  /** Versions you can read and compare (`registries.versions.1`). */
-  readonly versions: boolean;
-  /** Make a version current, retire and unretire (`registries.versions.2`). */
-  readonly versions2: boolean;
-}
-
-/** Every daemon of this build serves every registry route (no version negotiation). */
-export const ALL_REGISTRY_FEATURES: RegistryFeatures = { items: true, quickAdd: true, versions: true, versions2: true };
-
-export const NO_REGISTRY_FEATURES: RegistryFeatures = {
-  items: false,
-  quickAdd: false,
-  versions: false,
-  versions2: false,
-};
-
-/**
- * Reads the machine's advertised features. A machine that cannot be asked offers nothing, so an app that
- * ships before its daemon keeps today's behaviour.
- */
-export function readRegistryFeatures(_client: RegistryClient): Promise<RegistryFeatures> {
-  return Promise.resolve(ALL_REGISTRY_FEATURES);
-}
-
-/** Every skill and MCP server this machine shares, once, with the registries that list it. Needs `registries.items.1`. */
+/** Every skill and MCP server this machine shares, once, with the registries that list it. */
 export async function listSharedItems(client: RegistryClient): Promise<OwnedSharedItemList> {
   return await client.request(REGISTRY_ITEMS_PATH, OwnedSharedItemListSchema);
 }
 
 const itemPath = (itemId: string): string => `${REGISTRY_ITEMS_PATH}/${encodeURIComponent(itemId)}`;
 
-/** One shared item with every version it keeps and the registries that list it. Needs `registries.items.1`. */
+/** One shared item with every version it keeps and the registries that list it. */
 export async function getSharedItem(client: RegistryClient, itemId: string): Promise<OwnedSharedItem> {
   return await client.request(itemPath(itemId), OwnedSharedItemSchema);
 }
 
-/** What a person would read differently in version `to` than in `from`. Needs `registries.versions.1`. */
+/** What a person would read differently in version `to` than in `from`. */
 export async function readItemChanges(
   client: RegistryClient,
   itemId: string,
@@ -154,7 +124,7 @@ export async function readItemChanges(
   );
 }
 
-/** Makes a kept version the one every live registry serves, only if `from` is still current. Needs `registries.versions.2`. */
+/** Makes a kept version the one every live registry serves, only if `from` is still current. */
 export async function makeVersionCurrent(
   client: RegistryClient,
   itemId: string,
@@ -167,7 +137,7 @@ export async function makeVersionCurrent(
   });
 }
 
-/** Retires a version (it stops being offered) or brings it back. Needs `registries.versions.2`. */
+/** Retires a version (it stops being offered) or brings it back. */
 export async function setVersionRetired(
   client: RegistryClient,
   itemId: string,
@@ -180,7 +150,7 @@ export async function setVersionRetired(
   });
 }
 
-/** Makes this registry the default, where one tap adds. Changes no manifest. Needs `registries.items.1`. */
+/** Makes this registry the default, where one tap adds. Changes no manifest. */
 export async function makeDefault(client: RegistryClient, registryId: string): Promise<OwnedRegistry> {
   return await updateRegistry(client, registryId, { role: 'default' });
 }
@@ -188,7 +158,7 @@ export async function makeDefault(client: RegistryClient, registryId: string): P
 /**
  * One tap: the daemon reads the source once and either lists it in the default registry (`added`, with an Undo),
  * finds it there (`already`), or writes nothing and hands back what a person must read (`review`).
- * Needs `registries.quick-add.1`.
+ *
  */
 export async function quickAdd(client: RegistryClient, request: QuickAddRequest): Promise<QuickAddAnswer> {
   return await client.request(QUICK_ADD_PATH, QuickAddAnswerSchema, {
@@ -221,7 +191,7 @@ export async function previewRegistryItem(
   });
 }
 
-/** An item this machine already shares, put in another registry at the version that was reviewed. Needs `registries.items.1`. */
+/** An item this machine already shares, put in another registry at the version that was reviewed. */
 export async function addExistingItem(
   client: RegistryClient,
   registryId: string,

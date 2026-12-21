@@ -8,6 +8,7 @@
  */
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { WithSlotPanels } from '@ferretry/app/testing/settings-shell';
+import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
@@ -23,6 +24,23 @@ world.topic = topicRead({
     summary(2, { title: 'Ship the topic page this week?', urgency: 3, at: '2026-12-18T08:00:00.000Z' }),
     summary(3, { title: 'Which colour is the health line?', at: '2026-12-18T09:00:00.000Z' }),
     summary(4, { title: 'Old question', state: 'answered', at: '2026-12-10T09:00:00.000Z' }),
+    // The yes to a spec, closed by Board when the spec was approved: Asks keeps it in the dismissed state, the Log must say "approved".
+    summary(6, {
+      title: 'Approve the spec of Pick the colour',
+      state: 'dismissed',
+      closeReason: 'approved',
+      at: '2026-12-08T09:00:00.000Z',
+      closedAt: '2026-12-09T08:00:00.000Z',
+    }),
+    // The owner's own Not now on a spec: Asks keeps it answered (his answer), Board says what came of it; the Log must not say "answered".
+    summary(7, {
+      title: 'Approve the spec of Park the badge work',
+      state: 'answered',
+      closeReason: 'not-now',
+      at: '2026-12-08T06:00:00.000Z',
+      closedAt: '2026-12-09T07:00:00.000Z',
+    }),
+    summary(5, { title: 'Approve the spec of Write the topic page spec', at: '2026-12-18T10:30:00.000Z' }),
   ],
 });
 world.agendas = {
@@ -31,9 +49,48 @@ world.agendas = {
       title: 'Ship the topic page this week?',
       premise: 'p',
       whereWeAre: 'The page is built and waits for a look.',
+      links: { tasks: [] },
     },
   }),
   A3: openAgenda(3),
+  // The agenda a spec raises: about the task F1, with the three options Board writes; Board's panel claims Approve.
+  A5: openAgenda(5, {
+    agenda: {
+      title: 'Approve the spec of Write the topic page spec',
+      premise: 'p',
+      whereWeAre: 'F1 waits at spec version 2: nothing starts until you say yes.',
+      links: { tasks: ['F1'] },
+    },
+    action: {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve', detail: 'The spec is right: start the work.' },
+        { id: 'change', label: 'Change', detail: 'It needs changes.' },
+        { id: 'not-now', label: 'Not now', detail: 'Park the task.' },
+      ],
+      recommended: 'approve',
+      why: 'Approve starts the work when you say yes.',
+    } as never,
+  }),
+};
+// What the tasks did on this topic (Board's one history read), newest first, beside the ended agenda above.
+world.history[''] = {
+  entries: [
+    { task: 'F2', title: 'Build the Tasks tab', at: '2026-12-18T11:00:00.000Z', text: 'moved from spec to work' },
+    {
+      task: 'F1',
+      title: 'Write the topic page spec',
+      at: '2026-12-18T10:45:00.000Z',
+      text: 'spec version 2 approved by the owner',
+    },
+    {
+      task: 'F3',
+      title: 'Draw the tree under its parent, with a long title that wraps on a phone',
+      at: '2026-12-17T09:00:00.000Z',
+      text: 'opened a pull request #3991',
+    },
+  ],
+  next: null,
 };
 world.ranking = {
   decisions: [
@@ -101,9 +158,32 @@ const Health = () => (
 
 const view = (draw: () => React.ReactNode) => (): React.ReactNode => draw();
 
+/** Board's spec gate on a Decisions row, in the markup and classes the real panel uses (it claims the agenda's own Approve). */
+const SpecGate = ({ claim }: { readonly claim?: (ids: readonly string[]) => void }) => {
+  useEffect(() => claim?.(['approve']), [claim]);
+  return (
+    <div className="fy-board-spec-gate" data-spec-gate="F1">
+      <p className="fy-board-topic__muted">Spec version 2 of &F1</p>
+      <div className="fy-work-approve">
+        <button className="kt-btn" data-variant="primary" type="button">
+          Approve version 2
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const slots = {
   'agenda.topic-tasks': [{ plugin: 'board', id: 'topic-tasks', view: view(() => <Tasks />) }],
   'agenda.topic-health': [{ plugin: 'board', id: 'topic-health', view: view(() => <Health />) }],
+  'agenda.decision-action': [
+    {
+      plugin: 'board',
+      id: 'decision-action',
+      view: (props: { readonly agenda?: string; readonly claim?: (ids: readonly string[]) => void }) =>
+        props.agenda === 'A5' ? <SpecGate claim={props.claim} /> : null,
+    },
+  ],
 };
 
 const root = document.getElementById('root');

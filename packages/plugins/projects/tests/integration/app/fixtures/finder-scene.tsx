@@ -77,6 +77,8 @@ const calls: Recorded[] = [];
 const client = {
   call: async <Answer,>(route: string, init?: { query?: Record<string, string> }): Promise<Answer> => {
     calls.push({ route, query: init?.query });
+    // The folder is there: Start waits for it to be confirmed.
+    if (route === 'GET /v1/projects/:id/folder') return { present: true } as Answer;
     if (route === 'GET /v1/projects') return [PROJECT] as Answer;
     if (route === 'GET /v1/ferrets')
       return (

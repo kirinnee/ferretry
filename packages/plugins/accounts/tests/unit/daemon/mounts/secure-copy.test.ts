@@ -19,14 +19,14 @@ import {
 import { PasteRuleStages } from '../../../../daemon/lib/secure-copy/rule-stages.ts';
 import { PasteRuleService } from '../../../../daemon/lib/secure-copy/rules.ts';
 import { allowedDevice, driverOf, machine, without } from './driver.ts';
-import { HOST, planWorld, SESSION, SIGN_IN_LINE, STORE_PASTE, TERMINAL_PASTE } from './plan-world.ts';
 
 /**
- * The owner's secure-copy routes, driven on the route table with a real PasteRuleService, PasteRuleStages and
- * TaskPlanService. Only the ports are fakes: the rules file, the clock, the copies a session holds, the profile's programs.
+ * The owner's secure-copy routes, driven on the route table with a real PasteRuleService and PasteRuleStages. Only the ports are fakes: the rules file, the clock, the copies a session holds, the profile's programs.
  */
 
 const NOW = Date.parse('2026-11-02T09:00:00.000Z');
+const SESSION = 's1';
+const HOST = { kind: 'owner', actor: { kind: 'host' } } as const;
 const GH = { kind: 'command', program: 'gh' } as const;
 const TO_TERMINAL: PasteRuleCreate = { from: GH, to: { kind: 'terminal', program: 'vercel' } };
 const TO_PAGE: PasteRuleCreate = { from: GH, to: { kind: 'browser', origin: 'https://vercel.com' } };
@@ -60,11 +60,9 @@ async function world(options: Options = {}) {
     clock: { now: () => NOW },
     stageId: () => `prs_${(++stageIds).toString(16).padStart(24, '0')}` as PasteRuleStageId,
   });
-  const planned = planWorld();
-  await planned.rules.load();
   const copies: CopyListing = options.copies ?? { list: sessionId => (sessionId === SESSION ? [COPY] : []) };
-  const call = driverOf(secureCopyRoutes(copies, rules, planned.plans, stages, options.homes));
-  return { rules, stages, plans: planned.plans, call };
+  const call = driverOf(secureCopyRoutes(copies, rules, stages, options.homes));
+  return { rules, stages, call };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -431,92 +429,11 @@ describe('a full set of waiting stages', () => {
   });
 });
 
-describe('the paste plans', () => {
-  const approve = '/v1/ferrets/:ferretId/copy-plans/:planId/approve';
-
-  it('should list the task plans waiting with paste lines, as paste plans', async () => {
+describe('task plans are gone', () => {
+  it('should mount no plan route: the copy-plan list and answer are not on the route table', async () => {
     const w = await world();
-    const mixed = await w.plans.propose(SESSION, { lines: [SIGN_IN_LINE, TERMINAL_PASTE] });
-    await w.plans.propose(SESSION, { lines: [SIGN_IN_LINE] });
 
-    const listed = await w.call('GET', '/v1/copy-plans');
-
-    should(listed).match({ status: 200, body: { plans: [{ id: mixed.id }] } });
-    should((listed.body as { plans: unknown[] }).plans).have.length(1);
-  });
-
-  it('should answer a decline, and tell a tick to use the passkey on the plan’s card, writing nothing', async () => {
-    const w = await world();
-    const plan = await w.plans.propose(SESSION, { lines: [TERMINAL_PASTE] });
-    const params = { ferretId: SESSION, planId: plan.id };
-
-    const tick = await w.call('POST', approve, { params, body: { items: [0] } });
-    const decline = await w.call('POST', approve, { params, body: { items: [] } });
-
-    should(tick).match({ status: 409, code: 'needs_passkey' });
-    should(decline).match({ status: 200, body: { id: plan.id, state: 'declined' } });
-    should(await w.rules.list(HOST)).eql([]);
-  });
-
-  it('should demand the browser permission before a tick that reaches a page, and the secrets permission for the store', async () => {
-    const w = await world();
-    const plan = await w.plans.propose(SESSION, {
-      lines: [
-        { ...TERMINAL_PASTE, to: { kind: 'browser', origin: 'https://vercel.com' } },
-        STORE_PASTE,
-        TERMINAL_PASTE,
-      ],
-    });
-    const params = { ferretId: SESSION, planId: plan.id };
-
-    const page = await w.call('POST', approve, { params, body: { items: [0] }, standing: without(['browser']) });
-    const store = await w.call('POST', approve, { params, body: { items: [1] }, standing: without(['secrets']) });
-    const terminal = await w.call('POST', approve, {
-      params,
-      body: { items: [2] },
-      standing: without(['browser', 'secrets']),
-    });
-
-    should(page).match({ status: 403, code: 'grant_not_granted' });
-    should(page.body).match({ error: /approve pastes into a page/u });
-    should(store).match({ status: 403, code: 'grant_not_granted' });
-    should(store.body).match({ error: /approve pastes into the secret store/u });
-    // A paste into a terminal reaches neither: the service's own answer, the passkey, not a permission.
-    should(terminal).match({ status: 409, code: 'needs_passkey' });
-  });
-
-  it('should refuse a ferret before the body is read, and paths that could not name a plan or a session', async () => {
-    const w = await world();
-    const plan = await w.plans.propose(SESSION, { lines: [TERMINAL_PASTE] });
-    const ferret = await w.call('POST', approve, {
-      params: { ferretId: SESSION, planId: plan.id },
-      raw: 'not json at all',
-      standing: ferretStanding('F1' as FerretId),
-    });
-    const badBody = await w.call('POST', approve, { params: { ferretId: SESSION, planId: plan.id }, raw: '{' });
-    const badPlan = await w.call('POST', approve, { params: { ferretId: SESSION, planId: 'x' }, body: { items: [] } });
-    const badSession = await w.call('POST', approve, {
-      params: { ferretId: '-bad', planId: plan.id },
-      body: { items: [] },
-    });
-    should(ferret).match({ status: 403, code: OWNER_ONLY_CODE });
-    should(badBody).match({ status: 400, code: 'invalid_json' });
-    should(badPlan).match({ status: 400, body: 'the planId in the path is not usable' });
-    should(badSession).match({ status: 400, body: 'the ferretId in the path is not usable' });
-  });
-
-  it('should answer a plan that is not held, or an item it does not have, in the service’s words', async () => {
-    const w = await world();
-    const plan = await w.plans.propose(SESSION, { lines: [TERMINAL_PASTE] });
-    const missing = await w.call('POST', approve, {
-      params: { ferretId: SESSION, planId: 'c'.repeat(32) },
-      body: { items: [0] },
-    });
-    const noItem = await w.call('POST', approve, {
-      params: { ferretId: SESSION, planId: plan.id },
-      body: { items: [5] },
-    });
-    should(missing).match({ status: 404, code: 'not_found' });
-    should(noItem).match({ status: 400, code: 'bad_request' });
+    await should(w.call('GET', '/v1/copy-plans')).be.rejectedWith(/no route GET \/v1\/copy-plans is mounted/u);
+    await should(w.call('POST', '/v1/ferrets/:ferretId/copy-plans/:planId/approve')).be.rejectedWith(/is mounted/u);
   });
 });

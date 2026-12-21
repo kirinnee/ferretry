@@ -45,7 +45,7 @@ export const NORMALISED_ITEM_ID = `itm_${'A'.repeat(22)}`;
 export type FrozenBody =
   | { readonly kind: 'skill'; readonly skill: RegistrySkill }
   | { readonly kind: 'mcp'; readonly mcp: RegistryMcpSetup }
-  | { readonly kind: 'tool'; readonly package: RegistryPackage };
+  | { readonly kind: 'tool' | 'plugin'; readonly package: RegistryPackage };
 
 export interface FreezeInput {
   readonly publisher: string;
@@ -74,7 +74,19 @@ export function freezeItem(input: FreezeInput): SharedRegistryItem {
   const result = SharedRegistryItemSchema.safeParse({
     ...head,
     kind: input.body.kind,
-    [input.body.kind === 'tool' ? 'package' : input.body.kind]: bodyOf(input.body),
+    [input.body.kind === 'tool' || input.body.kind === 'plugin' ? 'package' : input.body.kind]:
+      input.body.kind === 'plugin'
+        ? {
+            ...input.body.package,
+            source: {
+              type: 'registry',
+              publisher: input.publisher,
+              registryId: input.registryId,
+              itemId: input.itemId,
+              version: input.itemVersion,
+            },
+          }
+        : bodyOf(input.body),
   });
   if (!result.success) {
     const issue = result.error.issues[0];
@@ -99,6 +111,20 @@ export const sharedCopy = (item: SharedRegistryItem): SharedRegistryItem => ({
   registryId: NORMALISED_REGISTRY_ID,
   itemId: NORMALISED_ITEM_ID,
   itemVersion: 1,
+  ...(item.kind === 'plugin'
+    ? {
+        package: {
+          ...item.package,
+          source: {
+            type: 'registry' as const,
+            publisher: item.publisher,
+            registryId: NORMALISED_REGISTRY_ID,
+            itemId: NORMALISED_ITEM_ID,
+            version: 1,
+          },
+        },
+      }
+    : {}),
 });
 
 export interface RegistryIdentity {
@@ -113,6 +139,20 @@ export const itemForRegistry = (shared: SharedRegistryItem, identity: RegistryId
   registryId: identity.registryId,
   itemId: identity.itemId,
   itemVersion: identity.itemVersion,
+  ...(shared.kind === 'plugin'
+    ? {
+        package: {
+          ...shared.package,
+          source: {
+            type: 'registry' as const,
+            publisher: shared.publisher,
+            registryId: identity.registryId,
+            itemId: identity.itemId,
+            version: identity.itemVersion,
+          },
+        },
+      }
+    : {}),
 });
 
 export interface Fingerprint {

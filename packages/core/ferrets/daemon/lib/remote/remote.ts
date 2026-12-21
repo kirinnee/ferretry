@@ -1,17 +1,17 @@
 /**
- * A FERRET ON ANOTHER MACHINE, from the daemon's side (FT-24 part a): which linked Tail host a ferret lives on, how a send, a
- * stop and a restart reach it, what the host may say about it, and what a revoked host leaves behind.
+ * A FERRET ON ANOTHER MACHINE, from the daemon's side (FT-24 part a): which linked Tail host a ferret lives on, how a send
+ * and a stop reach it, what the host may say about it, and what a revoked host leaves behind.
  *
  * THE MACHINE IS THE RECORD'S, never the host's word. `record.machine` is the host id the host KEY proved (Gate's), written by
  * the daemon when it places a ferret; a host never names a machine, so it can never claim a ferret that is another host's or
  * this machine's. {@link RemoteFerrets.claims} is that rule: a host's report (its resume heads, a settled attempt, a proof) is
  * read only for ferrets whose record says they are ITS ferrets, and dropped, with a line for the operator, for any other.
  *
- * NOTHING HERE WIDENS WHAT A DEVICE MAY DO. A stop, a restart and a send to a remote ferret reach the host only through the
+ * NOTHING HERE WIDENS WHAT A DEVICE MAY DO. A stop and a send to a remote ferret reach the host only through the
  * same service entry points a local ferret's do, so the grants and the passkey step-up those routes already carry apply
  * unchanged; the host has no route of its own (its grant is `tails.link`, nothing else).
  *
- * A stop or restart is never held for a link that is down (an owner who pressed Stop must be told it did not happen); a send is
+ * A stop is never held for a link that is down (an owner who pressed Stop must be told it did not happen); a send is
  * (link-state holds it `prepared`, H18).
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
@@ -50,12 +50,20 @@ interface RemoteDeps {
   readonly say: (line: string) => void;
 }
 
-/** What a stop or a restart of a remote ferret came to; `since` is the instant an unreachable machine went away. */
+/** The launch ledger and launch number a ferret was started on, put on every act aimed at it. */
+interface LaunchBinding {
+  readonly ledger: string;
+  readonly launch: number;
+}
+
+/** What a stop of a remote ferret came to; `since` is the instant an unreachable machine went away. */
 export type RemoteOutcome =
   | { readonly outcome: 'done' }
   /** The machine was revoked: it will not answer again, so the caller settles the record itself. */
   | { readonly outcome: 'removed' }
   | { readonly outcome: 'unreachable'; readonly since?: Instant }
+  /** Sent, and no answer in time: it may still be done there. */
+  | { readonly outcome: 'late' }
   /** The host cannot do it (it does not serve the method yet, or said no): the sentence says why. */
   | { readonly outcome: 'refused'; readonly reason: string };
 
@@ -66,8 +74,8 @@ export interface RemoteFerrets {
   claims(host: TailHostId, ferret: FerretId): boolean;
   /** One attempt for a ferret on another machine, through the host's link: handed, held while the link is down, or refused. */
   send(ferret: FerretId, request: DeliverRequest): Promise<HandOutcome>;
-  stop(ferret: FerretId, how: 'polite' | 'now'): Promise<RemoteOutcome>;
-  restart(ferret: FerretId): Promise<RemoteOutcome>;
+  /** `bound`: the ledger and launch the record says it was started on: the host stops that and nothing else. */
+  stop(ferret: FerretId, how: 'polite' | 'now', bound: LaunchBinding): Promise<RemoteOutcome>;
   /** The chip for this ferret's row. */
   chip(ferret: FerretId): LinkChip;
   /**
@@ -76,6 +84,12 @@ export interface RemoteFerrets {
    * when records are loaded and whenever a ferret is placed on a machine. A machine with no subscription counts as down.
    */
   look(): void;
+  /**
+   * Makes a machine's reachability known before a FIRST ferret names it: subscribes to that host when the kernel has registered
+   * it (it has linked) and waits for what it held at link-up to be applied, so a start finds it up. A host the kernel has never
+   * seen, or a revoked one, stays as it is (unreachable).
+   */
+  ensure(host: TailHostId): Promise<void>;
   /** Gate revoked this host: its held sends are refused, its chip goes, and nothing is asked of it again. */
   revoked(host: TailHostId): Promise<void>;
   /** The daemon is stopping. */
@@ -151,13 +165,16 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
     for (const host of new Set(deps.machines())) {
       if (removed.has(host) || subscribed.has(host)) continue;
       if (!deps.registered(host)) unseen += 1;
-      else
-        subscribed.set(
-          host,
-          deps.onState(kindOfHost(host), state => change(host, state === 'up')),
-        );
+      else follow(host);
     }
     return unseen;
+  };
+
+  const follow = (host: TailHostId): void => {
+    subscribed.set(
+      host,
+      deps.onState(kindOfHost(host), state => change(host, state === 'up')),
+    );
   };
 
   /** Tells link-state one change of one host, after the changes already heard for it; a repeat is not told. */
@@ -177,17 +194,13 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
     );
   };
 
-  const control = async (
-    ferret: FerretId,
-    method: 'tails.stop' | 'tails.restart',
-    body: { readonly ferretId: string; readonly how?: 'polite' | 'now' },
-  ): Promise<RemoteOutcome> => {
+  const stop = async (ferret: FerretId, how: 'polite' | 'now', bound: LaunchBinding): Promise<RemoteOutcome> => {
     const host = deps.machineOf(ferret);
     if (host === undefined) return { outcome: 'refused', reason: 'this ferret is on this machine' };
     if (removed.has(host)) return { outcome: 'removed' };
     if (deps.link.reach(host).state !== 'up') return unreachable(host);
-    const answer = await deps.bus.control(host, method, body as never);
-    if (answer.outcome === 'done') return { outcome: 'done' };
+    const answer = await deps.bus.control(host, 'tails.stop', { ferretId: ferret, how, ...bound });
+    if (answer.outcome === 'done' || answer.outcome === 'late') return { outcome: answer.outcome };
     if (answer.outcome === 'unreachable') return unreachable(host);
     if (answer.outcome === 'unsupported')
       return { outcome: 'refused', reason: 'that machine cannot run or stop ferrets yet' };
@@ -207,11 +220,16 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
       if (host === undefined) return { outcome: 'refused', reason: 'this ferret is on this machine' };
       return await deps.link.deliver(host, ferret, request);
     },
-    stop: async (ferret, how) => await control(ferret, 'tails.stop', { ferretId: ferret, how }),
-    restart: async ferret => await control(ferret, 'tails.restart', { ferretId: ferret }),
+    stop,
     chip: ferret => {
       const host = deps.machineOf(ferret);
       return host === undefined ? { show: 'none' } : deps.link.chip(host);
+    },
+    ensure: async host => {
+      if (removed.has(host)) return;
+      if (!subscribed.has(host) && deps.registered(host)) follow(host);
+      // What it held at link-up is applied in order after every change already heard: wait for that, so "up" is known.
+      await chains.get(host);
     },
     look: () => {
       if (subscribe() === 0 || timer !== undefined) return;

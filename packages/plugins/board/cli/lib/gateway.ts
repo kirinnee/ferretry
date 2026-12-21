@@ -1,12 +1,11 @@
 /**
  * The board's routes as the plugin client speaks them: the only place the CLI half knows a route key. Everything
- * above depends on {@link BoardGateway} / {@link LaneGateway}. The client attaches the caller's own credential, so
+ * above depends on {@link BoardGateway} / {@link ProjectGateway}. The client attaches the caller's own credential, so
  * the acting ferret is never a parameter. Every answer is parsed with its contract schema before anything above reads
  * it (today's gateways did the same), so a daemon that answers otherwise is an error, never a half-read value.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
-  BoardProjectSchema,
   type BoardProjectId,
   BoardProjectsResponseSchema,
   type BoardQueryInput,
@@ -15,13 +14,11 @@ import {
   BoardSwitchSchema,
   type TaskActionRequestInput,
   type TaskCreateRequestInput,
-  type LaneSetActionRequestInput,
-  LaneSetChangeResponseSchema,
   readBoard,
   readTask,
   readMergeGate,
 } from '../../contract/index.ts';
-import type { BoardGateway, FerretDirectoryEntry, LaneGateway } from './ports.ts';
+import type { BoardGateway, FerretDirectoryEntry, ProjectGateway } from './ports.ts';
 import type { RelatedResponse } from './related.ts';
 
 const QUERY_FIELDS = [
@@ -105,28 +102,11 @@ export class ClientBoardGateway implements BoardGateway {
   }
 }
 
-export class ClientLaneGateway implements LaneGateway {
+export class ClientProjectGateway implements ProjectGateway {
   constructor(private readonly client: PluginClient) {}
 
   async projects() {
     return BoardProjectsResponseSchema.parse(await this.client.call<unknown>('GET /v1/board/projects'));
-  }
-
-  async project(projectId: BoardProjectId) {
-    return BoardProjectSchema.parse(
-      await this.client.call<unknown>('GET /v1/board/projects/:projectId/lanes', { params: { projectId } }),
-    );
-  }
-
-  async change(projectId: BoardProjectId, request: LaneSetActionRequestInput) {
-    return LaneSetChangeResponseSchema.parse(
-      await this.client.call<unknown>('POST /v1/board/projects/:projectId/lanes', {
-        params: { projectId },
-        body: request,
-        // One id per change (the route is `idempotent`): the kernel replays the first answer for a repeat of it.
-        headers: { 'x-fy-request-id': crypto.randomUUID() },
-      }),
-    );
   }
 
   async switchOf(projectId: BoardProjectId) {

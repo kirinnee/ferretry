@@ -14,15 +14,14 @@ import { useDaemonClient } from '../../lib/client-context.tsx';
 import { AddRegistryFromLink } from './add-from-link.tsx';
 import { type RegistryRowsStore, createRegistryRowsStore, readRegistryRows } from './registry-rows-store.ts';
 import { RegistryMoreMenu } from './registry-more-menu.tsx';
-import { type RegistryClientFactory, type RegistryFeatures, ALL_REGISTRY_FEATURES } from './registries-api.ts';
+import type { RegistryClientFactory } from './registries-api.ts';
 import { InstallFromFileSheet } from './install-from-file-sheet.tsx';
+import { MarketplaceSites } from '../sites/marketplace-sites.tsx';
 
 /** Which machine the rows belong to. `createClient` is a test and harness seam. */
 export interface RegistryRowsHost {
   readonly connection: DaemonConnection;
   readonly createClient?: RegistryClientFactory;
-  /** A seam for tests and the harness: which row features to offer. Every feature by default (no negotiation). */
-  readonly features?: RegistryFeatures;
 }
 
 export interface RegistryRowsRead {
@@ -30,17 +29,13 @@ export interface RegistryRowsRead {
   readonly registries: readonly OwnedRegistry[];
   /** The registry one tap adds to, when the machine has made one. */
   readonly defaultRegistryId?: string;
-  readonly features: RegistryFeatures;
   readonly reload: () => void;
 }
 
-/** What one store says, as the row reads it: the lists, the features on offer and the reload a Publish or Uninstall asks for. */
-export function useRegistryRowsStore(
-  store: RegistryRowsStore,
-  features: RegistryFeatures = ALL_REGISTRY_FEATURES,
-): RegistryRowsRead {
+/** What one store says, as the row reads it: the lists and the reload a Publish or Uninstall asks for. */
+export function useRegistryRowsStore(store: RegistryRowsStore): RegistryRowsRead {
   const snapshot = useSyncExternalStore(store.subscribe, store.get);
-  return { ...snapshot, features, reload: store.reload };
+  return { ...snapshot, reload: store.reload };
 }
 
 /** The installs and registries of this machine, read again on `reload`. Each is empty until read, and when it cannot be read. */
@@ -57,7 +52,7 @@ export function useRegistryRows(host: RegistryRowsHost | undefined): RegistryRow
       ),
     [connection, createClient],
   );
-  return useRegistryRowsStore(store, host?.features);
+  return useRegistryRowsStore(store);
 }
 
 /**
@@ -73,6 +68,10 @@ export function AddRegistryEntry({ host }: { readonly host: RegistryRowsHost }) 
       </div>
       {/* The public lists this machine can read for Find: each is its own plugin's row, in the order the manifests give. */}
       <PanelSlot daemon={host.connection.daemonId} slot={REGISTRY_ADD_LIST_SLOT} />
+      <MarketplaceSites
+        connection={host.connection}
+        {...(host.createClient === undefined ? {} : { createClient: host.createClient })}
+      />
       {open ? (
         <InstallFromFileSheet
           connection={host.connection}

@@ -211,3 +211,59 @@ describe('fy secret limits: setting', () => {
     expect(r.err.join('')).toContain("unknown option '--value'");
   });
 });
+
+describe('fy secret limits: a project’s or a ferret’s own secret', () => {
+  const PROJECT = 'shop-1';
+  const KEY = `project:${PROJECT}:GROQ_API_KEY`;
+
+  it('shows the limits of the row the scope names, and says which one it is', async () => {
+    const r = rig(() =>
+      listing([
+        view({ hosts: ['machine.example'] }),
+        view({ scope: 'project', scopeId: PROJECT, hosts: ['api.groq.com'], held: ['hosts: any'] }),
+      ]),
+    );
+
+    expect(await r.verb(['GROQ_API_KEY'], { project: PROJECT })).toBe(0);
+
+    const text = r.out.join('');
+    expect(text).toContain(`GROQ_API_KEY (project ${PROJECT}) may be sent to: api.groq.com`);
+    expect(text).not.toContain('machine.example');
+    expect(text).toContain(`fy config confirm vault-limits/project.${PROJECT}.GROQ_API_KEY.yaml`);
+  });
+
+  it('sets the limits of the scoped secret by its stored key, never the machine’s of the same name', async () => {
+    const r = rig(() => ({
+      name: 'GROQ_API_KEY',
+      scope: 'project',
+      scopeId: PROJECT,
+      hosts: ['api.groq.com'],
+      programs: [],
+      held: [],
+    }));
+
+    expect(await r.verb(['GROQ_API_KEY'], { project: PROJECT, host: ['api.groq.com'] })).toBe(0);
+
+    expect(r.calls).toEqual([
+      { route: 'PUT /v1/secrets/:name/limits', init: { params: { name: KEY }, body: { hosts: ['api.groq.com'] } } },
+    ]);
+    expect(r.out.join('')).toContain(`GROQ_API_KEY (project ${PROJECT}) may now be sent to: api.groq.com`);
+  });
+
+  it('names a scoped secret the listing does not hold, and refuses two scopes at once', async () => {
+    const r = rig(() => listing([view()]));
+
+    expect(await r.verb(['GROQ_API_KEY'], { ferret: 'mx1' })).toBe(1);
+    expect(r.err.join('')).toContain('no secret named GROQ_API_KEY (ferret mx1)');
+    expect(await r.verb(['GROQ_API_KEY'], { ferret: 'mx1', project: PROJECT })).toBe(1);
+    expect(r.err.join('')).toContain('name one scope');
+  });
+
+  it('shows an unreadable limits file by the scoped file name', async () => {
+    const r = rig(() => listing([view({ scope: 'ferret', scopeId: 'mx1', unreadable: true })]));
+
+    expect(await r.verb(['GROQ_API_KEY'], { ferret: 'mx1' })).toBe(0);
+
+    expect(r.out.join('')).toContain('config/vault-limits/ferret.mx1.GROQ_API_KEY.yaml');
+  });
+});

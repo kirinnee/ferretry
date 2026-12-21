@@ -78,7 +78,8 @@ function world(strength: SignInApprovalStrength = 'app') {
     ledger,
     asks: new JustInTimeGrantAsksAdapter(asks, view),
     strength: () => state.strength,
-    switchOf: account => state.switches[account] ?? 'ask-first',
+    // Async, as the real one is: an archived account reads Never from the store (W3-1).
+    switchOf: async account => state.switches[account] ?? 'ask-first',
     nowMs: () => state.now,
   });
   current = store;

@@ -29,10 +29,12 @@ import {
   AccountsPort,
   AUDIT,
   CONFIGURE,
+  CONFIGURE_PROMPTS_AS_USE,
   GUARD_NONE,
   NARROW,
   NARROW_CONFIGURE,
   SignInsChanged,
+  SshAgentsPort,
   SKIP_BY_SERVICE,
   SKIP_READ,
   SKIP_UNRECORDED,
@@ -53,7 +55,7 @@ const NO_VALUE = { none: 'ids, places and item state only; a saved value never l
  * Off: every sign-in asks you to type; saved values stay sealed in the Vault and stay masked.
  *
  * Routes copied from today's `runtime/mounts/secrets.ts` (the `/v1/accounts` half; the `/v1/secrets/logins` routes
- * and the `secret entry` verbs are removed by S84), `sign-in-rules.ts`, `secure-copy.ts`, `task-plans.ts` and the
+ * and the `secret entry` verbs are removed by S84), `sign-in-rules.ts`, `secure-copy.ts` and the
  * phone-approval routes of `input-requests.ts`.
  */
 export default definePlugin({
@@ -83,7 +85,8 @@ export default definePlugin({
     /** "What agents may control": a command copy needs the Terminals switch, as any terminal act does. */
     agentControl: AgentControlPort,
   },
-  provides: { accounts: AccountsPort },
+  /** `sshAgents`: the one `ssh-agent` supervisor of the machine; Git accounts keeps its project keys in agents it makes (W3-3b). */
+  provides: { accounts: AccountsPort, sshAgents: SshAgentsPort },
 
   actions: {
     routes: [
@@ -204,6 +207,44 @@ export default definePlugin({
         naturallyIdempotent:
           'the merged-away account is gone after the first call; a repeat finds it missing, is refused and changes nothing',
       }),
+      route('POST /v1/accounts/:id/password/generate', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE_PROMPTS_AS_USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'not repeatable: each call makes a new password and keeps the old one, so a repeat is a second change the owner asked for',
+      }),
+      route('GET /v1/accounts/:id/history', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // Archive and unarchive only ever NARROW what ferrets may do (an archived account reads as Never; unarchive returns to
+      // Ask first), so neither takes a passkey; both are the owner's own acts.
+      route('POST /v1/accounts/:id/archive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'archiving an archived account changes nothing',
+      }),
+      route('POST /v1/accounts/:id/unarchive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'unarchiving an account that is not archived changes nothing',
+      }),
       route('POST /v1/accounts/:id/rename', {
         minimum: 'operator',
         caller: 'person',
@@ -302,6 +343,14 @@ export default definePlugin({
         naturallyIdempotent:
           'links a forgotten edge back; a repeat finds it no longer forgotten, is refused as stale and changes nothing',
       }),
+      route('GET /v1/accounts/health', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/accounts/look-alike', {
         minimum: 'operator',
         caller: 'person',
@@ -344,14 +393,6 @@ export default definePlugin({
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
         naturallyIdempotent: 'answers a proposal once; a repeat finds it answered, is refused and changes nothing',
-      }),
-      route('GET /v1/copy-plans', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.terminal,
-        noStore: true,
-        audit: SKIP_READ,
-        guard: GUARD_NONE,
       }),
       route('GET /v1/copy-rules', {
         minimum: 'operator',
@@ -481,15 +522,39 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
-      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
-      route('GET /v1/sign-in-grants', {
+      route('GET /v1/copy-saves', {
         minimum: 'operator',
         caller: 'person',
-        capability: USE.secrets,
+        capability: USE.terminal,
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      route('GET /v1/copy-saves/:saveId', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/copy-saves/:saveId/save', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a save is spent by its first answer; a repeat finds it answered and writes nothing',
+      }),
+      route('POST /v1/copy-saves/:saveId/decline', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a declined save stays declined; a repeat answers the same final save',
       }),
       route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
         minimum: 'operator',
@@ -499,6 +564,16 @@ export default definePlugin({
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
         naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
       }),
       route('POST /v1/sign-in-grants/:ask/answer', {
         minimum: 'operator',
@@ -537,16 +612,6 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      route('POST /v1/ferrets/:ferretId/copy-plans/:planId/approve', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: CONFIGURE.terminal,
-        noStore: true,
-        audit: { record: AUDIT.securityChanged },
-        guard: GUARD_NONE,
-        naturallyIdempotent:
-          'only a decline is answered, and it answers the plan once; a repeat finds it answered and changes nothing',
-      }),
       route('GET /v1/ferrets/:ferretId/phone-approvals/:approvalId', {
         minimum: 'operator',
         caller: 'person',
@@ -563,69 +628,6 @@ export default definePlugin({
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
         naturallyIdempotent: 'a refused approval stays refused; a repeat answers the same final approval',
-      }),
-      route('GET /v1/ferrets/:ferretId/task-plans/:planId', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.terminal,
-        noStore: true,
-        audit: SKIP_READ,
-        guard: GUARD_NONE,
-      }),
-      route('POST /v1/ferrets/:ferretId/task-plans/:planId/approval', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: CONFIGURE.terminal,
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: GUARD_NONE,
-        naturallyIdempotent:
-          'one stage per plan: a new stage drops the old, so a repeat leaves one waiting stage of the same selection',
-      }),
-      route('DELETE /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.terminal,
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: GUARD_NONE,
-        naturallyIdempotent: GONE,
-      }),
-      route('GET /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.terminal,
-        noStore: true,
-        audit: SKIP_READ,
-        guard: GUARD_NONE,
-      }),
-      route('POST /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage/commit', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: CONFIGURE.terminal,
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: GUARD_NONE,
-        naturallyIdempotent: SPENT,
-      }),
-      route('POST /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage/confirm-in-app', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: CONFIGURE.terminal,
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: GUARD_NONE,
-        naturallyIdempotent:
-          'records this stage on the plan item; repeating records the same stage and only moves the asked-at time',
-      }),
-      route('POST /v1/ferrets/:ferretId/task-plans/:planId/revoke', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: NARROW.terminal,
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: GUARD_NONE,
-        naturallyIdempotent: 'ends the named lines; a repeat finds them ended, is refused and changes nothing',
       }),
       route('GET /v1/sign-in-rules', {
         minimum: 'operator',
@@ -699,6 +701,15 @@ export default definePlugin({
         naturallyIdempotent:
           'one stage per sign-in: a newer stage replaces the waiting one, so a repeat leaves one waiting stage of the same rule',
       }),
+      route('DELETE /v1/accounts/:id/switch/codes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
       route('POST /v1/sign-in-rules/stages/:stage/bind', {
         minimum: 'operator',
         caller: 'person',
@@ -725,14 +736,6 @@ export default definePlugin({
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
         naturallyIdempotent: 'puts the stage in the app once; a repeat keeps the first asked-at time',
-      }),
-      route('GET /v1/accounts/plans', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: { ...USE.terminal, act: STEP_UP_ACTS.showSignInPlans },
-        noStore: true,
-        audit: SKIP_READ,
-        guard: GUARD_NONE,
       }),
     ],
     agentTools: [
@@ -770,29 +773,16 @@ export default definePlugin({
         ...TOOL,
         capability: USE.terminal,
         guard: NO_VALUE,
-        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field or a saved secret',
+        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field, a saved secret or an account',
       }),
-      // ASKING TOOLS: each raises one card for the owner and changes nothing the owner has not allowed. A ferret's own call
-      // only (a person's route has no agenda to raise on); each parses its own call (the contract's
-      // `AccountProposeCallSchema`, `TaskPlanCallSchema`).
+      // ASKING TOOL: raises one card for the owner and changes nothing the owner has not allowed. A ferret's own call
+      // only (a person's route has no agenda to raise on); it parses its own call (the contract's
+      // `AccountProposeCallSchema`).
       tool('account_propose', {
         ...TOOL,
         capability: USE.secrets,
         guard: NO_VALUE,
         summary: "propose a sign-in's recipe and/or the browser identity it lives in; the owner decides",
-      }),
-      tool('signin_plan', {
-        ...TOOL,
-        capability: USE.secrets,
-        guard: NO_VALUE,
-        summary: 'ask the owner once to pre-approve the sign-ins and pastes your work needs',
-      }),
-      // The old name of signin_plan, on the same handler: an old instruction still works.
-      tool('task_plan', {
-        ...TOOL,
-        capability: USE.secrets,
-        guard: NO_VALUE,
-        summary: 'old name of signin_plan',
       }),
     ],
     cli: [
@@ -834,84 +824,6 @@ export default definePlugin({
       verb('copy rules rm', {
         summary: 'end a paste rule',
         args: [{ name: 'id', help: 'the rule, by the start of its id' }],
-        options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
-      }),
-      verb('copy plan ls', {
-        summary: 'list the plans, line by line',
-        args: [],
-        options: [
-          { flag: '-s, --session <id>', help: 'only this session' },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-      verb('copy plan approve', {
-        summary: 'allow the numbered lines of a plan; no numbers declines it',
-        args: [
-          { name: 'id', help: 'the plan, by the start of its id' },
-          { name: 'lines', help: 'the line numbers to allow, as listed', optional: true, variadic: true },
-        ],
-        options: [
-          {
-            flag: '--pick <line=account>',
-            help: 'which account signs in on a line with several (a handle or si_…) (default: [])',
-          },
-          {
-            flag: '--totp <line>',
-            help: 'also let Ferretry type the 2FA code on this line (needs --i-understand-one-factor) (default: [])',
-          },
-          {
-            flag: '--i-understand-one-factor',
-            help: 'I understand this makes the sign-in one factor, with no one to approve a code.',
-          },
-          { flag: '--open', help: "open the plan's item in this machine's browser to confirm with your passkey" },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-      verb('copy plan revoke', {
-        summary: 'end the numbered lines of a plan (all when none is named)',
-        args: [
-          { name: 'id', help: 'the plan, by the start of its id' },
-          { name: 'lines', help: 'the line numbers to end', optional: true, variadic: true },
-        ],
-        options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
-      }),
-      verb('plan ls', {
-        summary: 'list the plans, line by line',
-        args: [],
-        options: [
-          { flag: '-s, --session <id>', help: 'only this session' },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-      verb('plan approve', {
-        summary: 'allow the numbered lines of a plan; no numbers declines it',
-        args: [
-          { name: 'id', help: 'the plan, by the start of its id' },
-          { name: 'lines', help: 'the line numbers to allow, as listed', optional: true, variadic: true },
-        ],
-        options: [
-          {
-            flag: '--pick <line=account>',
-            help: 'which account signs in on a line with several (a handle or si_…) (default: [])',
-          },
-          {
-            flag: '--totp <line>',
-            help: 'also let Ferretry type the 2FA code on this line (needs --i-understand-one-factor) (default: [])',
-          },
-          {
-            flag: '--i-understand-one-factor',
-            help: 'I understand this makes the sign-in one factor, with no one to approve a code.',
-          },
-          { flag: '--open', help: "open the plan's item in this machine's browser to confirm with your passkey" },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-      verb('plan revoke', {
-        summary: 'end the numbered lines of a plan (all when none is named)',
-        args: [
-          { name: 'id', help: 'the plan, by the start of its id' },
-          { name: 'lines', help: 'the line numbers to end', optional: true, variadic: true },
-        ],
         options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
       }),
       verb('rules ls', {
@@ -1038,6 +950,19 @@ export default definePlugin({
           { flag: '--no-username', help: 'remove the username' },
           { flag: '--password', help: 'replace the password (typed at a hidden prompt)' },
           { flag: '--totp', help: '(moved) a 2FA seed is saved with `account factor add <id> --totp`' },
+        ],
+      }),
+      verb('account password generate', {
+        summary: 'make a new password inside the daemon and keep it as the current one (the old one is kept)',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [
+          { flag: '--words', help: 'four words with a separator instead of 24 characters' },
+          { flag: '--pin', help: '8 digits' },
+          { flag: '--length <n>', help: 'characters, words or digits' },
+          { flag: '--separator <s>', help: 'between words: - . _ a space, or empty' },
+          { flag: '--maxlength <n>', help: 'the field limit of the site' },
+          { flag: '--rules <text>', help: 'the passwordrules text of the site' },
+          { flag: '-y, --yes', help: 'do not ask before replacing the current password' },
         ],
       }),
       verb('account rename', {
@@ -1254,7 +1179,6 @@ export default definePlugin({
       defineState({ name: 'kinds-upgrade', path: 'kinds-upgrade.json', store: 'json', format: 1 }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
-      defineState({ name: 'copy-plans', path: 'copy-plans/*.json', store: 'json', format: 1 }),
     ],
     config: [
       defineConfig({
@@ -1286,7 +1210,6 @@ export default definePlugin({
       { hook: InputSavedLogins, key: 'saved' },
       /** Access issues a passkey challenge for a staged act only through the plugin that staged it (G83): each act is Accounts'. */
       { hook: StepUpStages, key: 'add-2fa-key' },
-      { hook: StepUpStages, key: 'approve-task-plan' },
       { hook: StepUpStages, key: 'approve-sign-in-rule' },
       { hook: StepUpStages, key: 'approve-paste-rule' },
     ],

@@ -3,7 +3,7 @@ import { NO_FACTS, type PrLink, type Task, workSpecOf } from '../../../contract/
 import { type WorkTrainsReport, WorkTrainsReportSchema } from '../../../contract/work-trains.ts';
 import type { WorkAtOptions } from '../../../daemon/lib/board/index.ts';
 import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
-import { FakeLanes, lanes, MACHINE, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { FakeProjects, MACHINE, MemoryBoardStore, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -32,7 +32,7 @@ type Stage = 'spec' | 'plans' | 'work' | 'built' | 'proven' | 'triage';
 const task = (id: string, stage: Stage, over: Partial<Task> = {}): Task =>
   workTask(
     { stage: stage as never, triage: triage(), discovery: { outcome: null, assumptions: [] } },
-    { id, laneId: 'implement', ...over },
+    { id, laneId: 'doing', ...over },
   );
 /** A shaped task being made, with a finished PR whose checks pass on a head. */
 const ready = (id: string, n: number, over: Partial<Task> = {}): Task =>
@@ -48,7 +48,6 @@ interface Options {
   readonly cap?: number;
   readonly orders?: ReadonlyMap<string, readonly string[]>;
   readonly unreadable?: readonly string[];
-  readonly noLanes?: boolean;
   /** The listing leaves the closed lane out, as the SQLite store's open scope does (a proven task is loaded only when named). */
   readonly hideProven?: boolean;
   readonly eligibleUnreadable?: readonly string[];
@@ -58,7 +57,6 @@ const read = async (tasks: readonly Task[], options: Options = {}): Promise<Work
     tasks,
     (options.unreadable ?? []).map(id => ({ id, reason: 'damaged' })),
   );
-  const sets = options.noLanes === true ? new Map() : undefined;
   const listed =
     options.hideProven === true || options.eligibleUnreadable !== undefined
       ? {
@@ -75,9 +73,9 @@ const read = async (tasks: readonly Task[], options: Options = {}): Promise<Work
           },
         }
       : store;
-  const source = new FakeLanes(sets, new Map(), options.orders);
+  const source = new FakeProjects(new Map(), options.orders);
   return await new WorkTrainsRead(
-    { store: listed, lanes: source, machineId: () => MACHINE, now: () => AT },
+    { store: listed, projects: source, machineId: () => MACHINE, now: () => AT },
     options.cap,
   ).read();
 };
@@ -132,13 +130,6 @@ describe('the board reads the same PR the same way (r1 probes)', () => {
       note: 'stack: the spec names the branch of the task below',
     };
     expect(prsOn(await read([upper({ dependsOn: [row as never] }), lower]))).toEqual([['o/r#2', 'o/r#1']]);
-  });
-
-  test('a legacy blocker is read through the real lane set of its project: active holds the wait, closed frees it', async () => {
-    const legacy = (laneId: string): Task => ({ ...workTask({}, { id: 'F2', laneId }), work: undefined }) as Task;
-    const waiter = ready('F1', 1, { dependsOn: [waitOn('F2')] });
-    expect(heldWhy(await read([waiter, legacy('implement')])).map(([, why]) => why.kind)).toEqual(['waits']);
-    expect(prsOn(await read([waiter, legacy('merged')]))).toEqual([['o/r#1']]);
   });
 
   test('13 tasks that claim one file, each on its own PR, are a unit over the cap of 12: all held, none let through', async () => {
@@ -313,18 +304,11 @@ describe('the read itself', () => {
     expect(report.trains.map(train => train.tasks)).toEqual([['F1', 'F2']]);
   });
 
-  test('an empty board has nothing; a project with no lanes still has its PRs offered', async () => {
-    expect(await read([])).toEqual({ at: AT, cap: 12, unreadable: [], trains: [], held: [] });
-    const two = task('F1', 'work', { links: links(null, link(1), link(2)) });
-    const report = await read([two], { noLanes: true });
-    expect(prsOn(report)).toEqual([['o/r#1', 'o/r#2']]);
-  });
-
   test("an unnamed machine falls back to the first task's", async () => {
     const store = new MemoryBoardStore([ready('F1', 1)]);
     const report = await new WorkTrainsRead({
       store,
-      lanes: new FakeLanes(),
+      projects: new FakeProjects(),
       machineId: () => undefined,
       now: () => AT,
     }).read();
@@ -335,8 +319,6 @@ describe('the read itself', () => {
     const upper = specOf(ready('F1', 1), '# Make spec\n\n## Repos\n\no/r into base\n');
     const lower = task('F2', 'built', { links: links('base', mergedLink(2)) });
     expect(prsOn(await read([upper, lower]))).toEqual([['o/r#1']]);
-    void NOW;
-    void lanes;
   });
 });
 
@@ -490,4 +472,182 @@ describe('r3 probe 4: the cap groups as W2 does', () => {
 test('trains answer with a quarantine notice when the closed W2 eligible set contains an unreadable row', async () => {
   const report = await read([ready('F1', 1), task('F2', 'proven')], { hideProven: true, eligibleUnreadable: ['F2'] });
   expect(report).toEqual({ at: AT, cap: 12, unreadable: ['F2'], trains: [], held: [] });
+});
+
+describe('W3f: the ONE freshest state per canonical PR is written onto the copy before anything reads it', () => {
+  const OLD = '2026-12-20T09:00:00.000Z';
+  const NEW = '2026-12-20T10:00:00.000Z';
+  const spelled = (n: number, over: Partial<PrLink>): PrLink => ({
+    ...link(n, over, 'O/R'),
+    url: `https://github.com/O/R/pull/${String(n)}`,
+  });
+  const early = (over: Partial<PrLink>, repo = 'o/early'): PrLink => link(1, over, repo);
+  const ORDER = new Map([[PROJECT, ['o/early', 'o/late']]]);
+
+  test('repo order reads the fresh state of the earlier PR, an old closed row of a green card and a fresh open row of a triage card', async () => {
+    const report = await read(
+      [
+        task('F1', 'work', { links: links(null, link(2, {}, 'o/late'), early({ state: 'closed', polledAt: OLD })) }),
+        task('F2', 'triage', {
+          links: links(null, {
+            ...early({ checks: 'failing', polledAt: NEW }),
+            url: 'https://github.com/O/Early/pull/1',
+            repo: 'O/Early',
+          }),
+        }),
+      ],
+      { orders: ORDER },
+    );
+    expect(report.trains).toEqual([]);
+    expect(report.held.map(each => each.pr).sort()).toEqual(['o/early#1', 'o/late#2']);
+  });
+
+  test('repo order: the earlier PR fresh closed removes it from the plan, whatever the stored row said', async () => {
+    const report = await read(
+      [
+        task('F1', 'work', { links: links(null, link(2, {}, 'o/late'), early({ polledAt: OLD })) }),
+        task('F2', 'triage', { links: links(null, early({ state: 'closed', polledAt: NEW })) }),
+      ],
+      { orders: ORDER },
+    );
+    expect(prsOn(report)).toEqual([['o/late#2']]);
+    expect(report.held).toEqual([]);
+  });
+
+  test('a build-after is freed only when the merge the fresh states make builds the task', async () => {
+    const report = await read([
+      ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
+      specOf(
+        task('F2', 'work', { links: links(null, link(2), link(3, { state: 'closed', polledAt: OLD })) }),
+        BUILT_CHECK_ASKS,
+      ),
+      task('F3', 'triage', { links: links(null, spelled(3, { checks: 'failing', polledAt: NEW })) }),
+    ]);
+    expect(prsOn(report)).toEqual([['o/r#2']]);
+    expect(heldWhy(report).map(([pr, why]) => [pr, why.kind])).toEqual([
+      ['o/r#1', 'waits'],
+      ['o/r#3', 'building'],
+    ]);
+  });
+
+  test('observations of one moment that disagree on the state hold the PR once, in either listing order', async () => {
+    const open = link(1, { state: 'open', polledAt: NEW });
+    const closed = link(1, { state: 'closed', polledAt: NEW });
+    for (const pair of [
+      [open, closed],
+      [closed, open],
+    ] as const) {
+      const report = await read([
+        task('F1', 'work', { links: links(null, pair[0]) }),
+        task('F2', 'work', { links: links(null, pair[1]) }),
+      ]);
+      expect(report.trains).toEqual([]);
+      expect(heldWhy(report)).toEqual([['o/r#1', { kind: 'building', tasks: ['F1', 'F2'] }]]);
+    }
+  });
+
+  test('a contested merge never satisfies a wait', async () => {
+    const waiter = ready('F1', 1, { dependsOn: [waitOn('F2')] });
+    const merged = link(2, { state: 'merged', mergedAt: NEW, mergeSha: 'a'.repeat(40), polledAt: NEW });
+    for (const pair of [
+      [merged, link(2, { polledAt: NEW })],
+      [link(2, { polledAt: NEW }), merged],
+    ] as const) {
+      const report = await read([
+        waiter,
+        task('F2', 'work', { links: links(null, pair[0]) }),
+        task('F3', 'triage', { links: links(null, pair[1]) }),
+      ]);
+      expect(heldWhy(report).filter(([pr]) => pr === 'o/r#1')).toEqual([
+        ['o/r#1', { kind: 'waits', waits: [{ task: 'F1', on: 'F2', until: 'shipped' }], repoWaits: [] }],
+      ]);
+    }
+  });
+});
+
+describe('W3f round 1: contradicting observations of one moment resolve by their content, never by row order', () => {
+  const NEW = '2026-12-20T10:00:00.000Z';
+  const RELEASE = { version: '1.0.0', tag: 'v1.0.0', at: NEW };
+  const MERGE = { state: 'merged' as const, mergedAt: NEW, mergeSha: 'a'.repeat(40), polledAt: NEW };
+  const held = (pr: string, until: string): ReturnType<typeof heldWhy>[number] => [
+    pr,
+    { kind: 'waits', waits: [{ task: 'F1', on: 'F2', until }], repoWaits: [] },
+  ];
+
+  test('a merged and released row beside an open one of the same moment holds a release-after, in either listing order', async () => {
+    const merged = { ...link(2, MERGE), releasedIn: RELEASE };
+    const open = { ...link(2, { polledAt: NEW }), url: 'https://github.com/O/R/pull/2', repo: 'O/R' };
+    for (const pair of [
+      [merged, open],
+      [open, merged],
+    ] as const) {
+      const report = await read([
+        ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] }),
+        task('F2', 'built', { links: links(null, pair[0]) }),
+        task('F3', 'triage', { links: links(null, pair[1]) }),
+      ]);
+      expect(heldWhy(report).filter(([pr]) => pr === 'o/r#1')).toEqual([held('o/r#1', 'release-after')]);
+      expect(prsOn(report).flat()).not.toContain('o/r#1');
+    }
+  });
+
+  test('round 2: two merged rows of one moment that name different merge commits are contested: the wait stays held, in either order', async () => {
+    const one = { ...link(2, MERGE), releasedIn: RELEASE };
+    const other = {
+      ...link(2, { ...MERGE, mergeSha: 'c'.repeat(40) }),
+      releasedIn: RELEASE,
+      url: 'https://github.com/O/R/pull/2',
+      repo: 'O/R',
+    };
+    for (const pair of [
+      [one, other],
+      [other, one],
+    ] as const) {
+      const report = await read([
+        ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] }),
+        task('F2', 'built', { links: links(null, pair[0]) }),
+        task('F3', 'triage', { links: links(null, pair[1]) }),
+      ]);
+      expect(heldWhy(report).filter(([pr]) => pr === 'o/r#1')).toEqual([held('o/r#1', 'release-after')]);
+      expect(prsOn(report).flat()).not.toContain('o/r#1');
+    }
+  });
+
+  const buildAfter = (rows: readonly PrLink[]): Task[] => [
+    ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
+    specOf(task('F2', 'work', { links: links(null, rows[0] as PrLink) }), BUILT_CHECK_ASKS),
+    task('F3', 'triage', { links: links(null, rows[1] as PrLink) }),
+  ];
+
+  test('two rows of one moment that disagree on the checks and the head free no wait, in either listing order', async () => {
+    const green = link(2, { polledAt: NEW });
+    const other = link(2, { polledAt: NEW, checks: 'failing', checksRevision: 'c'.repeat(40) });
+    for (const rows of [
+      [green, other],
+      [other, green],
+    ] as const) {
+      const report = await read(buildAfter(rows));
+      expect(heldWhy(report).map(([pr, why]) => [pr, why.kind])).toEqual([
+        ['o/r#1', 'waits'],
+        ['o/r#2', 'building'],
+      ]);
+    }
+    const merged = [link(2, MERGE), link(2, { ...MERGE, checks: 'failing', checksRevision: 'c'.repeat(40) })] as const;
+    for (const rows of [merged, [merged[1], merged[0]] as const])
+      expect(heldWhy(await read(buildAfter(rows))).map(([, why]) => why.kind)).toContain('waits');
+  });
+
+  test('observations that agree on every fact are the PR as they say it: the wait is freed', async () => {
+    const report = await read(buildAfter([link(2, { polledAt: NEW }), link(2, { polledAt: NEW })]));
+    expect(prsOn(report)).toEqual([['o/r#2', 'o/r#1']]);
+  });
+});
+
+describe('a task that is not a make task', () => {
+  test('is read as it is stored, while the make tasks around it are read in full', async () => {
+    const findOut = workTask({ kind: 'find-out', stage: 'work' }, { id: 'F3', laneId: 'doing' });
+    const report = await read([ready('F1', 1, { files: ['a.ts'] }), findOut]);
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+    expect(report.held).toEqual([]);
+  });
 });

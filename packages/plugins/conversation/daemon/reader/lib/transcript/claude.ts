@@ -165,7 +165,7 @@ function claudeUsage(
   const tokenValues = [inputTokens, outputTokens, cachedInputTokens, cacheCreationInputTokens].filter(
     (value): value is number => value !== undefined,
   );
-  if (tokenValues.length === 0 || tokenValues.every(value => value === 0)) {
+  if (tokenValues.length === 4 && tokenValues.every(value => value === 0)) {
     return undefined;
   }
 
@@ -176,6 +176,7 @@ function claudeUsage(
   return {
     ...claudeMetadata(record, message, 'system', undefined, context),
     kind: 'usage',
+    cachePolicy: 'write-ttl',
     usage: {
       inputTokens,
       outputTokens,

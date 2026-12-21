@@ -6,8 +6,6 @@ import { MACHINE, NOW, boardTask } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
 const OTHER = { ferret: 'lead', id: 'A9' } as const;
-const LATER = '2026-10-30T10:00:01.000Z';
-const EARLIER = '2026-10-30T09:59:59.000Z';
 const index = (...tasks: Task[]) => new BoardIndex(tasks, MACHINE);
 
 describe('effectiveTopicOf', () => {
@@ -59,41 +57,10 @@ describe('workViewFacts', () => {
   });
 
   test('a Work task’s lane follows its stage and its assignee, whatever lane it stored', () => {
-    const ready = workTask({ stage: 'work' }, { laneId: 'todo' });
+    const ready = workTask({ stage: 'work' }, { laneId: 'new' });
     const doing = workTask({ stage: 'work' }, { assignee: 'helper' });
     expect(workViewFacts(ready, inputs(ready)).lane).toBe('ready');
     expect(workViewFacts(doing, inputs(doing)).lane).toBe('doing');
-  });
-
-  test('a task from before the block reads its lane from the category of its old lane', () => {
-    const task = boardTask();
-    expect(workViewFacts(task, inputs(task, { category: 'verify' })).lane).toBe('proving');
-  });
-
-  test('a task from before the block snoozed in its lane is Parked; once moved on the snooze no longer holds', () => {
-    const held = boardTask({ snoozed: { until: LATER, laneId: 'todo' } });
-    const moved = boardTask({ laneId: 'plan', snoozed: { until: LATER, laneId: 'todo' } });
-    expect(workViewFacts(held, inputs(held, { category: 'backlog' })).lane).toBe('parked');
-    expect(workViewFacts(moved, inputs(moved, { category: 'active' })).lane).toBe('doing');
-  });
-
-  test('a snooze that has run out no longer parks the task: before, at and after its deadline', () => {
-    const snoozed = (until: string) => boardTask({ snoozed: { until, laneId: 'todo' } });
-    const lane = (until: string) => workViewFacts(snoozed(until), inputs(snoozed(until), { category: 'backlog' })).lane;
-    expect([lane(LATER), lane(NOW), lane(EARLIER)]).toEqual(['parked', 'new', 'new']);
-  });
-
-  test('the same task reads Parked again at an earlier clock: the stored task is never touched', () => {
-    const task = boardTask({ snoozed: { until: NOW, laneId: 'todo' } });
-    const at = (now: string) => workViewFacts(task, inputs(task, { category: 'backlog', now })).lane;
-    expect([at(EARLIER), at(NOW)]).toEqual(['parked', 'new']);
-    expect(task.snoozed).toEqual({ until: NOW, laneId: 'todo' });
-  });
-
-  test('a dropped pre-block task is Done and wears dropped', () => {
-    const task = boardTask({ dropped: { reason: 'no', at: NOW, by: { kind: 'owner' } } as never });
-    const facts = workViewFacts(task, inputs(task, { category: 'backlog' }));
-    expect([facts.lane, facts.badges]).toEqual(['done', ['dropped']]);
   });
 
   test('blocks, open asks and a deadline show as badges', () => {

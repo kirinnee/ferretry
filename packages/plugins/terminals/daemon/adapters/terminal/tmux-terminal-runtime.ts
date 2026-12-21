@@ -69,6 +69,13 @@ export interface TerminalLimiter {
  */
 export type AgentEnvironment = () => Promise<Readonly<Record<string, string>>>;
 
+/**
+ * What EVERY terminal and job opens with, whoever opened it: asked afresh at every open (never cached), and it may be
+ * asynchronous because the Vault's marked secrets ("In every terminal") are opened for that one open. It rejects when the
+ * environment cannot be built, and the open then fails with that sentence, never starting a shell without it.
+ */
+export type OpenEnvironment = () => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>;
+
 /** tmux-backed independent shell terminals over the daemon's injected private socket. */
 export class TmuxTerminalRuntime implements TerminalRuntimePort {
   private readonly knownSessions = new Map<string, readonly (number | undefined)[]>();
@@ -88,7 +95,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
      * The owner's configured terminal environment, asked afresh at every open (never cached). Every terminal gets it,
      * whoever opened it. Each entry is passed as `new-session -e NAME=value`: argv, never a shell string.
      */
-    private readonly environment: () => Readonly<Record<string, string>> = () => ({}),
+    private readonly environment: OpenEnvironment = () => ({}),
     /** Added over {@link environment} for a terminal an AGENT opened, and for no other (see {@link AgentEnvironment}). */
     private readonly agentEnvironment: AgentEnvironment = async () => ({}),
   ) {}
@@ -248,10 +255,10 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       input.openedBy?.by === 'agent' && this.limits !== undefined
         ? await this.limits.command(input.openedBy.sessionId, [shell, '-l'], { terminal: true })
         : [shell, '-l'];
-    const environment = {
-      ...this.environment(),
-      ...(input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {}),
-    };
+    // The proxy's environment first, so the snapshot with the marked secrets is the LAST thing waited on before tmux is
+    // asked: a secret limit saved while the forwarder starts still counts (docs/secrets.md › In every terminal).
+    const agent = input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
+    const environment = { ...(await this.environment()), ...agent };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

@@ -12,6 +12,9 @@ import { type AccountId, type AccountSwitch } from './wire.ts';
  * - Turning an account to `auto` is the loosening ({@link accountSwitchDifferences}); turning it down never is.
  */
 
+/** The one-factor warning, in the owner's words (design page "Code seeds: two factors become one"). */
+export const ONE_FACTOR_WARNING = 'Codes are made here: one factor.';
+
 /** The switch in effect for `handle`: the owner's entry, else Ask first. */
 export const accountSwitchOf = (file: AccountDefaultsFile | undefined, handle: AccountId): AccountSwitch =>
   file?.switches?.[handle] ?? 'ask-first';

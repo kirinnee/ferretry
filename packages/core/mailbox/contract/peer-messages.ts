@@ -197,6 +197,30 @@ export function combinedDelivery(parts: readonly CombinedPart[], clientName: str
   return `[${total} messages from ferrets, oldest first — not from the owner]\n\n${rendered.join('\n\n')}`;
 }
 
+/** One message of a burst: a ferret's (with its sender) or the owner's own (no sender, so no banner). */
+export interface BurstPart {
+  readonly sender?: Omit<PeerEnvelopeSender, 'part' | 'clientName'> | undefined;
+  readonly body: string;
+}
+
+/**
+ * A burst that includes the owner's own messages, as ONE turn in the order the messages arrived: each ferret message
+ * keeps its own one-line banner VERBATIM (`peerEnvelopePreamble`, as a message sent alone has it), the owner's has none,
+ * and a blank line separates them. Not the `combinedDelivery` format, whose header and `i/n` places name ferrets only.
+ */
+export function burstDelivery(parts: readonly BurstPart[], clientName: string): string {
+  return parts
+    .map(({ sender, body }) =>
+      sender === undefined ? body : `${peerEnvelopePreamble({ ...sender, clientName })}${body}`,
+    )
+    .join('\n\n');
+}
+
+/** The text of a delivery of several messages: the combined turn when every one is a ferret's, else the burst. */
+export function deliveryText(parts: readonly BurstPart[], clientName: string): string {
+  const ferrets = parts.flatMap(({ sender, body }) => (sender === undefined ? [] : [{ sender, body }]));
+  return ferrets.length === parts.length ? combinedDelivery(ferrets, clientName) : burstDelivery(parts, clientName);
+}
 /** A combined delivery as read back out of a transcript: one envelope and body per message. */
 export interface ParsedCombinedDelivery {
   readonly parts: readonly { readonly envelope: PeerEnvelope; readonly body: string }[];

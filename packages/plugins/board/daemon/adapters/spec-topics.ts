@@ -1,4 +1,4 @@
-import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, AskIdSchema, clipText } from '@ferretry/core-asks/contract/v2';
 import type { BoardProjectId } from '../../contract/index.ts';
 import type { AskRef } from '../../contract/index.ts';
 import type { SpecTopics, TopicFields } from '../lib/work/spec-service.ts';
@@ -10,6 +10,24 @@ import type { SpecTopics, TopicFields } from '../lib/work/spec-service.ts';
  */
 /** The ferret name a standing topic of the board carries in a task's `work.topic` (the board is its raiser). */
 const STANDING_TOPIC_FERRET = 'board';
+
+/** The longest project name the topic's words carry: its title (`Approvals · …`) stays within what Asks allows for one line. */
+const MAX_DISPLAY_NAME = 80;
+
+/**
+ * A project's name as the topic's words carry it: Projects accepts a name Asks refuses as a title (a line break inside it) or as a
+ * premise (2,000 characters), and a refused topic strands every approval of the project. One line, no NUL or half character, bounded;
+ * a name that is nothing after that is the project's id. The topic's KEY is always the id.
+ */
+const displayNameOf = (name: string, project: string): string => {
+  const text = name
+    .replaceAll('\u0000', '')
+    .replace(/[\ud800-\udfff]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  const line = clipText(text, MAX_DISPLAY_NAME).trim();
+  return line === '' ? project : line;
+};
 
 export class AsksSpecTopics implements SpecTopics {
   constructor(
@@ -23,10 +41,10 @@ export class AsksSpecTopics implements SpecTopics {
    */
   async standing(project: BoardProjectId): Promise<AskRef | undefined> {
     try {
-      const name = await this.projectName(project).catch(() => project as string);
+      const name = displayNameOf(await this.projectName(project).catch(() => project as string), project);
       const id = await this.asks.standingTopic?.({
         key: `board.approvals:${project}`,
-        title: `Approvals · ${name}`.slice(0, 120),
+        title: `Approvals · ${name}`,
         premise: `Where the board asks you to approve work on ${name} that was not started from a topic of its own.`,
       });
       return id === undefined ? undefined : { ferret: STANDING_TOPIC_FERRET, id };

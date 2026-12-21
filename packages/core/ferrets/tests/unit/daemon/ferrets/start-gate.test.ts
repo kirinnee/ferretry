@@ -42,6 +42,12 @@ function memoryReservations(): ReservationStore & { readonly held: Map<string, R
       if (seen !== undefined) held.set(key(principal, requestId), { ...seen, spawned: true });
       return ok(undefined);
     },
+    list: async (principal, prefix) =>
+      ok(
+        [...held]
+          .filter(([each]) => each.startsWith(`${principal}\u0000${prefix}`))
+          .map(([each, seen]) => ({ ...seen, requestId: each.slice(principal.length + 1) })),
+      ),
   };
 }
 
@@ -218,6 +224,18 @@ describe('a start replayed after a crash', () => {
     expect(w.runner.starts).toBe(0);
   });
 
+  it('should never ask the local runner about a ferret on a linked machine: its launch is that machine’s', async () => {
+    const w = world();
+    const ferret = await crashed(w, 'r12');
+    w.records.set(ferret, { id: ferret, state: 'starting', machine: 'h1' } as unknown as FerretRecord);
+
+    const replay = await w.gate.start(REQUEST, ORIGIN, { principal: P, requestId: 'r12', digest: D1 });
+
+    expect(replay.ok && replay.value.ferret).toBe(ferret);
+    expect(w.attached).toEqual([]);
+    expect(w.spawned).toEqual([]);
+  });
+
   it('should answer the same ferret and touch nothing when it has already started', async () => {
     const w = world();
     const first = await w.gate.start(REQUEST, ORIGIN, { principal: P, requestId: 'r11', digest: D1 });
@@ -348,6 +366,70 @@ describe('a request id whose ferret is gone or never ran', () => {
 
     expect(!replay.ok && replay.error.code).toBe('failed');
     expect(w.spawned).toEqual([]);
+  });
+
+  it('should read a reservation without ever starting anything: reserved, launched, gone, or nothing', async () => {
+    const w = world();
+    expect(await w.gate.reservationOf(P, 'r9')).toBeUndefined();
+
+    const reserved = await w.gate.reserve(P, 'r9', D1);
+    if (!reserved.ok) throw new Error('reserve failed');
+    expect(await w.gate.reservationOf(P, 'r9')).toEqual({ requestId: 'r9', ferret: reserved.value, state: 'reserved' });
+
+    await w.reservations.markSpawned(P, 'r9');
+    expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('gone');
+    w.records.set(reserved.value, { id: reserved.value, state: 'working' } as unknown as FerretRecord);
+    expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('launched');
+    w.records.set(reserved.value, { id: reserved.value, state: 'stopped' } as unknown as FerretRecord);
+    expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('gone');
+    // it ran: a record that ended `start_failed` with a handle was past its launch
+    w.records.set(reserved.value, {
+      id: reserved.value,
+      state: 'stopped',
+      cause: { kind: 'start_failed' },
+      handle: 'pane-1',
+    } as unknown as FerretRecord);
+    expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('gone');
+    // its launch never ran: ended `start_failed` with no handle (a start under the same id answers that again)
+    w.records.set(reserved.value, {
+      id: reserved.value,
+      state: 'stopped',
+      cause: { kind: 'start_failed' },
+    } as unknown as FerretRecord);
+    expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('failed');
+    expect(w.spawned).toEqual([]);
+  });
+
+  it('should list the reservations of a prefix for ONE principal, each with its state', async () => {
+    const w = world();
+    const a = await w.gate.reserve(P, 'work:F1:1', D1);
+    await w.gate.reserve(P, 'other:F1:1', D1);
+    await w.gate.reserve('someone-else', 'work:F9:1', D1);
+    if (!a.ok) throw new Error('reserve failed');
+    w.records.set(a.value, { id: a.value, state: 'working' } as unknown as FerretRecord);
+
+    expect(await w.gate.reservationsWith(P, 'work:')).toEqual([
+      { requestId: 'work:F1:1', ferret: a.value, state: 'launched' },
+    ]);
+    expect(await w.gate.reservationsWith(P, 'none:')).toEqual([]);
+  });
+
+  it('should REJECT, never answer "none", when the reservations cannot be read', async () => {
+    const w = world();
+    const broken = createStartGate({
+      reservations: {
+        ...w.reservations,
+        peek: async () => err({ code: 'failed', reason: 'the reservations are down' }) as never,
+        list: async () => err({ code: 'failed', reason: 'the reservations are down' }) as never,
+      },
+      service: {} as never,
+      newId: () => ferretId('x'),
+      record: () => undefined,
+      runnerOf: () => w.runner,
+    });
+
+    await expect(broken.reservationOf(P, 'r')).rejects.toThrow('the reservations are down');
+    await expect(broken.reservationsWith(P, 'r')).rejects.toThrow('the reservations are down');
   });
 
   it('should refuse, and spawn nothing, a request that cannot be digested', async () => {

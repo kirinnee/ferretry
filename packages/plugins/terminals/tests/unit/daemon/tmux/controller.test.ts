@@ -17,6 +17,7 @@ import {
   pasteBufferName,
   releasedKillArguments,
   sendKeyArguments,
+  sendKeysArguments,
   sendLiteralArguments,
   sessionClientsArguments,
 } from '../../../../daemon/lib/tmux/commands.ts';
@@ -94,6 +95,8 @@ describe('tmux addresses and commands', () => {
       () => windowTarget('work', 'main:other'),
       () => sendLiteralArguments('work', ''),
       () => sendKeyArguments('work', 'Enter;kill'),
+      () => sendKeysArguments('work', ['C-x', 'C-s;kill']),
+      () => sendKeysArguments('work', []),
     ])
       should(action).throw(TmuxAddressError);
   });
@@ -294,6 +297,22 @@ describe('TmuxController', () => {
     await should(sendFailure.sendLiteral('work', 'hello')).rejectedWith('tmux could not send literal text');
     await should(keyFailure.sendKey('work', 'Enter')).rejectedWith('tmux could not send key');
     await should(stopFailure.stop('work')).rejectedWith('tmux could not stop the session');
+  });
+});
+
+describe('TmuxController.sendKeys (a chord is ONE tmux command)', () => {
+  it('should press every key of a chord in one send-keys command', async () => {
+    const fake = new FakeTmux([ok()]);
+
+    await new TmuxController(fake).sendKeys('work', ['C-x', 'C-s']);
+
+    should(fake.received).deepEqual([['send-keys', '-t', 'work', 'C-x', 'C-s']]);
+  });
+
+  it('should surface a tmux failure', async () => {
+    const failing = new TmuxController(new FakeTmux([{ code: 1, stdout: '', stderr: '' }]));
+
+    await should(failing.sendKeys('work', ['C-x', 'C-s'])).rejectedWith('tmux could not send keys');
   });
 });
 

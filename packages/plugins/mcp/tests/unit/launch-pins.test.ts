@@ -5,8 +5,8 @@ import { mcpOAuthSecretNames, McpItemSchema, type McpItem } from '../../contract
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 
 /**
- * Context pins: a pinned server is written with Claude's `alwaysLoad: true` (its tools skip the harness's tool search), no
- * other harness is handed the key, and the document a launch writes is the same one every time (a stable tool list keeps the
+ * Context pins: a pinned server is written with Claude's `alwaysLoad: true` and Codex's `omit_tools_from = ["deferred"]`
+ * (its tools skip the harness's tool search), no other harness is handed a key, and the document a launch writes is the same one every time (a stable tool list keeps the
  * model's prompt cache). Fake hosts and names only.
  */
 
@@ -72,13 +72,29 @@ describe('a pinned server is always loaded', () => {
     expect(JSON.stringify(written)).not.toContain('"pinned"');
   });
 
-  test.each(['codex', 'opencode', 'kiro'])('%s is handed neither alwaysLoad nor the item key', async harness => {
-    const written = servers(await launchOf(ITEMS).parts(spec(harness)));
+  test('Codex is handed omit_tools_from on exactly the pinned servers, and never the item key', async () => {
+    const written = servers(await launchOf(ITEMS).parts(spec('codex')));
 
-    expect(written.map(server => server.name)).toEqual(['alpha', 'beta', 'gamma']);
-    expect(JSON.stringify(written)).not.toContain('alwaysLoad');
+    expect(written).toEqual([
+      { name: 'alpha', config: { command: 'alpha-server', omit_tools_from: ['deferred'] } },
+      { name: 'beta', config: { command: 'beta-server' } },
+      { name: 'gamma', config: { url: 'https://gamma.example.test/mcp', omit_tools_from: ['deferred'] } },
+    ]);
     expect(JSON.stringify(written)).not.toContain('pinned');
+    expect(JSON.stringify(written)).not.toContain('alwaysLoad');
   });
+
+  test.each(['opencode', 'kiro'])(
+    '%s has no setting for it, so it is handed neither key nor the item key',
+    async harness => {
+      const written = servers(await launchOf(ITEMS).parts(spec(harness)));
+
+      expect(written.map(server => server.name)).toEqual(['alpha', 'beta', 'gamma']);
+      expect(JSON.stringify(written)).not.toContain('alwaysLoad');
+      expect(JSON.stringify(written)).not.toContain('omit_tools_from');
+      expect(JSON.stringify(written)).not.toContain('pinned');
+    },
+  );
 });
 
 describe('the tool list is stable', () => {

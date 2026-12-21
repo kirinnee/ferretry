@@ -31,7 +31,7 @@
  *     the replacement once they ask for it.
  */
 
-import { Check } from 'lucide-react';
+import { Check, Search } from 'lucide-react';
 import {
   Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -179,10 +179,54 @@ export interface ContextMenuProps {
   readonly triggerRef?: { current: HTMLElement | null };
   /** Coarse pointer: rows take the 44px touch floor. */
   readonly touch?: boolean;
+  /**
+   * A type-to-filter field above the rows, named by this label. Typing keeps the rows whose label contains the words (any case)
+   * and a group's heading stays with its first remaining row; ArrowDown moves from the field into the rows and Enter takes the
+   * first. Absent: no field, and the menu is as it always was.
+   */
+  readonly filterLabel?: string;
 }
 
-export function ContextMenu({ open, anchor, items, onClose, ariaLabel, triggerRef, touch }: ContextMenuProps) {
+/** The rows whose label holds every word of `query`; a heading moves to the first row of its group that is left. */
+export function filterMenuItems(items: readonly ContextMenuItem[], query: string): readonly ContextMenuItem[] {
+  const words = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(word => word !== '');
+  if (words.length === 0) return items;
+  const kept: ContextMenuItem[] = [];
+  let heading: string | undefined;
+  for (const item of items) {
+    if (item.heading !== undefined) heading = item.heading;
+    const label = item.label.toLowerCase();
+    if (!words.every(word => label.includes(word))) continue;
+    const { heading: _own, ...rest } = item;
+    kept.push({
+      ...rest,
+      ...(heading === undefined ? {} : { heading }),
+      separatorBefore: kept.length > 0 && (heading !== undefined || item.separatorBefore === true),
+    });
+    heading = undefined;
+  }
+  return kept;
+}
+
+export function ContextMenu({
+  open,
+  anchor,
+  items: allItems,
+  onClose,
+  ariaLabel,
+  triggerRef,
+  touch,
+  filterLabel,
+}: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const filterRef = useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = useState('');
+  /** While the reader is typing in the field, focus stays there; a hover or an arrow hands it to the rows. */
+  const typing = useRef(filterLabel !== undefined);
+  const items = filterLabel === undefined ? allItems : filterMenuItems(allItems, query);
   const [size, setSize] = useState<MenuSize | null>(null);
   const [active, setActive] = useState(0);
   const layer = useRef<object>({});
@@ -287,8 +331,10 @@ export function ContextMenu({ open, anchor, items, onClose, ariaLabel, triggerRe
     originRef.current = anchorEl?.isConnected ? pointOf(anchorEl) : null;
     lastReaderInputAt.current = null;
     setShift(NO_SHIFT);
+    setQuery('');
+    typing.current = filterLabel !== undefined;
     setActive(firstEnabledIndex(itemsRef.current));
-  }, [opening, triggerRef]);
+  }, [opening, triggerRef, filterLabel]);
 
   // Measure after every render, so a menu whose rows changed is re-clamped
   // rather than left at a stale size. Cheap, and the write is idempotent: the
@@ -335,6 +381,10 @@ export function ContextMenu({ open, anchor, items, onClose, ariaLabel, triggerRe
   // on the boolean rather than on the derived object, which is new every render.
   useEffect(() => {
     if (!open || !positioned) return;
+    if (typing.current) {
+      filterRef.current?.focus();
+      return;
+    }
     const nodes = menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]');
     nodes?.[active]?.focus();
   }, [open, positioned, active]);
@@ -361,6 +411,25 @@ export function ContextMenu({ open, anchor, items, onClose, ariaLabel, triggerRe
   };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.target === filterRef.current) {
+      // In the field a space or a Home is a letter; only the arrows, Enter and Tab are the menu's.
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        typing.current = false;
+        setActive(
+          event.key === 'ArrowDown' ? firstEnabledIndex(items) : nextEnabledIndex(items, firstEnabledIndex(items), -1),
+        );
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        const first = items.find(item => !item.disabled);
+        if (first) activate(first);
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        restoreOnClose.current = true;
+        close();
+      }
+      return;
+    }
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
@@ -431,9 +500,32 @@ export function ContextMenu({ open, anchor, items, onClose, ariaLabel, triggerRe
           left: (position?.left ?? anchor.x) - frame.x,
           top: (position?.top ?? anchor.y) - frame.y,
           visibility: positioned ? 'visible' : 'hidden',
+          // A long menu (every panel of a ferret) scrolls inside itself rather than running off a phone's screen, and takes the room
+          // below its trigger (never less than half the screen) instead of flipping up over the button that opened it.
+          maxHeight: `min(calc(100dvh - 16px), max(50dvh, calc(100dvh - ${Math.round(anchorY)}px - 16px)))`,
         }}
-        className="kt-popover fixed z-50 min-w-[196px] max-w-[min(280px,calc(100vw-16px))] overflow-hidden p-1 font-ui"
+        className="kt-popover fixed z-50 min-w-[196px] max-w-[min(280px,calc(100vw-16px))] overflow-y-auto overflow-x-hidden p-1 font-ui"
       >
+        {filterLabel === undefined ? null : (
+          <div className="sticky top-0 z-10 -mx-1 -mt-1 mb-1 flex items-center gap-1 border-b border-border-soft bg-surface px-2">
+            <Search aria-hidden="true" className="shrink-0 text-muted" size={14} />
+            <input
+              ref={filterRef}
+              type="text"
+              aria-label={filterLabel}
+              autoComplete="off"
+              className="min-h-[var(--target-min)] min-w-0 flex-1 bg-transparent text-ui text-fg outline-none placeholder:text-muted"
+              data-menu-filter=""
+              placeholder={filterLabel}
+              value={query}
+              onChange={event => {
+                typing.current = true;
+                setQuery(event.target.value);
+                setActive(0);
+              }}
+            />
+          </div>
+        )}
         {items.map((item, index) => (
           <Fragment key={item.key}>
             {item.separatorBefore ? <hr className="kt-menu-sep" data-menu-separator="" /> : null}
@@ -456,7 +548,11 @@ export function ContextMenu({ open, anchor, items, onClose, ariaLabel, triggerRe
               tabIndex={index === active ? 0 : -1}
               disabled={item.disabled}
               onClick={() => activate(item)}
-              onPointerEnter={() => !item.disabled && setActive(index)}
+              onPointerEnter={() => {
+                if (item.disabled) return;
+                typing.current = false;
+                setActive(index);
+              }}
               className={cn(
                 'kt-menu-item text-ui',
                 touch && '[--menu-item-h:44px]',

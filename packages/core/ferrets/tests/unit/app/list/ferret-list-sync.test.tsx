@@ -197,7 +197,10 @@ describe('the list over a copy', () => {
   it('reads the outdated marks once the ⋯ menu is opened, and not before', async () => {
     const fake = fakeSync();
     fake.setFleet([F('a-1'), F('b-1')]);
-    const daemon = listDaemon([F('a-1', { outdated: { sections: ['tools'] } }), F('b-1')]);
+    const daemon = listDaemon([
+      F('a-1', { outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] } }),
+      F('b-1'),
+    ]);
     const root = await draw(fake, daemon);
     expect(daemon.reads).toBe(0);
     await click(root.querySelector('[data-sbar-options]'), 'the ⋯ button');

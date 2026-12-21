@@ -1,12 +1,13 @@
 import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
-import type { HookDecision } from '@ferretry/kernel/contract';
+import type { HookDecision, RouteHandler } from '@ferretry/kernel/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi, JobKeeperSource } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { TerminalsApi } from '@ferretry/plugin-terminals/contract';
 import type { LoginFactsApi, OwnerHoldApi, UsageHeadroomApi } from '../contract/others.ts';
@@ -27,6 +28,10 @@ import type {
 
 /** What the warden needs of the rest of the daemon: ports it was handed, and the optional Usage and Board. */
 export interface WardenHost {
+  /** Routes the features add while they register (`contributeRoutes`); the daemon index serves them beside its own. */
+  readonly routes?: Record<string, RouteHandler>;
+  /** Called by the daemon index when a launch is announced for a ferret (`ferret.changed`); a feature adds its own. */
+  readonly launchListeners?: ((ferret: string, left: boolean) => void)[];
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
@@ -40,7 +45,9 @@ export interface WardenHost {
   readonly runtimes?: () => RuntimesApi | undefined;
   /** Board, when it is on: read at each sweep, never during build. */
   readonly board: () => BoardApi | undefined;
-  /** Pulls, when it is on: the timing of every check on a pull request a ferret holds, for the CI waits. Off: no CI wait is judged. */
+  /** Optional exact repository registry for the folder-trust prompt; Projects does not use Warden. */
+  readonly projects?: () => Pick<ProjectsApi, 'list'> | undefined;
+  /** Pulls, when it is on: the timing of every check on a pull request a ferret holds (CI waits), and GitHub asked afresh for a PR before the done check stops a reviewer or a waiting builder. Off: no CI wait is judged and no reviewer or waiting builder is stopped. */
   readonly pulls?: () => PullsApi | undefined;
   /** The Warden's own decision API, asked only for a command prompt the fixed rules have no opinion on; it may only refuse. Absent: rules only. */
   readonly decisions?: Pick<WardenDecisions, 'decide'>;

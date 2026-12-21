@@ -76,6 +76,19 @@ export default definePlugin({
         audit: READ,
         guard: QUOTES,
       }),
+      // A PERSON'S ACT (the Context view's "Suggest lesson"): it files a PENDING proposal only. Accept and Apply stay separate.
+      route('POST /v1/lessons/proposals/from-evidence', {
+        naturallyIdempotent:
+          'the same ferret, rule and wording again finds the observation it already holds and adds nothing, so a repeat cannot inflate a lesson',
+        minimum: 'operator',
+        caller: 'person',
+        capability: fleetConfigure,
+        noStore: true,
+        audit: configured,
+        guard: {
+          none: 'the person’s own rule and the ferret and turn numbers they cited; no pane, page or vault text',
+        },
+      }),
       route('POST /v1/lessons/proposals/:id', {
         minimum: 'operator',
         caller: 'any',

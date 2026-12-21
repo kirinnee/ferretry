@@ -46,6 +46,8 @@ export interface SuggestionInput {
   readonly project: string;
   readonly evidence: SuggestionEvidence;
   readonly at: string;
+  /** Set when a PERSON filed it from the Context view: the turns they cited ("ferret#turn, …"), and who filed it. */
+  readonly cited?: string;
 }
 
 type SuggestionOutcome = 'filed' | 'merged' | 'previously-rejected';
@@ -108,7 +110,10 @@ export function fileSuggestion(
     runId: 'passive',
     ...(input.evidence.turn === undefined ? {} : { turn: input.evidence.turn }),
   };
-  const history = { at: input.at, event: `suggested:${input.ferretId}`, by: 'ferret' as const };
+  const history =
+    input.cited === undefined
+      ? { at: input.at, event: `suggested:${input.ferretId}`, by: 'ferret' as const }
+      : { at: input.at, event: `from-context:${input.ferretId}:${input.cited}`.slice(0, 400), by: 'user' as const };
 
   const index = existing.findIndex(
     proposal =>

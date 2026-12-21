@@ -4,7 +4,18 @@ import type { McpRegistryStatus } from '../../contract/index.ts';
 export const ROW_TITLE = 'MCP Registry';
 
 /** Before the person says yes: what it is, and what it costs. */
-export const BEFORE_ADDING = 'Public list. Not signed by a person. First download about 90 MB, then small updates.';
+export const BEFORE_ADDING =
+  'Public list of MCP servers. Not signed by a person. First download about 90 MB, then small updates.';
+
+/** The will-install list for this row: what it offers, by kind, then real names from one first look at the list. */
+export const OFFERS_HEADING = 'It offers MCP servers from many publishers.';
+export const OFFERS_KIND = 'MCP server';
+export const OFFERS_DETAIL = 'Each one is reviewed in full before anything installs.';
+/** Said over the names: adding reads the whole list, so what is shown is a sample, not the catalog added. */
+export const OFFERS_NOTE = 'A first look at what this list offers today; it can change.';
+export const OFFERS_LOADING = 'Reading what it offers…';
+export const OFFERS_UNAVAILABLE = 'The list could not be read just now. You can still add it; it is read again after.';
+export const OFFERS_MORE = 'And more. Only the first few are shown.';
 
 export const ADD_LABEL = 'Add';
 export const REMOVE_LABEL = 'Remove';

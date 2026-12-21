@@ -53,13 +53,8 @@ const event = (partial: Record<string, unknown>): TranscriptEvent =>
     ...partial,
   }) as TranscriptEvent;
 
-const withPages = (page: () => Promise<unknown>): TranscriptReadService =>
-  new TranscriptReadService({ tail: async () => ({ kind: 'read', events: [] }) }, NEVER, CODEC, undefined, {
-    page,
-  } as never);
-
 const withSearch = (search: (query: { accept: (event: TranscriptEvent) => Promise<boolean> }) => Promise<unknown>) =>
-  new TranscriptReadService({ tail: async () => ({ kind: 'read', events: [] }) }, NEVER, CODEC, undefined, undefined, {
+  new TranscriptReadService({ tail: async () => ({ kind: 'read', events: [] }) }, NEVER, CODEC, undefined, {
     search: async (_session: string, query: { accept: (event: TranscriptEvent) => Promise<boolean> }) =>
       await search(query),
   } as never);
@@ -69,20 +64,6 @@ const failureOf = async (promise: Promise<unknown>) =>
     () => undefined,
     (error: unknown) => (error as TranscriptReadError).failure,
   );
-
-describe('TranscriptReadService.logPage refusals', () => {
-  it('should refuse a page of a transcript it cannot prove or read, and one of another file', async () => {
-    should(await failureOf(withPages(async () => ({ kind: 'unresolved' })).logPage('s1', {}))).equal('no_transcript');
-    should(await failureOf(withPages(async () => ({ kind: 'unreadable' })).logPage('s1', {}))).equal(
-      'transcript_unreadable',
-    );
-    should(await failureOf(withPages(async () => ({ kind: 'stale' })).logPage('s1', { from: 40 }))).equal(
-      'log_cursor_stale',
-    );
-    const other = withPages(async () => ({ kind: 'read', events: [], start: 0, end: 0, file: 'file-b' }));
-    should(await failureOf(other.logPage('s1', { file: 'file-a' }))).equal('log_cursor_stale');
-  });
-});
 
 describe('TranscriptReadService.logSearch', () => {
   const found = (events: TranscriptEvent[]) => async () => ({ kind: 'read', events, truncated: false, file: 'f' });

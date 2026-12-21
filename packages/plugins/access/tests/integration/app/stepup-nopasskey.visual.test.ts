@@ -113,7 +113,6 @@ describe('Confirm it’s you, worded for what is being read or tested', () => {
   const DEMANDS = [
     { demand: 'terminal:use:show-terminals', purpose: 'show open terminals' },
     { demand: 'browser:configure:test-browser-proxy', purpose: 'test the browser proxy' },
-    { demand: 'terminal:use:show-sign-in-plans', purpose: 'show sign-in plans' },
   ] as const;
   for (const entry of DEMANDS)
     for (const variant of VIEWPORTS) {

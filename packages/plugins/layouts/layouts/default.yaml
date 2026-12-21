@@ -23,11 +23,13 @@ panels:
       ferret-warden,
       mcp-servers,
       helpers,
+      pack,
       skills,
       instructions,
       ferret-info,
       ferret-runtime,
       usage,
+      context,
       insights,
     ]
 density: comfortable

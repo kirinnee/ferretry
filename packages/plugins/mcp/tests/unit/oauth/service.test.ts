@@ -471,6 +471,28 @@ describe('McpOAuthService', () => {
     });
   });
 
+  describe('an address that differs only in how it is written', () => {
+    it('should not carry a sign-in to the same address with a / at the end', async () => {
+      const w = world();
+      await signIn(w);
+      w.servers = [{ component: 'linear', url: `${w.provider.serverUrl}/`, auth: 'oauth' }];
+
+      const [connection] = await w.service.connections();
+
+      should(connection).containEql({ component: 'linear', state: 'needs-sign-in', secrets: [] });
+    });
+
+    it('should keep a sign-in when only the case of the scheme differs', async () => {
+      const w = world();
+      await signIn(w);
+      w.servers = [{ component: 'linear', url: w.provider.serverUrl.replace('http:', 'HTTP:'), auth: 'oauth' }];
+
+      const [connection] = await w.service.connections();
+
+      should(connection).containEql({ component: 'linear', state: 'signed-in' });
+    });
+  });
+
   describe('refreshing on use', () => {
     it('should refresh a token about to expire, rotating both, and leave a fresh one alone', async () => {
       // Arrange

@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  keyStep,
-  phoneLanes,
-  SWIPE_DISTANCE,
-  shownLane,
-  stepLane,
-  swipeStep,
-  UNPLACED_LANE,
-} from '../../../app/lib/board-phone.ts';
+import { keyStep, phoneLanes, SWIPE_DISTANCE, shownLane, stepLane, swipeStep } from '../../../app/lib/board-phone.ts';
 import { boardModelOf, boardTask } from './board-support.ts';
 
 describe('swipeStep', () => {
@@ -66,24 +58,16 @@ describe('stepLane', () => {
 describe('phoneLanes and shownLane', () => {
   it('lists the lanes in order with their counts, and leaves the closed one out while it is hidden', async () => {
     const model = await boardModelOf([
-      boardTask('F1', { laneId: 'plan' }),
-      boardTask('F2', { laneId: 'plan' }),
-      boardTask('F3', { laneId: 'closed' }),
+      boardTask('F1', { laneId: 'spec', lane: 'spec' }),
+      boardTask('F2', { laneId: 'spec', lane: 'spec' }),
+      boardTask('F3', { laneId: 'done', lane: 'done' }),
     ]);
     const group = model.groups[0];
     if (group === undefined) throw new Error('no group');
     const shown = phoneLanes(group, true);
     expect(shown.map(lane => lane.id)).not.toContain('closed');
-    expect(shown.find(lane => lane.id === 'plan')?.count).toBe(2);
-    expect(phoneLanes(group, false).find(lane => lane.id === 'closed')?.count).toBe(1);
-  });
-
-  it('adds an Unplaced chip for cards whose lane the board does not know', async () => {
-    const model = await boardModelOf([boardTask('F1', { laneId: 'no-such-lane' })]);
-    const group = model.groups[0];
-    if (group === undefined) throw new Error('no group');
-    const lanes = phoneLanes(group, true);
-    expect(lanes.at(-1)).toEqual({ id: UNPLACED_LANE, name: 'Unplaced', count: 1 });
+    expect(shown.find(lane => lane.id === 'spec')?.count).toBe(2);
+    expect(phoneLanes(group, false).find(lane => lane.id === 'done')?.count).toBe(1);
   });
 
   it('shows the named lane, else the first lane with a card, else the first lane', () => {

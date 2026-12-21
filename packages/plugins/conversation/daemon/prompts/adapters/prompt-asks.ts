@@ -1,17 +1,25 @@
 import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import type { PromptWaitRecord } from '../../../contract/wire-prompt.ts';
+import type { PromptAskRef, PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
+  nameOfFerret,
   promptEntry,
   promptKey,
+  PROMPT_HOW_TO_RESOLVE,
+  PROMPT_WHY,
   promptRefOfKey,
   promptSubject,
   readPrompt,
   type PromptRead,
 } from '../lib/prompt-wait.ts';
 
-/** A prompt card's raise key: one card per wait occurrence, for life (a wait that comes back is a new occurrence). */
-const promptKeyOf = (entry: string): string => `conversation.prompt:${entry}`;
+/** What every prompt card's raise key starts with (Asks' chat panel reads `conversation.prompt:p:<kind>:` to skip a card the chat already has). */
+const PROMPT_KEY_PREFIX = 'conversation.prompt:';
+/**
+ * A prompt card's raise key: one card per wait occurrence, for life (a wait that comes back is a new occurrence), ending in the
+ * prompt's own id, which is how the chat tells whether the card it shows is for THIS wait (Asks' `harnessPromptIdOfKey`).
+ */
+const promptKeyOf = (entry: string, ref: PromptAskRef): string => `${PROMPT_KEY_PREFIX}${entry}:${ref.prompt}`;
 /** A request id is the act it is: one close of one card is one request. */
 const closeRequest = (id: string): string => `p-close-${id}`;
 
@@ -37,6 +45,10 @@ export interface PromptRecords {
 /** One ferret as the sweep sees it: its lifecycle state (`idle` is the one a parked pane is in; `stopped` waits on nobody). */
 export interface PromptRoster {
   readonly id: string;
+  /** The ferret's name (its callsign), as Ferrets lists it: what the card says instead of the id. */
+  readonly name?: string | undefined;
+  /** Ferrets' own word that `name` is the ferret's id, not a name (`FerretSummary.unnamed`). */
+  readonly unnamed?: true | undefined;
   readonly state: 'starting' | 'working' | 'idle' | 'stopped';
 }
 
@@ -92,6 +104,7 @@ export class PromptAsks {
     const records = await this.#loaded();
     if (records === undefined) return;
     const live = new Map(roster.map(ferret => [ferret.id, ferret.state]));
+    const names = new Map(roster.map(ferret => [ferret.id, nameOfFerret(ferret)]));
     const owed = [...records].filter(([, record]) => record.waiting || record.ask !== undefined).map(([id]) => id);
     const reported = [...this.#changed];
     this.#changed = new Set();
@@ -110,7 +123,7 @@ export class PromptAsks {
         const state = live.get(id);
         let known = true;
         if (state === undefined || state === 'stopped') await this.#ended(id, state === undefined);
-        else known = await this.#look(id);
+        else known = await this.#look(id, names.get(id));
         // An unknown reading (`{}`, no turn state) of a ferret that was reported changed or is already owed a retry is no
         // evidence: it stays eligible, one read per sweep, until a POSITIVE reading settles it. Unsaid: it is not a failure.
         if (known || !(reportedIds.has(id) || this.#failing.has(id))) this.#failing.delete(id);
@@ -145,7 +158,7 @@ export class PromptAsks {
   }
 
   /** Reads the pane once: `false` when the reading was unknown (no evidence), `true` when it settled the ferret. */
-  async #look(id: string): Promise<boolean> {
+  async #look(id: string, name: string | undefined): Promise<boolean> {
     const reading = readPrompt(await this.read(id));
     if (reading.kind === 'unknown') return false;
     if (reading.kind === 'ended') {
@@ -165,9 +178,9 @@ export class PromptAsks {
     const entry = promptEntry(id, ref, record.occurrence);
     const raise = {
       kind: 'task' as const,
-      title: promptSubject(id, ref),
-      why: `${id} is waiting on a prompt only you can answer.`,
-      howToResolve: 'Answer it in the ferret’s console; this ask closes by itself when the wait ends.',
+      title: promptSubject(name, ref),
+      why: PROMPT_WHY,
+      howToResolve: PROMPT_HOW_TO_RESOLVE,
       ...(words.trim() === '' ? {} : { context: words.slice(0, MAX_CONTEXT) }),
       urgency: 2,
       about: { kind: 'ferret' as const, ref: id },
@@ -176,7 +189,7 @@ export class PromptAsks {
     };
     const raised = await this.asks.raise(raise, {
       requestId: `p-raise-${entry}-${createHash('sha256').update(JSON.stringify(raise)).digest('hex').slice(0, 16)}`,
-      raiseKey: promptKeyOf(entry),
+      raiseKey: promptKeyOf(entry, ref),
     });
     await this.#save(id, { ...record, ask: { id: raised, entry } });
     return true;
@@ -206,7 +219,7 @@ export class PromptAsks {
     if (!record.waiting) return;
     const ref = promptRefOfKey(record.key);
     if (ref === undefined) return;
-    const key = promptKeyOf(promptEntry(id, ref, record.occurrence));
+    const key = promptKeyOf(promptEntry(id, ref, record.occurrence), ref);
     for (const task of (await this.asks.find({ key, state: ['open'] })).rows)
       await this.asks.close(task.id, { reason: 'withdrawn' }, { requestId: closeRequest(task.id) });
   }

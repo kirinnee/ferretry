@@ -5,6 +5,7 @@ import {
   DAEMON_ORIGIN,
   type PackId,
 } from '@ferretry/core-ferrets/contract';
+import { ApiError } from '@ferretry/kernel/contract';
 import { PACK_CLEAN_UP_PACK } from '../../contract/index.ts';
 import { depthOf, packEligibleInLineage, type ParentFacts, runningChildCount } from '../lib/admission.ts';
 import type { CleanUpStartRequest } from '../lib/cleanup/service.ts';
@@ -60,7 +61,11 @@ export class PackFerrets {
       },
       DAEMON_ORIGIN,
     );
-    if (!started.ok) throw new Error(started.error.reason);
+    if (!started.ok) {
+      if (started.error.code === 'runner_unavailable')
+        throw new ApiError(503, started.error.reason, started.error.code);
+      throw new Error(started.error.reason);
+    }
     const ferret = await ferrets.get(started.value);
     return { id: started.value, ...(ferret === undefined ? {} : { name: ferret.name }) };
   }

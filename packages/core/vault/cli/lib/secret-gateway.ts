@@ -5,6 +5,8 @@ import {
   type SecretLimitsResult,
   SecretLimitsResultSchema,
   RemovedSecretSchema,
+  scopedKey,
+  type SecretTarget,
   type SecretList,
   SecretListSchema,
   type SecretSummary,
@@ -31,19 +33,30 @@ export class RouteSecretGateway implements SecretGateway {
     return SecretListSchema.parse(await this.client.call('GET /v1/secrets'));
   }
 
-  async put(name: string, value: string): Promise<SecretSummary> {
+  async put(name: string, value: string, target?: SecretTarget): Promise<SecretSummary> {
     return SecretSummarySchema.parse(
-      await this.client.call('POST /v1/secrets', { body: PutSecretBodySchema.parse({ name, value }) }),
+      await this.client.call('POST /v1/secrets', {
+        body: PutSecretBodySchema.parse({ name, value, ...(target === undefined ? {} : { target }) }),
+      }),
     );
   }
 
-  async remove(name: string): Promise<void> {
-    RemovedSecretSchema.parse(await this.client.call('DELETE /v1/secrets/:name', { params: { name } }));
+  async remove(name: string, target?: SecretTarget): Promise<void> {
+    const key = target === undefined ? name : scopedKey(target, name);
+    RemovedSecretSchema.parse(await this.client.call('DELETE /v1/secrets/:name', { params: { name: key } }));
   }
 
-  async setLimits(name: string, body: PutSecretLimitsBody): Promise<SecretLimitsResult> {
+  async keep(name: string, ferret: string): Promise<void> {
+    await this.client.call('POST /v1/secrets/:name/keep', {
+      params: { name: scopedKey({ scope: 'ferret', id: ferret }, name) },
+    });
+  }
+
+  async setLimits(name: string, body: PutSecretLimitsBody, target?: SecretTarget): Promise<SecretLimitsResult> {
+    // The path names the STORED key, as DELETE does: the machine's plain name, or `project:<id>:NAME` / `ferret:<id>:NAME`.
+    const key = target === undefined ? name : scopedKey(target, name);
     return SecretLimitsResultSchema.parse(
-      await this.client.call('PUT /v1/secrets/:name/limits', { params: { name }, body }),
+      await this.client.call('PUT /v1/secrets/:name/limits', { params: { name: key }, body }),
     );
   }
 

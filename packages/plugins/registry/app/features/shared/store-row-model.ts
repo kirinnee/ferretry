@@ -66,6 +66,7 @@ export type RowAct = 'changes' | 'update' | 'stay' | 'skip' | 'move' | 'again';
 export type MenuAct = Extract<RowAct, 'stay' | 'skip' | 'move'>;
 
 type RowKind =
+  | 'removed'
   /** The machine holds the version the publisher lists. */
   | 'current'
   /** The publisher lists a newer version and the person has not said no. */
@@ -90,6 +91,8 @@ export interface RowStatus {
 /** The status of an installed item against the version the verified manifest lists as current. */
 export function rowStatus(installed: InstalledItem, listedVersion: number): RowStatus {
   const { version, install } = installed;
+  if (install.removed === true)
+    return { kind: 'removed', text: 'Removed in Settings › Plugins', buttons: [], menu: [] };
   const base = installedText(version);
   if (listedVersion < version) return { kind: 'ahead', text: base, buttons: [], menu: ['move'] };
   if (listedVersion === version) return { kind: 'current', text: base, buttons: [], menu: [] };

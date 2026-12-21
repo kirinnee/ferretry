@@ -12,7 +12,7 @@ import type { SharedController } from '../shared/shared-controller.ts';
 import type { OpenedSharedItem } from '../shared/shared-item-sheet.tsx';
 import { CANNOT_REVIEW } from './find-model.ts';
 
-export type SharedPort = Pick<SharedController, 'list' | 'browse' | 'openItem'>;
+export type SharedPort = Pick<SharedController, 'list' | 'browse' | 'savedBrowse' | 'openItem'>;
 
 export type Opening =
   | { readonly kind: 'sheet'; readonly shown: OpenedSharedItem; readonly publisherLabel: string }

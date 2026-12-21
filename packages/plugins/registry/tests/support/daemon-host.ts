@@ -258,8 +258,8 @@ function mcpItems(
     project: { read: refuse, replace: refuse } as never,
     runtime: {
       runtimes: async () => ({ runtimes }),
-      profiles: async () => ({ profiles: [] }),
-      storedComponent: refuse,
+      profiles: async () => ({ profiles: runtimes.map(runtime => ({ name: runtime.profile })) }),
+      storedComponent: async () => undefined,
       propose: refuse,
       apply: refuse,
       installRegistryItem: refuse,

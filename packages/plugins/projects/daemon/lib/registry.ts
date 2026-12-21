@@ -37,6 +37,22 @@ export const addressKey = (address: string): string => {
   return (parsed === null ? address.trim() : `${parsed.host}/${parsed.repo}`).toLowerCase();
 };
 
+/**
+ * Whether two rows at one path are the SAME repository, which is what lets an account pin survive a rescan. A pin carries only on
+ * POSITIVE identity evidence: the same normalized origin; or, when either row names no origin, the same Git common directory both
+ * recorded (a local-only checkout, or a remote added later). Two different origins are two repositories, and no evidence at all
+ * is no proof, so the pin is dropped and the project's default account applies until the owner picks again.
+ */
+const sameRepository = (
+  before: Pick<ProjectRepo, 'remote' | 'commonDirectories'>,
+  found: Pick<ProjectRepo, 'remote' | 'commonDirectories'>,
+): boolean => {
+  if (before.remote !== undefined && found.remote !== undefined)
+    return addressKey(before.remote) === addressKey(found.remote);
+  const directories = new Set(before.commonDirectories ?? []);
+  return (found.commonDirectories ?? []).some(directory => directories.has(directory));
+};
+
 /** What is left of a deleted project: its id, name, folder and repository addresses, and when it went. */
 const tombstoneOf = (project: ProjectInfo, deletedAt: ProjectTombstone['deletedAt']): ProjectTombstone => ({
   id: project.id,
@@ -473,7 +489,7 @@ export class ProjectRegistry {
   }
 
   /**
-   * Keeps what a scan found. A repository found again keeps the account it was given (by path). When the scan saw
+   * Keeps what a scan found. A repository found again keeps the account it was given (by path) while it is the SAME repository (see {@link sameRepository}). When the scan saw
    * everything (`complete`), one no longer found is dropped with it; when it did not (a bound, a refusal, a read that
    * failed), what it did not see is NOT known to be gone, so every stored repository it did not find stays as it was, with
    * its account link, and only what was found is added or refreshed. Nothing is written when nothing changed.
@@ -492,7 +508,9 @@ export class ProjectRegistry {
     const kept = await this.change(id, project => {
       const before = project.repos ?? [];
       const seen = found.map(repo => {
-        const account = before.find(known => known.path === repo.path)?.account;
+        // A pin is the owner's choice for ONE repository: a different origin that now sits at the same path starts unpinned.
+        const prior = before.find(known => known.path === repo.path);
+        const account = prior !== undefined && sameRepository(prior, repo) ? prior.account : undefined;
         return account === undefined ? repo : { ...repo, account };
       });
       const unseen = complete ? [] : before.filter(known => !found.some(repo => repo.path === known.path));

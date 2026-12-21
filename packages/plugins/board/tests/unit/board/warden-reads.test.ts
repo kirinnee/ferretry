@@ -48,21 +48,6 @@ const world = async () => {
   return { host, ferrets, board, made, plantFocus };
 };
 
-describe('BoardApi.laneSets', () => {
-  test('lists the lane set of the board a card is on, without reading a card', async () => {
-    // Arrange
-    const { board, made } = await world();
-
-    // Act
-    const task = await made('owner');
-    const sets = await board.laneSets();
-
-    // Assert
-    const own = sets.find(set => set.projectId === task.projectId);
-    expect(own?.lanes.some(lane => lane.id === task.laneId)).toBe(true);
-  });
-});
-
 describe('BoardApi.cardsPage', () => {
   test('reads past one page: the cursor leads to the next page and is null on the last', async () => {
     // Arrange
@@ -106,21 +91,6 @@ describe('BoardApi.focusOf', () => {
     // Assert
     expect(focus?.card.id).toBe(task.id);
     expect(focus?.card.title).toBe('Badge colour');
-  });
-
-  test('comes with the lane set of the card’s board, as the card read does', async () => {
-    // Arrange
-    const { board, made, plantFocus } = await world();
-    const task = await made('owner');
-    await plantFocus({ f1: { id: task.id } });
-
-    // Act
-    const focus = await board.focusOf(f1);
-    const sets = await board.laneSets();
-
-    // Assert
-    expect(focus?.laneSet).not.toBeNull();
-    expect(focus?.laneSet).toEqual(sets.find(set => set.projectId === task.projectId));
   });
 
   test('a ferret that wrote to a card is focused on it', async () => {
@@ -174,34 +144,5 @@ describe('BoardApi.focusOf', () => {
     // …and this machine's own id still answers.
     await plantFocus({ f1: { id: task.id, machineId: TEST_IDENTITY.daemonId } });
     expect((await board.focusOf(f1))?.card.id).toBe(task.id);
-  });
-});
-
-describe('BoardApi.orphanedCards', () => {
-  test('lists an open card whose ferret has ended, with the lanes that name it, and not a card with a live ferret', async () => {
-    // Arrange: two tasks on the implement lane; the ferret of one has stopped
-    const { board, made, ferrets } = await world();
-    ferrets.add({ id: ferretId('f2') as FerretId });
-    const ended = await made('owner', { title: 'Ended', assignee: 'f1', laneId: 'doing' });
-    const live = await made('owner', { title: 'Live', assignee: 'f2', laneId: 'doing' });
-    ferrets.setState(f1, 'stopped');
-
-    // Act
-    const read = await board.orphanedCards();
-
-    // Assert
-    expect(read.cards.map(task => task.id)).toEqual([ended.id]);
-    expect(read.cards.every(task => task.activity === 'orphaned')).toBe(true);
-    expect(read.cards.map(task => task.id)).not.toContain(live.id);
-    expect(read.laneSets.map(set => set.projectId)).toEqual([ended.projectId]);
-  });
-
-  test('is empty when no card is orphaned', async () => {
-    // Arrange
-    const { board, made } = await world();
-    await made('owner');
-
-    // Act / Assert
-    expect((await board.orphanedCards()).cards).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import type { PanelIntent } from '@ferretry/kernel/manifest';
 import type { PanelRef } from '../layout/engine.ts';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
+import { useTabOrientation } from '../ui/tab-orientation.ts';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 import { FerretWorkspaceActionsProvider } from './ferret-workspace-actions.tsx';
 import {
@@ -24,6 +25,7 @@ import { SideTabRow } from './side-tab-row.tsx';
 import { usePanelReveal } from './panel-reveal.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { sideColumnId } from './side-pane-toggle.tsx';
+import { sideExpand, useSideExpand } from './side-expand.ts';
 import { PanelSlot, useSlotPanels } from './views.tsx';
 import { WorkspaceInstances } from './workspace-instances.ts';
 import { WorkspaceInstancesProvider, useWorkspaceInstances } from './workspace-instances-context.tsx';
@@ -158,6 +160,8 @@ function FerretWorkspaceBody({
     [panels],
   );
   const phone = useLayoutMode() === 'drawer';
+  // This device's choice of a rail or a row; the wide column is the only place it applies (a phone is always the row).
+  const orientation = useTabOrientation();
   const sideId = sideColumnId(subject);
   const open = useSyncExternalStore(sidePaneOpen.subscribe, sidePaneOpen.get, sidePaneOpen.get);
   // Panels mount the first time the column opens and then stay mounted (a terminal keeps its stream behind a closed column).
@@ -174,6 +178,10 @@ function FerretWorkspaceBody({
   } = useInstanceTabs(panels, paneless, phone);
   const tabs = [{ key: CHAT_TAB, label: 'Chat' }, ...instances];
   const { intent, choose, ask } = usePanelIntent(setChosenTab);
+  // Wide only (this branch is the side-by-side workspace): the column may take the whole row; the chat stays mounted behind it.
+  // Only over a side tab: on Chat (clicked, reached with the arrow keys, or left over when the last tab closes) there is nothing to expand.
+  const onSideTab = activeInstance !== '' && activeInstance !== CHAT_TAB;
+  const expanded = useSideExpand(open && panels.length > 0 && onSideTab);
   useEffect(() => {
     if (open) setMounted(true);
   }, [open]);
@@ -195,7 +203,15 @@ function FerretWorkspaceBody({
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
   // The header's Options › Info (and any act outside the workspace) asks for a tab by id.
-  useSidePanelRequests(daemon, subject, reveal);
+  // The chat is not a panel: asking for it (a panel's "Open chat" / "Reply" for this same ferret) takes the column back to it.
+  const showOrChat = useCallback(
+    (panelId: string): void => {
+      if (panelId === CHAT_TAB) sideExpand.set(false);
+      else reveal(panelId);
+    },
+    [reveal],
+  );
+  useSidePanelRequests(daemon, subject, showOrChat);
   // A panel that asks to be shown (the agent opened a browser page) opens the column on it and hands it the request.
   usePanelReveal({
     daemon,
@@ -230,7 +246,7 @@ function FerretWorkspaceBody({
         shows={shows}
       >
         <div className="fy-ferret-frame flex min-h-0 min-w-0 flex-1">
-          <div className="fy-ferret-row flex min-h-0 min-w-0 flex-1">
+          <div className="fy-ferret-row flex min-h-0 min-w-0 flex-1" data-side-expanded={expanded ? '' : undefined}>
             {chat}
             {panels.length === 0 ? null : open ? (
               <ResizeHandle edge="start" label="side panel" panel="ferret-side" />
@@ -240,6 +256,7 @@ function FerretWorkspaceBody({
                 aria-label="Ferret side panel"
                 className="fy-ferret-side"
                 data-ferret-side=""
+                data-tab-orientation={orientation}
                 id={sideId}
                 style={open ? undefined : { display: 'none' }}
               >
@@ -250,8 +267,10 @@ function FerretWorkspaceBody({
                   label="Side panel tabs"
                   onChoose={choose}
                   onSelect={setChosenTab}
+                  orientation={orientation}
                   rowId={rowId}
                   tabs={tabs}
+                  {...(onSideTab ? { expand: { expanded, onToggle: () => sideExpand.set(!expanded) } } : {})}
                 />
                 {instances.length === 0 ? <EmptyWorkspace /> : null}
                 <PanelSlot

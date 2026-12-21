@@ -21,22 +21,21 @@ import {
   passesFilters,
   type ScopedView,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, NOW } from './support.ts';
+import { boardTask, withLane, NOW } from './support.ts';
 
 const query = (input: BoardQueryInput = {}) => BoardQuerySchema.parse(input);
 
 const view = (overrides: Partial<TaskView> = {}, stored: Partial<Task> = {}): TaskView => ({
-  ...boardTask(stored),
+  ...withLane(boardTask(stored)),
   lastTouchedAt: null,
   touchedBy: null,
   activity: 'idle',
   rollup: {
     children: 0,
-    byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+    byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
     active: 0,
     lastTouchedAt: null,
   },
-  suggestedLane: null,
 
   openAsks: [],
   blockedBy: [],
@@ -180,7 +179,7 @@ describe('the header counts', () => {
   const board = [
     scoped(view({ activity: 'active' }, { id: 'F1' }), 'active'),
     scoped(view({ activity: 'stale' }, { id: 'F2' }), 'active'),
-    scoped(view({ activity: 'orphaned' }, { id: 'F3' }), 'review'),
+    scoped(view({ activity: 'orphaned' }, { id: 'F3' }), 'active'),
     scoped(view({}, { id: 'F4' }), 'verify'),
     scoped(view({ openAsks: [{ ferret: 'lead', id: 'A1' }] }, { id: 'F5' })),
     scoped(view({ activity: 'stale' }, { id: 'F6' }), 'closed'),
@@ -225,7 +224,7 @@ describe('board order and pages', () => {
   const touched = (id: string, minute: number, order: number | null = null) =>
     view(
       {},
-      { id, order, history: [{ seq: 1, at: at(minute), actor: { kind: 'owner' }, type: 'created', laneId: 'todo' }] },
+      { id, order, history: [{ seq: 1, at: at(minute), actor: { kind: 'owner' }, type: 'created', laneId: 'new' }] },
     );
 
   it('should order by manual order, then most recent, then id', () => {

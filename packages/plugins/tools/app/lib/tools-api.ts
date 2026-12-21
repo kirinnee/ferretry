@@ -32,7 +32,8 @@ export type ToolsProject = OwningProject & { readonly name: string; readonly arc
 const FerretSchema = z.looseObject({
   id: z.string().min(1),
   name: z.string().optional(),
-  folder: z.string(),
+  /** Absent for a ferret on a linked machine: it is in no project here. */
+  folder: z.string().optional(),
   state: z.string(),
   stateAt: z.string().optional(),
 });

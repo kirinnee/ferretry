@@ -31,6 +31,7 @@ const part = {
   },
 };
 const provenance = RegistryApprovedPartSchema.shape.provenance.parse({
+  source: 'registry',
   publisher: `fy_daemon_${'a'.repeat(43)}`,
   publisherName: 'Fixture',
   registryId: `cat_${'c'.repeat(22)}`,

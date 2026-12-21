@@ -1,4 +1,3 @@
-import { NO_REGISTRY_FEATURES } from '../../../../app/features/registries/registries-api.ts';
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import {
@@ -55,17 +54,14 @@ describe('useRegistryRows', () => {
     await view.unmount();
   });
 
-  it('lists nothing, and offers the features the host names, when no client can be made for the machine', async () => {
+  it('lists nothing when no client can be made for the machine', async () => {
     const seen: RegistryRowsRead[] = [];
     const failing = async () => {
       throw new Error('no route to the machine');
     };
-    const view = await mount(
-      <Probe host={{ connection, createClient: failing, features: NO_REGISTRY_FEATURES }} seen={seen} />,
-    );
+    const view = await mount(<Probe host={{ connection, createClient: failing }} seen={seen} />);
     await settle();
     expect(q('[data-reload]')?.textContent).toBe('0 installs, 0 registries');
-    expect(seen.at(-1)?.features).toEqual({ items: false, quickAdd: false, versions: false, versions2: false });
     await view.unmount();
   });
 

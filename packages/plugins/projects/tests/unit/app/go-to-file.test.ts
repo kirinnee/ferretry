@@ -124,6 +124,36 @@ describe('Go to file', () => {
     expect(await navigatedTo(navigated)).toBe(`/d/${DAEMON}/ferrets/newer/chat?file=${encodeURIComponent(SCAN)}`);
   });
 
+  it('a ferret in a nested folder is given the file relative to ITS folder, so the right file opens', async () => {
+    const { source, changes, navigated } = harness(HERE, [], {
+      ferrets: [ferret('web', `${PROJECT.path}/packages/plugins/projects`)],
+    });
+    source.list('scan', {});
+    await nextChange(changes, 0);
+    entriesOf(source.list('scan', {}))[0]?.run();
+    expect(await navigatedTo(navigated)).toBe(
+      `/d/${DAEMON}/ferrets/web/chat?file=${encodeURIComponent('daemon/features/repos/scan.ts')}`,
+    );
+  });
+
+  it('a newer ferret whose folder does not contain the file is passed over for one that does; with none, the finder is seeded', async () => {
+    const outside = ferret('docs', `${PROJECT.path}/docs`, { stateAt: '2026-08-07T10:00:00.000Z' });
+    const attached = ferret('attached', '/elsewhere/attached', { stateAt: '2026-08-08T10:00:00.000Z' });
+    const first = harness(HERE, [], {
+      ferrets: [outside, attached, ferret('root', PROJECT.path, { stateAt: '2026-08-01T10:00:00.000Z' })],
+    });
+    first.source.list('scan', {});
+    await nextChange(first.changes, 0);
+    entriesOf(first.source.list('scan', {}))[0]?.run();
+    expect(await navigatedTo(first.navigated)).toBe(`/d/${DAEMON}/ferrets/root/chat?file=${encodeURIComponent(SCAN)}`);
+
+    const none = harness(HERE, [], { ferrets: [outside] });
+    none.source.list('scan', {});
+    await nextChange(none.changes, 0);
+    entriesOf(none.source.list('scan', {}))[0]?.run();
+    expect(await navigatedTo(none.navigated)).toBe(`${HERE}?tab=files&find=${encodeURIComponent(SCAN)}`);
+  });
+
   it('with no ferret working there a chosen file opens the project page with its finder seeded', async () => {
     const { source, changes, navigated } = harness(HERE);
     source.list('scan', {});

@@ -1,11 +1,10 @@
 import { type RoundRole, type Task, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../contract/index.ts';
 import { BoardError, BoardIndex, type WriteGuard } from '../../daemon/lib/board/index.ts';
-import type { WorkDispatcher } from '../../daemon/lib/work/dispatch.ts';
+import type { Reconciler } from '../../daemon/lib/work/reconciler.ts';
 import { WorkPlanJob } from '../../daemon/lib/work/plan-job.ts';
 import { DeadlineSweep, type DeadlineSweepPorts } from '../../daemon/lib/work/deadline-sweep.ts';
-import { LaneSetUnavailableError } from '../../daemon/lib/lanes/errors.ts';
 import { type PlannerPorts, WorkPlanner } from '../../daemon/lib/work/planner.ts';
-import { lanes, MACHINE, OTHER_PROJECT, PROJECT } from './board.ts';
+import { MACHINE, PROJECT } from './board.ts';
 import { workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
 
@@ -46,7 +45,7 @@ export const rig = (
     eligible?: () => Promise<readonly Task[]>;
     taskById?: (id: string) => Promise<Task | undefined>;
   } = {},
-  dispatcher?: Pick<WorkDispatcher, 'run'>,
+  dispatcher?: Pick<Reconciler, 'run'>,
 ): Rig => {
   const map = new Map(tasks.map(task => [task.id as string, task]));
   const warnings: string[] = [];
@@ -82,11 +81,9 @@ export const rig = (
       index: new BoardIndex([...map.values()], MACHINE),
       revision: set.revision,
     }),
-    laneSets: async () => new Map([[PROJECT, lanes(PROJECT)]]),
     // a COPY: the planner's snapshot must not move when the test changes the roster afterwards; a round ferret is a live ferret
     live: async () => new Set([...set.live, ...roundFerrets()]),
     roles: async () => roundRows(),
-    asks: async () => new Map(),
     spent: async () => ({ machineMicros: 1_000_000, byProjectMicros: new Map([[PROJECT, 1_000_000]]) }),
     work: () => set.work,
     write: async (id, decide, guard = {}) => {
@@ -139,7 +136,7 @@ export const rig = (
           )) as DeadlineSweepPorts['write'],
       }),
       new WorkPlanner(boardPorts),
-      dispatcher as WorkDispatcher | undefined,
+      dispatcher as Reconciler | undefined,
     ),
     tasks: map,
     warnings,
@@ -153,16 +150,3 @@ export const rig = (
 
 export const stageOf = (r: Rig, id: string): string | undefined => r.tasks.get(id)?.work?.stage;
 export const MOVED = { why: 'the board changed under it: it is planned again next tick' };
-
-/** A lane source where Q's file is damaged while `state.bad` is set (a lane file edited by hand), P's never. */
-export const damaged = (state: { bad: boolean }): Partial<PlannerPorts> => ({
-  laneSets: async projects => {
-    if (state.bad && projects.includes(OTHER_PROJECT)) throw new LaneSetUnavailableError('boards/q.json: not json');
-    return new Map(
-      [
-        [PROJECT, lanes(PROJECT)],
-        [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-      ].filter(([project]) => projects.includes(project as string)) as never,
-    );
-  },
-});

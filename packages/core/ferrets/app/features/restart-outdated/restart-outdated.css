@@ -58,15 +58,18 @@
 }
 .fy-sbar__options-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 14px;
+  /* INSIDE the button's box: a badge hanging off the corner is clipped by the panel edge (the button sits at the list's right edge). */
+  top: 0;
+  right: 0;
+  min-width: 12px;
   padding: 0 3px;
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--warn);
   color: var(--bg);
-  font-size: 10px;
-  line-height: 14px;
+  /* Small and flush to the top edge: the count sits ABOVE the dots (their glyph is mid-height in the 24px button), never over them, and a count
+     past 99 reads "99+" (the full count is in the button's accessible name). */
+  font-size: 9px;
+  line-height: 11px;
   text-align: center;
 }
 /* The filter row is one slim line: the phone's 44px button floor is lifted for this control (design-system.css, with the segments). */

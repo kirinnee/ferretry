@@ -215,7 +215,7 @@ export const taskAskStage = (gate: Pick<AgendaGate, 'options'>): Extract<AgendaS
 /**
  * Whether an open agenda can carry a task's ask: a ferret's own item, or one the daemon raised on a ferret's behalf (the
  * task's own agenda, a Not good follow-up). Not a notice, nor an item that is
- * something else for the owner to do (an input, a confirmation, a copied plan, a task plan, a 2FA seed, a phone
+ * something else for the owner to do (an input, a confirmation, a 2FA seed, a phone
  * approval, a sign-in rule). The ONE test the engine and the app share.
  */
 export const canCarryTaskAsk = (
@@ -224,8 +224,6 @@ export const canCarryTaskAsk = (
     | 'notice'
     | 'kind'
     | 'confirms'
-    | 'copyPlan'
-    | 'taskPlan'
     | 'twoFactorSeed'
     | 'phoneApproval'
     | 'signInRuleSuggestion'
@@ -238,8 +236,6 @@ export const canCarryTaskAsk = (
   item.notice !== true &&
   item.kind !== 'input' &&
   item.confirms === undefined &&
-  item.copyPlan === undefined &&
-  item.taskPlan === undefined &&
   item.twoFactorSeed === undefined &&
   item.phoneApproval === undefined &&
   item.signInRuleSuggestion === undefined &&

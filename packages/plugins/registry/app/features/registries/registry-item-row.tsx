@@ -9,9 +9,8 @@
  * NOTHING ON THE ROW PUBLISHES (docs/registry.md, &B131): a list of what a session can use is not a shop,
  * so there is no Share and no Add beside the name. The one control is **⋯**, which holds, in order:
  * - **Open** the item's file or detail;
- * - **Publish in ‹default registry›** (one tap, with Undo) and **Publish in another registry…**, or
- *   **Publish in a registry…** when one tap is not offered — only for what this machine could share, never for
- *   what someone else's registry wrote here;
+ * - **Publish in ‹default registry›** (one tap, with Undo) and **Publish in another registry…** — only for what
+ *   this machine could share, never for what someone else's registry wrote here;
  * - **Share…** offers a frozen download copy or an existing registry invitation for the owner's own items;
  * - **Uninstall**, only for what a registry install wrote. The daemon removes exactly the files that install
  *   recorded and refuses one changed since, so a skill somebody wrote by hand never gets the item at all.
@@ -30,6 +29,7 @@ import { useDaemonClient } from '../../lib/client-context.tsx';
 import { AddToRegistrySheet, type AddToRegistrySheetProps } from './add-to-registry-sheet.tsx';
 import { RegistryAddToast, type RegistryToast } from './registry-add-toast.tsx';
 import { removeRegistryInstall } from './registry-installs-api.ts';
+import { WithdrawnBanner } from './withdrawn-banner.tsx';
 import { installIsAt, installRefusal, installsFor, REMOVE_NOTE, type SkillLocation } from './registry-install-model.ts';
 import { FailureLine } from './registry-parts.tsx';
 import type { RegistryRowsHost, RegistryRowsRead } from './registry-row-tools.tsx';
@@ -143,7 +143,6 @@ export function RegistryItemRow({
   const matches = read === undefined ? [] : ownedMatches(read.registries, source);
   const chips = rowChips(installs, matches);
   const addable = host !== undefined && canAdd(installs);
-  const oneTap = addable && read?.features.quickAdd === true;
   const defaultRegistry = read === undefined ? undefined : defaultRegistryOf(read.registries, read.defaultRegistryId);
 
   const showToast = useCallback((next: RegistryToast): void => {
@@ -202,7 +201,6 @@ export function RegistryItemRow({
   const addAnother = async (): Promise<void> => {
     if (host === undefined) return;
     setFailure(null);
-    if (read?.features.items !== true) return openSheet({});
     try {
       const list = await listSharedItems(await createClient(host.connection));
       const item = sharedItemFor(list.items, source);
@@ -241,15 +239,13 @@ export function RegistryItemRow({
   if (onOpen !== undefined)
     items.push({ key: 'open', label: openLabel, icon: <Eye size={16} aria-hidden="true" />, onSelect: onOpen });
   // One tap names where it lands; "another registry" appears once a registry here already holds the item.
-  if (oneTap)
+  if (addable)
     items.push({
       key: 'publish',
       label: publishDestination(defaultRegistry, host?.connection.daemonName),
       icon: publishIcon,
       onSelect: () => void tapAdd(),
     });
-  else if (addable && matches.length === 0)
-    items.push({ key: 'publish', label: 'Publish in a registry…', icon: publishIcon, onSelect: () => openSheet({}) });
   if (addable && matches.length > 0)
     items.push({
       key: 'publish-another',
@@ -368,6 +364,19 @@ export function RegistryItemRow({
       </div>
       {children}
       {installs.map(install =>
+        install.withdrawn === true && removing !== install.installId ? (
+          <WithdrawnBanner
+            key={`withdrawn-${install.installId}`}
+            name={itemName}
+            parked={install.codePlugin === true}
+            onRemove={() => {
+              setFailure(null);
+              setRemoving(install.installId);
+            }}
+          />
+        ) : null,
+      )}
+      {installs.map(install =>
         removing === install.installId ? (
           <div
             key={install.installId}
@@ -427,8 +436,8 @@ export function RegistryItemRow({
           onClose={() => setAdding(false)}
           onDone={() => read?.reload()}
           {...sheetStart}
-          {...(oneTap && defaultRegistry !== undefined ? { preferRegistryId: defaultRegistry.id } : {})}
-          {...(oneTap && defaultRegistry === undefined
+          {...(addable && defaultRegistry !== undefined ? { preferRegistryId: defaultRegistry.id } : {})}
+          {...(addable && defaultRegistry === undefined
             ? { suggestNewName: defaultRegistryName(host.connection.daemonName), asDefault: true }
             : {})}
           {...(host.createClient === undefined ? {} : { createClient: host.createClient })}

@@ -16,7 +16,8 @@ afterEach(async () => {
   await view?.unmount();
   view = null;
   delete document.documentElement.dataset.motion;
-  deviceControls().setDeviceControls({ motion: 'system' });
+  delete document.documentElement.dataset.texture;
+  deviceControls().setDeviceControls({ motion: 'system', texture: 'off' });
 });
 
 const boot = async () => {
@@ -148,6 +149,28 @@ describe('Settings › This device', () => {
     );
     await settle();
     expect(document.documentElement.dataset.motion).toBeUndefined();
+  });
+
+  test('Background texture is Off by default and On draws the style’s pattern on empty chrome', async () => {
+    await boot();
+    expect(radios('Background texture')).toEqual(['Off', 'On']);
+    expect(deviceControls().snapshot().device.texture).toBe('off');
+    expect(document.documentElement.dataset.texture).toBeUndefined();
+    await interact(() =>
+      page()
+        .querySelector<HTMLInputElement>('[role="radiogroup"][aria-label="Background texture"] input[value="on"]')
+        ?.click(),
+    );
+    await settle();
+    expect(deviceControls().snapshot().device.texture).toBe('on');
+    expect(document.documentElement.dataset.texture).toBe('on');
+    await interact(() =>
+      page()
+        .querySelector<HTMLInputElement>('[role="radiogroup"][aria-label="Background texture"] input[value="off"]')
+        ?.click(),
+    );
+    await settle();
+    expect(document.documentElement.dataset.texture).toBeUndefined();
   });
 });
 

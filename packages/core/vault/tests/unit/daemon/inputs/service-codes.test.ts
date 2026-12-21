@@ -9,11 +9,12 @@ import { OWNER, refusal, world, type WorldOptions } from './world.ts';
 
 /**
  * A one-time code Ferretry makes from a saved 2FA key and types into a code card ("Use code from Ferretry"): who may
- * ask for it, where it may go, what is done when the code did not go through, and how a card is opened again for the
- * owner to type it. The accounts, the page and the observer are fakes; the service is the real one.
+ * ask for it, where it may go, what is done when the site did not accept the code (W1-18: never sent again, a fresh
+ * request on a new id, a stop after three in ten minutes), and how that fresh card is raised for the owner. The accounts, the page and the observer are fakes; the service is the real one.
  */
 
 const AT = '2026-10-01T00:00:00.000Z';
+const MADE = 'MADE-CODE-7731-NEVER-LEAKS';
 const SEEDED = {
   id: 'tf_0000000000a1',
   kind: 'totp',
@@ -69,7 +70,7 @@ describe('typing a code Ferretry makes', () => {
     should(view.state).equal('pending');
   });
 
-  const MADE = 'MADE-CODE-7731-NEVER-LEAKS';
+  // MADE: file scope below
 
   it('I34 should type a code it made only into the sign-in’s code field, and return it to no result, event or note', async () => {
     const w = world(withKey());
@@ -362,7 +363,7 @@ describe('use it now, right after the owner saved a key', () => {
   });
 });
 
-describe('a code that did not go through', () => {
+describe('a code the site did not accept', () => {
   const typedCode = async (w: ReturnType<typeof world>) => {
     await w.service.raise(SESSION, CODE_RAISE);
     const request = await w.pending();
@@ -371,19 +372,264 @@ describe('a code that did not go through', () => {
     return request;
   };
 
-  it('I172 should open the card again for the owner to type the code, and tell the agent which card to wait on', async () => {
+  it('W1-18 should raise ONE fresh request on a new id for the owner, and tell the agent which card to wait on', async () => {
     const w = world(withKey());
     w.state.codeWorked = false;
 
     const first = await typedCode(w);
-    const [again] = await w.service.list(OWNER, SESSION);
+    const pending = await w.service.list(OWNER, SESSION);
 
     should(w.codesChecked).have.length(1);
-    should(again?.id).equal(first.id);
-    should(again?.state).equal('pending');
-    should(again?.agendaItemId).equal('A2');
-    should(w.cards[1]?.ask).startWith("The saved key's code didn't go through: type the code.");
-    should(w.told.at(-1)).containEql('so the owner is asked to type it on A2. Wait on A2.');
+    should(pending).have.length(1);
+    should(pending[0]?.id).not.equal(first.id);
+    should(pending[0]?.state).equal('pending');
+    should(pending[0]?.agendaItemId).equal('A2');
+    should(w.cards).have.length(2);
+    should(w.cards[1]?.ask).startWith('The last code was not accepted: send a new one.');
+    should(w.cards[1]?.title).equal(w.cards[0]?.title);
+    should(w.told.at(-1)).containEql('is not sent again, so the owner is asked for a new one on A2. Wait on A2.');
+    // Its own message: the card was already told of when it was delivered, under the same card id.
+    should(w.toldAs.at(-1)).equal('rejected:A2');
+  });
+
+  it('W1-18 should never send the old code again: one write, and the old request answers its first outcome', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    w.state.fillValue = () => MADE;
+
+    const first = await typedCode(w);
+    const again = await w.service
+      .deliver(SESSION, first.id, w.send(first, useCode({ deliveryId: 'one' })), OWNER)
+      .catch(error => error);
+
+    should(w.writes.map(write => write.values)).eql([[MADE]]);
+    should(again).not.match({ state: 'delivered' });
+  });
+
+  it('W1-18 should keep a code Ferretry made masked from the ferret reads after a rejection', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    w.state.fillValue = () => MADE;
+
+    await typedCode(w);
+
+    // The site may still show it (a field, scrollback) and it may still be live: the mask lasts its normal window.
+    should(w.values.heldCount(SESSION)).equal(1);
+    should(w.values.scrubAll(`the page shows ${MADE}`)).not.containEql(MADE);
+    should(JSON.stringify([w.events, w.audits, w.notes, w.told, w.cards, w.handOvers])).not.containEql(MADE);
+  });
+
+  it('W1-18 should keep a typed private value masked from the ferret reads after a rejection, and type it nowhere', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    await w.service.raise(SESSION, {
+      ...CODE_RAISE,
+      fields: [{ id: 'code', label: 'Code', sensitivity: 'private', element: { kind: 'selector', selector: '#otp' } }],
+    });
+    const request = await w.pending();
+
+    await w.service.deliver(SESSION, request.id, w.send(request, { padded: padInputValue('654321') }), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    should(w.codesChecked).have.length(1);
+    should(w.values.heldCount(SESSION)).equal(1);
+    should(w.values.scrubAll('the page still shows 654321')).not.containEql('654321');
+    should(w.writes).have.length(1);
+    should(JSON.stringify([w.events, w.audits, w.notes, w.told, w.cards, w.handOvers])).not.containEql('654321');
+  });
+
+  it('W1-18 should answer a repeat of the old request deliveryId with its first outcome, typing nothing', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    await w.service.raise(SESSION, CODE_RAISE);
+    const request = await w.pending();
+    const body = w.send(request, useCode({ deliveryId: 'same-delivery' }));
+
+    const first = await w.service.deliver(SESSION, request.id, body, OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const repeat = await w.service.deliver(SESSION, request.id, body, OWNER);
+
+    should(repeat).eql(first);
+    should(w.writes).have.length(1);
+  });
+
+  it('W1-18 should stop at the third rejection in ten minutes for one account, asking for nothing more', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+
+    await typedCode(w);
+    const second = await w.pending();
+    await w.service.deliver(SESSION, second.id, w.send(second, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const third = await w.pending();
+    await w.service.deliver(SESSION, third.id, w.send(third, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    should(w.cards).have.length(3);
+    should(await w.service.list(OWNER, SESSION)).eql([]);
+    should(w.told.at(-1)).containEql('after 3 rejected codes in 10 minutes');
+    should(w.told.at(-1)).containEql('Do not raise another code request');
+    // Its own message, so the card's earlier "delivered" tell cannot swallow it.
+    should(w.toldAs.at(-1)).equal('stopped');
+    // And the owner is handed the page, in plain words.
+    should(w.handOvers).have.length(1);
+    should(w.handOvers[0]?.line).equal(
+      'Ferretry stopped asking for codes for github.com after 3 rejected codes in 10 minutes. Take the page to finish signing in.',
+    );
+  });
+
+  it('W1-18 should count saved and typed codes for one place together, so alternating them stops at the third', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    const typed = async () => {
+      const request = await w.pending();
+      await w.service.deliver(SESSION, request.id, w.send(request, { padded: padInputValue('654321') }), OWNER);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    };
+
+    await typedCode(w); // saved: 1
+    await typed(); // typed: 2
+    const third = await w.pending();
+    await w.service.deliver(SESSION, third.id, w.send(third, useCode()), OWNER); // saved: 3
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    should(w.cards).have.length(3);
+    should(await w.service.list(OWNER, SESSION)).eql([]);
+    should(w.toldAs.at(-1)).equal('stopped');
+    should(w.handOvers).have.length(1);
+  });
+
+  it('W1-18 should refuse a new code request for a stopped place, with the stop sentence and no card, until ten minutes pass', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    const saved = useCode();
+    await typedCode(w);
+    for (let round = 0; round < 2; round += 1) {
+      const next = await w.pending();
+      await w.service.deliver(SESSION, next.id, w.send(next, saved), OWNER);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    const cards = w.cards.length;
+
+    const refused = await w.service.raise(SESSION, CODE_RAISE).catch(error => error as Error);
+
+    should((refused as Error).message).equal(
+      'Ferretry stopped asking for codes for github.com after 3 rejected codes in 10 minutes. Do not raise another code request for it; the owner takes the page to finish signing in.',
+    );
+    should(w.cards).have.length(cards);
+    should(await w.service.list(OWNER, SESSION)).eql([]);
+
+    // Still stopped just inside the window; asked again only once it has passed.
+    w.clock.ms += 9 * 60_000;
+    should(await w.service.raise(SESSION, CODE_RAISE).catch(error => error)).be.instanceOf(Error);
+    w.clock.ms += 2 * 60_000;
+    should((await w.service.raise(SESSION, CODE_RAISE)).state).equal('pending');
+  });
+
+  describe('W1-18 round 2: a stopped place refuses EVERY raise, whatever sensitivity the ferret names', () => {
+    const STOP_SENTENCE =
+      'Ferretry stopped asking for codes for github.com after 3 rejected codes in 10 minutes. Do not raise another code request for it; the owner takes the page to finish signing in.';
+    const stoppedWorld = async (saved: ReturnType<typeof useCode>) => {
+      const w = world(withKey());
+      w.state.codeWorked = false;
+      await typedCode(w);
+      for (let round = 0; round < 2; round += 1) {
+        const next = await w.pending();
+        await w.service.deliver(SESSION, next.id, w.send(next, saved), OWNER);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      return w;
+    };
+    const asField = (raise: InputRaise, over: Record<string, unknown>): InputRaise =>
+      ({ ...raise, ...over, fields: [{ ...raise.fields?.[0], ...(over.field as object) }] }) as InputRaise;
+
+    it('should refuse a re-raise at the code box that calls it a secret, with no card', async () => {
+      const w = await stoppedWorld(useCode());
+      const cards = w.cards.length;
+
+      const refused = await w.service
+        .raise(SESSION, asField(CODE_RAISE, { field: { sensitivity: 'secret' } }))
+        .catch(error => error as Error);
+
+      should((refused as Error).message).equal(STOP_SENTENCE);
+      should(w.cards).have.length(cards);
+      should(await w.service.list(OWNER, SESSION)).eql([]);
+    });
+
+    it('should refuse a re-raise as a code whose prompt carries a password word, with no card', async () => {
+      const w = await stoppedWorld(useCode());
+      const cards = w.cards.length;
+
+      const refused = await w.service
+        .raise(SESSION, asField(CODE_RAISE, { prompt: 'the password-reset code' }))
+        .catch(error => error as Error);
+
+      should((refused as Error).message).equal(STOP_SENTENCE);
+      should(w.cards).have.length(cards);
+      should(await w.service.list(OWNER, SESSION)).eql([]);
+    });
+
+    it('should still raise at a different place while this one is stopped', async () => {
+      const w = await stoppedWorld(useCode());
+      w.state.facts = page({ origin: 'https://gitlab.com' }, [pageField('code')]);
+
+      const view = await w.service.raise(SESSION, CODE_RAISE);
+
+      should(view.state).equal('pending');
+    });
+  });
+
+  it('W1-18 should not let a renamed target start a new count: a page counts under its host, not the ferret key', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    const renamed = (key: string): InputRaise => ({ ...CODE_RAISE, target: { kind: 'page', key } });
+    const saved = useCode();
+    for (const key of ['one', 'two', 'three']) {
+      await w.service.raise(SESSION, renamed(key));
+      const request = await w.pending();
+      await w.service.deliver(SESSION, request.id, w.send(request, saved), OWNER);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      // Each rejection asked for a fresh card on the old name: close it so the next raise is a different name.
+      const [fresh] = await w.service.list(OWNER, SESSION);
+      if (fresh !== undefined) await w.service.cancel(SESSION, fresh.id, OWNER);
+    }
+
+    should(w.handOvers).have.length(1);
+    should(w.toldAs).containEql('stopped');
+  });
+
+  it('W1-18 should count only the last ten minutes, so slow rejections keep asking', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+
+    await typedCode(w);
+    w.clock.ms += 6 * 60_000;
+    const second = await w.pending();
+    await w.service.deliver(SESSION, second.id, w.send(second, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    w.clock.ms += 6 * 60_000;
+    const third = await w.pending();
+    await w.service.deliver(SESSION, third.id, w.send(third, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    should(w.cards).have.length(4);
+    should(await w.service.list(OWNER, SESSION)).have.length(1);
+  });
+
+  it('W1-18 should treat a code the owner typed the same way: checked, and a fresh request when refused', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    await w.service.raise(SESSION, CODE_RAISE);
+    const request = await w.pending();
+
+    await w.service.deliver(SESSION, request.id, w.send(request, { padded: padInputValue('654321') }), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const [fresh] = await w.service.list(OWNER, SESSION);
+
+    should(w.codesChecked).have.length(1);
+    should(w.codesChecked[0]).not.have.property('factor');
+    should(fresh?.id).not.equal(request.id);
+    should(w.cards[1]?.ask).startWith('The last code was not accepted');
   });
 
   it('should leave a code that worked, or could not be told, alone', async () => {
@@ -437,7 +683,7 @@ describe('a code that did not go through', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
 
     should(w.cards).have.length(2);
-    should(w.told.at(-1)).containEql('the code Ferretry made did not go through on %browser:app');
+    should(w.told.at(-1)).containEql('the code was not accepted on %browser:app');
   });
 
   it('I172 should only tell the agent when the target is gone, or when the agenda takes no new card', async () => {
@@ -455,8 +701,8 @@ describe('a code that did not go through', () => {
     await typedCode(gone);
     await typedCode(full);
 
-    should(gone.told.at(-1)).containEql('did not go through on %browser:app');
-    should(full.told.at(-1)).containEql('did not go through on %browser:app');
+    should(gone.told.at(-1)).containEql('was not accepted on %browser:app');
+    should(full.told.at(-1)).containEql('was not accepted on %browser:app');
     should(gone.cards).have.length(1);
     should(full.cards).have.length(1);
   });
@@ -474,8 +720,37 @@ describe('a code that did not go through', () => {
   });
 });
 
-describe('a code that did not go through on a terminal', () => {
-  it('should open the terminal card again without a picture: only a page is pictured', async () => {
+describe('a code the site did not accept on a terminal', () => {
+  it('W1-18 should count a terminal with no proved program under this machine, so a new terminal name starts no new count', async () => {
+    const w = world({
+      facts: terminal({
+        foreground: { pid: 11, pgid: 11, comm: 'ssh', argv: 'ssh bastion' },
+        program: undefined,
+        promptLine: 'Verification code:',
+      }),
+    });
+    w.state.codeProgram = true;
+    w.state.codeWorked = false;
+    for (const key of ['dev', 'dev2', 'dev3']) {
+      await w.service.raise(SESSION, {
+        target: { kind: 'terminal', key },
+        prompt: 'asks for the 2FA code',
+        sensitivity: 'code',
+        submit: 'owner-default',
+      });
+      const request = await w.pending();
+      await w.service.deliver(SESSION, request.id, w.send(request, { padded: padInputValue('654321') }), OWNER);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const [fresh] = await w.service.list(OWNER, SESSION);
+      if (fresh !== undefined) await w.service.cancel(SESSION, fresh.id, OWNER);
+    }
+
+    should(w.handOvers).have.length(1);
+    should(w.handOvers[0]?.line).containEql('unproved-terminal@kirin-box');
+    should(w.toldAs).containEql('stopped');
+  });
+
+  it('should raise a fresh terminal card without a picture: only a page is pictured', async () => {
     const w = world({
       facts: terminal({
         foreground: { pid: 11, pgid: 11, comm: 'ssh', argv: 'ssh bastion' },
@@ -498,6 +773,7 @@ describe('a code that did not go through on a terminal', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     const [again] = await w.service.list(OWNER, SESSION);
 
+    should(again?.id).not.equal(request.id);
     should(again?.state).equal('pending');
     should(again?.agendaItemId).equal('A2');
     should(again?.pictured).be.undefined();

@@ -40,7 +40,7 @@ export interface AgentProcessTable {
 }
 
 /** What the sweep needs besides the table: whose processes are this daemon's, and which one is the daemon itself. */
-export interface LeftoverAgents {
+interface LeftoverAgents {
   readonly table: AgentProcessTable;
   /** This daemon's uid; `-1` (it has none) matches nobody. */
   readonly uid: number;

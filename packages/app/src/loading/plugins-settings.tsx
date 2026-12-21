@@ -1,5 +1,5 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { Markdown } from '../prose/markdown.tsx';
 import { useReferenceSurface } from '../references/reference-surface.tsx';
@@ -89,7 +89,15 @@ function useAsks(client: PluginClient | undefined, signedAt: string | undefined)
   return asks;
 }
 
-export function PluginsSettings({ daemon, client }: { readonly daemon: string; readonly client?: PluginClient }) {
+export function PluginsSettings({
+  daemon,
+  client,
+  rowSlot,
+}: {
+  readonly daemon: string;
+  readonly client?: PluginClient;
+  readonly rowSlot?: (id: string) => ReactNode;
+}) {
   const hub = useOptionalShell()?.runtime.loading;
   useSyncExternalStore(hub?.subscribe ?? NEVER, hub?.version ?? ZERO);
   const snapshot = hub?.loaderOf(daemon)?.snapshot;
@@ -159,6 +167,7 @@ export function PluginsSettings({ daemon, client }: { readonly daemon: string; r
                     </div>
                   ) : null}
                 </span>
+                {plugin.entry.origin === 'added' ? rowSlot?.(plugin.entry.id) : null}
               </div>
             </li>
           );

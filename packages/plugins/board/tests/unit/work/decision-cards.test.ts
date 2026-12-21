@@ -2,10 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { NonCardBlock, Task } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { type OpenAgenda, decisionCardsOf, rankDecisions } from '../../../daemon/lib/work/decision-cards.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
+import { MACHINE, NOW } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
-const laneSets = new Map([[PROJECT, lanes(PROJECT)]]);
 const decision = (kind = 'decision', note = 'which?'): NonCardBlock => ({
   kind,
   on: null,
@@ -25,7 +24,7 @@ const agenda = (id: string, tasks: string[], over: Partial<OpenAgenda> = {}): Op
   ...over,
 });
 const rank = (tasks: Task[], agendas: OpenAgenda[], topic?: string) =>
-  rankDecisions({ tasks, index: new BoardIndex(tasks, MACHINE), laneSets, agendas, topic });
+  rankDecisions({ tasks, index: new BoardIndex(tasks, MACHINE), agendas, topic });
 
 describe('the owner’s decisions, ranked and joined to their agendas', () => {
   test('one agenda that gates several tasks is one decision that frees them and what waits behind them', () => {
@@ -108,19 +107,13 @@ describe('the owner’s decisions, ranked and joined to their agendas', () => {
       make('F2', { stage: 'proven' }, { parent: { id: 'F1' } }),
       make('F3', { stage: 'weird' as never }),
       make('F4', {}, { dropped: { reason: 'no', at: NOW } }),
-      boardTask({ id: 'F5' }),
-      boardTask({ id: 'F6', laneId: 'closed' }),
-      make('F7', {}, { parent: { id: 'F5', machineId: 'elsewhere' } }),
     ];
-    const cards = decisionCardsOf(tasks, new BoardIndex([...tasks, blocker], MACHINE), laneSets, []);
+    const cards = decisionCardsOf(tasks, new BoardIndex([...tasks, blocker], MACHINE), []);
     expect(cards.map(card => [card.id, card.state, card.parent, card.leaf])).toEqual([
       ['F1', 'ready', null, false],
       ['F2', 'proving', 'F1', true],
       ['F3', 'ready', null, true],
       ['F4', 'dropped', null, true],
-      ['F5', 'ready', null, true],
-      ['F6', 'done', null, true],
-      ['F7', 'spec', null, true],
     ]);
     expect(cards[0]!.blocks).toEqual([{ kind: 'build-after', on: 'F9', freedBy: 'built', open: true }]);
   });

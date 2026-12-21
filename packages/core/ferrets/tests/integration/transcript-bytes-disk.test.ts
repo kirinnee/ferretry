@@ -12,7 +12,12 @@ import { join } from 'node:path';
 import type { FencedPath, RootHandle, RootOpenedBytes } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { HarnessTranscriptReplaced } from '../../contract/index.ts';
-import { openTranscriptBytes, type TranscriptBytesRoot } from '../../contract/transcript-bytes.ts';
+import {
+  openTranscriptBytes,
+  transcriptSourceIdentity,
+  type TranscriptBytesRoot,
+} from '../../contract/transcript-bytes.ts';
+import { nodeTranscriptFiles } from '../../tail/adapters/transcript-files.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
@@ -86,6 +91,32 @@ const descriptorsOn = async (target: string): Promise<number | undefined> => {
 };
 
 describe('G162 the byte handle is bound to ONE opened object', () => {
+  test('Tail rows and byte handles agree on one file and change together after replacement at the same path', async () => {
+    const w = await world();
+    await writeFile(w.target, 'PROVED');
+    const first = (await openTranscriptBytes(w.root, w.file, 'codex', digest))!;
+    const before = await lstat(w.target, { bigint: true });
+    const files = nodeTranscriptFiles({ roots: [w.folder] });
+    const tail = await files.read(w.target, 0, 1024);
+    expect(tail.ok).toBe(true);
+    if (!tail.ok) throw new Error('the Tail could not read the proved file');
+    const source = transcriptSourceIdentity(first.file);
+    expect(source).toMatch(/^[0-9a-f]{16}$/u);
+    expect(tail.value.sourceId).toBe(source);
+    await writeFile(`${w.target}.new`, 'REPLACEMENT');
+    await rename(`${w.target}.new`, w.target);
+    const after = await lstat(w.target, { bigint: true });
+    expect(after.ino).not.toBe(before.ino);
+    const next = (await openTranscriptBytes(w.root, w.file, 'codex', digest))!;
+    const changed = await files.read(w.target, 0, 1024);
+    expect(changed.ok).toBe(true);
+    if (!changed.ok) throw new Error('the Tail could not read the replacement');
+    expect(changed.value.sourceId).toBe(transcriptSourceIdentity(next.file));
+    expect(changed.value.sourceId).not.toBe(source);
+    await first.close();
+    await next.close();
+  });
+
   test('it reads, stats and tokens the opened file, with the same token for every handle on one generation', async () => {
     const w = await world();
     await writeFile(w.target, 'PROVED-BYTES');

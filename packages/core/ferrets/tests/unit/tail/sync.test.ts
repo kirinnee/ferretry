@@ -330,6 +330,42 @@ describe('records from rows', () => {
     expect(woken).toBe(2);
   });
 
+  test('the row contract fields come from the body, each on its own: one that does not fit is left out and the row stays', () => {
+    const place = { via: 'transcript', identity: '0123456789abcdef', offset: 5, length: 9 };
+    expect(
+      recordOfRow(
+        row(
+          JSON.stringify({
+            text: 'x',
+            by: 'ferretry',
+            source: place,
+            clipped: 99,
+            images: ['image/png'],
+            failed: true,
+          }),
+        ),
+      ),
+    ).toMatchObject({ by: 'ferretry', source: place, clipped: 99, images: ['image/png'], failed: true });
+    expect(recordOfRow(row(JSON.stringify({ text: 'x', sent: { key: 'send-1', via: 'transcript' } })))).toMatchObject({
+      sent: { key: 'send-1', via: 'transcript' },
+    });
+    const odd = recordOfRow(
+      row(
+        JSON.stringify({
+          text: 'x',
+          by: 4,
+          source: { via: 'transcript', offset: -1, length: 1 },
+          clipped: 'a',
+          images: [1],
+          failed: false,
+          app: 7,
+          sent: { key: 4 },
+        }),
+      ),
+    );
+    expect(odd).toEqual({ recordId: 'r4', version: { epoch: 1, seq: 4 }, kind: 'tool-call', text: 'x' });
+  });
+
   test('a body with no words is still its record; one that is not readable keeps its id, kind and version', () => {
     expect(recordOfRow(row('{}'))).toEqual({ recordId: 'r4', version: { epoch: 1, seq: 4 }, kind: 'tool-call' });
     expect(recordOfRow(row('not json'))).toEqual({ recordId: 'r4', version: { epoch: 1, seq: 4 }, kind: 'tool-call' });

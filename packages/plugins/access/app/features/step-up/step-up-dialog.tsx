@@ -124,7 +124,7 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
         : prompt.once === true && stepUp
           ? STEP_UP_ONCE_SCOPE_NOTE
           : (prompt.scope ?? copy.scope);
-  // A confirmation bound to a staged thing lists what it approves, one line each (a task plan brings the daemon's own
+  // A confirmation bound to a staged thing lists what it approves, one line each (a standing rule brings the daemon's own
   // words).
   // A standing sign-in rule brings its words as STRUCTURE (`prompt.words`): its rows and its red block are separate
   // lists, so a row can never be drawn as a warning. Other acts bring text, split here.

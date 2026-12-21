@@ -1,5 +1,5 @@
 /**
- * THE CARD A LINK OPENS (`<app>/#agenda/<id>?session=<sid>&machine=<daemon id>`, printed by `fy plan approve` and
+ * THE CARD A LINK OPENS (`<app>/#agenda/<id>?session=<sid>&machine=<daemon id>`, printed by
  * `fy account factor add`): Agenda's DEVICE VIEW (shell contract S3, MA2). The shell takes the declared `#agenda/…`
  * fragment off the address before anything draws and hands it to this one view — the only taker, so the per-machine
  * halves never race for it — and this view, over every machine (`useEveryDaemon`), opens the ask on the machine that

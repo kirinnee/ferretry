@@ -88,7 +88,7 @@ export async function composeWorktreeWorld(label: string, options: WorktreeWorld
       ...inputs,
       registered: { folders: registered, root: folder => observed(roots.root('imports', { subfolder: folder })) },
     });
-  return { parent, repository, io, ioFor };
+  return { parent, repository, io, ioFor, roots, spawn };
 }
 
 /**

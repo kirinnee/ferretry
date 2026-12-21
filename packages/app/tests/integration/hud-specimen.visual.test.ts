@@ -72,7 +72,13 @@ const PALETTES = ['studio', 'mission', 'neo', 'hacker', 'vaporwave', 'vintage', 
 const SHOT_PALETTES = new Set<string>(['studio', 'vaporwave', 'vintage']);
 const MODES = ['light', 'dark'] as const;
 
-const open = async (width: (typeof WIDTHS)[number], palette: string, mode: string, query = '') => {
+const open = async (
+  width: (typeof WIDTHS)[number],
+  palette: string,
+  mode: string,
+  query = '',
+  texture: 'on' | 'off' = 'off',
+) => {
   const context = await browser.newContext({
     viewport: { width: width.width, height: width.height },
     deviceScaleFactor: width.phone ? 2 : 1,
@@ -91,6 +97,8 @@ const open = async (width: (typeof WIDTHS)[number], palette: string, mode: strin
   await tab.goto(`${origin}/?style=hud&palette=${palette}&mode=${mode}${query}`);
   await tab.waitForSelector('[data-specimen]');
   await tab.evaluate(async () => await document.fonts.ready);
+  // Settings > Appearance > Background texture: off by default; on draws the style's pattern on the layer under the page.
+  if (texture === 'on') await tab.evaluate(() => document.documentElement.setAttribute('data-texture', 'on'));
   return { tab, problems, close: async () => await context.close() };
 };
 
@@ -104,7 +112,7 @@ describe('the HUD specimen', () => {
       for (const mode of MODES) {
         const name = `${width.width}-${palette}-${mode}`;
         it(`${name}: no overflow, panel brackets, scan-lines under the content, Orbitron labels, readable body text`, async () => {
-          const { tab, problems, close } = await open(width, palette, mode);
+          const { tab, problems, close } = await open(width, palette, mode, '', 'on');
           try {
             await tab.evaluate(COLOUR_TOOLS);
             if (SHOT_PALETTES.has(palette)) await shot(tab, name);
@@ -120,12 +128,13 @@ describe('the HUD specimen', () => {
                 overflow: doc.scrollWidth - doc.clientWidth,
                 bracket: getComputedStyle(panel, '::before').borderTopStyle,
                 film: getComputedStyle(document.body, '::before').opacity,
-                // r11 T6: the scan-lines are the style contract's own scan tile (`--bg-pattern: scan`): the body's FIRST layer, a
-                // 1px horizontal line repeated every 3px, never a full-page gradient wash.
+                // r11 T6: the scan-lines are the style contract's own scan tile (`--bg-pattern: scan`), a 1px horizontal line repeated
+                // every 3px, never a full-page gradient wash. Since the texture is a setting (owner, 2026-12-20) it is the texture layer
+                // under the page (`html::before`, turned on above), and the body's own first layer is `none`.
                 scanlines:
-                  /^linear-gradient\(/u.test(getComputedStyle(document.body).backgroundImage) &&
-                  getComputedStyle(document.body).backgroundSize.startsWith('3px 3px') &&
-                  getComputedStyle(document.body).backgroundRepeat.startsWith('repeat'),
+                  /^linear-gradient\(/u.test(getComputedStyle(document.documentElement, '::before').backgroundImage) &&
+                  getComputedStyle(document.documentElement, '::before').backgroundSize.startsWith('3px 3px') &&
+                  getComputedStyle(document.body).backgroundImage.startsWith('none'),
                 labelFont: getComputedStyle(label).fontFamily,
                 bodyFont: getComputedStyle(target).fontFamily,
                 bodyContrast: ratio(rgba(getComputedStyle(target).color), backdrop(target)),

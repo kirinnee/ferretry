@@ -11,6 +11,8 @@ import { CAPABILITY_NOUNS, type GrantRefusal, coreCapabilityName } from './polic
 export interface GateApi {
   /** Appends one record to `audit.jsonl`. Names and ids only; Gate stamps the time. */
   audit(draft: AuditDraft): Promise<void>;
+  /** Appends THIS entry now, without folding/deferment. True only after append; failure rejects. */
+  auditNow(draft: AuditDraft): Promise<boolean>;
   /** The `gate.yaml` in effect (its last good version), or `undefined` when undetermined: read as a refusal. */
   policy(): GateConfig | undefined;
   /**

@@ -21,6 +21,7 @@ export function PageOpenedMark({ daemon, ferret }: PageOpenedMarkProps) {
       className="fy-browser-opened-mark"
       data-browser-opened-mark=""
       role="img"
+      title="The agent opened a browser page"
     >
       <span aria-hidden="true" className="fy-browser-opened-mark__dot" />
       Browser page

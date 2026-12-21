@@ -8,7 +8,7 @@ import type {
 } from '../../../contract/work-join.ts';
 import { claimsClash } from '../board/clash-queue.ts';
 import { BoardError } from '../board/errors.ts';
-import { type BoardIndex, type LaneSets } from '../board/graph.ts';
+import { type BoardIndex } from '../board/graph.ts';
 import { copyBoard, joinCycles, joinQueue, joinWaits, retarget } from './join-copy.ts';
 import { joinFinished, joinMembers, joinPlacement } from './join-shaping.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
@@ -16,7 +16,6 @@ import { occupancyOf } from './occupancy.ts';
 
 export interface JoinBoard {
   readonly index: BoardIndex;
-  readonly laneSets: LaneSets;
   readonly repoOrders: ReadonlyMap<string, readonly string[]>;
   /** Exact indexed W2 stage-read membership; referenced archived tasks remain graph facts, not planning members. */
   readonly unitIds: ReadonlySet<TaskId>;
@@ -65,7 +64,7 @@ export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<
     return { ...result, refused: board.unreadable.map(task => ({ task, reason: 'unreadable' })) };
   const root = board.index.get({ id: input.intent });
   if (root === undefined) return { ...result, refused: [{ task: input.intent, reason: 'missing' }] };
-  if (joinFinished(root, board)) return { ...result, refused: [{ task: root.id, reason: 'finished' }] };
+  if (joinFinished(root)) return { ...result, refused: [{ task: root.id, reason: 'finished' }] };
   const members = new Set(joinMembers(input.intent, board));
   const placement = new Map<TaskId, WorkBlock>();
   for (const id of members) {
@@ -135,11 +134,29 @@ export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<
   if (queued.refused.length > 0) return { ...result, refused: queued.refused };
   after = queued.board;
   const priorWaits = joinWaits(before);
-  const waits = [...joinWaits(after)].flatMap(([key, wait]) =>
-    !priorWaits.has(key) && (members.has(wait.task) || members.has(wait.on))
-      ? [{ ...wait, reason: queued.files.has(key) ? ('file' as const) : ('dependency' as const) }]
-      : [],
-  );
+  // The waits across the intent boundary, both ways. A stored edge is new only when the copy without the intent lacked it; a recorded
+  // hold is no edge, so every live one that names a member is listed. A remote target is never a member: only its holder can be.
+  const waits = [...joinWaits(after)].flatMap(([key, wait]) => {
+    const involved = members.has(wait.task) || (wait.machineId === undefined && members.has(wait.on));
+    // A wait ON a member was never in the copy without the intent: there its target is missing, which is no wait of the old board.
+    const was = priorWaits.has(key) && !(wait.machineId === undefined && members.has(wait.on));
+    if (!involved || (wait.kind === 'dependency' && was)) return [];
+    const reason =
+      wait.kind === 'hold'
+        ? ('hold' as const)
+        : wait.machineId === undefined && queued.files.has(`${wait.task}:${wait.on}`)
+          ? ('file' as const)
+          : ('dependency' as const);
+    return [
+      {
+        task: wait.task,
+        on: wait.on,
+        reason,
+        ...(wait.machineId === undefined ? {} : { machineId: wait.machineId }),
+        ...(wait.dangling ? { dangling: true as const } : {}),
+      },
+    ];
+  });
   const [was, next] = await Promise.all([trains(before, input.now), trains(after, input.now)]);
   const unreadable = [...new Set([...was.unreadable, ...next.unreadable])];
   if (unreadable.length > 0) return { ...result, refused: unreadable.map(task => ({ task, reason: 'unreadable' })) };

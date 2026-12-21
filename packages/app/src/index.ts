@@ -214,6 +214,13 @@ export {
   useDeviceSync,
   usePluginOffered,
 } from './shell/app-hooks.ts';
+/** @public docs/harness-dialogs.md: which harness prompt cards (permission, dialog) are shown in a ferret's chat: the card's plugin reports, the chat's ask surfaces read (`shell/harness-prompt-cards.ts`). */
+export {
+  harnessPromptCardsOf,
+  reportHarnessPromptCard,
+  useHarnessPromptCards,
+  useReportHarnessPromptCard,
+} from './shell/harness-prompt-cards.ts';
 /** @public §14: what a screen reads of Device Sync — the machine's sealed copy and stream, and where the screen reads from (`shell/device-sync.ts`). */
 export type { DeviceSync, SyncMode } from './shell/device-sync.ts';
 export type { Connection, ObjectView } from './sync/store.ts';

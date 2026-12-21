@@ -37,6 +37,8 @@ export const BranchPullSchema = z.strictObject({
   mergedAt: Instant.optional(),
   /** The PR's head commit: for a merged PR, the head that was merged. */
   headSha: z.string().regex(/^[0-9a-f]{7,64}$/u),
+  /** Whether GitHub says the PR is a draft RIGHT NOW (a PR can be converted with its head and checks unchanged); absent when it did not say. */
+  draft: z.boolean().optional(),
   /** Absent when this PR's CI could not be read: the PR itself is still answered. */
   ci: z.enum(CI_STATES).optional(),
   url: z.url().max(500),
@@ -100,6 +102,16 @@ export type RequiredChecks =
   | { readonly kind: 'unknown'; readonly why: string }
   | { readonly kind: 'required'; readonly names: readonly string[] };
 
+/**
+ * What the board's merge gate says about one pull request, three ways that never share a value: `free` (the gate was read and
+ * nothing holds it), `held` (the sentence says what does) and `unknown` (the waits could not be read or the place cannot be
+ * told; the optional sentence says why). A path that gates a merge refuses on both `held` and `unknown`.
+ */
+export type MergeHold =
+  | { readonly kind: 'free' }
+  | { readonly kind: 'held'; readonly words: string }
+  | { readonly kind: 'unknown'; readonly words?: string };
+
 export interface PullsApi {
   /**
    * The latest PR of each branch (see the file's head). Never throws: a project, repository or account it cannot resolve
@@ -154,10 +166,11 @@ export interface PullsApi {
    */
   poke(request: PokeRequest): Promise<PokeAnswer>;
   /**
-   * The project's repo order at merge time (owner, #3576): a sentence naming the earlier repo's PR of the same card that
-   * is still open, when this pull request must wait for it, else `undefined`. A merge path that is not the owner's asks
-   * it before any merge goes out. It REJECTS when the board cannot be read, and the caller treats that as "not now".
+   * What the board's merge gate holds this pull request for at merge time (owner, #3576): the task waits (a stack, a dependency, a
+   * clash) AND the project's repo order. A merge path that is not the owner's asks it before any merge goes out. The answer is
+   * typed so "nothing holds it" is never the same value as "it could not be read": see {@link MergeHold}. It REJECTS when the
+   * board cannot be read, and the caller treats that as `unknown` too ("not now").
    */
-  mergeOrder(repo: { readonly owner: string; readonly name: string }, number: number): Promise<string | undefined>;
+  mergeOrder(repo: { readonly owner: string; readonly name: string }, number: number): Promise<MergeHold>;
 }
 export const PullsPort = definePort<PullsApi>('pulls');

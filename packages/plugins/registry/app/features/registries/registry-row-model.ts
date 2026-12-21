@@ -33,10 +33,12 @@ export function ownedMatches(registries: readonly OwnedRegistry[], source: Regis
     for (const item of registry.items) {
       if (item.withdrawnAt !== undefined) continue;
       const held =
-        source.kind === 'mcp'
-          ? item.source.kind === 'mcp' && item.source.id === source.mcp
-          : item.source.kind === 'skill' &&
-            (isPath(source.skill) ? item.source.path === source.skill : item.name === source.skill);
+        source.kind === 'plugin'
+          ? item.source.kind === 'plugin' && item.source.name === source.plugin
+          : source.kind === 'mcp'
+            ? item.source.kind === 'mcp' && item.source.id === source.mcp
+            : item.source.kind === 'skill' &&
+              (isPath(source.skill) ? item.source.path === source.skill : item.name === source.skill);
       if (held) matches.push({ registry, item });
     }
   }
@@ -51,9 +53,11 @@ export function sharedItemFor(
   if (source.kind === 'tool') return undefined;
   const path = source.kind === 'skill' && isPath(source.skill);
   return items.find(item =>
-    source.kind === 'mcp'
-      ? item.source.kind === 'mcp' && item.source.id === source.mcp
-      : item.source.kind === 'skill' && (path ? item.source.path === source.skill : item.name === source.skill),
+    source.kind === 'plugin'
+      ? item.source.kind === 'plugin' && item.source.name === source.plugin
+      : source.kind === 'mcp'
+        ? item.source.kind === 'mcp' && item.source.id === source.mcp
+        : item.source.kind === 'skill' && (path ? item.source.path === source.skill : item.name === source.skill),
   );
 }
 
@@ -83,6 +87,14 @@ export const versionChip = (version: number): string => `v${version}`;
 export function rowChips(installs: readonly RegistryInstall[], matches: readonly OwnedMatch[]): RowChips {
   const [install] = installs;
   if (install !== undefined) {
+    if (install.removed === true)
+      return {
+        version: null,
+        from: {
+          text: 'Removed in Settings › Plugins',
+          title: 'Uninstall forgets this receipt and leaves local plugins untouched.',
+        },
+      };
     if (install.provenance.source === 'public')
       return {
         version: null,

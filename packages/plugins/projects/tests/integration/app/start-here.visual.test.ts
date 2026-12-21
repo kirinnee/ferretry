@@ -57,7 +57,7 @@ afterAll(async () => {
 });
 
 const VIEWPORTS = [
-  { name: '1440', width: 1_440, height: 900, phone: false },
+  { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 type Viewport = (typeof VIEWPORTS)[number];
@@ -116,7 +116,7 @@ describe('New ferret: where it works (Folder | Project)', () => {
     for (const scheme of ['light', 'dark'] as const) {
       const surface = viewport.phone ? 'sheet' : 'panel';
 
-      it(`Project (the default with projects): a searchable dropdown that picks a project's folder (${viewport.name}, ${scheme})`, () =>
+      it(`Project (the default with projects): the shared switch sheet picks a project's folder (${viewport.name}, ${scheme})`, () =>
         withTab(viewport, scheme, async (tab, open, shot) => {
           await open('view=new&projects=2', '[data-where-project-trigger]');
           const state = await tab.evaluate(() => ({
@@ -141,13 +141,13 @@ describe('New ferret: where it works (Folder | Project)', () => {
           await shot('project');
 
           await tab.locator('[data-where-project-trigger]').click();
-          await tab.waitForSelector('[data-where-project-row]');
+          await tab.waitForSelector('[data-switch-row]');
           expect(
-            await tab.locator(`[data-where-surface="${surface}"]`).count(),
-            'a sheet on a phone, a panel on a desktop',
+            await tab.locator(`[data-project-switch="${viewport.phone ? 'sheet' : 'dialog'}"]`).count(),
+            'a sheet on a phone, a dialog on a desktop',
           ).toBe(1);
           const rows = await tab
-            .locator('[data-where-project-row] button[title]')
+            .locator('[data-switch-row] button[title]')
             .evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
           expect(rows).toHaveLength(2);
           console.info(
@@ -158,39 +158,29 @@ describe('New ferret: where it works (Folder | Project)', () => {
           await tab.waitForTimeout(450); // the sheet's slide-in
           await shot('project-open');
 
-          await tab.locator('[data-where-project-search]').fill('fake-org');
-          expect(await tab.locator('[data-where-project-row]').count(), 'search narrows by repository').toBe(1);
-          await tab.locator('[data-where-project-search]').fill('');
-          await tab.locator('[data-where-project-row] button[title]').nth(1).click();
+          await tab.locator('[data-switch-search]').fill('fake-org');
+          expect(await tab.locator('[data-switch-row]').count(), 'search narrows by repository').toBe(1);
+          await tab.locator('[data-switch-search]').fill('');
+          await tab.locator('[data-switch-row] button[title]').nth(1).click();
           expect(await chosen(tab)).toBe('/fake/p2');
-          await tab.waitForSelector('[data-where-project-row]', { state: 'detached' });
+          await tab.waitForSelector('[data-switch-row]', { state: 'detached' });
           expect(await tab.locator('[data-where-project-trigger]').textContent()).toContain('project-2');
           await shot('project-picked');
-        }));
 
-      it(`Project: Link GitHub opens the account editor in place and picks nothing (${viewport.name}, ${scheme})`, () =>
-        withTab(viewport, scheme, async (tab, open, shot) => {
-          await open('view=new&projects=2', '[data-where-project-trigger]');
-          await tab.locator('[data-where-project-trigger]').click();
-          await tab.locator('[data-where-link-github]').nth(1).click();
-          await tab.waitForSelector('[data-where-link-panel] [data-project-accounts-editor]');
-          expect(await chosen(tab), 'linking a project does not pick it').toBe('');
+          // Linking GitHub is offered beside the chip for the chosen project, in the open draft: no navigation, nothing picked.
+          const link = tab.locator('[data-where-link-github]');
+          await link.waitFor();
+          expect(await link.textContent(), 'project-2 has no account yet').toBe('Link GitHub');
+          const size = await link.boundingBox();
+          expect(size?.height ?? 0, 'a finger-sized target on a phone').toBeGreaterThanOrEqual(
+            viewport.phone ? 43.5 : 24,
+          );
+          expect((size?.x ?? 0) + (size?.width ?? 0), 'inside the viewport').toBeLessThanOrEqual(viewport.width);
+          await link.click();
+          await tab.waitForSelector('[data-where-link-panel]');
+          expect(await chosen(tab), 'linking picks nothing else').toBe('/fake/p2');
           await noSideways(tab);
-          await tab.waitForTimeout(450);
           await shot('project-link-github');
-        }));
-
-      it(`Project: with no GitHub account connected, Link GitHub offers the existing connect card (${viewport.name}, ${scheme})`, () =>
-        withTab(viewport, scheme, async (tab, open, shot) => {
-          await open('view=new&projects=2&accounts=0', '[data-where-project-trigger]');
-          await tab.locator('[data-where-project-trigger]').click();
-          await tab.locator('[data-where-link-github]').nth(1).click();
-          await tab.waitForSelector('[data-where-link-panel] [data-fake-connect-card]');
-          expect(await tab.locator('[data-fake-connect-card]').textContent()).toBe('Connect a GitHub account');
-          expect(await chosen(tab), 'connecting does not pick the project').toBe('');
-          await noSideways(tab);
-          await tab.waitForTimeout(450);
-          await shot('project-connect-github');
         }));
 
       it(`Folder: recent folders are one-tap, and Browse opens the project-setup finder (${viewport.name}, ${scheme})`, () =>
@@ -229,6 +219,32 @@ describe('New ferret: where it works (Folder | Project)', () => {
 describe('the project page', () => {
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
+      for (const folder of ['checking', 'failed', 'missing'] as const)
+        it(`keeps Start off while the folder is ${folder}, and says so (${viewport.name}, ${scheme})`, () =>
+          withTab(viewport, scheme, async (tab, open, shot) => {
+            await open(`view=project&projects=2&folder=${folder}`, '[data-project-start-note]');
+            if (folder === 'missing') await tab.waitForSelector('[data-folder-missing]');
+            else
+              await tab.waitForSelector(`[data-project-start-note="${folder === 'failed' ? 'failed' : 'checking'}"]`);
+            const start = tab.getByRole('button', { name: 'Start a ferret here' });
+            expect(await start.isDisabled(), 'Start is off until the folder is confirmed present').toBe(true);
+            const note = (await tab.locator('[data-project-start-note]').textContent()) ?? '';
+            expect(note).toContain(
+              {
+                checking: 'Checking that the folder is there',
+                failed: 'Could not check the folder',
+                missing: 'The folder is missing',
+              }[folder],
+            );
+            // Only a known-missing folder shows the missing notice; a pending or failed read never does.
+            expect(await tab.locator('[data-folder-missing]').count()).toBe(folder === 'missing' ? 1 : 0);
+            expect(await tab.locator('[data-project-folder-recheck]').count()).toBe(folder === 'failed' ? 1 : 0);
+            await noSideways(tab);
+            await shot(`project-page-folder-${folder}`);
+          }));
+
+  for (const viewport of VIEWPORTS)
+    for (const scheme of ['light', 'dark'] as const)
       it(`starts a ferret here with one one-line button and no form of its own (${viewport.name}, ${scheme})`, () =>
         withTab(viewport, scheme, async (tab, open, shot) => {
           await open('view=project&projects=2', '[data-project-detail]');
@@ -244,7 +260,7 @@ describe('the project page', () => {
           );
           expect(box, 'the button is drawn').not.toBeNull();
           const at = box as NonNullable<typeof box>;
-          // O11 R8 (S-68): the label is ONE line at 390 as well as 1440; the button grows to its label (a fixed width wrapped it).
+          // O11 R8 (S-68): the label is ONE line at 390 as well as 1280; the button grows to its label (a fixed width wrapped it).
           expect(at.x + at.width, 'inside the viewport').toBeLessThanOrEqual(row);
           const lines = await buttons.evaluate(button => {
             const range = document.createRange();

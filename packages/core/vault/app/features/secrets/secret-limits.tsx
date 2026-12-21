@@ -34,10 +34,12 @@ export function limitsSummary(limits: SecretLimitsView | undefined): string | un
 }
 
 export interface SecretLimitsDialogProps {
+  /** What the box is for, as the row reads (the name, and the project or ferret when it is not the machine's); null is closed. */
   readonly name: string | null;
   readonly limits: SecretLimitsView | undefined;
   readonly onClose: () => void;
-  readonly onSave: (name: string, body: PutSecretLimitsBody) => Promise<void>;
+  /** Saves the limits of the ONE secret the row is (its stored key is the card's to know, not the box's). */
+  readonly onSave: (body: PutSecretLimitsBody) => Promise<void>;
 }
 
 export function SecretLimitsDialog({ name, limits, onClose, onSave }: SecretLimitsDialogProps) {
@@ -71,7 +73,7 @@ export function SecretLimitsDialog({ name, limits, onClose, onSave }: SecretLimi
             busyLabel="Saving…"
             data-secret-limits-save=""
             onAction={async () => {
-              if (name !== null) await onSave(name, { hosts: lines(hosts), programs: lines(programs) });
+              if (name !== null) await onSave({ hosts: lines(hosts), programs: lines(programs) });
             }}
           >
             Save limits

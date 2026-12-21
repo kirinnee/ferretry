@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { TaskView } from '../../../contract/index.ts';
-import { laneNameOf } from '../../../app/lib/board-detail.ts';
 import {
   AskSection,
   Avatar,
@@ -15,7 +14,7 @@ import {
   TermsTable,
 } from '../../../app/views/detail/board-detail-sections.tsx';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import { boardTask, laneSetFor, laptop, workstation } from './board-support.ts';
+import { boardTask, laptop, workstation } from './board-support.ts';
 
 const NOW = Date.parse('2026-08-01T10:04:00.000Z');
 const LEAD = 'mvuc7tsf-0c3d50df';
@@ -75,7 +74,6 @@ describe('S-0091 DetailSection', () => {
     expect(a.querySelector('.fy-board-detail__count')).toBeNull();
     expect(b.querySelector('.fy-board-detail__count')?.textContent).toBe('3');
     expect(b.querySelector('.fy-board-detail__body')?.textContent).toBe('body b');
-    expect(laneNameOf(laneSetFor(), 'review')).toBe('Review/CI');
   });
 });
 
@@ -223,11 +221,11 @@ describe('ChildrenList', () => {
   it('draws each child with its lane, activity and age, and opens it by id', async () => {
     const opened: string[] = [];
     const root = await show(
-      <ChildrenList lines={[{ task: child, laneName: 'Implement' }]} now={NOW} onOpen={id => void opened.push(id)} />,
+      <ChildrenList lines={[{ task: child, laneName: 'Doing' }]} now={NOW} onOpen={id => void opened.push(id)} />,
     );
     const item = must(root.querySelector('li'), 'the child');
     expect(item.querySelector('button')?.textContent).toBe('&F2 Sub work');
-    expect(item.textContent).toContain('Implement · stale');
+    expect(item.textContent).toContain('Doing · stale');
     expect(item.textContent).toMatch(/· \d+/u);
     await interact(() => must(item.querySelector('button'), 'open').click());
     expect(opened).toEqual(['F2']);
@@ -236,9 +234,9 @@ describe('ChildrenList', () => {
   it('leaves the age off a child that was never touched', async () => {
     const fresh = { ...child, lastTouchedAt: '' as TaskView['lastTouchedAt'] };
     const root = await show(
-      <ChildrenList lines={[{ task: fresh, laneName: 'Todo' }]} now={NOW} onOpen={() => undefined} />,
+      <ChildrenList lines={[{ task: fresh, laneName: 'New' }]} now={NOW} onOpen={() => undefined} />,
     );
-    expect(root.querySelector('li span')?.textContent?.trim()).toBe('· Todo · stale');
+    expect(root.querySelector('li span')?.textContent?.trim()).toBe('· New · stale');
   });
 });
 
@@ -416,39 +414,27 @@ describe('S-0138 LinksSection', () => {
 
 describe('S-0112 HistorySection', () => {
   const at = (minute: number) => `2026-08-01T09:${String(minute).padStart(2, '0')}:00.000Z`;
-  const context = { names, laneName: (id: string) => laneNameOf(laneSetFor(), id) };
 
   it('draws the newest event first with who did it and why', async () => {
     const task = boardTask('F1', {
       history: [
-        { seq: 1, at: at(0), actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'created', laneId: 'todo' },
-        {
-          seq: 2,
-          at: at(30),
-          actor: { kind: 'owner' },
-          type: 'moved',
-          from: 'implement',
-          to: 'plan',
-          backward: true,
-          reason: 'wrong plan',
-        },
+        { seq: 1, at: at(0), actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'created', laneId: 'new' },
+        { seq: 2, at: at(30), actor: { kind: 'owner' }, type: 'note', text: 'wrong plan' },
       ],
     });
-    const root = await show(<HistorySection context={context} now={NOW} task={task} />);
+    const root = await show(<HistorySection names={names} now={NOW} task={task} />);
     const rows = [...must(root.querySelector('ol'), 'the history').children];
-    expect(rows.map(row => row.getAttribute('data-type'))).toEqual(['moved', 'created']);
+    expect(rows.map(row => row.getAttribute('data-type'))).toEqual(['note', 'created']);
     expect(rows[0]?.querySelector('strong')?.textContent).toBe('You');
-    expect(rows[0]?.textContent).toContain('moved back Implement → Plan/Design');
-    expect(rows[0]?.querySelector('.fy-board-detail__detail')?.textContent).toBe('wrong plan');
     expect(rows[1]?.textContent).toContain('Denisha');
     expect(rows[1]?.querySelector('.fy-board-detail__detail')).toBeNull();
   });
 
   it('says what the admin token may be, as a tooltip on its name and in words a phone shows too', async () => {
     const task = boardTask('F1', {
-      history: [{ seq: 1, at: at(0), actor: { kind: 'owner', via: 'admin-token' }, type: 'created', laneId: 'todo' }],
+      history: [{ seq: 1, at: at(0), actor: { kind: 'owner', via: 'admin-token' }, type: 'created', laneId: 'new' }],
     });
-    const root = await show(<HistorySection context={context} now={NOW} task={task} />);
+    const root = await show(<HistorySection names={names} now={NOW} task={task} />);
     const name = must(root.querySelector('.fy-board-timeline__row strong'), 'the actor');
     expect(name.textContent).toBe('Admin token');
     expect(name.getAttribute('title')).toBe('the owner at this machine, or a ferret without its own credential');
@@ -459,9 +445,9 @@ describe('S-0112 HistorySection', () => {
 
   it('gives no other actor a note or a tooltip', async () => {
     const task = boardTask('F1', {
-      history: [{ seq: 1, at: at(0), actor: { kind: 'owner' }, type: 'created', laneId: 'todo' }],
+      history: [{ seq: 1, at: at(0), actor: { kind: 'owner' }, type: 'created', laneId: 'new' }],
     });
-    const root = await show(<HistorySection context={context} now={NOW} task={task} />);
+    const root = await show(<HistorySection names={names} now={NOW} task={task} />);
     expect(root.querySelector('.fy-board-timeline__row strong')?.hasAttribute('title')).toBe(false);
     expect(root.querySelector('[data-kind="actor-note"]')).toBeNull();
   });
@@ -469,13 +455,13 @@ describe('S-0112 HistorySection', () => {
   it('shows small changes inline as muted rows, with nothing that folds', async () => {
     const task = boardTask('F1', {
       history: [
-        { seq: 1, at: at(0), actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'created', laneId: 'todo' },
+        { seq: 1, at: at(0), actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'created', laneId: 'new' },
         { seq: 2, at: at(1), actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'file-claimed', path: 'a.ts' },
         { seq: 3, at: at(2), actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'file-claimed', path: 'b.ts' },
         { seq: 4, at: at(3), actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'file-claimed', path: 'c.ts' },
       ],
     });
-    const root = await show(<HistorySection context={context} now={NOW} task={task} />);
+    const root = await show(<HistorySection names={names} now={NOW} task={task} />);
     expect(root.querySelector('details, summary')).toBeNull();
     const rows = [...root.querySelectorAll('.fy-board-timeline__row')];
     expect(rows.map(row => row.hasAttribute('data-minor'))).toEqual([true, true, true, false]);
@@ -483,7 +469,7 @@ describe('S-0112 HistorySection', () => {
       expect.stringContaining('claimed c.ts'),
       expect.stringContaining('claimed b.ts'),
       expect.stringContaining('claimed a.ts'),
-      expect.stringContaining('opened it in Todo'),
+      expect.stringContaining('opened it in New'),
     ]);
   });
 });

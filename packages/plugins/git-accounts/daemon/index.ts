@@ -14,14 +14,17 @@ import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
-import { psAgentProcesses } from './adapters/agent-processes.ts';
+import { SigningAgents } from './adapters/signing-agent.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
-import { AgentSupervisor, type RunFolder } from './features/ssh-keys/agents.ts';
+import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
+import { psAgentProcesses } from './adapters/agent-processes.ts';
 import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
+import { mergeOrderVia } from './features/gh-run/merge-order.ts';
 import { ghLocator } from './lib/gh-locator.ts';
 import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
@@ -62,7 +65,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel, hooks }) => {
-      const { projects, ferrets, pulls, asks, board, loops } = uses;
+      const { projects, ferrets, pulls, asks, board, loops, sshAgents } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -111,19 +114,20 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         curl: programLocator({ name: 'curl', trustedWith: 'a signing payload' }, locatorPorts),
       });
       // A daemon that died uncleanly left its agents running: the first start (and the warm below) ends this daemon's own.
-      const agents = new AgentSupervisor(
-        kernel.spawn,
-        runFolder,
-        kernel.clock,
-        kernel.log,
-        async name => (await sshPrograms[name]()).program,
-        {
-          table: overrides.agentProcesses ?? psAgentProcesses(kernel.spawn),
-          uid: process.getuid?.() ?? -1,
-          self: process.pid,
-        },
-      );
+      const agents = new BorrowedAgents({
+        lend: () => sshAgents.current(),
+        spawn: kernel.spawn,
+        clock: kernel.clock,
+        log: kernel.log,
+        folder: runFolder,
+        programs: async name => (await sshPrograms[name]()).program,
+        policy: gitAgentPolicy,
+        processes: overrides.agentProcesses ?? psAgentProcesses(kernel.spawn),
+        uid: process.getuid?.() ?? -1,
+        self: process.pid,
+      });
       kernel.lifecycle.onStop(() => agents.stopAll());
+      const signing = new SigningAgents(runFolder, stop => kernel.lifecycle.onStop(stop)); // the ferret's signing-only agent socket
       kernel.lifecycle.onStop(() => gnupg.stopAll());
       // Bind the canonical system-managed client, never a pane-writable executable found on PATH.
       const client = programLocator(
@@ -202,6 +206,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         now: () => kernel.clock.now(),
         log: kernel.log,
         audit: async draft => await needs.gate.audit(draft),
+        signingSocket: (account, project, real) => signing.socketFor(account, project, real),
       });
       keys.service = keyService;
       const gpgService = new GpgKeyService(
@@ -231,7 +236,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         accounts: service,
         consent,
         poke: async request => await pulls.current()?.poke(request),
-        mergeOrder: async (repo, number) => await pulls.current()?.mergeOrder(repo, number),
+        // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
+        mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
         help: args => service.help(args),
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
@@ -277,6 +283,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const reconcile = () => {
         void keyService.reconcile();
       };
+      const projectsMoved = () => {
+        reconcile();
+        backup.changed();
+      };
       return {
         routes: {
           ...gitAccountRoutes(
@@ -311,6 +321,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
+                signingAgent: (account, project, real) => signing.socketFor(account, project, real),
                 sshHelper: async () => {
                   const folders = await shimFolders();
                   return folders === undefined ? undefined : `${folders.shims}/git-ssh`;
@@ -337,22 +348,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         },
         // The keys follow the projects: a project made, removed or given another account, and an account (re)connected.
         subscribers: {
-          'projects.registered': () => {
-            reconcile();
-            backup.changed();
-          },
+          'projects.registered': projectsMoved,
           'projects.removed': payload => {
             reconcile();
             void backup.projectRemoved((payload as { id: string }).id);
           },
-          'projects.accounts-changed': () => {
-            reconcile();
-            backup.changed();
-          },
-          'projects.changed': () => {
-            reconcile();
-            backup.changed();
-          },
+          'projects.accounts-changed': projectsMoved,
+          'projects.changed': projectsMoved,
           'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },
         beforeListen: async () => {

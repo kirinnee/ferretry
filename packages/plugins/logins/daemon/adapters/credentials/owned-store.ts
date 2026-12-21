@@ -343,6 +343,28 @@ export class OwnedLoginStore {
   }
 
   /**
+   * The two ids a Claude login's account file records for its account (`oauthAccount.accountUuid` and `.organizationUuid`),
+   * which Claude Code compares a conversation's owner records with. Both or nothing; no other key of the file is looked at (it
+   * sits beside tokens in some layouts). Codex has none.
+   */
+  async accountIds(
+    source: CredentialEmailSource,
+  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined> {
+    if (isHarness(source, 'codex')) return undefined;
+    try {
+      const root = asRecord(JSON.parse(await this.root.readText(this.#path(source.accountFile))) as unknown);
+      const account = asRecord(root?.oauthAccount);
+      const accountUuid = nonEmpty(account?.accountUuid);
+      const organizationUuid = nonEmpty(account?.organizationUuid);
+      return accountUuid === undefined || organizationUuid === undefined
+        ? undefined
+        : { accountUuid, organizationUuid };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Records a login's passive reading where `passiveUsage` reads it: `<its owned directory>/usage.json`, exactly the
    * file `fy statusline` writes for a Claude login (one JSON line, replaced whole, `0600`). A login this daemon does
    * not own has no such file, so nothing is written for it.

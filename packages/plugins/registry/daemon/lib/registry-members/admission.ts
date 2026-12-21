@@ -87,8 +87,8 @@ export interface JoinReservation {
   readonly memberId: string;
   readonly memberLabel: string;
   readonly registryIds: readonly string[];
-  /** How the join was let in, for the audit. Absent in a reservation written before this existed. */
-  readonly entry?: JoinEntry;
+  /** How the join was let in, for the audit. */
+  readonly entry: JoinEntry;
 }
 
 export interface RedeemReservation {

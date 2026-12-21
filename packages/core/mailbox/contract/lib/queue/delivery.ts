@@ -16,6 +16,8 @@ export interface DeliveryView {
   readonly target: SendTarget;
   readonly pane: SendPaneObservation;
   readonly launching: boolean;
+  /** The ferret's harness sends a message to a BUSY pane with a send-now chord (Claude Code), so a flurry is coalesced. */
+  readonly sendsNow?: boolean | undefined;
 }
 
 /**

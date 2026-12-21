@@ -140,6 +140,7 @@ const mcpAnswers: Readonly<Record<string, unknown>> = {
         headers: [],
         everywhere: false,
         profiles: [],
+        pinned: false,
       },
       ...(storedName === null
         ? []
@@ -153,6 +154,7 @@ const mcpAnswers: Readonly<Record<string, unknown>> = {
               headers: [],
               everywhere: false,
               profiles: [],
+              pinned: false,
               origin: 'From registry.modelcontextprotocol.io, not signed by a person',
             },
           ]),

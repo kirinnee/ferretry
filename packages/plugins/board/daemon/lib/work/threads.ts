@@ -16,6 +16,8 @@ import type { BoardThreads } from '../board/ports.ts';
 /** The thread a create names, once it is judged: whose ask it is. */
 export interface ThreadClaim {
   readonly ref: AskRef;
+  /** The topic the thread's agenda is on: the new task is put on it. */
+  readonly topic?: AskRef;
 }
 
 /** The thread a new task is made to carry out, when it names one. Throws the refusal. */
@@ -46,7 +48,10 @@ export const requireThread = async (
   if (item.card !== null) {
     throw new BoardError('invalid', `${ref} is already linked to ${formatTaskRef(item.card)}: one thread, one task`);
   }
-  return { ref: { ferret: caller.ferret, id: named } };
+  return {
+    ref: { ferret: caller.ferret, id: named },
+    ...(item.topicId === undefined ? {} : { topic: { ferret: caller.ferret, id: item.topicId } }),
+  };
 };
 
 /**

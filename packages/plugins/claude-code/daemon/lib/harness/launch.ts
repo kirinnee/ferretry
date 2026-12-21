@@ -19,6 +19,7 @@ import {
 } from './fixed-layer.ts';
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { startupModelArguments } from './startup.ts';
+import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
  * WHAT A CLAUDE CODE HOME HOLDS AND HOW CLAUDE IS STARTED IN IT.
@@ -35,6 +36,7 @@ export const HOME_FILES = {
   claudeJson: '.claude.json',
   conversation: 'conversation.json',
   mcp: CLAUDE_CODE_FACTS.mcp.file,
+  keybindings: 'keybindings.json',
 } as const;
 
 export interface HomeInputs {
@@ -79,6 +81,8 @@ export interface HomeText {
   readonly claudeJson: string;
   /** The MCP file: always written, because it always holds Ferretry's own tools server. */
   readonly mcp: string;
+  /** The key bindings the launch pins (the send-now chord), whole. */
+  readonly keybindings: string;
 }
 
 const byName = <T>(items: ReadonlyMap<string, T>): readonly T[] =>
@@ -178,6 +182,7 @@ export function homeText(inputs: HomeInputs): HomeText {
     overlay: `${JSON.stringify(overlay, null, 2)}\n`,
     claudeJson: `${JSON.stringify(fixed.claudeJson, null, 2)}\n`,
     mcp: `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`,
+    keybindings: SEND_NOW_KEYBINDINGS,
   };
 }
 

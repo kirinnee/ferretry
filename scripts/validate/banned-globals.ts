@@ -187,6 +187,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'ferrets',
+      folder: 'daemon/adapters/tail-rows-sqlite.ts',
+      reason:
+        "the Tail host's database reader thread (a worker of the Tail host, outside any kernel): it opens a harness's database read-only through bun:sqlite and, after SQLite's own open, looks at the path once (lstat, a link not followed) to compare the object with the one the host's descriptor walk proved; it writes nothing",
+    },
+    {
+      pkg: 'ferrets',
       folder: 'tail/hosted.ts',
       reason:
         "the Tail host's program: it makes its own private state folder (0700) in the process that is the Tail host, outside any kernel state port",
@@ -276,6 +282,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       folder: 'cli/adapters/export-file.ts',
       reason:
         'fy at the person terminal writes the signed catalog file to the path the person named, outside every declared root: create-exclusive, or a temp file renamed over, a symbolic link refused; the file holds only what the daemon signed (v4 FileRegistryWriter; same owner-ruled gap as the Browsers screenshot: the CLI half has no file-write port)',
+    },
+    {
+      pkg: 'registry',
+      folder: 'cli/adapters/site-folder.ts',
+      reason:
+        'fy at the person terminal looks into the folder the person named for a made site and makes the one folder level it needs: it lists without following a link, reads only plain files, deletes nothing, and writes no file (the files go through export-file.ts, which refuses a link); a path outside every declared root',
     },
     {
       pkg: 'tools',

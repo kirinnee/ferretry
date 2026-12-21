@@ -9,7 +9,7 @@
  *   `[1m]` selector's 1M, else the model's declared `context` (usable part). A model that states none has NO window: the
  *   launch carries no compact-at override (Auto), never a guessed 200,000.
  */
-import { type ContextWindow, windowOf } from '@ferretry/core-ferrets/contract';
+import { type ContextWindow, EXTENDED_CONTEXT_WINDOW, windowOf } from '@ferretry/core-ferrets/contract';
 
 const EXTENDED_MARKER = '[1m]';
 const SELECTOR = /\[[^\]]*\]$/u;
@@ -71,4 +71,25 @@ export function resolveLaunchCompactAt(input: {
 }): number | undefined {
   const wanted = input.own ?? input.accountDefault ?? 'auto';
   return wanted === 'auto' || input.window === undefined || wanted > input.window ? undefined : wanted;
+}
+
+/**
+ * What a Claude launch writes as `autoCompactWindow`: the resolved trigger ({@link resolveLaunchCompactAt}), else, on Auto, 1M
+ * for a model whose window is KNOWN to be 1M or more, else nothing.
+ *
+ * Claude Code 2.1.353 shows "Autocompact now defaults to 400k tokens · Apply / Keep 1M" to a model on auto that holds 1M, and the
+ * screen has no key of its own: writing the 1M window (what its own "Keep 1M" row writes) is what keeps it away. A model whose
+ * window is below 1M or not stated is NOT given a window: Claude may not know what a non-Anthropic model behind a proxy
+ * holds, and a window larger than the model can hold would let a conversation outgrow it. That leaves such a model on Auto (the
+ * screen is declared as possibly still shown there, docs/launch-settings.md); it is never given a guessed 200k either.
+ */
+export function launchCompactAt(input: {
+  readonly own: 'auto' | number | undefined;
+  readonly accountDefault: number | undefined;
+  readonly window: number | undefined;
+}): number | undefined {
+  return (
+    resolveLaunchCompactAt(input) ??
+    (input.window !== undefined && input.window >= EXTENDED_CONTEXT_WINDOW ? EXTENDED_CONTEXT_WINDOW : undefined)
+  );
 }

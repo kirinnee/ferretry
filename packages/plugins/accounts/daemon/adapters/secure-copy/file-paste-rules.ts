@@ -9,6 +9,18 @@ const RulesDocumentSchema = z.strictObject({
   settings: PasteRuleSettingsSchema,
 });
 
+const isPlanRule = (rule: unknown): boolean => typeof rule === 'object' && rule !== null && 'plan' in rule;
+
+const withoutPlanRules = (body: unknown): { readonly kept: unknown; readonly leftoverPlanRules: number } => {
+  if (typeof body !== 'object' || body === null || !('rules' in body) || !Array.isArray(body.rules))
+    return { kept: body, leftoverPlanRules: 0 };
+  const rules: readonly unknown[] = body.rules;
+  return {
+    kept: { ...body, rules: rules.filter(rule => !isPlanRule(rule)) },
+    leftoverPlanRules: rules.filter(isPlanRule).length,
+  };
+};
+
 /**
  * The owner's pre-approval rules, `state/accounts/copy-rules.json`: routes and counts, never a value. Written
  * atomically. A document that does not parse is an ERROR, not an empty store: the service then holds no rules,
@@ -21,8 +33,15 @@ export class FilePasteRuleStore implements PasteRuleStore {
   async read(): Promise<PasteRuleDocument | undefined> {
     const body = await this.document.read();
     if (body === undefined) return undefined;
-    const document = RulesDocumentSchema.parse(body);
-    return { rules: document.rules, settings: document.settings };
+    // A rule a task plan once wrote here carries a `plan` key: plans are gone, so it is dropped before the parse (and
+    // from the file with the next write), counted so the service names it once. Never honoured.
+    const { kept, leftoverPlanRules } = withoutPlanRules(body);
+    const document = RulesDocumentSchema.parse(kept);
+    return {
+      rules: document.rules,
+      settings: document.settings,
+      ...(leftoverPlanRules === 0 ? {} : { leftoverPlanRules }),
+    };
   }
 
   async write(document: PasteRuleDocument): Promise<void> {

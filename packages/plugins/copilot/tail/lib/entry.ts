@@ -14,7 +14,7 @@ export interface Interpreted {
 /**
  * Event types this reader knows and sets aside ON PURPOSE (no record, no count): the start of the session (its folder), a new title, a
  * streamed piece of a reply (the cursor holds no text, so a draft cannot be built across reads; the whole reply is the
- * `assistant.message` that follows), the start of a tool (the call is the request, the result its completion) and an error.
+ * `assistant.message` that follows), the start of a tool (the call is the request, the result its completion).
  * Every other type this reader does not read is COUNTED by the caller.
  */
 const KNOWN_IGNORED: ReadonlySet<string> = new Set([
@@ -22,7 +22,6 @@ const KNOWN_IGNORED: ReadonlySet<string> = new Set([
   'session.title_changed',
   'assistant.message_delta',
   'tool.execution_start',
-  'session.error',
 ]);
 
 const asString = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
@@ -108,6 +107,12 @@ export function interpretEvent(raw: unknown): Interpreted | { readonly ignored: 
         working: true,
         at,
       };
+    }
+    case 'session.error': {
+      // The harness's own failure (a rate limit, a refused request): its words, keyed by the event. No words: set aside.
+      const message = asString(data.message);
+      if (message === undefined || message === '') return { ignored: true };
+      return { records: [{ recordId: id, kind: 'error', text: message, at }], proofs: [], at };
     }
     case 'assistant.usage':
     case 'session.usage_record': {

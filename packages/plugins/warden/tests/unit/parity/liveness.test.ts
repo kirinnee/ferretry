@@ -1,3 +1,4 @@
+import { REFLEX_NUDGE_MESSAGE } from '../../../daemon/lib/liveness.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { fakeBrowsers } from '@ferretry/plugin-browsers/contract/testing';
@@ -114,7 +115,7 @@ describe('the Warden flags what the liveness monitor sees through Terminals (tod
     disarm();
 
     // Assert
-    should(sent.length).equal(1);
+    should(sent.filter(send => send.message === REFLEX_NUDGE_MESSAGE).length).equal(1);
     should(kinds).containEql('agent_frozen');
   });
 
@@ -131,7 +132,7 @@ describe('the Warden flags what the liveness monitor sees through Terminals (tod
 
     // Assert
     should(kinds).containEql('agent_frozen');
-    should(sent.length).equal(1);
+    should(sent.filter(send => send.message === REFLEX_NUDGE_MESSAGE).length).equal(1);
   });
 
   it('should raise none of the liveness flags while Terminals is off, however still the ferret is', async () => {

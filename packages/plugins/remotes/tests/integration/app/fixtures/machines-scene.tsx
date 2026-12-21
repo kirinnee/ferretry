@@ -18,7 +18,7 @@ const devices = empty
   : [registered('a', 'Mac mini (home)'), registered('b', 'Android VM 1 (EC2)'), registered('c', 'Browser box')];
 const live = empty
   ? []
-  : [linked('a', 'Mac mini (home)', ['ios', 'watchos', 'browser']), linked('c', 'Browser box', ['browser', 'proxy'])];
+  : [linked('a', 'Mac mini (home)', ['ios', 'watchos', 'browser']), linked('c', 'Browser box', ['browser'])];
 const client = {
   call: async (route: string) => {
     if (route === 'GET /v1/pair/devices') return devicesView(devices);

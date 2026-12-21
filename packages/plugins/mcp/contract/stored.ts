@@ -1,7 +1,8 @@
 /**
  * The servers stored on this machine (`config/mcp/<name>.yaml`), whether or not anything uses them
  * (`GET /v1/mcp/stored`, `POST /v1/mcp/stored/:name/use`). The list shows what each would run by the same rule as adding
- * one; `use` changes only WHO GETS IT (the item's `everywhere` and the profile layers), never what it runs.
+ * one; `use` changes only WHO GETS IT (the item's `everywhere` and the profile layers) or whether it is always loaded
+ * (`pinned`), never what it runs.
  */
 import { z } from 'zod';
 import { MCP_ADOPT_PROFILES_MAX, McpAdoptCandidateSchema } from './adopt.ts';
@@ -22,6 +23,8 @@ const McpStoredServerSchema = z.strictObject({
   profiles,
   /** Why it cannot be turned on from here, in one sentence. */
   blocked,
+  /** Its tools are always loaded (the item's `pinned` key). */
+  pinned: z.boolean(),
   /** Where it came from, in a few words. Absent: it was added here. */
   origin: z.string().max(512).optional(),
 });
@@ -40,6 +43,7 @@ export const McpStoredUseRequestSchema = z.union([
   z.strictObject({ etag: Etag, everywhere: z.literal(true) }),
   z.strictObject({ etag: Etag, profiles: z.array(name).min(1).max(MCP_ADOPT_PROFILES_MAX) }),
   z.strictObject({ etag: Etag, off: z.literal(true) }),
+  z.strictObject({ etag: Etag, pinned: z.boolean() }),
 ]);
 export type McpStoredUseRequest = z.infer<typeof McpStoredUseRequestSchema>;
 

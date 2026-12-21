@@ -50,7 +50,11 @@ export function fakeSource(options: FakeSourceOptions = {}): RelocationSource & 
     secretNames: async () => options.secretNames ?? [],
     files: async () => [
       ...Object.entries(session).map(
-        ([path, text]): RelocationFile => ({ area: 'session', path, size: options.size?.(path) ?? text.length }),
+        ([path, text]): RelocationFile => ({
+          area: 'session',
+          path,
+          size: options.size?.(path) ?? text.length,
+        }),
       ),
       { area: 'history', path: 'history.jsonl', size: (options.history ?? HISTORY).length },
     ],

@@ -45,6 +45,9 @@ async function build(input: LinkedLaunchInput): Promise<LinkedLaunch> {
     binary,
     home: input.home,
     permissionMode: 'auto',
+    // User-only setting sources, nothing approved and no folder added: this machine's project files (settings, hooks,
+    // skills, agents) are never read, whoever wrote them. The trust answer above only keeps the screen away.
+    pin: { documents: [], directories: [], content: false },
     conversation: input.conversation,
     ...(input.model === undefined ? {} : { model: input.model }),
   });

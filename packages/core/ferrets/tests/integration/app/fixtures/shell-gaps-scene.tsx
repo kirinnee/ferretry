@@ -39,7 +39,7 @@ const FERRETS = [
     mode: 'interactive',
     state: 'working',
     stateAt: recent,
-    outdated: { sections: ['pack', 'agenda'] },
+    outdated: { reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] },
   }),
   summary('kai-1', {
     name: 'kai',
@@ -48,7 +48,7 @@ const FERRETS = [
     mode: 'interactive',
     state: 'idle',
     stateAt: recent,
-    outdated: { sections: ['tools'] },
+    outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
   }),
   summary('hadi-1', {
     name: 'hadi',
@@ -65,7 +65,7 @@ const FERRETS = [
     mode: 'interactive',
     state: 'stopped',
     stateAt: recent,
-    outdated: { sections: ['tools'] },
+    outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
   }),
 ];
 

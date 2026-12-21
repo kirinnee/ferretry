@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
+import { createElement } from 'react';
+import { interact, mount, must, unregisterDom } from '@ferretry/app/testing';
 import { padInputValue, type TypeResult } from '@ferretry/core-vault/contract';
 import type { BrowserIdentityGuide } from '@ferretry/plugin-browsers/contract';
 import { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
@@ -18,17 +20,20 @@ import {
   type IdentityLinksDocument,
   type SignInRuleRecord,
   factorFingerprint,
+  GeneratePasswordRequestSchema,
+  proposedOrder,
+  RecipeStepsSchema,
+  stepsRecipe,
 } from '../../../contract/routes/index.ts';
+import { AccountPassword } from '../../../app/features/accounts/account-password.tsx';
+import { fakeClient } from '../../support/app/fake-client.ts';
 import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
 import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
 import { IdentityRecovery } from '../../../daemon/lib/recovery.ts';
 import { SignInGrantLedger } from '../../../daemon/lib/sign-in-grants/ledger.ts';
-import { PlanSignInGrants } from '../../../daemon/lib/sign-in-grants/plans.ts';
 import { RuleSignInGrants } from '../../../daemon/lib/sign-in-grants/rules.ts';
-import { CombinedSignInGrants } from '../../../daemon/lib/sign-in-grants/sources.ts';
 import { identityOf } from '../../../daemon/lib/vault-inputs.ts';
 import { AccountsSavedLogins } from '../../../daemon/lib/saved-logins-hook.ts';
-import type { ApprovedSignInLine } from '../../../daemon/lib/task-plans/service.ts';
 import { totpCode } from '../../../daemon/lib/totp.ts';
 // The one named exemption of `scripts/validate/context-imports.ts`: the REAL Browsers stack, a real Chrome per identity.
 import { IdentityBrowsers } from '../../../../browsers/daemon/pages/identities.ts';
@@ -36,6 +41,7 @@ import { BrowserSessionService } from '../../../../browsers/daemon/pages/service
 import { HostTrail } from '../../../../browsers/daemon/target/sign-in/host-trail.ts';
 import { TypedIdentities } from '../../../../browsers/daemon/target/sign-in/identities.ts';
 import { PageInputTarget } from '../../../../browsers/daemon/target/adapter.ts';
+import { PASSWORD_RULES_MAX } from '../../../../browsers/daemon/challenges/recognise.ts';
 import { nodeStagedFiles } from '../../../../browsers/daemon/tools/adapters/staged-files.ts';
 import { SurfaceControl } from '../../../../browsers/daemon/tools/control.ts';
 import { rootFiles } from '../../../../browsers/daemon/tools/files.ts';
@@ -49,7 +55,7 @@ import { quietProtection } from '../../../../browsers/tests/support/no-pairing-s
 import { unprovenListenerProver } from '../../../../browsers/tests/support/listener-prover.ts';
 import { launcherPorts, loginProcesses, REAL_WORKER } from '../../../../browsers/tests/support/process-workers.ts';
 import { workRoots } from '../../../../browsers/tests/support/work-root.ts';
-import { CLOCK, CountingSealed, FakeSecretCipher, MemoryLoginIndex } from '../../unit/daemon/support.ts';
+import { CLOCK, CountingSealed, daemonOver, FakeSecretCipher, MemoryLoginIndex } from '../../unit/daemon/support.ts';
 import { AccountVault, LoginDirectory } from '../../unit/daemon/lib.ts';
 import {
   IDP_PASSWORD,
@@ -67,7 +73,7 @@ import {
  * Alice signs into the IdP in the browser identity `work`, then the site through the IdP (the setup of U6). The site logs out.
  * An agent opens the site naming no identity: the graph says `work`, the real tools open it there, Browsers reads the login
  * page and Accounts' recovery presses the provider's button and alice on the chooser, with no owner card. Then the IdP logs
- * out too: with a sign-in plan line the owner approved for alice the Vault fills her password and code on the page itself;
+ * out too: with a standing rule the owner approved for alice the Vault fills her password and code on the page itself;
  * without one, ONE owner card is raised and nothing is typed. With alice in two identities the agent is told which, and
  * nothing is opened or pressed.
  *
@@ -119,7 +125,6 @@ let inputs: InputRequestService;
 let pageTarget: PageInputTarget;
 let fillOutcome: TypeResult | undefined;
 let listing: AccountList;
-let planLines: ApprovedSignInLine[] = [];
 let ruleRecords: SignInRuleRecord[] = [];
 let claimsHttps = false;
 const pending: Promise<void>[] = [];
@@ -216,6 +221,71 @@ const aliceIn = (identity: string): IdentityLink => {
   return { signIn: sign?.id as never, identity, seenAt: new Date().toISOString() as never, how: 'filled' };
 };
 
+/** The form a sign-in page shows, as the matcher pins it: observed on a page opened at `path` of the IdP, in `work`. */
+async function identityAtIdp(path: string, selectors: Readonly<Record<string, string>>): Promise<string> {
+  const opened = await pages.openPage(SESSION, `identity-${Object.keys(selectors).join('-')}`, {
+    identity: 'work',
+    url: fixture.idpUrl(path),
+    openedBy: { by: 'agent', sessionId: SESSION },
+  });
+  try {
+    const fields = Object.entries(selectors).map(([id, selector]) => ({
+      id,
+      sensitivity: 'secret' as const,
+      element: { kind: 'selector' as const, selector },
+    }));
+    const observed = await pageTarget.observe(SESSION as never, { kind: 'page', key: opened.id }, fields);
+    if (!observed.ok) throw new Error('expected a live synthetic page');
+    return identityOf(scheme(observed.facts, 'https'), fixture.idpHost) as string;
+  } finally {
+    await pages.closePage(SESSION, opened.id);
+  }
+}
+
+/** The `next` the site's own sign-in sends the IdP: a form's action carries it, so the pinned form must too. */
+const recoveryNext = (): string =>
+  encodeURIComponent(
+    `/authorize?client_id=site&redirect_uri=${encodeURIComponent(fixture.siteUrl('/callback'))}&state=s1`,
+  );
+
+/** A standing rule the owner approved for alice at the IdP, as the synthetic owner would have, pinning the forms it names. */
+function aliceRule(
+  fields: readonly ('username' | 'password' | 'totp')[],
+  identities: readonly string[],
+): SignInRuleRecord {
+  const alice = listing.accounts.find(each => each.id === 'ALICE');
+  const signIn = listing.signIns.find(each => each.account === 'ALICE');
+  const factor = alice?.factors[0];
+  if (alice === undefined || signIn === undefined) throw new Error('expected alice in the synthetic listing');
+  return {
+    body: {
+      v: 1,
+      id: 'sr_0123456789abcdef01234567' as never,
+      revision: 1,
+      signIn: signIn.id,
+      surface: 'page',
+      fields: [...fields],
+      // W1-19b: a rule types a code only with the owner's signed opt-in.
+      ...(fields.includes('totp') ? { codes: true as const } : {}),
+      scope: { kind: 'any' },
+      pins: {
+        accountKey: undefined as never,
+        account: alice.id,
+        username: alice.username,
+        placeKeys: [fixture.idpHost],
+        factors: factorFingerprint(alice.factors),
+        ...(fields.includes('totp') && factor !== undefined ? { factor: factor.id } : {}),
+        identities: [...identities],
+      },
+      createdAt: new Date(Date.now() - 1_000).toISOString() as never,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString() as never,
+      approvedBy: { deviceId: 'synthetic-owner' as never },
+    },
+    proof: {} as never,
+    usage: { count: 0 },
+  } as SignInRuleRecord;
+}
+
 describe.if(process.platform === 'linux')('logged out → back in, with no value reaching the agent (W-124 U7)', () => {
   beforeAll(async () => {
     if (chrome === null) throw new Error('this test needs a real Chrome on PATH (the dev shell has it)');
@@ -267,31 +337,14 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     });
     const observer = new IdentityObserver({ links, accounts: { list: async () => listing }, nowMs: Date.now });
     const accountVault = new AccountVault(index, sealed, cipher);
-    // The owner's sign-in plan line for alice at the IdP, held in `planLines` (empty: nothing is approved in advance).
-    const plans = {
-      signInLines: () => planLines,
-      signInLineHeld: (id: string, line: number) =>
-        planLines.some(each => each.planId === id && each.line === line && each.state === 'approved'),
-      lineUsed: () => undefined,
-      lineStopped: async (id: string, line: number) => {
-        planLines = planLines.map(each =>
-          each.planId === id && each.line === line ? { ...each, state: 'stopped' } : each,
-        );
-      },
-    };
     const ledger = new SignInGrantLedger();
-    const planGrants = new PlanSignInGrants(
-      plans,
-      async account =>
-        (await logins.accounts.seedTarget(account).catch(() => undefined))?.key as AccountKey | undefined,
-      ledger,
-    );
     // Synthetic owner approvals only: the real rule grant source reads an in-memory rule/proof service.
     const ruleGrants = new RuleSignInGrants({
       // W1-12: a page rule fills only while its account reads Use automatically; this world has that switch on.
       switchAuto: () => true,
       ledger,
-      keys: account => planGrants.keyOf(account),
+      keys: async account =>
+        (await logins.accounts.seedTarget(account).catch(() => undefined))?.key as AccountKey | undefined,
       clock: { now: Date.now },
       stampedProject: async () => undefined,
       rules: {
@@ -308,7 +361,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         scriptedEverywhere: async () => undefined,
       },
     });
-    const grants = new CombinedSignInGrants(planGrants, ruleGrants, ledger);
+    const grants = ruleGrants;
     hook = new AccountsSavedLogins({
       logins,
       vault: {
@@ -603,8 +656,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     should(JSON.stringify(presses)).not.containEql(IDP_PASSWORD);
   }, 180_000);
 
-  it('should raise ONE owner card and type nothing when the IdP is logged out too and no sign-in plan covers alice', async () => {
-    // Arrange — the IdP logs out (in `work`) and the site too; no plan line, no rule.
+  it('should raise ONE owner card and type nothing when the IdP is logged out too and no standing rule covers alice', async () => {
+    // Arrange — the IdP logs out (in `work`) and the site too; no rule.
     const typedBefore = typed.length;
     await act({ action: 'navigate', url: fixture.idpUrl('/logout') });
     await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
@@ -624,25 +677,18 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     await inputs.cancel(SESSION, (cards[0] as { id: string }).id, owner);
   }, 120_000);
 
-  it('should fill alice’s password and code through the Vault under an approved sign-in plan, and the agent sees no value', async () => {
-    // Arrange — the owner approved alice's IdP sign-in for this session (one use, password and code); still logged out at the IdP.
-    const aliceSignIn = listing.signIns.find(each => each.account === 'ALICE');
-    const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
-    planLines = [
-      {
-        planId: 'ab'.repeat(16),
-        sessionId: SESSION,
-        line: 0,
-        kind: 'sign-in',
-        state: 'approved',
-        signIn: aliceSignIn?.id as never,
-        fields: ['username', 'password', 'totp'],
-        remaining: 3,
-        pins: { accountKey: key, placeKeys: [fixture.idpHost] } as never,
-        expiresAt: Date.now() + 3_600_000,
-      },
-    ];
+  it('should fill alice’s password and code through the Vault under a standing rule, and the agent sees no value', async () => {
+    // Arrange — the owner approved alice's IdP sign-in as a standing rule (password and code); still logged out at the IdP.
     claimsHttps = true;
+    const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
+    const rule = aliceRule(
+      ['username', 'password', 'totp'],
+      [
+        await identityAtIdp(`/login?next=${recoveryNext()}`, { username: '#username', password: '#password' }),
+        await identityAtIdp(`/totp?next=${recoveryNext()}`, { totp: '#code' }),
+      ],
+    );
+    ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: key } } }];
     const typedBefore = typed.length;
     await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
 
@@ -748,6 +794,15 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     const aliceSignIn = listing.signIns.find(each => each.account === 'ALICE');
     claimsHttps = true;
     const checked = await tools.pageFor(agent, 'fill-taken');
+    // The owner's standing rule for alice's password form here: the grant the takeover lands in the middle of.
+    const passwordField = [
+      { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
+    ] as const;
+    const seen = await pageTarget.observe(SESSION as never, { kind: 'page', key: checked.id }, passwordField);
+    if (!seen.ok) throw new Error('expected live synthetic login');
+    const rule = aliceRule(['password'], [identityOf(scheme(seen.facts, 'https'), fixture.idpHost) as string]);
+    const aliceKey = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
+    ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: aliceKey } } }];
     duringFill = async page => {
       await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
     };
@@ -768,92 +823,62 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     });
     should(value.text).equal('0');
     for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
+    ruleRecords = [];
     await pages.closePage(SESSION, 'fill-taken');
   }, 120_000);
 
-  for (const source of ['plan', 'rule'] as const)
-    it(`should leave the ${source} approval intact after takeover, and fill on a later retry`, async () => {
-      const original = planLines;
-      const alice = listing.accounts.find(each => each.id === 'ALICE');
-      const line = original[0];
-      if (alice === undefined || line === undefined) throw new Error('expected synthetic approval');
-      const opened = await pages.openPage(SESSION, `retry-${source}`, {
-        identity: 'work',
-        url: fixture.idpUrl('/login'),
-        openedBy: { by: 'agent', sessionId: SESSION },
+  it('should leave the rule approval intact after takeover, and fill on a later retry', async () => {
+    const alice = listing.accounts.find(each => each.id === 'ALICE');
+    const signIn = listing.signIns.find(each => each.account === 'ALICE');
+    if (alice === undefined || signIn === undefined) throw new Error('expected synthetic approval');
+    const opened = await pages.openPage(SESSION, 'retry-rule', {
+      identity: 'work',
+      url: fixture.idpUrl('/login'),
+      openedBy: { by: 'agent', sessionId: SESSION },
+    });
+    const fields = [
+      { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
+    ] as const;
+    const target = { kind: 'page', key: opened.id } as const;
+    const observed = await pageTarget.observe(SESSION as never, target, fields);
+    if (!observed.ok) throw new Error('expected live synthetic login');
+    const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
+    const rule = aliceRule(['password'], [identityOf(scheme(observed.facts, 'https'), fixture.idpHost) as string]);
+    ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: key } } }];
+    const request: Parameters<InputRequestService['raise']>[1] = {
+      prompt: 'Synthetic provider',
+      submit: 'agent',
+      target,
+      secretHint: signIn.id,
+      fields: [...fields],
+    };
+    claimsHttps = true;
+    duringFill = async page => {
+      await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
+    };
+    fillOutcome = undefined;
+    try {
+      const refused = await inputs.raise(SESSION, request);
+      should(duringFill).equal(undefined);
+      should(fillOutcome).equal('target_changed');
+      should(refused.state).equal('pending');
+      should(ruleRecords[0]?.suspended).equal(undefined);
+      const value = await pages.scriptOnPage(SESSION, opened.id, {
+        source: '() => document.querySelector("#password").value.length',
       });
-      const fields = [
-        { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
-      ] as const;
-      const target = { kind: 'page', key: opened.id } as const;
-      const observed = await pageTarget.observe(SESSION as never, target, fields);
-      if (!observed.ok) throw new Error('expected live synthetic login');
-      planLines = source === 'plan' ? [{ ...line, planId: 'cd'.repeat(16) }] : [];
-      ruleRecords =
-        source === 'rule'
-          ? [
-              {
-                body: {
-                  v: 1,
-                  id: 'sr_0123456789abcdef01234567' as never,
-                  revision: 1,
-                  signIn: line.signIn,
-                  surface: 'page',
-                  fields: ['password'],
-                  scope: { kind: 'any' },
-                  pins: {
-                    accountKey: line.pins.accountKey,
-                    account: alice.id,
-                    username: alice.username,
-                    placeKeys: [fixture.idpHost],
-                    factors: factorFingerprint(alice.factors),
-                    identities: [identityOf(scheme(observed.facts, 'https'), fixture.idpHost) as string],
-                  },
-                  createdAt: new Date(Date.now() - 1_000).toISOString() as never,
-                  expiresAt: new Date(Date.now() + 3_600_000).toISOString() as never,
-                  approvedBy: { deviceId: 'synthetic-owner' as never },
-                },
-                proof: {} as never,
-                usage: { count: 0 },
-              },
-            ]
-          : [];
-      const request: Parameters<InputRequestService['raise']>[1] = {
-        prompt: 'Synthetic provider',
-        submit: 'agent',
-        target,
-        secretHint: line.signIn,
-        fields: [...fields],
-      };
-      claimsHttps = true;
-      duringFill = async page => {
-        await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
-      };
+      should(value.text).equal('0');
+      for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
+      await control.handback(SESSION, { surface: 'browser', id: opened.id });
       fillOutcome = undefined;
-      try {
-        const refused = await inputs.raise(SESSION, request);
-        should(duringFill).equal(undefined);
-        should(fillOutcome).equal('target_changed');
-        should(refused.state).equal('pending');
-        should(planLines[0]?.state).equal(source === 'plan' ? 'approved' : undefined);
-        should(ruleRecords[0]?.suspended).equal(undefined);
-        const value = await pages.scriptOnPage(SESSION, opened.id, {
-          source: '() => document.querySelector("#password").value.length',
-        });
-        should(value.text).equal('0');
-        for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
-        await control.handback(SESSION, { surface: 'browser', id: opened.id });
-        fillOutcome = undefined;
-        await inputs.raise(SESSION, request);
-        should(fillOutcome).equal('typed');
-      } finally {
-        claimsHttps = false;
-        for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
-        await pages.closePage(SESSION, opened.id);
-        ruleRecords = [];
-        planLines = original;
-      }
-    }, 120_000);
+      await inputs.raise(SESSION, request);
+      should(fillOutcome).equal('typed');
+    } finally {
+      claimsHttps = false;
+      for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
+      await pages.closePage(SESSION, opened.id);
+      ruleRecords = [];
+    }
+  }, 120_000);
 
   it('should refuse a decision after the document changes or its page name is reused', async () => {
     for (const replace of [false, true]) {
@@ -884,5 +909,135 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     should(opening).containEql('more than one browser identity (other, work)');
     should(presses.length).equal(before);
     should((await pages.status(SESSION)).pages.length).equal(pagesBefore);
+  }, 120_000);
+
+  it('should carry HTML bounds and late passwordrules through a real browser and approved recipe into generation, preserving the seal on refusal', async () => {
+    const click = async (element: Element | null) =>
+      await interact(() => (must(element, 'generator button') as HTMLElement).click());
+    for (const { minimum, rulesOnly, oversize } of [
+      { minimum: 10, rulesOnly: false, oversize: false },
+      { minimum: 10000, rulesOnly: false, oversize: false },
+      { minimum: 10, rulesOnly: true, oversize: false },
+      { minimum: 10000, rulesOnly: true, oversize: false },
+      // A rule too long to read whole: the page sends no text and no limits, only a refusal.
+      { minimum: 10, rulesOnly: true, oversize: true },
+    ]) {
+      // The site's effective length and alphabet clauses follow more than 128 characters of valid rules.
+      const rules = oversize
+        ? `${' '.repeat(PASSWORD_RULES_MAX + 1)}maxlength: 12; allowed: digit`
+        : rulesOnly
+          ? `${'required: digit; '.repeat(12)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`
+          : 'allowed: lower, upper, digit';
+      const bounds = rulesOnly ? '' : `minlength="${String(minimum)}" ${minimum === 10 ? 'maxlength="12"' : ''}`;
+      const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: () =>
+          new Response(
+            `<form><label>Password<input type="password" autocomplete="current-password" ${bounds} passwordrules="${rules}"></label></form>`,
+            { headers: { 'content-type': 'text/html' } },
+          ),
+      });
+      const url = new URL(server.url);
+      const opened = await pages.openPage(SESSION, 'limits', { identity: 'work', url: url.href });
+      const index = new MemoryLoginIndex();
+      const sealed = new CountingSealed();
+      const w = daemonOver(index, sealed);
+      await w.directory.putAccount('LIMITED', { label: 'Limited site', password: 'prior-working-password' });
+      const signIn = await w.directory.addSignIn('LIMITED', {
+        place: { kind: 'site', domains: [url.hostname], match: [url.hostname] },
+      });
+      let observed = false;
+      const guide: BrowserIdentityGuide = {
+        identityFor: async () => ({ identity: 'work' }),
+        names: async () => [],
+        beginSignIn: async () => ({ release: () => undefined }),
+        next: async () => ({ do: 'hand-over' }),
+        seen: async ask => {
+          const steps = RecipeStepsSchema.parse(proposedOrder(undefined, ask.steps));
+          if (oversize) should(steps[0]?.limits).eql({ unreadable: true });
+          else {
+            should(steps[0]?.limits?.minLength).equal(minimum);
+            should(steps[0]?.limits?.classes).eql(rulesOnly ? ['digit'] : ['upper', 'lower', 'digit']);
+            if (rulesOnly || minimum === 10) should(steps[0]?.limits?.maxLength).equal(12);
+          }
+          await w.directory.proposeSignIn(signIn.id, {
+            id: 'rp_0000000000000001',
+            recipe: stepsRecipe(steps),
+            steps,
+            why: 'Observed sign-in steps',
+            sessionId: SESSION,
+            proposedAt: CLOCK.now(),
+          });
+          await w.directory.decideSignIn(signIn.id, 'rp_0000000000000001', 'approve');
+          observed = true;
+        },
+      };
+      let view: Awaited<ReturnType<typeof mount>> | undefined;
+      try {
+        const recovery = new LoginRecovery({
+          guide: () => guide,
+          browser: pages,
+          act: browserKernel().kernel.act,
+          raise: async () => {
+            throw new Error('no input is needed to read limits');
+          },
+          sleep: async () => undefined,
+          nowMs: Date.now,
+          profileOf: async () => 'work',
+        });
+        await recovery.recover(
+          { sessionId: SESSION, page: opened.id, identity: 'work', from: url.host, origin: url.origin },
+          {
+            lifetime: pages.pageLifetime(opened.id),
+            guard: () => undefined,
+            handOver: async () => undefined,
+          },
+        );
+        should(observed).be.true();
+        const listing = await w.directory.list();
+        const before = JSON.stringify(index.accounts);
+        const beforeSealed = JSON.stringify(await sealed.read());
+        const transport = fakeClient(call =>
+          w.directory.generatePassword('LIMITED', GeneratePasswordRequestSchema.parse(call.body)),
+        );
+        view = await mount(
+          createElement(AccountPassword, {
+            account: must(listing.accounts[0], 'limited account'),
+            signIns: listing.signIns,
+            client: transport.client,
+            busy: false,
+            onSaved: () => undefined,
+          }),
+        );
+        // Open, make, confirm replacement. No owner types a bound or a rule, and the daemon really generates and seals.
+        await click(view.container.querySelector('[data-accounts-generator-open]'));
+        await click(view.container.querySelector('[data-accounts-generator-make]'));
+        await click(view.container.querySelector('[data-accounts-generator-make]'));
+        await interact(async () => await new Promise(resolve => setTimeout(resolve, 0)));
+        should(transport.calls.length).equal(oversize ? 0 : 1);
+        if (oversize) {
+          should(view.container.textContent).containEql('could not be read in full');
+          should(JSON.stringify(index.accounts)).equal(before);
+          should(JSON.stringify(await sealed.read())).equal(beforeSealed);
+          should(await w.vault.fill('LIMITED', 'password', 0)).equal('prior-working-password');
+        } else if (minimum === 10) {
+          const password = await w.vault.fill('LIMITED', 'password', 0);
+          should(password.length).be.within(10, 12);
+          should(password).match(rulesOnly ? /^\d+$/u : /^[A-Za-z0-9]+$/u);
+          should(view.container.textContent).containEql('12 characters');
+        } else {
+          should(view.container.textContent).containEql('more than 1024 characters');
+          should(JSON.stringify(index.accounts)).equal(before);
+          should(JSON.stringify(await sealed.read())).equal(beforeSealed);
+          should(await w.vault.fill('LIMITED', 'password', 0)).equal('prior-working-password');
+        }
+      } finally {
+        await view?.unmount();
+        await unregisterDom();
+        await pages.closePage(SESSION, opened.id);
+        server.stop(true);
+      }
+    }
   }, 120_000);
 });

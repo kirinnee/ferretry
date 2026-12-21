@@ -1,6 +1,5 @@
 import type {
   BoardMergeGateResponse,
-  BoardProject,
   BoardProjectId,
   BoardProjectsResponse,
   BoardQueryInput,
@@ -11,8 +10,6 @@ import type {
   TaskActionRequestInput,
   TaskCreateRequestInput,
   TaskResponse,
-  LaneSetActionRequestInput,
-  LaneSetChangeResponse,
 } from '../../contract/index.ts';
 import type { RelatedGateway } from './related.ts';
 
@@ -39,10 +36,8 @@ export interface BoardGateway extends RelatedGateway {
   mergeGate(pr: string): Promise<BoardMergeGateResponse>;
 }
 
-export interface LaneGateway {
+export interface ProjectGateway {
   projects(): Promise<BoardProjectsResponse>;
-  project(projectId: BoardProjectId): Promise<BoardProject>;
-  change(projectId: BoardProjectId, request: LaneSetActionRequestInput): Promise<LaneSetChangeResponse>;
   switchOf(projectId: BoardProjectId): Promise<BoardSwitch>;
   /** The owner switching it; the daemon refuses a ferret. */
   setSwitch(projectId: BoardProjectId, on: boolean): Promise<BoardSwitch>;

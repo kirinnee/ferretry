@@ -11,7 +11,7 @@ import type {
   FerretRoster,
   HelperDirectory,
 } from '../lib/board/index.ts';
-import type { SerialRun } from '../lib/lanes/serial.ts';
+import type { SerialRun } from '../lib/projects/serial.ts';
 
 const asId = (ferret: string): FerretId => ferret as FerretId;
 

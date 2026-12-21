@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { MachineHold } from '@ferretry/kernel/contract';
+import { MachineLoadGuard } from '../../../../core/kernel/host/lib/machine-load-guard.ts';
 import { NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
@@ -9,6 +10,27 @@ import { wardenAsks } from '../support/asks.ts';
 
 const unknown: MachineHold = { shedOptional: true, holdStarts: false, reason: 'unknown' };
 const healthy: MachineHold = { shedOptional: false, holdStarts: false, reason: 'healthy' };
+
+test('an unsupported platform memory counter neither raises nor preserves a missing-reading notice', async () => {
+  const guard = new MachineLoadGuard();
+  let raised = 0,
+    resolved = 0;
+  const notice = new MachineReadingNotice({
+    raiseOrUpdate: async () => {
+      raised++;
+    },
+    resolve: async () => {
+      resolved++;
+    },
+  });
+  const unsupported = { loadPerCpu: 0, daemonRssBytes: 1 };
+  await notice.sync(guard.sample(0, 0, unsupported));
+  expect(raised).toBe(0);
+  await notice.sync(guard.sample(1000, 0, undefined));
+  expect(raised).toBe(1);
+  await notice.sync(guard.sample(2000, 0, unsupported));
+  expect(resolved).toBe(2);
+});
 
 test('the actual agenda raises one quiet notice and a restarted healthy sampler clears it', async () => {
   const { asks, store } = wardenAsks();

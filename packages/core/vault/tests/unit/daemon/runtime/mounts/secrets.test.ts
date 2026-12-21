@@ -22,7 +22,14 @@ import { SecretExportService, SecretImportService } from '../../../../../daemon/
 import { SecretStoreError } from '../../../../../daemon/lib/secrets/types.ts';
 import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
 import { ConfigSecretLimits } from '../../../../../daemon/adapters/secrets/config-secret-limits.ts';
-import { EchoSecretChildRunner, FakeSecretCipher, fakeLimitsConfig, MemorySecretDocuments } from '../../support.ts';
+import { EveryTerminalMarks } from '../../../../../daemon/lib/secrets/every-terminal.ts';
+import {
+  EchoSecretChildRunner,
+  FakeSecretCipher,
+  fakeLimitsConfig,
+  MemoryEveryTerminalStore,
+  MemorySecretDocuments,
+} from '../../support.ts';
 
 /**
  * The secret routes (today's `tests/unit/runtime/mounts/secrets.test.ts` and `secrets-agent-caller.test.ts`), at
@@ -49,7 +56,11 @@ async function makeIdentity(): Promise<DaemonIdentity> {
   );
 }
 
-function subsystem(documents = new MemorySecretDocuments(), identityKey?: DaemonIdentity) {
+function subsystem(
+  documents = new MemorySecretDocuments(),
+  identityKey?: DaemonIdentity,
+  callerFor: (ferret: string | undefined) => Promise<{ ferret?: string; project?: string }> = async () => ({}),
+) {
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, CLOCK);
   const vault = new SecretVault(documents, cipher);
@@ -74,10 +85,18 @@ function subsystem(documents = new MemorySecretDocuments(), identityKey?: Daemon
     uses: new SecretUseService(vault, runner, ENVS),
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports,
+    everyTerminal: new EveryTerminalMarks(
+      new MemoryEveryTerminalStore(),
+      async name => await vault.openEntry(name),
+      () => false,
+    ),
     limits,
     changed: () => {
       changes += 1;
     },
+    callerFor,
+    projectOf: async () => undefined,
+    scopeNoted: () => () => undefined,
   });
   return { directory, handlers, runner, changes: () => changes, seals: () => seals };
 }
@@ -664,6 +683,112 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
   });
 });
 
+describe('scoped secrets through the routes', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111';
+  const SCOPED = 'project:' + PROJECT + ':TOKEN';
+
+  it('the owner sets a project and a ferret value; the answer names the scope and never the value', async () => {
+    const { directory, handlers, changes } = subsystem();
+
+    const project = await handlers['POST /v1/secrets'](
+      call(ownerStanding(), { name: 'TOKEN', value: TOKEN, target: { scope: 'project', id: PROJECT } }),
+    );
+    const ferret = await handlers['POST /v1/secrets'](
+      call(ownerStanding(), { name: 'TOKEN', value: 'ferret-value-0001', target: { scope: 'ferret', id: 'f1' } }),
+    );
+
+    should(JSON.parse(project.body)).containEql({ name: 'TOKEN', scope: 'project', scopeId: PROJECT });
+    should(JSON.parse(ferret.body)).containEql({ name: 'TOKEN', scope: 'ferret', scopeId: 'f1' });
+    for (const answer of [project, ferret]) should(answer.body).not.containEql(TOKEN);
+    should(changes()).equal(2);
+    // The machine's own list is untouched; the owner's listing carries every scope.
+    should(await directory.list()).deepEqual([]);
+    const listing = JSON.parse((await handlers['GET /v1/secrets']()).body).secrets;
+    should(listing.map((secret: { scope: string }) => secret.scope).sort()).deepEqual(['ferret', 'project']);
+  });
+
+  it('a ferret cannot set a secret at ANY scope, nor keep one', async () => {
+    const { directory, handlers } = subsystem();
+    for (const target of [undefined, { scope: 'project', id: PROJECT }, { scope: 'ferret', id: 'F1' }]) {
+      const error = await refusal(
+        handlers['POST /v1/secrets'](
+          call(FERRET, { name: 'TOKEN', value: 'attacker-value', ...(target ? { target } : {}) }),
+        ),
+      );
+      should(error.status).equal(403);
+    }
+    await directory.put('ferret:F1:TOKEN', TOKEN);
+    should(
+      (await refusal(handlers['POST /v1/secrets/:name/keep'](call(FERRET, undefined, { name: 'ferret:F1:TOKEN' }))))
+        .status,
+    ).equal(403);
+    should(
+      (await refusal(handlers['DELETE /v1/secrets/:name'](call(FERRET, undefined, { name: 'ferret:F1:TOKEN' }))))
+        .status,
+    ).equal(403);
+    should((await directory.listAll()).map(secret => secret.kept)).deepEqual([undefined]);
+  });
+
+  it('the owner removes a project secret by its key and keeps a ferret one; a project secret cannot be kept', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('project:' + PROJECT + ':TOKEN', TOKEN);
+    await directory.put('ferret:f1:TOKEN', 'ferret-value-0001');
+
+    const kept = await handlers['POST /v1/secrets/:name/keep'](
+      call(ownerStanding(), undefined, { name: 'ferret:f1:TOKEN' }),
+    );
+    const notKeepable = await refusal(
+      handlers['POST /v1/secrets/:name/keep'](call(ownerStanding(), undefined, { name: SCOPED })),
+    );
+    const removed = await handlers['DELETE /v1/secrets/:name'](call(ownerStanding(), undefined, { name: SCOPED }));
+
+    should(JSON.parse(kept.body)).deepEqual({ name: 'TOKEN', kept: true });
+    should(notKeepable.status).equal(400);
+    should(JSON.parse(removed.body)).deepEqual({ name: 'TOKEN', removed: true });
+    should((await directory.listAll()).map(secret => [secret.scope, secret.kept])).deepEqual([['ferret', true]]);
+    // A name that is neither a machine name nor a scoped key never reaches the store.
+    should(
+      (await refusal(handlers['DELETE /v1/secrets/:name'](call(ownerStanding(), undefined, { name: 'other:x:TOKEN' }))))
+        .status,
+    ).equal(400);
+  });
+
+  it('a use by a ferret resolves through its own caller: the project’s value for its project, the machine’s otherwise', async () => {
+    const callerFor = async (ferret: string | undefined) => (ferret === undefined ? {} : { ferret, project: PROJECT });
+    const { directory, handlers } = subsystem(undefined, undefined, callerFor);
+    await directory.put('TOKEN', 'machine-value-0001');
+    await directory.put('project:' + PROJECT + ':TOKEN', 'project-value-0002');
+
+    const used = await handlers['POST /v1/secrets/use'](
+      call(FERRET, { command: ['printenv', 'TOKEN'], cwd: '/srv/app', secrets: ['TOKEN'] }),
+    );
+    const owner = await handlers['POST /v1/secrets/use'](
+      call(ownerStanding(), { command: ['printenv', 'TOKEN'], cwd: '/srv/app', secrets: ['TOKEN'] }),
+    );
+
+    // Both are masked by name; the difference is which value was in the child, shown by what it was masked from.
+    should(JSON.parse(used.body).stdout).equal('token=[redacted:TOKEN]');
+    should(JSON.parse(owner.body).stdout).equal('token=[redacted:TOKEN]');
+    should(used.body).not.containEql('project-value-0002');
+  });
+
+  it('keeping a ferret secret that does not exist is a 404, and nothing is recorded as kept', async () => {
+    const { handlers, changes } = subsystem();
+
+    const missing = await refusal(
+      handlers['POST /v1/secrets/:name/keep'](call(ownerStanding(), undefined, { name: 'ferret:f1:TOKEN' })),
+    );
+
+    should(missing.status).equal(404);
+    should(changes()).equal(0);
+  });
+
+  it('the keep route is declared secrets.configure for the person and records its own audit', () => {
+    should(descriptor('POST /v1/secrets/:name/keep')?.capability?.axis).equal('configure');
+    should(descriptor('POST /v1/secrets/:name/keep')?.caller).equal('person');
+  });
+});
+
 describe('the secret routes: per-secret limits', () => {
   const LIMITS = 'PUT /v1/secrets/:name/limits';
 
@@ -739,9 +864,17 @@ describe('the secret routes: per-secret limits', () => {
         refusals: { refused: () => undefined },
       }),
       imports: undefined as never,
+      everyTerminal: new EveryTerminalMarks(
+        new MemoryEveryTerminalStore(),
+        async name => await new SecretVault(documents, cipher).openEntry(name),
+        () => false,
+      ),
       exports: undefined as never,
       limits,
       changed: () => undefined,
+      callerFor: async () => ({}),
+      projectOf: async () => undefined,
+      scopeNoted: () => () => undefined,
     });
 
     // Act
@@ -765,5 +898,158 @@ describe('the secret routes: per-secret limits', () => {
       caller: 'person',
       capability: { capability: 'secrets', axis: 'configure' },
     });
+  });
+});
+
+describe('the secret routes: limits of a scoped secret', () => {
+  const LIMITS = 'PUT /v1/secrets/:name/limits';
+  const SCOPED = 'project:shop-1:GROQ_API_KEY';
+
+  it('W2-1+3 sets the limits of the project secret by its stored key; the machine’s same-named secret keeps none', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+    await directory.put(SCOPED, 'project-value-0002');
+
+    const set = await handlers[LIMITS](call(ownerStanding(), { hosts: ['api.groq.com'] }, { name: SCOPED }));
+    const listing = JSON.parse((await handlers['GET /v1/secrets']()).body);
+
+    should(JSON.parse(set.body)).deepEqual({
+      name: 'GROQ_API_KEY',
+      scope: 'project',
+      scopeId: 'shop-1',
+      hosts: ['api.groq.com'],
+      programs: [],
+      held: [],
+    });
+    should(listing.limits).deepEqual([
+      { name: 'GROQ_API_KEY', hosts: [], programs: [], suggestedHosts: ['api.groq.com'] },
+      {
+        name: 'GROQ_API_KEY',
+        scope: 'project',
+        scopeId: 'shop-1',
+        hosts: ['api.groq.com'],
+        programs: [],
+        suggestedHosts: [],
+      },
+    ]);
+    should(set.body + JSON.stringify(listing)).not.containEql('project-value-0002');
+  });
+
+  it('W2-1+3 refuses limits for a scoped secret that does not exist, and a key that is not a stored key', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+
+    should((await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: SCOPED })))).status).equal(404);
+    should(
+      (await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: 'other:x:GROQ_API_KEY' })))).status,
+    ).equal(400);
+  });
+});
+
+describe('the secret listing: a ferret sees only what it can reach', () => {
+  const A = 'proj-a';
+  const B = 'proj-b';
+  const callerFor = async (ferret: string | undefined) => (ferret === undefined ? {} : { ferret, project: A });
+
+  async function held() {
+    const made = subsystem(undefined, undefined, callerFor);
+    await made.directory.put('TOKEN', 'machine-value-0001');
+    await made.directory.put(`project:${A}:TOKEN`, 'project-a-value-0002');
+    await made.directory.put(`project:${B}:B_ONLY`, 'project-b-value-0003');
+    await made.directory.put('ferret:F1:OWN', 'ferret-one-value-0004');
+    await made.directory.put('ferret:F2:OTHER', 'ferret-two-value-0005');
+    await made.handlers['PUT /v1/secrets/:name/limits'](
+      call(ownerStanding(), { hosts: ['b.example'] }, { name: `project:${B}:B_ONLY` }),
+    );
+    return made;
+  }
+  const names = (body: string): string[] =>
+    JSON.parse(body).secrets.map((row: { name: string; scope?: string; scopeId?: string }) =>
+      [row.scope ?? 'machine', row.scopeId ?? '', row.name].join(':'),
+    );
+
+  it('ferret F1 in project A is shown the machine, its project and itself — not project B or ferret F2, names or limits', async () => {
+    const { handlers } = await held();
+
+    const listing = await handlers['GET /v1/secrets'](call(FERRET));
+
+    should(names(listing.body).sort()).deepEqual([`ferret:F1:OWN`, `machine::TOKEN`, `project:${A}:TOKEN`]);
+    should(listing.body).not.containEql('B_ONLY').and.not.containEql('OTHER').and.not.containEql('b.example');
+    should(
+      JSON.parse(listing.body)
+        .limits.map((view: { name: string }) => view.name)
+        .sort(),
+    ).deepEqual(['OWN', 'TOKEN', 'TOKEN']);
+  });
+
+  it('the owner is shown every scope, limits included', async () => {
+    const { handlers } = await held();
+
+    const listing = await handlers['GET /v1/secrets'](call(ownerStanding()));
+
+    should(names(listing.body)).have.length(5);
+    should(listing.body).containEql('b.example');
+  });
+
+  it('a ferret the project of which Ferrets cannot say is shown the machine and its own ferret scope only', async () => {
+    const made = subsystem(undefined, undefined, async ferret => (ferret === undefined ? {} : { ferret }));
+    await made.directory.put('TOKEN', 'machine-value-0001');
+    await made.directory.put(`project:${A}:TOKEN`, 'project-a-value-0002');
+
+    const listing = await made.handlers['GET /v1/secrets'](call(FERRET));
+
+    should(names(listing.body)).deepEqual(['machine::TOKEN']);
+  });
+});
+
+describe('the listing’s reach is the resolver’s, state by state', () => {
+  const mix = async (caller: { ferret?: string; project?: string }) => {
+    const made = subsystem(undefined, undefined, async () => caller);
+    await made.directory.put('TOKEN', 'machine-value-0001');
+    await made.directory.put('project:proj-a:TOKEN', 'project-a-value-0002');
+    await made.directory.put('project:unfiled:TOKEN', 'unfiled-value-0003');
+    await made.directory.put('ferret:F1:TOKEN', 'ferret-one-value-0004');
+    await made.directory.put('ferret:F2:TOKEN', 'ferret-two-value-0005');
+    await made.handlers['PUT /v1/secrets/:name/limits'](
+      call(ownerStanding(), { hosts: ['a.example'] }, { name: 'project:proj-a:TOKEN' }),
+    );
+    const listing = JSON.parse((await made.handlers['GET /v1/secrets'](call(FERRET))).body);
+    return {
+      rows: listing.secrets.map(
+        (row: { scope?: string; scopeId?: string }) => `${row.scope ?? 'machine'}:${row.scopeId ?? ''}`,
+      ),
+      hides: listing.secrets.map((row: { hides?: string[] }) => row.hides ?? []),
+      limits: JSON.stringify(listing.limits),
+    };
+  };
+
+  it('a ferret whose project is unknown reaches its own ferret scope and the machine: no project row, note or limit', async () => {
+    const shown = await mix({ ferret: 'F1' });
+
+    should(shown.rows.sort()).deepEqual(['ferret:F1', 'machine:']);
+    should(shown.hides.flat()).not.containEql('project');
+    should(shown.limits).not.containEql('a.example');
+  });
+
+  it('the unfiled sentinel and a malformed project reach no project row either', async () => {
+    for (const project of ['unfiled', 'not a valid id!']) {
+      const shown = await mix({ ferret: 'F1', project });
+
+      should(shown.rows.sort()).deepEqual(['ferret:F1', 'machine:']);
+      should(shown.limits).not.containEql('a.example');
+    }
+  });
+
+  it('a ferret in project A reaches its project and itself, its project’s limit and the notes about those only', async () => {
+    const shown = await mix({ ferret: 'F1', project: 'proj-a' });
+
+    should(shown.rows.sort()).deepEqual(['ferret:F1', 'machine:', 'project:proj-a']);
+    should(shown.limits).containEql('a.example');
+  });
+
+  it('a caller with no ferret at all (the machine itself) reaches the machine’s rows only', async () => {
+    const shown = await mix({});
+
+    should(shown.rows).deepEqual(['machine:']);
   });
 });

@@ -15,17 +15,13 @@ import {
   buildFileAction,
   buildFocusAction,
   buildLinkAction,
-  buildMoveAction,
   buildNoteAction,
   buildOrderAction,
   buildRefileAction,
-  buildReopenAction,
   buildReparentAction,
-  buildTriggerAction,
   buildUnblockAction,
   buildUndependAction,
   createPrLinks,
-  DEFAULT_REOPEN_SOURCE,
   parseTerms,
   requireTaskRef,
   visibilityOf,
@@ -110,7 +106,6 @@ describe('buildBoardCreateRequest', () => {
       terms: [],
       brief: '',
       howToTest: '',
-      workflow: 'quick',
       parent: null,
       assignee: null,
       dependsOn: [],
@@ -139,12 +134,10 @@ describe('buildBoardCreateRequest', () => {
         premise: ' why ',
         context: ' where ',
         term: ['a=b'],
-        workflow: 'design-first',
         parent: '&F9',
         branch: ' feat/x ',
         doc: [' docs/a.md ', ''],
         file: [' src/a.ts '],
-        lane: ' implement ',
       },
       [],
       { brief: 'the plan', projectId, assignee: 'sess-1' },
@@ -157,9 +150,7 @@ describe('buildBoardCreateRequest', () => {
       context: 'where',
       terms: [{ term: 'a', meaning: 'b' }],
       brief: 'the plan',
-      workflow: 'design-first',
       projectId,
-      laneId: 'implement',
       parent: { id: 'F9' },
       assignee: 'sess-1',
       files: ['src/a.ts'],
@@ -221,11 +212,8 @@ describe('buildBoardCreateRequest', () => {
     should(() => buildBoardCreateRequest({ ...minimal, askSource: ' ' }, [], resolved)).throw(/create requires --ask/u);
   });
 
-  it('should refuse a workflow, a term, a parent or a dependency it cannot read', () => {
+  it('should refuse a term, a parent or a dependency it cannot read', () => {
     // Act + Assert
-    should(() => buildBoardCreateRequest({ ...minimal, workflow: 'slow' }, [], resolved)).throw(
-      /--workflow must be one of/u,
-    );
     should(() => buildBoardCreateRequest({ ...minimal, term: ['bad'] }, [], resolved)).throw(
       /--term takes term=meaning/u,
     );
@@ -246,27 +234,6 @@ describe('buildBoardCreateRequest', () => {
 });
 
 describe('the action builders', () => {
-  it('should build a move, dropping a blank reason', () => {
-    // Act + Assert
-    should(buildMoveAction('review', ' ship it ')).eql({ action: 'move', to: 'review', reason: 'ship it' });
-    should(buildMoveAction('review', '  ')).eql({ action: 'move', to: 'review' });
-    should(buildMoveAction('review', undefined)).eql({ action: 'move', to: 'review' });
-    should(() => buildMoveAction('Not A Lane', undefined)).throw(/cannot move: to:/u);
-  });
-
-  it('should build a trigger from an external event only', () => {
-    // Act + Assert
-    should(buildTriggerAction(' deploy.done ')).eql({ action: 'trigger', event: 'deploy.done' });
-    should(buildTriggerAction('deploy.done', ' prod is up ')).eql({
-      action: 'trigger',
-      event: 'deploy.done',
-      reason: 'prod is up',
-    });
-    should(buildTriggerAction('pr.review_approved')).eql({ action: 'trigger', event: 'pr.review_approved' });
-    should(() => buildTriggerAction('pr.merged')).throw(/not an event you can report.*deploy\.done/u);
-    should(() => buildTriggerAction('')).throw(/not an event you can report/u);
-  });
-
   it('should build a focus', () => {
     // Act + Assert
     should(buildFocusAction()).eql({ action: 'focus' });
@@ -318,22 +285,6 @@ describe('the action builders', () => {
     // Act + Assert
     should(buildDropAction(' superseded ')).eql({ action: 'drop', reason: 'superseded' });
     should(() => buildDropAction(undefined)).throw(/cannot drop \(--reason is required\)/u);
-  });
-
-  it('should build a reopen with the owner as the default source and a default reason', () => {
-    // Act + Assert
-    should(buildReopenAction({ to: 'plan', ask: 'actually, do more' })).eql({
-      action: 'reopen',
-      to: 'plan',
-      reason: 'reopened with a new ask',
-      ask: { text: 'actually, do more', source: DEFAULT_REOPEN_SOURCE },
-    });
-    should(buildReopenAction({ to: 'plan', ask: 'more', source: 'chat://2', reason: 'new scope' })).containEql({
-      reason: 'new scope',
-      ask: { text: 'more', source: 'chat://2' },
-    });
-    should(() => buildReopenAction({ ask: 'x' })).throw(/reopen needs --to <lane>/u);
-    should(() => buildReopenAction({ to: 'plan' })).throw(/reopen needs --ask/u);
   });
 
   it('should build a clarify and require its source', () => {
@@ -461,16 +412,15 @@ describe('the action builders', () => {
     should(() => buildEditAction({ title: '   ' })).throw(/cannot edit/u);
   });
 
-  it('should build a refile with an optional lane and reason', () => {
+  it('should build a refile with an optional reason', () => {
     // Act + Assert
-    should(buildRefileAction(FERRETRY_ID, {})).eql({ action: 'refile', projectId: FERRETRY_ID });
-    should(buildRefileAction(FERRETRY_ID, { lane: ' todo ', reason: ' wrong board ' })).eql({
+    should(buildRefileAction(FERRETRY_ID)).eql({ action: 'refile', projectId: FERRETRY_ID });
+    should(buildRefileAction(FERRETRY_ID, ' wrong board ')).eql({
       action: 'refile',
       projectId: FERRETRY_ID,
-      laneId: 'todo',
       reason: 'wrong board',
     });
-    should(() => buildRefileAction('not-a-project', {})).throw(/cannot refile/u);
+    should(() => buildRefileAction('not-a-project')).throw(/cannot refile/u);
   });
 });
 

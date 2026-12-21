@@ -6,7 +6,7 @@ import { type ReactElement, type ReactNode, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
-import { boardTask, fakeEnvironment, fakePort, flush, laneSetFor, laptop } from './board-support.ts';
+import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 
 ensureDom();
 
@@ -73,7 +73,7 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
     : [];
   const runtime = { surfaces, standing: () => ({ state: 'allowed' }), subscribe: () => () => undefined };
   return (
-    <ShellContext.Provider value={{ runtime } as never}>
+    <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
       <WithViewPlace place={{ daemon, machine: 'Durian' } as never}>{child}</WithViewPlace>
     </ShellContext.Provider>
   );
@@ -112,10 +112,7 @@ const freshStorage = (): Map<string, string> => {
 
 const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provided = false): Promise<HTMLElement> => {
   served = task;
-  const store = new DaemonBoardStore(
-    fakePort({ card: async () => ({ card: served, laneSet: laneSetFor() }) }),
-    fakeEnvironment(),
-  );
+  const store = new DaemonBoardStore(fakePort({ card: async () => ({ card: served }) }), fakeEnvironment());
   openStore = store;
   view = await mount(
     shell(

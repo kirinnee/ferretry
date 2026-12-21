@@ -60,6 +60,13 @@ describe('the thread a new task carries out', () => {
     expect(await refusal(requireThread(threads(thread({ notice: true })), ferret, 'A4'))).toContain('not a thread');
   });
 
+  test('an agenda of a topic carries that topic onto the claim: the new task is put on it', async () => {
+    expect(await requireThread(threads(thread({ topicId: 'A12' })), ferret, 'A4')).toEqual({
+      ref: { ferret: 'lead', id: 'A4' },
+      topic: { ferret: 'lead', id: 'A12' },
+    });
+  });
+
   test('one thread, one task: a thread a task already carries is refused', async () => {
     expect(await refusal(requireThread(threads(thread({ card: { id: 'F9' } })), ferret, 'A4'))).toContain(
       'one thread, one task',

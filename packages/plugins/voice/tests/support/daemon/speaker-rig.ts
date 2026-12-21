@@ -104,6 +104,8 @@ export async function rig(
       sendOptions?: SendOptions,
     ) => Promise<{ ok: true } | { ok: false; code: string }>;
     mayChat?: () => boolean;
+    /** The speaker print kept across reopens of one voice-mode session (`speaker/keep.ts`): a suite shares one between rigs. */
+    prints?: StreamParts['prints'];
   } = {},
 ) {
   const clock = fixedClock();
@@ -154,6 +156,7 @@ export async function rig(
     ...(options.reply === undefined ? {} : { reply: options.reply }),
     ...(options.spotter === undefined ? {} : { spotter: options.spotter }),
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
+    ...(options.prints === undefined ? {} : { prints: options.prints }),
     clock,
     downstream,
     streamId: 'spk123',

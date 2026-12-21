@@ -39,10 +39,15 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
   // inside the tap: a browser lets sound start only from a gesture; a refused play is logged as a code, never its message
   unlockVoiceOutput(undefined, code => console.warn(`voice: sound output: ${code}`));
   const player = tryPlayer(createPlayer);
+  // The machine is asked before anything happens: whatever an answer says (ready, installing, stopped, a failure), one
+  // that arrives after a newer press or a newer call does nothing, so it never ends or closes what replaced it.
+  const current = store.claim();
   let taken = false;
   try {
     // A stopped ferret takes no message: say so, with Resume, instead of listening to nobody.
-    if (await ferretIsStopped(client, ferretId)) {
+    const stopped = await ferretIsStopped(client, ferretId);
+    if (!current()) return;
+    if (stopped) {
       store.end(ferretId, STOPPED_SENTENCE, undefined, undefined, true);
       return;
     }
@@ -50,6 +55,7 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
     let view = await readVoiceEngine(api);
     // D2: the machine has no speech, so Talk starts the install (an install already going is just followed).
     if (view.state !== 'ready' && view.state !== 'installing') view = await installVoiceEngine(api);
+    if (!current()) return;
     if (view.state === 'ready') {
       store.start(ferretId, view.machine, player);
       taken = true;
@@ -59,11 +65,16 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
         view.state === 'installing'
           ? `Installing speech on ${view.machine}…`
           : (view.failure?.sentence ?? `Voice mode needs speech installed on ${view.machine}.`),
-        { machine: view.machine, sizeBytes: view.sizeBytes, installing: view.state === 'installing' },
+        {
+          machine: view.machine,
+          sizeBytes: view.sizeBytes,
+          installing: view.state === 'installing',
+          stale: () => !current(),
+        },
       );
     }
   } catch {
-    store.end(ferretId, unreachableSentence('Your machine'), undefined, true);
+    if (current()) store.end(ferretId, unreachableSentence('Your machine'), undefined, true);
   } finally {
     if (!taken) player?.close();
   }

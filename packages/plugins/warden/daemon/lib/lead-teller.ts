@@ -254,6 +254,7 @@ const unresolvedCause = (cause: LeadCause): boolean =>
     : cause.kind !== 'unanswered' &&
       cause.kind !== 'finished' &&
       cause.kind !== 'stop_unfinished' &&
+      cause.kind !== 'tool_loop' &&
       cause.kind !== 'prompt_stuck' &&
       cause.kind !== 'ci_wait';
 
@@ -361,6 +362,7 @@ export class WardenLeadTeller {
           : request.cause.kind === 'unanswered' ||
               request.cause.kind === 'finished' ||
               request.cause.kind === 'stop_unfinished' ||
+              request.cause.kind === 'tool_loop' ||
               request.cause.kind === 'prompt_stuck'
             ? {}
             : { from: await this.ports.mask(request.cause.from) }),

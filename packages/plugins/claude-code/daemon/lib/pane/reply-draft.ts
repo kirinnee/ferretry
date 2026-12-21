@@ -20,15 +20,33 @@ const PROMPT_ROW = /^[❯>](?:\s|$)/u;
 const BLOCK_MARKER = /^[●⏺](?:\s|$)/u;
 /** A tool call's result row. */
 const RESULT_ROW = /^\s*⎿/u;
-/** A tool call's heading before its result row is drawn: `Bash(ls -la)`, `Update(src/a.ts)`, `server - tool (MCP)(x)`. */
-const TOOL_HEADING = /^(?:[A-Z][A-Za-z0-9_]*\(.*\)|.*\(MCP\)\(.*\))$/u;
-/** The first row of a call's heading that wraps over several rows: the name and its opening parenthesis. */
-const TOOL_OPENING = /^(?:[A-Z][A-Za-z0-9_]*\(|.*\(MCP\)\()/u;
+/**
+ * The name Claude shows for a tool: `Bash`, `Update`, `Fetch`, and a display name with spaces, `Web Search`, `Read Notebook`,
+ * `Kill Shell`: capitalised words, at most four, the paren right after the last (`See (1)` and `Read the docs(` are prose).
+ */
+const TOOL_NAME = '[A-Z][A-Za-z0-9_]*(?: [A-Z][A-Za-z0-9_]*){0,3}';
+/** The first row of a call's heading: the name and its opening parenthesis, `Web Search("query`, `server - tool (MCP)(x`; the rows after it are the heading's own. */
+const TOOL_OPENING = new RegExp(`^(?:${TOOL_NAME}\\(|.*\\(MCP\\)\\()`, 'u');
 /** The hint on a collapsed or live tool group (`Searched for 2 patterns, read 3 files (ctrl+o to expand)`, `Calling deploy… (ctrl+o to expand)`). */
 const EXPAND_HINT = /\(ctrl\+o to expand\)/u;
-/** A one-row status of work in progress (`Waiting · 4s`, `Reading 2 files…`). */
-const STATUS_ROW =
-  /^(?:Calling|Searching|Searched|Reading|Read|Fetching|Running|Waiting|Listing|Writing|Updating)\b.*(?:…|\.\.\.|·\s*\d+\s?(?:ms|s|m))$/u;
+/** What a tool group counts: the nouns measured on 2.1.353 (`2 patterns`, `1 file`, `1 shell command`), never any word. */
+const COUNTED =
+  '\\d+ (?:patterns?|files?|shell commands?|commands?|searches|directories|directory|URLs?|pages?|MCP tools?)';
+/**
+ * A tool group Claude collapsed to one row of counted clauses (`Searched for 2 patterns, read 1 file, ran 1 shell command ·
+ * 3 failed`): the measured verbs and nouns only, so `Found 3 viable options` is a sentence.
+ */
+const COLLAPSED_GROUP = new RegExp(
+  `^(?:Searched for|Read|Ran|Listed|Fetched|Wrote|Edited|Updated) ${COUNTED}(?:, (?:searched for|read|ran|listed|fetched|wrote|edited|updated) ${COUNTED})*(?: · .+)?$`,
+  'u',
+);
+/** A live group (`Searching for 2 patterns, reading 1 file · 2s…`, `Reading 2 files…`, `Searching for 2 patterns… · 2s…`): the measured clauses and a tail. */
+const LIVE_GROUP = new RegExp(
+  `^(?:Searching for|Reading|Running|Fetching|Listing|Writing|Updating) ${COUNTED}(?:, (?:searching for|reading|running|fetching|listing|writing|updating) ${COUNTED})*(?:(?:…|\\.\\.\\.)(?: · (?:\\d+[hms] ?)+…?)?| · (?:\\d+[hms] ?)+…?)$`,
+  'u',
+);
+/** The two other measured one-row statuses: `Waiting · 7s` and `Calling deploy…`. */
+const STATUS_ROW = /^(?:Waiting · (?:\d+[hms] ?)+|Calling \S+…)$/u;
 /** The columns Claude indents a block's rows by (the marker and its space). */
 const BLOCK_INDENT = 2;
 
@@ -59,18 +77,26 @@ function paragraphsOf(rows: readonly string[]): readonly (readonly string[])[] {
   return paragraphs;
 }
 
-const count = (text: string, char: string): number => text.split(char).length - 1;
+/** A one-row status of work in progress, a live or collapsed group, or the expand hint: dropped alone, the rows around it stay. */
+const isStatusRow = (row: string): boolean =>
+  EXPAND_HINT.test(row) || STATUS_ROW.test(row) || LIVE_GROUP.test(row) || COLLAPSED_GROUP.test(row);
 
 /**
- * Whether a paragraph is a tool call's, drawn or not yet finished: it holds a result row or an expand hint, is a heading
- * (one row shaped like a call, or a call whose arguments wrapped so its parenthesis is still open on the first row), or
- * is a one-row status of work in progress.
+ * The rows of a paragraph that are the assistant's words, and whether a tool's own rows ended it. THE BLOCK RULE: a row that
+ * opens like a call (`Web Search(`, `Bash(`, `server - tool (MCP)(`) begins a tool's heading, and a `⎿` row its result; from
+ * that row on nothing of the block is words, however the heading wraps and whatever quotes or parentheses it holds. Claude
+ * blinks the `●` of a running call, so a heading can be drawn as an indented row right under the words above it, in the same
+ * block: the words above stay. A status row (a live group, a collapsed group, an expand hint) is dropped alone and the words
+ * after it stay. Unsure means no draft: the final reply still lands from the transcript.
  */
-function isToolParagraph(paragraph: readonly string[]): boolean {
-  if (paragraph.some(row => RESULT_ROW.test(row) || EXPAND_HINT.test(row))) return true;
-  const first = (paragraph[0] as string).trim();
-  if (paragraph.length === 1) return TOOL_HEADING.test(first) || STATUS_ROW.test(first);
-  return TOOL_OPENING.test(first) && count(first, '(') > count(first, ')');
+function splitToolRows(paragraph: readonly string[]): { readonly words: readonly string[]; readonly tool: boolean } {
+  const words: string[] = [];
+  for (const line of paragraph) {
+    const row = line.trim();
+    if (RESULT_ROW.test(row) || TOOL_OPENING.test(row)) return { words, tool: true };
+    if (!isStatusRow(row)) words.push(line);
+  }
+  return { words, tool: false };
 }
 
 /**
@@ -95,9 +121,12 @@ export function parseClaudeReply(screen: string, columns: number): string | unde
   }
   const words: string[] = [];
   for (const paragraph of paragraphsOf(block)) {
-    if (isToolParagraph(paragraph)) break;
-    if (words.length > 0) words.push('');
-    words.push(...paragraph);
+    const { words: kept, tool } = splitToolRows(paragraph);
+    if (kept.length > 0) {
+      if (words.length > 0) words.push('');
+      words.push(...kept);
+    }
+    if (tool) break;
   }
   const text = rejoinWraps(words, { columns, indent: BLOCK_INDENT });
   return normalizeForCover(text) === '' ? undefined : text;

@@ -232,17 +232,32 @@ describe('LaunchGate.parts', () => {
     should(await launch.parts.parts(spec({ runtime: undefined }))).deepEqual([]);
   });
 
-  it('should contribute nothing for an unpublished runtime, a Codex runtime or an Auto trigger, once checked', async () => {
+  it('should contribute nothing for an unpublished runtime, a Codex runtime, or an Auto trigger on a model whose window is not known to be 1M, once checked', async () => {
     const unpublished = gate(undefined);
     const codex = gate({ ...FACTS, kind: 'codex' as never, compactAt: 200_000 } as never);
-    const bare = gate(FACTS);
-    for (const launch of [unpublished, codex, bare]) await launch.decide(input());
+    const small = gate({ ...FACTS, windows: { defaultModel: 'm', models: [{ id: 'm', context: 200_000 }] } });
+    const unknown = gate({ ...FACTS, windows: { defaultModel: 'm', models: [{ id: 'm' }] } } as never);
+    for (const launch of [unpublished, codex, small, unknown]) await launch.decide(input());
 
     should(await unpublished.parts.parts(spec())).deepEqual([]);
     should(await codex.parts.parts(spec())).deepEqual([]);
-    should(await bare.parts.parts(spec())).deepEqual([]);
+    should(await small.parts.parts(spec())).deepEqual([]);
+    should(await unknown.parts.parts(spec())).deepEqual([]);
+  });
+
+  it('should contribute 1M on Auto for a model known to hold 1M (Claude 2.1.353 offers its 400k screen there), even on the ferret’s own auto', async () => {
+    const bare = gate(FACTS);
+    const own = gate({ ...FACTS, compactAt: 200_000 } as never);
+    await bare.decide(input());
+    await own.decide(input());
+
+    should(await bare.parts.parts(spec())).deepEqual([{ kind: 'compact', at: 1_000_000 }]);
+    should(await own.parts.parts(spec({ compactAt: 'auto' }))).deepEqual([{ kind: 'compact', at: 1_000_000 }]);
   });
 });
+
+/** FACTS' model holds 1M, so an Auto launch carries only the 1M window part (no `account` part beside it). */
+const AUTO_ON_1M = [{ kind: 'compact', at: 1_000_000 }];
 
 describe('LaunchGate.parts: the organisation type of the login a launch spends (the Claude channel default)', () => {
   const asked: string[] = [];
@@ -274,15 +289,15 @@ describe('LaunchGate.parts: the organisation type of the login a launch spends (
     const named = gateWith(async () => 'claude_team');
     for (const launch of [none, broken, named]) await launch.decide(input());
 
-    should(await none.parts.parts(spec({ login: 'a' }))).deepEqual([]);
-    should(await broken.parts.parts(spec({ login: 'a' }))).deepEqual([]);
-    should(await named.parts.parts(spec())).deepEqual([]);
+    should(await none.parts.parts(spec({ login: 'a' }))).deepEqual(AUTO_ON_1M);
+    should(await broken.parts.parts(spec({ login: 'a' }))).deepEqual(AUTO_ON_1M);
+    should(await named.parts.parts(spec())).deepEqual(AUTO_ON_1M);
   });
 
   it('should add no account part when the gate was given no way to ask', async () => {
     const launch = gate(FACTS);
     await launch.decide(input());
 
-    should(await launch.parts.parts(spec({ login: 'a' }))).deepEqual([]);
+    should(await launch.parts.parts(spec({ login: 'a' }))).deepEqual(AUTO_ON_1M);
   });
 });

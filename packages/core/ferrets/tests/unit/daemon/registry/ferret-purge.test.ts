@@ -7,7 +7,8 @@ import {
   FerretFiles,
   FerretLaunchEnvironmentFiles,
   FerretLaunchSecretFiles,
-  FerretLaunchSectionsFiles,
+  FerretLaunchBasisFiles,
+  FerretLaunchRecordFiles,
   FerretOwnerStopFiles,
   FerretPinsFile,
   FerretSummaryFiles,
@@ -28,6 +29,7 @@ import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { LineageIndex, type LineageRow } from '../../../../daemon/lib/registry/lineage-index.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { ferretFileRemover } from '../../../../daemon/modules/purge.ts';
+import { lineagePage } from '../../../support/daemon/lineage-fakes.ts';
 import { RecordingLog, SESSION_STORE_FILES, sessionConfig, sessionState } from '../../../support/daemon/storage.ts';
 
 const T0 = Date.parse('2026-11-06T12:00:00.000Z');
@@ -44,7 +46,8 @@ const ALL_FILES = [
   FerretDetailsFile,
   FerretSummaryFiles,
   FerretLaunchEnvironmentFiles,
-  FerretLaunchSectionsFiles,
+  FerretLaunchBasisFiles,
+  FerretLaunchRecordFiles,
   FerretLaunchSecretFiles,
   FerretWaitFiles,
   HandoverFiles,
@@ -393,13 +396,13 @@ function fakeDatabase() {
       remove: (id: FerretId) => void rows.delete(id),
     },
     store: {
-      page: async (after: string | undefined, limit: number) => ({
-        ok: true as const,
-        value: [...rows.values()]
-          .filter(row => after === undefined || row.id > after)
-          .sort((a, b) => a.id.localeCompare(b.id))
-          .slice(0, limit),
-      }),
+      page: async (after: string | undefined, limit: number) =>
+        lineagePage(
+          [...rows.values()]
+            .filter(row => after === undefined || row.id > after)
+            .sort((a, b) => a.id.localeCompare(b.id))
+            .slice(0, limit),
+        ),
     },
   };
 }

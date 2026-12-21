@@ -18,7 +18,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { AuditActor, AuditDraft } from '@ferretry/core-gate/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
+import type { MergeHold, PokeRequest } from '@ferretry/plugin-pulls/contract';
 import {
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
@@ -71,17 +71,19 @@ export interface GhRunnerDeps {
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
   /**
-   * `PullsPort.mergeOrder` (#3576): why this pull request must wait for an earlier repo's PR of the same card (the project's
-   * repo order), or `undefined`. Rejects when Board cannot be read: the merge is then not made. Absent when the PR tool is
-   * off, and then nothing here knows the order (a declared gap: docs/board.md).
+   * `PullsPort.mergeOrder` (#3576): what the board's merge gate holds this pull request for (task waits and the project's repo
+   * order), typed so no hold, a hold and an unreadable gate are three answers. Rejects when Board cannot be read, which is an
+   * unreadable gate too. The daemon's wiring answers `unknown` when a Board is there and Pulls is not (nothing can read its
+   * waits then); a runner built without it has no gate to read (tests).
    */
-  readonly mergeOrder?: (
-    repo: { readonly owner: string; readonly name: string },
-    number: number,
-  ) => Promise<string | undefined>;
+  readonly mergeOrder?: (repo: { readonly owner: string; readonly name: string }, number: number) => Promise<MergeHold>;
   /** `PullsPort.poke` (P10): after a merge this tool ran, look at the repository now. Absent when the PR tool is off. Best effort. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
+
+/** What a ferret is told when the board's waits on its merge could not be read: said apart from "held", so nobody takes it for a wait. */
+export const WAITS_UNREADABLE =
+  "Ferretry could not read the board's waits on this pull request just now, so it was not merged. Try again in a moment.";
 
 /** Why a ferret's merge was refused, in one word for the audit line: consent's reasons, and the project's repo order. */
 type Reason = MergeRefusal | 'repo-order';
@@ -210,7 +212,15 @@ export class GhRunner {
 
     return this.#limited(caller, verdict.command, account.id, async () => {
       try {
+        // The board's merge gate is read AGAIN before consent is spent: a stack, a dependency or a repo order can be made while
+        // consent was being asked for, and the first read was before all of that. It is the same reader as the first
+        // (`mergeOrder`), so no second reading of the waits exists, and it comes BEFORE the dispatch so a refusal here never uses up
+        // the owner's one yes. It is read once more as the very last step before the send (below), because the claim, the audit and
+        // the consent check all wait.
         if (merged !== undefined && consent !== undefined) {
+          const held = await this.#heldBy(...this.#addressOf(merged));
+          if (held !== undefined)
+            return refused(held, { account: account.id, ...consentDetail(consent), reason: 'repo-order' });
           const live = await this.deps.consent.dispatch(merged, consent);
           if (!live.allowed)
             return refused(live.sentence, {
@@ -251,8 +261,14 @@ export class GhRunner {
           });
         }
         // The audit above and the claim before it both wait: the owner may have changed the setting, or taken back the grant, meanwhile.
-        // Consent is looked at once more as the LAST thing before the send, and nothing is awaited between it and the send.
+        // The board's gate is read for the last time, and then consent is verified: the consent check is the LAST await before the
+        // send, so the owner's live setting is what the send sees, and nothing waits between the two. A wait recorded while the
+        // audit or the gate read was pending still refuses. (An approval already spent is spent; the refusal says why, and the
+        // owner is asked again once the wait is freed.)
         if (merged !== undefined && consent !== undefined) {
+          const held = await this.#heldBy(...this.#addressOf(merged));
+          if (held !== undefined)
+            return refused(held, { account: account.id, ...consentDetail(consent), reason: 'repo-order' });
           const last = await this.deps.consent.verify(merged, consent);
           if (!last.allowed)
             return refused(last.sentence, {
@@ -398,15 +414,8 @@ export class GhRunner {
         );
       // The project's repo order comes before consent: a ferret is never asked for (or given) a yes to merge a pull request
       // that must wait, and the sentence names the one it waits on. A board that cannot be read is no yes either.
-      try {
-        const held = await this.deps.mergeOrder?.({ owner, name }, number as number);
-        if (held !== undefined) return no(held, 'repo-order');
-      } catch {
-        return no(
-          "Ferretry could not check the project's repo order just now, so it was not merged. Try again in a moment.",
-          'repo-order',
-        );
-      }
+      const held = await this.#heldBy(owner, name, number as number);
+      if (held !== undefined) return no(held, 'repo-order');
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
       // A topic grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
@@ -428,6 +437,26 @@ export class GhRunner {
       // An answer that could not be read is no consent, never a yes. Said plainly, with no GitHub text.
       if (error instanceof ApiError && error.status === 404) return no('That account cannot reach this repository.');
       return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
+    }
+  }
+
+  #addressOf(target: MergeTarget): [string, string, number] {
+    const [owner, name] = target.repo.split('/') as [string, string];
+    return [owner, name, target.number];
+  }
+
+  /**
+   * What the board's merge gate holds this pull request for (`mergeOrder`, the one reader of the waits): the sentence to refuse
+   * with, or `undefined` only when the gate was READ and nothing holds it. A gate that is unavailable (the typed `unknown`) or
+   * that fails to read holds the merge too, with its own sentence: a merge that cannot be shown to be free is not made.
+   */
+  async #heldBy(owner: string, name: string, number: number): Promise<string | undefined> {
+    try {
+      const hold = await this.deps.mergeOrder?.({ owner, name }, number);
+      if (hold === undefined || hold.kind === 'free') return undefined;
+      return hold.words ?? WAITS_UNREADABLE;
+    } catch {
+      return WAITS_UNREADABLE;
     }
   }
 

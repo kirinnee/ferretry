@@ -7,23 +7,18 @@ export const joinTrainsOf: JoinTrains = async (board, at) => {
   const report = await new WorkTrainsRead({
     store: {
       read: async () => ({
-        cards: board.index.cards.filter(
-          task => task.dropped === null && taskCategory(task, board.laneSets) !== 'closed',
-        ),
+        cards: board.index.cards.filter(task => task.dropped === null && taskCategory(task) !== 'closed'),
         quarantined: board.unreadable.map(id => ({ id, reason: 'unreadable snapshot' })),
       }),
       get: async id => board.index.get({ id }),
       many: async ids => ids.flatMap(id => board.index.get({ id }) ?? []),
       workAt: async stages =>
-        board.index.cards.filter(
-          task => board.unitIds.has(task.id) && task.work !== undefined && stages.includes(task.work.stage),
-        ),
+        board.index.cards.filter(task => board.unitIds.has(task.id) && stages.includes(task.work.stage)),
       childrenOf: async ids => [
         ...new Map(ids.flatMap(id => board.index.children(id)).map(task => [task.id, task])).values(),
       ],
     },
-    lanes: {
-      laneSet: async project => board.laneSets.get(project) ?? null,
+    projects: {
       repoOrder: async project => board.repoOrders.get(project) ?? [],
     },
     machineId: () => board.index.machineId,
