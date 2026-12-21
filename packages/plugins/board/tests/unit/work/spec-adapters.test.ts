@@ -177,4 +177,33 @@ describe('AsksSpecTopics.standing', () => {
     ).standing(PROJECT);
     should(title).equal(`Approvals · ${PROJECT as string}`);
   });
+
+  it('should bound a project name Asks would refuse: one line, within its limits, the project id when nothing is left', async () => {
+    const made = async (name: string): Promise<{ key: string; title: string; premise: string }> => {
+      let input = { key: '', title: '', premise: '' };
+      await new AsksSpecTopics(
+        {
+          standingTopic: async (given: typeof input) => {
+            input = given;
+            return 'A1';
+          },
+        } as never,
+        async () => name,
+      ).standing(PROJECT);
+      return input;
+    };
+    const multiline = await made('Ferretry\r\n  core\u2028team\u0000');
+    should(multiline.title).equal('Approvals · Ferretry core team');
+    should(multiline.premise).containEql('work on Ferretry core team that');
+    const long = await made(`${'x'.repeat(1_999)}😀`);
+    should(long.title.length).be.belowOrEqual(120);
+    should(long.premise.length).be.belowOrEqual(2_048);
+    should(long.title.isWellFormed()).equal(true);
+    const half = await made(`${'y'.repeat(79)}😀 tail`);
+    should(half.title.isWellFormed()).equal(true);
+    should((await made(' \n\t ')).title).equal(`Approvals · ${PROJECT as string}`);
+    should((await made('\ud800')).title).equal(`Approvals · ${PROJECT as string}`);
+    should(multiline.key).equal(`board.approvals:${PROJECT as string}`);
+    should((await made(' \n ')).key).equal(`board.approvals:${PROJECT as string}`);
+  });
 });
