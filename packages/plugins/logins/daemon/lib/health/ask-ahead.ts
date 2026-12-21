@@ -5,8 +5,8 @@
  *
  * ## What it does each pass
  * 1. Reads the items that need a person: agent logins ({@link LoginHealth.needsYouSoon}) and tools ({@link ToolRenewals.askItems}).
- * 2. {@link planAsk}: the ones inside 30 minutes, in order (agent logins, tools, MCP servers), a root asks once, a lapsed one asks
- *    nothing (the Warden's, as today).
+ * 2. {@link planAsk}: the ones inside 30 minutes, in order (agent logins, tools, MCP servers); a lapsed one asks nothing
+ *    (the Warden's, as today). Related sign-ins are not yet grouped by their root.
  * 3. Keeps each Claude login's own sign-in READY: the machine starts it (the harness's own flow, `startForLaunch`) and, when its
  *    prompt times out, reopens it silently. The owner opens Settings › Sign-ins, which picks the running flow up, and the code goes
  *    straight into it: no code, URL or answer ever passes through the Request or Asks (the Request carries names and times only).
@@ -19,8 +19,7 @@
  * - A tool's sign-in is not started by the machine: the Registry names no command for it.
  * - What was buzzed is held in memory: a restart inside the last 10 minutes may ask for one more push (Asks' own cap of one push
  *   per cause per 10 minutes bounds it).
- * - The push's own words, and the lock-screen line (generic, no digits, no account: owner ruling 17 Dec) are Asks' and the push
- *   worker's, not written here.
+ * - Each login and tool asks on its own; related sign-ins are not yet grouped by their root (follow-up).
  */
 import {
   type AsksApiV2,

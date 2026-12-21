@@ -8,8 +8,6 @@
  *   once it has lapsed (at the lapse the Warden takes over, as today: nothing is duplicated here).
  * - Several due together are ONE Request, listed in the refresher's order: agent logins, then tools, then MCP servers, and inside a
  *   group the soonest expiry first.
- * - An expired or expiring ROOT of the sign-in tree asks once, at the root: an item whose `root` is another item that is near or
- *   lapsed is not listed again.
  * - The first notice is silent. It buzzes once, at {@link BUZZ_AT_MS} (10 minutes) left, once for each item and expiry.
  */
 
@@ -31,8 +29,6 @@ export interface AskItem {
   readonly expiresAt: number;
   /** An agent login's id: what its own sign-in flow is started for. */
   readonly loginId?: string;
-  /** The key of the item this one signs in through, when it hangs off another (the sign-in tree's root). */
-  readonly root?: string;
 }
 
 export interface AskPlan {
@@ -46,7 +42,7 @@ export interface AskPlan {
   readonly buzz: readonly AskItem[];
 }
 
-/** What an item was buzzed for: one buzz for each item and each expiry (a new sign-in is a new expiry). */
+/** One reminder per login and expiry minute, matching the refresher cadence despite countdown probe jitter. */
 export const buzzKey = (item: Pick<AskItem, 'key' | 'expiresAt'>): string =>
   `${item.key}@${String(Math.round(item.expiresAt / 60_000))}`;
 
@@ -58,12 +54,7 @@ const byRank = (a: AskItem, b: AskItem): number =>
 /** The items to ask about at `now`, as ONE plan. */
 export function planAsk(items: readonly AskItem[], now: number, buzzed: ReadonlySet<string> = new Set()): AskPlan {
   const near = items.filter(item => item.expiresAt - now <= ASK_AHEAD_MS);
-  const roots = new Set(near.map(item => item.key));
-  // A root asks once, and a lapsed one (the Warden's now) asks nothing for its children: a child whose root is near or lapsed is
-  // signed in through it.
-  const asked = near
-    .filter(item => item.expiresAt > now && (item.root === undefined || !roots.has(item.root)))
-    .toSorted(byRank);
+  const asked = near.filter(item => item.expiresAt > now).toSorted(byRank);
   const first = asked[0];
   return {
     items: asked,

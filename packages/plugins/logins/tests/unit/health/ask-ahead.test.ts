@@ -1,6 +1,6 @@
 /**
  * Asking ahead (W1-21) on a fake clock, fake asks and fake sign-in flows: nothing asked before 30 minutes, ONE Request for several
- * due together in the refresher's order, a silent first notice and one buzz at 10 minutes, a root asking once, a Claude login's own
+ * due together in the refresher's order, a silent first notice and one buzz at 10 minutes, a Claude login's own
  * sign-in kept ready and reopened silently, no ask for a renewal that needs nobody, and no name, code or value in anything kept.
  */
 import { describe, it } from 'bun:test';
@@ -71,17 +71,6 @@ describe('planAsk (pure)', () => {
       'mcp:slack',
     ]);
     should(plan.expiresAt).equal(NOW + 3 * MIN);
-  });
-
-  it('a root asks once: a child whose root is near, or lapsed, is not listed again', () => {
-    const root = tool('okta', 20 * MIN);
-    const child = tool('aws', 25 * MIN, { root: root.key });
-    should(planAsk([root, child], NOW).items.map(item => item.key)).eql([root.key]);
-    const lapsed = tool('okta', -MIN);
-    should(planAsk([lapsed, tool('aws', 25 * MIN, { root: lapsed.key })], NOW).items).eql([]);
-    // a root that is far away does not hide its child
-    const far = tool('okta', 5 * 60 * MIN);
-    should(planAsk([far, tool('aws', 25 * MIN, { root: far.key })], NOW).items).have.length(1);
   });
 
   it('the first notice is silent; each item buzzes once, at 10 minutes, for its expiry', () => {
@@ -355,14 +344,14 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     should(planAsk([a, b], NOW).items.map(item => item.key)).eql([a.key, b.key]);
   });
 
-  it('a root asks once, at the root', async () => {
+  it('lists each due login and tool exactly once in the single Request', async () => {
     const f = fake();
-    const root = tool('okta', 20 * MIN);
-    f.tools.push(root, tool('aws', 22 * MIN, { root: root.key }));
+    f.logins.push(expiring('a', 20 * MIN), expiring('b', 22 * MIN));
+    f.tools.push(tool('aws', 25 * MIN));
     await f.pass();
-    should(f.raised[0]?.title).equal('A sign-in needs you soon');
-    should(f.raised[0]?.context).containEql('okta · work');
-    should(f.raised[0]?.context).not.containEql('aws · work');
+    await f.pass();
+    should(f.raised).have.length(1);
+    should(f.ask.asked.map(item => item.key)).eql(['agent:a', 'agent:b', 'tool:p1/aws/work']);
   });
 
   it('nothing needs a person (no item): nothing is asked, and no flow is started', async () => {
