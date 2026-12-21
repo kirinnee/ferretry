@@ -611,8 +611,9 @@ export class PluginHost {
     await this.#deps.copies.prune(id);
     if (captureSource === undefined) await this.#deps.folders.remove(id);
     await this.#deps.origins?.delete(id);
-    await this.#deps.holds?.delete(id);
-    this.#held.delete(id);
+    // A registry removal can still roll back, and a rolled-back plugin must not run: its hold is dropped by `discardHold`
+    // once the registry has written the removal down.
+    if (captureSource === undefined) await this.#dropHold(id);
     this.#entries.delete(id);
     this.#writers.delete(id);
     const { [id]: _forgotten, ...rest } = this.#rejected;
@@ -692,6 +693,7 @@ export class PluginHost {
    */
   async boot(only?: string): Promise<void> {
     this.#held = new Map(Object.entries((await this.#deps.holds?.all()) ?? {}));
+    if (only === undefined) await this.#forgetOrphanHolds();
     const records = await this.#deps.approvals.all();
     for (const [id, record] of Object.entries(records)) {
       if (only !== undefined && id !== only) continue;
@@ -756,6 +758,23 @@ export class PluginHost {
       if (entry !== undefined) entry.running = undefined;
       this.#changed();
     });
+  }
+
+  /** Forgets a hold for good. The registry calls it once the removal of the plugin it parked has been written down. */
+  async discardHold(id: string): Promise<void> {
+    await this.mutate(id, async () => await this.#dropHold(id));
+  }
+
+  async #dropHold(id: string): Promise<void> {
+    await this.#deps.holds?.delete(id);
+    this.#held.delete(id);
+  }
+
+  /** A hold whose plugin has no approval and no folder is a leftover of a removal whose last step did not run. */
+  async #forgetOrphanHolds(): Promise<void> {
+    const approved = await this.#deps.approvals.all();
+    for (const id of [...this.#held.keys()])
+      if (approved[id] === undefined && (await this.#deps.folders.mark(id)) === undefined) await this.#dropHold(id);
   }
 
   /** Stops every plugin process (the daemon is stopping). */

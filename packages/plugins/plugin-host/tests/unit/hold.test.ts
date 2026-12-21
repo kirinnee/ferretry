@@ -162,3 +162,28 @@ describe('a held plugin', () => {
     await expect(bare.hold('standup', 'Blocked')).rejects.toThrow('cannot hold');
   });
 });
+
+describe('a hold left behind', () => {
+  test('is forgotten at boot when its plugin is gone, so a later install of the same id starts', async () => {
+    const w = build();
+    await approved(w);
+    await w.host.hold('standup', 'Blocked');
+    await w.host.remove('standup', async () => true);
+    w.folders.folders.delete('standup');
+    expect(w.holds.record).toEqual({ standup: 'Blocked' });
+    await w.host.stop();
+    const fresh = build(w);
+    await fresh.host.boot();
+    expect(fresh.holds.record).toEqual({});
+  });
+
+  test('a registry removal keeps the hold, and discarding it is its own step', async () => {
+    const w = build();
+    await approved(w);
+    await w.host.hold('standup', 'Blocked');
+    await w.host.remove('standup', async () => true);
+    expect(w.holds.record).toEqual({ standup: 'Blocked' });
+    await w.host.discardHold('standup');
+    expect(w.holds.record).toEqual({});
+  });
+});

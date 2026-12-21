@@ -34,6 +34,8 @@ export const RegistryWithdrawalAnswerSchema = z.strictObject({
     .array(z.strictObject({ installId: RegistryInstallIdSchema, itemId: z.string().min(1).max(128) }))
     .max(2_000),
   parked: z.number().int().nonnegative(),
+  /** Code plugins this pass could not park or release. Their provider failed; the machine tries them again, and says so. */
+  incomplete: z.number().int().nonnegative(),
 });
 export type RegistryWithdrawalAnswer = z.infer<typeof RegistryWithdrawalAnswerSchema>;
 
@@ -53,5 +55,7 @@ export type RegistryBlockRequest = z.infer<typeof RegistryBlockRequestSchema>;
 export const RegistryPullsSchema = z.strictObject({
   blocked: z.array(RegistryBlockedPublisherSchema).max(REGISTRY_BLOCKED_MAX),
   changed: z.number().int().nonnegative().optional(),
+  /** Plugins the pass could not park or release (their provider failed). The machine tries them again at boot and next pass. */
+  incomplete: z.number().int().nonnegative().optional(),
 });
 export type RegistryPulls = z.infer<typeof RegistryPullsSchema>;

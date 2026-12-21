@@ -34,10 +34,12 @@ function ownerOnly(context: RouteContext, act: string): void {
   if (isAgentCaller(context)) throw new ApiError(403, `a ferret cannot ${act}; the owner does`, 'forbidden');
 }
 
-/** The passkey for this act, claimed once. `undefined` means go on; the machine's own shell needs none. */
+/**
+ * The passkey for this act, claimed once. `undefined` means go on. EVERY person needs it, the machine's own shell included,
+ * exactly as installing a code plugin does: an unblock can resume code that was approved long ago.
+ */
 function passkeyRefusal(context: RouteContext): ApiResponse | undefined {
-  if (context.governance?.governed !== true || context.claimFreshStepUp?.(STEP_UP_ACTS.registryInstall) === true)
-    return undefined;
+  if (context.claimFreshStepUp?.(STEP_UP_ACTS.registryInstall) === true) return undefined;
   return jsonResponse(
     {
       error: 'blocking or unblocking a publisher needs a passkey confirmation for it, from this device',

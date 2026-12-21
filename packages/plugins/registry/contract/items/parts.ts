@@ -60,6 +60,8 @@ export interface RegistryPreparedRemoval {
   /** A removal refuses a local edit; it never removes files it did not write. */
   apply(): Promise<void>;
   rollback(): Promise<void>;
+  /** Told once the registry has written the removal down, never before: what must outlive a rollback is dropped here. */
+  committed?(): Promise<void>;
 }
 
 /** A new part kind plugs in here, without adding a branch to the registry transaction. */

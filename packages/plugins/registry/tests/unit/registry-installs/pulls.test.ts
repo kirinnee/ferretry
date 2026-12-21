@@ -55,11 +55,20 @@ const pluginItem = (version = 1): SharedRegistryItem =>
 function fixture() {
   const holds = new Map<string, string>();
   const gone = new Set<string>();
+  /** Holds back a plugin's write, so a test can put a block in the middle of an install. */
+  const gate: { wait: Promise<void> | undefined; entered: (() => void) | undefined } = {
+    wait: undefined,
+    entered: undefined,
+  };
   const provider: RegistryPartProvider = {
     kind: 'plugin',
     prepare: async ({ part }) => ({
       view: { destination: 'plugins:standup', fingerprint: 'absent', review: [], warnings: [], placeholders: [] },
-      apply: async () => part.payload,
+      apply: async () => {
+        gate.entered?.();
+        await gate.wait;
+        return part.payload;
+      },
       rollback: async () => undefined,
     }),
     prepareRemove: async () => ({ apply: async () => undefined, rollback: async () => undefined }),
@@ -78,9 +87,10 @@ function fixture() {
     installs: r.store,
     store: pulls,
     parts,
+    exclusive: work => r.inner.exclusive(work),
     now: () => Date.parse('2026-12-21T10:00:00Z'),
   });
-  return { ...r, holds, gone, pulls, items, provider };
+  return { ...r, holds, gone, pulls, items, provider, gate };
 }
 type Fixture = ReturnType<typeof fixture>;
 
@@ -123,7 +133,7 @@ describe('a publisher withdraws an installed item', () => {
     await subject.items.report(await listOf());
     const relisted = (await publish(identity, [pluginItem()], { revision: 3 })).signedManifest;
     const answer = await subject.items.report(relisted);
-    expect(answer).toEqual({ withdrawn: [], parked: 0 });
+    expect(answer).toEqual({ withdrawn: [], parked: 0, incomplete: 0 });
     expect(subject.holds.has('standup')).toBe(false);
     expect((await subject.inner.list()).installs[0]?.withdrawn).toBeUndefined();
   });
@@ -132,7 +142,7 @@ describe('a publisher withdraws an installed item', () => {
     const subject = fixture();
     const unknown = (await publish(identity, [], { withdrawn: [PLUGIN_ID], registryId: `cat_${'z'.repeat(22)}` }))
       .signedManifest;
-    expect(await subject.items.report(unknown)).toEqual({ withdrawn: [], parked: 0 });
+    expect(await subject.items.report(unknown)).toEqual({ withdrawn: [], parked: 0, incomplete: 0 });
     expect(subject.pulls.state).toEqual(EMPTY_REGISTRY_PULLS);
   });
 
@@ -160,13 +170,89 @@ describe('a publisher withdraws an installed item', () => {
     expect(subject.holds.size).toBe(0);
   });
 
-  test('a provider that no longer owns the plugin is passed over', async () => {
+  test('a plugin that cannot be parked is reported as incomplete, and tried again on the next pass and at boot', async () => {
     const subject = fixture();
     await installPlugin(subject);
+    const hold = subject.provider.hold!;
     subject.provider.hold = async () => {
-      throw new Error('does not own');
+      throw new Error('the hold record could not be written');
     };
-    expect((await subject.items.report(await listOf())).parked).toBe(0);
+    const answer = await subject.items.report(await listOf());
+    expect(answer.parked).toBe(0);
+    expect(answer.incomplete).toBe(1);
+    expect(subject.holds.size).toBe(0);
+    subject.provider.hold = hold;
+    expect(await subject.items.settle()).toEqual({ parked: 1, incomplete: 0 });
+    expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
+  });
+
+  test('a block that could not park every plugin says so, and a later pass finishes it', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    const hold = subject.provider.hold!;
+    subject.provider.hold = async () => {
+      throw new Error('stop failed');
+    };
+    const answer = await subject.items.block({ publisher: identity.daemonId, name: 'kirin-box' });
+    expect(answer.incomplete).toBe(1);
+    subject.provider.hold = hold;
+    expect((await subject.items.unblock(other.daemonId)).incomplete).toBe(0);
+    expect(subject.holds.get('standup')).toBe('You blocked plugins from kirin-box');
+  });
+
+  test('an older signed list than an accepted install revision changes nothing', async () => {
+    const subject = fixture();
+    await installPlugin(subject, 5);
+    const older = (await publish(identity, [], { withdrawn: [PLUGIN_ID], revision: 3 })).signedManifest;
+    const answer = await subject.items.report(older);
+    expect(answer.withdrawn).toEqual([]);
+    expect(subject.holds.size).toBe(0);
+    expect(subject.pulls.state.withdrawn).toEqual([]);
+  });
+
+  test('the revision floor survives an uninstall', async () => {
+    const subject = fixture();
+    await installPlugin(subject, 5);
+    const installId = (await subject.inner.list()).installs[0]!.installId;
+    await subject.service.remove('machine', installId, GOVERNANCE, { claim: () => false, agent: false });
+    const older = (await publish(identity, [], { withdrawn: [PLUGIN_ID], revision: 4 })).signedManifest;
+    await subject.items.report(older);
+    expect(subject.pulls.state.revisions).toEqual({});
+    await subject.items.report((await publish(identity, [], { withdrawn: [PLUGIN_ID], revision: 6 })).signedManifest);
+    expect(subject.pulls.state.revisions).toEqual({ [REGISTRY_ID]: 6 });
+  });
+
+  test('a withdrawal this machine already knows refuses an install reviewed from an older list, at apply', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    const preview = await subject.service.preview(
+      'machine',
+      await request(identity, pluginItem(2), { scope: 'machine' }, { revision: 1 }),
+    );
+    await subject.items.report(await listOf());
+    await expect(
+      subject.service.apply('machine', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE),
+    ).rejects.toMatchObject({ code: 'registry_item_withdrawn' });
+  });
+
+  test('a withdrawal this machine already knows refuses a preview made from an older list', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    await subject.items.report(await listOf());
+    await expect(
+      subject.service.preview('machine', await request(identity, pluginItem(2), { scope: 'machine' }, { revision: 1 })),
+    ).rejects.toMatchObject({ code: 'registry_item_withdrawn' });
+  });
+
+  test('only a newer signed list that has the item again lets it be installed', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    await subject.items.report(await listOf());
+    const preview = await subject.service.preview(
+      'machine',
+      await request(identity, pluginItem(2), { scope: 'machine' }, { revision: 3 }),
+    );
+    expect(preview.provenance.itemId).toBe(PLUGIN_ID);
   });
 
   test('it cannot be installed again', async () => {
@@ -211,6 +297,48 @@ describe('blocking a publisher', () => {
     expect(second.blocked).toEqual(first.blocked);
   });
 
+  test('a block covers an install already reviewed: apply refuses it and writes nothing', async () => {
+    const subject = fixture();
+    const preview = await subject.service.preview(
+      'machine',
+      await request(identity, pluginItem(), { scope: 'machine' }),
+    );
+    await block(subject);
+    await expect(
+      subject.service.apply('machine', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE),
+    ).rejects.toMatchObject({ code: 'registry_publisher_blocked' });
+    expect((await subject.inner.list()).installs).toEqual([]);
+  });
+
+  test('a block that succeeds covers an install in flight: it waits for the write, then parks what landed', async () => {
+    const subject = fixture();
+    const preview = await subject.service.preview(
+      'machine',
+      await request(identity, pluginItem(), { scope: 'machine' }),
+    );
+    let release: () => void = () => undefined;
+    subject.gate.wait = new Promise<void>(resolve => (release = resolve));
+    const entered = new Promise<void>(resolve => (subject.gate.entered = resolve));
+    const installing = subject.service.apply(
+      'machine',
+      { previewId: preview.previewId, secretBindings: {} },
+      GOVERNANCE,
+    );
+    await entered;
+    let blocked = false;
+    const blocking = block(subject).then(answer => {
+      blocked = true;
+      return answer;
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(blocked).toBe(false);
+    release();
+    await installing;
+    const answer = await blocking;
+    expect(answer.changed).toBe(1);
+    expect(subject.holds.get('standup')).toBe('You blocked plugins from kirin-box');
+  });
+
   test('refuses a new plugin from that publisher with a plain sentence, but not a skill', async () => {
     const subject = fixture();
     await block(subject);
@@ -253,7 +381,7 @@ describe('blocking a publisher', () => {
 
   test('unblocking a publisher that is not blocked changes nothing', async () => {
     const subject = fixture();
-    expect(await subject.items.unblock(identity.daemonId)).toEqual({ blocked: [], changed: 0 });
+    expect(await subject.items.unblock(identity.daemonId)).toEqual({ blocked: [], changed: 0, incomplete: 0 });
     expect(subject.pulls.state).toEqual(EMPTY_REGISTRY_PULLS);
   });
 

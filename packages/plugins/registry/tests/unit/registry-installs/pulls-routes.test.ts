@@ -15,15 +15,15 @@ function world(over: Partial<PullsSubsystem> = {}) {
     list: async () => ({ blocked: [] }),
     report: async () => {
       calls.push('report');
-      return { withdrawn: [], parked: 0 };
+      return { withdrawn: [], parked: 0, incomplete: 0 };
     },
     block: async request => {
       calls.push(['block', request.publisher]);
-      return { blocked: [], changed: 1 };
+      return { blocked: [], changed: 1, incomplete: 0 };
     },
     unblock: async publisher => {
       calls.push(['unblock', publisher]);
-      return { blocked: [], changed: 0 };
+      return { blocked: [], changed: 0, incomplete: 0 };
     },
     ...over,
   };
@@ -62,14 +62,16 @@ describe('pulled item routes', () => {
     expect(calls).toEqual([]);
   });
 
-  test('the owner reports a list, blocks and unblocks', async () => {
+  test('the owner reports a list, blocks and unblocks, each block and unblock with a fresh passkey proof', async () => {
     const { routes, calls } = world();
     const body = { signedManifest: (await publish(identity, [])).signedManifest };
+    const proof = () => true;
     expect(await status(callRoute(routes, 'POST', '/v1/registry-pulls/withdrawn', { body }))).toBe(200);
     expect(
       await status(
         callRoute(routes, 'POST', '/v1/registry-pulls/blocked', {
           body: { publisher: identity.daemonId, name: 'kirin-box' },
+          proof,
         }),
       ),
     ).toBe(200);
@@ -77,10 +79,31 @@ describe('pulled item routes', () => {
       await status(
         callRoute(routes, 'DELETE', '/v1/registry-pulls/blocked/:publisher', {
           params: { publisher: encodeURIComponent(identity.daemonId) },
+          proof,
         }),
       ),
     ).toBe(200);
     expect(calls).toEqual(['report', ['block', identity.daemonId], ['unblock', identity.daemonId]]);
+  });
+
+  test("the machine's own shell needs the same fresh proof to block or unblock a publisher", async () => {
+    const { routes, calls } = world();
+    expect(
+      await status(
+        callRoute(routes, 'POST', '/v1/registry-pulls/blocked', {
+          body: { publisher: identity.daemonId, name: 'kirin-box' },
+        }),
+      ),
+    ).toBe(403);
+    expect(
+      await status(
+        callRoute(routes, 'DELETE', '/v1/registry-pulls/blocked/:publisher', {
+          params: { publisher: identity.daemonId },
+          proof: () => false,
+        }),
+      ),
+    ).toBe(403);
+    expect(calls).toEqual([]);
   });
 
   test('a governed device blocks and unblocks only with a fresh passkey for it', async () => {

@@ -342,7 +342,14 @@ export default implementDaemon(manifest, {
       now,
       mint: prefix => `${prefix}_${toBase64Url(crypto.randomBytes(16))}`,
     });
-    const pulls = new PulledItems({ crypto, installs: installStore, store: pullsStore, parts, now });
+    const pulls = new PulledItems({
+      crypto,
+      installs: installStore,
+      store: pullsStore,
+      parts,
+      exclusive: work => installs.exclusive(work),
+      now,
+    });
     const approvedReaders = new RegistryApprovedReaders(
       () => ctx.hooks.providers(RegistryParts),
       kind => installs.approvedParts(kind),
@@ -459,6 +466,18 @@ export default implementDaemon(manifest, {
     for (const route of manifest.actions.memberRoutes)
       if (memberRoutes[route.key] === undefined)
         throw new TypeError(`Registries has no member handler for ${route.key}.`);
+    // A withdrawal or a block that could not park every plugin is finished here at boot, and again by the next report or block.
+    kernel.jobs.add({
+      id: 'registries-pulls-settle',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        const settled = await pulls.settle();
+        if (settled.incomplete > 0)
+          kernel.log.warn(
+            `${settled.incomplete} code plugin(s) could not be parked or released; they will be tried again.`,
+          );
+      },
+    });
     kernel.jobs.add({
       id: 'registries-load-members',
       schedule: { onceAfterStart: true },

@@ -33,7 +33,7 @@ export interface PluginProviderDeps extends PackageChecks {
   readonly approvals: ApprovalRecord;
   readonly copies: ApprovedCopies;
   readonly origins: PluginOrigins;
-  readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan' | 'mutate' | 'hold'>;
+  readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan' | 'mutate' | 'hold' | 'discardHold'>;
 }
 
 /** Installs only editable source. A signature and a registry passkey never approve or execute the plugin. */
@@ -220,6 +220,7 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
           await removal.apply();
         },
         rollback: removal.rollback,
+        committed: removal.committed,
       };
     },
   };

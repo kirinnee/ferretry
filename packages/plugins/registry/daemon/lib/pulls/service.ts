@@ -23,6 +23,7 @@ import { RegistryInstallRefusalError } from '../registry-installs/ports.ts';
 import type { RegistryInstallRecord, RegistryInstallStore } from '../registry-installs/store.ts';
 import type { RegistryPartInstalls } from '../registry-installs/parts.ts';
 import { type RelayCrypto, verifySignedRegistryManifest } from '../relay-wire/index.ts';
+import { revisionFloor } from './decision.ts';
 import { blockedReason, type RegistryPullsState, type RegistryPullsStore, WITHDRAWN_REASON } from './state.ts';
 
 export interface RegistryPullsDeps {
@@ -30,7 +31,18 @@ export interface RegistryPullsDeps {
   readonly installs: Pick<RegistryInstallStore, 'read'>;
   readonly store: RegistryPullsStore;
   readonly parts: Pick<RegistryPartInstalls, 'hold' | 'removed'>;
+  /**
+   * Takes this service's turn in the ONE queue installs and removals also wait in, so a block or a withdrawal that succeeds
+   * covers every install that was in flight: it waits for the write, then parks what landed.
+   */
+  readonly exclusive: <T>(work: () => Promise<T>) => Promise<T>;
   readonly now: () => number;
+}
+
+/** What a settling pass did: plugins parked now, and plugins it could not park or release (retried at boot and next pass). */
+export interface RegistrySettled {
+  readonly parked: number;
+  readonly incomplete: number;
 }
 
 /** Whether this install came from an item its publisher withdrew. */
@@ -59,15 +71,20 @@ const refuse = (code: RegistryInstallRefusalError['code'], message: string): nev
 };
 
 export class PulledItems {
-  /** Reports and blocks take turns: each reads two records and writes one. */
-  #turn: Promise<unknown> = Promise.resolve();
-
   constructor(private readonly deps: RegistryPullsDeps) {}
 
   #inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.#turn.then(work, work);
-    this.#turn = next.catch(() => undefined);
-    return next;
+    return this.deps.exclusive(work);
+  }
+
+  /**
+   * Parks and releases every code plugin as the durable record says it should be. It is what finishes an earlier pass that
+   * could not park everything, so the daemon runs it at boot and every report, block and unblock runs it again.
+   */
+  settle(): Promise<RegistrySettled> {
+    return this.#inTurn(
+      async () => await this.#reconcile((await this.deps.installs.read()).installs, await this.deps.store.read()),
+    );
   }
 
   /** `GET /v1/registry-pulls`. */
@@ -89,13 +106,13 @@ export class PulledItems {
       const pinned = installState.pins[manifest.registryId];
       if (pinned !== manifest.publisher)
         return pinned === undefined
-          ? { withdrawn: [], parked: 0 }
+          ? { withdrawn: [], parked: 0, incomplete: 0 }
           : refuse(
               'registry_publisher_changed',
               `${manifest.name} came from a different machine than the one that signed this list. Nothing was changed.`,
             );
       const state = await this.deps.store.read();
-      const seen = state.revisions[manifest.registryId];
+      const seen = revisionFloor(installState, state, manifest.registryId);
       const from = (record: RegistryInstallRecord) =>
         record.provenance.source === 'registry' &&
         record.provenance.publisher === manifest.publisher &&
@@ -125,13 +142,13 @@ export class PulledItems {
         };
         await this.deps.store.write(current);
       }
-      const parked = await this.#reconcile(installState.installs, current);
+      const settled = await this.#reconcile(installState.installs, current);
       return {
         withdrawn: installState.installs
           .filter(from)
           .filter(record => isWithdrawn(current, record.provenance))
           .map(record => ({ installId: record.installId, itemId: (record.provenance as { itemId: string }).itemId })),
-        parked,
+        ...settled,
       };
     });
   }
@@ -158,7 +175,8 @@ export class PulledItems {
       };
       if (known === undefined) await this.deps.store.write(next);
       const installs = (await this.deps.installs.read()).installs;
-      return { blocked: blockedList(next), changed: await this.#reconcile(installs, next) };
+      const settled = await this.#reconcile(installs, next);
+      return { blocked: blockedList(next), changed: settled.parked, incomplete: settled.incomplete };
     });
   }
 
@@ -170,17 +188,20 @@ export class PulledItems {
       const next: RegistryPullsState = { ...state, blocked };
       if (Object.hasOwn(state.blocked, publisher)) await this.deps.store.write(next);
       const installs = (await this.deps.installs.read()).installs;
-      return { blocked: blockedList(next), changed: await this.#reconcile(installs, next) };
+      const settled = await this.#reconcile(installs, next);
+      return { blocked: blockedList(next), changed: settled.parked, incomplete: settled.incomplete };
     });
   }
 
   /**
    * Parks every code plugin that is withdrawn or from a blocked publisher, with the reason, and releases the rest. A plugin
-   * the person already removed is passed over. Answers how many plugins are parked now. One that cannot be held (its
-   * provider is unavailable, or no longer owns the folder) is left as it is and not counted.
+   * the person already removed is passed over. Answers how many plugins are parked now and how many could NOT be settled
+   * (their provider failed to hold or release them): never silently, because a plugin that should be parked and is not
+   * keeps running. The record already says what must be true, so the next pass and boot try those again.
    */
-  async #reconcile(installs: readonly RegistryInstallRecord[], state: RegistryPullsState): Promise<number> {
+  async #reconcile(installs: readonly RegistryInstallRecord[], state: RegistryPullsState): Promise<RegistrySettled> {
     let parked = 0;
+    let incomplete = 0;
     for (const record of installs) {
       const { provenance } = record;
       if (provenance.source === 'public') continue;
@@ -195,11 +216,11 @@ export class PulledItems {
           if (await this.deps.parts.removed([receipt])) continue;
           if (await this.deps.parts.hold(receipt, reason)) parked += reason === undefined ? 0 : 1;
         } catch {
-          // The plugin's own provider refused (it does not own that folder any more): nothing to hold.
+          incomplete += 1;
         }
       }
     }
-    return parked;
+    return { parked, incomplete };
   }
 }
 

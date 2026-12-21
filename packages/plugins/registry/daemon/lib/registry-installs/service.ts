@@ -104,7 +104,8 @@ import {
 } from './prefs.ts';
 import { RegistryPreviews, type HeldPreview } from './previews.ts';
 import { carriesCode, withWithdrawn } from '../pulls/service.ts';
-import { EMPTY_REGISTRY_PULLS, type RegistryPullsStore } from '../pulls/state.ts';
+import { knownWithdrawal, withFloor } from '../pulls/decision.ts';
+import { EMPTY_REGISTRY_PULLS, type RegistryPullsState, type RegistryPullsStore } from '../pulls/state.ts';
 import { RegistryOpenedLinks } from './opened-links.ts';
 import type { RegistryLinkOpenRequest, RegistryLinkOpened, RegistryLinkInstallPreviewRequest } from '../boundary.ts';
 import { provenanceVersion } from '../../../contract/wire/provenance-words.ts';
@@ -469,8 +470,7 @@ export class RegistryInstallService {
     const state = await this.deps.store.read();
     const allowOlder = request.allowOlder === true;
     // 3–5. The publisher pin, the revision, the version.
-    const judged = judgeProvenance(state, provenance, revision, target, allowOlder);
-    await this.#refuseBlocked(item, provenance);
+    const judged = await this.#judge(state, item, provenance, revision, target, allowOlder);
     // 6. The bundle's own rules for this kind and this target.
     await this.#bundleRules(item, target, publicDoor !== undefined);
     // 7. The target is one this machine knows.
@@ -624,7 +624,9 @@ export class RegistryInstallService {
       this.#bindingsAreValid(held, request.secretBindings, names);
       // The machine may have moved on since the review: judge again against what is true now.
       const state = await this.deps.store.read();
-      const judged = judgeProvenance(state, held.provenance, held.revision, held.target, held.allowOlder);
+      // The write boundary: what was true at the review (not withdrawn, publisher not blocked) is judged again against what
+      // is true NOW, in the same queue a block and a withdrawal report take their turn in.
+      const judged = await this.#judge(state, held.item, held.provenance, held.revision, held.target, held.allowOlder);
       if (held.predecessorInstallId !== (judged.replaces?.installId ?? null))
         refuse('registry_install_conflict', 'This changed since you read it. Open it again.');
       await this.#bundleRules(held.item, held.target, held.publicDoor === true);
@@ -755,15 +757,41 @@ export class RegistryInstallService {
     );
   }
 
-  /** A publisher the person blocked brings no new code plugin. A damaged pulls file refuses rather than guesses. */
-  async #refuseBlocked(item: RegistryReviewItem, provenance: RegistryProvenance): Promise<void> {
-    if (provenance.source === 'public' || this.deps.pulls === undefined || !carriesCode(item)) return;
-    const blocked = (await this.deps.pulls.read()).blocked[provenance.publisher];
+  /**
+   * Steps 3–5 against the whole truth this machine holds: the install ledger AND what it knows of pulled items. The revision
+   * floor is the newer of the two records, a withdrawal it already knows refuses the item unless a newer signed list brought
+   * it back, and a publisher the person blocked brings no new code plugin. Used by the review and again by the write.
+   */
+  async #judge(
+    state: RegistryInstallState,
+    item: RegistryReviewItem,
+    provenance: RegistryProvenance,
+    revision: number,
+    target: RegistryInstallTarget,
+    allowOlder: boolean,
+  ): Promise<ReturnType<typeof judgeProvenance>> {
+    const pulls = await this.#pullsOf(item, provenance);
+    if (knownWithdrawal(pulls, provenance, revision))
+      refuse(
+        'registry_item_withdrawn',
+        `${item.name} was withdrawn by the publisher, so it cannot be installed again.`,
+      );
+    const blocked =
+      provenance.source === 'public' || !carriesCode(item) ? undefined : pulls.blocked[provenance.publisher];
     if (blocked !== undefined)
       refuse(
         'registry_publisher_blocked',
         `You blocked plugins from ${blocked.name}, so ${item.name} was not installed. Unblock them in Settings › Registries to install it.`,
       );
+    return judgeProvenance(withFloor(state, pulls), provenance, revision, target, allowOlder);
+  }
+
+  /** The pulls record. A damaged one refuses a code plugin rather than guesses; anything else is judged without it. */
+  async #pullsOf(item: RegistryReviewItem, provenance: RegistryProvenance): Promise<RegistryPullsState> {
+    if (this.deps.pulls === undefined || provenance.source === 'public') return EMPTY_REGISTRY_PULLS;
+    return carriesCode(item)
+      ? await this.deps.pulls.read()
+      : await this.deps.pulls.read().catch(() => EMPTY_REGISTRY_PULLS);
   }
 
   /** The recorded path every file of a skill at this destination starts with. */
@@ -1509,6 +1537,11 @@ export class RegistryInstallService {
 
   async #hash(text: string): Promise<string> {
     return hexOf(await this.deps.crypto.sha256(new TextEncoder().encode(text)));
+  }
+
+  /** Runs `work` in the one queue installs, removals, withdrawal reports and blocks all take their turn in. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    return this.#inTurn(work);
   }
 
   async #inTurn<T>(work: () => Promise<T>): Promise<T> {
