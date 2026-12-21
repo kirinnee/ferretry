@@ -1,0 +1,484 @@
+/**
+ * Asking ahead (W1-21) on a fake clock, fake asks and fake sign-in flows: nothing asked before 30 minutes, ONE Request for several
+ * due together in the refresher's order, a silent first notice and one buzz at 10 minutes, a root asking once, a Claude login's own
+ * sign-in kept ready and reopened silently, no ask for a renewal that needs nobody, and no name, code or value in anything kept.
+ */
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { fixedClock } from '@ferretry/kernel/testing';
+import {
+  AskAhead,
+  type AskAheadAsks,
+  type AskAheadFlows,
+  askAheadAsks,
+  ASK_AHEAD_PROBLEM,
+  type FlowSeen,
+} from '../../../daemon/lib/health/ask-ahead.ts';
+import {
+  ASK_AHEAD_MS,
+  type AskItem,
+  askWords,
+  BUZZ_AT_MS,
+  buzzKey,
+  planAsk,
+} from '../../../daemon/lib/health/ask-ahead-plan.ts';
+import type { ExpiringLogin } from '../../../daemon/lib/health/health.ts';
+
+const MIN = 60_000;
+const NOW = Date.parse('2026-12-21T20:00:00.000Z');
+const agent = (id: string, left: number, extra: Partial<AskItem> = {}): AskItem => ({
+  group: 'agent',
+  key: `agent:${id}`,
+  loginId: id,
+  label: id,
+  expiresAt: NOW + left,
+  ...extra,
+});
+const tool = (name: string, left: number, extra: Partial<AskItem> = {}): AskItem => ({
+  group: 'tool',
+  key: `tool:p1/${name}/work`,
+  label: `${name} · work`,
+  expiresAt: NOW + left,
+  ...extra,
+});
+
+describe('planAsk (pure)', () => {
+  it('asks exactly from 30 minutes before the expiry, and not at the lapse', () => {
+    should(planAsk([agent('a', ASK_AHEAD_MS + 1)], NOW).items).eql([]);
+    should(planAsk([agent('a', ASK_AHEAD_MS)], NOW).items).have.length(1);
+    should(planAsk([agent('a', 1)], NOW).items).have.length(1);
+    should(planAsk([agent('a', 0)], NOW).items).eql([]);
+    should(planAsk([agent('a', -5 * MIN)], NOW).items).eql([]);
+  });
+
+  it('lists several in the refresher’s order (agent logins, tools, MCP), soonest first inside a group', () => {
+    const plan = planAsk(
+      [
+        { ...tool('gh', 5 * MIN), group: 'mcp', key: 'mcp:slack' },
+        tool('aws', 9 * MIN),
+        agent('b', 20 * MIN),
+        agent('a', 25 * MIN),
+        tool('gcp', 3 * MIN),
+      ],
+      NOW,
+    );
+    should(plan.items.map(item => item.key)).eql([
+      'agent:b',
+      'agent:a',
+      'tool:p1/gcp/work',
+      'tool:p1/aws/work',
+      'mcp:slack',
+    ]);
+    should(plan.expiresAt).equal(NOW + 3 * MIN);
+  });
+
+  it('a root asks once: a child whose root is near, or lapsed, is not listed again', () => {
+    const root = tool('okta', 20 * MIN);
+    const child = tool('aws', 25 * MIN, { root: root.key });
+    should(planAsk([root, child], NOW).items.map(item => item.key)).eql([root.key]);
+    const lapsed = tool('okta', -MIN);
+    should(planAsk([lapsed, tool('aws', 25 * MIN, { root: lapsed.key })], NOW).items).eql([]);
+    // a root that is far away does not hide its child
+    const far = tool('okta', 5 * 60 * MIN);
+    should(planAsk([far, tool('aws', 25 * MIN, { root: far.key })], NOW).items).have.length(1);
+  });
+
+  it('the first notice is silent; each item buzzes once, at 10 minutes, for its expiry', () => {
+    const a = agent('a', BUZZ_AT_MS + MIN);
+    should(planAsk([a], NOW).buzz).eql([]);
+    const inside = agent('a', BUZZ_AT_MS);
+    should(planAsk([inside], NOW).buzz).eql([inside]);
+    should(planAsk([inside], NOW, new Set([buzzKey(inside)])).buzz).eql([]);
+    // a new sign-in is a new expiry, so it buzzes again
+    should(planAsk([{ ...inside, expiresAt: inside.expiresAt + 8 * 60 * MIN }], NOW).buzz).eql([]);
+    should(planAsk([{ ...inside, expiresAt: NOW + 9 * MIN }], NOW, new Set([buzzKey(inside)])).buzz).have.length(1);
+  });
+
+  it('the same list is the same signature, a changed list is not', () => {
+    const one = planAsk([agent('a', 10 * MIN)], NOW).signature;
+    should(planAsk([agent('a', 10 * MIN)], NOW + MIN - MIN).signature).equal(one);
+    should(planAsk([agent('a', 10 * MIN), tool('aws', 12 * MIN)], NOW).signature).not.equal(one);
+    should(planAsk([], NOW).signature).equal('');
+  });
+
+  it('the words name nobody on the title', () => {
+    should(askWords([agent('a', MIN)]).title).equal('A sign-in needs you soon');
+    should(askWords([agent('a', MIN), tool('aws', MIN)]).title).equal('2 sign-ins need you soon');
+    should(askWords([agent('claude-work', MIN)]).title).not.containEql('claude-work');
+    should(askWords([agent('a', MIN)]).premise).containEql('needs you');
+    should(askWords([agent('a', MIN), agent('b', MIN)]).premise).containEql('a · b');
+  });
+});
+
+type Raised = Parameters<AskAheadAsks['raiseRequest']>[0];
+interface Fake {
+  readonly clock: ReturnType<typeof fixedClock>;
+  readonly ask: AskAhead;
+  readonly raised: Raised[];
+  readonly ended: Array<{ ref: string; reason: string }>;
+  readonly pushes: string[];
+  readonly flows: Array<{ op: string; loginId?: string; restart?: boolean; flowId?: string }>;
+  readonly warns: string[];
+  readonly logins: ExpiringLogin[];
+  readonly tools: AskItem[];
+  readonly state: {
+    flow: FlowSeen['state'];
+    asks: boolean;
+    failRaise: boolean;
+    failEnd: boolean;
+    failPush: boolean;
+    failFlow: boolean;
+  };
+  pass(): Promise<void>;
+}
+
+function fake(): Fake {
+  const clock = fixedClock('2026-12-21T20:00:00.000Z');
+  const raised: Raised[] = [];
+  const ended: Array<{ ref: string; reason: string }> = [];
+  const pushes: string[] = [];
+  const flows: Fake['flows'] = [];
+  const warns: string[] = [];
+  const logins: ExpiringLogin[] = [];
+  const tools: AskItem[] = [];
+  const state = {
+    flow: 'awaiting' as FlowSeen['state'],
+    asks: true,
+    failRaise: false,
+    failEnd: false,
+    failPush: false,
+    failFlow: false,
+  };
+  let nextAsk = 1;
+  let nextFlow = 1;
+  const asks: AskAheadAsks = {
+    raiseRequest: async input => {
+      if (state.failRaise) throw new Error('Asks fell over');
+      raised.push(input);
+      nextAsk += 1;
+      return { id: `A${nextAsk}` as never, etag: 'e', joined: false, covered: false };
+    },
+    endRequest: async (ref, reason) => {
+      if (state.failEnd) throw new Error('Asks fell over');
+      ended.push({ ref, reason });
+      return { ended: true };
+    },
+    requestPush: async ref => {
+      if (state.failPush) throw new Error('Asks fell over');
+      pushes.push(ref);
+      return { push: true };
+    },
+  };
+  const flowApi: AskAheadFlows = {
+    start: async (loginId, restart) => {
+      if (state.failFlow) throw new Error('the harness would not start');
+      flows.push({ op: 'start', loginId, restart });
+      nextFlow += 1;
+      return { flowId: `f${nextFlow}`, state: 'awaiting' };
+    },
+    status: async flowId => {
+      flows.push({ op: 'status', flowId });
+      return { flowId, state: state.flow };
+    },
+    cancel: async flowId => {
+      flows.push({ op: 'cancel', flowId });
+    },
+  };
+  const ask = new AskAhead({
+    asks: () => (state.asks ? asks : undefined),
+    agent: async () => logins,
+    labelOf: async id => (id === 'nameless' ? undefined : `name-${id}`),
+    tools: () => tools,
+    flows: () => flowApi,
+    clock,
+    warn: (message, fields) => {
+      warns.push(`${message} ${JSON.stringify(fields ?? {})}`);
+    },
+  });
+  return {
+    clock,
+    ask,
+    raised,
+    ended,
+    pushes,
+    flows,
+    warns,
+    logins,
+    tools,
+    state,
+    pass: async () => await ask.pass(new AbortController().signal),
+  };
+}
+
+const expiring = (id: string, left: number): ExpiringLogin => ({ id, harness: 'claude', expiresAt: NOW + left });
+
+describe('AskAhead: one Request, silent first, one buzz', () => {
+  it('nothing before 30 minutes; at 30 minutes ONE Request, silent, with the Request fields of an owner-only wait', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 31 * MIN));
+    await f.pass();
+    should(f.raised).eql([]);
+    await f.clock.advance(MIN);
+    await f.pass();
+    should(f.raised).have.length(1);
+    const [request] = f.raised;
+    should(request?.request.place).equal('request');
+    should(request?.request.problemKey).equal(ASK_AHEAD_PROBLEM);
+    should(request?.request.default).equal('park');
+    should(request?.request.expiresAt).equal(new Date(NOW + 31 * MIN).toISOString());
+    should(request?.title).equal('A sign-in needs you soon');
+    should(request?.round.action.type).equal('got-it');
+    should(f.pushes).eql([]);
+    await f.pass();
+    await f.pass();
+    should(f.raised).have.length(1);
+  });
+
+  it('buzzes once at 10 minutes left, however many passes follow', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 12 * MIN));
+    await f.pass();
+    should(f.pushes).eql([]);
+    await f.clock.advance(2 * MIN);
+    await f.pass();
+    should(f.pushes).eql(['A2']);
+    await f.clock.advance(MIN);
+    await f.pass();
+    await f.pass();
+    should(f.pushes).eql(['A2']);
+  });
+
+  it('several due together are ONE Request in order (agent logins, tools), and a later joiner replaces it without a second buzz', async () => {
+    const f = fake();
+    f.tools.push(tool('aws', 9 * MIN));
+    f.logins.push(expiring('b', 20 * MIN));
+    await f.pass();
+    should(f.raised).have.length(1);
+    should(f.raised[0]?.title).equal('2 sign-ins need you soon');
+    should((f.raised[0]?.context ?? '').indexOf('name-b')).be.below((f.raised[0]?.context ?? '').indexOf('aws · work'));
+    should(f.pushes).eql(['A2']);
+    // a third comes due: the old Request ends, one new one lists all three, and aws (already buzzed) does not buzz again
+    f.logins.push(expiring('c', 25 * MIN));
+    await f.pass();
+    should(f.ended).eql([{ ref: 'A2', reason: 'cleared' }]);
+    should(f.raised).have.length(2);
+    should(f.raised[1]?.title).equal('3 sign-ins need you soon');
+    should(f.pushes).eql(['A2']);
+  });
+
+  it('the Request’s words name no code and no URL', async () => {
+    const f = fake();
+    f.logins.push(expiring('nameless', 20 * MIN));
+    await f.pass();
+    const text = JSON.stringify(f.raised);
+    should(text).not.match(/https?:\/\//u);
+    should(text).containEql('nameless');
+  });
+
+  it('two that end together are listed by key, the same way every pass', () => {
+    const a = tool('aws', 10 * MIN);
+    const b = tool('gcp', 10 * MIN);
+    should(planAsk([b, a], NOW).items.map(item => item.key)).eql([a.key, b.key]);
+    should(planAsk([a, b], NOW).items.map(item => item.key)).eql([a.key, b.key]);
+  });
+
+  it('a root asks once, at the root', async () => {
+    const f = fake();
+    const root = tool('okta', 20 * MIN);
+    f.tools.push(root, tool('aws', 22 * MIN, { root: root.key }));
+    await f.pass();
+    should(f.raised[0]?.title).equal('A sign-in needs you soon');
+    should(f.raised[0]?.context).containEql('okta · work');
+    should(f.raised[0]?.context).not.containEql('aws · work');
+  });
+
+  it('nothing needs a person (no item): nothing is asked, and no flow is started', async () => {
+    const f = fake();
+    await f.pass();
+    should(f.raised).eql([]);
+    should(f.flows).eql([]);
+    should(f.ended).eql([]);
+  });
+
+  it('the Request ends when its sign-ins are renewed (resolved) or one lapsed (cleared), and what was buzzed is forgotten', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 8 * MIN));
+    await f.pass();
+    should(f.pushes).have.length(1);
+    // signed in: a new far expiry, so nothing is listed any more
+    f.logins.splice(0, f.logins.length, expiring('a', 8 * 60 * MIN));
+    await f.pass();
+    should(f.ended).eql([{ ref: 'A2', reason: 'resolved' }]);
+    // the next expiry buzzes again
+    await f.clock.advance(8 * 60 * MIN - 9 * MIN);
+    f.logins.splice(0, f.logins.length, { id: 'a', harness: 'claude', expiresAt: f.clock.nowMs() + 9 * MIN });
+    await f.pass();
+    should(f.pushes).have.length(2);
+    // it lapses
+    await f.clock.advance(10 * MIN);
+    await f.pass();
+    should(f.ended.at(-1)).eql({ ref: 'A3', reason: 'cleared' });
+  });
+});
+
+describe('AskAhead: a Claude login’s own sign-in is kept ready', () => {
+  it('starts it once, picks it up as it stands, and cancels it when the login leaves the list (signed in elsewhere)', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 20 * MIN));
+    await f.pass();
+    should(f.flows).eql([{ op: 'start', loginId: 'a', restart: false }]);
+    await f.pass();
+    should(f.flows.filter(flow => flow.op === 'start')).have.length(1);
+    f.logins.length = 0;
+    await f.pass();
+    should(f.flows.at(-1)).eql({ op: 'cancel', flowId: 'f2' });
+  });
+
+  it('reopens it SILENTLY when its window closed: a restart, no new Request, no push', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 20 * MIN));
+    await f.pass();
+    f.state.flow = 'failed';
+    await f.pass();
+    should(f.flows.filter(flow => flow.op === 'start')).eql([
+      { op: 'start', loginId: 'a', restart: false },
+      { op: 'start', loginId: 'a', restart: true },
+    ]);
+    should(f.raised).have.length(1);
+    should(f.pushes).eql([]);
+    f.state.flow = 'complete';
+    await f.pass();
+    should(f.flows.filter(flow => flow.op === 'start')).have.length(2);
+  });
+
+  it('a flow that is no longer known is started again; a harness that will not start is said once, by the login, never every minute', async () => {
+    const f = fake();
+    f.state.failFlow = true;
+    f.logins.push(expiring('a', 20 * MIN));
+    await f.pass();
+    await f.pass();
+    await f.pass();
+    should(f.warns.filter(warn => warn.includes('could not be started ahead'))).eql([
+      'a sign-in could not be started ahead {"login":"a"}',
+    ]);
+    should(f.raised).have.length(1);
+  });
+
+  it('tools are never started by the machine', async () => {
+    const f = fake();
+    f.tools.push(tool('aws', 20 * MIN));
+    await f.pass();
+    should(f.flows).eql([]);
+    should(f.raised).have.length(1);
+  });
+});
+
+describe('AskAhead: trouble never stops a pass', () => {
+  it('a Request that cannot be raised is said once and tried again', async () => {
+    const f = fake();
+    f.state.failRaise = true;
+    f.logins.push(expiring('a', 20 * MIN));
+    await f.pass();
+    await f.pass();
+    should(f.warns.filter(warn => warn.includes('could not be raised'))).have.length(1);
+    f.state.failRaise = false;
+    await f.pass();
+    should(f.raised).have.length(1);
+  });
+
+  it('a Request that cannot be ended, and a push that cannot be asked for, are said once', async () => {
+    const f = fake();
+    f.state.failEnd = true;
+    f.state.failPush = true;
+    f.logins.push(expiring('a', 8 * MIN));
+    await f.pass();
+    should(f.warns.filter(warn => warn.includes('push could not be asked for'))).have.length(1);
+    f.logins.length = 0;
+    await f.pass();
+    f.logins.push(expiring('a', 8 * MIN));
+    await f.pass();
+    f.logins.length = 0;
+    await f.pass();
+    should(f.warns.filter(warn => warn.includes('could not be ended'))).have.length(1);
+  });
+
+  it('a build with no Requests asks nothing; an aborted pass does nothing; a logins list that throws counts as none', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 8 * MIN));
+    f.state.asks = false;
+    await f.pass();
+    should(f.raised).eql([]);
+    f.state.asks = true;
+    const aborted = new AbortController();
+    aborted.abort();
+    await f.ask.pass(aborted.signal);
+    should(f.raised).eql([]);
+    const g = new AskAhead({
+      asks: () => undefined,
+      agent: async () => {
+        throw new Error('no');
+      },
+      labelOf: async () => undefined,
+      tools: () => [],
+      flows: () => undefined,
+      clock: f.clock,
+      warn: () => undefined,
+    });
+    await g.pass(new AbortController().signal);
+    should(g.asked).eql([]);
+  });
+
+  it('a label that cannot be read falls back to the login’s id; no flow port means nothing is kept ready', async () => {
+    const f = fake();
+    const raised: Raised[] = [];
+    const g = new AskAhead({
+      asks: () => ({
+        raiseRequest: async input => {
+          raised.push(input);
+          return { id: 'A9' as never, etag: 'e', joined: true, covered: false };
+        },
+        endRequest: async () => ({ ended: true }),
+        requestPush: async () => ({ push: true }),
+      }),
+      agent: async () => [expiring('lonely', 20 * MIN)],
+      labelOf: async () => {
+        throw new Error('no list');
+      },
+      tools: () => [],
+      flows: () => undefined,
+      clock: f.clock,
+      warn: () => undefined,
+    });
+    await g.pass(new AbortController().signal);
+    should(raised[0]?.context).containEql('lonely');
+    should(g.asked.map(item => item.key)).eql(['agent:lonely']);
+  });
+});
+
+describe('askAheadAsks', () => {
+  it('is undefined without the Request members and passes each call through with them', async () => {
+    should(askAheadAsks(undefined)).be.undefined();
+    should(askAheadAsks({} as AsksApiV2)).be.undefined();
+    const seen: string[] = [];
+    const api = {
+      raiseRequest: async () => {
+        seen.push('raise');
+        return { id: 'A1', etag: 'e', joined: false, covered: false };
+      },
+      endRequest: async () => {
+        seen.push('end');
+        return { ended: true };
+      },
+      requestPush: async () => {
+        seen.push('push');
+        return { push: true };
+      },
+    } as unknown as AsksApiV2;
+    const asks = askAheadAsks(api);
+    await asks?.raiseRequest({} as never, { requestId: 'r' });
+    await asks?.endRequest('A1' as never, 'resolved', { requestId: 'r' });
+    await asks?.requestPush('A1' as never);
+    should(seen).eql(['raise', 'end', 'push']);
+  });
+});

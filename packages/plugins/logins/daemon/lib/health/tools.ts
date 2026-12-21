@@ -24,6 +24,7 @@ import type { Clock } from '@ferretry/kernel/contract';
 import type { ToolCommand, ToolCommandResult, ToolListAnswer } from '@ferretry/plugin-tools/contract';
 import { milliseconds } from '@ferretry/std';
 import { SingleFlight } from '../credentials/token-refresh.ts';
+import type { AskItem } from './ask-ahead-plan.ts';
 import type { RenewalGroup } from './health.ts';
 import { parseSecondsLeft, toolDueAt, expiresAtOf, type ToolFacts, toolSkip, type ToolSkip } from './tool-renewal.ts';
 
@@ -111,6 +112,18 @@ export class ToolRenewals implements RenewalGroup {
   /** Every tool the last pass looked at, in order: the surfaces and the asking-ahead piece read this. */
   snapshot(): readonly ToolRenewalStatus[] {
     return [...this.#statuses.values()];
+  }
+
+  /**
+   * The tools whose renewal is a person's step and whose end is known, for asking ahead (W1-21): every tool the last pass found `ok`
+   * or `needs_you` (an unknown one has no end to ask about, a skipped one nothing to renew). A cache read.
+   */
+  askItems(): readonly AskItem[] {
+    return this.snapshot().flatMap(status =>
+      (status.state === 'ok' || status.state === 'needs_you') && status.expiresAt !== undefined
+        ? [{ group: 'tool' as const, key: `tool:${status.key}`, label: status.label, expiresAt: status.expiresAt }]
+        : [],
+    );
   }
 
   async pass(signal: AbortSignal): Promise<void> {

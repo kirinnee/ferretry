@@ -546,3 +546,21 @@ describe('the order: after the agent logins, in the same pass', () => {
     should(order).eql(['logins', 'read', 'tools', 'time-left']);
   });
 });
+
+describe('askItems: what asking ahead reads', () => {
+  it('lists the tools that are ok or need you (with their end), not unknown or skipped ones', async () => {
+    const h = build([
+      { tool: 'aws', timeLeft: ['t'] },
+      { tool: 'gcp', timeLeft: ['t'] },
+      { tool: 'ghx', expiry: 'never' },
+      { tool: 'unk', timeLeft: ['t'] },
+    ]);
+    h.answers.set('gcp', String(60));
+    h.answers.set('unk', 'garbage');
+    await h.pass();
+    should(h.group.askItems()).eql([
+      { group: 'tool', key: 'tool:p1/aws/work', label: 'aws · work', expiresAt: START_MS + 6 * HOUR },
+      { group: 'tool', key: 'tool:p1/gcp/work', label: 'gcp · work', expiresAt: START_MS + 60 * SEC },
+    ]);
+  });
+});

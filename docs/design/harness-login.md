@@ -850,6 +850,23 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   the entry has none (a tool signs in by `oauth` or a pasted `token`: a person's step). Nothing is faked: the tool is marked, and asking
   ahead (W1-21) acts on it. When the Registry adds a renew command, only the group's `#due` changes. The group's `snapshot()` is what
   W1-21 reads; no surface shows tool renewals yet.
+- **Asking ahead (W1-21)**: the third group (`daemon/lib/health/ask-ahead.ts`, rules in `ask-ahead-plan.ts`) raises ONE Request when a
+  renewal that needs a person is within **30 minutes** of its expiry: a Claude login (`LoginHealth.needsYouSoon`: no live ferret on it,
+  its expiry known, listed well before its renewal is due) and every tool with a known end (`ToolRenewals.askItems`). Several due together
+  are one Request in the refresher's order (agent logins, tools, MCP servers; soonest first inside a group), under the one problem key
+  `signin:renewals:machine` (`raiseRequest`, place `request`, default `park`, expiry = the earliest end it lists, urgency 1). When the
+  list changes the old Request is ended (`cleared`) and a new one lists the whole list; when nothing is left it ends (`resolved`, or
+  `cleared` if one lapsed). **The first notice is silent; one push is asked for (`requestPush`) when an item has 10 minutes left**, once
+  per item and expiry (a new sign-in is a new expiry). At the lapse the Warden takes over as today: a lapsed item is never asked about, and
+  a **root of the sign-in tree** that is near or lapsed asks once, at the root (an item's `root` names it; no source names one yet).
+  **The machine keeps a Claude login's own sign-in ready**: it starts the harness's own flow (`startForLaunch`), and when that flow's window
+  closes it starts it again silently (`restart`: no new Request, no push). The owner opens Settings › Sign-ins, which picks the running
+  flow up, and pastes the code there: **no code, URL or answer passes through the Request or Asks** (its words carry names and Pacific times
+  only; its title names nobody; the lock-screen push is Asks' generic Request line, owner ruling 17 Dec). Codex renews quietly, so it is
+  never asked; a flow for a login that left the list is cancelled.
+  Declared GAPs: a tool's sign-in is not started by the machine (the Registry names no command); what was buzzed is held in memory, so a
+  restart inside the last 10 minutes may ask for one more push (Asks' cap of one push per cause per 10 minutes bounds it); Asks'
+  `requestPush` only says whether a push may go, and the push itself and its wording are the Surfaces lane's.
 - **Status surface**: a login row carries `renewal: { nextAt?, last?: { at, result } }` (`renewed`, `no_change`, `failed`, `needs_you`; the
   schema is `contract/renewal-wire.ts`). The Sign-ins tab (card and login page) and `fy login ls` show it in one sentence
   (`contract/renewal-words.ts`): the next renewal, the last result, and for a due Claude login "Needs you to sign in again".
@@ -860,7 +877,7 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   harness refresh it starts re-reads the file before and after — both are inherited from before the refresher and are not changed here;
   Claude's issue time is inferred (above); a Codex renewal that "ran" but moved nothing is `no_change` and backs off
   (Codex renews only when it judges itself due: whether its app-server forces a refresh before that was not measured here); asking
-  early (W1-21) is not built; tool renewals have no row on a surface yet (the group's `snapshot()` is the seam).
+  early is built (above); tool renewals have no row on a surface yet (the group's `snapshot()` is the seam).
 
 ## Appendix A: what this document does not propose
 
