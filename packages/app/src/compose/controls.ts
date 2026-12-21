@@ -13,8 +13,9 @@
  *   - `density` absent means `null`, not a written default,
  *     so the first-load pointer policy stays free to choose compact on a phone
  *     and full on a desktop.
- *   - `chatWidth` absent means `'readable'` (Compact, 720px), the session redesign's
- *     default; a stored choice is kept. Every later field follows the same rule:
+ *   - `chatWidth` absent means `'full'` (the whole pane: no side margin, owner 21 Dec "the margin/padding without the
+ *     side panel isn't needed"); a stored choice is kept, and only a CHOSEN narrower width is written (a stored
+ *     `'full'` is dropped on write, so the default can move again without pinning anyone). Every later field follows the same rule:
  *     absent reads as the shipped default, so none of them needs a version bump.
  *   - An empty `projectScope` is NO scope, not a folder named nothing.
  *   - A patch that changes nothing writes nothing and notifies nobody.
@@ -183,7 +184,7 @@ export const DEFAULT_DEVICE_CONTROLS: DeviceControls = Object.freeze({
   density: null,
   groupNeedsYou: true,
   showStopped: false,
-  chatWidth: 'readable',
+  chatWidth: 'full',
   composerEnterKey: null,
   composerPhoneEnterKey: null,
   motion: 'system',
@@ -265,6 +266,13 @@ const readMachineOrder = (value: unknown): readonly string[] =>
   Array.isArray(value)
     ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))]
     : DEFAULT_DEVICE_CONTROLS.machineOrder;
+
+/** What is written: the conversation width only when it is narrower than the default (a chosen width, never the default itself). */
+const withoutDefaultWidth = (record: ControlsRecord): unknown => {
+  if (record.device.chatWidth !== DEFAULT_DEVICE_CONTROLS.chatWidth) return record;
+  const { chatWidth: _default, ...device } = record.device;
+  return { ...record, device };
+};
 
 const readDeviceControls = (value: unknown): DeviceControls => {
   const fields = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
@@ -560,11 +568,14 @@ export class DaemonControlsStore {
   #save(record: ControlsRecord): boolean {
     if (!this.#storage) return false;
     try {
-      this.#storage.setItem(CONTROLS_KEY, JSON.stringify(record));
+      this.#storage.setItem(CONTROLS_KEY, JSON.stringify(withoutDefaultWidth(record)));
       return true;
     } catch {
       try {
-        this.#storage.setItem(CONTROLS_KEY, JSON.stringify(evictDaemonScopes(record, RETRY_DAEMON_SCOPES)));
+        this.#storage.setItem(
+          CONTROLS_KEY,
+          JSON.stringify(withoutDefaultWidth(evictDaemonScopes(record, RETRY_DAEMON_SCOPES))),
+        );
         return true;
       } catch {
         return false;

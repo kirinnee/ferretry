@@ -192,8 +192,15 @@ describe('no outer margin while the side column is closed', () => {
             return `${style.padding.split(' ').every(side => side === '0px') ? '0px' : style.padding}|${style.margin.split(' ').every(side => side === '0px') ? '0px' : style.margin}`;
           };
           const gaps = { main: gap('main'), frame: gap('.fy-ferret-frame'), row: gap('.fy-ferret-row') };
+          const surface = document.querySelector('.kt-chat-surface') as HTMLElement;
+          const capped = [surface, ...surface.querySelectorAll<HTMLElement>('*')].filter(node => {
+            const cap = getComputedStyle(node).maxWidth;
+            return cap === '720px' || cap === '1200px';
+          }).length;
           return {
             gaps,
+            capped,
+            side: Math.round(r.left),
             chatRight: r.right,
             rowRight: row.getBoundingClientRect().right,
             mainRight: main.getBoundingClientRect().right,
@@ -205,6 +212,7 @@ describe('no outer margin while the side column is closed', () => {
           frame: '0px|0px',
           row: '0px|0px',
         });
+        expect(box.capped, 'with no side panel the chat is not held to a 720px or 1200px column by default').toBe(0);
         expect(box.chatRight, 'the chat reaches the row edge').toBeCloseTo(box.rowRight, 0);
         expect(box.rowRight, 'the row reaches the window edge').toBeCloseTo(box.innerWidth, 0);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `1280-${mode}-column-closed.png`) });

@@ -65,7 +65,7 @@ const ALTERED_DEVICE_CONTROLS: DeviceControls = {
   density: 'compact',
   groupNeedsYou: false,
   showStopped: true,
-  chatWidth: 'full',
+  chatWidth: 'readable',
   composerEnterKey: 'send',
   composerPhoneEnterKey: 'send',
   motion: 'reduced',
@@ -106,7 +106,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
       // A payload written before `chatWidth` existed degrades to 'full', which
       // IS the previous behaviour — so the field cannot change what an older
       // blob meant, which is why it needed no version bump.
-      chatWidth: 'readable',
+      chatWidth: 'full',
       // Enter follows the current device until the reader explicitly chooses.
       composerEnterKey: null,
       composerPhoneEnterKey: null,
@@ -157,7 +157,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
     }
     should(
       parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { chatWidth: 'wide' } })).device.chatWidth,
-    ).equal('readable');
+    ).equal('full');
   });
 
   it('keeps an explicit composer Enter choice device-local and rejects invented values', () => {
@@ -262,7 +262,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
 
     should(record.device.query).equal('keep me');
     should(record.device.density).be.null();
-    should(record.device.chatWidth).equal('readable');
+    should(record.device.chatWidth).equal('full');
     should(record.device.motion).equal('system');
   });
 
@@ -586,6 +586,20 @@ describe('DaemonControlsStore', () => {
     store.setDeviceControls({ density: 'minimal' });
     should(store.controls(beta)).not.be.exactly(betaScoped);
     should(store.controls(beta).density).equal('minimal');
+  });
+
+  it('writes the conversation width only when it is a chosen, narrower one', () => {
+    const storage = new MemoryStorage();
+    const store = new DaemonControlsStore(storage);
+    store.setDeviceControls({ density: 'minimal' });
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    should(store.controls(alpha).chatWidth).equal('full');
+    store.setDeviceControls({ chatWidth: 'readable' });
+    should(String(storage.getItem(CONTROLS_KEY))).containEql('"chatWidth":"readable"');
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('readable');
+    store.setDeviceControls({ chatWidth: 'full' });
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('full');
   });
 
   it('applies device preferences with no daemon in context', () => {
