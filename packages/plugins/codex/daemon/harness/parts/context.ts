@@ -13,6 +13,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import { LaunchRefusal, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import type { SelectedComponents } from '@ferretry/plugin-runtimes/contract';
+import { selectedSettings } from '../../lib/settings.ts';
 import { seconds } from '@ferretry/std';
 import type { CodexCredentialLinks } from '../../lib/index.ts';
 import {
@@ -129,7 +130,7 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
       (kernel.config?.collection(CODEX_SETTINGS as never) as ReadonlyMap<string, SettingsItem> | undefined) ??
       new Map();
     const { settings } = await options.selected(runtime);
-    return new Map([...all].filter(([name]) => settings.has(name)));
+    return selectedSettings(all, settings);
   };
   const hooksNow = async (runtime: string | undefined): Promise<readonly (readonly [string, HooksItem])[]> => {
     const all =

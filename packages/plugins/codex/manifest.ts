@@ -25,6 +25,7 @@ import {
   RuntimesPort,
 } from '@ferretry/plugin-runtimes/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesCodex } from '@ferretry/plugin-warden/contract';
+import { McpLaunchNames } from '@ferretry/plugin-mcp/contract';
 
 /** The Codex segment of daemon setup: install and sign-in. What Codex keeps on this computer is brought over on Runtimes' "Bring your setup over?" page. */
 const CODEX_STEPS = [{ id: 'installed', title: 'Install Codex', order: 40, group: 'Codex', stepHost: true }] as const;
@@ -163,6 +164,7 @@ export default definePlugin({
     // Runtimes reads the Codex `settings` components a profile names through this plugin, which alone owns them.
     takes: [
       { hook: Harnesses, key: CODEX },
+      { hook: McpLaunchNames },
       { hook: StartDecide },
       { hook: ProfileCodexSettingsSource, key: PROFILE_COMPONENTS_KEY },
       { hook: ProfileCodexHooksSource, key: PROFILE_COMPONENTS_KEY },

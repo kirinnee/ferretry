@@ -14,6 +14,7 @@ import {
   parseMcpProjectSubject,
   type McpOAuthConnection,
   McpHarnessTrust,
+  McpLaunchNames,
   McpServerAdded,
   McpScreensChanged,
   type McpApi,
@@ -313,6 +314,14 @@ export default implementDaemon(manifest, {
       mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
       mcpEnvVariables: harness => ferrets.harnessFacts(harness)?.mcp.envVariables === true,
       mcpAcp: harness => ferrets.harnessFacts(harness)?.mcp.acp === true,
+      reservedNames: async (harness, runtime) =>
+        new Set(
+          (
+            await Promise.all(
+              ctx.hooks.contributions(McpLaunchNames).map(({ item }) => item.reservedNames(harness, runtime)),
+            )
+          ).flatMap(names => [...names]),
+        ),
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,

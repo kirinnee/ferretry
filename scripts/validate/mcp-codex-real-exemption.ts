@@ -16,6 +16,7 @@ const PROOFS: readonly Proof[] = [
       'daemon/harness/parts/lifecycle.ts',
       'daemon/lib/fixed-layer.ts',
       'daemon/lib/launch.ts',
+      'daemon/lib/settings.ts',
     ],
   },
   // A real Codex calls a wrapped server and its token expires mid-session: the home's `config.toml` and the argv are Codex's own builders.

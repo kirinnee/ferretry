@@ -409,6 +409,7 @@
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/plugin-mcp": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/plugin-warden": "workspace:*",
         "@ferretry/std": "workspace:*",

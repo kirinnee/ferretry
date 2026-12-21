@@ -240,6 +240,14 @@ export class McpCatalog {
       ...candidates,
       ...(this.deps.mcpFormat(subject.harness) === 'toml' ? { codex: loadedCodexNames(codexNames) } : {}),
       repo: reads.flatMap(read => read.servers),
+      ineligible: entry => {
+        const declaration = entry.repoServer?.declaration;
+        const url = entry.item?.url ?? (declaration?.transport === 'stdio' ? undefined : declaration?.url);
+        return !(isRecordedHarnessKey(subject.harness) && this.deps.mcpFormat(subject.harness) === 'json') &&
+          (declaration?.transport === 'sse' || (url !== undefined && isSseAddress(url)))
+          ? SSE_LEFT_OUT_REASON
+          : undefined;
+      },
       // A server that runs a file of the repository is held to the place it was approved in (docs/mcp-scopes.md).
       approved: server =>
         serverCovered(
@@ -253,14 +261,7 @@ export class McpCatalog {
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
     });
     return {
-      entries: entries.map(entry => {
-        const declaration = entry.repoServer?.declaration;
-        const url = entry.item?.url ?? (declaration?.transport === 'stdio' ? undefined : declaration?.url);
-        return !(isRecordedHarnessKey(subject.harness) && this.deps.mcpFormat(subject.harness) === 'json') &&
-          (declaration?.transport === 'sse' || (url !== undefined && isSseAddress(url)))
-          ? { ...entry, state: entry.state === 'live' ? 'hidden' : entry.state, reason: SSE_LEFT_OUT_REASON }
-          : entry;
-      }),
+      entries,
       problems: reads.flatMap(read => read.problems),
       folder,
       codexNames,

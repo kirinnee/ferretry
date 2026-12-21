@@ -57,6 +57,8 @@ export interface CatalogInput {
    * one file that does (`null`: several do). An entry may carry such a name only if it IS that declaration.
    */
   readonly codex?: ReadonlyMap<string, string | null>;
+  /** A transport the harness cannot use stays listed but can claim neither a name nor a duplicate identity. */
+  ineligible?(entry: Pick<CatalogEntry, 'item' | 'repoServer'>): string | undefined;
   /** Whether a repository server's definition, as it reads now, is approved. */
   approved(server: RepoServer): boolean;
   /** Whether the row with this switch key is switched off for this ferret (its own switch, else its project's). */
@@ -154,6 +156,11 @@ export function mergeCatalog(input: CatalogInput): readonly CatalogEntry[] {
     entry.reason = reason;
   };
   for (const entry of working) {
+    const ineligible = input.ineligible?.(entry);
+    if (ineligible !== undefined) {
+      hide(entry, ineligible);
+      continue;
+    }
     if (input.off(entry.key)) {
       entry.state = 'off';
       entry.reason = 'switched off';

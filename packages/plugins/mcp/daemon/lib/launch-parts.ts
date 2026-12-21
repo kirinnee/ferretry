@@ -105,6 +105,8 @@ export interface McpLaunchPartsDeps {
   mcpEnvVariables?(harness: HarnessKey): boolean;
   /** Whether the harness takes its servers over ACP `session/new` (`HarnessFacts.mcp.acp`): it is served the plain servers, with no sign-in rewrite. */
   mcpAcp?(harness: HarnessKey): boolean;
+  /** Names the harness's other launch writers own (effective runtime settings included), never available to an alias. */
+  reservedNames?(harness: HarnessKey, runtime: string | undefined): Promise<ReadonlySet<string>>;
   /**
    * The item names the launch's runtime profile stack carries (D10). A launch with no runtime, or a runtime whose
    * stack cannot be resolved, carries none.
@@ -267,6 +269,7 @@ export class McpLaunchParts implements LaunchPartSource {
     const repoServers = served ? (live?.repo ?? []) : [];
     const screenRepo = [...repoServers];
     const reserved = new Set([
+      ...(format === 'toml' ? ((await this.deps.reservedNames?.(spec.harness, spec.runtime)) ?? []) : []),
       ...items.keys(),
       ...repoServers.map(entry => entry.name),
       ...(live?.blocked.map(entry => entry.name) ?? []),

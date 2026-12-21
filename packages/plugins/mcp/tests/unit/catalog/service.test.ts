@@ -70,6 +70,41 @@ describe('the machine items a ferret may be given', () => {
 });
 
 describe('what a launch carries', () => {
+  test.each(['kiro', 'ferretry-free', 'ferretry-strict'])(
+    '%s excludes incompatible SSE before name arbitration',
+    async harness => {
+      const subject = { ...FERRET, harness };
+      const { catalog } = world(
+        {
+          items: () => new Map([['shared', { command: '/usr/bin/live-mcp', everywhere: true }]]),
+        },
+        { '/work/app/.mcp.json': { mcpServers: { shared: { type: 'sse', url: 'https://old.example.test/sse' } } } },
+      );
+      const row = (await catalog.servers(subject, harness)).servers.find(row => row.origin?.layer === 'repo');
+      await catalog.approve(PROJECT, 'shared', row?.catalog?.digest ?? '', {});
+      expect([...(await catalog.live(subject)).items.keys()]).toEqual(['shared']);
+      const rows = (await catalog.servers(subject, harness)).servers;
+      expect(rows.find(row => row.origin?.layer === 'repo')?.catalog).toMatchObject({
+        enabled: false,
+        hidden: 'left out: this harness cannot renew an /sse sign-in',
+      });
+      expect(rows.find(row => row.origin?.layer === 'global')?.catalog?.enabled).toBe(true);
+    },
+  );
+
+  test('an explicit SSE transport cannot hide a usable HTTP duplicate at the same address', async () => {
+    const subject = { ...FERRET, harness: 'ferretry-free' };
+    const url = 'https://shared.example.test/mcp';
+    const { catalog } = world(
+      { items: () => new Map([['usable', { url, everywhere: true }]]) },
+      { '/work/app/.mcp.json': { mcpServers: { legacy: { type: 'sse', url } } } },
+    );
+    const row = (await catalog.servers(subject, subject.harness)).servers.find(row => row.origin?.layer === 'repo');
+    await catalog.approve(PROJECT, 'legacy', row?.catalog?.digest ?? '', {});
+    expect([...(await catalog.live(subject)).items.keys()]).toEqual(['usable']);
+    expect((await catalog.live(subject)).repo).toEqual([]);
+  });
+
   test.each(['codex', 'kiro', 'ferretry-free', 'ferretry-strict'])(
     '%s omits public and signed-in SSE before marking names live, with a reason on each inventory row',
     async harness => {

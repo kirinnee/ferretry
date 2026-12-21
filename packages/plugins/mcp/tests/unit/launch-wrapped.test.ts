@@ -223,6 +223,7 @@ describe('a repository server the person signed in to goes through its wrapper t
       parkedServer?: string;
       renew?: boolean;
       live?: LiveCatalog;
+      settingsNames?: readonly string[];
       bindScreens?: NonNullable<ConstructorParameters<typeof McpLaunchParts>[0]['bindScreens']>;
     } = {},
   ) {
@@ -234,6 +235,7 @@ describe('a repository server the person signed in to goes through its wrapper t
       renewal: { refreshForLaunch: async () => {} },
       mcpFormat: harness => (harness === 'codex' ? 'toml' : 'json'),
       layered: async () => new Set(),
+      reservedNames: async () => new Set(options.settingsNames ?? []),
       catalog: { live: async () => options.live ?? live },
       ...(options.bindScreens === undefined ? {} : { bindScreens: options.bindScreens }),
       wrappers: {
@@ -317,6 +319,14 @@ describe('a repository server the person signed in to goes through its wrapper t
         }
       }
     }
+  });
+
+  test('a wrapper never replaces a runtime-settings server, including a disabled settings name', async () => {
+    const { launch } = repoRig({ settingsNames: ['grafana-wrapped', 'grafana-wrapped-wrapped'] });
+    const parts = await launch.parts(specFor('codex'));
+    expect(configOf(parts, 'grafana-wrapped-wrapped-wrapped')).toEqual({ url: WRAPPER });
+    expect(configOf(parts, 'grafana-wrapped')).toBeUndefined();
+    expect(configOf(parts, 'grafana-wrapped-wrapped')).toBeUndefined();
   });
 
   test('a parked wrapper leaves the server out; a server nobody signed in to stays plain; a legacy /sse one keeps its header', async () => {

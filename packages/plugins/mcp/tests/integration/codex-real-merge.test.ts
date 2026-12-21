@@ -18,6 +18,8 @@ import { configDocument } from '../../../codex/daemon/harness/parts/home.ts';
 import { pinnedMcpServers } from '../../../codex/daemon/harness/parts/lifecycle.ts';
 import { codexFixedArguments, codexPermissionArguments } from '../../../codex/daemon/lib/fixed-layer.ts';
 import { buildCodexLaunchArgv } from '../../../codex/daemon/lib/launch.ts';
+import { settingsMcpNames } from '../../../codex/daemon/lib/settings.ts';
+import type { SettingsItem } from '../../../codex/contract/index.ts';
 import { isPlaceOnly } from '../../daemon/lib/catalog/repo-files.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import { parseHarnessDocument } from '../../daemon/lib/inventory/parse-document.ts';
@@ -77,6 +79,7 @@ interface Scene {
   /** Mark every folder above the ferret's untrusted, as the launch's `-c projects` does. Default true; false is the control. */
   readonly ancestorsUntrusted?: boolean;
   readonly wrapped?: boolean;
+  readonly settings?: ReadonlyMap<string, SettingsItem>;
   /** Links to make in the repository: path → target (both relative to its top). */
   readonly links?: Readonly<Record<string, string>>;
 }
@@ -185,6 +188,7 @@ async function launch(scene: Scene): Promise<{
     mcpFormat: () => 'toml',
     layered: async () => new Set(),
     catalog: { live: async asked => await catalog.live(asked) },
+    reservedNames: async () => settingsMcpNames(scene.settings ?? new Map()),
   }).parts({
     ferret: ferretId('f1'),
     runtime: 'rt',
@@ -202,7 +206,7 @@ async function launch(scene: Scene): Promise<{
       // The person's own Codex already trusts the repository (a host import carries such entries; the ferret's home drops them).
       `[projects.${JSON.stringify(top)}]`,
       'trust_level = "trusted"',
-      configDocument({ parts, instructions: [] } as unknown as LaunchSpec, new Map()),
+      configDocument({ parts, instructions: [] } as unknown as LaunchSpec, scene.settings ?? new Map()),
     ].join('\n'),
   );
   const argv = [
@@ -237,6 +241,40 @@ const running = (listed: readonly Listed[]): readonly string[] =>
   listed.filter(server => server.enabled).map(server => server.name);
 
 describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog writes it', () => {
+  test('a runtime-settings server survives alongside a signed-in repository wrapper under its own name', async () => {
+    const { listed, ok } = await launch({
+      files: { '.codex/config.toml': '[mcp_servers.grafana]\nurl = "https://repo.example.test/mcp"\n' },
+      cwd: '',
+      approve: ['grafana'],
+      wrapped: true,
+      settings: new Map([
+        [
+          'work',
+          {
+            settings: {
+              mcp_servers: {
+                'grafana-wrapped': { command: '/usr/bin/true' },
+                'grafana-wrapped-wrapped': { command: '/usr/bin/true', enabled: false },
+              },
+            },
+          },
+        ],
+      ]),
+    });
+    expect(ok).toBe(true);
+    expect(running(listed).sort()).toEqual(['grafana-wrapped', 'grafana-wrapped-wrapped-wrapped']);
+    expect(listed.find(server => server.name === 'grafana-wrapped')?.transport).toMatchObject({
+      type: 'stdio',
+      command: '/usr/bin/true',
+    });
+    expect(listed.find(server => server.name === 'grafana-wrapped-wrapped-wrapped')?.transport).toMatchObject({
+      type: 'streamable_http',
+      url: 'http://127.0.0.1:41000/w/fake-grant',
+    });
+    expect(listed.find(server => server.name === 'grafana')?.enabled).toBe(false);
+    expect(listed.find(server => server.name === 'grafana-wrapped-wrapped')?.enabled).toBe(false);
+  });
+
   test('an approved SSE table stays disabled in real Codex even when its sign-in is held', async () => {
     const { listed, ok } = await launch({
       files: {

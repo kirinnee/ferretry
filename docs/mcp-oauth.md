@@ -481,7 +481,8 @@ real `codex` and Ferretry's own ACP harness: `tests/integration/codex-wrapper-e2
 (a token that dies mid-session, the next call works) and `tests/unit/launch-harness-matrix.test.ts` (the manifests' registered
 harness keys, including `ferretry-free` and `ferretry-strict`, through their own final config writers or ACP converters).
 Public legacy SSE servers are omitted too. Their inventory rows say "left out: this harness cannot renew an /sse sign-in";
-Codex gets a pinned disabled placeholder so its repository file cannot enable an omitted server again.
+they are ineligible before name and duplicate arbitration, so they cannot hide a usable server. Codex gets a pinned disabled
+placeholder so its repository file cannot enable an omitted server again.
 
 ## One wrapper per server
 
@@ -504,13 +505,15 @@ given a new one).
 
 **Codex repository names.** Codex merges a trusted repository's server tables recursively into its home and command-line
 tables; an empty header table does not erase the repository's headers. A wrapped repository server therefore gets a separate
-`<name>-wrapped` name (repeat the suffix until no machine or repository declaration claims it), while its original name is
+`<name>-wrapped` name (repeat the suffix until no catalog, repository or effective runtime-settings server claims it), while its original name is
 pinned disabled at `http://localhost.invalid/`. The alias keeps the original server's screen-review identity. No project auth
 key can merge into that alias: this covers `http_headers`, `env_http_headers`, `bearer_token_env_var`, `http_headers_helper`,
 `auth`, `oauth`, `oauth_resource` and `scopes` in the
 [Codex 0.170.0 schema](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/core/config.schema.json).
 The real-Codex merge proof checks the effective active server, rather than just the generated launch parts
 (`tests/integration/codex-real-merge.test.ts`). The visible Codex tool/server name changes for those wrapped repository entries.
+Codex contributes names from its selected, merged settings and kept MCP configuration flags through `mcp.launch-names`;
+MCP reads no private settings values. Disabled settings tables reserve their names too, keeping aliases stable when enabled.
 
 **What the wrapper does.** It is its own process (`fyd --plugin-child mcp-wrapper`, a declared worker of this plugin), **outside the daemon's loop**,
 started **in this machine's Tail host** when it is up (a child of the host, which ends it when the host ends) and otherwise by
