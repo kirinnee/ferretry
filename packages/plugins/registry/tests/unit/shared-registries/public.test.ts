@@ -320,3 +320,21 @@ it('bounds guest cache-miss work and tells the surplus to retry, without touchin
   expect(outcomes.filter(outcome => outcome instanceof PublicReadBusy).length).toBe(24 - 18);
   expect((await r.service.update(id, { description: 'Owner still writes' })).description).toBe('Owner still writes');
 });
+
+it('tells a guest to retry when writes keep superseding its answer, instead of handing on a stale one', async () => {
+  const { r, id } = await publicRig();
+  const read = r.documents.read.bind(r.documents);
+  let inside = false;
+  let writes = 0;
+  r.documents.read = async () => {
+    const stale = await read();
+    if (!inside) {
+      inside = true;
+      await r.service.update(id, { description: `Change ${String(++writes)}` });
+      inside = false;
+    }
+    return stale;
+  };
+  await expect(r.service.publicManifest(id)).rejects.toBeInstanceOf(PublicReadBusy);
+  expect(writes).toBe(3);
+});
