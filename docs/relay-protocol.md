@@ -3317,7 +3317,7 @@ with `4403` and stops new reads. Copies already taken stay.
 
 The lease lasts two minutes at most, and the session ends after thirty seconds with no request (each request starts
 the time again). Each carrier keeps its own small pool of guests (relay 2, others 4): a newer guest ends the oldest
-with `4429`, and the carrier is never told a guest is proved, so a direct socket stays unproved and evictable. A guest has nothing to sign a renewal with: the daemon sends no
+with `4429`, and the carrier is never told a guest is proved, so a direct socket stays unproved and evictable; once a guest is seated the kernel tells the carrier (`CarrierPeer.guest`) so it can hold the socket on its own per-address guest bounds rather than the unproven ones. The hosted relay worker does not tell a guest from a device (declared gap, [registry](registry.md)). A guest has nothing to sign a renewal with: the daemon sends no
 `renew`, accepts no renewal, and ends the session with sealed `4441` at the lease end. The client opens
 a new guest session. The twelve-hour cap and renewal rules for signed device/member sessions do not
 extend a guest's lease.

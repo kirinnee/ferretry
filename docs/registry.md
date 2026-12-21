@@ -1215,20 +1215,43 @@ A guest session belongs to one registry and reads only these three routes:
 A private registry and an unknown one give the same refusal. Guests cannot read a second registry,
 use member passkeys or reach the main API. Members cannot use guest routes.
 
-**A stranger cannot crowd out the owner or the members.** Guests have a pool of their own on each carrier: at most
-4 at once on the direct and tunnel carriers and 2 on the relay (of the 8 client sessions a relay carries for one
-daemon, so six always stay for devices and members). A newer guest ends the oldest. A guest is never reported as
-proved, so a direct socket stays evictable and counted against the per-address limit. A guest session ends after 30
-seconds with no request and after 2 minutes at most; it cannot renew, and the app opens a new one when it needs one.
-The relay's own limit of 30 client arrivals a minute per daemon is shared with everyone, so a stranger can use that
-window up for a minute at a time; that is a declared residual of the hosted relay, not something the daemon can lift.
+**A stranger cannot crowd out the owner or the members on this machine.** Guests have a pool of their own on each
+carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
+is never reported as proved, so its socket stays evictable. Once the kernel has admitted a guest, the direct and tunnel
+carriers hold it on its own bounds instead of the unproven ones: at most 2 per address (a third ends that address's
+oldest), its upgrade counted against a guest budget of its own and not the shared per-address budget, and the
+oldest guest ended before a full carrier refuses a newcomer. So a paired device or a member behind the same NAT or
+proxy as guests is still let in. Every per-address bound keys an IPv6 address by its /64, on the direct carrier as on
+the tunnel. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
+the app opens a new one when it needs one.
+
+**Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its
+arrival window before the daemon can see what kind of session it is, and it counts every byte against one daily
+allowance per daemon. This daemon caps its guests at 2 relay sessions, but that cap is applied after the relay has
+already accepted them. In plain words: **someone holding a public link can use up the relay's 30 client arrivals a
+minute and its daily byte allowance for this machine, and then the owner's own devices cannot connect over the hosted
+relay until the minute or the day ends.** Nothing is read or changed by this, and direct and tunnel connections are not
+affected. It was already true for anyone who had seen a pairing QR or a member link; a public link only makes the
+audience larger. What is guaranteed: no more than 2 relay sessions at a time are guests, and a guest cannot get past
+its own request and byte budgets. What is not: the other relay slots are free of guests, but not of strangers who
+connect and never send a credential. Closing it needs a guest allowance, an arrival budget of its own and a guest byte
+budget at the relay (`packages/plugins/connections/worker`), which this change does not touch.
 
 **The request budget follows the source, not the session.** Each source (a peer address on the direct and tunnel
-carriers; every relay session together, because the relay hides the peer) gets 30 requests a minute, and one registry
-gets 120 a minute across all sources, then `429 guest_rate_limited`. The budget is checked before the registry file is
-read, so an over-budget request costs a counter. The signed public manifest and version lists are made once and kept
-until the registry changes (or a minute passes), an unchanged manifest answers `304` from the revision without signing,
-and an answer over 4 MiB is refused `413 guest_response_too_large`.
+carriers, an IPv6 address as its /64; every relay session together, because the relay hides the peer) gets 30 requests
+a minute and 16 MiB a minute, and one registry gets 120 requests and 64 MiB a minute across all sources, then
+`429 guest_rate_limited`. Bytes are counted as encoded (UTF-8) bytes of what was sent, never UTF-16 units. The budget
+is checked before the registry file is read, so an over-budget request costs a counter. The signed public manifest and
+version lists are made once and kept until the registry changes (or a minute passes), an unchanged manifest answers
+`304` from the revision without signing, and an answer over 4 MiB is refused `413 guest_response_too_large`.
+
+**A guest never waits in the owner's write queue.** A guest's cache miss (a cold manifest, a version list, an item) is
+computed from the committed snapshot of the registries file, not through the owner's serial queue: at most 2 at a
+time with 16 waiting, then `503 guest_busy`; concurrent misses for the same answer share one computation; and an
+answer that a write superseded while it was being made is discarded and made again from the new document. A guest
+handshake seats a guest from the same snapshot (at most one read of the file a minute, shared) rather than reading and
+validating the whole file for each stranger. Turning a registry private or deleting it still takes effect at once; an
+unreadable file stops counting as public within a minute.
 
 The link carries the machine's fingerprint, so everyone who holds it holds the fingerprint too. That is the same
 exposure as a pairing link and gives no way in without a registry made public.

@@ -187,8 +187,11 @@ Anyone with a public registry's link can read and install its non-code items, wi
 A guest session reaches only that registry's guest routes. It cannot reach the machine's main routes,
 member passkeys or other registries. Private and unknown registries give the same refusal. Guests
 have their own small pool on every carrier (4 direct or tunnel, 2 relay), are never counted as proved, end after 30 seconds
-idle and 2 minutes at most, and share a request budget per source and per registry, so a stranger holding the link
-cannot crowd out a paired device or a member; opening again checks that the registry is still public.
+idle and 2 minutes at most, and share a request and byte budget per source and per registry, so a stranger holding the link
+cannot crowd out a paired device or a member on this machine's own carriers, and a guest's cache miss never waits ahead of
+the owner's writes; opening again checks that the registry is still public. **Declared gap:** the hosted relay cannot tell
+a guest from anyone else, so a stranger with the link can use up the relay's arrival window and daily byte allowance and
+keep the owner's devices off the hosted relay until it resets ([registry](registry.md)); direct and tunnel are not affected.
 Turning public off closes live guest sessions. Copies already taken stay. The relay sees the same
 fingerprint, IP addresses, timing and sizes as for a pairing link, never what the guest reads.
 
