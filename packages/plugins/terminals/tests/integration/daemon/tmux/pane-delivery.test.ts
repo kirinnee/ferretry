@@ -1150,7 +1150,7 @@ describe('tmux pane delivery — the "Switch model?" confirm after a Ferretry-se
     server.modal = await confirm();
     const { subject, slept } = delivery(server);
 
-    should(await subject.answerModelSwitch(SESSION, 'claude-opus-5-5')).equal('absent');
+    should(await subject.answerModelSwitch(SESSION, 'claude-opus-5-5')).equal('awaiting');
     should(keys(server)).deepEqual([]);
     should(slept).deepEqual([]);
     should(server.modal).not.equal(undefined);

@@ -581,7 +581,10 @@ describe('performing the plan', () => {
   describe('the harness question a typed command can raise (afterInject)', () => {
     const MODEL: RuntimeControlRequest = { action: 'model', model: 'claude-sonnet-5-5' };
     /** A harness that plans a Claude-style typed switch and records what it was asked to settle. */
-    const asking = (settled: unknown[], options: { reject?: boolean } = {}): SessionRuntimeControlPorts['harness'] => {
+    const asking = (
+      settled: unknown[],
+      options: { reject?: boolean; awaiting?: string } = {},
+    ): SessionRuntimeControlPorts['harness'] => {
       const base = harnessService();
       return {
         planSwitch: () => ({
@@ -595,6 +598,7 @@ describe('performing the plan', () => {
         afterInject: async plan => {
           settled.push(plan);
           if (options.reject === true) throw new Error('the pane is gone');
+          return options.awaiting === undefined ? undefined : { awaiting: options.awaiting };
         },
       };
     };
@@ -618,6 +622,20 @@ describe('performing the plan', () => {
       await subject.control('s1', MODEL, 'req-1');
 
       should(settled).have.length(1);
+    });
+
+    it('should report a confirm the harness left waiting as a failure, not as a done switch, and journal nothing', async () => {
+      const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
+      const { subject } = subjectWith({
+        repository,
+        harness: asking([], { awaiting: 'a Switch model? confirm is waiting on the screen' }),
+      });
+
+      should(await refusal(subject.control('s1', MODEL, 'req-1'))).match({
+        failure: 'failed',
+        message: 'a Switch model? confirm is waiting on the screen',
+      });
+      should(repository.calls.filter(call => call.kind === 'journal')).have.length(0);
     });
 
     it("should NOT settle a command whose typing failed: no Submit of ours went, so a person's own confirm is never answered", async () => {
