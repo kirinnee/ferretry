@@ -5,15 +5,15 @@ import type {
   BrowserStopRaised,
   BrowsersMachineSignIn,
 } from '@ferretry/plugin-browsers/contract';
-import {
-  type AccountId,
-  type AccountList,
-  type AccountRef,
-  type ChangeAskedBy,
-  type PasswordChangeAnswer,
-  type PasswordChangeCard,
-  type PasswordChangeId,
-  type PasswordChangeResult,
+import type {
+  AccountId,
+  AccountList,
+  AccountRef,
+  ChangeAskedBy,
+  PasswordChangeAnswer,
+  PasswordChangeCard,
+  PasswordChangeId,
+  PasswordChangeResult,
 } from '../../../contract/routes/index.ts';
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import type { CallCap } from '../sign-in-tool/cap.ts';
@@ -59,10 +59,12 @@ export interface PasswordChangeDeps {
   /** Tells a ferret how its asked change ended, once. Total. */
   readonly notifier: { tell(ferret: string, id: string, message: string): Promise<void> };
   readonly accounts: {
-    listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>>;
+    listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'> & { readonly keys: ReadonlyMap<string, string> }>;
     /** Seals a new password beside the current one as PENDING; never returns it. */
-    beginPending(id: AccountId, host: string, value: string): Promise<void>;
-    promotePending(id: AccountId): Promise<boolean>;
+    beginPending(id: AccountId, host: string, value: string): Promise<string>;
+    holdPending(id: AccountId, seal: string): Promise<boolean>;
+    releasePending(id: AccountId, seal: string): void;
+    promotePending(id: AccountId, expected: string): Promise<boolean>;
   };
   readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
   /** The values, opened only for the closures handed to Browsers. */
@@ -91,6 +93,7 @@ export interface PasswordChangeDeps {
 interface Held {
   readonly card: PasswordChangeCard;
   readonly raisedMs: number;
+  readonly key: string;
 }
 
 type Outcome = Extract<PasswordChangeResult, { status: 'changed' | 'stopped' }>;
@@ -140,7 +143,7 @@ export class PasswordChanges {
       const open = [...this.#held.values()].find(held => held.card.account.id === found.account.id);
       if (open !== undefined) return { status: 'waiting', request: open.card.ask };
       if (this.#running.has(found.account.id)) return { status: 'stopped', why: BUSY_WORDS };
-      return await this.#raise(ferret, found.account, found.host);
+      return await this.#raise(ferret, found.account, found.host, found.key);
     } catch {
       return { status: 'stopped', why: READ_WORDS };
     }
@@ -152,7 +155,7 @@ export class PasswordChanges {
       const found = await this.#resolve(account, host);
       if (!found.ok) return { status: 'stopped', why: found.why };
       if (this.#running.has(found.account.id)) return { status: 'stopped', why: BUSY_WORDS };
-      this.#begin({ kind: 'owner' }, ferret, found.account, found.host);
+      this.#begin({ kind: 'owner' }, ferret, found.account, found.host, found.key);
       return { status: 'started', account: found.account, host: found.host };
     } catch {
       return { status: 'stopped', why: READ_WORDS };
@@ -192,7 +195,7 @@ export class PasswordChanges {
         .catch(() => undefined);
       if (ferret !== undefined)
         await this.#end(ferret, held.card.account, { status: 'stopped', why: DECLINED_WORDS }, id);
-    } else if (ferret !== undefined) this.#begin(askedBy, ferret, held.card.account, held.card.host);
+    } else if (ferret !== undefined) this.#begin(askedBy, ferret, held.card.account, held.card.host, held.key);
     return { kind: 'answered', choice };
   }
 
@@ -232,7 +235,7 @@ export class PasswordChanges {
     named: string,
     wanted: string | undefined,
   ): Promise<
-    | { readonly ok: true; readonly account: AccountRef; readonly host: string }
+    | { readonly ok: true; readonly account: AccountRef; readonly host: string; readonly key: string }
     | { readonly ok: false; readonly why: string }
   > {
     const list = await this.deps.accounts.listing();
@@ -241,17 +244,21 @@ export class PasswordChanges {
     const [account] = matches;
     if (account === undefined || matches.length !== 1) return { ok: false, why: NO_ACCOUNT };
     if ((await this.deps.switchOf(account.id)) === 'never') return { ok: false, why: NEVER_WORDS };
+    if (account.pendingChange !== undefined)
+      return { ok: false, why: 'Resolve the pending password before starting another change.' };
+    const key = list.keys.get(account.id);
+    if (key === undefined) return { ok: false, why: NO_ACCOUNT };
     if (!account.fields.password) return { ok: false, why: NO_PASSWORD_WORDS };
     const host = hostOf(
       list.signIns.filter(signIn => signIn.account === account.id),
       wanted,
     );
     return host.ok
-      ? { ok: true, account: { id: account.id, label: account.label }, host: host.host }
+      ? { ok: true, account: { id: account.id, label: account.label }, host: host.host, key }
       : { ok: false, why: host.why };
   }
 
-  async #raise(ferret: string, account: AccountRef, host: string): Promise<PasswordChangeResult> {
+  async #raise(ferret: string, account: AccountRef, host: string, key: string): Promise<PasswordChangeResult> {
     const id = this.deps.ids();
     const raised = await this.deps.asks.raise(ferret, {
       id,
@@ -270,14 +277,16 @@ export class PasswordChanges {
         raisedAt: new Date(this.deps.nowMs()).toISOString(),
       },
       raisedMs: this.deps.nowMs(),
+      key,
     });
     return { status: 'waiting', request: raised.id as PasswordChangeCard['ask'] };
   }
 
   /** Runs one change in the background, after the owner's yes. Never throws; always ends with one outcome. */
-  #begin(by: ChangeAskedBy, ferret: string, account: AccountRef, host: string): void {
+  #begin(by: ChangeAskedBy, ferret: string, account: AccountRef, host: string, key: string): void {
+    if (this.#running.has(account.id)) return;
     this.#running.set(account.id, ferret);
-    void this.#run(ferret, account, host)
+    void this.#run(ferret, account, host, key)
       .catch((): Outcome => ({ status: 'stopped', why: stoppedWords(FAILED_WORDS, { pending: false, typed: false }) }))
       .then(async outcome => {
         this.#running.delete(account.id);
@@ -296,7 +305,7 @@ export class PasswordChanges {
     await this.deps.notifier.tell(ferret, id, words).catch(() => undefined);
   }
 
-  async #run(ferret: string, account: AccountRef, host: string): Promise<Outcome> {
+  async #run(ferret: string, account: AccountRef, host: string, key: string): Promise<Outcome> {
     const stop = async (
       why: string,
       step: string,
@@ -308,6 +317,27 @@ export class PasswordChanges {
           .catch(() => undefined);
       return { status: 'stopped' as const, why: stoppedWords(why, ctx) };
     };
+    const authorized = async (): Promise<boolean> => {
+      const list = await this.deps.accounts.listing();
+      const live = list.accounts.find(each => each.id === account.id);
+      if (
+        list.keys.get(account.id) !== key ||
+        live === undefined ||
+        !live.fields.password ||
+        (await this.deps.switchOf(account.id)) === 'never'
+      )
+        return false;
+      const eligible = hostOf(
+        list.signIns.filter(each => each.account === account.id),
+        host,
+      );
+      return eligible.ok && eligible.host === host;
+    };
+    if (!(await authorized()))
+      return await stop('This approval no longer matches an eligible account and website.', 'approval', {
+        pending: false,
+        typed: false,
+      });
     const browser = this.deps.browsers();
     if (browser?.change === undefined || browser.verify === undefined)
       return await stop(NO_BROWSERS, 'unknown', { pending: false, typed: false });
@@ -316,61 +346,76 @@ export class PasswordChanges {
     const profile = await this.deps.profileOf(ferret);
     const rng = this.deps.rng ?? cryptoRng;
     let made = false;
+    let seal: string | undefined;
+    let pending: string | undefined;
     const values: BrowserChangeValues = {
-      current: async () => await this.deps.values.password(account.id, 'current'),
+      username: async () => ((await authorized()) ? await this.deps.values.username(account.id) : undefined),
+      current: async () => ((await authorized()) ? await this.deps.values.password(account.id, 'current') : undefined),
       next: async limits => {
+        if (!(await authorized()) || seal !== undefined) return undefined;
         const request = requestOf(limits);
         if (request === undefined) return undefined;
         try {
           const value = generatePassword(request, rng).value;
-          await this.deps.accounts.beginPending(account.id, host, value);
+          seal = await this.deps.accounts.beginPending(account.id, host, value);
+          pending = value;
+          if (!(await this.deps.accounts.holdPending(account.id, seal))) return undefined;
           made = true;
-          return value;
+          return (await authorized()) ? value : undefined;
         } catch {
           return undefined;
         }
       },
     };
-    const changed = await browser.change({
-      ferret: ferret as never,
-      profile,
-      host,
-      url: located.url,
-      ...(located.fallback === undefined ? {} : { fallback: located.fallback }),
-      values,
-    });
-    if (changed.status === 'stopped')
-      return await stop(
-        changed.noForm === true && located.fallback === undefined
-          ? noPageWords(host)
-          : `The change stopped at the ${changed.step} step: ${changed.why}.`,
-        changed.step,
-        {
+    try {
+      const changed = await browser.change({
+        ferret: ferret as never,
+        profile,
+        host,
+        url: located.url,
+        ...(located.fallback === undefined ? {} : { fallback: located.fallback }),
+        values,
+      });
+      if (changed.status === 'stopped')
+        return await stop(
+          changed.noForm === true && located.fallback === undefined
+            ? noPageWords(host)
+            : `The change stopped at the ${changed.step} step: ${changed.why}.`,
+          changed.step,
+          {
+            pending: made,
+            typed: changed.typed,
+            picture: changed.picture,
+          },
+        );
+      if (seal === undefined || pending === undefined)
+        return await stop('The pending password changed before verification.', 'password', {
           pending: made,
-          typed: changed.typed,
-          picture: changed.picture,
-        },
-      );
-    const verified = await browser.verify({
-      ferret: ferret as never,
-      profile,
-      host,
-      url: `https://${host}/`,
-      username: async () => await this.deps.values.username(account.id),
-      password: async () => await this.deps.values.password(account.id, 'pending'),
-    });
-    if (verified.status === 'stopped')
-      return await stop(
-        `The new password was typed, but a fresh sign-in with it was not proven (${verified.why}).`,
-        verified.step,
-        {
-          pending: true,
           typed: true,
-          picture: verified.picture,
-        },
-      );
-    if (!(await this.deps.accounts.promotePending(account.id)))
-      return await stop('The new password could not be made current.', 'unknown', { pending: false, typed: true });
-    return { status: 'changed', account, host };
+        });
+      const verified = await browser.verify({
+        ferret: ferret as never,
+        profile,
+        host,
+        url: `https://${host}/`,
+        username: async () => ((await authorized()) ? await this.deps.values.username(account.id) : undefined),
+        password: async () => ((await authorized()) ? pending : undefined),
+      });
+      if (verified.status === 'stopped')
+        return await stop(
+          `The new password was typed, but a fresh sign-in with it was not proven (${verified.why}).`,
+          verified.step,
+          {
+            pending: true,
+            typed: true,
+            picture: verified.picture,
+          },
+        );
+      if (!(await authorized()) || !(await this.deps.accounts.promotePending(account.id, seal)))
+        return await stop('The new password could not be made current.', 'unknown', { pending: false, typed: true });
+      return { status: 'changed', account, host };
+    } finally {
+      if (seal !== undefined) this.deps.accounts.releasePending(account.id, seal);
+    }
   }
 }

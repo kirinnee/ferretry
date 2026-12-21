@@ -305,7 +305,12 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
       return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
-  const answer = { host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
+  // Exact visible text outside editable controls: a public login field or an echoed input value is not account evidence.
+  const accountLabels = [...document.querySelectorAll('a, button, span, p, h1, h2, [data-account]')].filter(shown)
+    .filter(element => !element.closest('form') && !element.querySelector('input, textarea'))
+    .map(element => (element.innerText || '').trim().toLowerCase());
+  const accounts = names.flatMap((name, index) => accountLabels.includes(name) ? [index] : []);
+  const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
   // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
   return JSON.stringify(answer).length > ${LOGIN_REPLY_MAX} ? { host: location.host, url: location.href, unreadable: true } : answer;
 }`;
@@ -369,6 +374,9 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
     loginAddress(address.href) ||
     (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text));
   return {
+    ...(Array.isArray(read.accounts)
+      ? { accounts: read.accounts.filter(index => Number.isSafeInteger(index) && index >= 0).slice(0, 8) }
+      : {}),
     url: address.href,
     host: read.host.toLowerCase(),
     step: readStep({

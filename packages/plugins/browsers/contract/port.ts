@@ -160,6 +160,8 @@ export interface BrowserLoginFacts {
   readonly step?: BrowserStepReading;
   /** W4-1b: the page is a change-password form, read by the stated purpose of its boxes. Absent on any other page. */
   readonly change?: BrowserChangeReading;
+  /** Exact visible account names (positions in the reader's names); no raw page text. */
+  readonly accounts?: readonly number[];
 }
 
 /** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
@@ -349,6 +351,8 @@ export interface BrowserClearedSignIn {
  * and none of them is ever returned, logged or shown to a ferret or the app.
  */
 export interface BrowserChangeValues {
+  /** The approved account name, kept inside the daemon for account-specific evidence. */
+  readonly username: () => Promise<string | undefined>;
   /** The password in force now, or `undefined` when the account holds none. */
   readonly current: () => Promise<string | undefined>;
   /**

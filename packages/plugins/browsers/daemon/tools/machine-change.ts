@@ -28,7 +28,9 @@ import type { RecoveryControl, RecoverySnapshot } from './recovery-page.ts';
 /** What the machine needs of one window it opened: reading it, typing into it, and its picture. Narrow so a test can fake a site. */
 export interface ChangePage {
   /** The page's login facts now, or `undefined` when it cannot be read. */
-  read(): Promise<RecoverySnapshot | undefined>;
+  read(names?: readonly string[]): Promise<RecoverySnapshot | undefined>;
+  /** Navigates within the origin fence installed before this window first loaded. */
+  navigate(url: string): Promise<void>;
   /** Types each value into the box at its selector in the page as `snapshot` read it, then presses the form when `submit`. */
   type(
     snapshot: RecoverySnapshot,
@@ -47,6 +49,7 @@ export interface MachineChangePorts {
     readonly identity: string;
     readonly url: string;
     readonly incognito?: true;
+    readonly boundOrigin: string;
   }) => Promise<{ readonly id: string; readonly lifetime: PageLifetime | undefined } | undefined>;
   readonly close: (ferret: string, page: string) => Promise<void>;
   readonly control: (ferret: string, page: string, lifetime: PageLifetime | undefined) => RecoveryControl;
@@ -109,10 +112,11 @@ async function settled(
   ports: Pick<MachineChangePorts, 'sleep'>,
   page: ChangePage,
   done: (facts: BrowserLoginFacts) => boolean,
+  names: readonly string[] = [],
 ): Promise<RecoverySnapshot | undefined> {
   let last: RecoverySnapshot | undefined;
   for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
-    last = (await page.read().catch(() => undefined)) ?? last;
+    last = await page.read(names).catch(() => undefined);
     if (last !== undefined && done(last.facts)) return last;
     await ports.sleep(SETTLE_MS);
   }
@@ -121,6 +125,7 @@ async function settled(
 
 /** The page is the site itself with no field, login, chooser or verification showing. */
 const siteClear = (facts: BrowserLoginFacts, host: string): boolean =>
+  boundUrl(facts.url, host) !== undefined &&
   facts.host === host.toLowerCase() &&
   facts.fields.length === 0 &&
   !facts.login &&
@@ -139,7 +144,13 @@ async function inWindow<T extends { readonly status: string }>(
   if (boundUrl(url, host) === undefined) return stop('host', BAD_URL);
   if (!(await ports.allowed(ferret).catch(() => false))) return stop('off', OFF);
   const opened = await ports
-    .open({ ferret, identity: profile, url, ...(incognito ? { incognito: true as const } : {}) })
+    .open({
+      ferret,
+      identity: profile,
+      url,
+      boundOrigin: new URL(url).origin,
+      ...(incognito ? { incognito: true as const } : {}),
+    })
     .catch(() => undefined);
   if (opened === undefined) return stop('open', NO_PAGE);
   const lease = incognito
@@ -207,21 +218,48 @@ async function changeAt(
   url: string,
 ): Promise<BrowserChangeAnswer> {
   const { host, values } = ask;
+  const username = await values.username().catch(() => undefined);
+  if (username === undefined || username.trim() === '')
+    return stop('account', 'the approved account has no username to prove its signed-in session');
   const answer = await inWindow<{ readonly status: 'submitted' }>(
     ports,
     { ...ask, url, ferret: ask.ferret },
-    false,
+    true,
     async page => {
-      const snapshot = await settled(
+      let snapshot = await settled(
         ports,
         page,
-        facts => facts.host !== host.toLowerCase() || facts.change !== undefined,
+        facts => boundUrl(facts.url, host) === undefined || facts.change !== undefined || facts.step !== undefined,
+        [username],
       );
+      if (
+        snapshot !== undefined &&
+        snapshot.facts.change === undefined &&
+        ['login', 'username', 'password'].includes(snapshot.facts.step?.kind ?? '') &&
+        boundUrl(snapshot.facts.url, host) !== undefined
+      ) {
+        const signed = await proveSignIn(ports, page, host, username, values.current, snapshot);
+        if (signed.status !== 'verified') return signed;
+        await page.navigate(url);
+        snapshot = await settled(
+          ports,
+          page,
+          facts => facts.change !== undefined || boundUrl(facts.url, host) === undefined,
+          [username],
+        );
+      }
       if (snapshot === undefined) return await stoppedAt(page, undefined, 'unknown', NO_FORM, false, true);
-      if (snapshot.facts.host !== host.toLowerCase())
-        return await stoppedAt(page, snapshot, 'host', MOVED, false, true);
+      if (boundUrl(snapshot.facts.url, host) === undefined || snapshot.facts.host !== host.toLowerCase())
+        return await stoppedAt(page, snapshot, 'host', MOVED);
       const form = snapshot.facts.change;
       if (form?.kind !== 'form') return await stoppedAt(page, snapshot, 'unknown', NO_FORM, false, true);
+      if (!snapshot.facts.accounts?.includes(0))
+        return await stoppedAt(
+          page,
+          snapshot,
+          'account',
+          'the site did not prove that this session belongs to the approved account',
+        );
       if (form.limits?.unreadable === true) return await stoppedAt(page, snapshot, 'password', UNREADABLE);
       const current = form.current === undefined ? undefined : await values.current().catch(() => undefined);
       if (form.current !== undefined && current === undefined)
@@ -258,44 +296,76 @@ export async function machineVerify(
     readonly password: () => Promise<string | undefined>;
   },
 ): Promise<BrowserVerifyAnswer> {
-  const { host } = ask;
-  return await inWindow<{ readonly status: 'verified' }>(ports, { ...ask, ferret: ask.ferret }, true, async page => {
-    let snapshot = await settled(ports, page, facts => facts.host !== host.toLowerCase() || facts.step !== undefined);
-    for (let step = 0; step < MAX_VERIFY_STEPS; step += 1) {
-      if (snapshot === undefined) return await stoppedAt(page, undefined, 'unknown', FAILED);
-      if (snapshot.facts.host !== host.toLowerCase()) return await stoppedAt(page, snapshot, 'host', MOVED);
-      const reading = snapshot.facts.step;
-      if (reading === undefined || reading.kind === 'unknown')
-        return await stoppedAt(page, snapshot, 'unknown', 'the page shows no sign-in the machine can read');
-      if (reading.kind !== 'login' && reading.kind !== 'username' && reading.kind !== 'password')
-        return await stoppedAt(
-          page,
-          snapshot,
-          reading.kind,
-          'the site asks for more than a username and password: that is yours to do',
-        );
-      const fields = reading.fields;
-      const typing: { selector: string; text: string }[] = [];
-      for (const field of fields) {
-        if (field.role === 'code') continue;
-        const text = await (field.role === 'username' ? ask.username() : ask.password()).catch(() => undefined);
-        if (text === undefined)
-          return await stoppedAt(page, snapshot, reading.kind, 'the account holds nothing to type for this step');
-        typing.push({ selector: field.selector, text });
-      }
-      const typed = await page.type(snapshot, typing, true).catch(() => 'uncertain' as const);
-      if (typed !== 'typed') return await stoppedAt(page, snapshot, reading.kind, NOT_TYPED, typed === 'uncertain');
-      const before = snapshot;
-      const passwordTyped = fields.some(field => field.role === 'password');
-      snapshot = await settled(
-        ports,
+  const username = await ask.username().catch(() => undefined);
+  if (username === undefined || username.trim() === '')
+    return stop('account', 'the approved account has no username to prove its sign-in');
+  return await inWindow<{ readonly status: 'verified' }>(
+    ports,
+    { ...ask, ferret: ask.ferret },
+    true,
+    async page => await proveSignIn(ports, page, ask.host, username, ask.password),
+  );
+}
+
+/** A password MUST have been submitted; only then may exact visible account evidence complete this sign-in. */
+async function proveSignIn(
+  ports: MachineChangePorts,
+  page: ChangePage,
+  host: string,
+  username: string,
+  password: () => Promise<string | undefined>,
+  initial?: RecoverySnapshot,
+): Promise<BrowserVerifyAnswer> {
+  let snapshot =
+    initial ??
+    (await settled(ports, page, facts => boundUrl(facts.url, host) === undefined || facts.step !== undefined, [
+      username,
+    ]));
+  for (let step = 0; step < MAX_VERIFY_STEPS; step += 1) {
+    if (snapshot === undefined) return await stoppedAt(page, undefined, 'unknown', FAILED);
+    if (boundUrl(snapshot.facts.url, host) === undefined || snapshot.facts.host !== host.toLowerCase())
+      return await stoppedAt(page, snapshot, 'host', MOVED);
+    const reading = snapshot.facts.step;
+    if (reading === undefined || reading.kind === 'unknown')
+      return await stoppedAt(page, snapshot, 'unknown', 'the page shows no sign-in the machine can read');
+    if (reading.kind !== 'login' && reading.kind !== 'username' && reading.kind !== 'password')
+      return await stoppedAt(
         page,
-        facts => siteClear(facts, host) || JSON.stringify(facts.fields) !== JSON.stringify(before.facts.fields),
+        snapshot,
+        reading.kind,
+        'the site asks for more than a username and password: that is yours to do',
       );
-      if (snapshot !== undefined && siteClear(snapshot.facts, host)) return { status: 'verified' as const };
-      // The password was typed once: a page that still asks for it is a refusal, never a reason to type it again.
-      if (passwordTyped) break;
+    const typing: { selector: string; text: string }[] = [];
+    for (const field of reading.fields) {
+      if (field.role === 'code')
+        return await stoppedAt(page, snapshot, 'code', 'the site asks for a person to finish the sign-in');
+      const text = field.role === 'username' ? username : await password().catch(() => undefined);
+      if (text === undefined)
+        return await stoppedAt(page, snapshot, reading.kind, 'the account holds nothing to type for this step');
+      typing.push({ selector: field.selector, text });
     }
-    return await stoppedAt(page, snapshot, 'unknown', 'the sign-in with the new password did not complete');
-  });
+    if (typing.length === 0) return await stoppedAt(page, snapshot, reading.kind, NOT_TYPED);
+    const typed = await page.type(snapshot, typing, true).catch(() => 'uncertain' as const);
+    if (typed !== 'typed') return await stoppedAt(page, snapshot, reading.kind, NOT_TYPED, typed === 'uncertain');
+    const before = snapshot;
+    const passwordTyped = reading.fields.some(field => field.role === 'password');
+    snapshot = await settled(
+      ports,
+      page,
+      facts =>
+        boundUrl(facts.url, host) === undefined ||
+        (siteClear(facts, host) && facts.accounts?.includes(0) === true) ||
+        JSON.stringify(facts.fields) !== JSON.stringify(before.facts.fields),
+      [username],
+    );
+    if (
+      passwordTyped &&
+      snapshot !== undefined &&
+      siteClear(snapshot.facts, host) &&
+      snapshot.facts.accounts?.includes(0)
+    )
+      return { status: 'verified' };
+    if (passwordTyped) break;
+  }
+  return await stoppedAt(page, snapshot, 'unknown', 'the sign-in with the password did not prove the approved account');
 }

@@ -414,12 +414,12 @@ describe('approval use is live', () => {
     should(w.state.pending).equal(first);
   });
   it('rechecks Never before releasing the current or newly made password', async () => {
+    const released: unknown[] = [];
     const options: Parameters<typeof world>[0] = {
       switchOf: 'ask-first',
       change: async values => {
         options.switchOf = 'never';
-        should(await values.current()).be.undefined();
-        should(await values.next(undefined)).be.undefined();
+        released.push(await values.current(), await values.next(undefined));
         return { status: 'stopped', step: 'password', why: 'revoked', typed: false };
       },
     };
@@ -427,5 +427,6 @@ describe('approval use is live', () => {
     await w.service.start('f', 'GitHub work');
     await settle(() => w.audited.length > 0);
     should(w.pending).eql([]);
+    should(released).eql([undefined, undefined]);
   });
 });

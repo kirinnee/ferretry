@@ -459,6 +459,7 @@ function withRecipe(signIn: SignInRecord, recipe: string | null | undefined, at:
  * runs under the store's {@link LoginStoreLock}; the composition root builds ONE directory, so every caller shares it.
  */
 export class AccountDirectory {
+  private readonly changingPasswords = new Map<AccountId, string>();
   private readonly documents: AccountDocuments;
   private readonly lock: LoginStoreLock;
   private readonly newKey: () => string;
@@ -572,6 +573,22 @@ export class AccountDirectory {
         at: this.clock.now(),
       };
       const result = await work(draft);
+      for (const [id, before] of Object.entries(read.document.accounts)) {
+        if (before.pendingPassword === undefined) continue;
+        const after = draft.accounts[id];
+        if (
+          after === undefined ||
+          after.key !== before.key ||
+          after.username !== before.username ||
+          after.archivedAt !== before.archivedAt
+        )
+          throw new LoginEntryError('invalid_change', 'Resolve the pending password before changing this account.');
+        if (after.seals.password !== before.seals.password && after.seals.password !== before.pendingPassword.seal)
+          throw new LoginEntryError(
+            'invalid_change',
+            'Resolve the pending password before replacing the current password.',
+          );
+      }
       const next: AccountIndexDocument = { format: 1, accounts: draft.accounts, signIns: draft.signIns };
       const problem = accountIndexProblems(next)[0];
       if (problem !== undefined) throw refusalFor(problem.path, problem.message);
@@ -686,14 +703,17 @@ export class AccountDirectory {
 
   /**
    * Seals a NEW password beside the current one as PENDING (W4-1b): the account's current password and every sign-in are
-   * untouched, and a pending one from an earlier try is replaced (its seal is swept). The value is never returned.
+   * untouched. An unresolved pending password refuses another attempt. Only the seal identity is returned.
    */
-  async beginPending(id: AccountId, host: string, value: string): Promise<void> {
-    await this.transact(async draft => {
+  async beginPending(id: AccountId, host: string, value: string): Promise<string> {
+    return await this.transact(async draft => {
       const account = this.accountIn(draft, id);
       refuseArchived(account);
-      const seal = await this.seal(draft, account.key, 'password', value, account.pendingPassword?.seal);
+      if (account.pendingPassword !== undefined)
+        throw new LoginEntryError('invalid_change', 'Resolve the pending password before starting another change.');
+      const seal = await this.seal(draft, account.key, 'password', value);
       draft.accounts[id] = { ...account, pendingPassword: { seal, startedAt: draft.at, host }, updatedAt: draft.at };
+      return seal;
     });
   }
 
@@ -701,11 +721,12 @@ export class AccountDirectory {
    * The pending password becomes the current one, in one change: the old one goes to history and is never deleted by this. The
    * pending seal IS the new current seal, so nothing is copied. `false`: there was no pending password.
    */
-  async promotePending(id: AccountId): Promise<boolean> {
+  async promotePending(id: AccountId, expected?: string): Promise<boolean> {
     return await this.transact(async draft => {
       const account = this.accountIn(draft, id);
       const { pendingPassword, ...rest } = account;
-      if (pendingPassword === undefined) return false;
+      if (pendingPassword === undefined || (expected !== undefined && pendingPassword.seal !== expected)) return false;
+      if (this.changingPasswords.has(id) && expected !== this.changingPasswords.get(id)) return false;
       const previous = account.seals.password;
       const history = previous === undefined ? account.history : withReplaced(account.history, previous, draft.at);
       draft.accounts[id] = {
@@ -723,10 +744,24 @@ export class AccountDirectory {
     return await this.transact(async draft => {
       const account = this.accountIn(draft, id);
       const { pendingPassword: _pending, ...rest } = account;
-      if (_pending === undefined) return false;
+      if (_pending === undefined || this.changingPasswords.has(id)) return false;
       draft.accounts[id] = { ...rest, updatedAt: draft.at };
       return true;
     });
+  }
+
+  /** Pins an in-flight verification to one seal. Owner discard/promote cannot race it. */
+  async holdPending(id: AccountId, seal: string): Promise<boolean> {
+    return await this.lock.run(async () => {
+      const { document } = await this.documents.read();
+      if (document.accounts[id]?.pendingPassword?.seal !== seal || this.changingPasswords.has(id)) return false;
+      this.changingPasswords.set(id, seal);
+      return true;
+    });
+  }
+
+  releasePending(id: AccountId, seal: string): void {
+    if (this.changingPasswords.get(id) === seal) this.changingPasswords.delete(id);
   }
 
   /** Records (or, with `null`, forgets) where the site changes a password. */
@@ -1218,6 +1253,8 @@ export class AccountDirectory {
     return await this.transact(async draft => {
       const keep = this.accountIn(draft, keepId);
       const from = this.accountIn(draft, fromId);
+      if (keep.pendingPassword !== undefined || from.pendingPassword !== undefined)
+        throw new LoginEntryError('merge_refused', 'Resolve the pending password before merging these accounts.');
       const kept = new Set(signInsOf(draft.signIns, keep.key).flatMap(([, signIn]) => placeHosts(signIn.place)));
       for (const [, signIn] of signInsOf(draft.signIns, from.key))
         for (const host of placeHosts(signIn.place))

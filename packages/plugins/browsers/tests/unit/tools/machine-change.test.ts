@@ -34,6 +34,7 @@ const facts = (host: string, over: Partial<BrowserLoginFacts> = {}): BrowserLogi
 });
 const snapshot = (f: BrowserLoginFacts): RecoverySnapshot => ({ facts: f, document: 'doc', names: [] });
 const FORM = facts(HOST, {
+  accounts: [0],
   passwordForm: true,
   fields: [{ selector: '#old', role: 'password' }],
   change: { kind: 'form', current: '#old', next: '#new', confirm: '#again', limits: { maxLength: 20 } },
@@ -53,7 +54,7 @@ const LOGIN = facts(HOST, {
     ],
   },
 });
-const HOME = facts(HOST, { url: `https://${HOST}/home` });
+const HOME = facts(HOST, { url: `https://${HOST}/home`, accounts: [0] });
 
 interface Site {
   readonly ports: MachineChangePorts;
@@ -101,6 +102,7 @@ function site(
           for (const value of values) typed.push({ ...value, submit });
           return options.type ?? 'typed';
         },
+        navigate: async () => undefined,
         picture: async () => options.picture,
       };
       return page;
@@ -124,6 +126,7 @@ function site(
 const values = (over: Partial<BrowserChangeValues> = {}): BrowserChangeValues & { readonly seen: unknown[] } => {
   const seen: unknown[] = [];
   return {
+    username: async () => 'octo',
     current: async () => OLD,
     next: async limits => {
       seen.push(limits);
@@ -146,9 +149,9 @@ describe('the change window', () => {
       { selector: '#again', text: NEW, submit: true },
     ]);
     should(v.seen).eql([{ maxLength: 20 }]);
-    should(w.opened).eql([{ url: URL_OK }]);
+    should(w.opened).eql([{ url: URL_OK, incognito: true }]);
     should(w.closed).eql(['win0']);
-    should(w.leases).eql(['begin', 'release']);
+    should(w.leases).eql([]);
   });
 
   it('should type only the new one when the page does not ask for the old', async () => {
@@ -185,7 +188,6 @@ describe('the change window', () => {
       why: 'the page moved to another site, so nothing was typed',
       typed: false,
       picture: 'UElD',
-      noForm: true,
     });
     should(w.typed).eql([]);
     should(w.closed).eql(['win0']);
@@ -236,11 +238,6 @@ describe('the change window', () => {
     should((await machineChange(site([[FORM]], { off: true }).ports, ask(values()))).status).equal('stopped');
     const none = site([[FORM]], { open: false });
     should((await machineChange(none.ports, ask(values()))).status).equal('stopped');
-    const busy = site([[FORM]], { refuse: 'busy' });
-    const answer = await machineChange(busy.ports, ask(values()));
-    should(answer.status === 'stopped' && answer.step).equal('turn');
-    should(busy.typed).eql([]);
-    should(busy.closed).eql(['win0']);
   });
 
   it('should close the window and give the turn back when the page cannot be read at all', async () => {
@@ -429,7 +426,7 @@ describe('the page behind the well-known address', () => {
     const away = site([[facts('evil.example', { change: FORM.change })], [NOT_A_FORM]]);
     const answer = await withFallback(away, URL_OK);
     should(answer.status).equal('stopped');
-    should(away.opened).have.length(2);
+    should(away.opened).have.length(1);
     should(away.typed).eql([]);
   });
 
@@ -459,7 +456,7 @@ describe('a page that breaks under the machine', () => {
 
 describe('password change security regressions', () => {
   it('leaves a public or error landing pending after password submission', async () => {
-    const w = site([[LOGIN, HOME]]);
+    const w = site([[LOGIN, facts(HOST)]]);
     should((await machineVerify(w.ports, verifyAsk())).status).equal('stopped');
   });
   it('never verifies a username-only step that lands on a clear public page', async () => {
@@ -473,7 +470,7 @@ describe('password change security regressions', () => {
     should(w.typed.some(value => value.text === NEW)).be.false();
   });
   it('refuses a change form without proof of the approved signed-in account', async () => {
-    const w = site([[FORM]]);
+    const w = site([[{ ...FORM, accounts: [] }]]);
     should((await machineChange(w.ports, ask(values()))).status).equal('stopped');
     should(w.typed).eql([]);
   });

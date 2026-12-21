@@ -552,12 +552,13 @@ export function buildBrowsers(
   // written only through the page input target. A second window (incognito) proves the new password with a fresh sign-in.
   const machineChangeWindow: MachineChangePorts = {
     allowed: machineWindow.allowed,
-    open: async ({ ferret, identity, url, incognito }) => {
+    open: async ({ ferret, identity, url, incognito, boundOrigin }) => {
       const page = await pages.openPage(ferret, MACHINE_WINDOW, {
         url,
         openedBy: { by: 'local' },
         identity,
         ...(incognito === true ? { incognito: true as const } : {}),
+        boundOrigin,
       });
       return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
     },

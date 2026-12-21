@@ -21,6 +21,7 @@ export const account = (over: Record<string, unknown> = {}) => ({
   fields: { password: true },
   factors: [],
   signIns: ['si_0000000000000001'],
+  key: 'L1',
   ...over,
 });
 export const listing = (
@@ -90,13 +91,24 @@ export function world(
     accounts: {
       listing: async () => {
         if (over.listThrows === true) throw new Error('unreadable');
-        return over.list ?? listing();
+        const list = over.list ?? listing();
+        return {
+          ...list,
+          accounts: list.accounts.map(account => ({
+            ...account,
+            ...(state.pending === undefined ? {} : { pendingChange: { host: 'github.com', startedAt: 'now' } }),
+          })),
+          keys: new Map(list.accounts.map(account => [account.id, (account as unknown as { key: string }).key])),
+        };
       },
       beginPending: async (_id, host, value) => {
         if (over.beginThrows === true) throw new Error('sealed store is closed');
         pending.push({ host, value });
         state.pending = value;
+        return `seal${String(pending.length)}`;
       },
+      holdPending: async () => true,
+      releasePending: () => undefined,
       promotePending: async () => {
         if (state.pending === undefined) return false;
         state.current = state.pending;

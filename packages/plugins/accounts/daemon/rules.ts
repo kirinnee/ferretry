@@ -386,9 +386,11 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     asks: new PasswordChangeAsksAdapter(asks, ctx.needs.asks),
     notifier: new AsksSignInStopNotifier(ctx.needs.asks),
     accounts: {
-      listing: async () => await accounts.list(),
+      listing: async () => await accounts.keyedList(),
       beginPending: async (id, host, value) => await accounts.beginPending(id, host, value),
-      promotePending: async id => await accounts.promotePending(id),
+      promotePending: async (id, seal) => await accounts.promotePending(id, seal),
+      holdPending: async (id, seal) => await accounts.holdPending(id, seal),
+      releasePending: (id, seal) => accounts.releasePending(id, seal),
     },
     switchOf: core.switchOf,
     values: {
