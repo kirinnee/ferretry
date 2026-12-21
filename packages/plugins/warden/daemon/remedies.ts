@@ -83,18 +83,13 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   // D2 #19: every word the Warden types is Conversation's `warden` caller (today's `origin: 'daemon'`, authored by Ferretry's
   // Warden), so a notice is never recorded as the owner's own message, never retried on a person's behalf, and the
   // sweep's input_stuck / inbox_stuck looks can tell it apart. It is never sent as the owner or as a ferret.
-  const say = async (
-    ferret: string,
-    message: string,
-    delivery?: 'live-lead',
-    sendId?: string,
-  ): Promise<NudgeReceipt> => {
+  const say = async (ferret: string, message: string, delivery?: 'live-lead'): Promise<NudgeReceipt> => {
     if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
       throw new Error('lead surface held or hold check unavailable');
     const sent = await conversation.send(
       ferret as FerretId,
       { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
-      { message, label: 'action', ...(sendId === undefined ? {} : { sendId }) },
+      { message, label: 'action' },
     );
     if (!sent.ok) throw new Error(`the message was refused: ${JSON.stringify(sent.error)}`);
     return {
@@ -169,10 +164,10 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       await act(ferret, 'nudge', async () => {
         await say(ferret, message, delivery);
       }),
-    nudgeReceipt: async (ferret, message, sendId) => {
+    nudgeReceipt: async (ferret, message) => {
       let receipt: NudgeReceipt = { delivered: false };
       await act(ferret, 'nudge', async () => {
-        receipt = await say(ferret, message, undefined, sendId);
+        receipt = await say(ferret, message);
       });
       return receipt;
     },

@@ -80,6 +80,8 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     auditFails: false,
     /** The roster the fresh read answers; `undefined` is an incomplete one. */
     roster: 'complete' as 'complete' | 'incomplete' | 'throws',
+    /** Whether the internet is definitely down right now. */
+    offline: undefined as boolean | 'throws' | undefined,
     /** Facts the NEXT reads answer instead (one per read): the live read right before an act differing from the look's. */
     factsQueue: [] as (DoneFerret | undefined)[],
   };
@@ -129,6 +131,10 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
         throw new Error('the history could not be written');
       }
       return 'stopped';
+    },
+    offlineNow: async () => {
+      if (state.offline === 'throws') throw new Error('unreadable');
+      return state.offline === true;
     },
     lead: async request => {
       told.push(request);
@@ -1081,5 +1087,40 @@ describe('what the done check never touches', () => {
     // Assert
     should(w.stopCalls).eql([]);
     should(w.stopped).eql([]);
+  });
+});
+
+describe('the done check while the internet is down', () => {
+  it('should skip the question, writing and typing nothing, and ask it once the network is back', async () => {
+    const w = world();
+    w.state.offline = true;
+    await w.look();
+    await w.look();
+    should(w.asked).eql([]);
+    should(w.phase('f1')).be.undefined();
+    w.state.offline = false;
+    await w.look();
+    should(w.asked).eql([`f1:${DONE_ASK_MESSAGE}`]);
+  });
+
+  it('should skip the stop, spending no attempt and telling no lead, then stop once the network is back', async () => {
+    const w = world();
+    await w.look();
+    w.advance(DONE_REPLY_MS + MIN);
+    w.state.offline = true;
+    await w.look();
+    await w.look();
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+    w.state.offline = false;
+    await w.look();
+    should(w.stopCalls).have.length(1);
+  });
+
+  it('should act as before when the question cannot be answered', async () => {
+    const w = world();
+    w.state.offline = 'throws';
+    await w.look();
+    should(w.asked).have.length(1);
   });
 });

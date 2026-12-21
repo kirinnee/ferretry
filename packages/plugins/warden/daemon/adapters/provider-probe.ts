@@ -16,8 +16,8 @@ const CONNECTION_FAILURES: ReadonlySet<string> = new Set([
 /**
  * One connectivity probe: a plain HEAD to a provider's own API host, nothing sent about the user (no body, no credential,
  * redirects not followed). ANY HTTP answer, a 401 or a 404 included, is `answered`. A refusal at the connection or a
- * name that does not resolve is `failed`. No answer in five seconds, a reset, the manifest allowlist refusing the host
- * or any other error is `unclear`: a slow provider is not an outage.
+ * name that does not resolve is `failed`. No answer in five seconds, an abort from the caller, a reset, the manifest
+ * allowlist refusing the host or any other error is `unclear`: a slow provider is not an outage.
  */
 export class ProviderProbe {
   constructor(
@@ -26,9 +26,12 @@ export class ProviderProbe {
     private readonly timeoutMs: number = PROBE_TIMEOUT_MS,
   ) {}
 
-  async reaches(host: string): Promise<Reach> {
+  async reaches(host: string, outer?: AbortSignal): Promise<Reach> {
     const aborter = new AbortController();
-    const cancel = this.clock.after(milliseconds(this.timeoutMs), () => aborter.abort());
+    const stop = (): void => aborter.abort();
+    outer?.addEventListener('abort', stop, { once: true });
+    if (outer?.aborted === true) stop();
+    const cancel = this.clock.after(milliseconds(this.timeoutMs), stop);
     try {
       const response = await this.fetch.request(`https://${host}/`, {
         method: 'HEAD',
@@ -44,6 +47,7 @@ export class ProviderProbe {
       return typeof code === 'string' && CONNECTION_FAILURES.has(code) ? 'failed' : 'unclear';
     } finally {
       cancel();
+      outer?.removeEventListener('abort', stop);
     }
   }
 }

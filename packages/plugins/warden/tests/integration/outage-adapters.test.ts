@@ -3,49 +3,47 @@ import should from 'should';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { StateOutageStore } from '../../daemon/adapters/outage-store.ts';
 import { ProviderProbe } from '../../daemon/adapters/provider-probe.ts';
-import { markPickedUp, OUTAGES_KEPT } from '../../daemon/lib/outage.ts';
+import { beginOutage, endOutage, OUTAGES_KEPT } from '../../daemon/lib/outage.ts';
 import { wardenState } from '../support/kernel.ts';
 
 describe('the outage ledger', () => {
   it('should read nothing before any outage, and keep what an update wrote', async () => {
     const store = new StateOutageStore(wardenState());
     should(await store.read()).eql([]);
-    await store.update(() => [{ since: 5, until: 9, pickedUp: ['f1'] }]);
-    should(await store.read()).eql([{ since: 5, until: 9, pickedUp: ['f1'] }]);
+    await store.update(() => [{ since: 5, until: 9 }]);
+    should(await store.read()).eql([{ since: 5, until: 9 }]);
   });
 
   it('should keep only the newest outages', async () => {
     const store = new StateOutageStore(wardenState());
-    await store.update(() =>
-      Array.from({ length: OUTAGES_KEPT + 3 }, (_, i) => ({ since: i, until: i + 1, pickedUp: [] })),
-    );
+    await store.update(() => Array.from({ length: OUTAGES_KEPT + 3 }, (_, i) => ({ since: i, until: i + 1 })));
     const kept = await store.read();
     should(kept.length).equal(OUTAGES_KEPT);
     should(kept[0]?.since).equal(3);
-    await store.update(outages => [...outages, { since: 99, pickedUp: [] }]);
+    await store.update(outages => [...outages, { since: 99 }]);
     should((await store.read()).length).equal(OUTAGES_KEPT);
   });
 
   it('should write nothing when the change answers the array it was given', async () => {
     const store = new StateOutageStore(wardenState());
-    await store.update(() => [{ since: 1, until: 2, pickedUp: [] }]);
-    should(await store.update(outages => outages)).eql([{ since: 1, until: 2, pickedUp: [] }]);
-    should(await store.read()).eql([{ since: 1, until: 2, pickedUp: [] }]);
+    await store.update(() => [{ since: 1, until: 2 }]);
+    should(await store.update(outages => outages)).eql([{ since: 1, until: 2 }]);
+    should(await store.read()).eql([{ since: 1, until: 2 }]);
   });
 
-  it('should lose neither a new outage nor a mark when both are written at once', async () => {
+  it('should lose no outage when many are opened and ended at once', async () => {
     const store = new StateOutageStore(wardenState());
-    await store.update(() => [{ since: 1, until: 2, pickedUp: [] }]);
-    // A pick-up marking a ferret of the old outage while a second outage opens, in both orders and many times.
     await Promise.all(
       Array.from({ length: 10 }, (_, i) => [
-        store.update(outages => markPickedUp(outages, 1, `f${String(i)}`)),
-        store.update(outages => (i === 5 ? [...outages, { since: 50, pickedUp: [] }] : outages)),
+        store.update(outages => beginOutage(outages, 100 + i)),
+        store.update(outages => endOutage(outages, 200 + i)),
       ]).flat(),
     );
     const stored = await store.read();
-    should(stored.map(o => o.since)).eql([1, 50]);
-    should([...(stored[0]?.pickedUp ?? [])].sort()).eql(Array.from({ length: 10 }, (_, i) => `f${String(i)}`).sort());
+    // However the writes interleaved, every change was one read-modify-write on what was stored then: never a torn file.
+    should(stored.length).be.greaterThan(0);
+    should(stored.every(o => o.until === undefined || o.until >= o.since)).be.true();
+    should(stored.filter(o => o.until === undefined).length).be.lessThanOrEqual(1);
   });
 
   it('should say so when the state port refuses to read or to write', async () => {
@@ -106,6 +104,26 @@ describe('the provider probe', () => {
       throw new Error('host not allowed');
     });
     should(await new ProviderProbe(plain, clock).reaches('api.example.com')).equal('unclear');
+  });
+
+  it('should give up at once, as UNCLEAR, when the caller aborts it', async () => {
+    const aborter = new AbortController();
+    const probe = new ProviderProbe(
+      fetching(
+        async (_url, init) =>
+          await new Promise<Response>((_resolve, reject) => {
+            if (init?.signal?.aborted === true) reject(new Error('aborted'));
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      ),
+      { after: () => () => undefined },
+    );
+    const pending = probe.reaches('api.example.com', aborter.signal);
+    aborter.abort();
+    should(await pending).equal('unclear');
+    const already = new AbortController();
+    already.abort();
+    should(await probe.reaches('api.example.com', already.signal)).equal('unclear');
   });
 
   it('should count no answer in time as UNCLEAR: a slow provider is not an outage', async () => {

@@ -3,17 +3,15 @@ import { z } from 'zod';
 
 /**
  * One internet outage: from the first offline connectivity test to the first online one (epoch ms); `since` is also its id.
- * `pickedUp` names every ferret whose one "continue" for this outage is settled (sent, or no longer owed), so a daemon
- * restart in the middle never sends a second (the send id is stable too: Mailbox keeps one message per id).
+ * It is HISTORY: the words the daily line says and the silence floor. It never allows or blocks an act (`connectivity.ts`).
  */
 export const OutageSchema = z.strictObject({
   since: z.number().int().nonnegative(),
   until: z.number().int().nonnegative().optional(),
-  pickedUp: z.array(z.string().min(1)),
 });
 export type Outage = z.infer<typeof OutageSchema>;
 
-/** `state/warden/outages.json`: the newest outages, oldest first. A damaged file reads as none (nothing is held, nothing is picked up). */
+/** `state/warden/outages.json`: the newest outages, oldest first. A damaged file reads as none. */
 export const WARDEN_OUTAGES = defineState({
   name: 'outages',
   path: 'outages.json',
@@ -21,7 +19,7 @@ export const WARDEN_OUTAGES = defineState({
   format: 1,
   maxBytes: 64 * 1024,
   schema: z.strictObject({ format: z.literal(1), outages: z.array(OutageSchema) }),
-  onDamaged: { narrower: 'reads as no outage: Warden acts as it did before the outage rule, and no pick-up is sent' },
+  onDamaged: { narrower: 'reads as no outage: no history, and no silence floor' },
 });
 
 /**
