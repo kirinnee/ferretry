@@ -55,6 +55,16 @@ describe('registry install rendering', () => {
     should(renderPreview(previewOf({ waitsUntil: waits }), now)).containEql('Age unknown');
   });
 
+  it('without a host clock, gives the date and the wait as dates, never a guessed age', () => {
+    const published = '2026-12-20T12:00:00.000Z';
+    const waits = '2026-12-23T12:00:00.000Z';
+    const text = renderPreview(previewOf({ publishedAt: published, waitsUntil: waits }));
+    should(text).containEql(`Published ${published}`);
+    should(text).containEql(`This public item waits until ${waits}.`);
+    should(text).not.containEql(' ago');
+    should(renderPreview(previewOf())).containEql('Age unknown');
+  });
+
   it('should list no installs plainly', () => {
     should(renderInstalls([])).equal('No registry items are installed.');
     should(renderInstalls([installOf()])).not.containEql('secrets:');

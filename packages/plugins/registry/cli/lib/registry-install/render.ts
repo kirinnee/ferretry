@@ -10,7 +10,8 @@ const indent = (text: string, by: string): string =>
     .join('\n');
 
 /** The whole review, in words: nothing the item brings is left out or shortened. */
-export const renderPreview = (preview: RegistryInstallPreview, now: number = Date.now()): string => {
+/** `now` is the host clock's time; without one, ages and waits are given as dates instead of "… ago". */
+export const renderPreview = (preview: RegistryInstallPreview, now?: number): string => {
   const { provenance, publisher } = preview;
   const lines = [
     ...(provenance.source === 'public'
@@ -25,12 +26,18 @@ export const renderPreview = (preview: RegistryInstallPreview, now: number = Dat
                   `Published by ${publisher.name} (${publisher.daemonId})${publisher.firstSeen ? ' - first time you install from them; this fingerprint is pinned from now on' : ''}`,
                 ]),
           ]),
-    preview.publishedAt === undefined ? AGE_UNKNOWN : ageWords(preview.publishedAt, now),
+    preview.publishedAt === undefined
+      ? AGE_UNKNOWN
+      : now === undefined
+        ? `Published ${preview.publishedAt}`
+        : ageWords(preview.publishedAt, now),
     `Digest ${provenance.digest}`,
     `Lands in: ${preview.destination}`,
   ];
   // A public item under 3 days old waits. No `fy` verb installs one yet; the app's Download now is the way past it.
-  if (preview.waitsUntil !== undefined && stillWaiting(preview.waitsUntil, now))
+  if (preview.waitsUntil !== undefined && now === undefined)
+    lines.push(`This public item waits until ${preview.waitsUntil}.`);
+  else if (preview.waitsUntil !== undefined && now !== undefined && stillWaiting(preview.waitsUntil, now))
     lines.push(`This public item waits. ${opensWords(preview.waitsUntil, now)}.`);
   if (preview.replaces !== undefined)
     lines.push(`Replaces the version ${preview.replaces.version} you installed there (${preview.replaces.installId})`);
