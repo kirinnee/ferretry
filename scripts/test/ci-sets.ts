@@ -14,7 +14,7 @@ type Job = {
   env?: Record<string, string>;
   'continue-on-error'?: boolean;
   outputs?: Record<string, string>;
-  steps?: { id?: string; if?: string; name?: string; env?: Record<string, string> }[];
+  steps?: { id?: string; if?: string; name?: string; run?: string; env?: Record<string, string> }[];
 };
 type Workflow = {
   on?: {
@@ -134,9 +134,18 @@ const event = (
 const readyJobs = ['local-proof', 'ready-drop', 'ready-pending', 'ready', 'train-verdict'];
 const fullJobs = Object.keys(ci.jobs).filter(
   name =>
-    !['quick', 'static', 'counters', 'perf-scope', 'perf', 'full-pending', 'full', 'proof', ...readyJobs].includes(
-      name,
-    ),
+    ![
+      'quick',
+      'static',
+      'counters',
+      'folder',
+      'perf-scope',
+      'perf',
+      'full-pending',
+      'full',
+      'proof',
+      ...readyJobs,
+    ].includes(name),
 );
 // Static Checks is half of the quick set (`quick.sh --static`): it runs on EXACTLY Quick's events, never scoped, and is
 // skipped by a sealed proof exactly when Quick is. The perf tier runs on Quick's events too but is NEVER skipped by a
@@ -176,6 +185,80 @@ assert.equal(conditionOf(ci, 'counters'), conditionOf(ci, 'quick'), 'the counter
   );
 }
 assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the counter gates');
+// THE FOLDER CHECKS (scripts/ci/node-proof-folder.sh): One Folder, the composition guard and the size/churn check read the
+// PULL REQUEST BODY and had no caller once `one-folder.yaml` was deleted. `folder` is their one caller in GitHub CI: a
+// free-runner job on a pull request into `main` or the train head into `rebuild/5.0-after`, wired into Full CI's verdict.
+{
+  const folder = jobOf(ci, 'folder');
+  assert.equal(
+    folder['runs-on'],
+    'ubuntu-latest',
+    'the folder checks run on the free GitHub runner, no Namespace cores',
+  );
+  assert.deepEqual(needsList(folder), [], 'the folder checks need nothing: they read the diff and the body only');
+  assert.notEqual(folder['continue-on-error'], true, 'the folder checks block: a failure must reach Full CI');
+  assert.deepEqual(folder.permissions, { contents: 'read' });
+  assert.ok(needsOf('full').includes('folder'), 'Full CI must wait for the folder checks');
+  // Only this job calls the script in GitHub CI, and it passes the body as DATA: through an environment variable.
+  for (const [name, job] of Object.entries(ci.jobs))
+    for (const step of job.steps ?? [])
+      assert.equal(
+        (step.run ?? '').includes('node-proof-folder.sh'),
+        name === 'folder' && step.name?.startsWith('Check the folder, composition and size rules') === true,
+        `${name}: only the folder job's check step calls node-proof-folder.sh`,
+      );
+  for (const file of new Bun.Glob('.github/workflows/*.y{a,}ml').scanSync('.'))
+    if (!file.endsWith('/ci.yaml'))
+      assert.ok(!readFileSync(file, 'utf8').includes('node-proof-folder'), `${file} must not call the folder checks`);
+  const check = need(
+    folder.steps?.find(step => step.name?.startsWith('Check the folder, composition and size rules')),
+    'the folder check step',
+  );
+  assert.equal(check.env?.PR_BODY, '${{ github.event.pull_request.body }}', 'the body comes from the event payload');
+  assert.ok(
+    !need(check.run, 'the folder check run').includes('github.event'),
+    'the body is never interpolated into a script',
+  );
+  assert.equal(
+    need(folder.env?.FY_ONE_FOLDER_BASE_REF, 'the folder base ref'),
+    '${{ github.event.pull_request.base.ref }}',
+    'the rule is told the real base: a main pull request has nothing to check',
+  );
+  const starts = (github: object) => evaluate(conditionOf(ci, 'folder'), github, {});
+  const into = (base: string, head: string, action = 'opened', labels: string[] = [], label = '', changes = {}) =>
+    event('pull_request', action, labels, label, changes, base, head);
+  for (const action of ['opened', 'synchronize', 'reopened']) {
+    assert.equal(
+      starts(into('main', 'feature/x', action)),
+      true,
+      `a main pull request ${action} runs the folder checks`,
+    );
+    assert.equal(starts(into(AFTER, 'train/17', action)), true, `a train head ${action} runs the folder checks`);
+    assert.equal(starts(into(AFTER, 'feature/x', action)), false, `a member ${action} runs no job`);
+  }
+  assert.equal(starts(event('push')), false, 'a push has no body: no folder checks');
+  assert.equal(starts(event('workflow_dispatch')), false, 'a dispatch has no body: no folder checks');
+  assert.equal(
+    starts(into('main', 'feature/x', 'labeled', ['ready'], 'ready')),
+    false,
+    'an unrelated label runs nothing',
+  );
+  assert.equal(
+    starts(into('main', 'feature/x', 'labeled', ['full-ci'], 'full-ci')),
+    true,
+    'the full-ci label runs the set',
+  );
+  assert.equal(
+    starts(into('main', 'feature/x', 'edited', [], '', { title: { from: 'old' } })),
+    false,
+    'a retitle runs nothing',
+  );
+  assert.equal(
+    starts(into(AFTER, 'train/17', 'edited', [], '', { base: { ref: { from: 'main' } } })),
+    true,
+    'a retarget onto the train root runs the folder checks',
+  );
+}
 const successful = Object.fromEntries(
   Object.keys(ci.jobs).map(name => [name, { result: 'success', outputs: { run: 'true' } }]),
 );
@@ -399,6 +482,16 @@ for (const result of ['failure', 'cancelled', 'skipped'])
       0,
       `a ${result} perf scope failed Full CI on a ${eventName}`,
     );
+// The folder checks BLOCK a pull request (a missing result is a skipped job that never ran the rules), and a push or a
+// dispatch has no body, so there the job is skipped and that is accepted.
+for (const result of ['failure', 'cancelled', 'skipped'])
+  assert.notEqual(judge({ ...successful, folder: { result } }), 0, `a ${result} folder check passed Full CI on a PR`);
+for (const eventName of ['push', 'workflow_dispatch'])
+  assert.equal(
+    judge({ ...successful, folder: { result: 'skipped' } }, '', eventName),
+    0,
+    `${eventName} needs no folder check`,
+  );
 for (const name of needsOf('full').filter(
   dependency => dependency !== 'proof' && dependency !== 'perf' && dependency !== 'perf-scope',
 )) {
@@ -901,7 +994,7 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     'and cancels no running full set',
   );
   // `ready` on a pull request into main (or any other base) has NO effect; main keeps today's graph exactly.
-  const mainToday = ['counters', 'full-pending', 'perf', 'perf-scope', 'proof', 'quick', 'static'];
+  const mainToday = ['counters', 'folder', 'full-pending', 'perf', 'perf-scope', 'proof', 'quick', 'static'];
   assert.deepEqual(jobsThatStart(mainPr('labeled', ['ready'], 'ready')), none, 'ready on a main PR has no effect');
   assert.equal(evaluate(groupOf(ci), mainPr('labeled', ['ready'], 'ready')), 123, 'ready on a main PR cancels nothing');
   assert.deepEqual(jobsThatStart(mainPr('opened')), mainToday, 'a main pull request runs what it always ran');

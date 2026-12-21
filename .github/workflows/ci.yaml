@@ -348,6 +348,50 @@ jobs:
         if: ${{ steps.gate.outputs.scopable == 'true' }}
         run: ./scripts/ci/in-devshell.sh bun scripts/ci/perf-scope.ts decide
 
+  # THE FOLDER CHECKS (scripts/ci/node-proof-folder.sh): One Folder, the composition guard and the size/churn check. They
+  # read the PULL REQUEST BODY, so they run only where one exists: a pull request (never a push or a dispatch) into
+  # `rebuild/5.0-after` (the train head) or `main`. The scripts enforce a pull request into `rebuild/5.0-after` and answer
+  # "nothing to check" for any other base, so a `main` pull request passes in seconds. They had no caller after
+  # `one-folder.yaml` was deleted (task I39); the node proofs on the test servers run the same script, and this job runs it
+  # on the final train root. On the full set's events (a perf-scope event, pull requests only), on GitHub's free runner, and
+  # BLOCKING: Full CI needs it and `full-status.sh` requires its success on a pull request. The body is event DATA, passed
+  # through the environment and a file, never interpolated into a script. A body fixed afterwards counts on the next push or
+  # reopen: an `edited` run starts no job (a rerun replays the old payload).
+  folder:
+    name: Folder Checks
+    if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && github.event_name == 'pull_request' && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # GitHub, not Namespace: git and Bun on a handful of files, no cores to pay for (docs/standards/ci-cd, "Runners").
+    runs-on: ubuntu-latest
+    env:
+      FY_ONE_FOLDER_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FY_SCOPE_EVENT: ${{ github.event_name }}
+      FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FY_SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      FY_SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      # The merge-base the rule diffs against: the same fetch the changed-plugin scope uses (a no-op off `rebuild/5.0-after`).
+      - name: Fetch the history the diff needs
+        run: ./scripts/ci/scope-fetch.sh
+      # The churn window is 80 merges behind the base, deeper than the fetch above gives (best effort: a checkout that stays
+      # shallow measures fewer merges, says so, and can only pass more).
+      - name: Fetch the merge history the churn window needs
+        if: ${{ github.event.pull_request.base.ref == 'rebuild/5.0-after' }}
+        run: git fetch --no-tags --quiet --depth=2000 origin "${FY_SCOPE_BASE_SHA}" || echo "size/churn - the deeper fetch failed; the churn window is what the checkout holds"
+      - name: Check the folder, composition and size rules against the pull request body
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "${PR_BODY}" >"${RUNNER_TEMP}/pr-body.md"
+          ./scripts/ci/in-devshell.sh ./scripts/ci/node-proof-folder.sh \
+            --base "${FY_SCOPE_BASE_SHA}" --head "${FY_SCOPE_HEAD_SHA}" --body-file "${RUNNER_TEMP}/pr-body.md"
+
   # THE PERF TIER (bunfig.perf.toml, `scripts/ci/test.sh perf`): every speed or size budget, kept out of the unit groups
   # (owner, 2026-11-16: "dont mix performance and correctness test together"). On exactly Quick's events, BESIDE Quick.
   # REPORT-ONLY on a pull request, BLOCKING on a push to main (lead ruling 2026-11-16): runner load swings the same
@@ -873,6 +917,7 @@ jobs:
         quick,
         static,
         counters,
+        folder,
         perf-scope,
         perf,
         full-pending,
