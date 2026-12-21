@@ -152,14 +152,25 @@ export const implementProjects = (
               () => registry.list(),
               input,
               folder => machine.gitCommonDirectory(folder),
+              () => machine.home(),
             ),
-          'launch.roots:projects': launchRoots(registry, id =>
-            kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+          'launch.roots:projects': launchRoots(
+            registry,
+            id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+            folder => machine.gitCommonDirectory(folder),
+            () => machine.home(),
           ),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },
-        provides: { projects: projectsPort(registry, kernel.config) },
+        provides: {
+          projects: projectsPort(
+            registry,
+            kernel.config,
+            folder => machine.gitCommonDirectory(folder),
+            () => machine.home(),
+          ),
+        },
       };
     },
   });

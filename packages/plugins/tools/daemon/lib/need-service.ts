@@ -9,11 +9,13 @@ import {
   updateLines,
 } from '../../contract/index.ts';
 import type { InstallFiles, NeedAsks, NeedRequest, PackageFiles, ProjectDirectory } from './ports.ts';
+import type { ProjectOfFolder } from './projects.ts';
 import { installApproval } from './need-install.ts';
-import { projectOfFolder } from './projects.ts';
 
 export interface ToolNeedServiceDeps {
   readonly projects: ProjectDirectory;
+  /** The project a work folder is in (Projects' one resolver). */
+  readonly projectOf: ProjectOfFolder;
   readonly packages: Pick<PackageFiles, 'read' | 'skill'>;
   readonly installs: Pick<InstallFiles, 'all'>;
   /** A ferret's own work folder; `undefined` when it cannot be placed. */
@@ -44,7 +46,7 @@ export class ToolNeedService {
     if (ferret === undefined)
       return { refused: 'only a ferret asks for a tool this way; to install one yourself use `fy tool add`' };
     const folder = await this.deps.workFolder(ferret);
-    const project = folder === undefined ? undefined : await projectOfFolder(this.deps.projects, folder);
+    const project = folder === undefined ? undefined : await this.deps.projectOf(folder);
     if (project === undefined)
       return { refused: 'this ferret works in no registered project, and tools are installed per project' };
     const entry = this.deps.installs.all().get(project.id)?.tools[request.tool];

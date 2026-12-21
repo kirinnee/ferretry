@@ -345,6 +345,7 @@ const project = (path: string, commonDirectory: string): ProjectInfo => ({
 const projectsWith = (list: readonly ProjectInfo[]): ProjectsApi => ({
   list: async () => list,
   find: async id => list.find(entry => entry.id === id),
+  ownershipOfFolder: async () => ({ project: undefined, commonDirectory: undefined }),
   register: async () => {
     throw new Error('a launch registers no project');
   },

@@ -4,14 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
-import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import { decideFolder, type ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
 import { forgeFor } from '../../daemon/forges/index.ts';
-import {
-  type CommonDirectory,
-  accountForFolder as resolveAccount,
-  unlistedInProject,
-} from '../../daemon/lib/account-for-folder.ts';
+import { type CommonDirectory, accountForFolder as resolveAccount } from '../../daemon/lib/account-for-folder.ts';
 import {
   type AccountKit,
   gitEnvironment,
@@ -561,13 +557,19 @@ describe('a clone past the cap is unlisted: it is told, never handed the host’
     accounts: ['github-1'],
     repos: [{ path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] }],
   });
-  test('only a folder inside a project whose list is cut, with an account, is flagged', () => {
-    expect(unlistedInProject('/work/big/argon-201/src', [cut, whole])?.path).toBe('/work/big');
-    expect(unlistedInProject('/work/big', [cut])?.path).toBe('/work/big');
-    expect(unlistedInProject('/work/small/argon-9', [cut, whole])).toBeUndefined();
-    expect(unlistedInProject('/work/bigger/x', [cut])).toBeUndefined();
-    expect(unlistedInProject('/elsewhere', [cut])).toBeUndefined();
-    expect(unlistedInProject('/work/big/x', [{ ...cut, accounts: [] }])).toBeUndefined();
+  test('only a repository nobody names, inside a linked project whose list is cut, is flagged (table line 7)', () => {
+    const unlisted = (folder: string, projects: readonly ProjectInfo[]) => {
+      const decided = decideFolder({ projects, folder, commonDirectory: `${folder}/.git` }).account;
+      return decided.kind === 'unlisted' ? decided.project : undefined;
+    };
+    expect(unlisted('/work/big/argon-201', [cut, whole])?.path).toBe('/work/big');
+    expect(unlisted('/work/big/x', [cut])?.path).toBe('/work/big');
+    expect(unlisted('/work/small/argon-9', [cut, whole])).toBeUndefined();
+    expect(unlisted('/work/bigger/x', [cut])).toBeUndefined();
+    expect(unlisted('/elsewhere', [cut])).toBeUndefined();
+    expect(unlisted('/work/big/x', [{ ...cut, accounts: [] }])).toBeUndefined();
+    // A listed clone is its row's, not unlisted.
+    expect(unlisted('/work/big/argon-001', [cut])).toBeUndefined();
   });
 
   const launch = (folder: string, common: string | undefined) =>

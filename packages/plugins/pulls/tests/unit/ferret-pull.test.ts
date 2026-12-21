@@ -27,6 +27,12 @@ const info = (patch: Partial<ProjectInfo> = {}): ProjectInfo =>
 
 const exists = (id: string) => id === FAKE_ACCOUNT;
 
+/** Projects as the launch hook and the route read them: the list, and a folder's own Git common directory (none unless named). */
+const projectsOf = (list: readonly ProjectInfo[], common?: string) => ({
+  list: async () => list,
+  ownershipOfFolder: async () => ({ project: undefined, commonDirectory: common }),
+});
+
 describe('scopeOfFolder: which project, repository and account a folder is', () => {
   test('a folder inside a project and its repository takes the repository and the account', () => {
     const verdict = scopeOfFolder('/work/demo/src', [info()], exists);
@@ -64,7 +70,7 @@ describe('scopeOfFolder: which project, repository and account a folder is', () 
   test('a managed worktree outside the project folder joins its project by the repository common directory', () => {
     const project = info({ git: { commonDirectory: '/work/demo/.git' } });
     const tree = { path: '/wt/demo-x', commonDirectory: '/work/demo/.git' };
-    expect(scopeOfFolder('/wt/demo-x/pkg', [project], exists, [tree]).ok).toBe(true);
+    expect(scopeOfFolder('/wt/demo-x/pkg', [project], exists, tree.commonDirectory).ok).toBe(true);
     expect(scopeOfFolder('/wt/demo-x', [project], exists)).toEqual({ ok: false, why: 'no-project' });
   });
 
@@ -95,8 +101,7 @@ describe('scopeOfFolder: which project, repository and account a folder is', () 
       ],
       extraRepos: [extra],
     } as Partial<ProjectInfo>);
-    const scope = (folder: string, trees: { path: string; commonDirectory: string }[] = []) =>
-      scopeOfFolder(folder, [rich], exists, trees);
+    const scope = (folder: string, common?: string) => scopeOfFolder(folder, [rich], exists, common);
 
     test('a ferret in a repository from elsewhere has the project, its first account and that repository', () => {
       const verdict = scope('/srv/tool/src');
@@ -108,25 +113,128 @@ describe('scopeOfFolder: which project, repository and account a folder is', () 
 
     test('a managed work tree of a repository from elsewhere, outside every project folder, has it too', () => {
       const tree = { path: '/wt/tool-x', commonDirectory: '/real/tool/.git' };
-      const verdict = scope('/wt/tool-x/pkg', [tree]);
+      const verdict = scope('/wt/tool-x/pkg', tree.commonDirectory);
       expect(verdict.ok && verdict.scope.repo.name).toBe('tool');
     });
 
     test('a managed work tree of a clone, or of a nested repository whose main sits elsewhere, finds its own repository', () => {
-      const second = scope('/wt/a2', [{ path: '/wt/a2', commonDirectory: '/work/demo/argon-2/.git' }]);
+      const second = scope('/wt/a2', '/work/demo/argon-2/.git');
       expect(second.ok && second.scope.repo.name).toBe('argon');
-      const nested = scope('/wt/z', [{ path: '/wt/z', commonDirectory: '/main/zinc/.git' }]);
+      const nested = scope('/wt/z', '/main/zinc/.git');
       expect(nested.ok && nested.scope.repo.name).toBe('zinc');
     });
 
     test('a repository from elsewhere with no readable remote is no-repo, and a work tree of an unknown repository is no-project', () => {
       const bare = info({ extraRepos: [{ ...extra, remote: undefined }] } as never);
       expect(scopeOfFolder('/srv/tool', [bare], exists)).toEqual({ ok: false, why: 'no-repo' });
-      expect(scope('/wt/else', [{ path: '/wt/else', commonDirectory: '/else/.git' }])).toEqual({
+      expect(scope('/wt/else', '/else/.git')).toEqual({
         ok: false,
         why: 'no-project',
       });
     });
+  });
+});
+
+describe('a repository attached from elsewhere keeps its own identity inside a project whose root is a Git repository', () => {
+  // The project root is a repository (the scanner lists only `.` for it) with an account pinned on that row, and `tool` is attached
+  // from elsewhere. A work tree of `tool` made by hand inside the project root is `tool`'s, not the root repository's.
+  const root = info({
+    git: { commonDirectory: '/work/demo/.git' },
+    repos: [{ path: '.', remote: 'https://github.com/octo/demo.git', provider: 'github', account: 'gha_pinned' }],
+    extraRepos: [
+      {
+        path: '/elsewhere/tool',
+        commonDirectory: '/elsewhere/tool/.git',
+        addedAt: '2026-12-19T00:00:00.000Z',
+        remote: 'https://github.com/octo/tool',
+        provider: 'github',
+      },
+    ],
+  } as Partial<ProjectInfo>);
+  const tree = '/work/demo/wt/tool-x';
+
+  test('the extra repository answers by its Git identity ahead of the root scan row that holds the folder by path', () => {
+    const verdict = scopeOfFolder(
+      tree,
+      [root],
+      id => id === FAKE_ACCOUNT || id === 'gha_pinned',
+      '/elsewhere/tool/.git',
+    );
+    // The project's first account, never the root repository's pin.
+    expect(verdict).toEqual({
+      ok: true,
+      scope: { project: PROJECT, account: FAKE_ACCOUNT, repo: { provider: 'github', owner: 'octo', name: 'tool' } },
+    });
+  });
+
+  test('the root repository still answers for its own folders, and for its own work tree', () => {
+    const own = scopeOfFolder('/work/demo/src', [root], id => id === 'gha_pinned', '/work/demo/.git');
+    expect(own.ok && own.scope).toMatchObject({ account: 'gha_pinned', repo: { name: 'demo' } });
+    const blind = scopeOfFolder(tree, [root], id => id === 'gha_pinned');
+    expect(blind.ok && blind.scope).toMatchObject({ repo: { name: 'demo' } });
+  });
+});
+
+describe('a work tree made by hand under a broad home project is its repository, not the home project', () => {
+  const HOME = '77777777-7777-4777-8777-777777777777';
+  const home = info({
+    id: HOME as never,
+    name: 'home',
+    path: '/home/k',
+    repos: [{ path: 'notes', remote: 'https://github.com/octo/notes.git', provider: 'github' }],
+  } as Partial<ProjectInfo>);
+  const demo = info({ git: { commonDirectory: '/work/demo/.git' } });
+  const tree = '/home/k/wt/demo-x';
+
+  test('the pure scope: the folder own repository answers before the project that contains it', () => {
+    const verdict = scopeOfFolder(tree, [home, demo], exists, '/work/demo/.git');
+    expect(verdict.ok && verdict.scope).toMatchObject({ project: PROJECT, repo: { name: 'demo' } });
+    // Without the folder's Git identity the broad project that contains it is all there is to go on.
+    const blind = scopeOfFolder(tree, [home, demo], exists);
+    expect(blind.ok && blind.scope).toMatchObject({ project: HOME, repo: { name: 'notes' } });
+  });
+
+  test('the pure scope: a repository found by a scan beats the project that contains the folder, and its row is the one chosen', () => {
+    const container = info({
+      path: '/work/box',
+      repos: [
+        {
+          path: 'other',
+          remote: 'https://github.com/octo/other.git',
+          provider: 'github',
+          commonDirectories: ['/work/box/other/.git'],
+        },
+        {
+          path: 'demo',
+          remote: 'https://github.com/octo/demo.git',
+          provider: 'github',
+          commonDirectories: ['/work/box/demo/.git'],
+        },
+      ],
+    } as Partial<ProjectInfo>);
+    // The folder stands under the row of `other` by path, but its Git identity is demo's.
+    const verdict = scopeOfFolder('/work/box/other/wt', [container], exists, '/work/box/demo/.git');
+    expect(verdict.ok && verdict.scope.repo.name).toBe('demo');
+  });
+
+  test('the route reads the folder own Git identity: the PR lookup uses the repository project and account, not the home project one', async () => {
+    const github = new FakeGithub();
+    github.rate(5000, NOW_SEC + 3000);
+    seed(github, []);
+    // Both projects answer for a remote; only demo's common directory is the folder's. Home would have queried octo/notes.
+    const host = await boot(github, [home, demo], tree, true, undefined, '/work/demo/.git');
+    const answer = await host.request('GET', path('f1'), { query: { branch: 'feat/x' }, as: owner() });
+    expect(FerretPullSchema.parse(answer.json())).toMatchObject({ outcome: 'pull', project: PROJECT, number: 9 });
+  });
+
+  test('the launch hook reads it too: a tree of a repository with no account of its own is not given the home project loop', async () => {
+    const accounts = { list: async () => [{ id: FAKE_ACCOUNT }] as never };
+    const bare = info({ accounts: [] });
+    const part = prFlowLaunchParts({ projects: projectsOf([home, bare], '/work/demo/.git'), accounts });
+    // Home is linked, but the folder is the unlinked repository's: it is not told to push and open a PR as home's account.
+    expect(await part.parts({ folder: tree } as never)).toEqual([]);
+    const blind = prFlowLaunchParts({ projects: projectsOf([home, bare]), accounts });
+    expect(await blind.parts({ folder: tree } as never)).toHaveLength(1);
   });
 });
 
@@ -150,18 +258,18 @@ describe('the push → PR → CI launch part', () => {
   const accounts = { list: async () => [{ id: FAKE_ACCOUNT }] as never };
 
   test('a ferret in a project with a linked account is given the one instruction', async () => {
-    const part = prFlowLaunchParts({ projects: { list: async () => [info()] }, accounts });
+    const part = prFlowLaunchParts({ projects: projectsOf([info()]), accounts });
     expect(await part.parts(spec('/work/demo/src'))).toEqual([
       { kind: 'instruction', id: PR_FLOW_PART_ID, text: PR_FLOW_INSTRUCTION },
     ]);
   });
 
   test('no project, no linked account, or an account that is gone: nothing new', async () => {
-    const none = prFlowLaunchParts({ projects: { list: async () => [info()] }, accounts });
+    const none = prFlowLaunchParts({ projects: projectsOf([info()]), accounts });
     expect(await none.parts(spec('/elsewhere'))).toEqual([]);
-    const unlinked = prFlowLaunchParts({ projects: { list: async () => [info({ accounts: [] })] }, accounts });
+    const unlinked = prFlowLaunchParts({ projects: projectsOf([info({ accounts: [] })]), accounts });
     expect(await unlinked.parts(spec('/work/demo'))).toEqual([]);
-    const gone = prFlowLaunchParts({ projects: { list: async () => [info({ accounts: ['gha_gone'] })] }, accounts });
+    const gone = prFlowLaunchParts({ projects: projectsOf([info({ accounts: ['gha_gone'] })]), accounts });
     expect(await gone.parts(spec('/work/demo'))).toEqual([]);
   });
 
@@ -197,14 +305,17 @@ function seed(github: FakeGithub, runs: unknown[], reviews: unknown[] = []) {
 
 async function boot(
   github: FakeGithub,
-  project: ProjectInfo | null = info(),
+  project: ProjectInfo | readonly ProjectInfo[] | null = info(),
   folder: string | undefined = '/work/demo/src',
   asOwner = true,
   live?:
     | { readonly state: 'branch'; readonly branch: string }
     | { readonly state: 'detached' }
     | { readonly state: 'not-git' },
+  /** The folder's own Git common directory, as Projects reads it from the disk. */
+  common?: string,
 ) {
+  const projects: readonly ProjectInfo[] = project === null ? [] : 'id' in project ? [project] : project;
   return await testHost({
     plugins: [daemon],
     ...(asOwner ? { gate: new StandInAdmission(() => ownerStanding()) } : {}),
@@ -216,8 +327,9 @@ async function boot(
         recordKeys: async () => undefined,
       },
       projects: {
-        list: async () => (project === null ? [] : [project]),
-        find: async (id: string) => (project?.id === id ? project : undefined),
+        list: async () => projects,
+        find: async (id: string) => projects.find(p => p.id === id),
+        ownershipOfFolder: async () => ({ project: undefined, commonDirectory: common }),
       },
     },
     uses: {
@@ -364,7 +476,7 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
     };
     const route = ferretPullRoutes({
       github: github as never,
-      projects: { list: async () => [info()] },
+      projects: projectsOf([info()]),
       accounts: { list: async () => [{ id: FAKE_ACCOUNT }] as never },
       ferrets: () => ({ workFolder: async () => undefined }) as never,
       nowMs: () => NOW_SEC * 1000,
