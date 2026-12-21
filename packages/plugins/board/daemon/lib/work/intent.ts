@@ -233,9 +233,8 @@ const startStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'start' }
 const continueStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'continue' }): Step => {
   const { delivery } = facts;
   // A hand-over the agent HAS is never withdrawn by a later edit of the work config: it is committed while the task still wants it.
-  if (delivery.fate === 'delivered' && facts.wanted)
-    return facts.switchOn ? { step: 'commit' } : holdOn('dispatch is off');
-  if (!facts.wanted || facts.config !== intent.config) {
+  const kept = delivery.fate === 'delivered' && facts.wanted;
+  if (!kept && (!facts.wanted || facts.config !== intent.config)) {
     // A message queued with the Mailbox (or one the ledger cannot be read for) may still be delivered: only once it has settled is the intent
     // replaced, so the same hand-over is never queued twice under two keys.
     if (delivery.fate === 'pending' || delivery.fate === 'unknown')

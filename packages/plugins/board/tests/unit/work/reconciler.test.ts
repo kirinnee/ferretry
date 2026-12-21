@@ -779,3 +779,47 @@ describe('r1 GPT 1: a failed task’s stop is not made once the switch went off 
     }
   });
 });
+
+describe('what the reconciler does at the edges of a lead and of a given-up hand-over', () => {
+  test('a lead Ferrets refuses to resume is a paced attempt, never a take: the task is not assigned', async () => {
+    const parent = { ...top(), work: { ...(top().work as object), stage: 'work' } } as Task;
+    const world = buildWorld({
+      tasks: [parent, child('F2')],
+      live: { 'lead-x': undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.live.clear();
+    world.ends.set('lead', 'stopped');
+    world.knobs.resumeRefuses = 'the runtime refused';
+    await ticks(world, 2);
+    expect(callsOf(world, 'resume').length).toBeGreaterThan(0);
+    expect(world.store.cards.get('F1')?.assignee).toBeNull();
+    expect(intentOf(world, 'F1')).toMatchObject({ kind: 'lead', attempt: expect.any(Number) });
+  });
+
+  test('a lead that has CRASHED past the replacement cap is not resumed again: the task goes back to it parked, with a note', async () => {
+    const parent = {
+      ...top(),
+      assignee: 'lead',
+      work: { ...(top().work as object), stage: 'work', launches: 4 },
+    } as unknown as Task;
+    const world = buildWorld({
+      tasks: [parent, child('F2')],
+      live: { 'lead-x': undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.live.clear();
+    await ticks(world, 2);
+    expect(callsOf(world, 'resume')).toEqual([]);
+    expect(world.store.cards.get('F1')?.work?.stage).toBe('parked');
+  });
+
+  test('a hand-over the Mailbox gave up on releases its carrier when it holds nothing else: it is stopped (politely) and the intent closes', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    await world.run();
+    ledgerOf(world, 'work-next:F5:1', { fate: 'failed', attempts: 4 });
+    await ticks(world, 1);
+    expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([['h-pre', 'release']]);
+    expect(world.seen.intents.get('work-next:F5:1')?.outcome).toBe('gave-up');
+  });
+});

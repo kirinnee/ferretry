@@ -98,6 +98,8 @@ export interface World {
     /** No Mailbox at all: the hand-over port is absent. */
     noHandOver: boolean;
     startRefuses: string | undefined;
+    /** Ferrets refuses to resume a lead: the reason it gives. */
+    resumeRefuses: string | undefined;
     /** How many `settleStops` a stop takes to end its ferret (0: it ends inside the call). Ferrets stops asynchronously. */
     stopLag: number;
     /** Decides the fault of the NEXT port call: `name` is the port call, `n` the run's call counter. */
@@ -175,6 +177,7 @@ export const buildWorld = (options: WorldOptions): World => {
       dropSends: false,
       noHandOver: false,
       startRefuses: undefined,
+      resumeRefuses: undefined,
       stopLag: 0,
       fault: () => 'none',
       perturb: undefined,
@@ -377,6 +380,7 @@ export const buildWorld = (options: WorldOptions): World => {
       }),
     resume: async (ferret: string) =>
       await port('resume', { op: 'resume', ferret }, () => {
+        if (world.knobs.resumeRefuses !== undefined) return { ok: false as const, error: world.knobs.resumeRefuses };
         world.live.add(ferret);
         world.ends.delete(ferret);
         return { ok: true as const, value: ferret };
