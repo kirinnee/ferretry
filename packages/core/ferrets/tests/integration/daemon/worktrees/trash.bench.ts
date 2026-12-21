@@ -87,6 +87,8 @@ worktreesFeature.register = ctx => {
     return {
       complete: await ctx.service.rosterComplete(),
       archived: ctx.registry.lineage.archivedRows().length,
+      indexed: ctx.registry.lineage.size(),
+      records: (await ctx.kernel.state.list(FerretFiles)).length,
     };
   };
   seedArchived = async (ids, owner, endedAt) => {
@@ -273,10 +275,13 @@ try {
       }),
     );
   await seedArchived!(ids, reserved.value, recentAt);
+  assert.equal((await state!.list(FerretFiles)).length, archived + 2);
+  console.log(JSON.stringify({ beforeRestart: await diagnostics!() }));
   host = await host.restart();
   port = host.provided(FerretsPort, 'warden');
   const firstRestart = (await diagnostics!()) as { complete: boolean; archived: number };
   assert(firstRestart.complete);
+  console.log(JSON.stringify({ afterRestart: firstRestart, logs: host.logs.slice(-8) }));
   assert.equal(firstRestart.archived, archived + 1, 'first restart keeps the real archive mirror');
   const candidates = await port.worktreeTrashCandidates!();
   if (candidates.length !== 1) {
