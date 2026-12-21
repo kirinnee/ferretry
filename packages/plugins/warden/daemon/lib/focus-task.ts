@@ -14,15 +14,14 @@ import {
   type TaskView,
   describeTaskEvent,
   formatTaskRef,
-  type LaneSet,
+  workLaneName,
   type PrLink,
   prHistory,
 } from '@ferretry/plugin-board/contract';
 
-/** A ferret's focus task, with the lanes of its board so the lane reads by name. */
+/** A ferret's focus task, as read. */
 export interface WardenFocusTask {
   readonly task: TaskView;
-  readonly laneSet: LaneSet | null;
   /** The ferret was started by another ferret: it may not move tasks, so the brief does not tell it to. */
   readonly subFerret?: boolean;
   /** The "Your jobs" section (`keptJobsSection`): the background jobs Ferretry kept running for it. Absent when it has none. */
@@ -31,9 +30,6 @@ export interface WardenFocusTask {
 
 /** How many of the newest history lines a resumed ferret is shown. */
 export const FOCUS_HISTORY_LINES = 5;
-
-const laneName = (laneSet: LaneSet | null, id: string): string =>
-  laneSet?.lanes.find(lane => lane.id === id)?.name ?? id;
 
 const prLine = (pr: PrLink): string => `PR #${String(pr.number)} ${pr.url} (${pr.draft ? 'draft' : pr.state})`;
 
@@ -74,11 +70,11 @@ export function keptJobsSection(jobs: readonly KeptJob[], nowMs: number): string
 
 /** The task, as the block a resumed ferret reads. Session ids stay ids: the Warden holds no directory. */
 export function focusTaskBrief(boardTask: WardenFocusTask): string {
-  const { task, laneSet } = boardTask;
+  const { task } = boardTask;
   const ref = formatTaskRef(task);
   const lines = [
     `Your task: ${ref} — ${task.title}`,
-    `Lane: ${laneName(laneSet, task.laneId)}`,
+    `Lane: ${workLaneName(task.laneId)}`,
     '',
     `The ask, verbatim (${task.ask.source}):`,
     task.ask.text,
@@ -96,14 +92,7 @@ export function focusTaskBrief(boardTask: WardenFocusTask): string {
   lines.push(
     '',
     'Last on the task:',
-    ...recent.map(
-      event =>
-        `- ${event.at}  ${describeTaskEvent(
-          event,
-          id => laneName(laneSet, id),
-          id => id,
-        )}`,
-    ),
+    ...recent.map(event => `- ${event.at}  ${describeTaskEvent(event, workLaneName, id => id)}`),
     '',
     ...(boardTask.jobs === undefined ? [] : [boardTask.jobs, '']),
     boardTask.subFerret === true

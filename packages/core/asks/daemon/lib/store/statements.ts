@@ -194,6 +194,17 @@ export const moveAsk = (
   };
 };
 
+/**
+ * The raiser says how an agenda the owner ANSWERED came out (`approved`, `changes-asked`…): only the reason is written. The state, the
+ * answer, who gave it and the time it ended stay as they were recorded, and an agenda that already has a reason keeps it (once).
+ */
+export const settleAnswered = (id: number, version: number, reason: string): Statement => ({
+  sql: `UPDATE asks SET close_reason = ?, version = version + 1
+        WHERE id = ? AND kind = 'agenda' AND state = 'answered' AND close_reason IS NULL AND version = ?`,
+  params: [reason, id, version],
+  expectChanges: 1,
+});
+
 export interface NewAct {
   readonly answerId: string;
   readonly askId: number;

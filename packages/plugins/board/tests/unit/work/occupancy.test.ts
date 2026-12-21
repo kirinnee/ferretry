@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Task } from '../../../contract/index.ts';
+
 import { occupancyOf } from '../../../daemon/lib/work/occupancy.ts';
 import { OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { named } from '../../support/work-plan-rig.ts';
@@ -40,10 +40,5 @@ describe('the one occupancy list', () => {
   test('one ferret on two tasks is a row for each: the scheduler counts it once per scope', () => {
     const tasks = [named('F1', {}, { assignee: 'a' }), named('F2', {}, { assignee: 'a', projectId: OTHER_PROJECT })];
     expect(shape(occupancyOf(tasks, [], live('a')))).toEqual([`F1:a:${PROJECT}:false`, `F2:a:${OTHER_PROJECT}:false`]);
-  });
-
-  test('a task without a Work block holds nothing', () => {
-    const legacy = { ...named('F1', {}, { assignee: 'a' }), work: undefined } as Task;
-    expect(occupancyOf([legacy], [], live('a'))).toEqual([]);
   });
 });

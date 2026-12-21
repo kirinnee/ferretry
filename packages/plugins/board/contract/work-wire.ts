@@ -204,16 +204,25 @@ export const WorkBlockSchema = z
      */
     topic: AskRefSchema.optional(),
     milestones: WorkMilestonesSchema.optional(),
+    /**
+     * When a quick task's helper signalled done while a pull request of it was still open. The Board records it so that done is
+     * not lost: the merge (or the close) of the LAST open PR then finishes the task (work/quick-path `quickDoneOwed`). Written only
+     * by the Board's own signal-done on a quick task; never by a person or a ferret.
+     */
+    doneSignalledAt: BoardInstantSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
     /** Successful hand-outs of the task to a ferret the scheduler chose (a helper launch or a lead taking it), the one count behind the replacement cap (a continuation, a refused or cancelled start adds none). */
     launches: NonNegativeIntegerSchema.optional(),
     /**
-     * The helpers the scheduler launched for this task that may still be live, recorded in the write that committed each start and dropped once the
-     * ferret is gone. It is the board's own durable proof of what it launched, so the orphan sweep never depends on a reservation Ferrets has kept
-     * only seven days.
+     * The helpers the scheduler launched for this task that may still be live, as `{key, ferret}` pairs (the start key that launched the ferret),
+     * recorded in the step that launched each one and dropped once the ferret is gone. It is the board's own durable proof of what it launched,
+     * so the orphan sweep never depends on a reservation Ferrets has kept only seven days, and an open start owns only the ferret of ITS key.
      */
-    helpers: z.array(z.string().min(1)).max(16).optional(),
+    helpers: z
+      .array(z.object({ key: z.string().min(1), ferret: z.string().min(1) }).strict())
+      .max(16)
+      .optional(),
     /**
      * The dispatcher's ONE durable intent for this task: the latest it wrote. Open while it has no `outcome`. Written only by the
      * planner (in its revision-guarded chain) and the deadline sweep, and closed only by the reconciler; see {@link WorkIntentSchema}.

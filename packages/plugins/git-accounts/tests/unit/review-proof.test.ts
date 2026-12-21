@@ -13,8 +13,16 @@ const task = (id: string, prs: readonly string[] = [prUrlOf('acme/app', 12)]): G
   parent: undefined,
 });
 
-const facts = (tasks: readonly GrantTask[], passed: readonly string[]): MergeGrantFacts => ({
-  gate: async () => ({ unit: tasks.map(each => each.id), unreadable: false }),
+const facts = (
+  tasks: readonly GrantTask[],
+  passed: readonly string[],
+  closed: readonly string[] = [],
+): MergeGrantFacts => ({
+  gate: async () => ({
+    unit: tasks.map(each => each.id),
+    linking: tasks.filter(each => !closed.includes(each.id)).map(each => each.id),
+    unreadable: false,
+  }),
   task: async id => tasks.find(each => each.id === id),
   autonomy: async () => undefined,
   judgePassed: async (id, head) => head === HEAD && passed.includes(id),
@@ -32,6 +40,18 @@ describe('the judge’s pass covers a merge only when it is on this head for eve
     expect(moved).toMatchObject({ passed: false });
     const second = await reviewProof(facts([task('F1'), task('F2')], ['F1']), REQUEST);
     expect(second).toEqual({ passed: false, why: 'the rounds have not passed F2 on this commit' });
+  });
+
+  test('a closed child that links the pull request never blocks the proof; an open one still does', async () => {
+    expect(await reviewProof(facts([task('F1'), task('F2')], ['F1'], ['F2']), REQUEST)).toEqual({ passed: true });
+    expect(await reviewProof(facts([task('F1'), task('F2')], ['F2'], ['F2']), REQUEST)).toEqual({
+      passed: false,
+      why: 'the rounds have not passed F1 on this commit',
+    });
+    expect(await reviewProof(facts([task('F2')], [], ['F2']), REQUEST)).toEqual({
+      passed: false,
+      why: 'no open task on the board links this pull request',
+    });
   });
 
   test('a task riding the unit without linking the pull request needs no pass of its own', async () => {

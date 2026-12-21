@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { childLanes, embedTaskOf, embedSpecOf, groupEmbedLanes } from '../../../app/lib/embed-lanes.ts';
 import { NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
-import { boardModelOf, boardTask, laneSetFor, OTHER_PROJECT } from './board-support.ts';
-
-const lanes = laneSetFor();
+import { boardModelOf, boardTask, OTHER_PROJECT } from './board-support.ts';
 
 describe('embedSpecOf: what a block named', () => {
   it('reads a card, a list and a parent', () => {
@@ -28,30 +26,26 @@ describe('embedSpecOf: what a block named', () => {
 });
 
 describe('groupEmbedLanes: the lanes of a mini board', () => {
-  it("puts cards under their lane in the lane set's order, and a lane the board lost under Elsewhere, last", () => {
+  it('puts cards under their Work lane in board order, per project', () => {
     const grouped = groupEmbedLanes([
-      { task: boardTask('F1', { laneId: 'review' }), laneSet: lanes },
-      { task: boardTask('F2', { laneId: 'todo' }), laneSet: lanes },
-      { task: boardTask('F3', { laneId: 'gone' }), laneSet: lanes },
-      { task: boardTask('F4', { laneId: 'review' }), laneSet: null },
-      { task: boardTask('F5', { laneId: 'review' }), laneSet: lanes },
+      { task: boardTask('F1', { laneId: 'built', lane: 'built' }) },
+      { task: boardTask('F2', { laneId: 'new', lane: 'new' }) },
+      { task: boardTask('F4', { laneId: 'built', lane: 'built' }) },
     ]);
     expect(grouped.map(lane => [lane.name, lane.cards.map(entry => entry.task.id)])).toEqual([
-      ['Todo', ['F2']],
-      ['Review/CI', ['F1', 'F5']],
-      ['Elsewhere', ['F3', 'F4']],
+      ['New', ['F2']],
+      ['Built', ['F1', 'F4']],
     ]);
-    expect(grouped.map(lane => lane.category)).toEqual(['backlog', 'review', null]);
+    expect(grouped.map(lane => lane.category)).toEqual(['backlog', 'shipped']);
   });
 
   it('keeps each project together, in the order its first card was listed', () => {
-    const other = laneSetFor(OTHER_PROJECT);
     const grouped = groupEmbedLanes([
-      { task: boardTask('F1', { laneId: 'review' }), laneSet: lanes },
-      { task: boardTask('F2', { laneId: 'todo', projectId: OTHER_PROJECT }), laneSet: other },
-      { task: boardTask('F3', { laneId: 'todo' }), laneSet: lanes },
+      { task: boardTask('F1', { laneId: 'built', lane: 'built' }) },
+      { task: boardTask('F2', { laneId: 'new', lane: 'new', projectId: OTHER_PROJECT }) },
+      { task: boardTask('F3', { laneId: 'new', lane: 'new' }) },
     ]);
-    expect(grouped.map(lane => lane.name)).toEqual(['Todo', 'Review/CI', 'Todo']);
+    expect(grouped.map(lane => lane.name)).toEqual(['New', 'Built', 'New']);
   });
 
   it('names a card by this machine, never by what an author typed', () => {
@@ -61,22 +55,20 @@ describe('groupEmbedLanes: the lanes of a mini board', () => {
 });
 
 describe('childLanes: the children of one card by lane', () => {
-  it('keeps only the lanes that hold a child, and the unplaced ones under Elsewhere', async () => {
+  it('keeps only the lanes that hold a child', async () => {
     const model = await boardModelOf(
       [
         boardTask('F10'),
         boardTask('F11', { parent: { id: 'F10' } }),
-        boardTask('F12', { parent: { id: 'F10' }, laneId: 'review' }),
+        boardTask('F12', { parent: { id: 'F10' }, laneId: 'built', lane: 'built' }),
         boardTask('F13', { parent: { id: 'F99' } }),
-        boardTask('F14', { parent: { id: 'F10' }, laneId: 'gone' }),
       ],
       { ...NO_BOARD_FILTERS, state: 'all', agents: true },
     );
     const grouped = childLanes(model, 'F10');
     expect(grouped.map(lane => [lane.name, lane.cards.map(entry => entry.task.id)])).toEqual([
-      ['Implement', ['F11']],
-      ['Review/CI', ['F12']],
-      ['Elsewhere', ['F14']],
+      ['Doing', ['F11']],
+      ['Built', ['F12']],
     ]);
   });
 });

@@ -11,12 +11,7 @@
  * `lib/ferret-view.ts`), re-exported here under today's names so the files that read them change no import.
  */
 
-export {
-  Button,
-  cn,
-  RouteLink,
-  useDialogFocus,
-} from '@ferretry/app/ui';
+export { Button, cn, RouteLink, useDialogFocus } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
   databaseName,
@@ -34,6 +29,7 @@ export {
   useFerretWorkspace,
   useSlotHasUsablePanels,
   useReferenceSurface,
+  useHarnessPromptCards,
   useOptionalRouter,
   useRouter,
   useScreenHref,
@@ -47,10 +43,7 @@ export {
   daemonSessionKey,
   daemonSessionScope,
 } from './lib/machine.ts';
-export type {
-  FerretConfig as SessionConfig,
-  FerretStatus as SessionStatus,
-} from './lib/ferret-view.ts';
+export type { FerretConfig as SessionConfig, FerretStatus as SessionStatus } from './lib/ferret-view.ts';
 
 // ─── small pure helpers, this half's own ─────────────────────────────────────────────────────────────────────────
 

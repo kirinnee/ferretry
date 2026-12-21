@@ -8,11 +8,17 @@
  * It leaves out the ask a ferret's wait on a permission prompt or a harness dialog raised: the chat has that card already
  * (the harness's own), and a second one saying the same is noise. The Inbox keeps it.
  */
-import { useAppHook } from '@ferretry/app';
+import { useAppHook, useHarnessPromptCards } from '@ferretry/app';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { readBoard, type AsksClient } from './asks-api.ts';
 import { AsksList } from './asks-list.tsx';
-import { isHarnessPromptAsk } from './asks-model.ts';
+import {
+  harnessCardShowsAsk,
+  harnessPromptIdOfAsk,
+  harnessPromptKindOfAsk,
+  type ShownHarnessCards,
+} from '../../../contract/v2/index.ts';
+import type { WaitingAsk } from './asks-model.ts';
 import { useAsks } from './use-asks.ts';
 
 export interface FerretAsksPanelProps {
@@ -23,25 +29,41 @@ export interface FerretAsksPanelProps {
 
 export function FerretAsksPanel({ client, daemon, ferret }: FerretAsksPanelProps) {
   const agendaOn = useAppHook(daemon, AGENDA_PROVIDES, AGENDA_PLUGIN) !== undefined;
+  // The harness's own cards actually shown in this chat right now (its plugin reports them).
+  const cards = useHarnessPromptCards(ferret);
   if (agendaOn) return null;
-  return <Waiting client={client} ferret={ferret} />;
+  return <Waiting cards={cards} client={client} ferret={ferret} />;
 }
 
-function Waiting({ client, ferret }: { readonly client: AsksClient; readonly ferret: string }) {
+function Waiting({
+  cards,
+  client,
+  ferret,
+}: {
+  readonly cards: ShownHarnessCards;
+  readonly client: AsksClient;
+  readonly ferret: string;
+}) {
   const view = useAsks(client, async quiet => {
     const read = await readBoard(client, { id: ferret, name: ferret }, { quiet });
     return {
-      // A ferret parked on a permission prompt or a harness dialog has that card in its chat already; its ask stays in the Inbox.
-      asks: read.asks.filter(ask => !isHarnessPromptAsk(ask.item)),
+      asks: read.asks,
       unread: read.unreadable === 0 ? [] : [`${String(read.unreadable)} items this app cannot read`],
     };
   });
+  // A ferret parked on a permission prompt or a harness dialog has that card in its chat while the card is shown there; its
+  // ask stays in the Inbox, and stays here whenever the card is not shown (plugin off or blocked, prompt unreadable).
+  const shown = (asks: readonly WaitingAsk[]): readonly WaitingAsk[] =>
+    asks.filter(
+      ask =>
+        !harnessCardShowsAsk({ kind: harnessPromptKindOfAsk(ask.item), id: harnessPromptIdOfAsk(ask.item) }, cards),
+    );
   // Nothing to answer: the chat is the chat, with no empty box above its composer.
-  if (view.read.status === 'ready' && view.read.asks.length === 0 && view.read.unread.length === 0) return null;
+  if (view.read.status === 'ready' && shown(view.read.asks).length === 0 && view.read.unread.length === 0) return null;
   if (view.read.status === 'loading') return null;
   return (
     <section aria-label="Waiting on you" className="max-h-[40vh] min-w-0 overflow-y-auto p-4" data-ferret-asks={ferret}>
-      <AsksList asks={ready => ready} empty="" view={view} />
+      <AsksList asks={shown} empty="" view={view} />
     </section>
   );
 }

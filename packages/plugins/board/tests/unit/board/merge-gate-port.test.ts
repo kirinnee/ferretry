@@ -10,6 +10,7 @@ describe('BoardApi.mergeGate', () => {
     expect(answer).toEqual({
       pr: 'https://github.com/octo/argon/pull/12',
       unit: [],
+      linking: [],
       waits: [],
       repoWaits: [],
       unreadable: [],

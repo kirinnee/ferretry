@@ -278,7 +278,7 @@ const UNFILED_LANE_SET = {
 };
 const emptyRollup = {
   children: 0,
-  byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+  byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
   active: 0,
   lastTouchedAt: null,
 };

@@ -70,7 +70,7 @@ beforeAll(async () => {
       // One in twenty is a top task of the topic `lead/A5`, the rest stand alone.
       const task =
         n % 20 === 0 ? workTask({ stage: 'spec', topic: { ferret: 'lead', id: 'A5' } }, fields) : boardTask(fields);
-      db.run(INSERT_TASK_SQL, cardParams(cardRow(task, n % 3 === 0 ? 'closed' : 'active', () => true)) as never);
+      db.run(INSERT_TASK_SQL, cardParams(cardRow(task, () => true)) as never);
     }
   })();
   db.close();
@@ -134,11 +134,10 @@ beforeAll(async () => {
     sources: [
       asksSource(askPort),
       new BoardWorkSource(
-        { snapshot: async () => ({ cards: [], laneSets: new Map() }) },
+        { snapshot: async () => ({ cards: [] }) },
         {
           find: async request => await taskSearch.find(request),
           excerpts: async (ids, q, deadline) => await taskSearch.excerpts(ids, q, deadline),
-          laneSets: async () => new Map(),
         },
       ),
     ],

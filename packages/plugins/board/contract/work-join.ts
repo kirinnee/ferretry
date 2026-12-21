@@ -4,7 +4,7 @@
  * Units use W2's published shape; train positions name W3's derived trains without storing another train graph.
  */
 import { z } from 'zod';
-import { BoardInstantSchema, CardIdSchema } from './refs.ts';
+import { BoardInstantSchema, CardIdSchema, MachineIdSchema } from './refs.ts';
 import { WorkUnitSchema } from './work-units.ts';
 import { WorkTrainSchema } from './work-trains.ts';
 
@@ -15,7 +15,12 @@ const WorkTrainPrSchema = WorkTrainSchema.shape.prs.element;
 const WorkJoinWaitSchema = z.strictObject({
   task: CardIdSchema,
   on: CardIdSchema,
-  reason: z.enum(['dependency', 'file']),
+  /** `hold` is a recorded Work hold (a fan-out, a mitigation or a scoping task the holder waits to finish): never a stored edge. */
+  reason: z.enum(['dependency', 'file', 'hold']),
+  /** The machine of the task waited on, when it is not this one: the full identity of a remote wait. */
+  machineId: MachineIdSchema.optional(),
+  /** The wait can never be freed (its task is missing, dropped, superseded or failed): held for ever until a person removes it. Absent: held. */
+  dangling: z.literal(true).optional(),
 });
 
 const WorkJoinClashSchema = z.strictObject({
