@@ -106,3 +106,10 @@ describe('what the page answered (recogniseLogin)', () => {
     ).be.undefined();
   });
 });
+
+it('carries only bounded account-name evidence indices from the browser read', () => {
+  should(
+    recogniseLogin({ url: 'https://example.com/home', host: 'example.com', accounts: [0, -1, 'name', 1.5], text: '' })
+      ?.accounts,
+  ).eql([0]);
+});

@@ -292,7 +292,6 @@ export async function machineVerify(
   return await inWindow<{ readonly status: 'verified' }>(
     ports,
     { ...ask, ferret: ask.ferret },
-    true,
     async page => await proveSignIn(ports, page, ask.host, username, ask.password),
   );
 }

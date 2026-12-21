@@ -61,7 +61,7 @@ export interface PasswordChangeDeps {
   readonly accounts: {
     listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'> & { readonly keys: ReadonlyMap<string, string> }>;
     /** Seals a new password beside the current one as PENDING; never returns it. */
-    beginPending(id: AccountId, host: string, value: string): Promise<string>;
+    beginPending(id: AccountId, host: string, value: string, key: string): Promise<string>;
     holdPending(id: AccountId, seal: string): Promise<boolean>;
     releasePending(id: AccountId, seal: string): void;
     promotePending(id: AccountId, expected: string): Promise<boolean>;
@@ -348,16 +348,21 @@ export class PasswordChanges {
     let made = false;
     let seal: string | undefined;
     let pending: string | undefined;
+    const released = async (get: () => Promise<string | undefined>): Promise<string | undefined> => {
+      if (!(await authorized())) return undefined;
+      const value = await get();
+      return (await authorized()) ? value : undefined;
+    };
     const values: BrowserChangeValues = {
-      username: async () => ((await authorized()) ? await this.deps.values.username(account.id) : undefined),
-      current: async () => ((await authorized()) ? await this.deps.values.password(account.id, 'current') : undefined),
+      username: async () => await released(async () => await this.deps.values.username(account.id)),
+      current: async () => await released(async () => await this.deps.values.password(account.id, 'current')),
       next: async limits => {
         if (!(await authorized()) || seal !== undefined) return undefined;
         const request = requestOf(limits);
         if (request === undefined) return undefined;
         try {
           const value = generatePassword(request, rng).value;
-          seal = await this.deps.accounts.beginPending(account.id, host, value);
+          seal = await this.deps.accounts.beginPending(account.id, host, value, key);
           pending = value;
           made = true;
           if (!(await this.deps.accounts.holdPending(account.id, seal))) return undefined;
@@ -412,7 +417,7 @@ export class PasswordChanges {
           },
         );
       if (!(await authorized()) || !(await this.deps.accounts.promotePending(account.id, seal)))
-        return await stop('The new password could not be made current.', 'unknown', { pending: false, typed: true });
+        return await stop('The new password could not be made current.', 'unknown', { pending: true, typed: true });
       return { status: 'changed', account, host };
     } finally {
       if (seal !== undefined) this.deps.accounts.releasePending(account.id, seal);

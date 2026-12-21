@@ -705,10 +705,12 @@ export class AccountDirectory {
    * Seals a NEW password beside the current one as PENDING (W4-1b): the account's current password and every sign-in are
    * untouched. An unresolved pending password refuses another attempt. Only the seal identity is returned.
    */
-  async beginPending(id: AccountId, host: string, value: string): Promise<string> {
+  async beginPending(id: AccountId, host: string, value: string, expectedKey?: string): Promise<string> {
     return await this.transact(async draft => {
       const account = this.accountIn(draft, id);
       refuseArchived(account);
+      if (expectedKey !== undefined && account.key !== expectedKey)
+        throw new LoginEntryError('invalid_change', 'The approved account changed.');
       if (account.pendingPassword !== undefined)
         throw new LoginEntryError('invalid_change', 'Resolve the pending password before starting another change.');
       const seal = await this.seal(draft, account.key, 'password', value);

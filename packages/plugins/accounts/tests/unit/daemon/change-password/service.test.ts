@@ -430,3 +430,13 @@ describe('approval use is live', () => {
     should(released).eql([undefined, undefined]);
   });
 });
+
+it('does not reuse approval after the same handle is replaced by another account identity', async () => {
+  const original = account();
+  const w = world({ list: listing([original]) });
+  await w.service.ask('f', 'GitHub work');
+  original.key = 'another-immutable-key';
+  await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
+  await settle(() => w.told.length > 0);
+  should(w.calls.change).eql([]);
+});

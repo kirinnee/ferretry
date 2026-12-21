@@ -387,7 +387,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     notifier: new AsksSignInStopNotifier(ctx.needs.asks),
     accounts: {
       listing: async () => await accounts.keyedList(),
-      beginPending: async (id, host, value) => await accounts.beginPending(id, host, value),
+      beginPending: async (id, host, value, key) => await accounts.beginPending(id, host, value, key),
       promotePending: async (id, seal) => await accounts.promotePending(id, seal),
       holdPending: async (id, seal) => await accounts.holdPending(id, seal),
       releasePending: (id, seal) => accounts.releasePending(id, seal),

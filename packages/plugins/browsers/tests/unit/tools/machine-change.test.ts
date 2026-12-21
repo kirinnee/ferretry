@@ -146,7 +146,7 @@ describe('the change window', () => {
   });
 
   it('should type only the new one when the page does not ask for the old', async () => {
-    const w = site([[facts(HOST, { change: { kind: 'form', next: '#new' } })]]);
+    const w = site([[facts(HOST, { accounts: [0], change: { kind: 'form', next: '#new' } })]]);
     should((await machineChange(w.ports, ask(values()))).status).equal('submitted');
     should(w.typed.map(each => each.selector)).eql(['#new']);
   });
@@ -185,7 +185,7 @@ describe('the change window', () => {
   });
 
   it("should stop at a page that is no change form, with the machine's picture, typing nothing", async () => {
-    const w = site([[LOGIN]], { picture: 'UElD' });
+    const w = site([[facts(HOST)]], { picture: 'UElD' });
     const answer = await machineChange(w.ports, ask(values()));
     should(answer.status === 'stopped' && answer.step).equal('unknown');
     should(answer.status === 'stopped' && answer.picture).equal('UElD');
@@ -193,7 +193,10 @@ describe('the change window', () => {
   });
 
   it("should stop when the site's rules could not be read, making no password", async () => {
-    const unreadable = facts(HOST, { change: { kind: 'form', next: '#new', limits: { unreadable: true } } });
+    const unreadable = facts(HOST, {
+      accounts: [0],
+      change: { kind: 'form', next: '#new', limits: { unreadable: true } },
+    });
     const w = site([[unreadable]]);
     const v = values();
     const answer = await machineChange(w.ports, ask(v));

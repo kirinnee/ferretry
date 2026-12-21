@@ -206,6 +206,7 @@ export function recogniseBrowserChallenge(evidence: BrowserChallengeEvidence): B
  */
 export const loginEvidenceSource = (names: readonly string[]): string => `() => {
   const names = ${JSON.stringify(names.map(name => name.toLowerCase()))};
+  const accountNames = ${JSON.stringify(names)};
   const shown = element => {
     const box = element.getBoundingClientRect();
     const style = getComputedStyle(element);
@@ -308,8 +309,10 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   // Exact visible text outside editable controls: a public login field or an echoed input value is not account evidence.
   const accountLabels = [...document.querySelectorAll('a, button, span, p, h1, h2, [data-account]')].filter(shown)
     .filter(element => !element.closest('form') && !element.querySelector('input, textarea'))
-    .map(element => (element.innerText || '').trim().toLowerCase());
-  const accounts = names.flatMap((name, index) => accountLabels.includes(name) ? [index] : []);
+    .map(element => (element.innerText || '').trim());
+  const signedIn = [...document.querySelectorAll('a, button, [role=button]')].filter(shown)
+    .some(element => /^(?:sign out|log out|logout)$/i.test((element.innerText || element.getAttribute('aria-label') || '').trim()));
+  const accounts = signedIn ? accountNames.flatMap((name, index) => accountLabels.includes(name) ? [index] : []) : [];
   const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
   // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
   return JSON.stringify(answer).length > ${LOGIN_REPLY_MAX} ? { host: location.host, url: location.href, unreadable: true } : answer;

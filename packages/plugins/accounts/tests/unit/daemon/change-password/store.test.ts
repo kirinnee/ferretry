@@ -188,3 +188,14 @@ describe('a verification holds its exact pending seal', () => {
     should(await w.vault.passwordFor('GITHUB', 'current')).equal('old-password-1');
   });
 });
+
+it('does not create a pending password on a replacement account with the same handle', async () => {
+  const w = world();
+  await account(w);
+  should(
+    await w.directory
+      .beginPending('GITHUB', 'github.com', 'pending-password-1', 'wrong-immutable-key')
+      .catch(() => 'refused'),
+  ).equal('refused');
+  should(w.index.accounts.accounts.GITHUB?.pendingPassword).be.undefined();
+});
