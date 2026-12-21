@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { ferret, testHost } from '@ferretry/kernel/testing';
+import { ferret, fixedClock, testHost } from '@ferretry/kernel/testing';
 import { AccountsHealthSchema, AccountHealthSchema } from '../../../contract/routes/health.ts';
 import { AccountDirectory, AccountVault, LoginStoreLock, narrowAccountVault } from '../../../daemon/lib/accounts.ts';
 import { narrowAccountHealth } from '../../../daemon/lib/health.ts';
@@ -234,7 +234,15 @@ describe('owner account health holder', () => {
 });
 
 it('mounts owner health, refuses ferrets, and invalidates the production cache after replacement', async () => {
+  const clock = fixedClock();
+  const sleep = clock.sleep.bind(clock);
+  let yields = 0;
+  clock.sleep = async (delay, signal) => {
+    yields++;
+    await sleep(delay, signal);
+  };
   const h = await testHost({
+    clock,
     plugins: [accounts],
     fakes: {
       gate: { audit: async () => undefined },
@@ -258,6 +266,11 @@ it('mounts owner health, refuses ferrets, and invalidates the production cache a
     expect(
       AccountsHealthSchema.parse((await h.request('GET', '/v1/accounts/health')).json()).accounts.A?.reused,
     ).toEqual([]);
+    for (let i = 0; i < 22; i++)
+      await h.request('PUT', `/v1/accounts/U${i}`, { body: { label: 'Synthetic', password: `unique-fixture-${i}` } });
+    const large = await h.request('GET', '/v1/accounts/health');
+    expect(large.status).toBe(200);
+    expect(yields).toBeGreaterThan(0);
   } finally {
     await h.stop();
   }
