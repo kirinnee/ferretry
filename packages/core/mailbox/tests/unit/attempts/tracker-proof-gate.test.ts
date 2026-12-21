@@ -279,6 +279,93 @@ test('nobody passing a callback preserves ordinary rows, outcomes, retries, sche
   expect(absent.reads()).toBe(ordinary.reads());
 });
 
+test('expiry fresh-read withholds ambiguous current and other rows before delivery or retype', async () => {
+  for (const currentNull of [true, false]) {
+    let gates = 0;
+    const w = world(async () =>
+      ++gates === 1
+        ? undefined
+        : {
+            claimed: new Set(['old-proof-key', 'other-proof-key']),
+            delivered: new Map([
+              ['a', currentNull ? null : { evidence, aliases: ['old-proof-key'] }],
+              ['other', null],
+            ]),
+          },
+    );
+    w.rows.set('a', row('a'));
+    w.rows.set('other', row('other', { message: 'Other invented words.', matchText: 'Other invented words.' }));
+    w.rows.set('tail', row('tail', { owner: 'tail' }));
+    let reads = 0;
+    w.read(async () => ({
+      readable: true,
+      inputs: ++reads === 1 ? [] : [input, { ...input, text: 'Other invented words.', proofKey: 'other-proof-key' }],
+    }));
+    await w.tracker.check(id);
+    expect(gates).toBeGreaterThanOrEqual(2);
+    expect(w.rows.get('a')?.fate).toBe(currentNull ? 'accepted' : 'delivered');
+    expect(w.rows.get('other')?.fate).toBe('accepted');
+    expect(w.rows.get('other')?.evidence).toBeUndefined();
+    expect(w.retyped).toEqual([]);
+  }
+});
+
+test('expiry fresh-read publishes only canonical assigned evidence and its explicit aliases', async () => {
+  let gates = 0;
+  const w = world(async () =>
+    ++gates === 1
+      ? undefined
+      : {
+          claimed: new Set(['old-proof-key']),
+          delivered: new Map([['a', { evidence, aliases: ['old-proof-key'] }]]),
+        },
+  );
+  w.rows.set('a', row('a'));
+  w.rows.set('tail', row('tail', { owner: 'tail' }));
+  let reads = 0;
+  w.read(async () => ({ readable: true, inputs: ++reads === 1 ? [] : [input] }));
+  await w.tracker.check(id);
+  expect(gates).toBe(2);
+  expect(w.rows.get('a')).toMatchObject({
+    fate: 'delivered',
+    evidence: { key: 'canonical-record' },
+    evidenceAliases: ['old-proof-key'],
+  });
+  expect(w.retyped).toEqual([]);
+});
+
+test('expiry fresh-read cannot reuse a previously consumed evidence alias', async () => {
+  const w = world(async () => undefined);
+  w.rows.set('a', row('a'));
+  w.rows.set('used', row('used', { fate: 'delivered', evidence, evidenceAliases: ['old-proof-key'] }));
+  let reads = 0;
+  w.read(async () => ({ readable: true, inputs: ++reads === 1 ? [] : [input] }));
+  await w.tracker.check(id);
+  expect(w.rows.get('a')?.fate).toBe('accepted');
+  expect(w.rows.get('a')?.evidence).toBeUndefined();
+  expect(w.retyped).toEqual([]);
+});
+
+test('expiry fresh-read without a gate preserves ordinary outcomes, retries, reads and scheduling', async () => {
+  for (const found of [true, false]) {
+    const ordinary = world();
+    const absent = world(async () => undefined);
+    for (const w of [ordinary, absent]) {
+      w.rows.set('a', row('a'));
+      let reads = 0;
+      w.read(async () => ({ readable: true, inputs: ++reads > 1 && found ? [input] : [] }));
+      await w.tracker.check(id);
+    }
+    expect([...absent.rows]).toEqual([...ordinary.rows]);
+    expect(absent.retyped).toEqual(ordinary.retyped);
+    expect(absent.reads()).toBe(ordinary.reads());
+    expect(absent.scheduled).toEqual(ordinary.scheduled);
+    expect(absent.notices).toEqual(ordinary.notices);
+    expect(ordinary.rows.get('a')?.fate).toBe(found ? 'delivered' : 'accepted');
+    expect(ordinary.retyped).toEqual(found ? [] : ['a']);
+  }
+});
+
 for (const withheld of [true, false])
   test(`a channel's fresh read applies the same canonical gate: withheld=${withheld}`, async () => {
     let gates = 0;
