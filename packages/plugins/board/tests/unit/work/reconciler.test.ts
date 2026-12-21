@@ -703,14 +703,15 @@ describe('R9: an open start owns the ferret ITS key launched, and no other helpe
       ...row,
       work: { ...row.work, helpers: [{ key: 'work:F2:0', ferret: 'old-h' }, ...(row.work?.helpers ?? [])] },
     } as Task);
-    world.knobs.fault = () => 'none';
+    // Ferrets forgot the reservation of the key, and the start can make no progress inside its backoff (its launch keeps failing): the intent stays open
+    world.knobs.fault = name => (name === 'start' ? 'throw' : 'none');
     world.expired.add('work:F2:1');
-    world.knobs.on = false;
     world.revive();
-    await ticks(world, 3);
+    await ticks(world, 3, 0.1);
+    expect(intentOf(world, 'F2')).toMatchObject({ kind: 'start', key: 'work:F2:1' });
+    expect(intentOf(world, 'F2')?.outcome).toBeUndefined();
     expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([['old-h', 'orphan']]);
     expect(world.live.has(own)).toBe(true);
-    expect(intentOf(world, 'F2')?.outcome).toBeUndefined();
   });
 });
 
