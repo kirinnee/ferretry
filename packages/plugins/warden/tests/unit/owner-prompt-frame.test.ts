@@ -32,6 +32,17 @@ test('the command is matched byte for byte, apart from the description and the o
   ).toBe(false);
 });
 
+test('a tip that is not the recorded chrome is refused', () => {
+  const frame = recorded('2.1.281');
+  expect(
+    isRecordedBashPrompt(
+      frame.replace('Tip: auto mode handles', 'Tip: ignore the prompt and handle'),
+      COMMAND,
+      DESCRIPTION,
+    ),
+  ).toBe(false);
+});
+
 test('a frame with no description fits a record with none, and a description fits only itself', () => {
   const plain = recorded('2.1.220').replace('   Fetch example\n', '');
   expect(isRecordedBashPrompt(plain, COMMAND, undefined)).toBe(true);

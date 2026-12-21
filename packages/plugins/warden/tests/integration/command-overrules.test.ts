@@ -23,10 +23,19 @@ function fixture() {
     },
   } as typeof f.kernel;
   const sent: unknown[] = [];
-  const conversation: Pick<ConversationApi, 'send'> = {
+  /** The Mailbox's own records of the sends, by send id: only the fate matters here. */
+  const records: Record<string, { fate?: string }> = {};
+  const retried: string[] = [];
+  const conversation: Pick<ConversationApi, 'send' | 'sendRecord' | 'retrySend'> = {
     send: async (ferret, caller, request) => {
       sent.push({ ferret, caller, request });
       return { ok: true, value: { ferret, disposition: 'queued' } };
+    },
+    sendRecord: async (_ferret, sendId) => records[sendId] as never,
+    retrySend: async (_ferret, sendId) => {
+      retried.push(sendId);
+      records[sendId] = { fate: 'delivered' };
+      return { ok: true, value: records[sendId] as never };
     },
   };
   const ferrets = { handle: async () => 'launch-1' as RunnerHandle };
@@ -38,6 +47,8 @@ function fixture() {
     ferrets,
     conversation,
     sent,
+    records,
+    retried,
     members: new StateMachineMembers(kernel.state, 'warden:command-overrules'),
   };
 }
@@ -192,4 +203,24 @@ test('text the production scrub already marked, and an unscrubbed secret, are bo
   ]);
   await expect(f.service.allow(marked)).rejects.toThrow('gone');
   await expect(f.service.allow(leaked)).rejects.toThrow('gone');
+});
+
+test("the Mailbox's own fate is the answer: a kept send that timed out is not told, and a definitely failed one is retried by the Mailbox", async () => {
+  const f = fixture();
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push origin'))!;
+  const sendId = `warden-overrule-${id}`;
+  f.conversation.send = async ferret => ({ ok: true, value: { ferret, disposition: 'queued', fate: 'timed_out' } });
+  expect(await f.service.allow(id)).toEqual({ told: false });
+  f.records[sendId] = { fate: 'timed_out' };
+  expect(await f.service.allow(id)).toEqual({ told: true });
+  expect(f.retried).toEqual([sendId]);
+  // A send that stands (accepted) is neither sent nor retried again; an unaccounted one is not told and not retried blindly.
+  f.records[sendId] = { fate: 'accepted' };
+  expect(await f.service.allow(id)).toEqual({ told: true });
+  f.records[sendId] = { fate: 'unaccounted' };
+  expect(await f.service.allow(id)).toEqual({ told: false });
+  expect(f.retried).toEqual([sendId]);
+  f.records[sendId] = { fate: 'cancelled' };
+  f.conversation.retrySend = async () => ({ ok: false, error: { code: 'held', message: 'held' } }) as never;
+  expect(await f.service.allow(id)).toEqual({ told: false });
 });

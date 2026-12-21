@@ -20,6 +20,8 @@
  *     Esc to cancel · Tab to amend [· ctrl+e to explain]
  */
 const TITLE = ' Bash command';
+/** The one tip a recorded frame draws under the title (claude-2.1.281-bash.txt): no other text is chrome. */
+const TIP = ' Tip: auto mode handles these prompts for you — choose "switch to auto mode" below';
 const APPROVAL = ' This command requires approval';
 const QUESTION = /^ Do you want to proceed\?(?: \(auto-refuse in [^)]*\))?$/u;
 const ALWAYS = '   2. Yes, and don’t ask again for: ';
@@ -39,7 +41,7 @@ export function isRecordedBashPrompt(visible: string, command: string, descripti
   if (question < 0 || title < 0) return false;
   // Title, an optional tip, a blank line, the body, a blank line, the approval line, a blank line, the question.
   let at = title + 1;
-  if (lines[at]?.startsWith(' Tip: ') === true) at += 1;
+  if (lines[at]?.trimEnd() === TIP) at += 1;
   if (!blank(lines[at])) return false;
   at += 1;
   const approval = lines.findIndex((line, index) => index >= at && line.trimEnd() === APPROVAL);

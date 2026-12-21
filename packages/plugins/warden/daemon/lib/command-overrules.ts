@@ -1,3 +1,4 @@
+import { holdsMaskMarker } from '@ferretry/core-vault/contract';
 import { SerialQueue } from './serial-queue.ts';
 
 /**
@@ -27,8 +28,12 @@ export interface CommandOverrulePorts {
   launch(ferret: string): Promise<string | undefined>;
   digest(command: string): Promise<string>;
   mask(command: string): Promise<string>;
-  /** Ordinary mailbox delivery under a stable send id; a busy turn keeps the note in its existing queue. */
-  tell(ferret: string, text: string, refusal: string): Promise<void>;
+  /**
+   * Ordinary mailbox delivery under a stable send id (a busy turn keeps the note in its existing queue). `again`: the owner asked
+   * for the note once more, so a send the Mailbox definitely failed is retried by the Mailbox. Answers the Mailbox's own fate:
+   * `false` for a send that failed, timed out or could not be accounted for.
+   */
+  tell(ferret: string, text: string, refusal: string, again: boolean): Promise<boolean>;
 }
 
 const DAY = 24 * 60 * 60 * 1_000;
@@ -38,13 +43,14 @@ const MAX_ROWS = 1_024;
 const MAX_BYTES = 512 * 1_024;
 const REFUSED = 'This refusal is gone, already used, expired, or belongs to another launch.';
 
-/** What the masker writes in place of a secret (`[redacted]`, `[redacted:NAME]`, `…[cut]`) and the form a secret reference shows. */
-const MASK_MARKERS = ['[redacted', '…[cut]', '[secret:'] as const;
-export const hasMaskMarker = (text: string): boolean => MASK_MARKERS.some(marker => text.includes(marker));
+/** Whether a text holds a marker the Vault's maskers write (one list, theirs), or the form a secret reference shows. */
+export const hasMaskMarker = (text: string): boolean => holdsMaskMarker(text) || text.includes('[secret:');
 
 interface Eligible {
   readonly ferret: string;
   readonly launch: string;
+  /** The ferret's launch count when this was made: an announcement since then ends it. */
+  readonly generation: number;
   readonly until: number;
 }
 
@@ -57,6 +63,8 @@ export class CommandOverrules {
   private readonly queue = new SerialQueue();
   private readonly eligible = new Map<string, Eligible>();
   private readonly grants = new Map<string, Eligible>();
+  /** How many launches have been announced for each ferret since this daemon started. */
+  private readonly launches = new Map<string, number>();
   constructor(private readonly ports: CommandOverrulePorts) {}
 
   /** The entry while its deadline has not passed; an expired one is deleted, never kept. */
@@ -64,14 +72,19 @@ export class CommandOverrules {
     const entry = map.get(id);
     if (entry === undefined) return undefined;
     const now = this.ports.monotonicMs();
-    if (Number.isFinite(now) && now < entry.until) return entry;
+    if (Number.isFinite(now) && now < entry.until && entry.generation === this.generation(entry.ferret)) return entry;
     map.delete(id);
     return undefined;
+  }
+
+  private generation(ferret: string): number {
+    return this.launches.get(ferret) ?? 0;
   }
 
   /** A refusal the owner may allow once; a masked one is kept with its reason and never offered. `undefined`: nothing kept. */
   remember(ferret: string, launch: string, command: string, masked = false): Promise<string | undefined> {
     return this.queue.run(async () => {
+      const generation = this.generation(ferret);
       if ((await this.ports.launch(ferret)) !== launch) return undefined;
       const digest = await this.ports.digest(command);
       const shown = await this.ports.mask(command);
@@ -93,7 +106,12 @@ export class CommandOverrules {
       };
       if (Object.keys(retained).length > MAX_ROWS || JSON.stringify(retained).length > MAX_BYTES) return undefined;
       await this.ports.store.write(retained);
-      if (!hidden) this.eligible.set(id, { ferret, launch, until: this.ports.monotonicMs() + DAY });
+      // What the rows no longer hold leaves memory with them.
+      for (const map of [this.eligible, this.grants])
+        for (const key of map.keys()) if (!(key in retained)) map.delete(key);
+      // A launch announced while that write was pending leaves the refusal shown but never allowable.
+      if (!hidden && generation === this.generation(ferret))
+        this.eligible.set(id, { ferret, launch, generation, until: this.ports.monotonicMs() + DAY });
       return id;
     });
   }
@@ -148,19 +166,11 @@ export class CommandOverrules {
         const kept = this.live(this.eligible, id);
         if (kept === undefined) throw new Error(REFUSED);
         this.eligible.delete(id);
-        this.grants.set(id, { ferret: kept.ferret, launch: kept.launch, until: this.ports.monotonicMs() + ALLOWED_MS });
+        this.grants.set(id, { ...kept, until: this.ports.monotonicMs() + ALLOWED_MS });
       }
-      const clock = new Date(until).toISOString().slice(11, 16);
-      try {
-        await this.ports.tell(
-          row.ferret,
-          `The owner allowed this command once, until ${clock} UTC, and only in this run of you: ${row.masked}\nRun exactly this again, once. If you were restarted, ask again.`,
-          id,
-        );
-      } catch {
-        return { told: false };
-      }
-      return { told: true };
+      const expiry = new Date(until).toISOString().slice(0, 16) + 'Z';
+      const text = `The owner allowed this command once: ${row.masked}\nRun exactly this again, once, before ${expiry}. This holds only until then and only for this run of you; if you were restarted, ask again.`;
+      return { told: await this.ports.tell(row.ferret, text, id, row.state === 'allowed').catch(() => false) };
     });
   }
 
@@ -219,6 +229,7 @@ export class CommandOverrules {
 
   /** A launch was announced for this ferret: no open refusal or grant of it is honoured any more. Synchronous: no write is awaited. */
   dropFerret(ferret: string): void {
+    this.launches.set(ferret, this.generation(ferret) + 1);
     for (const map of [this.eligible, this.grants])
       for (const [id, entry] of map) if (entry.ferret === ferret) map.delete(id);
   }

@@ -391,7 +391,10 @@ const sameSource = (fresh: CommandPromptRead, read: CommandPromptRead): boolean 
  * transcript record that says Yes: the only prompt a refusal is offered on, and an owner Yes is pressed on.
  */
 function ownerShape(frame: ClearFrame, read: CommandPromptRead): boolean {
+  const at = locate(frame, read);
   return (
+    at !== undefined &&
+    hasOneHeader(at.shown, at.questionAt) &&
     read.launch !== undefined &&
     read.provenance === 'transcript' &&
     read.command !== undefined &&
@@ -766,6 +769,9 @@ export class WardenCommandPrompts {
               if (current === undefined) return false;
               if (overrule === undefined) return true;
               if ((await this.ports.overrule?.take(overrule, sessionId, current)) !== true) return false;
+              // After the spend: a fresh capture must still be the recorded prompt with its cursor, then the final hold.
+              const after = await this.ports.frame(sessionId);
+              if (after === undefined || !ownerCommandPrompt(after, current)) return false;
               return (await checked()) !== undefined;
             },
           };

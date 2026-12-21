@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { MINTED_ECHO_MASK, secretMask, type SecretName } from '@ferretry/core-vault/contract';
 import {
   CommandOverrules,
   type CommandRefusals,
@@ -30,6 +31,7 @@ function fixture() {
     mask: async command => command.replaceAll('PRIVATE', '[masked]'),
     tell: async (_ferret, note) => {
       notes.push(note);
+      return true;
     },
   };
   const service = new CommandOverrules(ports);
@@ -79,6 +81,7 @@ test('allowing a refusal saves one permission before the masked ordinary-mailbox
     expect(ferret).toBe('ferret-1');
     expect(text).toContain('Run exactly this again, once.');
     expect(text).not.toContain('SECRET');
+    return true;
   };
   await f.service.allow(id);
   expect((await f.service.list())[0]?.state).toBe('allowed');
@@ -291,10 +294,15 @@ test('the route result is the Mailbox own: a note that failed keeps the grant an
   const id = (await f.remember())!;
   let fail = true;
   const sends: string[] = [];
-  f.ports.tell = async (_ferret, text, refusal) => {
+  const agains: boolean[] = [];
+  f.ports.tell = async (_ferret, text, refusal, again) => {
     sends.push(refusal);
-    if (!text.includes('until') || !text.includes('If you were restarted, ask again')) throw new Error('note');
-    if (fail) throw new Error('queue down');
+    agains.push(again);
+    // An absolute expiry, only for this run, and a restart means ask again.
+    if (!text.includes('before 2027-01-') || !text.includes('only for this run of you') || !text.includes('ask again'))
+      throw new Error('note');
+    if (fail) return false;
+    return true;
   };
   const before = f.writes.length;
   expect(await f.service.allow(id)).toEqual({ told: false });
@@ -303,6 +311,7 @@ test('the route result is the Mailbox own: a note that failed keeps the grant an
   expect(await f.service.allow(id)).toEqual({ told: true });
   expect(f.writes.length).toBe(before + 1);
   expect(sends).toEqual([id, id]);
+  expect(agains).toEqual([false, true]);
   expect(f.rows()[id]!.allowedAt).toBe(1_800_000_000_000);
 });
 
@@ -365,4 +374,63 @@ test('receipts are bounded in bytes as well as in rows', async () => {
   const f = fixture();
   expect(await f.service.remember('ferret-1', 'launch-1', 'x'.repeat(600 * 1024))).toBeUndefined();
   expect(f.rows()).toEqual({});
+});
+
+test('a Mailbox that throws is told:false, never a thrown error and never a second grant', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  f.ports.tell = async () => {
+    throw new Error('queue down');
+  };
+  expect(await f.service.allow(id)).toEqual({ told: false });
+  expect((await f.service.list())[0]?.state).toBe('allowed');
+});
+
+test('a launch announced while the refusal is being written leaves it shown and never allowable', async () => {
+  const f = fixture();
+  const save = f.ports.store.write;
+  f.ports.store.write = async rows => {
+    await save(rows);
+    f.service.dropFerret('ferret-1');
+  };
+  const id = (await f.remember())!;
+  expect(f.rows()[id]!.state).toBe('refused');
+  await expect(f.service.allow(id)).rejects.toThrow('gone');
+  expect((await f.service.list())[0]?.state).toBe('expired');
+});
+
+test('every marker the Vault writes, from its own constants, hides a command', async () => {
+  const f = fixture();
+  for (const text of [`echo ${secretMask('TOKEN' as SecretName)}`, `echo ${MINTED_ECHO_MASK}`, 'echo abc…[cut]']) {
+    const id = (await f.service.remember('ferret-1', 'launch-1', text))!;
+    expect(f.rows()[id]!.state).toBe('masked');
+  }
+});
+
+test('the secure-copy and every Vault marker hide a command and its pane', async () => {
+  const f = fixture();
+  for (const text of [
+    'echo [sealed:copy1]',
+    'echo [hidden: part of a value typed here is on this line]',
+    'echo [redacted:input !A7]',
+  ]) {
+    const id = (await f.service.remember('ferret-1', 'launch-1', text))!;
+    expect(f.rows()[id]!.state).toBe('masked');
+  }
+});
+
+test('the in-memory maps are pruned with the stored rows, and stay under the cap through repeated retention cycles', async () => {
+  const f = fixture();
+  const open = () => {
+    const held = f.service as unknown as { eligible: Map<string, unknown>; grants: Map<string, unknown> };
+    return held.eligible.size + held.grants.size;
+  };
+  for (let cycle = 0; cycle < 6; cycle++) {
+    const id = (await f.remember())!;
+    if (cycle % 2 === 0) await f.service.allow(id);
+    f.advance(3 * DAY);
+    await f.remember();
+    expect(open()).toBeLessThanOrEqual(2);
+  }
+  expect(Object.keys(f.rows()).length).toBeLessThanOrEqual(2);
 });

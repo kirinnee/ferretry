@@ -212,9 +212,10 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       setup.beforeKey?.(setup);
       keys.push(only);
       // As Ferrets' conditional key: the launch must still be the judged one and the caller's check must say yes.
-      if (only !== undefined && (only.launch !== setup.launch || !(await only.confirm()))) return false;
+      if (only !== undefined && only.launch !== setup.launch) return false;
       const live = currentFrame();
       if (live === undefined || !stillOn(live)) return false;
+      if (only !== undefined && !(await only.confirm())) return false;
       pressed.push(key);
       if (!setup.stuck) setup.gone = true;
       return true;
@@ -1993,6 +1994,40 @@ describe('owner command permission bound to one live prompt', () => {
     should(await remembered({})).eql([false]);
     should(await remembered({ layout: command => paneOf(command, { above: 'token [redacted:TOKEN]' }) })).eql([true]);
     should(await remembered({ command: 'rm -rf [redacted]' })).eql([true]);
+  });
+
+  it('presses nothing on an owner allowance when the header or its rule is not unique', async () => {
+    for (const above of [
+      '────────────────────────────────────────────────────────────────────────\n Bash command',
+      'Bash command',
+    ]) {
+      const run = allowed({ layout: command => paneOf(command, { above }) });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql([]);
+    }
+  });
+
+  it('presses nothing when the pane changes between the spend and the key, and the spend comes before that look', async () => {
+    const order: string[] = [];
+    let run: ReturnType<typeof allowed>;
+    run = allowed(
+      {},
+      {
+        overrule: {
+          pressed: async () => undefined,
+          matching: async () => 'receipt-1',
+          take: async () => {
+            order.push('take');
+            run.setup.cursor = 2;
+            return true;
+          },
+          remember: async () => {},
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(order).eql(['take']);
+    should(run.pressed).eql([]);
   });
 
   it('presses nothing on an owner allowance when the pane now holds a mask marker', async () => {
