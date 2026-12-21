@@ -121,7 +121,7 @@ export function SideTabRow({
       data-phone-tab-row=""
       data-tab-orientation={orientation}
     >
-      <div className={vertical ? 'relative flex min-h-0 flex-1 flex-col' : 'relative flex min-w-0 items-center'}>
+      <div className={vertical ? 'relative flex min-h-0 flex-1 flex-col' : 'relative flex min-w-0 items-center px-1'}>
         <div
           role="tablist"
           aria-label={label}

@@ -500,8 +500,9 @@ export function ContextMenu({
           left: (position?.left ?? anchor.x) - frame.x,
           top: (position?.top ?? anchor.y) - frame.y,
           visibility: positioned ? 'visible' : 'hidden',
-          // A long menu (every panel of a ferret) scrolls inside itself rather than running off a phone's screen.
-          maxHeight: 'calc(100dvh - 16px)',
+          // A long menu (every panel of a ferret) scrolls inside itself rather than running off a phone's screen, and takes the room
+          // below its trigger (never less than half the screen) instead of flipping up over the button that opened it.
+          maxHeight: `min(calc(100dvh - 16px), max(50dvh, calc(100dvh - ${Math.round(anchorY)}px - 16px)))`,
         }}
         className="kt-popover fixed z-50 min-w-[196px] max-w-[min(280px,calc(100vw-16px))] overflow-y-auto overflow-x-hidden p-1 font-ui"
       >
