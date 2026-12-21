@@ -39,7 +39,7 @@ function CallReader({ board, ferretId, chat }: CallReaderProps) {
   return null;
 }
 
-export const FERRET_GONE_SENTENCE = 'This ferret is gone, so the call ended.';
+const FERRET_GONE_SENTENCE = 'This ferret is gone, so the call ended.';
 
 export interface VoiceCallProps {
   readonly board: CallBoard;
