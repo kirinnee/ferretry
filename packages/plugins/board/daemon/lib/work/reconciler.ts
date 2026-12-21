@@ -254,6 +254,7 @@ export class Reconciler {
           wanted: taken || (await this.wantsReplacement(task, live)),
           ferret,
           blocker,
+          taken,
         };
       }
       case 'continue': {
@@ -413,7 +414,8 @@ export class Reconciler {
           await this.close(task, intent, { kind: 'refused', code: step.code, why: step.why, after: 0 }, tally);
           return 'stop';
         case 'giveUp':
-          if (intent.kind === 'continue') await this.release(task, intent, tally);
+          // a release the switch held back keeps the intent open: it is made, then the intent closes, once dispatch is on again
+          if (intent.kind === 'continue' && (await this.release(task, intent, tally)) === 'held') return 'stop';
           await this.close(task, intent, { kind: 'gave-up', why: step.why }, tally);
           return 'stop';
         case 'close':
@@ -434,11 +436,13 @@ export class Reconciler {
    * deadline) and the carrier (live and holding nothing else), and then, with no await left, the switch and the work config. The effect is the
    * very next thing the caller does. An undo and a cancel never come here: they only take back.
    */
-  private async admit(task: WorkTask, intent: WorkIntent, step: Step): Promise<boolean> {
+  private async admit(task: WorkTask, intent: WorkIntent, step: Step, holder?: string): Promise<boolean> {
     const fresh = await this.ports.task(task.id);
     if (fresh === undefined || !isWorkTask(fresh)) return false;
     const held = fresh.work.intent;
     if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return false;
+    // a stop of the holder only stops the ferret that STILL holds the failed task (a person may have reassigned it since)
+    if (holder !== undefined && fresh.assignee !== holder) return false;
     if (intent.kind === 'stop' ? fresh.work.stage !== 'failed' : !this.readyRow(fresh)) return false;
     if (step.step === 'send' || step.step === 'retry') {
       const carrier = intent.ferret;
@@ -446,6 +450,16 @@ export class Reconciler {
       if (!(await this.ports.idleEverywhere(carrier, task.id))) return false;
     }
     return this.ports.enabled() && (intent.kind === 'stop' || configDigestOf(this.ports.work()) === intent.config);
+  }
+
+  /** Records the ferret a launch named in the task's own durable record of what the scheduler launched, while the start's intent is still the open one. */
+  private async remember(task: WorkTask, intent: WorkIntent, ferret: string): Promise<void> {
+    await this.write(task.id, current => {
+      const held = current.work.intent;
+      if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return undefined;
+      const helpers = [...new Set([...(current.work.helpers ?? []), ferret])].slice(-MAX_HELPERS);
+      return { ...current, work: { ...current.work, helpers } } as WorkTask;
+    });
   }
 
   /** `startHelper(key)`: idempotent by key, so a replay after a crash is the same ferret. */
@@ -461,7 +475,12 @@ export class Reconciler {
       lead,
       key: intent.key,
     });
-    if (started.ok) return 'again';
+    if (started.ok) {
+      // The launch is durable from here: the board's own record names the ferret before the commit, so a crash between the two still names it
+      // beyond the seven days Ferrets keeps the reservation.
+      await this.remember(task, intent, started.value);
+      return 'again';
+    }
     this.ports.diagnostics.warn(`no ferret was started for &${task.id}: ${started.error}`);
     await this.paced(task, intent);
     return 'stop';
@@ -557,11 +576,13 @@ export class Reconciler {
     const lead = intent.ferret ?? (await this.ports.leadOf(task));
     if (lead === undefined) return 'stop';
     if (!(await this.admit(task, intent, step))) return 'stop';
+    // WRITE-AHEAD: the try is counted and the next one paced BEFORE the resume, so a crash after it, and a lead that ends again, is one resume
+    // within the window, never two (Ferrets' resume takes no request id; a resume of a lead that is already running relaunches nothing).
+    if (!(await this.paced(task, intent))) return 'stop';
     const resumed = await this.ports.ferrets.resume(lead, leadHandOver(task));
     if (!resumed.ok)
       this.ports.diagnostics.warn(`the lead ${lead} of &${task.id} could not be resumed: ${resumed.error}`);
     else tally.resumed.push({ task: task.id, ferret: lead });
-    await this.paced(task, intent);
     return 'stop';
   }
 
@@ -575,15 +596,28 @@ export class Reconciler {
   ): Promise<Went> {
     const holder = task.assignee;
     if (holder === null || !live.has(holder)) return 'again';
-    if (!(await this.admit(task, intent, step))) return 'stop';
+    // The rounds are a different effect from the helper and are ordered stopped FIRST and on their own: a helper that refuses to stop, or a stop that
+    // throws, never suppresses or paces away the order (and an order that throws never keeps the helper alive). Each failure is paced by the same
+    // intent, and the next tick tries both again (the taker stops only the active run it finds, so an order twice is harmless).
+    let failure: unknown;
+    if (isOrderedKind(task.work.kind) && this.ports.takers().length > 0) {
+      try {
+        if ((await this.order(task, intent, step, tally, false, false)) === 'stop') return 'stop';
+      } catch (error) {
+        failure = error;
+      }
+    }
+    // The holder is read again with the task, after the last await: a person may have reassigned the failed task since.
+    if (!(await this.admit(task, intent, step, holder))) return 'stop';
     const why = `${formatTaskRef({ id: task.id })} failed: its deadline passed`;
-    await this.ports.ferrets.stop(holder, 'polite', why);
-    tally.stopped.push({ task: task.id, ferret: holder, why });
-    tally.freed = true;
-    // The stop is asynchronous, but the rounds are a different effect: they are ordered stopped NOW (the taker is idempotent by the intent's key,
-    // so the order that closes the intent once the helper is gone is a no-op), and only the look at the helper is paced.
-    if (isOrderedKind(task.work.kind) && this.ports.takers().length > 0)
-      await this.order(task, intent, step, tally, false, false);
+    try {
+      await this.ports.ferrets.stop(holder, 'polite', why);
+      tally.stopped.push({ task: task.id, ferret: holder, why });
+      tally.freed = true;
+    } catch (error) {
+      failure ??= error;
+    }
+    if (failure !== undefined) throw failure;
     await this.paced(task, intent);
     return 'stop';
   }
@@ -611,7 +645,9 @@ export class Reconciler {
       why: `${formatTaskRef({ id: task.id })} failed: its deadline passed`,
     };
     const end = async (): Promise<Went> => {
-      if (!finish) return 'stop';
+      if (!finish) return 'again';
+      // the lead is told only while dispatch is on; a held tell keeps the stop open for the next tick
+      if (tell && !this.ports.enabled()) return 'stop';
       if (tell) await this.notify(task, intent);
       await this.close(task, intent, { kind: 'done' }, tally);
       return 'stop';
@@ -652,14 +688,17 @@ export class Reconciler {
   }
 
   /** A hand-over given up on: its carrier is released when it holds nothing else, so the slot frees and the step can start a new helper. */
-  private async release(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<void> {
+  private async release(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<'done' | 'held'> {
     const carrier = intent.ferret;
-    if (carrier === undefined || !(await this.ports.live()).has(carrier)) return;
-    if (carrier === (await this.ports.leadOf(task)) || !(await this.ports.ferrets.isHelper(carrier))) return;
-    if (!(await this.ports.idleEverywhere(carrier, task.id))) return;
+    if (carrier === undefined || !(await this.ports.live()).has(carrier)) return 'done';
+    if (carrier === (await this.ports.leadOf(task)) || !(await this.ports.ferrets.isHelper(carrier))) return 'done';
+    if (!(await this.ports.idleEverywhere(carrier, task.id))) return 'done';
+    // The switch is read AGAIN after the last await, right before the stop: a ferret nobody launched is never stopped under a switch that went off.
+    if (!this.ports.enabled()) return 'held';
     const why = 'the unit hand-over could not be delivered after retries';
     await this.ports.ferrets.stop(carrier, 'polite', why);
     tally.stopped.push({ task: task.id, ferret: carrier, why });
+    return 'done';
   }
 
   // ── writes ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -693,10 +732,10 @@ export class Reconciler {
   }
 
   /** One paced attempt: the try is counted and the next one waits (backing off). Never touches the Mailbox's own attempts. */
-  private async paced(task: WorkTask, intent: WorkIntent): Promise<void> {
+  private async paced(task: WorkTask, intent: WorkIntent): Promise<boolean> {
     const attempt = intent.attempt + 1;
     const nextAt = new Date(Date.parse(this.ports.now()) + backoffMs(attempt)).toISOString();
-    await this.write(task.id, current => {
+    return await this.write(task.id, current => {
       const held = current.work.intent;
       if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return undefined;
       return { ...current, work: { ...current.work, intent: { ...held, attempt, nextAt } } } as WorkTask;
@@ -781,6 +820,8 @@ const namedBy = (
     if (!isWorkTask(task) || !isOpen(task.work.intent)) continue;
     keys.add(task.work.intent.key);
     if (task.work.intent.ferret !== undefined) ferrets.add(task.work.intent.ferret);
+    // a start that is still open owns what its launch recorded, whether or not Ferrets still keeps the reservation of its key
+    if (task.work.intent.kind === 'start') for (const ferret of task.work.helpers ?? []) ferrets.add(ferret);
   }
   return { keys, ferrets };
 };
