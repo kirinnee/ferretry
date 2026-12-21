@@ -190,10 +190,16 @@ export function TranscriptWindow({
     viewport.addEventListener('focusin', scroll);
     viewport.addEventListener('focusout', scroll);
     window.addEventListener('blur', blur);
-    const mutations = new MutationObserver(scroll);
+    const mutations = new MutationObserver(() => {
+      // A worker can replace a row's plain text between parent commits. Pin in this microtask,
+      // before the next frame; waiting for range work or resize delivery leaves the old bottom.
+      onLayout();
+      scroll();
+    });
     mutations.observe(viewport, {
       subtree: true,
       childList: true,
+      characterData: true,
       attributes: true,
       attributeFilter: ['open', 'aria-expanded', 'data-state'],
     });
@@ -211,7 +217,7 @@ export function TranscriptWindow({
       mutations.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [onLayout]);
   const output = [];
   let space = 0,
     spaceKey = '',

@@ -234,7 +234,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const mark = (): void => {
       intentAt.current = performance.now();
     };
-    const down = (): void => {
+    const down = (event: Event): void => {
+      if (!(event.target instanceof Node) || !element.contains(event.target)) return;
       pointerHeld.current = true;
       mark();
     };
@@ -258,15 +259,18 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
     };
     const passive = { passive: true } as const;
+    const capture = { passive: true, capture: true } as const;
     const presses = ['touchstart', 'pointerdown'] as const;
     const moves = ['wheel', 'touchmove'] as const;
     const releases = ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'blur'] as const;
-    for (const type of presses) element.addEventListener(type, down, passive);
+    // A descendant's capture handler can commit layout before the event reaches this viewport.
+    // Latch at the window first, so that commit cannot pin under the reader's finger.
+    for (const type of presses) view.addEventListener(type, down, capture);
     for (const type of moves) element.addEventListener(type, mark, passive);
     for (const type of releases) view.addEventListener(type, up, passive);
     view.addEventListener('keydown', key, passive);
     return () => {
-      for (const type of presses) element.removeEventListener(type, down);
+      for (const type of presses) view.removeEventListener(type, down, true);
       for (const type of moves) element.removeEventListener(type, mark);
       for (const type of releases) view.removeEventListener(type, up);
       view.removeEventListener('keydown', key);
