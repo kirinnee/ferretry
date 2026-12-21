@@ -263,7 +263,7 @@ describe('a conflict that stops CI', () => {
     },
   ];
   const mine = async (w: ReturnType<typeof world>, ferret: string) =>
-    (await w.typedTo(ferret)).filter(text => text.includes('conflicts with its base'));
+    (await w.typedTo(ferret)).filter(text => /conflicts? with its base/u.test(text));
 
   it('should have the builder told to merge the base within one sweep, once, across a restart, and the lead left out of it', async () => {
     const w = world({ answers });
