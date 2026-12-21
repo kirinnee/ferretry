@@ -134,6 +134,9 @@ export class TranscriptFiles {
     held.records.push(...records);
     held.bytes += added;
     held.drained ??= Promise.withResolvers<void>();
+    // A retry is already waiting for this file: it takes these records in order when it runs. An ordinary append makes no try of its
+    // own (it would race the timer and start a second one).
+    if (held.retry !== undefined) return this.#chains.get(name) ?? Promise.resolve();
     return this.#flush(name);
   }
 
@@ -175,6 +178,7 @@ export class TranscriptFiles {
 
   async #drain(name: string): Promise<void> {
     const held = this.#holdOf(name);
+    held.retry?.();
     held.retry = undefined;
     while (held.records.length > 0 && !this.#stopped) {
       const first = held.records[0] as AcpRecord;
@@ -198,14 +202,12 @@ export class TranscriptFiles {
       if (failure !== undefined) {
         held.reason = failure;
         held.tries += 1;
-        if (held.tries >= (this.retry.maxTries ?? MAX_TRIES)) {
+        // The gap is never given up: it is what says what was lost, so it keeps its counts and the failure stays until it is written.
+        if (record.kind !== 'gap' && held.tries >= (this.retry.maxTries ?? MAX_TRIES)) {
           // This record will not go in: it is given up, said as a gap, and the next one gets its own tries.
           held.records.shift();
-          if (record.kind === 'gap') held.gap = undefined;
-          else {
-            held.bytes -= sizeOf(record);
-            this.#giveUp(held, 1, sizeOf(record), record.at);
-          }
+          held.bytes -= sizeOf(record);
+          this.#giveUp(held, 1, sizeOf(record), record.at);
           held.tries = 0;
           continue;
         }
@@ -226,7 +228,7 @@ export class TranscriptFiles {
       held.tries = 0;
       held.reason = undefined;
     }
-    held.reason = undefined;
+    if (held.records.length === 0) held.reason = undefined;
     held.drained?.resolve();
     held.drained = undefined;
   }

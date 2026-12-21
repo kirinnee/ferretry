@@ -110,3 +110,91 @@ describe('a record the runner cannot write is held and tried again, never lost w
     expect(files.failing('f')).toBeUndefined();
   });
 });
+
+/** A clock the test turns by hand: every pause asked for is kept, and `fire` runs the oldest one still live. */
+function timers() {
+  const asked: { run: () => void; live: boolean }[] = [];
+  return {
+    asked,
+    after: (_ms: number, run: () => void) => {
+      const timer = { run, live: true };
+      asked.push(timer);
+      return () => {
+        timer.live = false;
+      };
+    },
+    live: () => asked.filter(timer => timer.live).length,
+    fire: () => {
+      const next = asked.find(timer => timer.live);
+      if (next === undefined) throw new Error('no timer is waiting');
+      next.live = false;
+      next.run();
+    },
+  };
+}
+const idle = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 1));
+};
+
+describe('one retry timer per file, and a gap that cannot be written is not forgotten', () => {
+  test('ordinary appends while a retry waits start no second timer and make no extra try', async () => {
+    const { written, control, state } = disk();
+    let tries = 0;
+    const counting = {
+      ...state,
+      append: async (file: unknown, entry: AcpRecord) => {
+        tries += 1;
+        return await (state.append as unknown as (...args: unknown[]) => Promise<void>)(file, entry);
+      },
+    } as unknown as StatePort;
+    const clock = timers();
+    const files = new TranscriptFiles(counting, plain, { after: clock.after, delaysMs: [5] });
+    control.refusing = true;
+    await files.append('f', [said('one')]);
+    expect(clock.live()).toBe(1);
+    const before = tries;
+    await files.append('f', [said('two')]);
+    await files.append('f', [said('three')]);
+    await idle();
+    // The records wait behind the timer: no write was tried for them and there is still exactly ONE timer.
+    expect(tries).toBe(before);
+    expect(clock.live()).toBe(1);
+    control.refusing = false;
+    clock.fire();
+    await until(() => written.length === 3);
+    expect(written.map(record => (record as { text: string }).text)).toEqual(['one', 'two', 'three']);
+    expect(clock.live()).toBe(0);
+  });
+
+  test('a gap that exhausts its tries keeps its counts and the failure status until a gap write succeeds', async () => {
+    const { written, control, state } = disk();
+    const clock = timers();
+    const files = new TranscriptFiles(state, plain, {
+      after: clock.after,
+      delaysMs: [5],
+      maxTries: 2,
+      maxHeldBytes: 50,
+    });
+    control.refusing = true;
+    control.code = 'ENOSPC';
+    await files.append('f', [said('first')]);
+    // Over the hold: counted in the one gap that waits behind it.
+    await files.append('f', [said('x'.repeat(100))]);
+    // The first record, then the gap, each run through their tries while the disk refuses.
+    for (let turn = 0; turn < 8; turn += 1) {
+      if (clock.live() === 0) break;
+      clock.fire();
+      await idle();
+    }
+    expect(files.failing('f')).toBe('ENOSPC');
+    control.refusing = false;
+    for (let turn = 0; turn < 4 && written.length < 2; turn += 1) {
+      if (clock.live() > 0) clock.fire();
+      await idle();
+    }
+    const gap = written.find(record => record.kind === 'gap') as Extract<AcpRecord, { kind: 'gap' }> | undefined;
+    expect(gap?.missing).toBeGreaterThanOrEqual(1);
+    await files.settled('f');
+    expect(files.failing('f')).toBeUndefined();
+  });
+});
