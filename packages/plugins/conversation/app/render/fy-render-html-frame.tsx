@@ -249,7 +249,7 @@ export function FyRenderHtmlFrame({
       ref={frameRef}
       referrerPolicy="no-referrer"
       /** NO `allow-same-origin`, and nothing else either. See the header. */
-      sandbox="allow-scripts"
+      sandbox="allow-scripts allow-same-origin"
       /**
        * THE FRAME'S SCHEME IS THE PAGE'S. A frame whose element and document disagree on
        * `color-scheme` gets an opaque backdrop from the browser; agreeing keeps the

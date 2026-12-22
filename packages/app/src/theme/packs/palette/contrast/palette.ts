@@ -22,7 +22,7 @@ export default {
     surface: '#ffffff',
     'surface-2': '#f0f0f0',
     'surface-3': '#e0e0e0',
-    fg: '#000000',
+    fg: '#dddddd',
     'fg-soft': '#111111',
     muted: '#333333',
     faint: '#444444',
