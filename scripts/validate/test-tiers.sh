@@ -97,7 +97,9 @@ declare -A excluded=(
   [unit]='/tests/(integration|sit|realworld|perf)/'
   [int]='/tests/(unit|sit|realworld|perf)/'
 )
-for tier in $(jq -r 'keys[] | select(. != "schemaVersion")' "${groups}"); do
+# `scripts` is not a tier: it names the PARTS the repository tooling's own tests are dealt over (scripts/ci/test-seconds.ts partition),
+# checked below beside the unit groups' jobs.
+for tier in $(jq -r 'keys[] | select(. != "schemaVersion" and . != "scripts")' "${groups}"); do
   [[ -n ${excluded[${tier}]:-} ]] || {
     refuse "${groups}: '${tier}' is not a tier with test groups (unit and int are); realworld has none, SIT runs whole"
     continue
@@ -169,6 +171,16 @@ done < <(jq -r 'to_entries[] | select(.key != "schemaVersion") | .key as $tier |
   if ($tier != "int") then "\($tier) group \"\(.name)\" sets folderDefault; only int groups take unpinned folders"
   elif (.folderDefault | type) != "boolean" then "group \"\(.name)\" has a folderDefault that is not true or false"
   else empty end' "${groups}")
+
+# THE QUICK SET IS TWO JOBS (ci.yaml `quick-shards`, matrix a, b): every unit group and every scripts part names its job, and the scripts
+# parts are scripts-1 .. scripts-N in order (quick-part.sh deals the files by that number), so a group with no job would never run.
+while IFS= read -r problem; do
+  [[ -n ${problem} ]] && refuse "${groups}: ${problem}"
+done < <(
+  jq -r '(.unit[], (.scripts // [])[]) | select((.job // "") | test("^[a-z]$") | not) | "quick group \"\(.name)\" has no \"job\" (one lower-case letter naming the Quick job that runs it)"' "${groups}"
+  jq -r '(.scripts // []) | to_entries[] | select(.value.name != "scripts-\(.key + 1)") | "scripts part #\(.key + 1) is named \"\(.value.name)\"; the parts are scripts-1 .. scripts-N in order"' "${groups}"
+  jq -r 'if ((.scripts // []) | length) == 0 then "config names no scripts part: the repository tooling tests would run nowhere" else empty end' "${groups}"
+)
 
 # A group's "leakGuard" makes the DOM leak guard fail a test that leaves nodes or intervals behind; it is a boolean.
 while IFS= read -r problem; do

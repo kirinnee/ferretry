@@ -23,10 +23,10 @@ name: Integration (5.0-after)
 # same fail-closed table as scripts/ci/proof-reuse.sh on main) skips the set when the push's tree equals the one a green train
 # proved; any doubt (a hand push, a hotfix that moved the base, a missing or red status, an API error) runs the window gate as
 # before. A proof-skipped run never takes the 2 h slot (its judge is skipped), so the next push is judged on its own. The Guard
-# re-reads the cited run and the preview may build from the proved tree. Saves ~560 unit-min per landing (two 8x16 parts of ~35 min).
+# re-reads the cited run and the preview may build from the proved tree. Saves ~420 unit-min per landing (four 8x16 parts of ~13 min).
 #
-# WHAT A RUN COSTS. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min
-# wall, 60 min ceiling), ~35 min per part, ~1.2 runner-hours a run. A job's concurrency group holds one running and one
+# WHAT A RUN COSTS. The full set is 24 groups of ~600 s in four 8x16 jobs (it was ten groups of ~1.8k s in two, ~35-47 min a part), ~13 min
+# per part, ~0.9 runner-hours a run. A job's concurrency group holds one running and one
 # waiting run, so a newer push replaces the waiting one (that older push then reads "cancelled", never green, and `verdict`
 # calls it "superseded by run N": neutral, exit 0, no issue, because a newer run of this workflow on the branch exists and no
 # file had started; a cancel with no newer run stays red); the 2 h window caps it at 12 runs a day (<= ~14
@@ -106,12 +106,11 @@ jobs:
           FY_NIGHTLY_GATE_INPUT: ${{ inputs.gate }}
           FY_NIGHTLY_GATE_HOURS: 2
 
-  # THE INTEGRATION SET: a matrix of two 8x16 jobs (`part`: a, b), each running the five groups of config/test-groups.json whose
-  # `job` is its part (integration.sh shards <part>), then one judge job. Ten groups of ~1.8k s of test time instead of six of
-  # 2.6-3.1k s (3.5k s under load, dispatch run 48618228003 hit the 60-minute cap at 60m13s): each part is ~35 min including
-  # ~65 s of setup, 40 % under the cap, on the SAME 8x16 shape and the same five-or-six streams of memory per runner. Two runs
-  # never overlap per part and a waiting one is never cancelled by the next push. The measured set is in docs/standards/ci-cd
-  # ("Why the integration set is ten shards in two jobs").
+  # THE INTEGRATION SET: a matrix of four 8x16 jobs (`part`: a, b, c, d), each running the six groups of config/test-groups.json whose
+  # `job` is its part (integration.sh shards <part>), then one judge job. 24 groups of ~600 s of test time (group-files.sh fails a group
+  # over 780 s): each part is ~13 min including ~65 s of setup, on the SAME 8x16 shape and the same six streams of memory per runner.
+  # Two runs never overlap per part and a waiting one is never cancelled by the next push. The measured set is in docs/standards/ci-cd
+  # ("Why the integration set is 24 groups in four parts").
   int-shards:
     name: Integration Shards (${{ matrix.part }})
     needs: gate
@@ -125,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [a, b]
+        part: [a, b, c, d]
     # The runner shape of ci.yaml's `int-shards` job.
     runs-on:
       [
@@ -143,10 +142,9 @@ jobs:
       - name: Choose where the test homes live
         run: ./scripts/ci/test-tmp-base.sh
       - name: Run this part's integration groups
-        # Same stream limit as ci.yaml's shards: part b's memory-heavy chunks were OOM-killed (exit 137) here at 5e049a813b
-        # (run 50827021579) while ci.yaml, already limited, passed the same tree.
+        # Six streams in every part, as ci.yaml's shards: the ferrets package is split over three groups in three parts, so no part holds the 5.4 GB chunk that OOM-killed part b.
         env:
-          FY_INT_MAX_STREAMS: ${{ matrix.part == 'b' && '3' || '6' }}
+          FY_INT_MAX_STREAMS: '6'
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()
@@ -169,7 +167,7 @@ jobs:
           if-no-files-found: warn
 
   # THE JUDGE, named "Integration Tests" because that is the job the gate, the guard and the verdict read from a run (a covering
-  # run's conclusion is THIS job's). It runs the 100% ledger, the guarantee proof and the parity ticks over every group of both
+  # run's conclusion is THIS job's). It runs the 100% ledger, the guarantee proof and the parity ticks over every group of all four
   # parts, and it is red when a part was (a part that timed out or was cancelled is red here, never "skipped").
   int:
     name: Integration Tests
@@ -184,7 +182,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
-      - name: Download both parts' coverage
+      - name: Download every part's coverage
         if: ${{ needs.int-shards.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

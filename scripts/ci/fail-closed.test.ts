@@ -30,9 +30,12 @@ const repo = (): string => {
     'scripts/ci/test.sh',
     'scripts/ci/group-files.sh',
     'scripts/ci/test-group-owners.ts',
+    'scripts/ci/test-seconds.ts',
     'scripts/ci/scope.ts',
   ])
     put(root, path, spawnSync('cat', [join(SCRIPTS, '..', path)], { encoding: 'utf8' }).stdout, true);
+  // group-files.sh holds a group to its measured seconds: an empty table weighs every file nothing.
+  put(root, 'config/test-seconds.tsv', '# empty\n');
   return root;
 };
 const run = (root: string, args: string[], env: Record<string, string> = {}) => {

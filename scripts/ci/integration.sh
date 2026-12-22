@@ -85,6 +85,9 @@ sample_memory() {
         line = ""; for (g in tree) line = line (line == "" ? "" : ",") g ":" int(tree[g] / 1024) "/" int(runner[g] / 1024)
         printf "\tgroups=%s", line
       }'
+    # What the job's memory cgroup holds right now (anonymous memory and page cache): the number an 8x16's kill is decided by, where the
+    # per-group RSS sums above double-count the pages their Chromes share (scripts/ci/int-memory.ts reads both).
+    printf '\tcgroup_mb=%s' "$(awk '{ print int($1 / 1048576) }' "/sys/fs/cgroup${cgroup}/memory.current" 2>/dev/null || echo '?')"
     echo
     sleep 15
   done
