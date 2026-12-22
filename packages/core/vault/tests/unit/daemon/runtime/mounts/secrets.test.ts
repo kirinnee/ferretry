@@ -1520,7 +1520,7 @@ describe('the secret routes: copying accounts is the owner’s act (copy-account
     seal: async (_ask, sealer) => await sealer.seal(new TextEncoder().encode(MARKER)),
     file: async (_opened, ask) => ({ imported: [...ask.ids], skipped: [] }),
   };
-  const SUBJECT = /^cpa_[0-9a-f]{24}$/u;
+  const SUBJECT = /^cpa_[0-9a-f]{64}$/u;
 
   type Standing = ReturnType<typeof ownerStanding>;
   type Claim = NonNullable<Standing['claimFreshStepUp']>;

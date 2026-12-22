@@ -136,14 +136,17 @@ describe('policy vocabulary', () => {
     expect(subject.safeParse('imp_0123456789abcdef0123456').success).toBe(false);
     expect(subject.safeParse('ad_0123456789abcdef01234567').success).toBe(false);
   });
-  test('a copy of accounts to another machine is an every-caller act that no build skips, bound to cpa_ and 24 hex digits', () => {
+  test('a copy of accounts to another machine is an every-caller act that no build skips, bound to cpa_ and a whole SHA-256', () => {
     expect(StepUpActSchema.parse('copy-accounts')).toBe(STEP_UP_ACTS.copyAccounts);
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.copyAccounts)).toBe(false);
     expect(stepUpReturnsValue(STEP_UP_ACTS.copyAccounts)).toBe(true);
     expect(stepUpKeepsProof(STEP_UP_ACTS.copyAccounts)).toBe(false);
     const subject = STEP_UP_SUBJECTS['copy-accounts'];
-    expect(subject.safeParse('cpa_0123456789abcdef01234567').success).toBe(true);
-    expect(subject.safeParse('cpa_0123456789abcdef0123456').success).toBe(false);
+    const whole = '0123456789abcdef'.repeat(4);
+    expect(subject.safeParse(`cpa_${whole}`).success).toBe(true);
+    expect(subject.safeParse(`cpa_${whole.slice(1)}`).success).toBe(false);
+    // A shortened digest is refused: a crooked target could search for two copies that share one.
+    expect(subject.safeParse('cpa_0123456789abcdef01234567').success).toBe(false);
     expect(subject.safeParse('imp_0123456789abcdef01234567').success).toBe(false);
   });
   test('ferret relocation is a named act the machine itself is never asked for, stamped per machine (lead ruling 2026-12-18)', () => {

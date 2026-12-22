@@ -271,7 +271,7 @@ describe('G105 one prompt, one ceremony', () => {
   for (const [actId, act, subject] of [
     ['reveal-value', STEP_UP_ACTS.revealValue, 'rv_0123456789abcdef01234567'],
     ['export-accounts', STEP_UP_ACTS.exportAccounts, `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
-    ['copy-accounts', STEP_UP_ACTS.copyAccounts, 'cpa_0123456789abcdef01234567'],
+    ['copy-accounts', STEP_UP_ACTS.copyAccounts, `cpa_${'0123456789abcdef'.repeat(4)}`],
   ] as const)
     it(`carries a ${actId} demand through the real gate and ceremony with its exact subject`, async () => {
       const required = spyOn(StepUpGate.prototype, 'require');
@@ -319,7 +319,7 @@ describe('G105 one prompt, one ceremony', () => {
       ['export-accounts', 'rv_0123456789abcdef01234567'],
       ['export-accounts', 'ax_bad'],
       ['copy-accounts', 'imp_0123456789abcdef01234567'],
-      ['import-accounts', 'cpa_0123456789abcdef01234567'],
+      ['import-accounts', `cpa_${'0123456789abcdef'.repeat(4)}`],
       ['add-2fa-key', 'rv_0123456789abcdef01234567'],
       ['approve-sign-in-rule', 'prs_0123456789abcdef01234567'],
       ['show-terminals', 'rv_0123456789abcdef01234567'],

@@ -132,8 +132,9 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
     const stageIds: Record<string, string> = {};
     for (const [act, schema] of Object.entries(STEP_UP_SUBJECTS))
       for (const candidate of [
-        ...['st', 'tps', 'srs', 'prs', 'rv', 'cpa'].map(prefix => `${prefix}_0123456789abcdef01234567`),
+        ...['st', 'tps', 'srs', 'prs', 'rv'].map(prefix => `${prefix}_0123456789abcdef01234567`),
         `ax_${'0123456789abcdef'.repeat(4)}_0123456789abcdef01234567`,
+        `cpa_${'0123456789abcdef'.repeat(4)}`,
       ])
         if (schema.safeParse(candidate).success) stageIds[act] = candidate;
     // The two acts that RETURN a plaintext value are never satisfied without a ceremony, whatever the build (owner rule
