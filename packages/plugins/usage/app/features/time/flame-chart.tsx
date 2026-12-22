@@ -36,7 +36,23 @@ import {
 import { KIND_TONE, KIND_WORD } from './time-model.ts';
 import { useBoxWidth } from './use-box-width.ts';
 
-const GLYPH_PX = 6.6;
+const GLYPH_PX = 7;
+/** What a bar keeps to itself: its 5 px indent, and as much again at the far end. */
+const BAR_PAD_PX = 10;
+/** The word a kind of work keeps when the full one does not fit its bar. */
+const SHORT_WORD: Readonly<Record<string, string>> = {
+  build: 'Build',
+  ci: 'CI',
+  command: 'Cmd',
+  ferret: 'Ferret',
+  idle: 'Idle',
+  model: 'Model',
+  none: 'None',
+  sleep: 'Sleep',
+  you: 'You',
+};
+/** The thinnest a bar is drawn on its own on a phone: a thumb, so a group of thin ones is a target. */
+const PHONE_MIN_PX = 12;
 /** A level of the down layout is at least this wide: a thumb, and room for a label. */
 const COLUMN_MIN_PX = 44;
 const PHONE_BELOW_PX = 560;
@@ -90,16 +106,20 @@ export function findRevealed(tree: FlameTree, key: string): Frame | undefined {
 }
 
 export const labelFor = (frame: Frame, px: number, failed: boolean): string => {
-  const room = Math.floor((px - 8) / GLYPH_PX);
+  const room = Math.floor((px - BAR_PAD_PX) / GLYPH_PX);
   // a turn that is too narrow for its name says only its number ("28", never "Tu…")
   const turn = frame.kind === undefined ? /^Turn (\d+)$/.exec(frame.name) : null;
   if (turn !== null && `${failed ? '✕ ' : ''}${frame.name}`.length > room) {
     const digits = turn[1] as string;
-    return digits.length <= Math.floor((px - 4) / GLYPH_PX) ? digits : '';
+    return digits.length <= Math.floor((px - BAR_PAD_PX) / GLYPH_PX) ? digits : '';
   }
   if (room < 3) return '';
   const full = `${failed ? '✕ ' : ''}${frame.name}`;
-  return full.length <= room ? full : `${full.slice(0, Math.max(1, room - 1))}…`;
+  if (full.length <= room) return full;
+  // a kind of work that does not fit says its short word ("CI", "Sleep", "You") before it says half of its name
+  const short = frame.role === 'kind' && frame.kind !== undefined ? SHORT_WORD[frame.kind] : undefined;
+  if (short !== undefined && `${failed ? '✕ ' : ''}${short}`.length <= room) return `${failed ? '✕ ' : ''}${short}`;
+  return `${full.slice(0, Math.max(1, room - 1))}…`;
 };
 
 export function FlameChart(props: FlameChartProps) {
@@ -136,7 +156,25 @@ export function FlameChart(props: FlameChartProps) {
   const downH = 480;
   const axisPx = down ? downH : Math.max(120, width);
   const axis: Axis = useMemo(() => makeAxis(view.lo, view.hi, tree.cuts, axisPx), [view, tree.cuts, axisPx]);
-  const rects = useMemo(() => layoutFrames(tree, view, axis), [tree, view, axis]);
+  const rects = useMemo(
+    () => layoutFrames(tree, view, axis, phone ? PHONE_MIN_PX : undefined),
+    [tree, view, axis, phone],
+  );
+  // neighbours of a row differ: the shade alternates by place along each level, not by the order the bars were drawn in
+  const shades = useMemo(() => {
+    const along = new Map<number, number>();
+    const out = new Map<string, number>();
+    for (const rect of rects) {
+      const place = along.get(rect.depth) ?? 0;
+      out.set(rect.id, place % 2);
+      along.set(rect.depth, place + 1);
+    }
+    return out;
+  }, [rects]);
+  const kinds = useMemo(
+    () => [...new Set(tree.frames.flatMap(frame => (frame.kind === undefined ? [] : [frame.kind])))],
+    [tree],
+  );
   const found = useMemo(() => searchFrames(tree, query), [tree, query]);
   const byId = useMemo(() => new Map(rects.map(rect => [rect.id, rect])), [rects]);
   const shownLevels = useMemo(() => rects.reduce((most, rect) => Math.max(most, rect.depth + 1), 0), [rects]);
@@ -316,7 +354,7 @@ export function FlameChart(props: FlameChartProps) {
               <rect fill="var(--bg)" fillOpacity="0.55" height="3" width="6" />
             </pattern>
           </defs>
-          {rects.map((rect, index) => {
+          {rects.map(rect => {
             const frame = tree.byId.get(rect.id);
             if (frame === undefined) return null;
             const place = coordinates(rect);
@@ -370,7 +408,9 @@ export function FlameChart(props: FlameChartProps) {
                   height={place.h}
                   rx={3}
                   style={
-                    turn ? undefined : { fill: `color-mix(in srgb, ${tone} ${index % 2 === 0 ? 55 : 42}%, var(--bg))` }
+                    turn
+                      ? undefined
+                      : { fill: `color-mix(in srgb, ${tone} ${shades.get(rect.id) === 0 ? 55 : 42}%, var(--bg))` }
                   }
                   width={place.w}
                 />
@@ -398,6 +438,16 @@ export function FlameChart(props: FlameChartProps) {
           ))}
         </svg>
       </div>
+      {kinds.length === 0 ? null : (
+        <ul aria-label="Colours" className="fy-fl-key" data-flame-key="">
+          {kinds.map(kind => (
+            <li key={kind}>
+              <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: KIND_TONE[kind] }} />
+              <span>{KIND_WORD[kind]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="fy-fl-readout" data-flame-readout="">
         {readout ?? 'Tap a bar to zoom in. Search, or use the arrow keys to walk the bars.'}
       </p>
@@ -406,6 +456,13 @@ export function FlameChart(props: FlameChartProps) {
           {leftOutSentence(tree.leftOutMs, axis.marks.length, axis.unmarked.count)}
         </p>
       ) : null}
+      {axis.marks.length === 0 ? null : (
+        <ul className="fy-fl-marks tm-cap" data-flame-marks="">
+          {axis.marks.map(mark => (
+            <li key={`${String(mark.cut.from)}-${String(mark.cut.to)}`}>Marked: {cutWords(mark.cut)}</li>
+          ))}
+        </ul>
+      )}
       {beside.length === 0 ? null : <Background bars={beside} scope={scope} />}
       <details
         className="fy-fl-table"

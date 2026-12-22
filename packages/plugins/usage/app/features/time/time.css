@@ -669,3 +669,23 @@
 .tm-vt {
   margin-top: var(--gap-sm);
 }
+.fy-fl-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-xs) var(--gap-md);
+  margin: var(--gap-sm) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-fl-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.fy-fl-marks {
+  margin: var(--gap-xs) 0 0;
+  padding: 0;
+  list-style: none;
+}

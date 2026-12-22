@@ -195,6 +195,32 @@ describe('the tree in order', () => {
   });
 });
 
+describe('in order, a call named as its kind says what it ran', () => {
+  it('has gh under Waiting for CI, not Waiting for CI under Waiting for CI', () => {
+    const tree = buildInOrder(
+      [span('ci', 0, 60_000, { turn: 1, tool: 'Bash', target: 'gh', command: 'ci' })],
+      none,
+      whole(60_000),
+    );
+    expect(tree.frames.map(frame => frame.name)).toEqual(['Turn 1', 'Waiting for CI', 'gh']);
+  });
+});
+
+describe('a thumb needs wider bars', () => {
+  it('folds the bars under the given width into one, and draws them apart at the default', () => {
+    const spans = Array.from({ length: 20 }, (_, n) =>
+      span('command', n * 5, n * 5 + 5, { turn: 1, tool: 'Read', target: `f${String(n)}.ts` }),
+    );
+    const tree = buildInOrder(spans, none, whole(100));
+    const axis = makeAxis(0, 100, [], 100);
+    const kinds = (px?: number) => layoutFrames(tree, { lo: 0, hi: 100 }, axis, px).filter(rect => rect.depth === 2);
+    expect(kinds().length).toBe(20);
+    const folded = kinds(12);
+    expect(folded).toHaveLength(1);
+    expect(folded[0]?.folded?.ids).toHaveLength(20);
+  });
+});
+
 describe('the program under what ran', () => {
   const cell = (extra: Record<string, unknown>) => ({
     kind: 'command' as const,
@@ -440,7 +466,7 @@ describe('the layout, the zoom and the search', () => {
     expect(folded?.a1 ?? 0).toBeGreaterThan(folded?.a0 ?? 0);
     expect((folded?.a1 ?? 0) - (folded?.a0 ?? 0)).toBeGreaterThanOrEqual(1);
     expect(foldedReadout(thin, 400, 40, 'the whole time')).toBe(
-      '40 short bars together · 0 s, 1% of the whole time · zoom in to see each one',
+      '40 short bars together · under 1 s, 1% of the whole time · zoom in to see each one',
     );
     // zoomed to them they are drawn on their own
     const near = layoutFrames(thin, { lo: 0, hi: 400 }, makeAxis(0, 400, [], 1_000));

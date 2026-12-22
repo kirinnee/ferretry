@@ -345,3 +345,51 @@ describe('the flame chart on its page: the "+N" bars', () => {
     await view.unmount();
   });
 });
+
+describe('the flame chart on its page: what the reader is told', () => {
+  it('says the commands left in the background only in In order, where that list is', async () => {
+    const many = () => ({ ...timeAnalysis(), besideTotal: 412 });
+    const added = await open(many);
+    expect(added.container.textContent).not.toContain('commands left in the background');
+    await added.view.unmount();
+    timeHow.write('order');
+    const order = await open(many);
+    expect(order.container.textContent).toContain('Showing 1 of 412 commands left in the background');
+    await order.view.unmount();
+  });
+
+  it('says Failures are in In order in Added up, and "Read so far" on a half-read ferret', async () => {
+    const { view, container } = await open(() => ({
+      ...timeAnalysis(),
+      status: 'partial' as const,
+      cut: ['time' as const],
+    }));
+    expect(container.querySelector('[data-flame-whole]')?.textContent).toContain('Failures are in In order.');
+    expect(axisOf(container)).toMatch(/^Read so far/);
+    await view.unmount();
+  });
+
+  it('has one tap to show everything again, and a tick for a command that is off but not in this part', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-reset]')).not.toBeNull();
+    await interact(() => (container.querySelector('[data-flame-command="test"]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-reset]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-filter-button]')?.textContent).toBe('Filter');
+    expect(container.querySelector('[data-flame-reset]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('tells the colours in a key, lists the marked cuts in words, and shades neighbours of a row differently', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    const key = [...container.querySelectorAll('[data-flame-key] li')].map(item => item.textContent);
+    expect(key).toContain('Waiting for CI');
+    expect(container.querySelector('[data-flame-marks]')?.textContent).toMatch(/Marked: .*waiting for you/);
+    const fills = [...container.querySelectorAll<SVGRectElement>('[data-frame*="/k:"] .fy-fl-rect')]
+      .slice(0, 6)
+      .map(node => node.getAttribute('style'));
+    for (let at = 1; at < fills.length; at += 1) expect(fills[at]).not.toBe(fills[at - 1]);
+    await view.unmount();
+  });
+});

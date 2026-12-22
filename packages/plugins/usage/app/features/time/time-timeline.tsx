@@ -20,8 +20,8 @@ import {
   type ZoomTarget,
 } from './flame-model.ts';
 import { useKeptNames } from './use-kept-names.ts';
-import { clockStyle, clockText, formatDuration } from './format.ts';
-import { costTimeline, overviewOf, timeLanes } from './time-model.ts';
+import { clockStyle, clockText } from './format.ts';
+import { costTimeline } from './time-model.ts';
 import type { TimeUnit } from './time-model.ts';
 
 /** The narrowest stretch a zoom reaches on the time axis. */
@@ -91,8 +91,11 @@ export function TimeTimeline({
       clockText(startMs + offset, zone, { seconds, day: dayCrossed(startMs, analysis.wallMs, zone) }),
     [startMs, analysis.wallMs, zone],
   );
-  const time = useMemo(() => timeLanes(picture, clockAt), [picture, clockAt]);
-  const cost = useMemo(() => costTimeline(analysis, clockAt), [analysis, clockAt]);
+  // The old strip chart draws the cost only: Duration is the flame chart, so nothing of it is made on a refresh.
+  const cost = useMemo(
+    () => (unit === 'cost' ? costTimeline(analysis, clockAt) : undefined),
+    [unit, analysis, clockAt],
+  );
   const axis = useCallback(
     (offset: number): string => {
       if (unit === 'cost') return usdText(offset);
@@ -182,8 +185,6 @@ export function TimeTimeline({
       shortMayHold={shortMayHold}
     />
   );
-  // The strip is drawn from the last WHOLE read, never from a finer one, so it stays full while the chart is zoomed.
-  const strip = useMemo(() => (isTime ? overviewOf(analysis) : undefined), [isTime, analysis]);
   if (isTime)
     return (
       <>
@@ -198,7 +199,7 @@ export function TimeTimeline({
           />
           {mode === 'added' ? (
             <span className="tm-mut" data-flame-whole="">
-              Added up covers the whole time, not the part you zoomed to.
+              Added up covers the whole time, not the part you zoomed to. Failures are in In order.
             </span>
           ) : null}
         </div>
@@ -244,7 +245,7 @@ export function TimeTimeline({
             </p>
           </>
         )}
-        {analysis.besideTotal > analysis.beside.length ? (
+        {mode === 'order' && analysis.besideTotal > analysis.beside.length ? (
           <p className="tm-cap">
             Showing {analysis.beside.length} of {analysis.besideTotal} commands left in the background; zoom in for the
             rest.
@@ -252,35 +253,28 @@ export function TimeTimeline({
         ) : null}
       </>
     );
+  if (cost === undefined) return null;
   return (
     <>
       <TimelineChart
         dimGroup={dimGroup}
         formatAxis={axis}
-        formatSpan={isTime ? formatDuration : usdText}
-        lanes={isTime ? time : cost.lanes}
-        legend={isTime}
+        formatSpan={usdText}
+        lanes={cost.lanes}
+        legend={false}
         {...(partial ? { wholeWord: 'Read so far' } : {})}
-        {...(strip === undefined ? {} : { overview: strip })}
-        length={isTime ? analysis.wallMs : cost.length}
-        {...(isTime ? { minSpan: MIN_SPAN_MS } : {})}
-        onWindow={next => onWindow(clampWindow(next, isTime ? analysis.wallMs : cost.length, isTime ? MIN_SPAN_MS : 1))}
+        length={cost.length}
+        onWindow={next => onWindow(clampWindow(next, cost.length, 1))}
         reveal={reveal}
-        title={isTime ? 'Timeline of what the ferret was doing' : 'Timeline of what each turn cost'}
+        title="Timeline of what each turn cost"
         window={window}
       />
-      {isTime && analysis.besideTotal > analysis.beside.length ? (
-        <p className="tm-cap">
-          Showing {analysis.beside.length} of {analysis.besideTotal} commands left in the background; zoom in for the
-          rest.
-        </p>
-      ) : null}
-      {!isTime && analysis.cut.includes('turns') ? (
+      {analysis.cut.includes('turns') ? (
         <p className="tm-cap">
           Showing the newest {analysis.turns.length} of {analysis.turnsTotal} turns; the bars start where they begin.
         </p>
       ) : null}
-      {!isTime && cost.unpriced > 0 ? (
+      {cost.unpriced > 0 ? (
         <p className="tm-cap">
           {cost.unpriced} {cost.unpriced === 1 ? 'turn has' : 'turns have'} no price, so{' '}
           {cost.unpriced === 1 ? 'it has' : 'they have'} no bar.

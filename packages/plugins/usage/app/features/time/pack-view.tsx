@@ -343,7 +343,15 @@ export function PackView({
                 crumbs={addedCrumbs}
                 minSpan={1}
                 onZoom={setZoom}
-                range={addedZoomView === undefined ? 'All of it' : 'Zoomed in'}
+                range={
+                  addedZoomView !== undefined
+                    ? 'Zoomed in'
+                    : pack?.cut.includes('time') === true
+                      ? 'Read so far'
+                      : pack?.cut.includes('lanes') === true
+                        ? `All of the ${String(pack.lanes.length)} shown`
+                        : 'All of it'
+                }
                 reveal={undefined}
                 scope="the whole pack"
                 title="What the lead and its helpers did, added up"

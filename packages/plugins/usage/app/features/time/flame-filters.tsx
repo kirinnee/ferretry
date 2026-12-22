@@ -54,6 +54,11 @@ export function FlameFilters({
           commands={commands}
           id={panel}
           note={shortMayHold === true && left.commands.size > 0}
+          onReset={
+            left.kinds.size + left.commands.size === 0
+              ? undefined
+              : () => onChange({ kinds: new Set(), commands: new Set() })
+          }
           kindMs={kindMs}
           kinds={kinds}
           left={left}
@@ -74,7 +79,9 @@ function Ticks({
   commandMs,
   atLeast,
   note,
+  onReset,
 }: {
+  readonly onReset: (() => void) | undefined;
   readonly atLeast: ReadonlySet<string>;
   readonly note: boolean;
   readonly id: string;
@@ -105,11 +112,17 @@ function Ticks({
           </li>
         ))}
       </ul>
-      {commands.length === 0 ? null : (
+      {onReset === undefined ? null : (
+        <button className="tm-btn" data-flame-reset="" onClick={onReset} type="button">
+          Show everything
+        </button>
+      )}
+      {commands.length === 0 && left.commands.size === 0 ? null : (
         <>
           <p className="tm-cap">Commands</p>
           <ul>
-            {commands.map(command => (
+            {/* a command that is off but is not in this part of the time still has its tick, or there would be no way to put it back */}
+            {[...new Set([...commands, ...left.commands])].map(command => (
               <li key={command}>
                 <label>
                   <input

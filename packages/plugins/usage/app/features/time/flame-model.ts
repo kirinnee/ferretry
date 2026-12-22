@@ -350,7 +350,11 @@ export function buildInOrder(
     }
     const run = kind as Draft;
     if (named) {
-      const leaf = draftOf(`${run.id}/s:${String(trueFrom)}`, run, 'name', spanName(span), span.kind, from);
+      // a call that is named as its kind is ("Waiting for CI" under Waiting for CI) says what it ran instead (`gh`)
+      const said = spanName(span);
+      const leafName =
+        said.toLowerCase() === KIND_WORD[span.kind].toLowerCase() && span.target !== undefined ? span.target : said;
+      const leaf = draftOf(`${run.id}/s:${String(trueFrom)}`, run, 'name', leafName, span.kind, from);
       if (span.offset !== undefined) leaf.offset = span.offset;
       if (span.folded !== undefined) leaf.folded = span.folded;
       run.children.push(leaf);
@@ -708,7 +712,13 @@ function longestKind(tree: FlameTree, frames: readonly Frame[]): TimeKind | unde
 }
 
 /** The frames that touch the view [lo, hi], drawn from the frame whose range holds it (its ancestors are full-width). */
-export function layoutFrames(tree: FlameTree, view: { readonly lo: number; readonly hi: number }, axis: Axis): Rect[] {
+export function layoutFrames(
+  tree: FlameTree,
+  view: { readonly lo: number; readonly hi: number },
+  axis: Axis,
+  /** The thinnest a bar is drawn on its own: a thumb on a phone needs more than a mouse does. */
+  minPx: number = MIN_FRAME_PX,
+): Rect[] {
   const rects: Rect[] = [];
   const touching = (frame: Frame): boolean => frame.to > view.lo && frame.from < view.hi;
   const walk = (ids: readonly string[]): void => {
@@ -742,7 +752,7 @@ export function layoutFrames(tree: FlameTree, view: { readonly lo: number; reado
       if (frame === undefined || !touching(frame)) continue;
       const a0 = axis.x(Math.max(frame.from, view.lo));
       const a1 = axis.x(Math.min(frame.to, view.hi));
-      if (a1 - a0 < MIN_FRAME_PX) {
+      if (a1 - a0 < minPx) {
         run.push(frame);
         continue;
       }
