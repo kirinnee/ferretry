@@ -167,7 +167,7 @@ test('each recipe that uses the sign-in is named and told it will stop working i
   const w = await world();
   try {
     const one = w.view.container.ownerDocument.body.textContent!;
-    expect(one).toContain('The recipe “PROXY_PASSWORD” will stop working if the tick is on.');
+    expect(one).toContain('The recipe “PROXY_PASSWORD” will stop working if you delete this sign-in.');
   } finally {
     await w.view.unmount();
   }
@@ -176,6 +176,7 @@ test('each recipe that uses the sign-in is named and told it will stop working i
       { name: USER, origin: 'vault.yaml → secretEnvironment.PROXY_USER' },
       { name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_PASSWORD' },
       { name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_USER' },
+      { name: PASS, origin: 'profiles/work.yaml → env.PROXY_PASSWORD' },
     ],
   });
   try {
@@ -183,8 +184,9 @@ test('each recipe that uses the sign-in is named and told it will stop working i
       li => li.textContent,
     );
     expect(items).toEqual([
-      'The recipe “PROXY_USER” will stop working if the tick is on.',
-      'The recipe “PROXY_PASSWORD” will stop working if the tick is on.',
+      'The recipe “PROXY_USER” will stop working if you delete this sign-in.',
+      'The recipe “PROXY_PASSWORD” will stop working if you delete this sign-in.',
+      '“profiles/work.yaml → env.PROXY_PASSWORD” uses this sign-in and will stop working if you delete it.',
     ]);
   } finally {
     await many.view.unmount();

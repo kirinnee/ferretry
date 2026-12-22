@@ -5,10 +5,13 @@ import type { PoolEntry } from '../../contract/index.ts';
 import { type CallClient, reasonOf } from '../lib/proxies-config.ts';
 import type { Outcome } from './outcome.tsx';
 
-/** The recipe's own name: the part after `secretEnvironment.` in its origin, else the origin as listed. */
-const recipeNameOf = (origin: string): string => /secretEnvironment\.(.+)$/u.exec(origin)?.[1] ?? origin;
-/** What the person must know before ticking: this recipe stops working. */
-const stopsWorking = (recipe: string): string => `The recipe “${recipe}” will stop working if the tick is on.`;
+/** What the person must know before ticking: a recipe is named as one; any other user of the sign-in is named by its origin. */
+const stopsWorking = (origin: string): string => {
+  const recipe = /secretEnvironment\.(.+)$/u.exec(origin)?.[1];
+  return recipe === undefined
+    ? `“${origin}” uses this sign-in and will stop working if you delete it.`
+    : `The recipe “${recipe}” will stop working if you delete this sign-in.`;
+};
 
 /** A person's explicit optional deletion, through the existing owner Secrets routes; no plugin cleanup authority. */
 export function ProxyRemove({
@@ -62,7 +65,7 @@ export function ProxyRemove({
         ? []
         : listing.references
             .filter(reference => names.includes(reference.name))
-            .map(reference => recipeNameOf(reference.origin)),
+            .map(reference => stopsWorking(reference.origin)),
     ),
   ];
 
@@ -160,11 +163,11 @@ export function ProxyRemove({
               ))
             )}
             {recipes.length === 0 ? null : recipes.length === 1 ? (
-              <p className="m-0 text-cell text-muted [overflow-wrap:anywhere]">{stopsWorking(recipes[0]!)}</p>
+              <p className="m-0 text-cell text-muted [overflow-wrap:anywhere]">{recipes[0]}</p>
             ) : (
               <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-cell text-muted [overflow-wrap:anywhere]">
                 {recipes.map(recipe => (
-                  <li key={recipe}>{stopsWorking(recipe)}</li>
+                  <li key={recipe}>{recipe}</li>
                 ))}
               </ul>
             )}
