@@ -78,7 +78,7 @@ export interface PairingScreenWorld {
 export function pairingScreenWorld(): PairingScreenWorld {
   const pairing = new LiveWindowLedger(() => Date.now());
   const handedOver: string[] = [];
-  async function _call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }> {
+  async function call(request: BrowserToolCall): Promise<{ text?: string; picture?: unknown; error?: string }> {
     try {
       const answer = await tools.call(agent, request);
       handedOver.push(JSON.stringify({ ...answer, picture: answer.picture === undefined ? undefined : 'picture' }));
