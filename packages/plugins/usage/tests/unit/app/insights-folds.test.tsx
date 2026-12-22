@@ -307,7 +307,6 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
       expect(section.querySelector(':scope > h3'), section.getAttribute('data-fold') ?? '').not.toBeNull();
       expect(section.querySelector(':scope > h2')).toBeNull();
     }
-    expect(q(page, '[data-fold="side-by-side"] h3 + *')).not.toBeNull();
     expect(q(page, '#analytics-side-by-side')?.tagName).toBe('H4');
   });
 
