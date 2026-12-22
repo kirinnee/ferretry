@@ -178,8 +178,6 @@ interface PageCast {
   token: string;
   /** The last start asked for: a viewer joining queues its own behind it. */
   start?: Promise<void>;
-  /** Some start of this cast has landed, so the viewers it reached are streaming whatever a later join's start does. */
-  started: boolean;
 }
 
 interface Pending {
@@ -612,8 +610,11 @@ export class BrowserWorkerClient implements BrowserAutomation {
   ): Promise<void> {
     const cast = this.castOf(pageId);
     cast.listeners.add(listener);
-    const request = (): Promise<void> =>
-      this.request('startScreencast', { pageId, ...sizeOf(viewport) }).then(() => undefined);
+    const request = async (): Promise<void> => {
+      // Everybody left while this start waited its turn, and the stop is already sent: it would start a picture for nobody.
+      if (cast.listeners.size === 0) return;
+      await this.request('startScreencast', { pageId, ...sizeOf(viewport) });
+    };
     // A viewer that joins a cast that is already running asks again, after the one in flight: Chrome sends a still page
     // no frame of its own, so the newcomer (a screen that reconnected while its old stream was still counted) would
     // otherwise wait for one for ever. The restart's first frame is inspected like any other and reaches every viewer.
@@ -624,15 +625,12 @@ export class BrowserWorkerClient implements BrowserAutomation {
     cast.start = start;
     try {
       await start;
-      cast.started = true;
     } catch (error) {
+      // A failed start is this viewer's failure alone: a viewer already streaming keeps its stream (the worker asks for it again), and
+      // a queued viewer tries its own start. With nobody left the worker is told so, or it would bring the picture back for no one: the
+      // others may have left while this start was under way, when this viewer still counted.
       cast.listeners.delete(listener);
-      // A failed start is this viewer's failure alone. The cast is stopped only when no start of it ever landed and no
-      // later join is queued: a viewer already streaming keeps its stream, and a queued viewer tries its own start.
-      if (cast.start === start && !cast.started) {
-        cast.start = undefined;
-        cast.governor.stop();
-      }
+      void this.leave(pageId, cast).catch(() => undefined);
       throw error;
     }
   }
@@ -640,7 +638,13 @@ export class BrowserWorkerClient implements BrowserAutomation {
   /** Leaves one page's screencast; the page stops streaming when its last viewer leaves. */
   async stopScreencast(pageId: string, listener: (frame: BrowserScreencastFrame) => void): Promise<void> {
     const cast = this.casts.get(pageId);
-    if (cast === undefined || !cast.listeners.delete(listener) || cast.listeners.size > 0) return;
+    if (cast === undefined || !cast.listeners.delete(listener)) return;
+    await this.leave(pageId, cast);
+  }
+
+  /** Ends the page's stream if its last viewer is gone. */
+  private async leave(pageId: string, cast: PageCast): Promise<void> {
+    if (cast.listeners.size > 0 || this.casts.get(pageId) !== cast) return;
     cast.governor.dispose();
     this.casts.delete(pageId);
     await this.request('stopScreencast', { pageId });
@@ -802,7 +806,6 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const cast: PageCast = {
       listeners,
       token: '',
-      started: false,
       governor: new BrowserFrameGovernor<BrowserScreencastFrame>(
         this.clock,
         {

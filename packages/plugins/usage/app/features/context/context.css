@@ -101,8 +101,19 @@
   gap: var(--gap-xs) var(--gap-md);
   min-height: 36px;
 }
-.ctx-vt .ctx-btn {
+.ctx-vt .ctx-view {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--gap-md);
   margin-left: auto;
+}
+.ctx-vt > span:first-child {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.ctx-fig {
+  margin-bottom: var(--flow-4);
 }
 .ctx-vt .ctx-hint {
   order: 3;
@@ -111,11 +122,14 @@
   font-size: var(--text-xs);
 }
 @container (min-width: 640px) {
+  .ctx-vt > span:first-child {
+    flex: 0 1 auto;
+  }
   .ctx-vt .ctx-hint {
     order: 0;
     flex: 1;
   }
-  .ctx-vt .ctx-btn {
+  .ctx-vt .ctx-view {
     margin-left: 0;
   }
 }

@@ -18,23 +18,28 @@
  * EVERY MISSING FACT STAYS MISSING. A runtime's row shows quota only when the cached feed has a row for it and health only when
  * the login's status was read; an unread fact draws nothing rather than "quota —" or "never checked". The chosen runtime's
  * quota and health are also drawn under the box, in their tones, so they are seen without opening the list.
+ *
+ * TWO WAYS TO DRAW ONE CHOICE. `tiles` (New ferret) puts every runtime on the page as a radio group instead of a closed box
+ * (`runtime-tiles.tsx`); the roster, the draft and what the page is told are the same code either way.
  */
 
-import { daemonSettingsHref } from '@ferretry/app';
+import { daemonSettingsHref, viewerClock, viewerTime } from '@ferretry/app';
 import { Loading, SelectBox, type SelectOption } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { Activity } from 'lucide-react';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAccountPickerSlice } from '../hooks/use-account-picker.ts';
 import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
 import { quotaParts } from '../lib/quota-text.ts';
+import { blockedReason, noneCanStartLine, readingIsOld, tileOrder } from '../lib/runtime-tile-model.ts';
 import { currentDaemon, followInApp } from '../features/fleet/shell/machine-route.ts';
 import { supportedHarnessKeys } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
 import { Button, cn } from '../ui.ts';
+import { RuntimeTiles } from './runtime-tiles.tsx';
 import {
   type AccountPickerOption,
   accountPickerOptions,
@@ -70,8 +75,15 @@ export interface RuntimeSelectProps {
   readonly client: Pick<PluginClient, 'subscribe'>;
   /** The instant the quota readouts are judged against, in epoch milliseconds: the shell's clock, never this file's. */
   readonly now: number;
-  /** Usage's quota rows for this daemon, joined by wrapper (empty when Usage is off). */
+  /** Usage's quota rows for this daemon, joined by the login each runtime uses (empty when Usage is off). */
   readonly usage: readonly UsageAccountView[];
+  /** When those rows were collected (epoch ms); `null` when unknown, stale or unread. Tiles are blocked by them only while fresh. */
+  readonly usageAt?: number | null;
+  /**
+   * Whether the first usage read has finished (answered, failed or Usage is off). Tiles hold their order, the first fill and the
+   * page's `onSettled` until it has: a tile is drawn once, in its place, and a reading that arrives later must not move it.
+   */
+  readonly usageSettled?: boolean;
   /** Why the cached quota feed is missing, if it is. Never fails the roster. */
   readonly usageError: string | null;
   /** The typed draft: the wrapper a session would start on. */
@@ -96,7 +108,13 @@ export interface RuntimeSelectProps {
   /** The page's visible label element: the box announces (and titles its dialog with) that text, not a generic word. */
   readonly labelId?: string;
   readonly fallbackPlaceholder: string;
+  /** Draw every runtime at once as tiles, one that is out of quota or signed out greyed too, instead of a closed box. */
+  readonly tiles?: boolean;
 }
+
+const DAY_MS = 86_400_000;
+/** When a limit lifts, on the reader's own clock: the time alone within a day, else with its date. */
+const liftTime = (at: number, now: number): string => (at - now < DAY_MS ? viewerClock(at) : viewerTime(at));
 
 /** The harness groups that have something to show, in a fixed order. A harness with none is not drawn. */
 const harnessGroups = (options: readonly AccountPickerOption[]) =>
@@ -212,6 +230,8 @@ export function RuntimeSelect({
   client,
   now,
   usage,
+  usageAt = null,
+  usageSettled = true,
   usageError,
   value,
   onValueChange,
@@ -225,28 +245,77 @@ export function RuntimeSelect({
   fallbackId,
   labelId,
   fallbackPlaceholder,
+  tiles = false,
 }: RuntimeSelectProps): ReactNode {
   const label = useVisibleLabel(labelId);
   const slice = useAccountPickerSlice(store, client);
   const published = slice.catalog?.accounts ?? null;
   const health = slice.health;
   // Every runtime can run a ferret: the mode (auto | interactive) is chosen per launch, never built into a runtime.
-  const offered = useMemo(() => {
+  const rostered = useMemo(() => {
     const all = accountPickerOptions(published, usage, health);
     return harness === undefined ? all : sameHarnessAccountOptions(all, harness);
   }, [published, usage, health, harness]);
+  // Tiles also refuse a runtime whose login is spent or signed out. Held as one string, so the clock's tick changes the
+  // offer only when a reason does.
+  const held = JSON.stringify(
+    tiles && rostered !== null
+      ? rostered.map(option => blockedReason(option, now, at => liftTime(at, now), usageAt))
+      : [],
+  );
+  const offered = useMemo(() => {
+    if (!tiles || rostered === null) return rostered;
+    const reasons = JSON.parse(held) as readonly (string | null)[];
+    return rostered.map((option, index) => {
+      const reason = reasons[index] ?? null;
+      return { ...option, available: reason === null, unavailableReason: reason };
+    });
+  }, [tiles, rostered, held]);
+  const order = useRef<readonly string[]>([]);
+  const ready = !tiles || usageSettled;
+  // The runtime the PERSON chose (a tile pressed or an arrow). It is never moved to another login for them: while it cannot be
+  // chosen the draft is emptied instead, so Start says "Choose a runtime first", and it is taken back when it can be again.
+  const person = useRef<string | null>(null);
+  const choose = (wrapper: string): void => {
+    person.current = wrapper;
+    onValueChange(wrapper);
+  };
+  // Which runtimes carry a reading too old to block them (the daemon's own refusal is not one): their line says so.
+  const old = new Set(
+    tiles && rostered !== null
+      ? rostered
+          .filter(option => readingIsOld(option, now, at => liftTime(at, now), usageAt))
+          .map(option => option.wrapper)
+      : [],
+  );
   const suggested = hintedAccountOption(offered, preferred) ?? firstUsableAccountOption(offered);
   const selected = useMemo(
     () => offered?.find(option => option.available && option.wrapper === value) ?? null,
     [offered, value],
   );
 
-  // The draft names no runtime this machine offers: fill in the best one, or empty it.
+  // The draft names no runtime this machine offers: fill in the best one, or empty it. Not for the one a person chose.
   useEffect(() => {
-    if (offered === null || selected !== null) return;
+    if (offered === null || !ready) return;
+    const mine =
+      tiles && person.current !== null ? offered.find(option => option.wrapper === person.current) : undefined;
+    if (mine !== undefined) {
+      if (mine.available) {
+        if (value === '') {
+          onValueChange(mine.wrapper);
+          return;
+        }
+      } else if (value === mine.wrapper) {
+        onValueChange('');
+        return;
+      } else if (value === '') return;
+    }
+    if (selected !== null) return;
     const next = suggested?.wrapper ?? '';
+    // A runtime a Launch button named is the person's own choice from the moment it is filled in.
+    if (tiles && next !== '' && hintedAccountOption(offered, preferred)?.wrapper === next) person.current = next;
     if (next !== value) onValueChange(next);
-  }, [offered, selected, suggested, value, onValueChange]);
+  }, [offered, ready, tiles, selected, suggested, preferred, value, onValueChange]);
 
   useEffect(() => {
     onChosen(selected === null ? null : { account: selected });
@@ -258,7 +327,9 @@ export function RuntimeSelect({
   // stale list a page could act on as if it were the machine's current runtimes.
   const settled = slice.status === 'ready';
   const usable =
-    offered === null || !settled ? null : offered.filter(option => option.available).map(option => option.wrapper);
+    offered === null || !settled || !ready
+      ? null
+      : offered.filter(option => option.available).map(option => option.wrapper);
   const usableKey = usable === null ? null : JSON.stringify(usable);
   useEffect(() => {
     onOffered?.(usableKey === null ? null : (JSON.parse(usableKey) as string[]));
@@ -266,8 +337,8 @@ export function RuntimeSelect({
 
   const read = slice.status === 'ready' || slice.status === 'error';
   useEffect(() => {
-    if (read) onSettled?.();
-  }, [read, onSettled]);
+    if (read && ready) onSettled?.();
+  }, [read, ready, onSettled]);
 
   if (offered === null) {
     if (slice.status !== 'error') {
@@ -289,24 +360,47 @@ export function RuntimeSelect({
     );
   }
   if (offered.length === 0) return noAccounts;
+  if (!ready) return <Loading kind="bar" label="Reading this machine’s runtimes…" />;
+  if (tiles) order.current = tileOrder(offered, option => option.available, order.current);
 
   return (
     <div className="grid gap-xs">
-      <div className="grid min-w-0 max-w-sm gap-xs" data-runtime-select="">
-        <SelectBox
-          className={cn('w-full', WRAPPING_SELECT)}
+      {tiles && offered.every(option => !option.available) ? (
+        <p className="m-0 text-ui leading-base text-fg-soft" data-runtime-none-can-start="" role="status">
+          {noneCanStartLine(offered, now, at => liftTime(at, now))}
+        </p>
+      ) : null}
+      {tiles ? (
+        <RuntimeTiles
           id={fallbackId}
-          label={label}
-          onChange={onValueChange}
-          options={harnessGroups(offered).flatMap(group =>
-            group.options.map(account => ({ ...optionOf(account, now), group: group.label })),
-          )}
-          placeholder="Choose a runtime"
+          labelId={labelId}
+          now={now}
+          onChange={choose}
+          tiles={order.current.flatMap(wrapper => {
+            const option = offered.find(candidate => candidate.wrapper === wrapper);
+            return option === undefined
+              ? []
+              : [{ option, blocked: option.unavailableReason, old: old.has(option.wrapper) }];
+          })}
           value={selected?.wrapper ?? ''}
         />
-        {selected === null ? null : <ChosenReadout account={selected} now={now} />}
-        <BlockedNote blocked={offered.filter(option => !option.available)} />
-      </div>
+      ) : (
+        <div className="grid min-w-0 max-w-sm gap-xs" data-runtime-select="">
+          <SelectBox
+            className={cn('w-full', WRAPPING_SELECT)}
+            id={fallbackId}
+            label={label}
+            onChange={onValueChange}
+            options={harnessGroups(offered).flatMap(group =>
+              group.options.map(account => ({ ...optionOf(account, now), group: group.label })),
+            )}
+            placeholder="Choose a runtime"
+            value={selected?.wrapper ?? ''}
+          />
+          {selected === null ? null : <ChosenReadout account={selected} now={now} />}
+          <BlockedNote blocked={offered.filter(option => !option.available)} />
+        </div>
+      )}
       {offerHealthCheck ? (
         <div className="flex flex-wrap items-center gap-sm" data-picker-health={slice.healthStatus}>
           <Button

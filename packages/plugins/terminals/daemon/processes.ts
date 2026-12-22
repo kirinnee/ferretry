@@ -18,6 +18,7 @@ import {
   CgroupServiceWeights,
   deviceOfPath,
   hostCgroupFacts,
+  HostLeftoverSlices,
   PaneSessionMemory,
   ProcCgroupPlacements,
   RunnerCgroupPaneLedger,
@@ -39,10 +40,12 @@ import {
   type CgroupHostFacts,
   CgroupLaunchPlanner,
   EnforcementRuntime,
+  FerretLocks,
   FleetMemoryWatcher,
   type LaunchKind,
   LIMITS_TICK_MS,
   LimitsService,
+  SliceReaper,
   MANAGER_ENVIRONMENT_NAMES,
   busAddressOf,
   guardAwaiting,
@@ -99,7 +102,7 @@ export interface ProcessesDeps {
   readonly typing?: TypingHold;
   /** Told of every live read of a ferret's pane the app's Console makes (an open Console polls it); the Warden's "held" reads it. */
   readonly watch?: ConsoleWatch;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'list'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch'>;
   /** The pane the tmux runner recorded for this ferret, or nothing when it has none (never started, stopped). */
   paneOf(ferret: FerretId): Promise<RunnerPane | undefined>;
   /**
@@ -232,7 +235,10 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
   const measured: Promise<CgroupHostFacts> = hostCgroupFacts().catch(() => unmeasuredHostFacts());
   const built = measured.then(host => {
     const enforcement = new EnforcementRuntime(async () => await probeEnforcement(host, commands), nowMs);
+    const locks = new FerretLocks();
     const planner = new CgroupLaunchPlanner({
+      locks,
+      now: nowMs,
       limits: limitsInEffect,
       host,
       commands,
@@ -244,7 +250,9 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       warn: message => log.warn(message),
     });
     const watcher = new FleetMemoryWatcher({
-      fleet: new CgroupFleetMemory(host),
+      fleet: new CgroupFleetMemory(host, undefined, undefined, undefined, async () =>
+        (await deps.ferrets.list()).filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.id),
+      ),
       memory: new PaneSessionMemory(
         new RunnerCgroupPaneLedger(
           {
@@ -285,7 +293,20 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
         if (state.kind === 'direct') log.info(`ferret limits are not enforced: ${state.reason}`);
       })
       .catch(() => undefined);
-    return { host, planner, watcher, service };
+    const reaper = new SliceReaper({
+      slices: new HostLeftoverSlices(
+        host,
+        hostNamedEnvironment(['XDG_RUNTIME_DIR']).XDG_RUNTIME_DIR ?? `/run/user/${hostUid}`,
+      ),
+      commands,
+      ended: async () =>
+        new Set((await deps.ferrets.list()).filter(ferret => ferret.state === 'stopped').map(ferret => ferret.id)),
+      stillEnded: async ferret => (await deps.ferrets.get(ferret as FerretId))?.state === 'stopped',
+      locks,
+      now: nowMs,
+      warn: message => log.warn(message),
+    });
+    return { host, planner, watcher, service, reaper, enforcement };
   });
   // The kernel's own counters are read on THIS timer only — never per request.
   kernel.jobs.add({
@@ -297,6 +318,20 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       if (!resolved.enabled) return;
       if (host.platform === 'darwin') await watcher.tickWatch(resolved);
       else if (host.platform === 'linux' && host.unifiedHierarchy) await watcher.tickLinux();
+    },
+  });
+
+  // Ended ferrets' leftover slices, a few per tick, apart from the watcher so a slow manager cannot delay it. Only where cgroups
+  // are really in force (a user manager that answered), and never while limits are off.
+  kernel.jobs.add({
+    id: 'ferret-slice-cleanup',
+    schedule: { every: milliseconds(LIMITS_TICK_MS) },
+    run: async () => {
+      const { host, reaper, enforcement } = await built;
+      const resolved = resolveLimits(await limitsInEffect(), { memoryCeilingBytes: host.memoryCeilingBytes });
+      if (!resolved.enabled || host.platform !== 'linux' || !host.unifiedHierarchy) return;
+      if (enforcement.last()?.kind !== 'cgroups') return;
+      await reaper.tick();
     },
   });
 
@@ -349,17 +384,20 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       ...processRoutes(processes, deps.ferrets),
       ...consoleInputRoutes(console, deps.ferrets),
       ...attachRoutes(attach, deps.ferrets),
-      ...limitsRoutes({
-        view: async () => {
-          const view = await (await built).service.view();
-          return deps.limits === undefined
-            ? {
-                ...view,
-                warnings: [...view.warnings, 'Ferrets does not provide effective limits; using built-in defaults.'],
-              }
-            : view;
+      ...limitsRoutes(
+        {
+          view: async mayRead => {
+            const view = await (await built).service.view(mayRead);
+            return deps.limits === undefined
+              ? {
+                  ...view,
+                  warnings: [...view.warnings, 'Ferrets does not provide effective limits; using built-in defaults.'],
+                }
+              : view;
+          },
         },
-      }),
+        deps.ferrets,
+      ),
     },
     limits: {
       command: async (ferret, command, kind) => await (await built).planner.command(ferret, command, kind),
