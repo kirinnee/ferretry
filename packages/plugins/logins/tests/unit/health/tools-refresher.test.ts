@@ -85,19 +85,21 @@ describe('the pure rule', () => {
   });
 
   it('a read time left wins; without one the end is the last sign-in plus `every`; neither is unknown', () => {
-    const facts = { expiry: { every: '12h' }, signedInAt: START_MS } as const;
+    const facts = { expiry: { every: '12h', everyMs: 12 * HOUR }, signedInAt: START_MS } as const;
     should(expiresAtOf(facts, 600, START_MS + HOUR)).equal(START_MS + HOUR + 600 * SEC);
     should(expiresAtOf(facts, undefined, START_MS + HOUR)).equal(START_MS + 12 * HOUR);
-    should(expiresAtOf({ expiry: { every: '12h' } }, undefined, START_MS)).be.undefined();
+    should(expiresAtOf({ expiry: { every: '12h', everyMs: 12 * HOUR } }, undefined, START_MS)).be.undefined();
+    // a rule whose length the source could not tell is not estimated from
+    should(expiresAtOf({ expiry: { every: 'soon' }, signedInAt: START_MS }, undefined, START_MS)).be.undefined();
     should(expiresAtOf({ expiry: 'never', signedInAt: START_MS }, undefined, START_MS)).be.undefined();
   });
 
   it('due at 80 % of the life or 10 minutes before the end, whichever is first', () => {
     const end = START_MS + 12 * HOUR;
     // 12 h life: 80 % is 9 h 36 min in; the 10-minute lead would be at 11 h 50 min
-    should(toolDueAt({ expiry: { every: '12h' } }, end)).equal(START_MS + 9 * HOUR + 36 * MIN);
+    should(toolDueAt({ expiry: { every: '12h', everyMs: 12 * HOUR } }, end)).equal(START_MS + 9 * HOUR + 36 * MIN);
     // 30 min life: the lead (minute 20) comes before 80 % (minute 24)
-    should(toolDueAt({ expiry: { every: '30m' } }, START_MS + 30 * MIN)).equal(START_MS + 20 * MIN);
+    should(toolDueAt({ expiry: { every: '30m', everyMs: 30 * MIN } }, START_MS + 30 * MIN)).equal(START_MS + 20 * MIN);
   });
 });
 
@@ -911,6 +913,20 @@ describe('only Tools may fill the renewal slot', () => {
     const { refusals } = HookEngine.plan([manifest, taker('tools', 'agenda')], silent, never);
     should(refusals).have.length(1);
     should(refusals[0]?.sentence).containEql('which the hook does not define');
+  });
+
+  it('accepts only an object that can list and answer a time left', () => {
+    const ok = { list: async () => ({}), timeLeft: async () => ({}) };
+    should(LoginsToolRenewals.value.safeParse(ok).success).be.true();
+    for (const bad of [
+      null,
+      'tools',
+      {},
+      { list: async () => ({}) },
+      { timeLeft: async () => ({}) },
+      { list: 1, timeLeft: 2 },
+    ])
+      should(LoginsToolRenewals.value.safeParse(bad).success).be.false();
   });
 
   it('lets Tools take it', () => {

@@ -207,7 +207,7 @@ describe('Tools fills the slot Logins declares', () => {
   test('its manifest takes `logins.tool-renewals` under the one key and nothing else of Logins', () => {
     const takes = manifest.hooks?.takes?.filter(take => take.hook.name === LoginsToolRenewals.name) ?? [];
     expect(takes).toHaveLength(1);
-    expect(takes[0]?.key).toBe('tools');
+    expect((takes[0] as { key?: string } | undefined)?.key).toBe('tools');
     expect(LoginsToolRenewals.takers).toEqual(['tools']);
   });
 
