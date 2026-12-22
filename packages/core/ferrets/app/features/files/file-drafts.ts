@@ -309,9 +309,10 @@ export class DraftRegistry {
   /** Leaves the editor and forgets the draft. The caller asks first when `hasUnsaved`. */
   drop(path: string): void {
     const held = this.#drafts.delete(path);
-    // The device's copy goes with it, and a write waiting for its turn never happens.
-    void this.#keepNow(path);
     if (held) {
+      // The device's copy goes with it, and a write waiting for its turn never happens. A path with NO draft here is left alone:
+      // closing the tab of a file whose kept draft has only been offered (not chosen yet) must not delete it.
+      void this.#keepNow(path);
       this.#generations.set(path, (this.#generations.get(path) ?? 0) + 1);
       this.#publish();
     }

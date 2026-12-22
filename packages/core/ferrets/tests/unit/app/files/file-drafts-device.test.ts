@@ -304,6 +304,16 @@ describe('restoring it', () => {
     expect(registry.offer('a.ts')?.state.phase).toBe('dirty');
   });
 
+  it('closing the file of an offer nobody chose yet leaves the kept draft alone', async () => {
+    const { registry, door } = setup();
+    kept(door);
+    await registry.recover();
+    registry.drop('a.ts');
+    await later(5);
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+    expect(registry.offer('a.ts')).toBeDefined();
+  });
+
   it('Discard on an offer deletes the row', async () => {
     const { registry, door } = setup();
     kept(door);
