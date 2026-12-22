@@ -199,7 +199,8 @@ export interface DependenciesViewProps {
  */
 export function DependenciesView({ model, env }: DependenciesViewProps) {
   const linked = model.cards.filter(task => task.task.blockedBy.length > 0 || task.task.blocks.length > 0);
-  if (linked.length === 0) return <Empty>{env.emptyState ?? 'No task depends on another.'}</Empty>;
+  if (linked.length === 0)
+    return <Empty>{(model.cards.length === 0 ? env.emptyState : undefined) ?? 'No task depends on another.'}</Empty>;
   return (
     <ul className="fy-board-deps">
       {linked.map(task => (
@@ -236,11 +237,13 @@ export interface ArchiveViewProps {
   readonly onQuery: (query: string) => void;
   readonly onMore: () => void;
   readonly loading: boolean;
+  /** No closed or dropped task exists under the current filters, whatever the search text says. */
+  readonly none: boolean;
   readonly env: BoardTaskEnv;
 }
 
 /** Closed and dropped work, newest first, a page at a time, searchable. */
-export function ArchiveView({ shown, remaining, total, query, onQuery, onMore, loading, env }: ArchiveViewProps) {
+export function ArchiveView({ shown, remaining, total, query, onQuery, onMore, loading, none, env }: ArchiveViewProps) {
   useBackgroundLoad(loading);
   return (
     <div className="fy-board-archive">
@@ -254,7 +257,10 @@ export function ArchiveView({ shown, remaining, total, query, onQuery, onMore, l
       />
       {shown.length === 0 ? (
         loading ? null : (
-          <Empty>{env.emptyState ?? (query.trim() === '' ? 'Nothing closed yet.' : 'No archived task matches.')}</Empty>
+          <Empty>
+            {(none ? env.emptyState : undefined) ??
+              (query.trim() === '' ? 'Nothing closed yet.' : 'No archived task matches.')}
+          </Empty>
         )
       ) : (
         <TableRows env={env} rows={archiveRowsOf(shown, env)} />

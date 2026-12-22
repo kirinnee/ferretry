@@ -61,3 +61,40 @@ it('offers private tasks only in an empty filtered view, including Archive, and 
       view = null;
     }
 });
+
+it('keeps its own words when public tasks exist but none are linked or match the search', async () => {
+  const page = (search: string, tasks: ReturnType<typeof boardTask>[]) => (
+    <BoardPage
+      callsigns={new Map()}
+      machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
+      now={0}
+      onNavigate={() => undefined}
+      onSearch={() => undefined}
+      phone={false}
+      search={search}
+      store={new DaemonBoardStore(fakePort(fakeDaemon(tasks).port), fakeEnvironment())}
+    />
+  );
+  const base = `project=${PROJECT}&agents=0`;
+  const pub = (lane: string, stage: string) =>
+    boardTask('F1', { visibility: 'public', lane, laneId: lane, work: { kind: 'make', stage } });
+  const cases = [
+    { search: `${base}&view=dependencies`, task: pub('new', 'triage'), words: 'No task depends on another.' },
+    { search: `${base}&view=archive`, task: pub('done', 'done'), words: 'No archived task matches.' },
+  ];
+  for (const { search, task, words } of cases) {
+    view = await mount(page(search, [task]));
+    const root = view.container;
+    if (search.endsWith('archive')) {
+      await settleUntil(() => root.querySelector('[data-task="F1"]') !== null, 'the archived task', interact);
+      const box = must(root.querySelector<HTMLInputElement>('input[aria-label="Search the archive"]'), 'the search');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(box, 'zzz-no-such-task');
+      await interact(() => box.dispatchEvent(new Event('input', { bubbles: true })));
+    }
+    await settleUntil(() => root.textContent?.includes(words) === true, words, interact);
+    expect(root.querySelector('[data-private-empty]')).toBeNull();
+    expect(root.textContent).not.toContain('No public tasks here');
+    await view.unmount();
+    view = null;
+  }
+});

@@ -535,7 +535,14 @@ export function BoardPage({
           </>
         )
       ) : view === 'list' ? (
-        <TableView closed={closed.model} env={env} model={model} onWindow={setWindow} window={window} />
+        <TableView
+          closed={closed.model}
+          env={env}
+          loading={closed.status === 'loading'}
+          model={model}
+          onWindow={setWindow}
+          window={window}
+        />
       ) : view === 'tree' ? (
         <TreeView env={env} model={model} />
       ) : view === 'dependencies' ? (
@@ -544,6 +551,7 @@ export function BoardPage({
         <ArchiveView
           env={env}
           loading={closed.status === 'loading' || dropped.status === 'loading'}
+          none={closed.model.cards.length === 0 && dropped.model.cards.length === 0}
           onMore={() => setArchivePages(pages => pages + 1)}
           onQuery={query => {
             setArchiveQuery(query);
