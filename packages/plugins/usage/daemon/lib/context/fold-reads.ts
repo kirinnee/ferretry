@@ -20,6 +20,9 @@ export interface FoldStore {
   write(ferret: string, fold: FerretFold, folded?: boolean): Promise<void | boolean>;
   remove?(ferret: string): void;
   pin?(ferret: string): () => void;
+  /** The snapshot a store holds of this fold in the state `key` names, and where it keeps one it has been given. Optional: none held, each read makes its own. */
+  snapshot?(ferret: string, fold: FerretFold, key: string): FoldSnapshot | undefined;
+  keepSnapshot?(ferret: string, fold: FerretFold, key: string, snapshot: FoldSnapshot): void;
 }
 
 type ConversationRefusal = { readonly code: string; readonly message: string };
@@ -116,7 +119,29 @@ export class FoldReads {
   onInvalidated(listener: (ferret: string) => void): void {
     this.#invalidated.add(listener);
   }
+  /** How many times a page was folded into a fold: with its place in the file, it names the state a snapshot was made of. */
+  readonly #folded = new WeakMap<FerretFold, number>();
   constructor(private readonly deps: FoldReadsDeps) {}
+
+  /**
+   * THE ONE SNAPSHOT OF A FOLD'S STATE, handed to every reader until the fold changes. It is shared, so NOBODY MAY CHANGE IT (the
+   * readers only read it or sort a copy; tests freeze it). Made again only when a page was folded or the fold's place moved.
+   */
+  #snapshotOf(ferret: string, fold: FerretFold): FoldSnapshot {
+    const key = JSON.stringify([
+      this.#folded.get(fold) ?? 0,
+      fold.offset,
+      fold.size,
+      fold.launchesWhy,
+      fold.attributedWith,
+      fold.incompleteUsage,
+    ]);
+    const held = this.deps.store.snapshot?.(ferret, fold, key);
+    if (held !== undefined) return held;
+    const made = snapshotFold(fold);
+    this.deps.store.keepSnapshot?.(ferret, fold, key, made);
+    return made;
+  }
 
   forget(ferret: string): void {
     this.#stalled.delete(ferret);
@@ -151,7 +176,7 @@ export class FoldReads {
           this.#stalled.set(ferret, { at, note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
         } else this.#stalled.delete(ferret);
-        return { ...read, fold: snapshotFold(read.fold) };
+        return { ...read, fold: this.#snapshotOf(ferret, read.fold) };
       })
       .finally(() => {
         release?.();
@@ -275,6 +300,7 @@ export class FoldReads {
       fold.ownerCreatedAt = read.ownerCreatedAt;
       fold.incompleteUsage ||= read.incompleteUsage === true;
       fold.attributedWith = attributionOf(timeline);
+      if (read.events.length > 0) this.#folded.set(fold, (this.#folded.get(fold) ?? 0) + 1);
       foldEvents(fold, read.events, catalog, timeline);
       const moved = read.end - read.from;
       budget.bytes -= moved;
