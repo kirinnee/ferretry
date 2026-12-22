@@ -16,6 +16,7 @@
  * `FY_ROUND_SAFE_SHOTS_DIR` keeps `<look>-<viewport>-<scheme>-<route>.png`.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import type { PaletteId, StyleId, ThemePreferenceStore } from '../../src/theme/preferences.ts';
 import { cells, describeRoundMisses, roundSafeMisses, settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
@@ -103,6 +104,7 @@ for (const viewport of VIEWPORTS) {
   if (here.length === 0) continue;
   // One page for this width, reused by every cell and route of it.
   describe(`round-safe routes at ${viewport.name}`, () => {
+    let loaded = false;
     const live = scene.page(here[0] as (typeof here)[number]);
     for (const cell of here) {
       describe(`round-safe routes: ${cell.name}`, () => {
@@ -111,11 +113,35 @@ for (const viewport of VIEWPORTS) {
             const { page, run } = await live.get();
             await page.emulateMedia({ colorScheme: cell.scheme, reducedMotion: 'reduce' });
             const joiner = route.path.includes('?') ? '&' : '?';
-            // A route is judged from its first paint (its ready line, not the loading one), so each route loads for real on the
-            // ONE page of this width: the context, the page and the browser are reused, the app is not.
-            await run.goto(
-              `${route.path}${joiner}theme=${cell.look.palette}-${cell.scheme}&style=${cell.look.style}&palette=${cell.look.palette}&mode=${cell.scheme}`,
-            );
+            if (!loaded) {
+              // The app loads ONCE for this width (its first paint is the one cost); every route and look after it is a live switch.
+              await run.goto(
+                `${route.path}${joiner}theme=${cell.look.palette}-${cell.scheme}&style=${cell.look.style}&palette=${cell.look.palette}&mode=${cell.scheme}`,
+              );
+              loaded = true;
+            } else {
+              const before = await page.evaluate(() => document.getElementById('root')?.innerText ?? '');
+              // The look, the scheme and the route change on the live app, as the picker and a link do.
+              await page.evaluate(
+                ({ path, look, mode }) => {
+                  const themes = (window as unknown as { __fyThemes: ThemePreferenceStore }).__fyThemes;
+                  themes.setStyle(look.style as StyleId);
+                  themes.setPalette(look.palette as PaletteId);
+                  themes.setMode(mode);
+                  window.history.pushState({}, '', path);
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                },
+                { path: route.path, look: cell.look, mode: cell.scheme },
+              );
+              // The ready line alone could still be the OLD route's ('.fy-main' is on every page): the page must also have
+              // changed what it says, so a route that has not drawn yet is never judged as the one before it.
+              await page.waitForFunction(
+                ({ ready, was }) =>
+                  document.querySelector(ready) !== null && (document.getElementById('root')?.innerText ?? '') !== was,
+                { ready: route.ready, was: before },
+                { timeout: 30_000 },
+              );
+            }
             try {
               await page.waitForSelector(route.ready, { timeout: 30_000 });
             } catch (error) {
