@@ -314,47 +314,28 @@ Backchannel and stop lists are English; another language has no entry, so every 
 
 ### Setting voice mode up in New machine setup (the machine's Voice step)
 
-**Built (B5-23, B5-26; owner: "can the voice mode be setup too?", "at least default and setup on onboarding a new machine").**
-New machine setup has a **Voice on this machine** step (`voice.machine`: a daemon step in the Voice group, asked once for EACH
-machine, because the speech engine and the reply voice live on the machine; the first-run **Voice** step stays this browser's
-dictation alone). It opens by saying Talk already works with the phone's own voice, then draws, in plain words:
+New machine setup has one voice page (`voice.machine`: a daemon step in the Voice group, asked once for EACH machine, because the
+speech engine lives on the machine; the first-run **Voice** step stays this browser's dictation alone). It asks ONE question,
+**"Install speech now?"**, with two choices, **Install speech now** and **Not now** (the default), and a link, **More voice settings**,
+to Settings › Voice. It says in full where the voice goes (`Your voice goes only to <machine>, encrypted end to end, and is turned
+into words there.`) and what the install costs (`Installing downloads <n> MB once, and uses up to about 1.8 GB of memory only
+while you are talking: it lets go of it after 10 idle minutes.`; the small engine says its own measured memory). Those two
+sentences are `machine-voice-words.ts`, the same words Settings says.
 
-- **the speech engine** on the machine: pick it, **Install** it and watch the **progress** the machine reports;
-- **the reply voice**: this machine's (Kokoro, installed here with its own progress), **Phone's own voice** (nothing to
-  download) or ElevenLabs with the person's own key;
-- **a test of each**: **Talk to test** (stops by itself after 10 seconds) and **Hear it** (the machine's voice, or the
-  device's for the phone's own voice).
+**Nothing downloads without Next on "Install speech now".** A pick only registers what Next runs (`host.commit`); Next then makes
+one call, `POST /v1/voice/engine/install`, and the machine downloads on its own (the page never waits for it). "Not now" registers
+nothing and records `done`; the frame's Later records `later`.
 
-It is not a second implementation: it is Settings › Voice › Voice mode drawn inside the step
-(`features/onboarding/voice-mode-setup.tsx`, `bare`, inside `machine-voice-step.tsx`), so what Install calls is the engine's
-own public route (`POST /v1/voice/engine/install`), and a machine whose engine is fetched natively or falls back to WebAssembly
-needs nothing different here.
+**Every answer the machine can give is drawn, never an empty page:** while it is asked, three placeholder rows and "Asking this
+machine…"; when it cannot answer, one line and **Try again** (the page can still be left); not installed, the question; a download
+running, the machine's own progress (read each second; three failed reads in a row say "Lost touch with <machine>" and offer **Check
+again**); already installed, "Speech is installed on <machine>." and where the voice goes.
 
-It is **optional and skippable**, and the step is **asked** (it is not `asked: false`: such a step is settled offscreen and never drawn).
-The footer's primary is **Done** (the host's `next()`: it records `done` and goes on) and its quiet action is **Skip** (the host's
-`skip('not-needed')`: it records `skipped`, drops the page and goes on, and asks the machine for nothing). The frame's own Back and
-Later stay. `machine-voice-step-flow.test.tsx` proves all three through Onboarding's real setup flow.
-
-**An install keeps its progress honest and can be stopped.** While the machine says "installing" the page reads its state once a
-second; one failed read is tried again, and three in a row clear the bar, say "Lost touch with <machine>" and offer **Check again**.
-**Cancel install** (`POST /v1/voice/engine/cancel`, `POST /v1/voice/reply-voice/cancel`, a person's `voice.configure`) ends the
-download even while the server is quiet, answers only once the install has really stopped, deletes every file that install saved
-(never a working engine's files), and says so in one plain sentence (`cancelled`: shown as "Cancelled" with Try again; a working
-engine stays Ready and says it was kept).
-
-**What hears the person is said apart from the reply voice.** Choosing the phone's own reply voice only plays sound. When the
-browser's own speech listens, or would (nothing on-device can), the step says the browser sends what is said to its vendor, and
-voice mode itself never uses the phone's listening (there is no "Keep audio on this phone" setting any more).
-
-Nothing here is saved by Next, and the step never waits for an install (the machine downloads on its own). Each press is the
-machine's own install or setting; choosing the phone's own reply voice is the one thing written to this device, in the browser's
-live-voice settings. Talk to test takes `limitMs` (10 s here, and none in Settings): at the limit it ends the stream, tells the
-machine, and says "Stopped after 10 s."
-
-Proof: the browser test `machine-voice-step.visual.test.ts` was deleted on 2026-12-21 (visual-cut-1); it ran over a fake machine (`fixtures/fake-machine.ts`) at 390 and
-1440 px, light and dark: the intro, the install's progress, the three reply voices, the phone's own voice needing no install,
-Done and Skip in the footer (Skip calls nothing on the machine), no sideways scroll, 44 px controls. The embedded set-up itself is
-proved by `voice-mode-setup.visual.test.ts`.
+The **reply voice, ElevenLabs, Talk to test and Hear it live only in Settings › Voice.** ElevenLabs's cost sentence is shown there,
+before its first paid use (see reply-voice.md). The step is **asked** (it is not `asked: false`: such a step is settled offscreen and
+never drawn). `machine-voice-step.test.tsx` proves each drawing and the no-download rule; `machine-voice-step-flow.test.tsx` proves
+Next, Later and the single install through Onboarding's real setup flow; `voice-mode-setup.visual.test.ts` proves it in a real
+browser at 390 px (one install, 44 px controls, no sideways scroll).
 
 ### Speaker lock: the page's half (owner order 2026-12-15)
 
