@@ -157,7 +157,7 @@ describe('warden.yaml refused or moved by the kernel', () => {
     } as unknown as ConfigPort;
 
     await new ConfigWardenConfigStore(port).write(
-      { ...DEFAULT_WARDEN_CONFIG, enabled: false, accounts: [{ agent: 'a' }], intervalMinutes: 9 },
+      { ...DEFAULT_WARDEN_CONFIG, enabled: false, accounts: [{ agent: 'a' }], intervalMinutes: 5 },
       { enabled: false, accounts: [{ agent: 'a' }] } as WardenConfigPatch,
     );
 

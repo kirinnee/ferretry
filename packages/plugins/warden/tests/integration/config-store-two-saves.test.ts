@@ -240,6 +240,19 @@ describe('two settings saves made in a forced order, through the real kernel wri
     should(disk()).match(/jevUsdPerDay: 5/u);
   });
 
+  it('should write nothing for a save that names no key when nothing waits, and only name the Jev key when asked', async () => {
+    const { port, disk } = await world(true);
+    const store = new ConfigWardenConfigStore(port);
+    const now = effectiveWardenConfig(port.file(WARDEN_CONFIG) ?? {});
+    const before = disk();
+
+    should(await store.write(now, {} as WardenConfigPatch)).eql([]);
+    should(disk()).equal(before);
+
+    should(await store.write(now, {} as WardenConfigPatch, { nameJevKey: true })).eql([]);
+    should(store.jevKeyNamed()).equal(true);
+  });
+
   it('should still write a setting the file does not hold yet, without writing the defaults beside it', async () => {
     const { port, disk } = await world();
     const store = new ConfigWardenConfigStore(port);
