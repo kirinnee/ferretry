@@ -61,9 +61,17 @@ const CONVERSATION_CONFIG = configOf(
   '{\\\\"kind\\\\":\\\\"conversation-seen\\\\",\\\\"conversation\\\\":\\\\"%s\\\\"}',
 );
 
-/** The shell command of one report: exits 0 at once on every path. */
+/**
+ * A hook that Claude runs for a BACKGROUND job (`/fork` runs in the background, outside the pane, with the same `--settings` hooks
+ * and credential) says nothing at all: its `Stop` is not this ferret's turn ending, and its conversation is not this ferret's.
+ * Claude sets `CLAUDE_JOB_DIR` in a background job and never in the pane. Every report command begins with this line.
+ */
+const NOT_A_BACKGROUND_JOB = '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0';
+
+/** The shell command of one report: exits 0 at once on every path, and says nothing for a background job. */
 export const claudeSignalCommand = (kind: FerretSignalKind): string =>
   [
+    NOT_A_BACKGROUND_JOB,
     'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
     '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || exit 0',
     `{ printf '${CONFIG}\\n' "$home" "$token" '${kind}' | curl -K - ; } >/dev/null 2>&1 &`,
@@ -83,13 +91,16 @@ const STDIN_WINDOW_BYTES = 4096;
  * its quotes are escaped, so the unescaped pattern never matches them, and the first real key stands before the prompt.
  * Only letters, digits and dashes are accepted; anything else sends nothing.
  *
- * The hook never waits on its stdin: the read is ONE `dd` read of at most that window (never to the end of the stream, so a
- * long prompt costs nothing and a stream that is never closed costs nothing), made by the same background job as the `curl`,
- * on a copy of the descriptor taken first (a background job would otherwise get `/dev/null`). The command itself exits 0 at once.
+ * The hook never waits on its stdin: the read is ONE `dd` read of at most that window, made by a background job on a copy of
+ * the descriptor taken first (a background job would otherwise get `/dev/null`); the command itself exits 0 at once. After the
+ * report the job DRAINS the rest of the stream, so a prompt of a megabyte never meets a closed pipe (Claude's write of it would
+ * break); a stream that is never closed leaves only that one idle job. `LC_ALL=C` on every `sed`: a character cut at the window's
+ * end is no valid text in a UTF-8 locale, and a `sed` that rejects the line finds no id.
  */
 export const claudeConversationCommand = (): string =>
   [
     'exec >/dev/null 2>&1',
+    NOT_A_BACKGROUND_JOB,
     'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
     '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || exit 0',
     // A closed or terminal stdin has nothing to read; a failed copy of it inside `exec` would end the shell, so it is tried in a subshell first.
@@ -97,9 +108,11 @@ export const claudeConversationCommand = (): string =>
     'exec 3<&0',
     '{',
     // The first key goes to a line of its own (a backslash and a real newline: `sed` has no portable `\n` in a replacement).
-    `  id=$(dd bs=${STDIN_WINDOW_BYTES} count=1 | sed 's/"session_id":"/\\\n&/' | sed -n '/^"session_id":"/{s/^"session_id":"\\([A-Za-z0-9-]*\\)".*$/\\1/p;q;}')`,
-    '  [ -n "$id" ] || exit 0',
-    `  printf '${CONVERSATION_CONFIG}\\n' "$home" "$token" "$id" | curl -K -`,
+    `  id=$(dd bs=${STDIN_WINDOW_BYTES} count=1 | LC_ALL=C sed 's/"session_id":"/\\\n&/' | LC_ALL=C sed -n '/^"session_id":"/{s/^"session_id":"\\([A-Za-z0-9-]*\\)".*$/\\1/p;q;}')`,
+    '  if [ -n "$id" ]; then',
+    `    printf '${CONVERSATION_CONFIG}\\n' "$home" "$token" "$id" | curl -K -`,
+    '  fi',
+    '  cat >/dev/null',
     '} <&3 3<&- &',
     'exit 0',
   ].join('\n');

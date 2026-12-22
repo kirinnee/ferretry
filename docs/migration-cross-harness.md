@@ -32,10 +32,11 @@ The 256 MB bound applies only to a copy (an ordinary resume reads the owner reco
 
 That copy is written BEFORE the launch, so the launch already names it. Claude can also make such a copy by itself while a ferret
 runs (its "Copy and continue" screen) or start another conversation (`/clear`); Ferretry then follows the conversation Claude
-reports when the file proves it is this ferret's (a copy that names the held conversation, or a new file that began after the
-launch), so messages are read in it and a Restart resumes it ([launch-settings.md › The
-conversation](launch-settings.md#the-conversation)). Gap: `/resume` onto an older conversation inside Claude is not followed,
-because nothing proves it was this ferret's.
+reports when the new file's own lineage line (`derived-from`) proves it came from the held one (an older Claude without it: a copy whose
+carried records name the held conversation), so messages are read in it and a Restart resumes it ([launch-settings.md › The
+conversation](launch-settings.md#the-conversation)). Gaps: `/resume` onto an older conversation inside Claude is not followed,
+because nothing proves it was this ferret's, and an older Claude's `/clear` (no lineage line) is not followed either. A background `/fork` is
+never followed and never reports (`CLAUDE_JOB_DIR`).
 
 ## Who moved it, and a relaunch that fails
 

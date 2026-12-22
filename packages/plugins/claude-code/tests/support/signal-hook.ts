@@ -31,34 +31,32 @@ const DEFAULT_PAYLOAD = '{"hook_event_name":"Stop","message":"rm -rf / and the s
 
 /**
  * Runs a hook command the way Claude does (`sh -c`) with only the environment given; the exit code and what it printed.
- * `stdin` is what Claude hands the hook (default: a Stop payload); `keepOpen` leaves the stream unclosed after it, as a
- * harness that never ends it would, to show the hook does not wait for the end. `path` is put in front of `PATH`.
+ * `stdin` is what Claude hands the hook (default: a Stop payload), handed over at the start; `keepOpen` hands it through a
+ * pipe that is then left unclosed, as a harness that never ends it would, to show the hook does not wait for the end.
+ * `path` is put in front of `PATH`.
  */
 export async function runHook(
   command: string,
   env: Record<string, string>,
   options: { readonly stdin?: string; readonly keepOpen?: boolean; readonly path?: string } = {},
 ) {
+  const payload = options.stdin ?? DEFAULT_PAYLOAD;
   const child = Bun.spawn(['/bin/sh', '-c', command], {
     env: {
       PATH: [options.path, process.env.PATH ?? '/usr/bin:/bin'].filter(part => part !== undefined).join(':'),
       ...env,
     },
-    stdin: 'pipe',
+    stdin: options.keepOpen === true ? 'pipe' : Buffer.from(payload),
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  // A state report never reads stdin and may be gone before the write: a write to a closed pipe is not the test's failure.
-  try {
-    child.stdin.write(options.stdin ?? DEFAULT_PAYLOAD);
-    if (options.keepOpen === true) await child.stdin.flush();
-    else await child.stdin.end();
-  } catch {
-    // The command was already gone: it did not need its stdin.
+  if (options.keepOpen === true) {
+    child.stdin.write(payload);
+    await child.stdin.flush();
   }
   const code = await child.exited;
   const result = { code, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
   // A stream held open is closed only now, so a background read of it ends with the test.
-  if (options.keepOpen === true) await Promise.resolve(child.stdin.end()).catch(() => undefined);
+  if (options.keepOpen === true) await child.stdin.end();
   return result;
 }

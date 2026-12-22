@@ -41,7 +41,7 @@ import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
 import { claimConversationLease, conversationLeaseGuard } from './conversation-lease-guard.ts';
 import type { FerretLaunchLeases } from './launch-leases.ts';
-import { withFollowedConversation } from './followed-record.ts';
+import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
@@ -940,12 +940,17 @@ export class FerretsService
 
   /**
    * A running ferret's harness went on in another conversation (`followed-conversation.ts`), on this ferret's queue
-   * (`exclusive`): only `harnessConversation` and the transcript naming the old one change. `false`: it holds another one.
+   * (`exclusive`): only `harnessConversation`, the transcript naming the old one and the spend marks change (`followed-record.ts`). `false`: it holds another one.
    */
-  async recordFollowedConversation(ferret: FerretId, from: string, to: string): Promise<boolean> {
+  async recordFollowedConversation(
+    ferret: FerretId,
+    from: string,
+    to: string,
+    change: FollowedRecordChange,
+  ): Promise<boolean> {
     const record = this.registry.get(ferret);
     if (record?.harnessConversation !== from) return false;
-    await this.write(withFollowedConversation(record, from, to), record.state, 'state');
+    await this.write(withFollowedConversation(record, from, to, change), record.state, 'state');
     return true;
   }
 

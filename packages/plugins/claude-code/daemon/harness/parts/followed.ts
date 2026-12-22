@@ -26,7 +26,7 @@ const refused = (why: string, missing = false): ConversationFollowProof => ({
  * folder of the conversation the ferret's home names, as a plain file and never as a link.
  */
 export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 'followConversation'> => ({
-  async followedConversation({ ferret, reported, bound, launchedAt }): Promise<ConversationFollowProof> {
+  async followedConversation({ ferret, reported, bound }): Promise<ConversationFollowProof> {
     try {
       if (!isConversationId(reported) || !isConversationId(bound))
         return refused('the conversation id is not one plain name');
@@ -47,9 +47,12 @@ export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 
       const bytes = await root.readBytes(file.value, { offset: 0, length });
       const records = windowRecords(bytes);
       if (records === undefined) return refused('a line of the conversation file is not a record');
-      const judged = judgeFollowed({ records, cut: stat.size > length, reported, bound, launchedAt });
-      // A file that holds no complete record yet is still being started: looked at again, not refused for good.
-      return judged.proved ? { proved: true } : refused(judged.why, records.length === 0);
+      const judged = judgeFollowed({ records, reported, bound });
+      // A file that holds no complete record yet is still being started: looked at again, not refused for good. A window that
+      // is full and still holds none is a record too long to read, which waiting does not change.
+      return judged.proved
+        ? { proved: true, cleared: judged.cleared, size: stat.size }
+        : refused(judged.why, records.length === 0 && stat.size <= length);
     } catch {
       return refused('the conversation file could not be read');
     }
@@ -59,16 +62,17 @@ export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 
    * One atomic replace of the home's identity record (the file every launch writes and the reader opens), then the reader's
    * memory of the old file is dropped so the next look reads the new one. A home that already names it writes nothing (and keeps what the reader remembers).
    */
-  async followConversation(ferret, conversation): Promise<void> {
+  async followConversation(ferret, conversation): Promise<boolean> {
     if (!isConversationId(conversation)) throw new Error('the conversation id must be one plain name');
     const home = claudeHome(core, ferret as FerretId);
     const named = await homeConversation(home);
     if (named === undefined) throw new Error('the ferret’s home names no conversation, so none is followed');
-    if (named.id === conversation) return;
+    if (named.id === conversation) return false;
     await home.writeText(
       fenced(home.resolve(HOME_FILES.conversation)),
       homeConversationRecord(conversation, named.cwd, named.project),
     );
     forgetTranscriptBinding(core, ferret as FerretId);
+    return true;
   },
 });

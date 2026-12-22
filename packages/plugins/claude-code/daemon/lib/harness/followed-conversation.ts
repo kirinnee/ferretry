@@ -2,30 +2,41 @@
  * WHETHER CLAUDE'S OWN NEW CONVERSATION IS THE ONE THIS FERRET GOES ON IN: the judgment, over the first records of the
  * reported conversation's file. Pure: the part (`../../harness/parts/followed.ts`) reads the file; nothing here touches a disk.
  *
- * Claude goes on in ANOTHER conversation by itself in two ways, both measured (Claude Code 2.1.353, 2026-12-22):
+ * Claude goes on in ANOTHER conversation by itself, and a real Claude (2.1.353, measured 2026-12-22) says where it came from
+ * in a record near the top of the NEW file:
  *
- * - "This session belongs to another account" > Copy and continue: a new `<new id>.jsonl` in the SAME project folder, every
- *   record's `sessionId` the new id, and every CARRIED record marked `forkedFrom: {sessionId: <old id>, messageUuid}`. The
- *   first lines (`session-owner`, `api-request-route`) are not carried, so the mark is looked for in the whole window, never
- *   on line 1.
- * - `/clear`: a new file in the same folder, with no such mark. What proves it is the ferret's own launch: the file's first
- *   dated record is not older than the moment Ferrets first heard from the launch that is running (`launchedAt`).
+ *   {"type":"derived-from","v":1,"sessionId":"<new>","sessions":[{"type":"claude_code_session","id":"<earlier>","via":"<how>"}, …]}
  *
- * Everything else is "no": a mark that names ANOTHER conversation (a third one), a record of another `sessionId`, a line that
- * does not parse, a file with nothing dated in it. A `/resume` onto an older conversation inside Claude matches neither and
- * is not followed (nothing proves it was this ferret's).
+ * oldest first: `/clear` (via `clear`), Copy and continue at "This session belongs to another account" (via `branch`; a later
+ * record adds `fork`, and `compact` entries repeat an id) and `/fork` (via `background`: it runs OUTSIDE the pane, so it is
+ * never this ferret's own conversation). The proof is that LINEAGE: the file says it is the reported conversation, the
+ * conversation Ferrets holds is in the list, and every step from there to the end is one this ferret itself takes. The held id
+ * may stand earlier in the list, so a `/clear` missed while the daemon was down is caught up.
+ *
+ * An older Claude writes no such record: its Copy and continue marks every carried record `forkedFrom: {sessionId}`, and that
+ * naming the held conversation is the proof. Nothing proves a `/clear` on such a Claude (a new file with no mark at all), so
+ * it is not followed. Everything else is "no": a mark naming ANOTHER conversation, a record of another `sessionId`, a line
+ * that does not parse, an odd shape. A `/resume` onto an older conversation inside Claude matches neither and is not followed.
  */
 
 /** Why a file was not taken: one plain sentence, journalled once per id. */
-export type FollowJudgement = { readonly proved: true } | { readonly proved: false; readonly why: string };
+export type FollowJudgement =
+  | {
+      readonly proved: true;
+      /** A `/clear` stands between the held conversation and the new one: what was said before it is not in the new file. */
+      readonly cleared: boolean;
+    }
+  | { readonly proved: false; readonly why: string };
 
 const no = (why: string): FollowJudgement => ({ proved: false, why });
+
+/** The steps a ferret takes itself. `background` (a `/fork` outside its pane), anything unknown or an odd entry is no. */
+const OWN_STEPS: ReadonlySet<string> = new Set(['clear', 'branch', 'fork', 'compact']);
 
 /** The records of a window's complete lines. `undefined`: a complete line that is not a JSON object (any doubt is a no). */
 export function windowRecords(bytes: Uint8Array): readonly Record<string, unknown>[] | undefined {
   const lines = new TextDecoder().decode(bytes).split('\n');
-  // The last piece of a cut window is the front of a record that goes on past it; an uncut file's last piece is the (maybe
-  // empty) rest after its final newline, and a record still being written is not read either.
+  // The last piece is the front of a record that goes on past the window, or the (maybe empty) rest after the final newline.
   lines.pop();
   const records: Record<string, unknown>[] = [];
   for (const line of lines) {
@@ -51,42 +62,53 @@ function forkedFromOf(record: Record<string, unknown>): string | null | undefine
   return typeof sessionId === 'string' && sessionId !== '' ? sessionId : undefined;
 }
 
+/** The lineage a `derived-from` record proves, or `no`. */
+function judgeLineage(record: Record<string, unknown>, reported: string, bound: string): FollowJudgement {
+  const { v, sessionId, sessions } = record;
+  if (v !== 1 || sessionId !== reported || !Array.isArray(sessions))
+    return no('the file’s derived-from record is not one this ferret can read');
+  const steps: { readonly id: unknown; readonly via: unknown }[] = [];
+  for (const entry of sessions as unknown[]) {
+    if (typeof entry !== 'object' || entry === null)
+      return no('the file’s derived-from record has an entry that cannot be read');
+    const { id, via } = entry as { id?: unknown; via?: unknown };
+    steps.push({ id, via });
+  }
+  const from = steps.findIndex(step => step.id === bound);
+  if (from < 0) return no('the file was not derived from this ferret’s conversation');
+  const taken = steps.slice(from);
+  if (!taken.every(step => typeof step.via === 'string' && OWN_STEPS.has(step.via)))
+    return no(
+      'the file was made by a step this ferret does not take itself (a background copy, or one Ferretry does not know)',
+    );
+  return { proved: true, cleared: taken.some(step => step.via === 'clear') };
+}
+
 /**
- * Judges the window of `reported`'s file. `bound` is the conversation Ferretry holds for the ferret, `launchedAt` the instant
- * of the launch that is running, as Ferrets first heard it (absent: the `/clear` proof is not available), `cut` whether the window does not reach the end of
- * the file.
+ * Judges the window of `reported`'s file. `bound` is the conversation Ferretry holds for the ferret. The FIRST `derived-from`
+ * record decides when there is one; with none, an older Claude's `forkedFrom` marks on the carried records do.
  */
 export function judgeFollowed(input: {
   readonly records: readonly Record<string, unknown>[];
-  readonly cut: boolean;
   readonly reported: string;
   readonly bound: string;
-  readonly launchedAt: string | undefined;
 }): FollowJudgement {
-  const { records, cut, reported, bound, launchedAt } = input;
+  const { records, reported, bound } = input;
   if (records.length === 0) return no('the conversation file holds no record to read yet');
-  let namesBound = false;
-  let firstDated: number | undefined;
-  for (const record of records) {
-    // A record of another conversation inside this file is a shape no copy or new conversation has.
+  // A record of another conversation inside this file is a shape no copy or new conversation has.
+  for (const record of records)
     if ('sessionId' in record && record.sessionId !== reported)
       return no('a record of the file names another conversation');
+  const derived = records.find(record => record.type === 'derived-from');
+  if (derived !== undefined) return judgeLineage(derived, reported, bound);
+  let namesBound = false;
+  for (const record of records) {
     const from = forkedFromOf(record);
     if (from === undefined) return no('a record of the file carries a mark that cannot be read');
     if (from === bound) namesBound = true;
     else if (from !== null) return no('the file was carried from a conversation that is not this ferret’s');
-    if (firstDated === undefined && typeof record.timestamp === 'string') {
-      const at = Date.parse(record.timestamp);
-      if (Number.isFinite(at)) firstDated = at;
-    }
   }
-  if (namesBound) return { proved: true };
-  // No mark at all: a new conversation. A window that does not reach the end cannot say there is none further on.
-  if (cut) return no('the file is too long to prove it carries nothing of another conversation');
-  const launched = launchedAt === undefined ? Number.NaN : Date.parse(launchedAt);
-  if (!Number.isFinite(launched)) return no('the time of this ferret’s launch is not known');
-  if (firstDated === undefined) return no('the file has no dated record');
-  return firstDated >= launched
-    ? { proved: true }
-    : no('the file is older than this ferret’s launch and is not a copy of its conversation');
+  return namesBound
+    ? { proved: true, cleared: false }
+    : no('the file does not say it came from this ferret’s conversation');
 }

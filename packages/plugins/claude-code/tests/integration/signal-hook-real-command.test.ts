@@ -82,8 +82,36 @@ describe('the report command', () => {
         PATH: '/nonexistent',
       });
       should(bare.code).equal(0);
-      await new Promise(resolve => setTimeout(resolve, 300));
+      // Every one of these stopped before it started anything in the background: there is nothing to wait for.
       should(daemon.seen).eql([]);
+    } finally {
+      daemon.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a background job of Claude (`/fork`)', () => {
+  it('says nothing at all, of any kind, while CLAUDE_JOB_DIR is set; the same hook in the pane still speaks', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'fyhook-'));
+    const daemon = await fakeDaemon(home);
+    try {
+      const base = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN };
+      const job = { ...base, CLAUDE_JOB_DIR: '/home/x/.claude/jobs/abc' };
+      for (const kind of FERRET_SIGNAL_KINDS) {
+        const result = await runHook(claudeSignalCommand(kind), job);
+        should(result.code).equal(0);
+        should(result.out + result.err).equal('');
+      }
+      const conversation = await runHook(claudeConversationCommand(), job, {
+        stdin: JSON.stringify({ session_id: '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f', prompt: 'hello' }),
+      });
+      should(conversation.code).equal(0);
+      should(conversation.out + conversation.err).equal('');
+      // The control: the same hooks without the variable report. It is awaited, so anything the job ones sent has arrived before it.
+      await runHook(claudeSignalCommand('turn-done'), base);
+      await until(() => daemon.seen.length > 0);
+      should(daemon.seen.map(request => request.body)).eql(['{"kind":"turn-done"}']);
     } finally {
       daemon.stop();
       await rm(home, { recursive: true, force: true });
@@ -108,19 +136,23 @@ describe('the conversation report command', () => {
     const bin = join(dir, 'bin');
     const kept = join(dir, 'curl-config.txt');
     await mkdir(bin, { recursive: true });
-    await writeFile(join(bin, 'curl'), `#!/bin/sh\ncat > '${kept}'\n`);
+    await writeFile(join(bin, 'curl'), `#!/bin/sh\ncat >> '${kept}'\n`);
     await chmod(join(bin, 'curl'), 0o755);
     return { bin, kept };
   }
-  const sentBody = async (kept: string): Promise<string | undefined> => {
-    for (let at = 0; at < 100; at += 1) {
-      const text = await readFile(kept, 'utf8').catch(() => undefined);
-      if (text?.endsWith('output = "/dev/null"\n') === true)
-        return /^data = "(.*)"$/mu.exec(text)?.[1]?.replaceAll('\\"', '"');
+  /** The bodies the stand-in curl was handed, once at least `count` whole configs are there (a wait for the condition, not for a time). */
+  const sentBodies = async (kept: string, count: number): Promise<readonly string[]> => {
+    let bodies: string[] = [];
+    for (let at = 0; at < 250; at += 1) {
+      const text = await readFile(kept, 'utf8').catch(() => '');
+      bodies = [...text.matchAll(/^data = "(.*)"$/gmu)].map(match => (match[1] ?? '').replaceAll('\\"', '"'));
+      if (bodies.length >= count && text.endsWith('output = "/dev/null"\n')) return bodies;
       await new Promise(resolve => setTimeout(resolve, 20));
     }
-    return undefined;
+    return bodies;
   };
+  const sentBody = async (kept: string): Promise<string | undefined> => (await sentBodies(kept, 1))[0];
+  const SEEN = `{"kind":"conversation-seen","conversation":"${ID}"}`;
 
   it('posts the conversation id and nothing else of what Claude handed it, to the daemon’s socket, as the ferret', async () => {
     const home = await mkdtemp(join(tmpdir(), 'fyhook-'));
@@ -185,8 +217,9 @@ describe('the conversation report command', () => {
         should(result.code).equal(0);
         should(result.out + result.err).equal('');
       }
-      await new Promise(resolve => setTimeout(resolve, 300));
-      should(await readFile(kept, 'utf8').catch(() => 'none')).equal('none');
+      // The control, started last: once its report is there, the earlier jobs (which read less and send nothing) are long done.
+      await runHook(claudeConversationCommand(), env, { stdin: payload('x'), path: bin });
+      should(await sentBodies(kept, 1)).eql([SEEN]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -196,14 +229,13 @@ describe('the conversation report command', () => {
     const dir = await mkdtemp(join(tmpdir(), 'fyhook-'));
     try {
       const { bin, kept } = await standInCurl(dir);
-      const started = Date.now();
       const result = await runHook(
         claudeConversationCommand(),
         { FY_HOME: dir, FY_SESSION_TOKEN: TOKEN },
         { stdin: payload('hello'), keepOpen: true, path: bin },
       );
+      // `runHook` returns when the command exits, with the stream still open: a hook that waited for its end never returns.
       should(result.code).equal(0);
-      should(Date.now() - started).be.below(2_000);
       should(await sentBody(kept)).equal(`{"kind":"conversation-seen","conversation":"${ID}"}`);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -228,8 +260,56 @@ describe('the conversation report command', () => {
           )
         ).code,
       ).equal(0);
-      await new Promise(resolve => setTimeout(resolve, 300));
+      // Each stopped before it started anything in the background: nothing was sent, and nothing is waited for.
       should(await readFile(kept, 'utf8').catch(() => 'none')).equal('none');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('finds the id when the window ends inside a character of a long non-English prompt, in a UTF-8 locale', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fyhook-'));
+    try {
+      const { bin, kept } = await standInCurl(dir);
+      // A pad that puts the 4,096-byte cut in the middle of a three-byte character.
+      const pads = ['', 'a', 'aa'].map(pad => payload(`${pad}${'日本語のとても長い文章。'.repeat(1_000)}`));
+      const cut = pads.find(text => Buffer.from(text).subarray(0, 4096).toString('utf8').endsWith('\uFFFD'));
+      should(cut).not.equal(undefined);
+      const result = await runHook(
+        claudeConversationCommand(),
+        { FY_HOME: dir, FY_SESSION_TOKEN: TOKEN, LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' },
+        { stdin: cut, path: bin },
+      );
+      should(result.code).equal(0);
+      should(await sentBodies(kept, 1)).eql([SEEN]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gives Claude no broken pipe for a prompt of a megabyte: the rest of the stream is read after the report', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fyhook-'));
+    try {
+      const { bin, kept } = await standInCurl(dir);
+      // A producer that writes the whole megabyte into a real pipe the hook reads, as Claude does, and says how IT ended: a hook
+      // that went away unread would leave it a broken pipe (status 141). `bash` only for `PIPESTATUS`; the hook is `sh`.
+      const script = [
+        "{ printf '%s' \"$HEAD\"; head -c 1048576 /dev/zero | tr '\\0' x; printf '%s' '\"}'; } | /bin/sh -c \"$HOOK\"",
+        'printf \'%s %s\' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}"',
+      ].join('\n');
+      const child = Bun.spawn(['bash', '-c', script], {
+        env: {
+          PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+          FY_HOME: dir,
+          FY_SESSION_TOKEN: TOKEN,
+          HEAD: payload('').slice(0, -2),
+          HOOK: claudeConversationCommand(),
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      should(await new Response(child.stdout).text()).equal('0 0');
+      should(await sentBodies(kept, 1)).eql([SEEN]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

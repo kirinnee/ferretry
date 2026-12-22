@@ -19,11 +19,11 @@ export interface FerretLaunchLeases {
    */
   moveConversationToPane(ferret: FerretId, conversation: string, pid: number | undefined): Promise<void>;
   /**
-   * Frees the ONE conversation `ferret` holds a lease of, leaving its others (a ferret that went on in another conversation
-   * no longer writes the first, and must not be left without the second for a moment). A lease another session holds stays.
-   * Absent: the lease is only freed with the rest, when the ferret stops.
+   * Frees every conversation `ferret` holds a lease of EXCEPT `conversation` (a ferret that went on in another conversation no
+   * longer writes the others, and must never be left without the one it writes). A lease another session holds stays.
+   * Absent: the others are only freed with the rest, when the ferret stops.
    */
-  releaseConversation?(ferret: FerretId, conversation: string): Promise<void>;
+  releaseExcept?(ferret: FerretId, conversation: string): Promise<void>;
   /** Frees every conversation `ferret` holds. */
   release(ferret: FerretId): Promise<void>;
 }

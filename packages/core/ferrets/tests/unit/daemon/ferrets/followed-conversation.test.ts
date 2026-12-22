@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
 import { ConversationIdSchema, ConversationLeaseStore } from '../../../../contract/conversation-lease.ts';
 import {
   type ConversationFollowProof,
@@ -6,9 +7,9 @@ import {
   type FerretRecord,
   PERSON_ORIGIN,
 } from '../../../../contract/index.ts';
-import { instantFromEpochMs } from '@ferretry/std';
 import { ferretId } from '../../../../contract/testing/index.ts';
 import { FOLLOW_RETRY_MS, FollowedConversations } from '../../../../daemon/lib/ferrets/followed-conversation.ts';
+import type { FerretLaunchLeases } from '../../../../daemon/lib/ferrets/launch-leases.ts';
 import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import {
   ConversationLeases,
@@ -21,14 +22,20 @@ import { additivesFixture } from './additives-fixture.ts';
 /**
  * A running ferret whose harness goes on in ANOTHER conversation by itself (Claude's Copy and continue, `/clear`): the
  * report is judged by the harness's proof and by Ferrets' own rules (another ferret's conversation, a live writer's lease,
- * the ferret's own queue), and only then written. Fakes only: the REAL service, registry and lease store, a fake harness.
+ * the ferret's own queue), written, and FINISHED by the ferret's later reports if a step could not be done at once.
+ * Fakes only: the REAL service, registry and lease store, a fake harness.
  */
 
 const OLD = '0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21';
 const NEW = '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
 const THIRD = '55555555-5555-4555-8555-555555555555';
 const NOW = new Date('2026-12-22T10:00:00.000Z');
-const YES: ConversationFollowProof = { proved: true };
+const YES: ConversationFollowProof = { proved: true, cleared: false, size: 100 };
+const MISSING: ConversationFollowProof = {
+  proved: false,
+  why: 'the conversation file is not there yet',
+  missing: true,
+};
 
 function world(proofs: readonly ConversationFollowProof[] = [YES]) {
   const base = additivesFixture();
@@ -40,48 +47,66 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     4000,
   );
   const service = new FerretsService(base.registry, base.tokens, { ...base.ports, leases });
-  const asked: { reported: string; bound: string; launchedAt?: string }[] = [];
+  const asked: { reported: string; bound: string }[] = [];
   const homes: string[] = [];
-  const failures = { home: false };
+  /** `home` is the conversation the harness's own home names now: a launch on OLD wrote it. */
+  const control = { home: OLD, homeFails: false, pid: 1001 as number | undefined, moveFails: false, moves: 0 };
   let answered = 0;
-  base.harness.followedConversation = async ({ reported, bound, launchedAt }) => {
-    asked.push({ reported, bound, ...(launchedAt === undefined ? {} : { launchedAt }) });
+  base.harness.followedConversation = async ({ reported, bound }) => {
+    asked.push({ reported, bound });
     const proof = proofs[Math.min(answered, proofs.length - 1)] ?? YES;
     answered += 1;
     return proof;
   };
   base.harness.followConversation = async (_ferret, conversation) => {
-    if (failures.home) throw new Error('disk full');
-    homes.push(conversation);
+    if (control.homeFails) throw new Error('disk full');
+    const changed = control.home !== conversation;
+    if (changed) homes.push(conversation);
+    control.home = conversation;
+    return changed;
   };
   const sleeps: number[] = [];
-  /** The daemon's clock, injected: a test moves it, nothing waits. */
-  const clock = { ms: Date.parse('2026-12-22T09:00:00.000Z') };
   const queued: FerretId[] = [];
-  const follower = new FollowedConversations({
-    record: ferret => base.registry.get(ferret),
-    holdersOf: (conversation, except) =>
-      base.registry
-        .list()
-        .filter(summary => summary.id !== except && base.registry.get(summary.id)?.harnessConversation === conversation)
-        .map(summary => summary.id),
-    harness: () => base.harness,
-    leases,
-    panePid: async () => 1001,
-    exclusive: async (ferret, work) => {
-      queued.push(ferret);
-      return await service.exclusive(ferret, work);
+  let onSleep: (() => Promise<void>) | undefined;
+  /** The lease port as the follower sees it, with the one failure a test can switch on. */
+  const port: FerretLaunchLeases = {
+    claimConversation: async (ferret, conversation) => await leases.claimConversation(ferret, conversation),
+    moveConversationToPane: async (ferret, conversation, pid) => {
+      control.moves += 1;
+      if (control.moveFails) throw new Error('the lease store is busy');
+      await leases.moveConversationToPane(ferret, conversation, pid);
     },
-    recordFollowed: async (ferret, from, to) => await service.recordFollowedConversation(ferret, from, to),
-    nowMs: () => clock.ms,
-    history: async (ferret, type, data) => {
-      base.history.push({ type, data });
-      void ferret;
-    },
-    sleep: async ms => {
-      sleeps.push(ms);
-    },
-  });
+    release: async ferret => await leases.release(ferret),
+    releaseExcept: async (ferret, conversation) => await leases.releaseExcept(ferret, conversation),
+  };
+  const make = () =>
+    new FollowedConversations({
+      record: ferret => base.registry.get(ferret),
+      holdersOf: (conversation, except) =>
+        base.registry
+          .list()
+          .filter(
+            summary => summary.id !== except && base.registry.get(summary.id)?.harnessConversation === conversation,
+          )
+          .map(summary => summary.id),
+      harness: () => base.harness,
+      leases: port,
+      panePid: async () => control.pid,
+      exclusive: async (ferret, work) => {
+        queued.push(ferret);
+        return await service.exclusive(ferret, work);
+      },
+      recordFollowed: async (ferret, from, to, change) =>
+        await service.recordFollowedConversation(ferret, from, to, change),
+      history: async (_ferret, type, data) => {
+        base.history.push({ type, data });
+      },
+      sleep: async ms => {
+        sleeps.push(ms);
+        await onSleep?.();
+      },
+    });
+  const follower = make();
   /** The ferret as a launch leaves it: running on a pane, resumed on OLD, its lease held by the pane. */
   const runningOn = async (conversation: string = OLD): Promise<FerretRecord> => {
     base.registry.put({ ...(base.registry.get(base.id) as FerretRecord), harnessConversation: conversation });
@@ -91,6 +116,7 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
   };
   const only = (type: string) => base.history.filter(event => event.type === type);
   const recorded = () => base.registry.get(base.id)?.harnessConversation;
+  const holder = (conversation: string) => disk.lease('claude', conversation)?.holder;
   return {
     ...base,
     disk,
@@ -98,37 +124,37 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     leases,
     service,
     follower,
+    make,
     asked,
     homes,
-    failures,
+    control,
     sleeps,
-    clock,
     queued,
     runningOn,
     only,
     recorded,
+    holder,
+    whenSleeping: (work: () => Promise<void>) => {
+      onSleep = work;
+    },
   };
 }
 
 describe('a ferret whose harness went on in another conversation by itself', () => {
-  test('is followed once the harness proves it: record, home, lease and journal, under its own queue', async () => {
+  test('is followed once the harness proves it: record, home, leases and journal, under its own queue', async () => {
     const w = world();
     const before = await w.runningOn();
-    expect(w.disk.lease('claude', OLD)?.holder).toMatchObject({ session: w.id, pid: 1001 });
-    // The launch's own first report (its SessionStart) is when Ferrets first sees it; that instant is the /clear proof's floor.
-    expect(await w.follower.follow(w.id, OLD)).toBe('same');
-    w.clock.ms += 60_000;
+    expect(w.holder(OLD)).toMatchObject({ session: w.id, pid: 1001 });
 
     expect(await w.follower.follow(w.id, NEW)).toBe('followed');
 
-    expect(w.asked).toEqual([{ reported: NEW, bound: OLD, launchedAt: '2026-12-22T09:00:00.000Z' }]);
+    expect(w.asked).toEqual([{ reported: NEW, bound: OLD }]);
     expect(w.recorded()).toBe(NEW);
-    // The launch's own first report wrote the (same) home again; the switch wrote the new one.
-    expect(w.homes).toEqual([OLD, NEW]);
-    expect(w.queued).toEqual([w.id, w.id]);
+    expect(w.homes).toEqual([NEW]);
+    expect(w.queued).toEqual([w.id]);
     // The new conversation is the pane's; the old one is no longer held by this ferret.
-    expect(w.disk.lease('claude', NEW)?.holder).toMatchObject({ session: w.id, pid: 1001 });
-    expect(w.disk.lease('claude', OLD)).toBeUndefined();
+    expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(OLD)).toBeUndefined();
     expect(w.only('session.conversation_followed')).toEqual([
       { type: 'session.conversation_followed', data: { from: OLD, to: NEW } },
     ]);
@@ -171,8 +197,41 @@ describe('a ferret whose harness went on in another conversation by itself', () 
     });
   });
 
+  test('after a /clear says an earlier conversation is not counted; the spend boundary of a fork is left behind', async () => {
+    const w = world([{ proved: true, cleared: true, size: 5_000 }]);
+    const running = await w.runningOn();
+    w.registry.put({ ...running, spendFrom: { conversation: OLD, offset: 700 } });
+
+    await w.follower.follow(w.id, NEW);
+
+    const held = w.registry.get(w.id);
+    expect(held?.earlierConversation).toBe(true);
+    expect(held?.harnessConversation).toBe(NEW);
+    // The reader ignores a boundary that names another conversation than the record's: a fresh file inherited nothing.
+    expect(held?.spendFrom).toEqual({ conversation: OLD, offset: 700 });
+  });
+
+  test('after a copy keeps the spend boundary on a conversation that is really in the record, so the source is not counted twice', async () => {
+    const w = world([{ proved: true, cleared: false, size: 5_000 }]);
+    const running = await w.runningOn();
+    w.registry.put({ ...running, spendFrom: { conversation: OLD, offset: 700 } });
+
+    await w.follower.follow(w.id, NEW);
+
+    const held = w.registry.get(w.id);
+    expect(held?.spendFrom).toEqual({ conversation: NEW, offset: 5_000 });
+    expect(held?.spendFrom?.conversation).toBe(held?.harnessConversation);
+    // A copy says nothing new about earlier conversations: the flag is what the launch left.
+    expect(held?.earlierConversation).toBe(running.earlierConversation);
+    // A ferret that was not started from another one has no boundary and gets none.
+    const plain = world([{ proved: true, cleared: false, size: 5_000 }]);
+    await plain.runningOn();
+    await plain.follower.follow(plain.id, NEW);
+    expect(plain.registry.get(plain.id)?.spendFrom).toBeUndefined();
+  });
+
   test('is not followed without the proof: nothing changes, and the refusal is journalled once per id', async () => {
-    const w = world([{ proved: false, why: 'the file is older than this ferret’s launch' }]);
+    const w = world([{ proved: false, why: 'the file does not say it came from this ferret’s conversation' }]);
     await w.runningOn();
 
     expect(await w.follower.follow(w.id, NEW)).toBe('not-followed');
@@ -181,25 +240,24 @@ describe('a ferret whose harness went on in another conversation by itself', () 
 
     expect(w.recorded()).toBe(OLD);
     expect(w.homes).toEqual([]);
-    expect(w.disk.lease('claude', NEW)).toBeUndefined();
-    expect(w.disk.lease('claude', OLD)?.holder.session).toBe(w.id);
+    expect(w.holder(NEW)).toBeUndefined();
+    expect(w.holder(OLD)?.session).toBe(w.id);
     expect(w.only('session.conversation_followed')).toEqual([]);
-    expect(w.only('session.conversation_not_followed')).toEqual([
-      {
-        type: 'session.conversation_not_followed',
-        data: { to: NEW, why: 'the file is older than this ferret’s launch' },
-      },
-      {
-        type: 'session.conversation_not_followed',
-        data: { to: THIRD, why: 'the file is older than this ferret’s launch' },
-      },
-    ]);
+    expect(w.only('session.conversation_not_followed').map(event => event.data.to)).toEqual([NEW, THIRD]);
   });
 
-  test('is not followed into a conversation ANOTHER ferret’s record names, even with the proof', async () => {
+  test('is not followed into a conversation ANOTHER ferret’s record names, even with the proof and no lease in the way', async () => {
     const w = world();
     const running = await w.runningOn();
-    w.registry.put({ ...running, id: ferretId('other'), name: 'other', handle: undefined, harnessConversation: NEW });
+    // A stopped ferret keeps naming its conversation but holds no lease of it: only the record can refuse.
+    w.registry.put({
+      ...running,
+      id: ferretId('other'),
+      name: 'other',
+      state: 'stopped',
+      handle: undefined,
+      harnessConversation: NEW,
+    });
 
     expect(await w.follower.follow(w.id, NEW)).toBe('not-followed');
 
@@ -226,17 +284,13 @@ describe('a ferret whose harness went on in another conversation by itself', () 
 
     expect(w.recorded()).toBe(OLD);
     expect(w.homes).toEqual([]);
-    expect(w.disk.lease('claude', NEW)?.holder.session).toBe('a-terminal');
-    expect(w.disk.lease('claude', OLD)?.holder.session).toBe(w.id);
+    expect(w.holder(NEW)?.session).toBe('a-terminal');
+    expect(w.holder(OLD)?.session).toBe(w.id);
     expect(w.only('session.conversation_not_followed')).toHaveLength(1);
   });
 
   test('is looked at again for about ten seconds when its file is not there yet, and followed when it shows up', async () => {
-    const w = world([
-      { proved: false, why: 'the conversation file is not there yet', missing: true },
-      { proved: false, why: 'the conversation file is not there yet', missing: true },
-      YES,
-    ]);
+    const w = world([MISSING, MISSING, YES]);
     await w.runningOn();
 
     expect(await w.follower.follow(w.id, NEW)).toBe('followed');
@@ -248,12 +302,7 @@ describe('a ferret whose harness went on in another conversation by itself', () 
   });
 
   test('gives up on a file that never shows up after ten seconds, says so once, and tries again at a later report', async () => {
-    const missing: ConversationFollowProof = {
-      proved: false,
-      why: 'the conversation file is not there yet',
-      missing: true,
-    };
-    const w = world([missing]);
+    const w = world([MISSING]);
     await w.runningOn();
 
     expect(await w.follower.follow(w.id, NEW)).toBe('not-followed');
@@ -266,17 +315,30 @@ describe('a ferret whose harness went on in another conversation by itself', () 
     expect(w.only('session.conversation_not_followed')).toHaveLength(1);
   });
 
-  test('acts only while it runs, only for a harness that proves, and only on the pane the report came from', async () => {
+  test('a report of the same id that comes in while the first is being retried is not lost', async () => {
+    // The file appears only after the first report gave up; the second report came in during its retries.
+    const w = world([...FOLLOW_RETRY_MS.map(() => MISSING), MISSING, YES]);
+    await w.runningOn();
+    let second: Promise<unknown> | undefined;
+    w.whenSleeping(async () => {
+      second ??= w.follower.follow(w.id, NEW);
+      expect(await second).toBe('superseded');
+    });
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+
+    expect(w.recorded()).toBe(NEW);
+  });
+
+  test('acts only while it runs, only for a harness that proves, and only on the pane and launch the report came from', async () => {
     const w = world();
     // Stopped: nothing is judged.
     expect(await w.follower.follow(w.id, NEW)).toBe('not-running');
     expect(w.asked).toEqual([]);
     await w.runningOn();
     // A harness that gives no proof follows nothing.
-    const proof = w.harness.followedConversation;
     w.harness.followedConversation = undefined;
     expect(await w.follower.follow(w.id, NEW)).toBe('unsupported');
-    w.harness.followedConversation = proof;
     // The pane the report came from was replaced while the proof was read: the report is nobody's to act on.
     w.harness.followedConversation = async () => {
       w.registry.put({ ...(w.registry.get(w.id) as FerretRecord), handle: '%99' as never });
@@ -286,78 +348,14 @@ describe('a ferret whose harness went on in another conversation by itself', () 
     expect(w.recorded()).toBe(OLD);
     expect(w.homes).toEqual([]);
     // The same pane id handed out again to a LATER launch (the launch count moved) is not the pane the report came from.
+    w.registry.put({ ...(w.registry.get(w.id) as FerretRecord), handle: '%7' as never });
     w.harness.followedConversation = async () => {
       const held = w.registry.get(w.id) as FerretRecord;
-      w.registry.put({ ...held, handle: '%7' as never });
-      w.registry.put({ ...held, handle: '%7' as never, launchCount: (held.launchCount ?? 0) + 1 });
+      w.registry.put({ ...held, launchCount: (held.launchCount ?? 0) + 1 });
       return YES;
     };
-    const held = w.registry.get(w.id) as FerretRecord;
-    w.registry.put({ ...held, handle: '%7' as never });
     expect(await w.follower.follow(w.id, THIRD)).toBe('superseded');
     expect(w.recorded()).toBe(OLD);
-  });
-
-  test('a file another session began between two launches is refused after a same-login Restart, one after it is followed', async () => {
-    const w = world();
-    const at = (time: string) => Date.parse(`2026-12-22T${time}.000Z`);
-    let fileBeganMs = at('09:10:00');
-    const floors: (string | undefined)[] = [];
-    // The harness's /clear proof, as the Claude plugin makes it: the file began at or after the launch's floor, and no floor is no proof.
-    w.harness.followedConversation = async ({ launchedAt }) => {
-      floors.push(launchedAt);
-      return launchedAt !== undefined && fileBeganMs >= Date.parse(launchedAt)
-        ? YES
-        : { proved: false, why: 'the file is older than this ferret’s launch' };
-    };
-    await w.runningOn();
-    w.clock.ms = at('09:00:01');
-    expect(await w.follower.follow(w.id, OLD)).toBe('same');
-    // Another session (a terminal, say) began a conversation of the same folder at 09:10; the ferret is restarted at 09:20 on the
-    // same login, which leaves no new entry in record.launches: the OLD launch's time must not stand for the new launch.
-    w.clock.ms = at('09:20:00');
-    const restarted = await w.service.resume(w.id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
-    expect(restarted.ok).toBe(true);
-    w.clock.ms = at('09:20:05');
-    expect(await w.follower.follow(w.id, OLD)).toBe('same');
-    w.clock.ms = at('09:21:00');
-
-    expect(await w.follower.follow(w.id, THIRD)).toBe('not-followed');
-
-    expect(w.recorded()).toBe(OLD);
-    expect(floors).toEqual(['2026-12-22T09:20:05.000Z']);
-    // A file that began after the restart is the ferret's own.
-    fileBeganMs = at('09:30:00');
-    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
-    expect(w.recorded()).toBe(NEW);
-  });
-
-  test('the first report of a launch is never given a floor: nothing can have begun after a moment that is now', async () => {
-    const w = world();
-    await w.runningOn();
-
-    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
-
-    expect(w.asked).toEqual([{ reported: NEW, bound: OLD }]);
-  });
-
-  test('a crash between the record and the home leaves the NEW one in the record, and the next report writes the home', async () => {
-    const w = world();
-    await w.runningOn();
-    w.failures.home = true;
-
-    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
-
-    // One consistent answer for everything that launches: the new conversation. The home is the one thing still old.
-    expect(w.recorded()).toBe(NEW);
-    expect(w.homes).toEqual([]);
-    expect(w.only('session.conversation_followed')).toEqual([]);
-    expect(w.only('session.conversation_not_followed')).toHaveLength(1);
-    // The harness's next report of the id the record now holds writes the home again.
-    w.failures.home = false;
-    expect(await w.follower.follow(w.id, NEW)).toBe('same');
-    expect(w.homes).toEqual([NEW]);
-    expect(w.asked).toHaveLength(1);
   });
 
   test('a report of the conversation it is already in asks for no proof and changes nothing else', async () => {
@@ -365,16 +363,109 @@ describe('a ferret whose harness went on in another conversation by itself', () 
     await w.runningOn();
 
     expect(await w.follower.follow(w.id, OLD)).toBe('same');
+    expect(await w.follower.follow(w.id, OLD)).toBe('same');
 
     expect(w.asked).toEqual([]);
     expect(w.recorded()).toBe(OLD);
     expect(w.only('session.conversation_followed')).toEqual([]);
     expect(w.only('session.conversation_not_followed')).toEqual([]);
+    expect(w.holder(OLD)?.session).toBe(w.id);
   });
 });
 
-describe('freeing the one conversation a ferret no longer writes', () => {
-  test('frees only that lease of that session, never another session’s and never the ferret’s other one', async () => {
+describe('a switch that was left half-done is finished by the ferret’s next report', () => {
+  test('a home that could not be written is not "not followed": the record is the new one, and the next report finishes it all, once', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.homeFails = true;
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+
+    // One consistent answer for everything that launches: the new conversation. The home is the one thing still old.
+    expect(w.recorded()).toBe(NEW);
+    expect(w.homes).toEqual([]);
+    expect(w.only('session.conversation_followed')).toEqual([]);
+    expect(w.only('session.conversation_not_followed')).toEqual([]);
+    expect(w.holder(OLD)?.session).toBe(w.id);
+    // The harness's next report of the id the record now holds finishes the job: home, journal, lease on the pane, old one freed.
+    w.control.homeFails = false;
+    expect(await w.follower.follow(w.id, NEW)).toBe('same');
+    expect(w.homes).toEqual([NEW]);
+    expect(w.only('session.conversation_followed')).toEqual([
+      { type: 'session.conversation_followed', data: { from: OLD, to: NEW } },
+    ]);
+    expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(OLD)).toBeUndefined();
+    expect(w.asked).toHaveLength(1);
+    // Done is done: later reports redo no lease work and say nothing more.
+    const moves = w.control.moves;
+    await w.follower.follow(w.id, NEW);
+    await w.follower.follow(w.id, NEW);
+    expect(w.control.moves).toBe(moves);
+    expect(w.only('session.conversation_followed')).toHaveLength(1);
+  });
+
+  test('an unknown pane pid keeps the old lease, and the next report that knows it moves the lease and frees the rest', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.pid = undefined;
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+
+    expect(w.recorded()).toBe(NEW);
+    expect(w.homes).toEqual([NEW]);
+    expect(w.only('session.conversation_followed')).toHaveLength(1);
+    // The ferret is never without a lease of what it writes: the old one stays, the new one is held (by the daemon for now).
+    expect(w.holder(OLD)?.session).toBe(w.id);
+    expect(w.holder(NEW)?.session).toBe(w.id);
+    expect(w.holder(NEW)?.pid).not.toBe(1001);
+    w.control.pid = 1001;
+    await w.follower.follow(w.id, NEW);
+    expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(OLD)).toBeUndefined();
+    expect(w.only('session.conversation_followed')).toHaveLength(1);
+  });
+
+  test('a lease move that fails keeps the old lease and is tried again at the next report', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.moveFails = true;
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+    expect(w.holder(OLD)?.session).toBe(w.id);
+    const failed = w.control.moves;
+
+    w.control.moveFails = false;
+    await w.follower.follow(w.id, NEW);
+    expect(w.control.moves).toBe(failed + 1);
+    expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(OLD)).toBeUndefined();
+    expect(w.only('session.conversation_followed')).toHaveLength(1);
+  });
+
+  test('a daemon that restarted in between finishes it from the home alone, and journals it once without a "from"', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.homeFails = true;
+    await w.follower.follow(w.id, NEW);
+    // A new daemon: nothing is remembered but the record (the new one) and the home (still the old one).
+    const restarted = w.make();
+    w.control.homeFails = false;
+
+    expect(await restarted.follow(w.id, NEW)).toBe('same');
+    await restarted.follow(w.id, NEW);
+
+    expect(w.homes).toEqual([NEW]);
+    expect(w.only('session.conversation_followed')).toEqual([
+      { type: 'session.conversation_followed', data: { to: NEW } },
+    ]);
+    expect(w.holder(NEW)).toMatchObject({ session: w.id, pid: 1001 });
+    expect(w.holder(OLD)).toBeUndefined();
+  });
+});
+
+describe('freeing the conversations a ferret no longer writes', () => {
+  test('frees every lease of that session but the one it keeps, never another session’s', async () => {
     const w = world();
     const claim = async (conversation: string, session: string) =>
       await w.store.claim(
@@ -385,11 +476,10 @@ describe('freeing the one conversation a ferret no longer writes', () => {
     await claim(NEW, w.id);
     await claim(THIRD, 'someone-else');
 
-    await w.leases.releaseConversation(w.id, OLD);
-    await w.leases.releaseConversation(w.id, THIRD);
+    await w.leases.releaseExcept(w.id, NEW);
 
-    expect(w.disk.lease('claude', OLD)).toBeUndefined();
-    expect(w.disk.lease('claude', NEW)?.holder.session).toBe(w.id);
-    expect(w.disk.lease('claude', THIRD)?.holder.session).toBe('someone-else');
+    expect(w.holder(OLD)).toBeUndefined();
+    expect(w.holder(NEW)?.session).toBe(w.id);
+    expect(w.holder(THIRD)?.session).toBe('someone-else');
   });
 });
