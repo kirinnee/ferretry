@@ -256,6 +256,20 @@ it('puts no password in any URL: a stated GET, a method-less form nobody handles
     ]);
     expect(await page.locator('#next').inputValue()).toBe('');
     await page.locator('form').evaluate(node => node.removeAttribute('method'));
+    // A disabled fieldset disables its submit button for Enter too (the case a DOM fake cannot tell).
+    await page.locator('form').evaluate(node => {
+      const set = document.createElement('fieldset');
+      set.disabled = true;
+      set.id = 'frozen';
+      set.append(...node.childNodes);
+      node.append(set);
+    });
+    const frozen = await change(page, '#next');
+    expect(['a submit button inside a disabled fieldset is refused', frozen.result]).toEqual([
+      'a submit button inside a disabled fieldset is refused',
+      'target_changed',
+    ]);
+    await page.locator('#frozen').evaluate(set => set.replaceWith(...set.childNodes));
     const unhandled = await change(page);
     expect(['a method-less form nobody handles sends nothing', unhandled.result]).toEqual([
       'a method-less form nobody handles sends nothing',

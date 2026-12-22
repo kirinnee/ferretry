@@ -38,7 +38,7 @@ async function submit(
   const trusted = await new IsolatedWorlds().resolve(world.session('page-target'), 12);
   const session = world.session('page-target');
   const seen: string[] = [];
-  let navigations = 0;
+  const submitted: { defaultPrevented: boolean }[] = [];
   try {
     window.document.body.innerHTML = `${SESSION}${body}`;
     for (const element of window.document.querySelectorAll('*'))
@@ -57,9 +57,7 @@ async function submit(
         else event.stopPropagation();
       });
     // An unhandled submit would navigate: count it, as the browser's own submission is the leak this guards.
-    window.addEventListener('submit', event => {
-      if (!event.defaultPrevented) navigations += 1;
-    });
+    window.addEventListener('submit', event => submitted.push(event));
     const send = session.send.bind(session);
     session.send = async (method, params = {}) => {
       if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('session-bound submit')) {
@@ -83,7 +81,12 @@ async function submit(
       return await send(method, params);
     };
     const result = await bound?.perform(session, trusted, undefined);
-    return { result: String(result), seen, methodAfter: form.getAttribute('method'), navigations };
+    return {
+      result: String(result),
+      seen,
+      methodAfter: form.getAttribute('method'),
+      navigations: submitted.filter(event => !event.defaultPrevented).length,
+    };
   } finally {
     void window.happyDOM.close();
   }
@@ -121,10 +124,6 @@ it('refuses where Enter would do nothing, so no submit event or navigation is ma
   for (const [name, markup] of [
     ['only a type=button', form('<button type="button" id="go">Save</button>', 'method="post"')],
     ['a disabled submit button', form('<button id="go" disabled>Save</button>', 'method="post"')],
-    [
-      'a disabled fieldset',
-      `<form action="/change" method="post"><fieldset disabled><input id="next" name="next" type="password"><button id="go">Save</button></fieldset></form>`,
-    ],
     ['no button', form('', 'method="post"')],
     ['a stated GET on the form', form('<button id="go">Save</button>', 'method="get"')],
     ['a stated GET on the button', form('<button id="go" formmethod="get">Save</button>', 'method="post"')],
