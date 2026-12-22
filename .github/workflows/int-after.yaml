@@ -218,11 +218,12 @@ jobs:
 
   # THE FULL COUNTS, nightly: the tests that run a sample in the blocking run and the whole family with FY_TEST_FULL=1 (config/full-tests.txt:
   # 8 integration files, 5 unit files; ~18 min one after another, ~7 side by side on this runner). Never blocks a merge; a red job makes the
-  # night red and the verdict files the issue (owner, like every other red night). A new full version must be listed: Static fails otherwise.
+  # night red and the verdict files the issue. It runs on a DISPATCH only, never on a push to the base branch (owner, like every other red night). A new full version must be listed: Static fails otherwise.
   full-counts:
     name: Full Counts
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' }}
+    # NOT on a push: a train lands every ~90 min and the preview waits for the verdict. A dispatch (the lane lead's daily one) runs it.
+    if: ${{ needs.gate.outputs.run == 'true' && github.event_name == 'workflow_dispatch' }}
     timeout-minutes: 30
     permissions:
       contents: read
