@@ -6,6 +6,7 @@
  * The shell reads one value per `--name`, so what commander took as `--skip <item...>` is written
  * `--skip mcp/notes --skip hooks/guard`.
  */
+import { heldSaveInTerminal } from '@ferretry/kernel/contract';
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type AccountChange,
@@ -308,11 +309,33 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
     return;
   }
   const result = await deps.gateway.setAgentControl(field, on);
-  if (result === 'held')
+  if (result === 'held') {
+    // Where the switch stands is read from what is IN EFFECT (the daemon's machine view, defaults of every switch
+    // included), never from the file's text, which is the waiting one. When it cannot be read, nothing is guessed.
+    const effective = await deps.gateway
+      .machine()
+      .then(view => view.agentControl[field])
+      .catch(() => undefined);
+    const stands =
+      effective === undefined
+        ? 'Nothing has changed yet.'
+        : effective === on
+          ? `${kind} was already ${state} for agents; something else in ${LIMITS_FILE} waits.`
+          : `${kind} is STILL ${effective ? 'ON' : 'OFF'} for agents.`;
+    // WHAT waits is shown before any confirm command is named: confirming puts all of it into effect. A switch turned
+    // OFF never waits alone (it is only held because somebody else's change waits), so it is always "joined".
+    const waiting = await deps.gateway.waiting(LIMITS_FILE).catch(() => undefined);
     deps.out.warn(
-      `Saved ${kind} ${state}, but turning it on waits for the owner: run \`${deps.binaryName} config confirm ${LIMITS_FILE}\`.`,
+      `${stands} ${heldSaveInTerminal({
+        file: LIMITS_FILE,
+        binary: deps.binaryName,
+        joined: !on,
+        ...(waiting === undefined ? {} : { sentences: waiting.changes }),
+      })}`,
     );
-  else
+    // A save that is not in effect is not a success: a script that turned a switch off must not think it did.
+    deps.out.setExitCode(EXIT.failure);
+  } else
     deps.out.success(
       `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
     );

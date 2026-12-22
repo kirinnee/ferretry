@@ -28,7 +28,8 @@ export async function saveAgentControl(client: RuntimesClient, next: AgentContro
   const file = await readConfigFile(client, LIMITS_FILE);
   const edited = withAgentControl(file.text, next);
   if (edited === null) return 'broken';
-  if (sameAgentControl(agentControlOf(file.text), next)) return 'applied';
+  // The disk already says it: in effect only when nothing waits (a pending file's disk text is the waiting one).
+  if (sameAgentControl(agentControlOf(file.text), next)) return file.state === 'pending' ? 'held' : 'applied';
   const written = await writeConfigFile(client, LIMITS_FILE, edited, file.etag);
   return written.outcome === 'pending' ? 'held' : 'applied';
 }

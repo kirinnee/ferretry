@@ -44,6 +44,11 @@ export interface IMachineGateway {
    * holds no copy, so a `machine.settings` change would be refused). `held`: saved, but a widening waits for the owner.
    */
   setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
+  /**
+   * What waits in a file, from `GET /v1/config/status`: the sentences (`changes`: WHAT would loosen). `undefined` when
+   * nothing waits or the daemon could not be asked.
+   */
+  waiting(path: string): Promise<WaitingChange | undefined>;
   /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
   agendaMode(): Promise<boolean | null>;
   /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
@@ -89,6 +94,11 @@ export interface MachineWriteOptions {
 }
 
 /** A refusal these verbs report in plain words, with a non-zero exit. */
+/** What waits in one file: what would loosen. */
+export interface WaitingChange {
+  readonly changes: readonly string[];
+}
+
 export class MachineCommandError extends Error {
   override readonly name = 'MachineCommandError';
 }
