@@ -583,6 +583,63 @@ describe('RemoteBrowserPane viewport', () => {
     return { renderer, transport, observer, debounce };
   };
 
+  it('asks for a stopped picture with the size the page already has, and says so when the ask did not get there', async () => {
+    const transport = new FakeTransport(runningStatus());
+    const streams = sockets();
+    let published: RemoteBrowserPaneState | undefined;
+    const renderer = await mountPane(
+      <RemoteBrowserPane
+        daemon={daemonA}
+        scope={scopeA}
+        transport={transport}
+        schedule={pollSeam().schedule}
+        socketFactory={streams.factory}
+        createObjectUrl={() => 'blob:frame'}
+        revokeObjectUrl={() => undefined}
+        onStateChange={state => {
+          published = state;
+        }}
+      />,
+      nodeMock,
+    );
+    const socket = streams.opened[0] as FakeSocket;
+    run(() => {
+      socket.readyState = 1;
+      socket.emit('open', new Event('open'));
+      socket.emit('message', new MessageEvent('message', { data: frame('page-a') }));
+    });
+    expect(published?.connection).toBe('connected');
+    const stops = () =>
+      run(() => socket.emit('message', new MessageEvent('message', { data: '{"pictureStopped":"page-a"}' })));
+
+    // Act
+    stops();
+    expect(published?.connection).toBe('stopped');
+    expect(renderer.root.findByProps({ 'aria-label': 'Type into remote browser' }).props.disabled).toBe(true);
+    await runAsync(async () => control(renderer, 'Reload it').props.onClick());
+
+    // Assert: the page keeps its size, so asking for it again changes nothing but its picture
+    expect(transport.dispatched()).toEqual([{ action: 'resize', width: 640, height: 480 }]);
+    expect(control(renderer, 'Reload it').props.disabled).toBe(true);
+
+    // The browser refused at the first try: it goes on asking, so nothing is said until it gives up
+    stops();
+    transport.failure = Object.assign(new Error('the page cannot be resized'), {
+      status: 502,
+      code: 'upstream_failed',
+    });
+    await runAsync(async () => control(renderer, 'Reload it').props.onClick());
+    expect(control(renderer, 'Reload it').props.disabled).toBe(true);
+    expect(json(renderer)).not.toContain('the page cannot be resized');
+
+    // The ask never got there: the reason is said, and the button is back
+    stops();
+    transport.failure = new Error('daemon unreachable');
+    await runAsync(async () => control(renderer, 'Reload it').props.onClick());
+    expect(control(renderer, 'Reload it').props.disabled).toBe(false);
+    expect(json(renderer)).toContain('daemon unreachable');
+  });
+
   it('debounces a stream of container boxes into one validated resize action', async () => {
     const { transport, observer, debounce } = await mountResizable();
     run(() => observer.resize({ width: 400.4, height: 300.6 }));

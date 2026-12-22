@@ -5,8 +5,9 @@ import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /** A tab whose first-frame scan can be held open, and whose Chrome session counts its listeners. */
 function rig(options: { refuseStart?: boolean } = {}) {
-  const tab = { closed: false, broken: false, instant: false, resizes: 0 };
+  const tab = { closed: false, broken: false, instant: false, shown: false, resizes: 0 };
   const sent: string[] = [];
+  const events: Array<{ readonly type: string; readonly pageId?: unknown }> = [];
   const listeners = new Set<unknown>();
   const session = {
     send: async (method: string) => {
@@ -24,7 +25,8 @@ function rig(options: { refuseStart?: boolean } = {}) {
     write: async (_: Page, work: () => Promise<void>) => await work(),
     prepareFrames: async () => await new Promise<void>(resolve => (tab.instant ? resolve() : scans.push(resolve))),
     frame: async () => {
-      throw new Error('withheld');
+      if (!tab.shown) throw new Error('withheld');
+      return 'pixels';
     },
     paintsOwnPixels: () => false,
     framesEnded: (page: Page) => void ended.push(page),
@@ -54,8 +56,9 @@ function rig(options: { refuseStart?: boolean } = {}) {
       tail = run.catch(() => undefined);
       await run;
     },
-    send: () => undefined,
+    send: event => void events.push(event as (typeof events)[number]),
   });
+  const stops = () => events.filter(event => event.type === 'screencast-stopped');
   const page = { isClosed: () => tab.closed } as unknown as Page;
   const scanning = async (count: number) => {
     for (let n = 0; n < 50 && scans.length < count; n += 1) await Promise.resolve();
@@ -77,7 +80,22 @@ function rig(options: { refuseStart?: boolean } = {}) {
     for (const listener of listeners) (listener as (event: unknown) => void)({ data: 'pixels', metadata: {} });
     for (let n = 0; n < 20; n += 1) await Promise.resolve();
   };
-  return { casts, page, tab, scans, scanning, listeners, sent, ended, pending, fire, watch, withheldFrame };
+  return {
+    casts,
+    page,
+    tab,
+    scans,
+    scanning,
+    listeners,
+    sent,
+    ended,
+    pending,
+    fire,
+    watch,
+    withheldFrame,
+    events,
+    stops,
+  };
 }
 
 const VIEWPORT = { width: 390, height: 700 };
@@ -143,6 +161,64 @@ describe('Screencasts', () => {
     await r.casts.stop('page-1');
     expect(r.casts.watched('page-1')).toBe(false);
     expect(r.ended).toEqual([r.page]);
+  });
+
+  it('says once that the picture stopped, when the eighth ask is refused and not before', async () => {
+    // Arrange
+    const r = rig();
+    await r.watch();
+    r.tab.broken = true;
+    await r.casts.start(r.page, VIEWPORT).catch(() => undefined);
+    // Act
+    const said: number[] = [];
+    for (let n = 0; n < 12; n += 1) {
+      said.push(r.stops().length);
+      await r.fire();
+    }
+    // Assert: the page and the fact, nothing else
+    expect(said).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
+    expect(r.stops()).toEqual([{ type: 'screencast-stopped', pageId: 'page-1' }]);
+    // Asked for by a person it is tried afresh, and said once more when that is used up too
+    await r.casts.start(r.page, VIEWPORT).catch(() => undefined);
+    expect(r.pending()).toEqual([250]);
+    for (let n = 0; n < 12; n += 1) await r.fire();
+    expect(r.stops()).toHaveLength(2);
+    expect(r.pending()).toEqual([]);
+  });
+
+  it('says it when every frame it asked for was withheld, and a picture that comes starts the count again', async () => {
+    // Arrange
+    const r = rig();
+    await r.watch();
+    for (let n = 0; n < 9; n += 1) {
+      expect(r.stops()).toEqual([]);
+      await r.withheldFrame();
+      await r.fire();
+    }
+    expect(r.stops()).toHaveLength(1);
+    // Act: the guard lets a frame through, and the next one not
+    r.tab.shown = true;
+    await r.withheldFrame();
+    r.tab.shown = false;
+    expect(r.events.at(-1)?.type).toBe('screencast-frame');
+    await r.withheldFrame();
+    // Assert
+    expect(r.pending()).toEqual([250]);
+    expect(r.stops()).toHaveLength(1);
+  });
+
+  it('says nothing about a page nobody watches any more', async () => {
+    const r = rig();
+    await r.watch();
+    r.tab.broken = true;
+    await r.casts.start(r.page, VIEWPORT).catch(() => undefined);
+    for (let n = 0; n < 7; n += 1) await r.fire();
+    expect(r.pending()).toEqual([2_000]);
+    // Act: the last viewer leaves during the last ask
+    await r.casts.stop('page-1');
+    for (let n = 0; n < 4; n += 1) await r.fire();
+    // Assert
+    expect(r.stops()).toEqual([]);
   });
 
   it('brings the picture back by itself once a refused re-arm works again', async () => {

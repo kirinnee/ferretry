@@ -408,6 +408,12 @@ function handle({ id, method, params }) {
       emit(frame({ dataBase64: 'BBBB' }));
       reply(id, true, snapshot(method, params));
       return;
+    case 'emit-stopped':
+      // The worker gave up asking for the page's picture.
+      emit({ type: 'screencast-stopped', pageId: 'p1' });
+      emit({ type: 'screencast-stopped', pageId: 'nobody-watches-this-one' });
+      reply(id, true, snapshot(method, params));
+      return;
     case 'close':
       reply(id, true, {});
       if (endpoint !== 'stubborn-close') process.exit(0);

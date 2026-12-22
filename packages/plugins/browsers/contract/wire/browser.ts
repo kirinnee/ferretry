@@ -487,9 +487,18 @@ export const BrowserViewerIdSchema = z
   .max(BROWSER_MAX_VIEWER_ID_LENGTH)
   .regex(/^[A-Za-z0-9_-]+$/u);
 
-/** The one text frame the daemon sends down a display stream: who this stream is, for the calls that name its screen. */
+/** One of the two text frames the daemon sends down a display stream: who this stream is, for the calls that name its screen. */
 export const BrowserStreamHelloSchema = z.object({ viewer: BrowserViewerIdSchema }).strict();
 export type BrowserStreamHello = z.infer<typeof BrowserStreamHelloSchema>;
+
+/**
+ * The other text frame: this page's live picture stopped and is not asked for again by itself. The last picture is old from here on, until
+ * the next one arrives (that is the only thing that ends it) — a resize of the page asks for it again. The page and the fact, nothing else.
+ */
+export const BrowserStreamPictureStoppedSchema = z
+  .object({ pictureStopped: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH) })
+  .strict();
+export type BrowserStreamPictureStopped = z.infer<typeof BrowserStreamPictureStoppedSchema>;
 
 const BrowserResultPageSchema = BrowserPageSnapshotSchema.safeExtend({
   actedPageId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH).optional(),

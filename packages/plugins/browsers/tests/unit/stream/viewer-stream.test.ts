@@ -1,16 +1,16 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { assembleBrowserStream, EMPTY_BROWSER_STREAM_ASSEMBLY } from '../../../contract/wire/stream.ts';
-import { type BrowserInputEvent, type BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
+import type { BrowserInputEvent, BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import { BrowserViewerStream } from '../../../daemon/stream/viewer-stream.ts';
-import {
-  type BrowserViewerHost,
-  type ViewerAttachment,
-  type ViewerDownstream,
-  type ViewerStreamOptions,
-  type ViewerTerminalSignal,
+import type {
+  BrowserViewerHost,
+  ViewerAttachment,
+  ViewerDownstream,
+  ViewerStreamOptions,
+  ViewerTerminalSignal,
 } from '../../../daemon/stream/viewer-contracts.ts';
-import { type FrameClock, type FrameTimer } from '../../../daemon/stream/contracts.ts';
+import type { FrameClock, FrameTimer } from '../../../daemon/stream/contracts.ts';
 import { decodeFrameEnvelope } from '../../support/frame-envelope.ts';
 
 /** Every whole envelope a run of sent chunks carries, read exactly as a viewer reads the stream. */
@@ -65,14 +65,17 @@ class FakeClock implements FrameClock {
 
 class FakeDownstream implements ViewerDownstream {
   sent: Uint8Array[] = [];
+  /** Every text frame, with how many chunks were sent before it. */
+  texts: { readonly text: string; readonly after: number }[] = [];
   closes: Array<{ code: number; reason: string }> = [];
   result: number | void = undefined;
   buffered = 0;
   throwOnSend = false;
 
-  send(envelope: Uint8Array): number | void {
+  send(envelope: string | Uint8Array): number | void {
     if (this.throwOnSend) throw new Error('socket is gone');
-    this.sent.push(envelope);
+    if (typeof envelope === 'string') this.texts.push({ text: envelope, after: this.sent.length });
+    else this.sent.push(envelope);
     return this.result;
   }
 
@@ -94,8 +97,13 @@ class FakeHost implements BrowserViewerHost {
   failNextDispatch = false;
   onFrame?: (frame: BrowserScreencastFrame) => void;
   onTerminal?: (signal: ViewerTerminalSignal) => void;
+  onPictureStopped?: (pageId: string) => void;
   /** Emitted during the attach round trip, before the stream object exists. */
-  early?: { readonly frame?: BrowserScreencastFrame; readonly terminal?: ViewerTerminalSignal };
+  early?: {
+    readonly frame?: BrowserScreencastFrame;
+    readonly terminal?: ViewerTerminalSignal;
+    readonly stopped?: string;
+  };
   /** The viewer id this host minted on attach, and the one each input was dispatched for. */
   readonly minted = 'minted-viewer-1';
   readonly dispatchedAs: string[] = [];
@@ -106,10 +114,13 @@ class FakeHost implements BrowserViewerHost {
     _sessionId: string,
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
+    onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment> {
+    this.onPictureStopped = onPictureStopped;
     this.onFrame = onFrame;
     this.onTerminal = onTerminal;
     if (this.early?.frame) onFrame(this.early.frame);
+    if (this.early?.stopped !== undefined) onPictureStopped?.(this.early.stopped);
     if (this.early?.terminal) onTerminal(this.early.terminal);
     return Promise.resolve({
       viewerId: this.minted,
@@ -178,6 +189,55 @@ describe('browser viewer stream — downstream frames', () => {
 
     // Assert
     should(downstream.sent).have.length(1);
+  });
+
+  it('should say that the picture stopped, and send the picture that ends it although it is the one shown before', async () => {
+    const { host, downstream } = await connect();
+    host.onFrame?.(frame());
+
+    // Act
+    host.onPictureStopped?.('page-1');
+    host.onFrame?.(frame());
+
+    // Assert
+    should(downstream.texts).deepEqual([{ text: '{"pictureStopped":"page-1"}', after: 1 }]);
+    should(downstream.sent).have.length(2);
+  });
+
+  it('should drop a frame still held back when the picture stops, and hold the word itself until the transport takes it', async () => {
+    const { host, downstream, clock } = await connect();
+    downstream.buffered = 1;
+    host.onFrame?.(frame());
+    downstream.result = 0;
+
+    // Act
+    host.onPictureStopped?.('page-1');
+    downstream.buffered = 0;
+    downstream.result = undefined;
+    clock.advance(16);
+
+    // Assert: tried twice, and the old frame never went.
+    should(downstream.texts).have.length(2);
+    should(downstream.sent).be.empty();
+    should(clock.armed).be.false();
+  });
+
+  it('should say it to a viewer who joins while the picture is stopped, over an older frame but not over a newer one', async () => {
+    const host = new FakeHost();
+    host.early = { frame: frame(), stopped: 'page-1' };
+    const { downstream } = await connect({ host });
+    should(downstream.texts.map(each => each.text)).deepEqual(['{"pictureStopped":"page-1"}']);
+    should(downstream.sent).be.empty();
+  });
+
+  it('should end the stream when the transport throws on the word that the picture stopped, and say nothing after its end', async () => {
+    const { host, downstream } = await connect();
+    downstream.throwOnSend = true;
+    host.onPictureStopped?.('page-1');
+    downstream.throwOnSend = false;
+    host.onPictureStopped?.('page-1');
+    should(downstream.closes).deepEqual([{ code: 1011, reason: 'browser display send failed' }]);
+    should(downstream.texts).be.empty();
   });
 
   it('should prefer a terminal signal over a frame that arrived during attach', async () => {
@@ -266,7 +326,7 @@ describe('browser viewer stream — downstream frames', () => {
     let calls = 0;
     downstream.send = chunk => {
       calls += 1;
-      downstream.sent.push(chunk);
+      if (typeof chunk !== 'string') downstream.sent.push(chunk);
       return calls === 2 ? 0 : undefined;
     };
 

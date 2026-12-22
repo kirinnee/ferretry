@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
-import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
+import type { BrowserScreencastFrame, BrowserViewport } from '../../../contract/wire/browser.ts';
 import should from 'should';
 import { BrowserWorkerClient, type WorkerClientOptions } from '../../../daemon/worker/client.ts';
 import type { ChildHandle } from '@ferretry/kernel/contract';
@@ -530,36 +530,68 @@ describe('browser worker client — screencast', () => {
     should(frames).be.empty();
   });
 
+  it('should tell every viewer of the page that its picture stopped, and one who joins while it is', async () => {
+    // Arrange: A and B watch, and hear of it.
+    const client = await connect();
+    const told: string[] = [];
+    const listen = async (name: string, viewport: BrowserViewport = VIEWPORT): Promise<void> =>
+      await client.startScreencast(
+        'p1',
+        viewport,
+        () => undefined,
+        () => {
+          told.push(name);
+          if (name === 'A') throw new Error('one failing viewer must not stop the others');
+        },
+      );
+    await listen('A');
+    await listen('B');
+    await client.navigate('p1', 'emit-stopped');
+    should(told.splice(0)).deepEqual(['A', 'B']);
+
+    // Act: C joins and the restart its join asks for is refused; D joins and its restart works.
+    await listen('C', { width: 0, height: 0 });
+    should(told.splice(0)).deepEqual(['C']);
+    await listen('D');
+    should(told).be.empty();
+
+    // Assert: a picture ends it, so a viewer whose restart is refused after that is not told.
+    await client.navigate('p1', 'emit-frames');
+    await listen('E', { width: 0, height: 0 });
+    should(told).be.empty();
+  });
+
   it('should keep the existing viewer receiving frames when a newcomer restart fails', async () => {
     const client = await connect();
     const first: BrowserScreencastFrame[] = [];
     const newcomer: BrowserScreencastFrame[] = [];
     const viewer = (frame: BrowserScreencastFrame): void => void first.push(frame);
     await client.startScreencast('p1', VIEWPORT, viewer);
-    const failure = await rejection(
-      client.startScreencast('p1', { width: 0, height: 0 }, frame => void newcomer.push(frame)),
-    );
-    should(failure.code).equal('upstream_failed');
+    // The worker asks for the picture again for everybody who watches, so the newcomer waits with them.
+    await client.startScreencast('p1', { width: 0, height: 0 }, frame => void newcomer.push(frame));
     await client.navigate('p1', 'emit-frames');
     should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
-    should(newcomer).be.empty();
+    should(newcomer.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
     // The worker was not told that anybody left, so it goes on bringing the picture back for the first viewer.
     should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast']);
     await client.stopScreencast('p1', viewer);
   });
 
-  it('should stop the page when a newcomer restart fails after the viewer before it has left', async () => {
+  it('should keep the page for a newcomer whose restart fails after the viewer before it has left, and stop it when they leave', async () => {
     // Arrange: A watches, B's start is under way.
     const client = await connect();
     const viewer = (): void => undefined;
+    const newcomer = (): void => void 0;
     await client.startScreencast('p1', VIEWPORT, viewer);
-    const refused = rejection(client.startScreencast('p1', { width: 0, height: 0 }, () => undefined));
+    const refused = client.startScreencast('p1', { width: 0, height: 0 }, newcomer);
 
     // Act: A leaves while B still counts as a viewer, then B is refused.
     await client.stopScreencast('p1', viewer);
-    should((await refused).code).equal('upstream_failed');
+    await refused;
 
-    // Assert: nobody is left, and the worker knows.
+    // Assert: B still waits for the picture; with B gone nobody is left, and the worker knows.
+    should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast']);
+    await client.stopScreencast('p1', newcomer);
     should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast', 'stopScreencast']);
     // The page can be watched again.
     const frames: BrowserScreencastFrame[] = [];
@@ -572,16 +604,15 @@ describe('browser worker client — screencast', () => {
     const client = await connect();
     const viewer = (): void => undefined;
     const queued = (): void => void 0;
-    await client.startScreencast('p1', VIEWPORT, viewer);
-    const refused = rejection(client.startScreencast('p1', { width: 0, height: 0 }, () => undefined));
+    // Nothing of this page ever landed, so its refused viewer has nothing to wait for.
+    const refused = rejection(client.startScreencast('p1', { width: 0, height: 0 }, viewer));
     const next = client.startScreencast('p1', VIEWPORT, queued);
 
-    await client.stopScreencast('p1', viewer);
     await client.stopScreencast('p1', queued);
     should((await refused).code).equal('upstream_failed');
     await next;
 
-    should(await castLog(client)).deepEqual(['startScreencast', 'startScreencast', 'stopScreencast']);
+    should(await castLog(client)).deepEqual(['startScreencast', 'stopScreencast']);
   });
 
   it('should keep a viewer that left and came back while its first start was under way, when that start is refused', async () => {
@@ -627,11 +658,11 @@ describe('browser worker client — screencast', () => {
     await client.startScreencast('p1', VIEWPORT, viewer);
 
     // Act: B's restart fails while C is queued behind it.
-    const failed = rejection(client.startScreencast('p1', { width: 0, height: 0 }, () => undefined));
+    const failed = client.startScreencast('p1', { width: 0, height: 0 }, () => undefined);
     const next = client.startScreencast('p1', VIEWPORT, frame => void queued.push(frame));
 
-    // Assert: B fails alone, C starts on its own, and A was never stopped.
-    should((await failed).code).equal('upstream_failed');
+    // Assert: C starts on its own, and A was never stopped.
+    await failed;
     await next;
     await client.navigate('p1', 'emit-frames');
     should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
