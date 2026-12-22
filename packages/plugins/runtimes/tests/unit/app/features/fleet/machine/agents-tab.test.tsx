@@ -26,6 +26,25 @@ const COMMITTED = {
 const FILE = 'GET /v1/config/file';
 const WRITE = 'PUT /v1/config/file';
 const LIMITS = 'limits.yaml';
+const SAVE = 'PATCH /v1/ferrets/agent-control';
+const ALL_ON = { terminals: true, browsers: true, files: true, ferretrySettings: true, pageScripts: true };
+/** The daemon's answer to one switch saved: what is in effect afterwards, and what still waits. */
+const saved = (over: Record<string, unknown> = {}, control: Record<string, boolean> = {}) => ({
+  outcome: 'applied',
+  etag: 'e-saved',
+  agentControl: {
+    terminals: true,
+    browsers: true,
+    files: true,
+    ferretrySettings: false,
+    pageScripts: false,
+    ...control,
+  },
+  waiting: [],
+  replaced: [],
+  problem: false,
+  ...over,
+});
 const AGENDA = 'agenda.yaml';
 
 const mounted: Mounted[] = [];
@@ -72,6 +91,7 @@ const open = async (options: Options = {}) => {
       ...(shown === null ? {} : { 'GET /v1/runtimes/machine': shown }),
       [FILE]: { path: 'conversation.yaml', exists: false, text: '', etag: 'etag-1' },
       [WRITE]: { path: 'conversation.yaml', etag: 'etag-2', outcome: 'applied' },
+      [SAVE]: saved(),
       [PROPOSE]: stagedFrom,
       [APPLY]: COMMITTED,
       ...options.routes,
@@ -131,6 +151,8 @@ const agendaWrites = (calls: readonly Call[]): unknown[] =>
 
 const limitsWrites = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === WRITE && (call.body as { path: string }).path === LIMITS).map(call => call.body);
+
+const saves = (calls: readonly Call[]): unknown[] => calls.filter(call => call.route === SAVE).map(call => call.body);
 
 const changes = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === PROPOSE).map(call => (call.body as { change: unknown }).change);
@@ -257,11 +279,14 @@ describe('the Agents tab', () => {
     expect(fileWrites(calls)).toEqual([]);
   });
 
-  it('turning a control on writes ONLY agentControl in limits.yaml, never a machine.settings change; the i button opens the full explanation', async () => {
+  it('turning a control on sends ONLY that switch to the route, never a text or a machine.settings change; the i button opens the full explanation', async () => {
     const calls: Call[] = [];
     const view = await open({
       calls,
-      routes: { [FILE]: harnessFiles({ [LIMITS]: '# mine\nenabled: true\n' }) },
+      routes: {
+        [FILE]: harnessFiles({ [LIMITS]: '# mine\nenabled: true\n' }),
+        [SAVE]: saved({}, { pageScripts: true }),
+      },
     });
 
     await click(view.container, '[data-setting-row="Page scripts"] [data-setting-info]');
@@ -274,17 +299,21 @@ describe('the Agents tab', () => {
     );
     await click(view.container, '[data-change-submit]');
 
-    expect(limitsWrites(calls)).toEqual([
-      { path: LIMITS, text: '# mine\nenabled: true\nagentControl:\n  pageScripts: true\n', etag: `e-${LIMITS}` },
-    ]);
+    // ONE switch, no text: the page never writes limits.yaml itself.
+    expect(saves(calls)).toEqual([{ pageScripts: true }]);
+    expect(limitsWrites(calls)).toEqual([]);
     expect(changes(calls)).toEqual([]);
     expect(view.container.querySelector('[data-change-submit]')).toBeNull();
     expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
   });
 
-  it('reads the switches from limits.yaml: a stated one wins, an unstated one keeps its default', async () => {
+  it('starts from the switches IN EFFECT (the machine’s answer), never from the text on disk', async () => {
     const view = await open({
-      routes: { [FILE]: harnessFiles({ [LIMITS]: 'agentControl:\n  terminals: false\n  pageScripts: true\n' }) },
+      machine: machine({
+        agentControl: { terminals: false, browsers: true, files: true, ferretrySettings: false, pageScripts: true },
+      }),
+      // The disk says the opposite of every switch: it is a waiting edit, not what is in effect.
+      routes: { [FILE]: harnessFiles({ [LIMITS]: 'agentControl:\n  terminals: true\n  pageScripts: false\n' }) },
     });
     const on = (row: string): string | null =>
       must(view.container.querySelector<HTMLElement>(`[data-setting-row="${row}"] [role="switch"]`), row).getAttribute(
@@ -299,43 +328,115 @@ describe('the Agents tab', () => {
     ]);
   });
 
-  it('a tightening applies at once, keeps the owner’s other keys and comments, and states the switch as off', async () => {
+  it('a tightening applies at once: one switch sent, nothing written by the page', async () => {
     const calls: Call[] = [];
     const view = await open({
       calls,
-      routes: { [FILE]: harnessFiles({ [LIMITS]: '# mine\nagentControl:\n  pageScripts: true\n' }) },
+      machine: machine({
+        agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: true },
+      }),
     });
     await flip(view.container, 'Page scripts');
     await click(view.container, '[data-change-submit]');
-    expect(limitsWrites(calls)).toEqual([
-      { path: LIMITS, text: '# mine\nagentControl:\n  pageScripts: false\n', etag: `e-${LIMITS}` },
-    ]);
+    expect(saves(calls)).toEqual([{ pageScripts: false }]);
+    expect(limitsWrites(calls)).toEqual([]);
+    expect(view.container.querySelector('[data-agent-control-note]')).toBeNull();
+  });
+
+  it('THE ATTACK: a ferret’s waiting switch is shown as waiting, and turning ANOTHER switch off sends only that switch', async () => {
+    const calls: Call[] = [];
+    const waitingSentence = 'agents may now control Ferretry settings';
+    const view = await open({
+      calls,
+      // In effect: Ferretry settings off. On disk (pending): on, written by a ferret.
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: 'pending',
+        }),
+        [SAVE]: saved({ waiting: [waitingSentence] }, { browsers: false }),
+      },
+    });
+    const waiting =
+      must(view.container.querySelector('[data-agent-control-waiting]'), 'waiting note').textContent ?? '';
+    expect(waiting).toContain('Look at it in Settings › Files');
+    // The waiting value stands BESIDE the switch in effect, on its own row.
+    expect(must(view.container.querySelector('[data-setting-row="Ferretry settings"]'), 'row').textContent).toContain(
+      'Waiting for you: on',
+    );
+    expect(must(view.container.querySelector('[data-setting-row="Browsers"]'), 'row').textContent).not.toContain(
+      'Waiting for you',
+    );
+    const row = (name: string) =>
+      must(view.container.querySelector<HTMLElement>(`[data-setting-row="${name}"] [role="switch"]`), name);
+    expect(row('Ferretry settings').getAttribute('aria-checked')).toBe('false');
+    await flip(view.container, 'Browsers');
+    await click(view.container, '[data-change-submit]');
+    // Only the browsers switch: the waiting Ferretry settings is neither sent nor put into effect.
+    expect(saves(calls)).toEqual([{ browsers: false }]);
+    expect(limitsWrites(calls)).toEqual([]);
+    const note = must(view.container.querySelector('[data-agent-control-note]'), 'note').textContent ?? '';
+    expect(note).toContain('Saved, and in effect.');
+    expect(note).toContain(waitingSentence);
+    expect(note).toContain('Look at it in Settings › Files');
+    expect(row('Browsers').getAttribute('aria-checked')).toBe('false');
+    expect(row('Ferretry settings').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('two switches changed are two calls, the one turned OFF first, and a replaced waiting change is said', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: {
+        [SAVE]: saved(
+          { replaced: ['agents may now control Ferretry settings'] },
+          { terminals: false, pageScripts: true },
+        ),
+      },
+    });
+    await flip(view.container, 'Page scripts');
+    await flip(view.container, 'Terminals');
+    await click(view.container, '[data-change-submit]');
+    expect(saves(calls)).toEqual([{ terminals: false }, { pageScripts: true }]);
+    expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
+      'Your change replaced a waiting one: agents may now control Ferretry settings.',
+    );
   });
 
   it('says so when the daemon holds the widening for the owner, and shows a refusal as it is', async () => {
-    const held = await open({ routes: { [WRITE]: { path: LIMITS, etag: 'e', outcome: 'pending' } } });
+    const held = await open({ routes: { [SAVE]: saved({ outcome: 'pending' }) } });
     await flip(held.container, 'Ferretry settings');
     await click(held.container, '[data-change-submit]');
     expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
       'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
     );
+    // The daemon says WHAT waits: the sentences come before the way out, and the switch stays off in effect.
+    const named = await open({
+      routes: { [SAVE]: saved({ outcome: 'pending', waiting: ['agents may now control page scripts'] }) },
+    });
+    await flip(named.container, 'Page scripts');
+    await click(named.container, '[data-change-submit]');
+    expect(must(named.container.querySelector('[data-agent-control-note]'), 'note').textContent).toContain(
+      'A change is waiting: agents may now control page scripts.',
+    );
 
-    const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
+    const refused = await open({ routes: { [SAVE]: new Error('Not allowed.') } });
     await flip(refused.container, 'Page scripts');
     await click(refused.container, '[data-change-submit]');
     const alerts = refused.container.querySelectorAll('[data-change-refusal]');
     expect(alerts[alerts.length - 1]?.textContent).toContain('Not allowed.');
   });
 
-  it('offers no switch while limits.yaml cannot be read, and writes nothing', async () => {
+  it('shows what is in effect even while limits.yaml on disk cannot be read, and writes nothing itself', async () => {
     const calls: Call[] = [];
     const view = await open({
       calls,
       routes: { [FILE]: harnessFiles({ [LIMITS]: 'agentControl:\n  terminals: maybe\n' }) },
     });
     const switches = view.container.querySelectorAll<HTMLElement>('[data-setting-row="Terminals"] [role="switch"]');
-    expect(switches[switches.length - 1]?.hasAttribute('disabled')).toBe(true);
+    expect(switches[switches.length - 1]?.getAttribute('aria-checked')).toBe('true');
     expect(limitsWrites(calls)).toEqual([]);
+    expect(saves(calls)).toEqual([]);
   });
 
   it('auto-resume saves, and shows the last pass with what it could not resume', async () => {

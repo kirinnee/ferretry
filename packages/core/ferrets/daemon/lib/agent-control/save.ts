@@ -15,7 +15,8 @@ export type AgentControlSaveConfig = Pick<ConfigPort, 'etag' | 'file' | 'fileSta
  *
  * Only the named switches are sent to the writer, as the owner's patch, merged ONE level into `agentControl`: they are
  * made to the version in effect AND to a change that waits in the same file, so
- * - a switch nobody named never moves (a ferret's waiting `files: true` stays waiting, and its etag still confirms it);
+ * - a switch nobody named never moves (a ferret's waiting `files: true` stays waiting: the waiting text takes the person's
+ *   switch too, so it has a NEW etag, and the etag read before the save confirms nothing);
  * - a switch the person names replaces a waiting change of that same switch (their newer word wins), and the answer says so;
  * - what loosens is judged by Gate's own judge exactly as `PUT /v1/config/file` asks it (the same writer), so a caller
  *   that may not loosen gets the change HELD, never put into effect, and a ferret never reaches this code (a person route).
@@ -25,6 +26,16 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
   return async request => {
     const { etag, ...switches } = await parseBody(request, AgentControlSaveSchema);
     const before = config.fileState(LimitsConfigFile);
+    // A file that does not check is never patched: a patch of a key it got wrong would REPAIR the text, and whatever else
+    // that text says (a ferret's loosening that was never held, because it was invalid) would be judged as the person's own
+    // change and put into effect with their yes. The same answer today's setter gave ("fix it first"). The kernel's own
+    // writer is the place that closes this for every caller (PR 4234); this route does not add a door to it meanwhile.
+    if (before.state === 'invalid')
+      throw new ApiError(
+        422,
+        'limits.yaml does not check, so nothing was written: fix it first in Settings › Files (or fy config show limits.yaml)',
+        'config_invalid',
+      );
     const outcome = await config.writeAsOwner(
       LimitsConfigFile,
       undefined,
@@ -54,6 +65,7 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
       waiting: [...waiting],
       // What the person's word took out of a waiting change: its sentences that no longer wait.
       replaced: before.state === 'held' ? before.sentences.filter(sentence => !waiting.includes(sentence)) : [],
+      problem: after.state === 'invalid',
     };
     return jsonResponse(answer);
   };

@@ -327,7 +327,7 @@ describe('2) a ferret and a warden are refused by the route itself', () => {
 });
 
 describe('3) the attack: a waiting `ferretrySettings: true` is not put into effect by turning `browsers` off', () => {
-  test('browsers are OFF at once; Ferretry settings stay as in effect and still wait; the waiting etag still confirms', async () => {
+  test('browsers are OFF at once; Ferretry settings stay as in effect and still wait; the waiting text confirms by its NEW etag', async () => {
     const m = await machine({ ferret: FERRET_EDIT });
     await m.prove();
     const waiting = (await m.disk()).etag;
@@ -386,8 +386,27 @@ describe('4) the same switch waits as ON and the person turns it OFF', () => {
     await m.unlock();
     const answer = await m.patch('unlocked-phone', { ferretrySettings: true });
     expect([answer.status, answer.json.outcome]).toEqual([200, 'pending']);
+    expect(answer.json.agentControl.ferretrySettings).toBe(false);
     expect(m.inEffect().ferretrySettings).toBe(false);
     expect(answer.json.waiting).toHaveLength(1);
+  });
+});
+
+describe('4b) two changes wait and the person turns ONE of those switches off', () => {
+  test('exactly one is replaced and exactly one still waits, said in the daemon’s own sentences', async () => {
+    const m = await machine({
+      ferret: 'enabled: true\nagentControl:\n  ferretrySettings: true\n  pageScripts: true\n',
+    });
+    await m.unlock();
+    const waitingBefore = (m.files.port('ferrets').fileState(LimitsConfigFile).sentences ?? []).length;
+    expect(waitingBefore).toBe(2);
+    const answer = await m.patch('unlocked-phone', { pageScripts: false });
+    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
+    expect(answer.json.replaced).toEqual(['agents may now control page scripts']);
+    expect(answer.json.waiting).toEqual(['agents may now control Ferretry settings']);
+    expect(answer.json.problem).toBe(false);
+    expect(m.inEffect()).toMatchObject({ ferretrySettings: false, pageScripts: false });
+    expect(m.files.writer().held()).toHaveLength(1);
   });
 });
 
@@ -397,6 +416,8 @@ describe('5) a raise alone, the host admin, and an old etag', () => {
     await held.unlock();
     const answer = await held.patch('unlocked-phone', { pageScripts: true });
     expect([answer.status, answer.json.outcome]).toEqual([200, 'pending']);
+    // The answer carries what is IN EFFECT, not what was asked: the held raise is still off.
+    expect(answer.json.agentControl.pageScripts).toBe(false);
     expect(held.inEffect().pageScripts).toBe(false);
     expect(held.files.writer().held()).toHaveLength(1);
     const confirmed = await held.confirm(answer.json.etag);
@@ -453,20 +474,27 @@ describe('5) a raise alone, the host admin, and an old etag', () => {
   });
 });
 
-describe('6) a BROKEN limits.yaml on disk: what the route does today (written down, not decided here)', () => {
-  test('the person’s switch is APPLIED and the broken text is REPLACED by it, unread', async () => {
+describe('6) a BROKEN limits.yaml on disk: the route refuses and writes nothing (it adds no door to the writer’s own gap, PR 4234)', () => {
+  test('a ferret’s INVALID text with a raise in it is never repaired into effect by the person’s patch of a key it got wrong', async () => {
+    const INVALID = 'enabled: true\nfleet:\n  tasksMax: 5000\nagentControl: null\n';
+    const m = await machine({ seed: 'enabled: true\nfleet:\n  tasksMax: 1000\n', ferret: INVALID, held: 0 });
+    for (const who of ['host-admin', 'fresh-phone'] as const) {
+      if (who === 'fresh-phone') await m.prove();
+      const answer = await m.patch(who, { browsers: false });
+      expect([who, answer.status, answer.json.code]).toEqual([who, 422, 'config_invalid']);
+    }
+    expect((await m.disk()).text).toBe(INVALID);
+    expect(m.files.writer().held()).toEqual([]);
+    expect(m.files.port('ferrets').file(LimitsConfigFile)?.fleet?.tasksMax).toBe(1000);
+  });
+
+  test('a plain unreadable text is refused the same way and left as it is', async () => {
     const m = await machine({ ferret: 'enabled: [oops\n', held: 0 });
     await m.prove();
-    expect((await m.disk()).text).toBe('enabled: [oops\n');
     const answer = await m.patch('fresh-phone', { browsers: false });
-    // As observed on this head, and pinned so that PR 4234 (which changes what a save over a broken file does) is SEEN here:
-    // the route answers 200 `applied`, the version in effect has the switch off, and the unreadable text on disk is gone,
-    // replaced by exactly the switches named. Nothing it held or lost was a loosening in effect.
-    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
-    expect(m.inEffect()).toMatchObject({ browsers: false, terminals: true, ferretrySettings: false });
-    expect((await m.disk()).text).toBe(
-      '# yaml-language-server: $schema=.schema/limits.json\n\nagentControl:\n  browsers: false\n',
-    );
+    expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
+    expect(m.inEffect()).toMatchObject({ browsers: true, terminals: true, ferretrySettings: false });
+    expect((await m.disk()).text).toBe('enabled: [oops\n');
     expect(m.files.writer().held()).toEqual([]);
   });
 });

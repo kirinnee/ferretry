@@ -24,6 +24,7 @@ export type AgentControlSave = z.infer<typeof AgentControlSaveSchema>;
 
 /**
  * What the save came to. `agentControl` is the version IN EFFECT afterwards (every switch stated), never the text on disk.
+ * `problem` says the file has a problem, so a save never reads as "all is well" over a file nothing newer of is in effect.
  * `waiting` is what still waits in `limits.yaml` for the owner (sentences, no values: this save's own change when it
  * loosened and was held, or somebody else's that it left alone); `replaced` is what this save took out of the waiting
  * change because it named the same switch (the person's newer word wins).
@@ -34,6 +35,8 @@ export const AgentControlSaveAnswerSchema = z.strictObject({
   agentControl: AgentControlSchema,
   waiting: z.array(z.string()),
   replaced: z.array(z.string()),
+  /** `limits.yaml` does not check after this save: its last good version is in effect and nothing newer is (no text, no value). */
+  problem: z.boolean(),
 });
 export type AgentControlSaveAnswer = z.infer<typeof AgentControlSaveAnswerSchema>;
 
