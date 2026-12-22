@@ -16,6 +16,7 @@ import {
   InputSecureCopies,
   RedactionSources,
   SealedDocumentsPort,
+  SecretCloneParts,
   VaultPort,
 } from '@ferretry/core-vault/contract';
 import { LOGIN_SECRETS } from './contract/routes/sealed.ts';
@@ -1487,6 +1488,8 @@ export default definePlugin({
       { hook: InputSecureCopies, key: 'copy' },
       /** The Vault's input card offers saved logins, Save-as, the card order and sign-in facts from the account store. */
       { hook: InputSavedLogins, key: 'saved' },
+      /** The Vault's copy to another machine carries the accounts part: Accounts opens, seals and files it (W4-4b). */
+      { hook: SecretCloneParts, key: 'accounts' },
       /** Access issues a passkey challenge for a staged act only through the plugin that staged it (G83): each act is Accounts'. */
       { hook: StepUpStages, key: 'add-2fa-key' },
       { hook: StepUpStages, key: 'approve-sign-in-rule' },
