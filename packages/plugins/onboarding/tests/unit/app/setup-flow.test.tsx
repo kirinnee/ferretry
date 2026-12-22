@@ -460,7 +460,8 @@ function setup(options: {
           options.onInstall?.();
           if (options.installAnswer !== undefined)
             return options.installAnswer(
-              (request as { body: { harnesses: string[]; shown: { harness: string; command: string }[] } }).body,
+              (request as unknown as { body: { harnesses: string[]; shown: { harness: string; command: string }[] } })
+                .body,
             );
           const harnesses = (request as { body?: { harnesses: string[] } } | undefined)?.body?.harnesses ?? [];
           return {
