@@ -64,7 +64,7 @@ test('the route awaits no disk: it reads the kernel’s last disk reading and an
   expect(asked).toBe(1);
 });
 
-test('a roster that is not complete (records still loading) is "not known", never a short list of ferrets', async () => {
+test('a roster that is not complete (a record that cannot be read keeps it false) is "not known", never a short list of ferrets', async () => {
   for (const [rosterComplete, why] of [
     [async () => false, 'loading'],
     [undefined, 'unavailable'],

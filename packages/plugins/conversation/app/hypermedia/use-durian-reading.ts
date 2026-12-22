@@ -27,20 +27,22 @@ export function useWarmedDurianReader(): void {
  * WHAT A MESSAGE IS NOW: pending (the plain text is drawn), read (the document is drawn) or plain text with its note. The
  * answer for a message that was read before comes at once, from the cache, so scrolling back to it never blinks; a new one is
  * asked for after the first paint (never during a render), and the latest text of a streaming message is the one asked for.
+ *
+ * A FILE (`fileKey`) is read without the pre-parse limits and, while a rewrite of the same key is read, keeps its last drawing.
  */
-export function useDurianReading(source: string, arriving: boolean): Reading {
+export function useDurianReading(source: string, arriving: boolean, fileKey?: string): Reading {
   const reader = useContext(DurianReaderContext) ?? sharedReader();
   const slot = useRef<Slot | null>(null);
   slot.current ??= reader.slot();
   const mine = slot.current;
   const reading = useSyncExternalStore(
     reader.subscribe,
-    () => reader.snapshot(mine, source, arriving),
-    () => reader.snapshot(mine, source, arriving),
+    () => reader.snapshot(mine, source, arriving, fileKey),
+    () => reader.snapshot(mine, source, arriving, fileKey),
   );
   useEffect(() => {
-    reader.want(mine, source, arriving);
-  }, [reader, mine, source, arriving]);
+    reader.want(mine, source, arriving, fileKey);
+  }, [reader, mine, source, arriving, fileKey]);
   useEffect(() => () => reader.release(mine), [reader, mine]);
   return reading;
 }

@@ -350,8 +350,8 @@ describe('the first run, end to end', () => {
         // Claude AND Codex: this journey walks both harnesses (both are installed here, so both are ticked).
         // The bar draws the segments of the harnesses picked, so it is read once the pick is the one the run walks.
         await tab.waitForFunction(
-          // The merged flow's bar: Which AI, Sign in, Permissions (a page a person answers), both install pages (passed over), Your setup.
-          () => document.querySelectorAll('[data-step-progress] [data-segment]').length === 6,
+          // The merged flow's bar: Which AI, Sign in, Permissions (a page a person answers), Your setup. A tool that is already here costs no page.
+          () => document.querySelectorAll('[data-step-progress] [data-segment]').length === 4,
           undefined,
           { timeout: loadAware(15_000, IDLE_FRAME_MS) },
         );
