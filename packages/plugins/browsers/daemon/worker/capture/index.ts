@@ -51,6 +51,8 @@ export class BrowserCapture {
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
   private readonly sensitiveContexts = new WeakSet<BrowserContext>();
   private readonly frameWindows = new WeakMap<BrowserContext, CaptureFrameWindow>();
+  /** The pages of a context whose native pictures somebody watches. */
+  private readonly watchedPages = new WeakMap<BrowserContext, Set<Page>>();
   private readonly guardSessions = new WeakMap<Page, Promise<CDPSession>>();
 
   /**
@@ -402,6 +404,18 @@ export class BrowserCapture {
     await this.wait(STAMP_LEAD_MS);
   }
 
+  /** The last viewer of this page left. Its context's inserted blocks are not read until a page of it is watched again. */
+  framesEnded(page: Page): void {
+    const context = page.context();
+    const watched = this.watchedPages.get(context);
+    if (watched === undefined) return;
+    watched.delete(page);
+    if ([...watched].every(each => each.isClosed())) {
+      watched.clear();
+      this.frameWindow(context).sleep();
+    }
+  }
+
   /** `shoot`, when given, runs INSIDE the turn after the epoch is read and before the scan: the picture and its guard share one turn, so no input write interleaves. */
   private async cleanFrame<T = undefined>(
     page: Page,
@@ -409,6 +423,8 @@ export class BrowserCapture {
     shoot?: () => Promise<T>,
   ): Promise<T | undefined> {
     const context = page.context();
+    this.watchedPages.set(context, (this.watchedPages.get(context) ?? new Set()).add(page));
+    this.frameWindow(context).wake();
     return await this.pixelTurn(context, async () => {
       if (this.failedContexts.has(context)) throw new Error('browser capture state unavailable');
       this.watchContext(context);
@@ -419,7 +435,11 @@ export class BrowserCapture {
           for (const related of context.pages()) {
             const fields = this.of(related);
             for (const session of await fields.captureSessions())
-              await window.watch(session, () => this.sensitiveContexts.add(context));
+              await window.watch(
+                session,
+                () => this.sensitiveContexts.add(context),
+                () => this.paintsOwnPixels(page),
+              );
             if (await fields.sensitiveNode()) {
               this.sensitiveContexts.add(context);
               // Drop this trigger; the next frame takes one frozen context scan.
@@ -433,6 +453,9 @@ export class BrowserCapture {
       const taken = await shoot?.();
       if (event === undefined) await window.prime(scan);
       else await window.check(event.renderedAt, scan, event.lead);
+      // The scan's answers came after every insertion this picture can show. A block among them may have held a field that is gone again.
+      await this.bounded(async () => await window.settled());
+      if (this.sensitiveContexts.has(context)) throw new Error('sensitive node discovered; native pixels withheld');
       return taken;
     });
   }

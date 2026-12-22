@@ -17,10 +17,12 @@ function rig(options: { readonly refuseStart?: boolean } = {}) {
     off: (_: string, listener: unknown) => void listeners.delete(listener),
   } as unknown as CDPSession;
   const scans: Array<() => void> = [];
+  const ended: Page[] = [];
   const capture = {
     write: async (_: Page, work: () => Promise<void>) => await work(),
     prepareFrames: async () => await new Promise<void>(resolve => scans.push(resolve)),
     paintsOwnPixels: () => false,
+    framesEnded: (page: Page) => void ended.push(page),
   } as unknown as BrowserCapture;
   const casts = new Screencasts({
     now: () => 0,
@@ -38,7 +40,7 @@ function rig(options: { readonly refuseStart?: boolean } = {}) {
     for (let n = 0; n < 50 && scans.length < count; n += 1) await Promise.resolve();
     expect(scans).toHaveLength(count);
   };
-  return { casts, page, tab, scans, scanning, listeners, sent };
+  return { casts, page, tab, scans, scanning, listeners, sent, ended };
 }
 
 const VIEWPORT = { width: 390, height: 700 };
@@ -85,6 +87,7 @@ describe('Screencasts', () => {
     await expect(starting).rejects.toThrow('Target closed');
     expect(r.casts.has('page-1')).toBe(false);
     expect(r.listeners.size).toBe(0);
+    expect(r.ended).toEqual([r.page]);
   });
 
   it('keeps one listener for a cast that started', async () => {
@@ -98,5 +101,19 @@ describe('Screencasts', () => {
     // Assert
     expect(r.casts.has('page-1')).toBe(true);
     expect(r.listeners.size).toBe(1);
+    expect(r.ended).toEqual([]);
+  });
+
+  it('tells the guard that nobody watches the page once its cast is stopped', async () => {
+    // Arrange
+    const r = rig();
+    const starting = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    r.scans[0]?.();
+    await starting;
+    // Act
+    await r.casts.stop('page-1');
+    // Assert
+    expect(r.ended).toEqual([r.page]);
   });
 });

@@ -10,6 +10,7 @@ interface Viewport {
   readonly scale?: number;
 }
 interface Cast {
+  readonly page: Page;
   readonly session: CDPSession;
   readonly listener: (event: CaptureFrameEvent) => void;
   readonly frames: SharpSettle<CaptureFrameEvent>;
@@ -112,7 +113,7 @@ export class Screencasts {
     // The tab can close (or a newer start win) while the cast is prepared: its stop() found nothing to stop, so nothing is registered.
     if (page.isClosed()) throw new Error('The page closed before its picture started.');
     if (this.epochs.get(id) !== epoch) return;
-    const cast: Cast = { session, listener, frames };
+    const cast: Cast = { page, session, listener, frames };
     this.casts.set(id, cast);
     session.on('Page.screencastFrame', listener);
     try {
@@ -136,6 +137,7 @@ export class Screencasts {
     cast?.frames.stop();
     if (cancelRearm) this.rearm.settled(id);
     if (cast === undefined) return;
+    this.ports.capture.framesEnded(cast.page);
     cast.session.off('Page.screencastFrame', cast.listener);
     await cast.session.send('Page.stopScreencast').catch(() => undefined);
   }
