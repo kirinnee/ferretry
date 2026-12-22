@@ -15,38 +15,17 @@
  * `FY_ROUND_SAFE_ONLY=<route>,…` narrows the routes; `FY_ROUND_SAFE_LOOKS=genz,studio` narrows the looks;
  * `FY_ROUND_SAFE_SHOTS_DIR` keeps `<look>-<viewport>-<scheme>-<route>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { cells, describeRoundMisses, roundSafeMisses, settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
-const shotsDir = process.env.FY_ROUND_SAFE_SHOTS_DIR ?? '';
 const only = (process.env.FY_ROUND_SAFE_ONLY ?? '').split(',').filter(Boolean);
 const onlyLooks = (process.env.FY_ROUND_SAFE_LOOKS ?? '').split(',').filter(Boolean);
-const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
-
-let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
-let origin = '';
-
-beforeAll(async () => {
-  browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 120_000);
-
-afterAll(() => {
-  server?.kill();
+const scene = visualScene({
+  entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname,
+  server: true,
+  shots: 'ROUND_SAFE',
 });
 
 /** Every route the fake machine draws, and what proves it has drawn (not the loading line, not an error). */
@@ -88,60 +67,72 @@ export const NOT_DRAWN = [
 ] as const;
 
 const LOOKS = [
-  { style: 'studio', palette: 'studio' },
+  // The sample takes the first phone-light and the first desktop-dark row below: the two roundest looks lead, one each.
   { style: 'genz', palette: 'vaporwave' },
   { style: 'neumorphism', palette: 'afterglow' },
+  { style: 'studio', palette: 'studio' },
 ].filter(look => onlyLooks.length === 0 || onlyLooks.includes(look.style));
 const VIEWPORTS = [
-  { name: '390', width: 390, height: 844, phone: true },
-  { name: '1440', width: 1_440, height: 1_000, phone: false },
+  { name: '390', width: 390, height: 844 },
+  { name: '1440', width: 1_440, height: 1_000 },
 ] as const;
 
-for (const look of LOOKS) {
-  for (const viewport of VIEWPORTS) {
-    for (const scheme of ['light', 'dark'] as const) {
-      describe(`round-safe routes: ${look.style} ${viewport.name} ${scheme}`, () => {
-        for (const route of ROUTES.filter(r => only.length === 0 || only.includes(r.name))) {
+const MATRIX = LOOKS.flatMap(look =>
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({
+      ...viewport,
+      look,
+      scheme,
+      name: `${look.style} ${viewport.name} ${scheme}`,
+    })),
+  ),
+);
+// The first rows of the matrix are the sample, so the second sampled row wears the second look.
+const lead = MATRIX.filter(row => row.look === LOOKS[0]);
+const second = MATRIX.filter(row => row.look === (LOOKS[1] ?? LOOKS[0]));
+const ordered = [
+  ...lead.filter(row => row.width === 390 && row.scheme === 'light'),
+  ...second.filter(row => row.width === 1_440 && row.scheme === 'dark'),
+  ...MATRIX,
+].filter((row, at, all) => all.findIndex(other => other.name === row.name) === at);
+
+const ROUTE_LIST = ROUTES.filter(route => only.length === 0 || only.includes(route.name));
+
+for (const viewport of VIEWPORTS) {
+  const here = cells(ordered).filter(row => row.width === viewport.width);
+  if (here.length === 0) continue;
+  // One page for this width, reused by every cell and route of it.
+  describe(`round-safe routes at ${viewport.name}`, () => {
+    const live = scene.page(here[0] as (typeof here)[number]);
+    for (const cell of here) {
+      describe(`round-safe routes: ${cell.name}`, () => {
+        for (const route of ROUTE_LIST) {
           it(route.name, async () => {
-            const context = await browser.newContext({
-              viewport: { width: viewport.width, height: viewport.height },
-              deviceScaleFactor: viewport.phone ? 2 : 1,
-              hasTouch: viewport.phone,
-              isMobile: viewport.phone,
-              colorScheme: scheme,
-              timezoneId: 'America/Los_Angeles',
-              locale: 'en-US',
-              reducedMotion: 'reduce',
-            });
+            const { page, run } = await live.get();
+            await page.emulateMedia({ colorScheme: cell.scheme, reducedMotion: 'reduce' });
+            const joiner = route.path.includes('?') ? '&' : '?';
+            // A route is judged from its first paint (its ready line, not the loading one), so each route loads for real on the
+            // ONE page of this width: the context, the page and the browser are reused, the app is not.
+            await run.goto(
+              `${route.path}${joiner}theme=${cell.look.palette}-${cell.scheme}&style=${cell.look.style}&palette=${cell.look.palette}&mode=${cell.scheme}`,
+            );
             try {
-              const page = await context.newPage();
-              const problems: string[] = [];
-              page.on('pageerror', error => problems.push(error.message));
-              const joiner = route.path.includes('?') ? '&' : '?';
-              await page.goto(
-                `${origin}${route.path}${joiner}theme=${look.palette}-${scheme}&style=${look.style}&palette=${look.palette}&mode=${scheme}`,
-              );
-              try {
-                await page.waitForSelector(route.ready, { timeout: 30_000 });
-              } catch (error) {
-                throw new Error(`${route.path} did not draw ${route.ready}: ${String(error)}\n${problems.join('\n')}`);
-              }
-              await page.waitForTimeout(1_500);
-              await page.evaluate(async () => await document.fonts.ready);
-              expect(await page.evaluate(() => document.documentElement.getAttribute('data-style'))).toBe(look.style);
-              if (shotsDir !== '')
-                await page.screenshot({
-                  path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${route.name}.png`),
-                  fullPage: true,
-                });
-              const misses = await roundSafeMisses(page);
-              expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-            } finally {
-              await context.close();
+              await page.waitForSelector(route.ready, { timeout: 30_000 });
+            } catch (error) {
+              throw new Error(`${route.path} did not draw ${route.ready}: ${String(error)}\n${run.errors.join('\n')}`);
             }
+            await settled(page);
+            expect(await page.evaluate(() => document.documentElement.getAttribute('data-style'))).toBe(
+              cell.look.style,
+            );
+            await run.shot(page, `${cell.look.style}-${cell.name.split(' ')[1]}-${cell.scheme}-${route.name}`, {
+              fullPage: true,
+            });
+            const misses = await roundSafeMisses(page);
+            expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
           });
         }
       });
     }
-  }
+  });
 }
