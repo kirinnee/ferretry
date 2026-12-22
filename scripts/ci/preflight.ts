@@ -16,7 +16,7 @@
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
  * It copies no rule: the checks, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
- * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers,
+ * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the strict guarantee proof from test results, the whole-repo ledgers,
  * SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
  *
  * Which groups: a file reaches 100% in ONE group, so the groups run are the owners (config/test-groups.json, the CI owner rule) of every
@@ -37,6 +37,8 @@ export interface Pick {
 
 export interface Plan {
   readonly checks: boolean;
+  /** Any non-doc file changed or deleted: the test-tiers gate (groups, seconds, segment budget, browser-test cap, slow files) is judged. */
+  readonly tiers: boolean;
   readonly manifests: readonly string[];
   readonly picks: readonly Pick[];
   readonly extraUnit: ReadonlyMap<string, readonly string[]>;
@@ -143,6 +145,8 @@ export const plan = (
     /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
   );
   const isDoc = (f: string): boolean => f.startsWith('docs/') || f.endsWith('.md');
+  // The tiers gate reads the test files, config/test-groups.json, config/test-seconds.tsv, the CI budgets and the workflows: a minute, static, so any non-doc change runs it.
+  const tiers = touched.some(f => !isDoc(f));
   const pickedFiles = new Set(picks.map(pick => pick.file));
   const testGroups = new Map<Tier, Map<string, string[]>>();
   const addGroup = (tier: Tier, owner: string, why: string): void => {
@@ -194,6 +198,7 @@ export const plan = (
   }
   return {
     checks,
+    tiers,
     manifests,
     picks,
     extraUnit,
@@ -217,7 +222,10 @@ export const groupsOf = (p: Plan, tier: Tier): string[] => {
 };
 
 export const render = (p: Plan): string => {
-  const lines = [`5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`];
+  const lines = [
+    `5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`,
+    `test tiers gate (scripts/validate/test-tiers.sh): ${p.tiers ? 'yes' : 'no (docs only)'}`,
+  ];
   for (const pick of p.picks)
     lines.push(`${pick.tier} ledger: ${pick.file} <- groups ${[...pick.groups.keys()].join(', ') || '(none)'}`);
   if (p.visualGroups.size > 0)
@@ -314,7 +322,7 @@ const gitFinder = (): Finder => {
 };
 
 const NOT_JUDGED =
-  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers, SIT, the browser tier.";
+  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier.";
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
@@ -347,6 +355,14 @@ const main = async (): Promise<number> => {
     if (!r.ok)
       gaps.push(
         `5.0 checks failed (scripts/validate/rebuild-checks.sh; route-security, manifests, guarantees...):\n${tail(r.text, 20)}`,
+      );
+  }
+  if (p.tiers) {
+    console.log('▶️  test tiers gate');
+    const r = sh(['bash', './scripts/validate/test-tiers.sh'], {}, 'coverage/preflight/test-tiers.log');
+    if (!r.ok)
+      gaps.push(
+        `test tiers gate failed (scripts/validate/test-tiers.sh: tiers, test-groups, test-seconds, segment budget, browser-test cap, slow files):\n${tail(r.text, 20)}`,
       );
   }
   if (p.manifests.length > 0) {
@@ -419,7 +435,7 @@ const main = async (): Promise<number> => {
   }
 
   if (gaps.length === 0) {
-    const judged = `${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)`;
+    const judged = `${p.checks ? '5.0 checks, ' : ''}${p.tiers ? 'test tiers gate, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)`;
     const open = [...p.notes, ...p.unjudged.map(file => `${file} is not judged by anything here`)];
     // Plain READY only when nothing in the diff went unjudged: a note, a changed test or an unjudged file is named in the LAST lines.
     console.log(

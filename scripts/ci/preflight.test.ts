@@ -187,3 +187,14 @@ test('plan: a changed test with no owner group is a gap, not a skip', () => {
   const p = plan(['packages/plugins/x/tests/unit/a.test.ts'], [], finder([]), { unit: bare, int: [] } as never);
   expect(p.gaps.join('\n')).toContain('no unit test group owns this path');
 });
+
+test('plan: any non-doc change, a deleted file or a config edit runs the test tiers gate; a docs-only diff does not; the line says so', () => {
+  const config = plan(['config/test-seconds.tsv'], [], finder([]), groups);
+  expect(config.tiers).toBe(true);
+  expect(render(config)).toContain('test tiers gate (scripts/validate/test-tiers.sh): yes');
+  expect(plan(['packages/plugins/x/tests/unit/a.test.ts'], [], finder([]), groups).tiers).toBe(true);
+  expect(plan([], ['packages/plugins/x/daemon/lib/old.ts'], finder([]), groups).tiers).toBe(true);
+  const docs = plan(['docs/standards/ci-cd/index.md', 'README.md'], [], finder([]), groups);
+  expect(docs.tiers).toBe(false);
+  expect(render(docs)).toContain('test tiers gate (scripts/validate/test-tiers.sh): no (docs only)');
+});
