@@ -44,7 +44,7 @@ import {
 } from './copy-words.ts';
 
 /** The step's heading takes focus when the step appears, so a keyboard and a screen reader land on what changed. */
-export function StepHeading({ children }: { readonly children: ReactNode }) {
+function StepHeading({ children }: { readonly children: ReactNode }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => ref.current?.focus(), []);
   return (
@@ -61,13 +61,7 @@ export function StepHeading({ children }: { readonly children: ReactNode }) {
 }
 
 /** Said aloud when it appears (a result, a cancelled prompt): the person is looking at a button, not at this line. */
-export function Announce({
-  children,
-  tone = 'plain',
-}: {
-  readonly children: ReactNode;
-  readonly tone?: 'plain' | 'bad';
-}) {
+function Announce({ children, tone = 'plain' }: { readonly children: ReactNode; readonly tone?: 'plain' | 'bad' }) {
   return (
     <p
       aria-live="polite"
@@ -510,12 +504,12 @@ function NameList({ items }: { readonly items: readonly { readonly text: string;
         </span>
       ))}
       {more > 0 ? (
-        <>
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
           <span data-copy-more="">{` and ${more} more`}</span>{' '}
-          <button className="kt-btn min-h-[44px]" onClick={() => setAll(true)} type="button">
+          <Button className="min-h-[44px]" onClick={() => setAll(true)} type="button" variant="quiet">
             {SHOW_ALL}
-          </button>
-        </>
+          </Button>
+        </span>
       ) : null}
     </>
   );
