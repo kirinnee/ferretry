@@ -419,3 +419,39 @@ describe('the Files async resource', () => {
     await view.unmount();
   });
 });
+
+describe('the Files async resource: a newer value from a question the page asked', () => {
+  it('accept replaces the value on screen quietly, counts as a new snapshot, and is not "refreshing"', async () => {
+    let latest: FsResource<string> | null = null;
+    const view = await mount(
+      <Probe resourceKey="file:a" load={async () => 'old'} onResource={resource => (latest = resource)} />,
+    );
+    const before = latestOf(() => latest, 'the resource').revision;
+    await interact(() => latestOf(() => latest, 'the resource').accept('new'));
+    const after = latestOf(() => latest, 'the resource');
+    expect(text(view.container)).toBe('new');
+    expect([after.refreshing, after.stale, after.revision]).toEqual([false, false, before + 1]);
+    await view.unmount();
+  });
+
+  it('drop removes the old value and says why, as a first read that failed would', async () => {
+    let latest: FsResource<string> | null = null;
+    const view = await mount(
+      <Probe resourceKey="file:a" load={async () => 'old'} onResource={resource => (latest = resource)} />,
+    );
+    await interact(() => latestOf(() => latest, 'the resource').drop(new Error('not found')));
+    expect(text(view.container)).toBe('not found');
+    expect(latestOf(() => latest, 'the resource').data).toBeNull();
+    await view.unmount();
+  });
+
+  it('a value for a key that is not on screen any more is not shown', async () => {
+    let latest: FsResource<string> | null = null;
+    const view = await mount(
+      <Probe resourceKey={null} load={async () => 'never'} onResource={resource => (latest = resource)} />,
+    );
+    await interact(() => latestOf(() => latest, 'the resource').accept('stray'));
+    expect(text(view.container)).toBe('idle');
+    await view.unmount();
+  });
+});

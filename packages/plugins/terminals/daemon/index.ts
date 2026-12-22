@@ -139,6 +139,7 @@ import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
 import { LimitsPlacement } from './adapters/cgroups/index.ts';
+import { CALL_METER_WORKER_URL, startCallMeter } from './adapters/call-meter/client.ts';
 
 /** Today's idle timeout: a terminal nobody touched for an hour is closed. */
 const TERMINAL_IDLE_TIMEOUT_MS = 60 * 60_000;
@@ -937,7 +938,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const releaseAfter = (ms: number, fn: () => void): (() => void) => kernel.clock.after(milliseconds(ms), fn);
   const reader = releaseReader(kernel.spawn, socketPath, releaseAfter);
 
+  const callMeter = startCallMeter(kernel, ferrets, sentence => log.warn(sentence), hostPlatform);
   const provided: TerminalsApi = {
+    ...(callMeter === undefined ? {} : { callMeter }),
     of: async ferret => (await service.list(ferret).catch(() => ({ terminals: [] }))).terminals,
     holders: async () => await service.holders(),
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
@@ -1097,6 +1100,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     subscribers: {
       // A ferret that stopped or went away: its pane leaves terminals.json, its ring is compacted or (gone) dropped (CORE-1c).
       'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
+        if (change.gone === true || change.state === 'stopped') callMeter?.ended(change.ferret, change.gone === true);
         try {
           await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);
         } catch (error) {
@@ -1117,6 +1121,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
 }
 
 export default implementDaemon(manifest, {
+  workers: { 'call-meter': CALL_METER_WORKER_URL },
   build: ctx => buildTerminals(ctx),
   selftest: { 'tmux-release': tmuxReleaseSelftest },
 });
