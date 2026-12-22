@@ -54,9 +54,9 @@ const PAGES = [
 const PHONE = { width: 390, scheme: 'light' as const };
 
 /** Every case opens its own context and page and is `it.concurrent`: the twelve overlap, so the file takes the time of its slowest case (the first draw, which compiles the app) instead of the sum. Nothing here is shared between them. */
-const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
+const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string, height = 844) => {
   const context = await browser.newContext({
-    viewport: { width, height: 844 },
+    viewport: { width, height },
     deviceScaleFactor: 2,
     hasTouch: true,
     isMobile: true,
@@ -193,4 +193,91 @@ describe('the composer on a phone', () => {
         await close();
       }
     });
+});
+
+/** THE FERRET LIST IS A PAGE THAT SCROLLS (22 Dec 2026: on a phone 45 ferrets were 1290 px out of reach: the list was a scroll box with no height, and it kept the wheel from the page). One real wheel over the list: the last ferret comes on screen and "+ New ferret" stays in reach, at the sizes a phone has, with a keyboard open and sideways. */
+describe('the ferret list scrolls on a phone page', () => {
+  const SIZES = [
+    { width: 390, height: 844, name: 'a phone' },
+    { width: 320, height: 568, name: 'a small phone' },
+    { width: 390, height: 500, name: 'a phone with the keyboard open' },
+    { width: 844, height: 390, name: 'a phone on its side' },
+  ] as const;
+  const reach = async (tab: Awaited<ReturnType<typeof open>>['tab']) => {
+    const rows = await tab.locator('[data-sbar-session]').count();
+    const first = await tab.locator('[data-sbar-session]').first().boundingBox();
+    if (first === null) throw new Error('no ferret row on screen');
+    await tab.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+    // A real wheel, a step at a time: the list takes it while it can, then the page does.
+    for (let step = 0; step < 60; step += 1) {
+      await tab.mouse.wheel(0, 300);
+      await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => done(undefined))));
+    }
+    return await tab
+      .evaluate(() => {
+        const inView = (selector: string, which: 'first' | 'last') => {
+          const all = [...document.querySelectorAll(selector)];
+          const box = (which === 'first' ? all[0] : all.at(-1))?.getBoundingClientRect();
+          return box === undefined ? null : { top: box.top, bottom: box.bottom, height: window.innerHeight };
+        };
+        const list = document.querySelector('.fy-sbar__list');
+        return {
+          last: inView('[data-sbar-session]', 'last'),
+          button: inView('[data-ferret-new]', 'first'),
+          listAtEnd: list === null ? null : list.scrollTop + list.clientHeight >= list.scrollHeight - 1,
+          sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          rows: document.querySelectorAll('[data-sbar-session]').length,
+        };
+      })
+      .then(read => ({ ...read, counted: rows }));
+  };
+  for (const size of SIZES)
+    for (const look of ['', '&style=paint&palette=paint'] as const) {
+      if (look !== '' && size.name !== 'a phone') continue;
+      it.concurrent(`${size.name} (${size.width}x${size.height})${look === '' ? '' : ' in Paint'}: 45 ferrets, one wheel brings the last ferret and "+ New ferret" on screen`, async () => {
+        const { tab, problems, close } = await open(
+          size.width,
+          'light',
+          `/d/ws/ferrets?crowd=40${look}`,
+          '[data-sbar-session]',
+          size.height,
+        );
+        try {
+          const read = await reach(tab);
+          expect(read.rows, 'the 45 ferrets are in the list').toBeGreaterThanOrEqual(40);
+          expect(read.button, 'the "+ New ferret" button is there').not.toBeNull();
+          expect(read.button?.bottom ?? 9_999, '"+ New ferret" is on screen').toBeLessThanOrEqual(
+            (read.button?.height ?? 0) + 1,
+          );
+          expect(read.button?.top ?? -1, '"+ New ferret" is not above the screen').toBeGreaterThanOrEqual(0);
+          expect(read.listAtEnd, 'the rows scrolled to their end').toBe(true);
+          if (size.height >= 560)
+            expect(read.last?.bottom ?? 9_999, 'the last ferret is on screen').toBeLessThanOrEqual(
+              (read.last?.height ?? 0) + 1,
+            );
+          expect(read.sideways, 'nothing scrolls sideways').toBe(false);
+          expect(problems, 'the page threw or logged an error').toEqual([]);
+        } finally {
+          await close();
+        }
+      });
+    }
+  it.concurrent('with 5 ferrets the list needs no scrolling and "+ New ferret" is on screen at rest', async () => {
+    const { tab, close } = await open(390, 'light', '/d/ws/ferrets', '[data-sbar-session]');
+    try {
+      const read = await tab.evaluate(() => {
+        const button = document.querySelector('[data-ferret-new]')?.getBoundingClientRect();
+        const list = document.querySelector('.fy-sbar__list');
+        return {
+          bottom: button?.bottom ?? 9_999,
+          height: window.innerHeight,
+          scrolls: list !== null && list.scrollHeight > list.clientHeight,
+        };
+      });
+      expect(read.bottom, '"+ New ferret" is on screen').toBeLessThanOrEqual(read.height + 1);
+      expect(read.scrolls, 'five rows fit').toBe(false);
+    } finally {
+      await close();
+    }
+  });
 });

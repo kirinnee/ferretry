@@ -1016,3 +1016,18 @@
     min-width: 44px;
   }
 }
+
+/* A PAGE THAT FILLS `.fy-main`: a page scrolls in `.fy-main`, or it fills it and scrolls inside; never a scroll box without a
+   height. `.fy-main` is a plain block, so a flex child with `flex: 1` in it has no height to fill (it grew with its rows, never
+   scrolled, and its `overscroll-behavior: contain` kept the wheel from `.fy-main`: the ferret list on a phone, 22 Dec 2026). A page
+   that wants the whole area puts this class on its root: it is a column as tall as `.fy-main` inside its padding, its own scroll
+   box (the list) takes what is left, and in a window lower than `min-height` (a keyboard open, large text) the page is taller than
+   `.fy-main` and `.fy-main` scrolls, so everything stays in reach. */
+.fy-page-fill {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: calc(var(--fy-text-scale, 1) * 22rem);
+  min-width: 0;
+}

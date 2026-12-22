@@ -100,6 +100,10 @@
   overscroll-behavior: contain;
   /* No padding of its own: `fy-outer-room` (styles/outer-room.css) gives it the room a style paints beyond a row, inside itself. */
 }
+/* On a page that fills `.fy-main` (`.fy-page-fill`) a list the window leaves no height for hands the wheel to the page. */
+.fy-page-fill .fy-sbar__list {
+  overscroll-behavior: auto;
+}
 .fy-sbar__list ul {
   margin: 0;
   padding: 0;
