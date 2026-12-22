@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { McpLaunchSubject } from '../launch-parts.ts';
 import { credentialDigest } from './digest.ts';
 import { MCP_WRAPPER_ATTEMPT_MAX_MS } from '../../../contract/wrapper.ts';
@@ -16,6 +15,7 @@ const wrapperSubject = (subject: McpLaunchSubject): string =>
 
 /** Preparing a launch grants no right to replace the running one. Only its later durable commit can do that. */
 export class WrapperLaunches {
+  private serial = 0;
   private readonly pending = new Map<
     string,
     {
@@ -28,13 +28,8 @@ export class WrapperLaunches {
     }
   >();
 
-  private readonly proved = new Map<
-    string,
-    { readonly attempt: string; readonly launchId: string; readonly servers: ReadonlySet<string> }
-  >();
-
   prepare(subject: McpLaunchSubject, previous: string | undefined, at: number): string {
-    const attempt = randomUUID();
+    const attempt = String(++this.serial);
     this.pending.set(subject.ferret, {
       attempt,
       ...(previous === undefined ? {} : { previous }),
@@ -66,7 +61,6 @@ export class WrapperLaunches {
 
   abandon(ferret: string): void {
     this.pending.delete(ferret);
-    this.proved.delete(ferret);
   }
 
   commit(
@@ -86,25 +80,5 @@ export class WrapperLaunches {
       return undefined;
     this.pending.delete(launch.id);
     return { attempt: pending.attempt, launchId: launch.launchId, servers: pending.servers };
-  }
-
-  /** The helper save is independent of grant promotion and unfinished preparation expiry. */
-  promotion(
-    launch: WrapperLaunch,
-  ): { readonly attempt: string; readonly launchId: string; readonly servers: ReadonlySet<string> } | undefined {
-    const fresh = this.commit(launch);
-    if (fresh !== undefined) this.proved.set(launch.id, fresh);
-    const proved = this.proved.get(launch.id);
-    return proved?.launchId === launch.launchId ? proved : undefined;
-  }
-
-  /** Clear only the receipt whose helper bindings were actually saved. */
-  acknowledged(ferret: string, attempt: string, launchId: string): void {
-    const proved = this.proved.get(ferret);
-    if (proved?.attempt === attempt && proved.launchId === launchId) this.proved.delete(ferret);
-  }
-
-  stopped(ferret: string): void {
-    this.proved.delete(ferret);
   }
 }

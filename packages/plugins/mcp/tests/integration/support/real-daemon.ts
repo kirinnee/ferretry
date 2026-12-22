@@ -222,21 +222,24 @@ export async function bootRealDaemon(
       });
       const path = join(home, 'state/mcp/token-bindings.json');
       const before = await readFile(path, 'utf8').catch(error => {
-        if (error.code === 'ENOENT') return '{"format":1,"launches":{}}';
+        if (error.code === 'ENOENT') return '{"format":2,"evidence":[]}';
         throw error;
       });
       const file = McpTokenBindingsFileSchema.parse(JSON.parse(before));
       const next = McpTokenBindingsFileSchema.parse({
-        format: 1,
-        launches: {
-          ...file.launches,
-          [ferret]: {
-            launchId: createHash('sha256')
-              .update(JSON.stringify([handle, at]))
+        format: 2,
+        evidence: [
+          ...file.evidence.filter(row => row.ferret !== ferret),
+          {
+            ferret,
+            attempt: handle,
+            at: Date.parse(at) - 1,
+            subject: createHash('sha256')
+              .update(JSON.stringify([ferret, record.harness, record.runtime, record.folder]))
               .digest('hex'),
             bindings,
           },
-        },
+        ],
       });
       await mkdir(join(home, 'state/mcp'), { recursive: true });
       await writeFile(path, JSON.stringify(next), { mode: 0o600 });

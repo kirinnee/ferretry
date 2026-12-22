@@ -2,37 +2,19 @@ import { SecretNameSchema } from '@ferretry/core-vault/contract';
 import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
-/** Names actually handed to a committed direct-token launch. No token values. */
+/** Preparation evidence contains names only; current Ferrets launch authority decides which row may answer. */
+export const McpTokenBindingEvidenceSchema = z.strictObject({
+  ferret: z.string(),
+  attempt: z.string(),
+  at: z.number().finite(),
+  previous: z.string().optional(),
+  subject: z.string(),
+  bindings: z.record(z.string(), SecretNameSchema),
+});
+export type McpTokenBindingEvidence = z.infer<typeof McpTokenBindingEvidenceSchema>;
 export const McpTokenBindingsFileSchema = z.strictObject({
-  format: z.literal(1),
-  launches: z.record(
-    z.string(),
-    z.strictObject({
-      launchId: z.string().min(1),
-      bindings: z.record(z.string(), SecretNameSchema),
-    }),
-  ),
-  /** Saved before a launch starts, so a failed promotion can be retried after daemon restart. */
-  pending: z
-    .record(
-      z.string(),
-      z.strictObject({
-        attempt: z.string(),
-        bindings: z.record(z.string(), SecretNameSchema),
-      }),
-    )
-    .optional(),
-  /** Proven receipts waiting for helper history, independent of any newer preparation. */
-  promotions: z
-    .record(
-      z.string(),
-      z.strictObject({
-        attempt: z.string(),
-        launchId: z.string(),
-        bindings: z.record(z.string(), SecretNameSchema),
-      }),
-    )
-    .optional(),
+  format: z.literal(2),
+  evidence: z.array(McpTokenBindingEvidenceSchema),
 });
 export type McpTokenBindingsFile = z.infer<typeof McpTokenBindingsFileSchema>;
 
@@ -40,7 +22,10 @@ export const MCP_TOKEN_BINDINGS_STATE = defineState({
   name: 'token-bindings',
   path: 'token-bindings.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: {
+    none: 'Format 1 commit and promotion claims contain no preparation timestamp or subject, so they cannot be converted to evidence.',
+  },
   maxBytes: 1024 * 1024,
   schema: McpTokenBindingsFileSchema,
 });

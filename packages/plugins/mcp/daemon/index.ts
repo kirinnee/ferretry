@@ -61,6 +61,7 @@ import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
 import { signInAsksFeature } from './features/sign-in-asks/index.ts';
+import { signInAskNeeds } from './features/sign-in-asks/desired.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
 import { runningWrapperLaunches } from './adapters/wrapper-launches.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
@@ -215,29 +216,16 @@ export default implementDaemon(manifest, {
     const servers = reach.observeServers(
       combinedMcpOAuthServers(new ConfigMcpServers(items), new ProjectMcpOAuthServers(folders, documents)),
     );
-    // Requests follow current profile bindings and sign-in generations; launches and renewals only trigger a fresh read.
     const signInAsks = signInAsksFeature({
       kernel,
       asks: () => asks,
-      desired: async () => {
-        if (runtimes.current() === undefined) throw new Error('The profile bindings cannot be read yet.');
-        const bound = new Set(
-          (await componentsOf(items(), runtimes.current()))
-            .filter(component => component.runtimes.length > 0)
-            .map(component => component.name),
-        );
-        for (const ferret of await ferrets.list()) {
-          if (!hasLocalFolder(ferret) || ferret.state === 'stopped') continue;
-          const live = await catalog.live({
-            id: ferret.id,
-            harness: ferret.harness,
-            folder: ferret.folder,
-            ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
-          });
-          for (const entry of live.repo) if (entry.subject !== undefined) bound.add(entry.subject);
-        }
-        return await oauth.signInNeeds(bound);
-      },
+      desired: signInAskNeeds({
+        items,
+        runtimes: () => runtimes.current(),
+        ferrets,
+        catalog: () => catalog,
+        oauth: () => oauth,
+      }),
       nameOf: component => parseMcpProjectSubject(component)?.name ?? component,
     });
     // Late-bound: the wrappers are built after the service that renews the tokens they hold.
@@ -261,11 +249,8 @@ export default implementDaemon(manifest, {
     // The gateway's off switch (`enabled` in config/mcp-wrappers.yaml, default on), read at each launch and sweep.
     const gatewayOn = (): boolean => kernel.config.file(MCP_WRAPPER_CONFIG)?.enabled !== false;
     // ── the wrappers (features/wrappers): one child per signed-in remote server, holding its token ─────────────────────
-    const tokenBindings = tokenBindingsFeature(kernel.state, ferrets, kernel.log);
+    const tokenBindings = tokenBindingsFeature(kernel.state, ferrets, kernel.log, kernel.clock);
     const wrapping = wrappersFeature({
-      onCommitted: tokenBindings.commit,
-      onRecovery: tokenBindings.recover,
-      onStopped: tokenBindings.stopped,
       kernel,
       oauth,
       vault,

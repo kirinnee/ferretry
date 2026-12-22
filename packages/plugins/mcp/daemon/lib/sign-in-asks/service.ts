@@ -36,10 +36,14 @@ export interface SignInAskPorts {
   readonly nameOf: (server: string) => string;
 }
 
-const keyOf = (need: SignInNeed): string =>
-  `${SIGN_IN_ASK_PREFIX}${createHash('sha256')
-    .update(JSON.stringify([need.server, need.generation]))
-    .digest('hex')}`;
+const digest = (value: string): string => createHash('sha256').update(value).digest('base64url');
+const serverOf = (need: SignInNeed): string => digest(need.server);
+const keyOf = (need: SignInNeed, sequences: Readonly<Record<string, number>>): string =>
+  `${SIGN_IN_ASK_PREFIX}${serverOf(need)}:${digest(JSON.stringify([need.reason, need.generation]))}:${sequences[serverOf(need)] ?? 0}`;
+const identityOf = (key: string): { server: string; seq: number } | undefined => {
+  const match = /^mcp\.sign-in:([A-Za-z0-9_-]{43}):[A-Za-z0-9_-]{43}:(\d+)$/u.exec(key);
+  return match === null ? undefined : { server: match[1]!, seq: Number(match[2]) };
+};
 
 /** One level-triggered reconciliation lane. A failed call changes no desired state: the next pass reads it afresh. */
 export class SignInAsks {
@@ -53,15 +57,44 @@ export class SignInAsks {
   }
 
   private async pass(): Promise<void> {
-    const desired = new Map((await this.ports.desired()).map(need => [keyOf(need), need]));
+    const needs = await this.ports.desired();
     const file = await this.ports.read();
     const found = await this.ports.open();
     if (found === undefined) return;
     const open = { ...file.open, ...Object.fromEntries(found.map(row => [row.key, row.id])) };
     const suppressed = new Set(file.suppressed);
-    for (const [key, id] of Object.entries(open)) {
-      if (desired.has(key)) continue;
-      if (await this.ports.close(id, 'This sign-in request is no longer needed.')) delete open[key];
+    const sequences = { ...file.sequences };
+    // A closed or snoozed request belongs to its owner. Never treat their dismissal as an automatic withdrawal.
+    for (const row of found) if (row.suppressed) suppressed.add(row.key);
+    for (const key of Object.keys(file.open)) {
+      if (found.some(row => row.key === key)) continue;
+      const known = await this.ports.recover(key);
+      if (known === undefined) return;
+      if (known?.suppressed) suppressed.add(key);
+      delete open[key];
+    }
+    let desired = new Map(needs.map(need => [keyOf(need, sequences), need]));
+    for (const row of found) {
+      if (desired.has(row.key) || suppressed.has(row.key)) continue;
+      const old = identityOf(row.key);
+      if (old !== undefined && (sequences[old.server] ?? 0) <= old.seq) sequences[old.server] = old.seq + 1;
+    }
+    // Persist the next identity BEFORE close. A crash or a failed close converges on the next pass.
+    const staged: McpSignInAsksFile = {
+      format: 1,
+      open: { ...open },
+      suppressed: [...suppressed],
+      sequences: { ...sequences },
+    };
+    if (
+      JSON.stringify(sequences) !== JSON.stringify(file.sequences ?? {}) ||
+      JSON.stringify([...suppressed]) !== JSON.stringify(file.suppressed)
+    )
+      await this.ports.write(staged);
+    desired = new Map(needs.map(need => [keyOf(need, sequences), need]));
+    for (const row of found) {
+      if (desired.has(row.key)) continue;
+      if (await this.ports.close(row.id, 'This sign-in request is no longer needed.')) delete open[row.key];
     }
     for (const [key, need] of desired) {
       if (suppressed.has(key)) continue;
@@ -89,7 +122,7 @@ export class SignInAsks {
       });
       if (id !== undefined) open[key] = id;
     }
-    const next: McpSignInAsksFile = { format: 1, open, suppressed: [...suppressed] };
+    const next: McpSignInAsksFile = { format: 1, open, suppressed: [...suppressed], sequences };
     if (JSON.stringify(next) !== JSON.stringify(file)) await this.ports.write(next);
   }
 }
