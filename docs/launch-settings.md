@@ -47,7 +47,7 @@ behaviour. "Thinking" is the effort: the levels a model takes are its harness's 
 most capable one at the highest level; nothing ranks models or caps effort. A cap is the first follow-up after 5.0. What a ferret
 cannot do: pick a model the runtime does not serve, a level the model does not take, or reach a ferret that is not itself or its
 helper. **The login's spend budget still applies exactly as before** ([budgets.md](budgets.md)): it is keyed on the login, not on
-the model or effort, so a change here does not move a ferret off it — a login past its trigger starts nothing new, and past its
+the model or effort, so a change here does not move a ferret off it. (As before, a model with no price adds nothing to the budget, and a login that takes any model id, such as a gateway, lets a ferret pick one: a cap is the follow-up.) — a login past its trigger starts nothing new, and past its
 hard limit Usage stops every ferret on it through Ferrets' own stop (a waiting change is then discarded, never typed).
 
 **Where the owner sees it.** In the ferret's own runtime controls (the model and effort the harness reports, read from the
@@ -56,8 +56,8 @@ and in the audit log (`fleet.configured:ferret-settings`). **There is no line in
 change shows in the controls, the history and the audit log only.
 
 **What is allowed is what the owner's runtime allows.** The change is judged by the runtime control's own plan (`check`) before
-anything waits: a model the ferret's runtime does not serve, or a level the model does not take, is refused `422
-runtime_control_unsupported` in the harness's own words, `fy` exits non-zero and the tool answers an error. Nothing is queued
+anything waits: a model the ferret's runtime does not serve, or a level that is not in its harness's own list of levels, is refused `422
+runtime_control_unsupported` in the harness's own words (a level the harness lists but a third-party model behind it does not take, such as `xhigh` on a gateway model with three levels, is NOT refused here: the harness decides), `fy` exits non-zero and the tool answers an error. Nothing is queued
 that could not be applied.
 
 **Model and effort.** A model and an effort are two controls where the harness takes them one at a time (**Claude**: the model
@@ -136,10 +136,13 @@ one `control.settings_requested` row in the **target ferret's** own history nami
 tool's audit row has no field for the target ferret).
 
 **Claude's "Switch model?" confirm.** Claude asks it after a switch it did not type itself. The startup-screens path answers it
-(`HarnessQuirkService.afterInject` → `Runner.answerModelSwitch`, PR 4014 — the same train-16 node), so no dialog is left for a
-person. **Until that lands on the base, a model switch here that leaves the pane at the confirmation fails with a sentence**
-that names it, and types nothing more into it (the effort behind it is dropped): press Enter in the ferret's pane, or switch the
-model from the app.
+(`HarnessQuirkService.afterInject` → `Runner.answerModelSwitch`, PR 4014, already in this train), so no dialog is left for a
+person. If the confirmation is nevertheless still open when the change is applied, the change fails with a sentence that names
+it and types nothing more into the pane (the effort behind it is dropped): press Enter in the ferret's pane, or switch the model
+from the app.
+
+**What is not enforced (older than this change).** `POST /v1/ferrets/:id/runtime` with `{action:"fast"}` has no refusal for a
+ferret caller, so "fast mode is the owner's" is an instruction, not a gate; it belongs with the owner-cap follow-up.
 
 ## On restart
 

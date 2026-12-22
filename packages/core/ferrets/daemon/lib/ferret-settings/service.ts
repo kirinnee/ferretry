@@ -81,7 +81,7 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
 const STOPPED = 'the ferret stopped before this change was applied';
 const ALREADY_WAITING = 'a settings change is already waiting for this ferret; try again when it is applied';
 const CONFIRM_WAITING =
-  'the model switch is waiting at Claude’s “Switch model?” confirmation and nothing on this machine answers it yet (the startup-screens handler of PR 4014 is not here): press Enter in the ferret’s pane or switch the model from the app; nothing else was typed into it';
+  'the model switch is waiting at Claude’s “Switch model?” confirmation and it is still open: press Enter in the ferret’s pane or switch the model from the app; nothing else was typed into it';
 
 /** A flag that stays raised until the next wait takes it, so a wake while the worker is busy is never lost. */
 class Wake {
