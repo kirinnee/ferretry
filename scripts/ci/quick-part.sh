@@ -15,7 +15,7 @@ static_tests() {
   printf '%s\n' "${listed[@]}"
 }
 scripts_tests() {
-  find scripts -path '*/node_modules' -prune -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print | sort
+  find scripts \( -name node_modules -o -name .tmp \) -prune -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print | sort
 }
 
 case "${part}" in
