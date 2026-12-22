@@ -3,7 +3,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { decodedOnce } from './decoded.ts';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import type { TailEvent, TailFeed, TailRecord, TailSubscribeOptions } from '@ferretry/core-ferrets/contract';
-import { decodeDownlinkUnit, encodeHushFrame, type StreamSnapshot } from '../../../contract/index.ts';
+import { decodeDownlinkUnit, encodeHushFrame } from '../../../contract/index.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';
 import { nextTurn } from '../turns.ts';
