@@ -37,5 +37,10 @@ export interface PeerEvidence {
 export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   // 1. The kernel says whose process this is; the peer cannot claim a uid.
   if (evidence.peer.uid !== evidence.me.uid) return 'uid';
+  // 2. The pid is the socket's own; every fact below is about that pid, and one that cannot be read refuses.
+  if (evidence.parent === undefined) return 'early';
+  const { parentNow, peerFirst, peerAgain } = evidence;
+  if (parentNow === undefined || peerFirst === undefined || peerAgain === undefined) return 'unreadable';
+  if (peerFirst.pid !== evidence.peer.pid || peerAgain.pid !== evidence.peer.pid) return 'reused';
   return undefined;
 }
