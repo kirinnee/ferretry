@@ -3,7 +3,8 @@
  * AND on failure, and a second press sends once. Each case holds the call open with a gate so the wait can be looked at.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import type { PasteRule } from '../../../contract/routes/index.ts';
 import { CopyRulesCard } from '../../../app/features/secure-copy/copy-rules-card.tsx';
 import { PhoneApprovalCard } from '../../../app/features/sign-in-approval/phone-approval-card.tsx';
@@ -12,13 +13,22 @@ import { type Mounted, interact, mount, must } from '../../support/app/dom.ts';
 import { click } from '../../support/app/dom-form.ts';
 
 const mounted: Mounted[] = [];
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   for (const each of mounted.splice(0)) await each.unmount();
+  clock.restore();
 });
 
 /** Longer than the 150 ms before a spinner draws. */
 const PAST_SPINNER_DELAY_MS = 220;
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+/** Moves the page's clock; nothing really waits. */
+const wait = async (ms: number): Promise<void> => {
+  clock.advance(ms);
+  await new Promise(resolve => setImmediate(resolve));
+};
 
 const gate = () => {
   let open = (): void => undefined;

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { SHARE_LINK_RELAYED_NOTICE } from '../../../../contract/wire/index.ts';
 import { DaemonCallError } from '@ferretry/app';
 import { ShareSheet } from '../../../../app/features/registries/share-sheet.tsx';
@@ -15,9 +15,15 @@ import {
   T0_MS,
 } from '../support/registry-sharing.ts';
 import { ownedRegistry } from '../support/registry-views.ts';
-import { mount, must } from '@ferretry/app/testing';
+import { installManualClock, type ManualClock, interact, mount, must } from '@ferretry/app/testing';
 import { choose as chooseOption, labelsOf } from '../support/select-box.ts';
 import { click, settle, typeInto } from '../support/dom-form.ts';
+
+let clock: ManualClock | undefined;
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
 beforeEach(() => {
@@ -400,10 +406,11 @@ describe('ShareSheet result', () => {
 
   it('drops the link when the clock passes the expiry', async () => {
     let at = T0_MS;
+    clock = installManualClock();
     const { view } = await makeLink({ now: () => at });
     expect(q('[data-share-link]')).not.toBeNull();
     at = T0_MS + 2 * 3_600_000;
-    await new Promise(resolve => setTimeout(resolve, 1_100));
+    await interact(() => clock?.advance(1_100));
     await settle();
     expect(q('[data-share-link]')).toBeNull();
     expect(q('[data-share-gone]')?.textContent).toContain('expired');

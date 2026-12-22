@@ -75,6 +75,17 @@ describe('AgentControlPort: ONE reader of "What agents may control", for every k
     });
   }
 
+  test('names a ferret by its callsign, or says nothing: the held-change Request links by callsign, never by id', () => {
+    const named = agentControlReader(
+      async () => only(),
+      id => (id === wren ? 'wren-7' : undefined),
+    );
+    expect(named.callsignOf?.(wren)).toBe('wren-7');
+    expect(named.callsignOf?.('someone-else' as FerretId)).toBeUndefined();
+    // A reader made without a lookup answers undefined (the Request then names the id, with no link).
+    expect(agentControlReader(async () => only()).callsignOf?.(wren)).toBeUndefined();
+  });
+
   test('R-0244 read fresh every call: a change applies to the very next act', async () => {
     let current = only();
     const reader = agentControlReader(async () => current);

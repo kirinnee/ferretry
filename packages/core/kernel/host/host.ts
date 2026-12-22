@@ -52,7 +52,8 @@ import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
-import { CORE_IDS, type PluginId } from '../contract/ids.ts';
+import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
+import { CORE_IDS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
 import { type HomeLockLease, StateHomeLockedError } from './state/home-lock.ts';
@@ -874,6 +875,15 @@ async function bootLocked(
     }
   });
   if (stopConfigFeed !== undefined) own(stopConfigFeed);
+  // The owner is asked about every held edit (a Request per edit) once Asks is serving; with Asks off nothing is raised.
+  const held = heldRequests({
+    held: () => configWriter?.held() ?? [],
+    onStateChange: listener => config.onStateChange?.(listener) ?? (() => undefined),
+    asks: () => boundValue(HeldRequestAsksPort),
+    callsignOf: ferret => boundValue(AgentControlPort)?.callsignOf?.(ferret as FerretId),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    log,
+  });
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
   const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
@@ -1498,11 +1508,13 @@ async function bootLocked(
       admission: () => bound.admission,
       home,
       binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
+      held,
     },
     agentConfig: {
       writer: () => configWriter,
       control: () => bound.agentControl,
       status: () => config.status?.(),
+      held,
       home,
       binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
       now: () => String(clock.now()),
@@ -1864,6 +1876,7 @@ async function bootLocked(
   jobs.start();
   hosted.start();
   phase = 'started';
+  own(held.start());
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
   // 9. Stop in reverse.

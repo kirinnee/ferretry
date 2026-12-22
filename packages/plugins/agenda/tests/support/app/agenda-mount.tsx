@@ -109,7 +109,7 @@ export const AGENDA_SCREENS = [
 
 /** Lets every pending promise step and the effects it caused run. */
 export const spin = async (turns = 10): Promise<void> => {
-  for (let turn = 0; turn < turns; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let turn = 0; turn < turns; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 export const mountShell = async (

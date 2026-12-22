@@ -4,11 +4,19 @@
  * hidden tab, draws a skeleton for a lazy scene, and has a slot in the row.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { lazy } from 'react';
 import { SETTING_PREVIEW_PLAY_MS, SettingPreview } from '../../../src/compose/setting-preview.tsx';
 import { SettingRow } from '../../../src/compose/setting-row.tsx';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+} from '@ferretry/app/testing';
 
 const scene = (name: string) => <span data-scene={name}>{name}</span>;
 
@@ -17,10 +25,17 @@ const frameOf = (container: HTMLElement): HTMLElement =>
 const stateOf = (container: HTMLElement): string | null => frameOf(container).getAttribute('data-sp-state');
 const scenesIn = (container: HTMLElement): string[] =>
   [...container.querySelectorAll('[data-scene]')].map(node => node.getAttribute('data-scene') ?? '');
-/** Let the movement's own timer run out (real time: the primitive owns the clock, whatever a scene does to its layers). */
+let clock: ManualClock;
+beforeEach(() => {
+  ensureDom(); // registering the DOM swaps the page's timers: it comes first, then the clock
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Let the movement's own timer run out: the page clock moves, nothing really waits. */
 const waitForRest = async (): Promise<void> => {
+  await interact(async () => undefined); // the effect that arms the timer has run before the clock moves
   await interact(async () => {
-    await new Promise<void>(resolve => setTimeout(resolve, SETTING_PREVIEW_PLAY_MS + 150));
+    clock.advance(SETTING_PREVIEW_PLAY_MS + 150);
   });
 };
 
@@ -69,7 +84,7 @@ describe('SettingPreview', () => {
     await setVisibility('hidden');
     // A hidden tab holds the movement however long it stays hidden.
     await interact(async () => {
-      await new Promise<void>(resolve => setTimeout(resolve, SETTING_PREVIEW_PLAY_MS + 150));
+      clock.advance(SETTING_PREVIEW_PLAY_MS + 150);
     });
     expect(stateOf(mounted.container)).toBe('paused');
     expect(scenesIn(mounted.container)).toEqual(['left', 'left-rail']);

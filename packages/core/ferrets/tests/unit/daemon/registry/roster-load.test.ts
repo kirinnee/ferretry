@@ -354,7 +354,8 @@ describe('the reads overlap, the answers are applied in name order (CORE-70)', (
         flying += 1;
         peak = Math.max(peak, flying);
         // Later names answer sooner, so an apply-on-arrival loop would come out in the wrong order.
-        await new Promise(resolve => setTimeout(resolve, 160 - Number((name as string).slice(1))));
+        for (let turn = 0; turn < 160 - Number((name as string).slice(1)); turn += 1)
+          await new Promise(resolve => setImmediate(resolve));
         flying -= 1;
         return { ok: true, value: records.find(each => each.id === name) };
       },

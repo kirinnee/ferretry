@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import {
@@ -9,6 +10,29 @@ import {
   routeFor,
 } from '../../../app/lib/registry-client.ts';
 import manifest from '../../../manifest.ts';
+
+let clock: ManualClock | undefined;
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
+/** Moves the page's clock a few milliseconds at a time, with a turn of the event loop between, until `pending` settles. */
+const runClockUntil = async (pending: Promise<unknown>): Promise<void> => {
+  let over = false;
+  const done = pending.then(
+    () => {
+      over = true;
+    },
+    () => {
+      over = true;
+    },
+  );
+  for (let step = 0; step < 1_000 && !over; step += 1) {
+    clock?.advance(10);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await done;
+};
 
 const calls: { route: string; init: unknown }[] = [];
 const recording = (answer: unknown): Pick<PluginClient, 'call'> => ({
@@ -138,8 +162,10 @@ describe('the registry client of any paired machine', () => {
       clients: () => rows,
       whyNone: () => ({ waiting: true, line: 'Checking what this daemon offers…' }),
     });
+    clock = installManualClock();
     const pending = waiting({ daemonId: 'd2' });
     setTimeout(() => rows.set('d2', elsewhere), 150);
+    await runClockUntil(pending);
     await pending;
     const off = machineRegistryClient(own, 'd1', {
       clients: () => new Map(),
@@ -151,8 +177,10 @@ describe('the registry client of any paired machine', () => {
   it('R2-n1 a row the shell allows before the row map has caught up is one more loop, not an end', async () => {
     const rows = new Map<string, PluginClient>();
     const client = machineRegistryClient(own, 'd1', { clients: () => rows, whyNone: () => undefined });
+    clock = installManualClock();
     const pending = client({ daemonId: 'd2' });
     setTimeout(() => rows.set('d2', elsewhere), 150);
+    await runClockUntil(pending);
     await pending;
   });
 });

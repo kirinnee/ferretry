@@ -351,12 +351,20 @@ export interface DialogInventory {
 }
 
 export interface DialogWatchPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
   /** Every ferret that is parked on a dialog right now. Throws when it cannot be read. */
   dialogs(): Promise<DialogInventory>;
   readonly memory: MachineMembersStore;
   readonly notices: DialogNoticePort;
   /** Leaves the screens a rule knows how to leave, before the owner is told of anything (`dialog-clear.ts`). Absent: none is. */
-  readonly clear?: { clear(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }> };
+  readonly clear?: {
+    clear(
+      dialogs: readonly WatchedDialog[],
+      standing?: readonly WatchedDialog[],
+      unreadable?: readonly string[],
+    ): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
+  };
   /** Answers the shell-command prompts the rules judge, after the clear and before the owner is told of anything (`command-prompt.ts`). */
   readonly prompts?: {
     handle(
@@ -391,6 +399,11 @@ export class WardenDialogWatch {
   private readonly queue = new SerialQueue();
 
   constructor(private readonly ports: DialogWatchPorts) {}
+
+  /** A fresh connectivity answer: only a definite "offline" is true. */
+  private async down(): Promise<boolean> {
+    return (await this.ports.offlineNow?.().catch(() => false)) === true;
+  }
 
   /** What each card-worthy dialog's wait reads as: a ferret whose wait could not be read is left out (unknown). */
   private async readWaits(
@@ -435,6 +448,7 @@ export class WardenDialogWatch {
   /** `enabled` false (the Warden is off): nothing is raised, and what stands is closed. */
   look(enabled: boolean): Promise<DialogPlan | undefined> {
     return this.queue.run(async () => {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
       const memory = await this.ports.memory.read();
       let dialogs: readonly WatchedDialog[];
       let unreadable: readonly string[] = [];
@@ -450,7 +464,8 @@ export class WardenDialogWatch {
       // A screen a rule cleared is not the owner's to hear about; one whose keys failed, or no rule fits, still is.
       if (enabled && this.ports.clear !== undefined) {
         try {
-          dialogs = (await this.ports.clear.clear(dialogs)).toTell;
+          // The ferrets whose screen could not be read are named: a failed read proves nothing, so it ends no receipt.
+          dialogs = (await this.ports.clear.clear(dialogs, dialogs, unreadable)).toTell;
         } catch (error) {
           this.ports.record('fleet.warden_dialog_clear_unavailable', { reason: String(error).slice(0, 200) });
         }
@@ -463,8 +478,11 @@ export class WardenDialogWatch {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
       const waits = await this.readWaits(enabled, dialogs, memory);
       const open = await this.readOpenNotices(memory);
+      // The last read of this look can be the one that finds the link gone: nothing is recorded or raised on it.
+      if (await this.down()) return undefined;
       const plan = planDialogNotices({
         dialogs,
         memory,
@@ -474,36 +492,58 @@ export class WardenDialogWatch {
         ...(this.ports.episode === undefined ? {} : { mint: this.ports.episode }),
       });
       const next: Record<string, readonly string[]> = { ...plan.next };
+      // What this look has COMPLETED, as the memory would hold it: an outage that stops later work still keeps every receipt of work already done.
+      const receipt: Record<string, readonly string[]> = { ...memory };
+      const settle = (sessionId: string, entry: readonly string[] | undefined): void => {
+        if (entry === undefined) delete receipt[sessionId];
+        else receipt[sessionId] = entry;
+      };
       // A notice that could not be closed keeps its episode in memory and blocks a new one for that ferret: the next look closes it again.
       const stuck = new Set<string>();
       const close = async (sessionId: string, dialogId: string, say: boolean): Promise<void> => {
         try {
           await this.ports.notices.clear(sessionId, dialogNoticeRef(dialogId));
+          settle(sessionId, plan.next[sessionId]);
           if (say) this.ports.record('fleet.warden_dialog_cleared', { sessionId, dialogId });
         } catch (error) {
           stuck.add(sessionId);
           this.ports.record('fleet.warden_dialog_clear_failed', { sessionId, reason: String(error).slice(0, 200) });
         }
       };
-      for (const { sessionId, dialogId } of plan.clear) await close(sessionId, dialogId, true);
+      /** The link went down mid-look: the unstarted work is skipped and what is completed keeps its receipt. */
+      const stop = async (): Promise<undefined> => {
+        if (JSON.stringify(receipt) !== JSON.stringify(memory)) await this.ports.memory.write(receipt);
+        return undefined;
+      };
+      for (const { sessionId, dialogId } of plan.clear) {
+        if (await this.down()) return stop();
+        await close(sessionId, dialogId, true);
+      }
       for (const { sessionId, dialogId } of plan.resolve) {
+        if (await this.down()) return stop();
         await close(sessionId, dialogId, false);
       }
       for (const sessionId of stuck) {
         const was = memory[sessionId];
         if (was === undefined) delete next[sessionId];
         else next[sessionId] = was;
+        settle(sessionId, was);
       }
-      for (const watched of plan.held)
+      for (const watched of plan.held) {
+        if (await this.down()) return stop();
         this.ports.record('fleet.warden_prompt_unanswered', {
           sessionId: watched.sessionId,
           dialogId: watched.dialog.id,
         });
+        settle(watched.sessionId, next[watched.sessionId]);
+      }
       for (const { watched, episode } of plan.persistent) {
+        if (await this.down()) return stop();
         const told = await this.ports.lead?.(watched, episode).catch(() => false);
         const kept = next[watched.sessionId];
         if (told === true && kept !== undefined) {
           next[watched.sessionId] = kept.map((field, at) => (at === 5 ? LEAD_TOLD : field));
+          settle(watched.sessionId, next[watched.sessionId]);
           this.ports.record('fleet.warden_prompt_lead_told', {
             sessionId: watched.sessionId,
             dialogId: watched.dialog.id,
@@ -518,12 +558,14 @@ export class WardenDialogWatch {
       }
       for (const watched of plan.raise) {
         if (stuck.has(watched.sessionId)) continue;
+        if (await this.down()) return stop();
         const written = await this.ports.notices.raise(dialogNotice(watched));
         if (written === 'rejected') {
           this.ports.record('fleet.warden_dialog_notice_failed', { sessionId: watched.sessionId });
           continue;
         }
         next[watched.sessionId] = [watched.dialog.id, '0'];
+        settle(watched.sessionId, next[watched.sessionId]);
         if (written === 'created')
           this.ports.record('fleet.warden_dialog_raised', {
             sessionId: watched.sessionId,
@@ -531,6 +573,7 @@ export class WardenDialogWatch {
             kind: watched.dialog.kind,
           });
       }
+      // Every act of this look is done: its memory is written even if the link dropped meanwhile, or the done acts would be done again.
       if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return plan;
     });

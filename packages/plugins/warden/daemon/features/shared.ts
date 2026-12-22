@@ -32,12 +32,16 @@ import type { WardenInboxFix } from '../lib/inbox-fix.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
+import type { OutageGate } from '../lib/connectivity.ts';
+import type { WardenDialogClear } from '../lib/dialog-clear.ts';
 import type { WardenReviveService } from '../lib/revive-service.ts';
 import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
+import { SweepPulse } from '../lib/sweep-watch.ts';
+import type { SweepSilence } from '../lib/sweep-silence.ts';
 import { MachineReadingNotice } from '../lib/machine-load-notice.ts';
 import type { WardenHost } from '../subsystem-types.ts';
 
@@ -100,16 +104,31 @@ export interface WardenBindings {
   stuckLadder: WardenStuckLadder;
   wardenBoard: () => ReturnType<typeof boardReader> | undefined;
   service: WardenSweepService;
+  /** The same sweep over ports that report each step to the watch; only the loop's `run()` uses it (`070-sweep.feature.ts`). */
+  runService: WardenSweepService;
   builtInRules: ReturnType<typeof builtInDialogRules>;
   dialogProposals: StateMachineMembers;
   dialogLearn: ReturnType<typeof dialogLearnService>;
   loop: WardenSweepLoop<WardenRunView>;
+  /** The silence watch, read by the status and the doctor (`225-sweep-silence.feature.ts`). */
+  selfWatch: SweepSilence;
   stopCheck: WardenStopCheck;
   syncMachineReading: () => Promise<void>;
+  /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
+  outage: OutageGate;
+  /**
+   * A NEW dialog clearer over the same rules and reads (`080-prompts.feature.ts`), remembering its attempts under its own `ref`.
+   * Each feature that leaves screens takes its own, so no two share an attempt memory. `armed`, when given, is asked right before
+   * EVERY key (inside the guarded key), so a clear under way presses nothing once its feature disarms. `inheritedRef`, when given, names
+   * another clearer's attempt memory whose receipts this one also honours, read only (a screen that one keyed is never keyed again).
+   */
+  newDialogClear: (ref: string, armed?: () => boolean, inheritedRef?: string) => WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
+  // What the sweep reports as it goes (`lib/sweep-watch.ts`): the watch reads it, nothing in the sweep depends on it.
+  const pulse = new SweepPulse(host.monotonicMs ?? stopwatch.monotonicMs);
 
   const { kernel, ferrets, conversation, asks } = host;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -170,6 +189,8 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
+    // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
+    gate: () => late.outage,
   });
   const fleetNow = async () => {
     const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
@@ -277,6 +298,7 @@ export function createWardenShared(host: WardenHost) {
     ownerHeld,
     ladderHeld,
     boundedHold,
+    pulse,
     currentConfig,
     bootId: () => bootId,
     late,

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { bunWorkers } from '../host/adapters/process.ts';
+import { inThreadDatabases } from './in-thread-db.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { missingFakeSentence } from './missing-fake.ts';
@@ -255,6 +256,8 @@ export interface TestHostOptions {
   readonly redaction?: Redaction;
   readonly workFolders?: WorkFolders;
   readonly clock?: DrivenClock;
+  /** Database workers on real threads. Default: in this thread, the same code over the same file (`in-thread-db.ts`). */
+  readonly workerThreads?: boolean;
   /** Config values by `file` or `collection` (a collection is `{ name: value }`). Parsed with the declared schema. */
   readonly config?: Readonly<Record<string, unknown>>;
   /** A real config service for tests of reload preparation and durable publication boundaries. */
@@ -661,6 +664,7 @@ async function start(world: World): Promise<TestHost> {
   const stopHandlers: (() => void | Promise<void>)[] = [];
   const stopController = new AbortController();
   /** The worker threads plugins started and the temp folder their files live in (ended by `host.stop()`). */
+  const threads = options.workerThreads === true ? bunWorkers() : inThreadDatabases(bunWorkers());
   const workerThreads = {
     live: new Set<{ terminate(): Promise<void> }>(),
     add<Handle extends { terminate(): Promise<void> }>(handle: Handle): Handle {
@@ -723,11 +727,14 @@ async function start(world: World): Promise<TestHost> {
     if (subject !== undefined)
       for (const [path, stamped] of before)
         if (path !== subject.path && stamped.stamp.state === 'held') after.set(path, stamped);
-    if (subject?.held !== undefined)
+    if (subject?.held !== undefined) {
+      // As the real service: a held removal is marked by what it would end, the value still in effect.
+      const ends = subject.held === ABSENT_STAMP.etag ? after.get(subject.path)?.stamp.etag : undefined;
       after.set(subject.path, {
         ...(subject.name === undefined ? {} : { name: subject.name }),
-        stamp: { state: 'held', etag: subject.held },
+        stamp: { state: 'held', etag: subject.held, ...(ends === undefined ? {} : { removal: ends }) },
       });
+    }
     configStamps.set(key, after);
     for (const move of configFileMoves(before, after)) {
       configChanges.push(configChangedPayload(owner.plugin, move));
@@ -2663,10 +2670,10 @@ async function start(world: World): Promise<TestHost> {
           if (run !== undefined) track(run(stopController.signal));
         },
       },
-      // A REAL worker thread over a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
+      // A real file in a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
       // Granted only what the manifest declares (`workersFor`); every thread and the folder end with `host.stop()`.
       workers: workersFor(
-        { start: (url, workerOptions) => workerThreads.add(bunWorkers().start(url, workerOptions)) },
+        { start: (url, workerOptions) => workerThreads.add(threads.start(url, workerOptions)) },
         () => (def, name) => {
           world.workerHome ??= mkdtempSync(join(tmpdir(), 'fy-test-workers-'));
           const path = join(world.workerHome, manifest.id, name ?? def.path);

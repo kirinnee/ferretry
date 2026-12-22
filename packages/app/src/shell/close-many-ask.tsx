@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react';
 import { Dialog } from '../ui/dialog.tsx';
 import { Button } from '../ui/primitives.tsx';
 import type { PhoneTab } from './ferret-workspace-model.ts';
+import { statusOf } from './tab-glyphs.tsx';
 
 const NAMED_SHOWN = 5;
 
@@ -22,6 +23,29 @@ const namedTabs = (tabs: readonly PhoneTab[]): string => {
   const more = tabs.length - shown.length;
   return more > 0 ? `${shown.join(', ')} and ${String(more)} more` : shown.join(', ');
 };
+
+/** The question's words: the tabs still working, then (its own sentence) the tabs holding text that was typed and not saved. */
+function CloseManyWords({ named, total }: { readonly named: readonly PhoneTab[]; readonly total: number }) {
+  const unsaved = named.filter(tab => statusOf(tab) === 'unsaved');
+  const busy = named.filter(tab => statusOf(tab) !== 'unsaved');
+  return (
+    <>
+      {busy.length === 0 ? null : (
+        <p className="m-0 text-ui text-fg" data-close-many-words="">
+          {busy.length === total ? `All ${String(total)}` : `${String(busy.length)} of these ${String(total)}`} tabs{' '}
+          {busy.length === 1 ? 'is' : 'are'} still working: {namedTabs(busy)}. Close {busy.length === 1 ? 'it' : 'them'}{' '}
+          too?
+        </p>
+      )}
+      {unsaved.length === 0 ? null : (
+        <p className="m-0 text-ui text-fg" data-close-many-unsaved="">
+          {unsaved.length === 1 ? 'This tab has' : `${String(unsaved.length)} tabs have`} unsaved changes:{' '}
+          {namedTabs(unsaved)}. Closing {unsaved.length === 1 ? 'it' : 'them'} throws away what was typed.
+        </p>
+      )}
+    </>
+  );
+}
 
 export function CloseManyAsk({ named, quiet, onAnswer }: CloseManyAskProps) {
   const total = named.length + quiet.length;
@@ -70,11 +94,9 @@ export function CloseManyAsk({ named, quiet, onAnswer }: CloseManyAskProps) {
         </div>
       }
     >
-      <p className="m-0 text-ui text-fg" data-close-many-words="">
-        {named.length === total ? `All ${String(total)}` : `${String(named.length)} of these ${String(total)}`} tabs{' '}
-        {named.length === 1 ? 'is' : 'are'} still working: {namedTabs(named)}. Close{' '}
-        {named.length === 1 ? 'it' : 'them'} too?
-      </p>
+      <div className="flex flex-col gap-2">
+        <CloseManyWords named={named} total={total} />
+      </div>
     </Dialog>
   );
 }

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { McpPage } from '../../../app/features/mcp/mcp-page.tsx';
 import { FlowPage, type FlowPageProps } from '../../../app/features/setup-flow/page-frame.tsx';
+import { pageClock } from '../support/page-clock.ts';
 
 ensureDom();
 
@@ -83,7 +84,9 @@ const daemon = () => {
   return { calls, call };
 };
 
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+// The page's timers, `Date.now` and `performance.now` are a hand-moved clock: the settle costs no real time.
+const clock = pageClock();
+const wait = (ms: number): Promise<void> => clock.wait(ms);
 const main = (): HTMLButtonElement =>
   must(view?.container.querySelector<HTMLButtonElement>('[data-step-next]'), 'the main button');
 /** A real pointer press: a click with `detail` 1. */

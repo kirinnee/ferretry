@@ -149,7 +149,7 @@ Kernel-bound ports (`bound.ts`)
 - `InputHolds { decide(target, op, actor, reveal?) }` → `InputHoldsPort` (vault).
 - `Redaction { read(fn) }`, `RedactionScope { text, cells, lines }` → `RedactionPort` (vault).
 - `WorkFolders { folderOf(ferret), check(ferret, path) }`, `FencedPath`, `FolderRefusal` → `WorkFoldersPort` (ferrets).
-- `AgentControlReader { allows(ferret, kind) }`, `AgentControlKind` (`terminal` · `browser` · `files` · `settings` · `scripts`, today's closed list), `agentControlRefusal(kind)` → `AgentControlPort` (ferrets): the ONE reader of "What agents may control", so no plugin reads that configuration itself. Unbound or failed, every agent act of a kind is refused.
+- `AgentControlReader { allows(ferret, kind); callsignOf?(ferret) }` (`callsignOf`: the callsign a `:callsign` reference proves a ferret by, from Ferrets' registry; the held-change Request names a ferret by it), `AgentControlKind` (`terminal` · `browser` · `files` · `settings` · `scripts`, today's closed list), `agentControlRefusal(kind)` → `AgentControlPort` (ferrets): the ONE reader of "What agents may control", so no plugin reads that configuration itself. Unbound or failed, every agent act of a kind is refused.
 - `KERNEL_BOUND_PORTS`.
 
 Kernel ports (`ports.ts`, §7.4) — `KernelPorts { clock, log, state, config, roots, events, jobs, workers, spawn, fetch, act, redaction, snapshot, lifecycle }`

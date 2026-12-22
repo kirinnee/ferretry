@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { installManualClock, interact } from '@ferretry/app/testing';
 import { FerretLessonsPanel, type FerretLessonsPanelProps } from '../../../app/src/ferret-lessons-panel.tsx';
 import { byText, click, textOf, waitFor, waitForText } from '../../support/app/dom-helpers.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
@@ -20,6 +21,20 @@ const panel = (daemon: FakeLessonsDaemon, props: Partial<FerretLessonsPanelProps
     {...props}
   />
 );
+
+/** Opens the scan dialog and runs out its 400 ms estimate debounce on a manual clock (the page's timers), so no real time passes. */
+const openScan = async (root: HTMLElement): Promise<void> => {
+  const clock = installManualClock();
+  try {
+    await click(byText(root, 'button', 'Scan this ferret for lessons'));
+    await interact(async () => {
+      clock.advance(400);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    });
+  } finally {
+    clock.restore();
+  }
+};
 
 const passiveSwitch = (root: HTMLElement) => must(root.querySelector<HTMLInputElement>('[role="switch"]'), 'switch');
 
@@ -66,7 +81,7 @@ describe('Lessons in a ferret’s toolbar', () => {
     const viewed: string[] = [];
     mounted = await mount(panel(daemon, { onViewLessons: () => viewed.push('screen') }));
     const root = mounted.container;
-    await click(byText(root, 'button', 'Scan this ferret for lessons'));
+    await openScan(root);
     await waitForText(root, 'Nothing runs until you press Start.');
     const estimate = daemon.calls.find(call => call.route === 'POST /v1/lessons/scan/estimate');
     expect(estimate?.body).toEqual({ scope: { kind: 'ferrets', ferretIds: ['ferret-hadi'] } });
@@ -101,7 +116,7 @@ describe('Lessons in a ferret’s toolbar', () => {
     };
     mounted = await mount(panel(daemon));
     const root = mounted.container;
-    await click(byText(root, 'button', 'Scan this ferret for lessons'));
+    await openScan(root);
     await waitForText(root, 'Nothing runs until you press Start.');
     await click(byText(root, 'button', 'Start scan'));
     await waitForText(root, 'No new lessons — no ferrets in this scope have a transcript to read.');

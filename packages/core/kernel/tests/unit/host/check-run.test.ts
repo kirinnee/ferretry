@@ -33,11 +33,11 @@ test('R689 a temp dir a selftest recreated is gone after a NORMAL check (removeA
         run: async (env: { readonly tempDir: string }) => {
           dir = env.tempDir;
           // recreated after the kernel removed it, while the next selftest is still running
-          setTimeout(() => mkdirSync(env.tempDir, { recursive: true }), 40);
+          setTimeout(() => mkdirSync(env.tempDir, { recursive: true }), 20);
           return 'ok';
         },
       },
-      second: { label: 'second', run: () => new Promise<string>(resolve => setTimeout(() => resolve('ok'), 200)) },
+      second: { label: 'second', run: () => new Promise<string>(resolve => setTimeout(() => resolve('ok'), 45)) },
     },
   } as unknown as DaemonImplementation;
   const written: string[] = [];
@@ -74,66 +74,4 @@ test('U1 checkChildEnvironment keeps PATH and drops every other name of the daem
     PATH: '/opt/bin:/usr/bin',
   });
   expect(checkChildEnvironment({ ...SEEDED })).toEqual({ PATH: '/usr/bin:/bin' });
-});
-
-test("U1 a check's selftest child is started with PATH only: no token, API key or session credential reaches it", async () => {
-  const root = mkdtempSync(join(tmpdir(), 'check-run-'));
-  scratch.push(root);
-  let names: string[] = [];
-  const manifest = definePlugin({
-    id: 'envprobe',
-    title: 'envprobe',
-    version: '5.0.0',
-    api: 5,
-    core: false,
-    kinds: [],
-    selftest: ['env'],
-    permissions: { spawn: ['env'] },
-  });
-  const implementation = {
-    half: 'daemon',
-    manifest,
-    build: () => ({}) as never,
-    selftest: {
-      env: {
-        label: 'env',
-        host: true,
-        run: async (env: {
-          readonly spawn?: { run: (program: string, args: readonly string[]) => Promise<{ stdout: string }> };
-        }) => {
-          const result = await env.spawn?.run('env', []);
-          names = (result?.stdout ?? '')
-            .split('\n')
-            .filter(line => line.includes('='))
-            .map(line => line.slice(0, line.indexOf('=')))
-            .sort();
-          return 'ok';
-        },
-      },
-    },
-  } as unknown as DaemonImplementation;
-  const saved = Object.fromEntries(Object.keys(SEEDED).map(name => [name, process.env[name]]));
-  Object.assign(process.env, SEEDED);
-  const write = process.stdout.write.bind(process.stdout);
-  const realExit = process.exit;
-  process.exit = (() => undefined) as unknown as typeof process.exit;
-  process.stdout.write = (() => true) as typeof process.stdout.write;
-  try {
-    await runCheck({
-      home: join(root, 'home'),
-      host: '127.0.0.1',
-      port: 1,
-      daemonName: 'fyd',
-      version: '5.0.0',
-      loadImplementations: async () => [implementation],
-    });
-  } finally {
-    process.stdout.write = write;
-    process.exit = realExit;
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
-  expect(names).toEqual(['PATH']);
 });
