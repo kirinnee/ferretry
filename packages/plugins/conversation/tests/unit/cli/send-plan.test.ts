@@ -238,7 +238,7 @@ describe('describeFate', () => {
     should(fate({ fate: 'timed_out', unaccountedReason: 'ferret_ended', attempt: 2 })).equal(
       'not delivered (ferret ended) after 2 attempt(s); it is safe to send it again',
     );
-    should(fate({ fate: 'unaccounted' })).startWith('unconfirmed (timeout)');
+    should(fate({ fate: 'unaccounted' })).startWith('not sure it arrived (timeout)');
   });
 
   it('should say what cancelling did on the screen', () => {

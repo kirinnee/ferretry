@@ -78,7 +78,7 @@ const rows = (root: ParentNode): string[] =>
 const drag = async (target: Element, kind: 'dragstart' | 'dragover' | 'drop' | 'dragend'): Promise<void> => {
   await interact(async () => {
     target.dispatchEvent(new Event(kind, { bubbles: true, cancelable: true }));
-    for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 

@@ -3,6 +3,7 @@
  * any layout change, and a pointer activation counts only when its press began after the buttons were enabled. These
  * are the unit half of "an app cannot time a click into consent"; the browser half is `mcp-app.security.test.ts`.
  */
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -35,7 +36,7 @@ afterEach(() => {
 
 const wait = (ms: number) =>
   runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
+    await clock.wait(ms);
   });
 
 interface Calls {
@@ -67,6 +68,8 @@ const deny = (tree: ReactTestRenderer): ReactTestInstance =>
   tree.root.findAllByType('button').find(b => String(b.children.join('')) === 'Deny') as ReactTestInstance;
 const press = (b: ReactTestInstance): void => run(() => b.props.onPointerDown({}));
 const click = (b: ReactTestInstance, detail = 1): void => run(() => b.props.onClick({ detail }));
+
+const clock = pageClock();
 
 describe('McpAppSheetView click timing', () => {
   test('should default to a delay a person cannot beat by accident', () => {
@@ -357,7 +360,7 @@ describe('McpAppSheetLayer: one view per sheet', () => {
       root.render(<McpAppSheetLayer appName="Chart" armMs={ARM} sheet={first} />);
     });
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, ARM + 40));
+      await clock.wait(ARM + 40);
     });
     const before = document.body.querySelector('[data-mcp-app-sheet]');
     should(before?.getAttribute('data-mcp-app-armed')).equal('true');
@@ -422,7 +425,7 @@ describe('McpAppSheetLayer: one sheet per document', () => {
   const sheets = (): Element[] => [...document.body.querySelectorAll('[data-mcp-app-sheet]')];
   const idle = async (ms: number): Promise<void> => {
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, ms));
+      await clock.wait(ms);
     });
   };
   const allowTool = (): HTMLButtonElement | null => document.body.querySelector('[data-mcp-app-allow="tool"]');

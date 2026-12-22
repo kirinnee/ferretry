@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import {
@@ -145,7 +146,7 @@ function SyncedChatScreen({
 const waitFor = async (ready: () => boolean, what: string, seen: () => string = () => ''): Promise<void> => {
   for (let waited = 0; !ready(); waited += 10) {
     if (waited >= 2_000) throw new Error(`waited 2s for ${what}; the screen said: ${seen()}`);
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 10)));
+    await clock.wait(10);
   }
 };
 
@@ -163,6 +164,8 @@ const open = async (client: FakeClient, ferret: string | undefined) => {
   views.push(view);
   return view;
 };
+
+const clock = pageClock();
 
 describe('the chat screen', () => {
   test('opens an ended ferret from the log when it has no live window', async () => {
@@ -343,7 +346,7 @@ describe('a question read that failed once', () => {
       'the refresh',
       () => view.container.textContent ?? '',
     );
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+    await clock.wait(50);
 
     expect(client.callsTo(QUESTION)).toHaveLength(1);
   });
@@ -462,7 +465,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
     emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
     await waitFor(() => client.callsTo(PROMPT).length >= 3, 'the third read');
     await said(null, 'no turn word again');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 30)));
+    await clock.wait(30);
     return client.callsTo(PROMPT).length;
   };
 
@@ -512,7 +515,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
       'the newer read',
       () => view.container.textContent ?? '',
     );
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+    await clock.wait(50);
     expect(word(view)).toBeNull();
   });
 
@@ -522,7 +525,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
     client.on(PROMPT, () => ({ turnState: 'working' }));
     const view = await openWithTurnPanel(client);
     await waitFor(() => client.callsTo(PROMPT).length > 0, 'the read');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    await clock.wait(20);
     expect(word(view)).toBeNull();
   });
 });
@@ -655,7 +658,7 @@ describe('the live event stream, as the screen wires it', () => {
           JSON.stringify({ kind: 'idle', idleSeconds: 30, scope: { kind: 'session', sessionId: 'shared', after: 3 } }),
         );
       });
-      await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+      await clock.wait(60);
       expect(client.callsTo(LOG_PAGE).length).toBe(reads);
       expect(view.container.querySelector('[data-compaction]')).toBeNull();
 
@@ -714,7 +717,7 @@ describe('the live event stream, as the screen wires it', () => {
       opened[0]?.listeners.onFrame('not json');
       opened[0]?.listeners.onFrame(JSON.stringify({ kind: 'transcript', transcript: { nope: true } }));
     });
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+    await clock.wait(60);
     expect(client.callsTo(VIEW).length).toBe(before);
 
     await runAsync(async () => opened[0]?.listeners.onFrame(moved('shared')));
@@ -837,7 +840,7 @@ describe('the live event stream, as the screen wires it', () => {
     const reads = client.callsTo(VIEW).length;
     emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
     await waitFor(() => client.callsTo(VIEW).length > reads, 'the read that fails');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+    await clock.wait(60);
     expect(issue()).toBe('');
     expect(state()).toBe('connected');
     expect(view.container.textContent).toContain('Still on screen.');

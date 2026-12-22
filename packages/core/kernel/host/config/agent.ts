@@ -27,6 +27,7 @@ import { checkConfigText, countProblems, MAX_CONFIG_ISSUES, moreIssues } from '.
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
 import { hiddenCountWords, shownConfigText, WITHHELD_WORDS } from './shown-text.ts';
+import { type HeldRequests, heldSentence } from './held-requests.ts';
 import type { ConfigStatus } from './service.ts';
 
 /** What the agent's door reads. */
@@ -43,6 +44,8 @@ export interface AgentConfigSources {
   readonly binary: string;
   /** An instant as an ISO string. */
   now(): string;
+  /** The raiser of the owner's Requests for held edits; absent: the owner is not told by the daemon. */
+  readonly held?: Pick<HeldRequests, 'writing' | 'live' | 'about'>;
 }
 
 const NOT_A_FILE =
@@ -91,8 +94,8 @@ const plural = (count: number): string => `${String(count)} ${count === 1 ? 'pro
 export interface AgentConfig {
   /** Refuses (throws) unless this call's ferret may use the config tools right now; answers the ferret. */
   authorize(standing: object | undefined): Promise<FerretId>;
-  /** One call of a ferret already authorized. Refusals of the FILE are answers. */
-  act(call: AgentConfigCall): Promise<AgentConfigAnswer>;
+  /** One call of a ferret already authorized (`ferret`: the one the credential named). Refusals of the FILE are answers. */
+  act(call: AgentConfigCall, ferret?: FerretId): Promise<AgentConfigAnswer>;
   /** {@link AgentConfig.authorize}, then {@link AgentConfig.act}: refusals of the CALLER are errors, of the FILE answers. */
   run(call: AgentConfigCall, standing: object | undefined): Promise<AgentConfigAnswer>;
 }
@@ -200,21 +203,36 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
     };
   };
 
-  const write = async (path: string, text: string, etag: string | undefined): Promise<AgentConfigAnswer> => {
+  const write = async (
+    path: string,
+    text: string,
+    etag: string | undefined,
+    ferret: FerretId | undefined,
+  ): Promise<AgentConfigAnswer> => {
     const found = target(path);
-    const outcome = await writerOrFail().write(found, text, {
-      // The agent never confirms: a loosening is written and HELD for the owner, and no judge is asked to claim a proof.
-      // `byAgent`: a `${secret:NAME}` it adds is held too, and nothing can confirm that (NN2).
-      confirmedLoosening: false,
-      byAgent: true,
-      ...(etag === undefined ? {} : { ifMatch: etag }),
-    });
+    // Who is writing comes from the credential; the held edit's etag binds the ferret to the Request the owner is shown.
+    const settle = ferret === undefined ? undefined : sources.held?.writing({ ferret }, path);
+    let outcome: Awaited<ReturnType<ConfigFilesWriter['write']>> | undefined;
+    try {
+      outcome = await writerOrFail().write(found, text, {
+        // The agent never confirms: a loosening is written and HELD for the owner, and no judge is asked to claim a proof.
+        // `byAgent`: a `${secret:NAME}` it adds is held too, and nothing can confirm that (NN2).
+        confirmedLoosening: false,
+        byAgent: true,
+        ...(etag === undefined ? {} : { ifMatch: etag }),
+      });
+    } finally {
+      settle?.(outcome?.kind === 'held' ? outcome.etag : undefined);
+    }
     switch (outcome.kind) {
       case 'written':
         return { summary: `Wrote ${path}; it is in effect.`, etag: outcome.etag };
       case 'held':
         return {
-          summary: `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Tell the owner with an item whose Allow confirms it: ${sources.binary} agenda add "<the ask>" --title "<title>" --context "<the facts around it>" --confirms ${path}.`,
+          summary:
+            sources.held?.live() === true
+              ? `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it is held; the earlier version stays in effect until the owner decides. The owner has been asked to confirm it in Settings.`
+              : `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval: ${sources.binary} agenda add "Please review the held change to ${path}" --kind todo --title "Held config change" --premise "<what you changed, and that it is held>" --context "<what it loosens and why you need it>" (a sub-ferret tells its lead instead).`,
           etag: outcome.etag,
         };
       case 'conflict':
@@ -237,14 +255,14 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
     }
   };
 
-  const act: AgentConfig['act'] = async call => {
+  const act: AgentConfig['act'] = async (call, ferret) => {
     switch (call.tool) {
       case 'config.read':
         return call.path === undefined ? listing() : await read(call.path);
       case 'config.validate':
         return validate(call.path, call.text);
       case 'config.write':
-        return await write(call.path, call.text, call.etag);
+        return await write(call.path, call.text, call.etag, ferret);
     }
   };
 
@@ -252,8 +270,8 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
     authorize,
     act,
     run: async (call, standing) => {
-      await authorize(standing);
-      return await act(call);
+      const ferret = await authorize(standing);
+      return await act(call, ferret);
     },
   };
 }
@@ -263,7 +281,16 @@ export function configStatusView(sources: AgentConfigSources): {
   readonly directory: string;
   readonly files: NonNullable<AgentConfigAnswer['files']>;
   readonly issues: NonNullable<AgentConfigAnswer['issues']>;
-  readonly pending: readonly { readonly path: string; readonly etag: string; readonly changes: readonly string[] }[];
+  readonly pending: readonly {
+    readonly path: string;
+    readonly etag: string;
+    readonly changes: readonly string[];
+    /** Whether the held edit is the file's removal (never read from the etag: a removal's etag is not a fixed word). */
+    readonly removal: boolean;
+    /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
+    readonly ask?: string;
+    readonly madeByLine?: string;
+  }[];
   readonly checkedAt: string;
 } {
   const status = sources.status();
@@ -280,7 +307,14 @@ export function configStatusView(sources: AgentConfigSources): {
     directory: `${sources.home}/config`,
     files,
     issues: issuesOf(status.issues),
-    pending: status.held.map(held => ({ path: held.path, etag: held.etag, changes: held.sentences })),
+    pending: status.held.map(held => ({
+      path: held.path,
+      etag: held.etag,
+      removal: held.removal,
+      // The same filter the Request's text goes through: bounded lines, and nothing that looks like a credential.
+      changes: held.sentences.map(heldSentence),
+      ...sources.held?.about(held),
+    })),
     checkedAt: sources.now(),
   };
 }

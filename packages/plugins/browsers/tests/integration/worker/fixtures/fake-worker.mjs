@@ -322,6 +322,8 @@ function handle({ id, method, params }) {
     return;
   }
   if (endpoint === 'no-screencast' && method === 'startScreencast') return;
+  // The first start works, and no later one is ever answered.
+  if (endpoint === 'one-screencast' && method === 'startScreencast' && castLog.length > 1) return;
   if (method.startsWith('input')) {
     inputReply(id, method, params);
     return;
@@ -406,6 +408,12 @@ function handle({ id, method, params }) {
       // A frame with no page identity is unusable and must be dropped rather than published.
       emit(frame({ pageId: undefined }));
       emit(frame({ dataBase64: 'BBBB' }));
+      reply(id, true, snapshot(method, params));
+      return;
+    case 'emit-stopped':
+      // The worker gave up asking for the page's picture.
+      emit({ type: 'screencast-stopped', pageId: 'p1' });
+      emit({ type: 'screencast-stopped', pageId: 'nobody-watches-this-one' });
       reply(id, true, snapshot(method, params));
       return;
     case 'close':

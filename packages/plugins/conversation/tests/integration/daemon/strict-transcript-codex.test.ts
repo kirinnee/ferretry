@@ -93,3 +93,25 @@ test('a thought that is neither readable nor sealed still refuses both', async (
   expect(strict).toMatchObject({ ok: false, error: { code: 'transcript_unreadable' } });
   expect(rows).toMatchObject({ ok: false, error: { code: 'transcript_unreadable' } });
 });
+
+test('words between Codex sub-agents, open and sealed, refuse neither read and are never the person’s', async () => {
+  const words = (text: string, ...more: object[]) =>
+    item({
+      type: 'agent_message',
+      author: '/root/helper',
+      recipient: '/root',
+      content: [{ type: 'input_text', text }, ...more],
+    });
+  const { strict, rows } = await readingOf([
+    ...CONVERSATION,
+    words('Sender: /root/helper'),
+    words('Sender: /root/helper', { type: 'encrypted_content', encrypted_content: 'invented-sealed' }),
+  ]);
+  expect(strict).toMatchObject({ ok: true });
+  expect(rows.ok && rows.value.messages.map(row => [row.role, row.text])).toEqual([
+    ['user', 'run the check'],
+    ['assistant', 'it failed'],
+    ['developer', 'Sender: /root/helper'],
+    ['developer', 'Sender: /root/helper\n[encrypted by Codex]'],
+  ]);
+});

@@ -1,5 +1,6 @@
 /** The one durable nudge record: each attempt has one mailbox id; an unknown send is never retyped. */
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { OfflineRefusedError } from './offline-guard.ts';
 import type { LadderNudge } from '../../contract/state.ts';
 import type { NudgeStatus, NudgeReceipt } from './remedy.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
@@ -116,7 +117,9 @@ export async function runLadderNudge(
   write: Write,
   message = REFLEX_NUDGE_MESSAGE,
   cause?: 'loop',
+  pickup?: PickupNudge,
 ): Promise<NudgePass> {
+  if (pickup !== undefined) return await runPickupNudge(ports, id, start, write, message, pickup);
   const now = ports.nowMs(),
     at = new Date(now).toISOString();
   const launch = await ports.launch(id).catch(() => undefined);
@@ -187,13 +190,97 @@ export async function runLadderNudge(
       receipt: { ...receipt, sendId: row.sendId, state: delivery },
       act: { ...base, outcome: 'done', detail: 'Nudged once under the episode budget.' },
     };
-  } catch {
+  } catch (error) {
+    // Refused at the call because the internet went: nothing was sent, so no try and no delay are spent; restore the state from before the intent.
+    if (error instanceof OfflineRefusedError) {
+      const { [id]: _intent, ...rest } = state.recoveryNotes ?? {};
+      const { recoveryDelays: _spent, ...undelayed } = state;
+      state = {
+        ...undelayed,
+        recoveryNotes: { ...rest, [id]: planned },
+        ...(start.recoveryDelays === undefined ? {} : { recoveryDelays: start.recoveryDelays }),
+      };
+      await write(state);
+      return { state };
+    }
     // Intent is unknown, not proof of non-delivery. Never spend another send id for this attempt.
     state = await put(state, id, { ...row, phase: 'sent', delivery: 'unknown', delivered: false }, write);
     return {
       state,
       receipt: { delivered: false, sendId: row.sendId, state: 'unknown' },
       act: { ...base, outcome: 'failed', detail: 'Nudge delivery is unknown; this attempt will not be sent again.' },
+    };
+  }
+}
+
+/** What a pick-up carries into the ladder: its identity, and the LAST check, run immediately before the Mailbox submit. */
+export interface PickupNudge {
+  readonly sendId: string;
+  readonly endedAt: number;
+  confirm(): Promise<boolean>;
+}
+
+/**
+ * The pick-up's one nudge of an ENDED turn: the same gates, intent write, remedy and Mailbox delivery as the ordinary
+ * path, plus the pick-up's own confirmation after the late gate. Whatever happens it leaves the ferret's ordinary
+ * recovery rows exactly as it found them, so a later frozen turn on the same launch is nudged by the ordinary ladder.
+ */
+async function runPickupNudge(
+  ports: StuckLadderPorts,
+  id: string,
+  start: WardenRuntimeState,
+  write: Write,
+  message: string,
+  pickup: PickupNudge,
+): Promise<NudgePass> {
+  const at = new Date(ports.nowMs()).toISOString();
+  const launch = await ports.launch(id).catch(() => undefined);
+  if (launch === undefined || start.recoveryEpisodes?.[id] !== undefined) return { state: start };
+  const proof = { at, launch, phase: 'intended' as const, pickup: { sendId: pickup.sendId, endedAt: pickup.endedAt } };
+  if ((await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made')) !== undefined)
+    return { state: start };
+  const row: LadderNudge = {
+    at,
+    lastAt: at,
+    launch,
+    tries: 1,
+    message,
+    phase: 'intended',
+    delivery: 'unknown',
+    sendId: pickup.sendId,
+    closed: true,
+  };
+  const intent = await put(start, id, row, write);
+  // Settled either way: the intent row is removed and any ordinary row of this ferret is put back as it was.
+  const settled = async (state: WardenRuntimeState): Promise<WardenRuntimeState> => {
+    const { [id]: _intent, ...notes } = state.recoveryNotes ?? {};
+    const prior = start.recoveryNotes?.[id];
+    const next = { ...state, recoveryNotes: { ...notes, ...(prior === undefined ? {} : { [id]: prior }) } };
+    await write(next);
+    return next;
+  };
+  const late = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
+  // The pick-up's own confirmation is the LAST check: after the intent write and the ordinary gate, right before the submit.
+  if (late !== undefined || !(await pickup.confirm().catch(() => false))) return { state: await settled(intent) };
+  const base = { at, sessionId: id, action: 'nudge' as const, by: 'warden' as const, actor: 'auto' as const };
+  try {
+    const send = ports.remedies.nudgeReceipt;
+    if (send === undefined) throw Error('delivery cannot be read');
+    const receipt = await send.call(ports.remedies, id, message, pickup.sendId);
+    const delivery = receipt.state ?? (receipt.delivered ? 'delivered' : 'unknown');
+    return {
+      state: await settled(intent).catch(() => intent),
+      receipt: { ...receipt, sendId: pickup.sendId, state: delivery },
+      act: { ...base, outcome: 'done', detail: 'Picked up once after the outage.' },
+    };
+  } catch (error) {
+    // Refused at the call because the internet went: nothing was sent, so there is no act to report; the pick-up may try the same id again.
+    if (error instanceof OfflineRefusedError) return { state: await settled(intent).catch(() => intent) };
+    // Unknown, not proof of non-delivery: the pick-up reconciles this exact id and never sends under another.
+    return {
+      state: await settled(intent).catch(() => intent),
+      receipt: { delivered: false, sendId: pickup.sendId, state: 'unknown' },
+      act: { ...base, outcome: 'failed', detail: 'Pick-up delivery is unknown; this attempt will not be sent again.' },
     };
   }
 }

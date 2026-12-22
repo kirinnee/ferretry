@@ -7,7 +7,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { link, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
 import type { RootName } from '../../../contract/ports.ts';
 import { type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
 import { RootError, rootsPortFor } from '../../../host/roots.ts';
@@ -41,6 +40,29 @@ async function fresh() {
       ...(harnessFiles === null ? {} : { harnessFiles }),
     });
   return { parent, home, owner, port };
+}
+
+/**
+ * A disk where `.claude.json` is a named pipe: its identity answers kind 'other', and opening it fails the test (a read of a real
+ * pipe blocks). The real `mkfifo` is in the integration tier (host/fence.test.ts S46), because Node has no call to make one.
+ */
+function pipeAt(base: HostFs, name: string): HostFs {
+  const piped = (path: string): boolean => path.endsWith(`/${name}`);
+  return {
+    ...base,
+    lstat: async path => {
+      const found = await base.lstat(path);
+      return found !== undefined && piped(path) ? { ...found, kind: 'other' } : found;
+    },
+    identity: async path => {
+      const found = await base.identity(path);
+      return found !== undefined && piped(path) ? { ...found, kind: 'other' } : found;
+    },
+    openRead: async path => {
+      if (piped(path)) throw new Error('a pipe was opened');
+      return await base.openRead(path);
+    },
+  };
 }
 
 function refusalOfSync(call: () => unknown): string | undefined {
@@ -166,9 +188,18 @@ describe('RootsPort.harnessFile', () => {
   test('a device or a pipe at the name is refused before it is opened', async () => {
     const f = await fresh();
     await unlink(`${f.owner}/.claude.json`);
-    const made = spawnSync('mkfifo', [`${f.owner}/.claude.json`]);
-    if (made.status !== 0) return;
-    const file = f.port().harnessFile(`${f.owner}/.claude.json`);
+    await writeFile(`${f.owner}/.claude.json`, '');
+    const file = f
+      .port(
+        'runtimes',
+        ['harness-home'],
+        ['.claude.json'],
+        pipeAt(
+          nodeFs(() => crypto.randomUUID()),
+          '.claude.json',
+        ),
+      )
+      .harnessFile(`${f.owner}/.claude.json`);
     expect(await refusalOf(() => file.readText())).toBe('device_file');
   });
 

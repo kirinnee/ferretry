@@ -3,10 +3,11 @@ import type { BrowserInputEvent, BrowserStatus } from '../../../../contract/wire
 import { encodeBrowserStreamChunks } from '../../../../contract/wire/stream.ts';
 import type { ReactNode } from 'react';
 import { useLayoutEffect } from 'react';
-import type { TestRendererOptions } from 'react-test-renderer';
+import type { ReactTestInstance, TestRendererOptions } from 'react-test-renderer';
 import {
   type RemoteBrowserSocket,
   RemoteBrowserViewer,
+  type RemoteBrowserViewerHandle,
 } from '../../../../app/features/browser/remote-browser-viewer.tsx';
 import type { BrowserDaemon as DaemonConnection } from '../../../../app/lib/scope.ts';
 import { daemonConnection, socketClient } from '../../../support/app/client.ts';
@@ -83,6 +84,20 @@ const frame = (pageId: string): ArrayBuffer => {
   bytes.set([1, 2], 7 + id.length);
   return bytes.buffer;
 };
+
+/** A key pressed with nothing held. */
+const plainKey = {
+  location: 0,
+  repeat: false,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  altGraph: false,
+} as const;
+
+const text = (node: ReactTestInstance): string =>
+  node.children.map(child => (typeof child === 'string' ? child : text(child))).join('');
 
 /** The browser finishing loading the frame it was given: the moment that frame is on screen, which is later than when it arrived. */
 const painted = (renderer: ReturnType<typeof render>, url = 'blob:frame'): void =>
@@ -1462,5 +1477,107 @@ describe('RemoteBrowserViewer pictures that wait to be decoded', () => {
     // The screen moved on from the sharp picture (it did not freeze on it) and kept changing
     expect(shown.at(-1)).not.toBe('blob:p2');
     expect(new Set(shown).size).toBeGreaterThan(5);
+  });
+
+  /** The daemon says that a page's live picture stopped. */
+  const stops = (socket: FakeSocket, pageId = 'page-a') =>
+    run(() =>
+      socket.emit('message', new MessageEvent('message', { data: JSON.stringify({ pictureStopped: pageId }) })),
+    );
+  const cover = (renderer: ReturnType<typeof render>) =>
+    renderer.root.findAll(node => node.type === 'div' && node.props['data-remote-browser-stopped'] !== undefined)[0];
+  const surface = (renderer: ReturnType<typeof render>) =>
+    renderer.root.findAll(node => node.props.className === 'fy-remote-browser-input');
+
+  it('covers the picture and says that it stopped, lets no input through, and takes it back when a picture comes', async () => {
+    const handle: { current: RemoteBrowserViewerHandle | null } = { current: null };
+    const { renderer, socket, states, image, settle } = rig({ ref: handle, onReloadPicture: async () => true });
+    painted(renderer, 'blob:p1');
+    run(() => handle.current?.sendKey({ ...plainKey, key: 'Shift', code: 'ShiftLeft', keyCode: 16 }, 'keyDown'));
+    arrive(socket, pictureOf('page-a', 2));
+    expect(cover(renderer)).toBeUndefined();
+    expect(surface(renderer)).toHaveLength(1);
+
+    stops(socket);
+
+    // What was held is let go of; after that nothing is typed into or clicked on a page nobody can see
+    expect(socket.inputs().map(input => ('type' in input ? input.type : input.kind))).toEqual(['keyDown', 'keyUp']);
+    expect(text(must(cover(renderer), 'the cover'))).toBe('The live picture stopped.Reload it');
+    expect(states.at(-1)).toBe('stopped');
+    expect(surface(renderer)).toHaveLength(0);
+    // The picture that was still being decoded is older than the word, and an old image loading late paints nothing
+    await settle(0);
+    painted(renderer, 'blob:p1');
+    expect(cover(renderer)).toBeDefined();
+    run(() => expect(handle.current?.insertText('secret')).toBe(false));
+    expect(socket.sent).toHaveLength(2);
+
+    arrive(socket, frame('page-a'));
+    expect(cover(renderer)).toBeUndefined();
+    expect(states.at(-1)).toBe('live');
+    painted(renderer, String(image()?.props.src));
+    run(() => expect(handle.current?.insertText('again')).toBe(true));
+  });
+
+  it('asks once for a press, and offers the button again when it stopped again or the ask did not get there', async () => {
+    const asked: ((there: boolean) => void)[] = [];
+    const { renderer, socket } = rig({
+      onReloadPicture: async () => await new Promise<boolean>(resolve => asked.push(resolve)),
+    });
+    stops(socket);
+    const button = () => must(cover(renderer), 'the cover').findByType('button');
+    const press = () => run(() => button().props.onClick());
+
+    // It is being asked for: a second press asks nothing, and the answer alone does not bring the button back
+    press();
+    press();
+    expect(asked).toHaveLength(1);
+    expect(button().props.disabled).toBe(true);
+    await runAsync(async () => asked[0]?.(true));
+    expect(button().props.disabled).toBe(true);
+
+    // The word that it stopped again does
+    stops(socket);
+    expect(button().props.disabled).toBe(false);
+
+    // And so does an ask that did not get there
+    press();
+    await runAsync(async () => asked[1]?.(false));
+    expect(button().props.disabled).toBe(false);
+    expect(asked).toHaveLength(2);
+  });
+
+  it('says it to a viewer who has no picture yet, only for the page on screen, and never over a lost stream', async () => {
+    const { renderer, socket, sockets, element } = rig({ reconnectAfterMs: 1 });
+    // Another page's picture stopped: this one goes on, input too
+    painted(renderer, 'blob:p1');
+    stops(socket, 'page-b');
+    expect(cover(renderer)).toBeUndefined();
+    expect(surface(renderer)).toHaveLength(1);
+    // A picture of the page on screen does not take the other page's word back
+    arrive(socket, frame('page-a'));
+    run(() => renderer.update(element('page-b')));
+    expect(cover(renderer)).toBeDefined();
+    run(() => renderer.update(element('page-a')));
+    arrive(socket, frame('page-b'));
+    run(() => renderer.update(element('page-b')));
+    expect(cover(renderer)).toBeUndefined();
+
+    // The stream is lost: that is what is said, and the next stream starts with a clean slate
+    stops(socket, 'page-b');
+    expect(cover(renderer)).toBeDefined();
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1006 })));
+    expect(cover(renderer)).toBeUndefined();
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 5)));
+    const next = must(sockets[1], 'the next stream');
+    run(() => {
+      next.readyState = 1;
+      next.emit('open', new Event('open'));
+    });
+    expect(cover(renderer)).toBeUndefined();
+    stops(next, 'page-b');
+    expect(cover(renderer)).toBeDefined();
+    // Without a way to ask there is no button to press
+    expect(must(cover(renderer), 'the cover').findAllByType('button')).toHaveLength(0);
   });
 });

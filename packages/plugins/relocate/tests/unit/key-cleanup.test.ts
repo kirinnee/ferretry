@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { crypto } from '../support/identity.ts';
 import { targetWorld } from '../support/target.ts';
 import { hostile } from '../support/hostile.ts';
-import { git, makeRepository } from '../support/real-git.ts';
+import { FIRST_COMMIT, makeMemoryRepository, runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 for (const cancelled of [false, true])
   test(`a ${cancelled ? 'cancelled' : 'losing concurrent'} begin wipes its derived key and HKDF shared secret`, async () => {
@@ -28,13 +30,13 @@ for (const cancelled of [false, true])
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const fixture = makeRepository();
+    const fixture = makeMemoryRepository();
     const b = await targetWorld({ crypto: tracked }, fixture.remote);
-    const made = await hostile(b, { head: git(b.repo, 'rev-parse', 'HEAD').trim(), upload: false });
+    const made = await hostile(b, { head: FIRST_COMMIT, upload: false });
     const request = { header: made.header, sourceDaemonId: made.sourceDaemonId };
     const first = b.importer.begin(made.offerId, request);
     const second = cancelled ? undefined : b.importer.begin(made.offerId, request);
-    while (waiting.length < (cancelled ? 1 : 2)) await new Promise(done => setTimeout(done, 1));
+    while (waiting.length < (cancelled ? 1 : 2)) await new Promise(done => setImmediate(done));
     if (cancelled) b.importer.cancel(made.offerId);
     for (const done of waiting) done();
     if (cancelled) await expect(first).rejects.toThrow('already used');

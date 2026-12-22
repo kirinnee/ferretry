@@ -61,6 +61,7 @@ const allowing = (allowed: boolean): WardenMayActAlone => ({
   failover: allowed,
   stop: allowed,
   closeLeftovers: true,
+  cleanUpWorktrees: false,
   kill: true,
 });
 

@@ -12,6 +12,7 @@
  * Pure but for its ports.
  */
 
+import { OfflineRefusedError } from './offline-guard.ts';
 import {
   DONE_ASK_MESSAGE,
   DONE_MAX_ASKS_PER_LOOK,
@@ -66,6 +67,8 @@ export interface DoneCheckPorts {
    * only when `confirm` says yes inside Ferrets' queue for it. Throws when Ferrets rejected the stop.
    */
   stopIf(sessionId: string, handle: string, reason: string, confirm: () => Promise<boolean>): Promise<StopIfOutcome>;
+  /** Whether the internet is DEFINITELY down right now: asked right before a question or a stop, which are then skipped with nothing changed. */
+  offlineNow?(): Promise<boolean>;
   readonly lead: TellLead;
   readonly memory: MachineMembersStore;
   /** Lists an act under Recent actions. May throw: the audit never decides anything. */
@@ -175,6 +178,7 @@ export class WardenDoneCheck {
       return;
     }
     if (this.paused(id)) return;
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
     if (step.do === 'ask') {
       if (budget.asks >= DONE_MAX_ASKS_PER_LOOK) return;
       budget.asks += 1;
@@ -270,6 +274,11 @@ export class WardenDoneCheck {
     try {
       delivered = (await this.ports.ask(id, DONE_ASK_MESSAGE)).delivered;
     } catch (error) {
+      // Refused at the call because the internet went: nothing was asked, so the write-ahead is taken back and the question is asked online.
+      if (error instanceof OfflineRefusedError) {
+        await this.patch(id, undefined);
+        return;
+      }
       failure = reasonOf(error);
     }
     await this.patch(id, { ...episode, phase: delivered ? 'asked' : 'answered', at: this.ports.nowMs() });
@@ -295,6 +304,11 @@ export class WardenDoneCheck {
         async () => (confirmed = await this.holds(id, episode, 'stop')),
       );
     } catch (error) {
+      // Refused at the call because the internet went: nothing was stopped, so no attempt is spent and nothing is audited.
+      if (error instanceof OfflineRefusedError) {
+        await this.patch(id, { ...asked, attempts: episode.attempts });
+        return;
+      }
       // The ferret may have ended all the same (the error can come after it), so the row keeps saying a stop was being made.
       this.pausedAt.set(id, this.ports.nowMs());
       await this.audit(this.act(id, 'stop', 'failed', `The stop did not take: ${reasonOf(error)}.`));

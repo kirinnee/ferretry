@@ -496,10 +496,10 @@ export interface PanelIntent {
 export type PanelInstanceState = 'running' | 'ended';
 /**
  * WHAT A RUNNING INSTANCE IS DOING, as its own panel reads it (never a guess of the shell's): `working` (a ferret or a job is
- * driving it), `idle`, `needs-you` (it waits for the person: a question, a check to pass) or `error`. The tab draws each as
+ * driving it), `idle`, `needs-you` (it waits for the person: a question, a check to pass), `error`, or `unsaved` (the person typed text no Save has written: closing it asks first). The tab draws each as
  * its own SHAPE as well as a colour, so the word never rests on colour alone.
  */
-export type PanelInstanceStatus = 'working' | 'idle' | 'needs-you' | 'error';
+export type PanelInstanceStatus = 'working' | 'idle' | 'needs-you' | 'error' | 'unsaved';
 /** The kind of thing an instance is, for the glyph its tab draws before the title when it has no icon of its own. */
 export type PanelInstanceGlyph = 'terminal' | 'browser' | 'file' | 'job';
 /**

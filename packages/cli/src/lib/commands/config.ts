@@ -1,5 +1,5 @@
 /**
- * `fy config check|path|schema|status|show|write|confirm|guide` (docs/config-files.md; parity rows V-0189 … V-0197).
+ * `fy config check|path|schema|status|show|write|confirm|discard|guide` (docs/config-files.md; parity rows V-0189 … V-0197).
  *
  * Every verb is composed over the kernel's own configuration routes, through the guarded client: what is in effect and
  * what is wrong (`GET /v1/config/status`), one file and the etag to edit it against (`GET /v1/config/file`), a checked
@@ -12,6 +12,7 @@
  * published under `config/.schema/`. GAP: `check` and the schema LIST still ask the daemon (any `fy` command starts
  * one), because only it holds the plugins' declarations that say which files exist and what each must contain.
  */
+import { heldSaveInTerminal } from '@ferretry/kernel/contract';
 import { SCHEMA_FOLDER, SCHEMA_MANIFEST } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { terminalLine } from '@ferretry/kernel/contract';
@@ -33,7 +34,11 @@ const IssueSchema = z.looseObject({
 });
 type Issue = z.infer<typeof IssueSchema>;
 
-const PendingSchema = z.looseObject({ path: NonEmpty, etag: NonEmpty, changes: z.array(NonEmpty).min(1) });
+const PendingSchema = z.looseObject({
+  path: NonEmpty,
+  etag: NonEmpty,
+  changes: z.array(NonEmpty).min(1),
+});
 type Pending = z.infer<typeof PendingSchema>;
 
 /** One waiting change as the status lists it: with the key paths that differ when the daemon says them (never a value). */
@@ -69,12 +74,23 @@ export const PutSchema = z.looseObject({
 });
 
 /** What a write of `file` came to, in one sentence: in effect, or held for the owner with the command that confirms it. */
-export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string, bin: string): string =>
+export const writtenSentence = (
+  written: z.infer<typeof PutSchema>,
+  file: string,
+  bin: string,
+  joined = false,
+): string =>
   written.outcome === 'applied'
     ? `Wrote ${file}; it is in effect (etag ${written.etag}).`
-    : `Wrote ${file}; it waits for your confirmation: ${(written.pending?.changes ?? []).join('; ')}.\n  confirm: ${bin} config confirm ${file}`;
+    : heldSaveInTerminal({
+        file,
+        binary: bin,
+        sentences: written.pending?.changes ?? [],
+        joined,
+      });
 
 const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
+const DiscardSchema = z.looseObject({ path: NonEmpty, discarded: z.boolean() });
 
 const InvalidBodySchema = z.looseObject({ error: NonEmpty, issues: z.array(IssueSchema) });
 
@@ -170,6 +186,10 @@ export const KERNEL = 'kernel' as const;
 
 const readStatus = async (ctx: ShellContext): Promise<Status> =>
   StatusSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/status'));
+
+/** What waits in one file (the sentences of `GET /v1/config/status`); empty when the daemon cannot say. */
+export const waitingSentences = async (ctx: ShellContext, path: string): Promise<readonly string[]> =>
+  (await readStatus(ctx).catch(() => undefined))?.pending.find(item => item.path === path)?.changes ?? [];
 
 export const readFile = async (ctx: ShellContext, path: string): Promise<z.infer<typeof FileSchema>> =>
   FileSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/file', { query: { path } }));
@@ -343,7 +363,8 @@ export const configWriteVerb: ShellVerb = async ctx => {
       }),
     );
     ctx.world.io.out(`${writtenSentence(written, file, binary(ctx))}\n`);
-    return EXIT.ok;
+    // A write that waits for the owner is not in effect: the exit code says so.
+    return written.outcome === 'pending' ? EXIT.failure : EXIT.ok;
   } catch (error) {
     const invalid = error instanceof DaemonRefusal ? InvalidBodySchema.safeParse(error.body) : undefined;
     if (invalid?.success !== true) throw error;
@@ -429,6 +450,61 @@ export const configConfirmVerb: ShellVerb = async ctx => {
   }
   ctx.world.io.out(
     `Confirmed ${terminalLine(held.path)}: ${held.changes.map(terminalLine).join('; ')}. It is in effect now.\n`,
+  );
+  return EXIT.ok;
+};
+
+/**
+ * What a discard drops besides the loosening it names: the whole held version goes, so a person's own save (or a hand edit)
+ * that waits with it goes too. Said before and after, wherever a discard is offered or done.
+ */
+const DISCARD_ALSO_DROPS = 'This also drops everything else saved in this file since then.';
+
+/**
+ * `fy config discard <file>`: drop the edit waiting for the owner; the file goes back to the version in effect. It shows
+ * what it drops and discards exactly the etag it showed: asked y/N at a terminal, and without one only with `--etag`
+ * (the etag the person read), so a change that came in between is never dropped unseen.
+ */
+export const configDiscardVerb: ShellVerb = async ctx => {
+  const { pending } = await readStatus(ctx);
+  const file = ctx.invocation.args[0];
+  const held = pending.find(item => item.path === file);
+  if (file === undefined || held === undefined) {
+    ctx.world.io.err(`${file ?? 'That file'} has no change waiting for you to discard\n`);
+    return EXIT.failure;
+  }
+  const shown = `${file} waits with: ${held.changes.join('; ')} (etag ${held.etag}). Discarding puts back the version in effect (or removes the file, if no version of it was in effect). ${DISCARD_ALSO_DROPS}`;
+  const named = text(ctx, 'etag');
+  if (named !== undefined && named !== held.etag) {
+    ctx.world.io.err(
+      `Nothing was discarded: ${file} changed since etag ${named}. ${shown}\nRead it again (${binary(ctx)} config show ${file}) before you discard.\n`,
+    );
+    return EXIT.failure;
+  }
+  if (named === undefined) {
+    const prompt = ctx.world.prompt;
+    if (!ctx.world.io.isTty || prompt === undefined) {
+      ctx.world.io.err(
+        `${shown}\nNothing was discarded: there is no terminal to ask. Once you have read it, run ${binary(ctx)} config discard ${file} --etag ${held.etag}\n`,
+      );
+      return EXIT.failure;
+    }
+    ctx.world.io.out(`${shown}\n`);
+    const answer = (await prompt.ask('Discard it? [y/N]')).trim().toLowerCase();
+    if (answer !== 'y' && answer !== 'yes') {
+      ctx.world.io.out('Nothing was discarded.\n');
+      return EXIT.failure;
+    }
+  }
+  const result = DiscardSchema.parse(
+    await ctx.client(KERNEL).call('POST /v1/config/discard', { body: { path: held.path, etag: held.etag } }),
+  );
+  if (!result.discarded) {
+    ctx.world.io.err(`${file} changed again before it could be discarded; run ${binary(ctx)} config discard again\n`);
+    return EXIT.failure;
+  }
+  ctx.world.io.out(
+    `Discarded the change to ${file}: ${held.changes.join('; ')}. The version in effect stays (a file that never was in effect is removed), and everything else saved in this file since then is gone too.\n`,
   );
   return EXIT.ok;
 };

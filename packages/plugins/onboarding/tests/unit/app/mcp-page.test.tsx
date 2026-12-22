@@ -157,9 +157,8 @@ describe('Your MCP servers: picking', () => {
     expect(text()).toContain('ACME_TOKEN (kept secret)');
     expect(text()).toContain('Every ferret gets it.');
     expect(act(harness)?.label).toBe('Add 1 server');
-    expect(act(harness)?.quiet?.label).toBe('Skip');
-    await interact(() => act(harness)?.quiet?.onClick());
-    expect(harness.calls.at(-1)).toMatchObject({ kind: 'next' });
+    // No skip of its own: the frame's *Skip for now* is the way past, and it records the page as left for later (never done).
+    expect(act(harness)?.quiet).toBeUndefined();
   });
 
   it('lists by name, with what cannot be added last', async () => {

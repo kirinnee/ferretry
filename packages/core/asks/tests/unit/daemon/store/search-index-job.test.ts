@@ -3,32 +3,33 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { asksHalf } from '../../../support/daemon/asks-half.ts';
 
-/** True once the index says what version it was made under (the job ran): read from outside, so nothing here starts the job. */
-const built = (path: string): boolean => {
+/**
+ * Runs one of the half's start jobs in a home of its own, stops the half, and says whether the index names the version it was made
+ * under (the index job ran). The file is read from outside, so the read starts nothing, and only once the half is STOPPED: a second
+ * connection beside a worker that is opening the file locks it out ("database is locked"), and the index job's own retry waits on a
+ * clock this test never moves.
+ */
+const builtAfter = async (id: string): Promise<boolean> => {
+  const half = await asksHalf();
   try {
-    const db = new Database(path, { readonly: true });
+    const job = half.jobs.find(candidate => candidate.id === id);
+    expect(job?.schedule).toEqual({ onceAfterStart: true });
+    await job?.run(new AbortController().signal);
+    // Waits for the index job in flight, if one is.
+    await half.stop();
+    const db = new Database(half.databasePath(), { readonly: true });
     try {
-      return ((db.query('SELECT count(*) AS n FROM asks_fts_state').get() as { n: number }).n ?? 0) > 0;
+      return (db.query('SELECT count(*) AS n FROM asks_fts_state').get() as { n: number }).n > 0;
     } finally {
       db.close();
     }
-  } catch {
-    return false;
+  } finally {
+    await half.close();
   }
 };
 
 test('the agenda registers a search index job that runs once after start and builds the index with no search', async () => {
-  const half = await asksHalf();
-  try {
-    const job = half.jobs.find(candidate => candidate.id === 'asks-search-index');
-    expect(job?.schedule).toEqual({ onceAfterStart: true });
-    expect(built(half.databasePath())).toBe(false);
-
-    await job?.run(new AbortController().signal);
-
-    for (let tries = 0; tries < 200 && !built(half.databasePath()); tries += 1) await Bun.sleep(25);
-    expect(built(half.databasePath())).toBe(true);
-  } finally {
-    await half.close();
-  }
+  // Another start job opens and reads the same file: the index is not built by that.
+  expect(await builtAfter('asks-sync-summary')).toBe(false);
+  expect(await builtAfter('asks-search-index')).toBe(true);
 });

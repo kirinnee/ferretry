@@ -80,8 +80,8 @@ for (const indexed of [true, false])
       };
       expect(await read(root, 'own.txt')).toBe('FAKE-own');
       if (!indexed) await writeFile(credential, 'FAKE-moved-private', { mode: 0o600 });
-      const child = Bun.spawn(['mv', source, `${base}/moved`], { stdout: 'ignore', stderr: 'pipe' });
-      expect(await child.exited).toBe(0);
+      // What `mv` does inside one filesystem: a rename.
+      await rename(source, `${base}/moved`);
       await expect(read(root, 'moved/environment.json')).rejects.toBeInstanceOf(RootError);
       await privateGuardLookedAtNow(fs, home, base, files, 5000);
       await expect(read(root, 'moved/environment.json')).rejects.toBeInstanceOf(RootError);

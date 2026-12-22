@@ -5,13 +5,14 @@
  * the last good chunk instead of starting over.
  */
 import { randomBytes } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { carry, type Machine, MoveStopped, type Progress, review } from '../../../app/lib/move.ts';
 import { FERRET } from '../../support/fake-ferrets.ts';
 import { targetWorld, type TargetOptions } from '../../support/target.ts';
 import { world } from '../../support/world.ts';
+import { addUntracked, runOnMemoryGit } from '../../support/memory-git.ts';
+
+runOnMemoryGit();
 
 /** What a dropped session throws: the generated client marks a call that died on the carrier with `carrier: true`. */
 const dropped = () => Object.assign(new Error('the session closed'), { carrier: true as const });
@@ -30,7 +31,7 @@ async function rig(
   const a = await world();
   a.now = Date.now();
   // ~2.5 MB of new, incompressible file: the bundle is several one-megabyte chunks.
-  writeFileSync(join(a.fixture.folder, 'big.bin'), randomBytes(2_500_000));
+  addUntracked(a.fixture, 'big.bin', new Uint8Array(randomBytes(2_500_000)));
   const b = await targetWorld({ ...options.target, nowMs: a.now }, a.fixture.remote);
   const seen: string[] = [];
   const seenCount = new Map<string, number>();
@@ -140,11 +141,11 @@ describe('a carried move picks up from the last good chunk', () => {
     let polls = 0;
     const moved = await carry(FERRET, r.source, r.target, r.reviewed, {
       resume: {
-        attempts: 100,
+        attempts: 100_000,
         wait: async () => {
           polls += 1;
           if (polls === 3) release();
-          await new Promise(done => setTimeout(done, 10));
+          await new Promise(done => setImmediate(done));
         },
       },
     });

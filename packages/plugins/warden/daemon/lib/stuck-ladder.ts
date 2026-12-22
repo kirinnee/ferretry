@@ -8,12 +8,16 @@ import type { InterruptEpisode, WardenRuntimeState } from './state.ts';
 import { isoFromMs } from './time.ts';
 import { type WardenRemedyPort } from './remedy.ts';
 import { clampRetry, clampRestarts, recordTry, restartAllowed, withRestart, waitLeftMs } from './fix-ladder.ts';
-import { runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
+import { type PickupNudge, runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
 import { LadderClock } from './fix-ladder-clock.ts';
+import { type ActGate, OfflineRefusedError } from './offline-guard.ts';
 export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 export type LadderAct = 'nudge' | 'interrupt' | 'message' | 'restart' | 'stop';
 /** A gate also accepts a not-yet-persisted nudge proof. Recovery rows themselves are strict. */
-export type LadderProof = Pick<InterruptEpisode, 'at' | 'launch'> & Partial<Omit<InterruptEpisode, 'at' | 'launch'>>;
+export type LadderProof = Pick<InterruptEpisode, 'at' | 'launch'> &
+  Partial<Omit<InterruptEpisode, 'at' | 'launch'>> & {
+    readonly pickup?: { readonly sendId: string; readonly endedAt: number };
+  };
 export interface StuckLadderPorts {
   readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudgeReceipt' | 'nudgeStatus' | 'stop'>;
   gate(id: string, act: LadderAct, episode?: LadderProof): Promise<string | undefined>;
@@ -42,6 +46,8 @@ export interface StuckLadderPorts {
     message: string | undefined,
   ): Promise<{ kind: 'started' | 'running' | 'refused' | 'failed' | 'unknown'; reason?: string }>;
   readonly lead: TellLead;
+  /** The outage gate, read when an act is made (bound late). Absent: nothing is refused. */
+  readonly outage?: () => ActGate | undefined;
   readonly journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
   nowMs(): number;
   monotonicMs(): number;
@@ -52,7 +58,11 @@ export interface LadderPass {
 }
 type Write = (state: WardenRuntimeState) => Promise<void>;
 type Why = NonNullable<InterruptEpisode['leadOwed']>;
-type Pass = { state: WardenRuntimeState; act?: WardenAction };
+type Pass = {
+  state: WardenRuntimeState;
+  act?: WardenAction /** The internet was down BEFORE the stop: nothing was stopped, started or charged. */;
+  offline?: true;
+};
 type StopReading = Awaited<ReturnType<StuckLadderPorts['stopped']>>;
 export class WardenStuckLadder {
   private readonly timer: LadderClock;
@@ -122,6 +132,7 @@ export class WardenStuckLadder {
     message?: string,
     cause?: 'loop',
     judgedLaunch?: string,
+    pickup?: PickupNudge,
   ) {
     write = this.writing(write);
     const timed = await this.clock(state, write);
@@ -135,6 +146,7 @@ export class WardenStuckLadder {
       write,
       message,
       cause,
+      pickup,
     );
   }
   private paused(id: string, state: WardenRuntimeState) {
@@ -317,6 +329,13 @@ export class WardenStuckLadder {
       )
         return await this.failed(recorded, id, 'interrupt', 'Escape was not confirmed pressed.', write);
     } catch (error) {
+      // Refused at the call because the internet went: no Escape was pressed, so the intent is taken back (no try, no delay, no lead).
+      if (error instanceof OfflineRefusedError) {
+        const { [id]: _intent, ...rest } = recorded.recoveryEpisodes ?? {};
+        const restored = { ...recorded, recoveryEpisodes: rest };
+        await write(restored);
+        return { state: restored, offline: true };
+      }
       return await this.failed(recorded, id, 'interrupt', `The interrupt is unconfirmed: ${reasonOf(error)}.`, write);
     }
     const confirmed: InterruptEpisode = {
@@ -395,6 +414,9 @@ export class WardenStuckLadder {
           write,
         );
     } catch (error) {
+      // Refused at the call because the internet went: nothing was stopped, so the row from before the intent comes back (no attempt, no lead).
+      if (error instanceof OfflineRefusedError)
+        return { state: await this.put(requested, id, row, write), offline: true };
       const uncertain = { ...intent, phase: 'stop-requested' as const, stopResult: reasonOf(error) };
       const saved = await this.put(requested, id, uncertain, write);
       return {
@@ -409,6 +431,11 @@ export class WardenStuckLadder {
       state: await this.tell(done, id, stopped, 'stopped', write),
       act: this.act(id, 'stop', 'done', stopped.stopResult),
     };
+  }
+  /** Whether the internet is definitely down: a test at most 30 s old, then the shared verdict read once more. */
+  private async offline(): Promise<boolean> {
+    const gate = this.ports.outage?.();
+    return gate !== undefined && ((await gate.offlineNow().catch(() => false)) || gate.offlineKnown());
   }
   /** Investigation verdicts use the same expected launch, live gate and budget, never the bare restart remedy. */
   async restartReviewed(
@@ -473,6 +500,8 @@ export class WardenStuckLadder {
           write,
         ),
       };
+    // BEFORE anything is recorded or stopped: the restart budget is not charged for a restart the internet refuses, and the stop is not sent.
+    if (await this.offline()) return { state, offline: true };
     const at = isoFromMs(this.ports.nowMs()),
       oldCounts = state.recoveryRestarts;
     const intent: InterruptEpisode = { ...row, phase: 'restarting', restartAt: at, lastActAt: at, stopBefore };
@@ -486,6 +515,17 @@ export class WardenStuckLadder {
     try {
       stopped = late === undefined && (await this.ports.stop(id, LADDER_STOP_REASON, intent, 'restart'));
     } catch (error) {
+      // Refused at the stop itself (the link went after the check above): nothing was stopped, and no start is attempted.
+      if (error instanceof OfflineRefusedError) {
+        const { [id]: _intent, ...rest } = recorded.recoveryEpisodes ?? {};
+        const rollback = {
+          ...recorded,
+          recoveryRestarts: oldCounts,
+          recoveryEpisodes: { ...rest, ...(row.source === 'report' ? {} : { [id]: row }) },
+        };
+        await write(rollback);
+        return { state: rollback, offline: true };
+      }
       return {
         state: await this.tell(recorded, id, { ...intent, restartWhy: reasonOf(error) }, 'restart-unknown', write),
         act: this.act(

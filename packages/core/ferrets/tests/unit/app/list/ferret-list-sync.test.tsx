@@ -3,7 +3,13 @@
  * the older stopped ferrets, the outdated marks read when the menu opens, and the order that holds still under a hand.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { RouterProvider, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
+import {
+  installManualClock,
+  type ManualClock,
+  RouterProvider,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { deviceControls, type ScreenRef } from '@ferretry/app';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import { sameRow } from '../../../../app/features/list/ferret-row.tsx';
@@ -23,18 +29,22 @@ const F = (id: string, over: Record<string, unknown> = {}) =>
   summary(id, { state: 'working', folder: '/work/app', stateAt: new Date(now - 60_000).toISOString(), ...over });
 
 let mounted: Mounted | undefined;
+// The list's own hold timer (after a pointer or key) runs on a clock the test moves, never on a real wait.
+let clock: ManualClock | undefined;
 beforeEach(() => {
   localStorage.clear();
   deviceControls().setDeviceControls({ sessionsMode: 'all', showStopped: false, density: null });
 });
 afterEach(async () => {
+  clock?.restore();
+  clock = undefined;
   await mounted?.unmount();
   mounted = undefined;
   window.history.pushState(null, '', '/');
 });
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 const draw = async (fake: FakeSync, daemon: ListDaemon, path = '/d/alpha/ferrets'): Promise<HTMLElement> => {
@@ -105,7 +115,7 @@ describe('the list over a copy', () => {
     // The stream gives up waiting and the old read is refused: still the one Unlock, never a bare error.
     daemon.failWith = new Error('This machine is locked');
     await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setImmediate(resolve));
     });
     expect(root.querySelectorAll('[data-sbar-unlock]')).toHaveLength(1);
     expect(root.querySelector('[role="alert"]')).toBeNull();
@@ -116,12 +126,11 @@ describe('the list over a copy', () => {
     fake.setFleet([F('a-1')]);
     const root = await draw(fake, listDaemon([]));
     const list = must(root.querySelector('.fy-sbar__list'), 'the list');
+    clock = installManualClock();
     const press = async (end: () => Promise<void>): Promise<void> => {
       await interact(() => fire(list, 'pointerdown'));
       await end();
-      await interact(async () => {
-        await new Promise(resolve => setTimeout(resolve, AFTER_POINTER_MS + 100));
-      });
+      await interact(() => clock?.advance(AFTER_POINTER_MS + 100));
     };
     let at = 0;
     const arrives = async (): Promise<void> => {
@@ -216,11 +225,12 @@ describe('the list over a copy', () => {
     const root = await draw(fake, listDaemon([]));
     const before = ids(root);
     const list = must(root.querySelector('.fy-sbar__list'), 'the list');
+    clock = installManualClock();
     await interact(() => fire(list, 'pointerdown'));
     await interact(() => fake.setFleet([F('a-1', { stateAt: new Date(now).toISOString() }), second]));
     expect(ids(root)).toEqual(before);
     await interact(() => fire(list, 'pointerup'));
-    await new Promise(resolve => setTimeout(resolve, AFTER_POINTER_MS + 100));
+    await interact(() => clock?.advance(AFTER_POINTER_MS + 100));
     await settle();
     expect(ids(root)).toEqual([...before].reverse());
   });

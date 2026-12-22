@@ -1,4 +1,5 @@
 import type { AddedItem, CacheMissReason } from '../../../contract/index.ts';
+import { type CommandState, type CommandSummary, emptyCommands, summarizeCommands } from './command-cost.ts';
 
 /**
  * What the context fold keeps of ONE ferret, in memory: everything it needs to read on from the byte it stopped at,
@@ -8,6 +9,10 @@ import type { AddedItem, CacheMissReason } from '../../../contract/index.ts';
  * {@link KEPT_TURNS} rows (older ones live on in the totals), growth is thinned to {@link KEPT_POINTS}, and tools, pending
  * calls and compactions are capped, with what overflows folded into a count and never lost from a total.
  */
+
+/** What a fold says when some request had incomplete usage: Context's own sentence, said by every figure built on it. */
+export const INCOMPLETE_USAGE_NOTE =
+  'Some requests have incomplete usage records. Figures are a floor for complete requests.';
 
 export const KEPT_TURNS = 300;
 /** The costliest turns that have fallen out of {@link KEPT_TURNS}: a pack of 12 000 turns still names its most expensive ones. */
@@ -87,6 +92,14 @@ export interface CallContribution {
   readonly output: number;
   readonly costMicros: number | undefined;
   readonly costWhy: string | undefined;
+  /** The price split by what it was spent on, and whether its cache write is the cost of a wait that outlived the cache. */
+  readonly parts?: {
+    readonly cached: number;
+    readonly written: number;
+    readonly fresh: number;
+    readonly output: number;
+  };
+  readonly rebuilt?: boolean;
 }
 
 /**
@@ -125,6 +138,17 @@ interface WindowCell {
   unpricedCalls: number;
 }
 
+/** What a stretch of requests cost, in USD micros, by what it was spent on (they add up to its `costMicros`). */
+export interface CostParts {
+  cached: number;
+  /** Cache writes of a request that missed because the wait outlived the cache (`ttl-gap`): the cost of waiting. */
+  rebuilt: number;
+  fresh: number;
+  output: number;
+}
+
+export const noParts = (): CostParts => ({ cached: 0, rebuilt: 0, fresh: 0, output: 0 });
+
 export interface TurnDraft {
   n: number;
   startAt: number;
@@ -134,6 +158,7 @@ export interface TurnDraft {
   inNew: number;
   out: number;
   costMicros: number;
+  parts: CostParts;
   unpricedCalls: number;
   costWhy: string | undefined;
   priceReasons: Record<string, number>;
@@ -159,6 +184,7 @@ interface Totals {
   inNew: number;
   out: number;
   costMicros: number;
+  parts: CostParts;
   unpricedCalls: number;
   costWhy: string | undefined;
   priceReasons: Record<string, number>;
@@ -188,6 +214,11 @@ export interface PendingCall {
   /** Set when running it again is a repeated read: a URL fetch or a command that only reads. */
   readonly access?: 'url' | 'command';
   readonly turn: number;
+  /** What command cost needs of a call the ferret made itself: its group (an index), when it started, and the command it polls. */
+  readonly group?: number;
+  readonly at?: number | null;
+  readonly polls?: string;
+  readonly alsoPolls?: readonly string[];
 }
 
 /** One read repeated within one stretch of context (between compactions): how often, and the size of what each returned. */
@@ -291,6 +322,8 @@ export interface FerretFold {
   peak: { tokens: number; window: number | null; turn: number } | null;
   tools: Record<string, ToolTotals>;
   pending: Record<string, PendingCall>;
+  /** What each kind of command ran, took and cost: see command-cost.ts. */
+  commands: CommandState;
   buckets: Buckets;
   /** The estimated billed-input attribution summed over every call: fixed load, file reads, other tool results, messages. */
   sources: { fixed: number; fileReads: number; toolResults: number; messages: number };
@@ -306,7 +339,9 @@ export interface FerretFold {
 }
 
 /** A bounded answer owns its figures, never the mutable continuation or request index. */
-export type FoldSnapshot = Pick<
+export type FoldSnapshot = {
+  readonly commands: CommandSummary;
+} & Pick<
   FerretFold,
   | 'offset'
   | 'size'
@@ -369,6 +404,7 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     servers: fold.servers,
     skills: fold.skills,
     usesFull: fold.usesFull,
+    commands: summarizeCommands(fold.commands),
   });
 
 export const emptyFold = (): FerretFold => ({
@@ -408,6 +444,7 @@ export const emptyFold = (): FerretFold => ({
     inNew: 0,
     out: 0,
     costMicros: 0,
+    parts: noParts(),
     unpricedCalls: 0,
     costWhy: undefined,
     priceReasons: {},
@@ -427,6 +464,7 @@ export const emptyFold = (): FerretFold => ({
   peak: null,
   tools: {},
   pending: {},
+  commands: emptyCommands(),
   buckets: { fileReads: 0, toolResults: 0, messages: 0 },
   sources: { fixed: 0, fileReads: 0, toolResults: 0, messages: 0 },
   growth: [],

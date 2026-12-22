@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect } from 'react';
 import { provideToShell } from '../../../src/connect/provides.ts';
@@ -7,6 +7,7 @@ import type { Inventory } from '../../../src/client/inventory.ts';
 import { DaemonCallError, type TransportRequest } from '../../../src/client/transport.ts';
 import { GrantsCache, type GrantRow, type GrantsReader } from '../../../src/shell/grants-cache.ts';
 import { ShapeMemory } from '../../../src/shell/shape-memory.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { interact } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
@@ -217,7 +218,7 @@ describe('a remembered shape only draws; the daemon still decides', () => {
       );
     expect(refused).toBe(401);
     cache.refresh('d1');
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setImmediate(resolve));
     // Never the remembered "open": the daemon refused, so the screen shows a refusal state, not data.
     expect(cache.authority('d1', 'fleet', 'use').kind).not.toBe('open');
   });
@@ -232,7 +233,7 @@ describe('a remembered shape only draws; the daemon still decides', () => {
     cache.attach('d1', fake, rows(row('fleet', true)));
     expect(cache.authority('d1', 'fleet', 'use')).toEqual({ kind: 'open' });
     cache.refresh('d1');
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setImmediate(resolve));
     expect(cache.authority('d1', 'fleet', 'use')).toEqual({ kind: 'locked' });
   });
 
@@ -253,7 +254,7 @@ describe('a remembered shape only draws; the daemon still decides', () => {
     } as unknown as GrantsReader;
     cache.attach('d1', fake);
     cache.refresh('d1');
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setImmediate(resolve));
     expect(saved).toEqual([['fleet']]);
   });
 });
@@ -278,7 +279,7 @@ describe('the shell remembers a live shape and forgets it on unpair and re-pair'
         app.list.add({ daemon: 'd1', machine: 'd1-host', deviceId: 'dev-2', address: 'http://127.0.0.1:40245' });
       });
       expect(memory.read('d1', 'dev')).toEqual({});
-      await interact(() => new Promise(resolve => setTimeout(resolve, 100)));
+      await settle();
       expect(memory.read('d1', 'dev-2').inventory).toBeDefined();
       await interact(() => {
         app.list.remove('d1');
@@ -355,7 +356,7 @@ describe('a stopped client admits nothing, and a socket waits for the live list'
     const started = client.start();
     open();
     await started;
-    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
     expect(transport.sockets.map(s => s.path)).toEqual(['/v1/stream']);
     expect(closed).toEqual([]);
     handle.close();
@@ -372,7 +373,7 @@ describe('a stopped client admits nothing, and a socket waits for the live list'
     const started = client.start();
     open();
     await started;
-    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
     expect(transport.sockets).toHaveLength(0);
     expect(closes.map(c => c[1])).toEqual([1008]);
   });
@@ -383,7 +384,7 @@ describe('a stopped client admits nothing, and a socket waits for the live list'
     client.forPackage('stream').socket('GET /v1/stream', {}, { onFrame: () => {}, onClose: () => {} });
     client.stop();
     open();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
     expect(transport.sockets).toHaveLength(0);
     expect(() =>
       client.forPackage('stream').socket('GET /v1/stream', {}, { onFrame: () => {}, onClose: () => {} }),
@@ -448,7 +449,7 @@ describe('an identical live answer keeps the first drawn screen mounted', () => 
       expect(mounts).toBe(1);
       answer();
       await settle();
-      await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
+      await settle();
       expect(app.view.container.querySelector('[data-testid="probe"]')).not.toBeNull();
       expect({ mounts, unmounts }).toEqual({ mounts: 1, unmounts: 0 });
     } finally {
@@ -470,7 +471,17 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     ),
   });
   const never = new Promise<never>(() => {});
-  const wait = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+  let clock: ManualClock;
+  beforeEach(() => {
+    clock = installManualClock();
+  });
+  afterEach(() => clock.restore());
+  /** Moves the page clock (a deadline runs out with no real wait), then lets the answers it released settle. */
+  const wait = (ms: number) =>
+    interact(async () => {
+      clock.advance(ms);
+      await new Promise(resolve => setImmediate(resolve));
+    });
   const closing = () => {
     const closes: [string, number | undefined][] = [];
     return { closes, listeners: { onFrame: () => {}, onClose: (r: string, c?: number) => void closes.push([r, c]) } };
@@ -505,7 +516,9 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     });
     const { closes, listeners } = closing();
     client.forPackage('stream').socket('GET /v1/stream', {}, listeners);
-    await client.start();
+    const started = client.start();
+    await wait(30);
+    await started;
     await wait(5);
     expect(transport.sockets.map(s => s.path)).toEqual(['/v1/stream']);
     expect(closes).toEqual([]);
@@ -528,7 +541,9 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     });
     const { closes, listeners } = closing();
     client.forPackage('stream').socket('GET /v1/stream', {}, listeners);
-    await client.start();
+    const started = client.start();
+    await wait(30);
+    await started;
     await wait(5);
     expect(transport.sockets).toHaveLength(0);
     expect(closes).toHaveLength(1);

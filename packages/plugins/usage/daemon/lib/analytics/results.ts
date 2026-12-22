@@ -248,6 +248,31 @@ function rangeWindow(
   return { from: end - range.seconds * 1_000, to: end };
 }
 
+/**
+ * Whether a session STARTED inside a window. A session with no creation instant has no place in any window, so a range never
+ * counts it. The one test of "which sessions are in a period": the overview's range and the commands answer both use it.
+ */
+export function startedWithin(
+  record: Pick<AnalyticsRawSession, 'createdAt'>,
+  window: { from: number; to: number },
+): boolean {
+  const created = record.createdAt === null ? Number.NaN : Date.parse(record.createdAt);
+  return created >= window.from && created < window.to;
+}
+
+/**
+ * The window of the whole days `from`..`to` (both dates inclusive) on `timeZone`'s clock, exactly as the overview reads the
+ * range `[from..to]`: the SAME parser and the SAME zone rule, so a day means one thing in every Insights number. A date that is
+ * not a calendar date, or a range that ends before it starts, raises the query error the overview raises.
+ */
+export function wholeDaysWindow(from: string, to: string, timeZone: string | undefined): { from: number; to: number } {
+  const date = /^\d{4}-\d{2}-\d{2}$/;
+  // Checked before it is spliced into a query: nothing but two dates may reach the parser.
+  if (!date.test(from) || !date.test(to)) throw new AnalyticsQueryError('a day must look like 2026-10-01');
+  // An absolute range always has a window.
+  return rangeWindow(parseAnalyticsQuery(`count [${from}..${to}]`), undefined, timeZone)!;
+}
+
 /** Query already-derived records without coupling analytics decisions to a store implementation. */
 export function queryAnalyticsRecords(
   records: readonly AnalyticsRawSession[],
@@ -260,9 +285,7 @@ export function queryAnalyticsRecords(
     options.machine === undefined ? records : records.map(record => ({ ...record, machine: options.machine ?? null }));
   const matched = stamped.filter(record => {
     if (window !== undefined) {
-      // A session with no creation instant has no place in any window, so a range never counts it.
-      const created = record.createdAt === null ? Number.NaN : Date.parse(record.createdAt);
-      if (!(created >= window.from && created < window.to)) return false;
+      if (!startedWithin(record, window)) return false;
     }
     return matches(record, parsed, options.timeZone);
   });

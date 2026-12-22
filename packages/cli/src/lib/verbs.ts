@@ -131,6 +131,17 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
       },
     ],
   },
+  {
+    verb: 'config discard',
+    summary: 'drop a change that is waiting for you: the file goes back to the version in effect',
+    args: [{ name: 'file', help: 'the file whose waiting change to drop' }],
+    options: [
+      {
+        flag: '--etag <etag>',
+        help: 'discard only this waiting version (as shown); needed without a terminal. It also drops everything else saved in the file since then',
+      },
+    ],
+  },
   { verb: 'config guide', summary: 'print the built-in "Set up Ferretry" skill (a SKILL.md)', args: [] },
   {
     verb: 'daemon status',
