@@ -35,21 +35,26 @@ const historyProof = z.object({
   }),
 });
 
-/** How long to wait between two reads of an OPENING turn, and how many reads in all (the last one is not followed by a wait). */
-const OPEN_TURN_WAIT = milliseconds(200);
-const OPEN_TURN_READS = 5;
+/** How long to wait between two reads of the history, and how many reads in all (the last one is not followed by a wait). */
+const HISTORY_WAIT = milliseconds(200);
+const HISTORY_READS = 5;
 
-/** What a caller lends to wait between reads (the kernel clock's sleep); without one an opening turn is answered at once as unconfirmed. */
+/** What a caller lends to wait between reads (the kernel clock's sleep); without one the history is read once. */
 type Pause = (delay: Duration) => Promise<void>;
 
 /**
- * Read the server after an ambiguous mutation; absence in the queue alone never proves non-delivery.
+ * Read the server after an ambiguous mutation. It ends in exactly three ways and NEVER in "not started": only our own
+ * confirmed delete (`deleted: true`, in sendProtocol) proves the item was never run.
  *
- * The server may start the item ITSELF while the thread is idle (measured by the P7 SIT under load: queue/start then answers
- * "queued submission not found"). Its new turn is in the history before that turn holds its user message, so the newest turn
- * being EMPTY means "opening, possibly ours", never "absent". With a pause the read repeats a few times until the turn holds
- * its message (started) or is settled as someone else's; without proof it stays unconfirmed, which the Mailbox keeps as
- * unknown under this send's key and never types again.
+ * Why not absence: the pinned server may start an item ITSELF while the thread is idle (measured by the P7 SIT under load:
+ * queue/start then answers "queued submission not found", the delete says `deleted: false`). That item has left the queue
+ * but its turn is not in the history yet, or is there with no user message yet (empty, or only the compaction that runs
+ * before it). A history with no turn of ours is therefore NOT proof the item did not run, whatever the newest turn looks like.
+ *
+ *   - the item is still queued           -> queued (leave it for the TUI; never re-add it);
+ *   - a turn holds our client message id -> started;
+ *   - neither: with a pause, read again a few times (the turn may be opening); then unconfirmed, which the Mailbox keeps
+ *     as unknown under this send's key and never types again.
  */
 async function resolveSubmission(
   thread: CodexProtocolThread<CodexEvent, CodexView>,
@@ -66,7 +71,7 @@ async function resolveSubmission(
     );
     if (!listed.ok) return uncertain;
     const queue = queueProof.safeParse(listed.result);
-    // Offsets race with deletions: a target can move into a page already read. Only ONE complete snapshot proves absence.
+    // Offsets race with deletions: a target can move into a page already read. Only ONE complete snapshot is trusted.
     if (!queue.success || queue.data.nextCursor !== null || queue.data.data.length > MAX_QUEUED_SUBMISSIONS)
       return uncertain;
     // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
@@ -78,10 +83,8 @@ async function resolveSubmission(
       turn.items.some(item => item.type === 'userMessage' && item.clientId === clientUserMessageId),
     );
     if (delivered !== undefined) return { kind: 'started', turnId: delivered.id };
-    // The newest turn with no items is one still being opened: it may be this very item, so absence is not proved.
-    if (turns.at(-1)?.items.length !== 0) return { kind: 'unavailable', reason: 'queue-not-started' };
-    if (pause === undefined || read >= OPEN_TURN_READS) return uncertain;
-    await pause(OPEN_TURN_WAIT);
+    if (pause === undefined || read >= HISTORY_READS) return uncertain;
+    await pause(HISTORY_WAIT);
   }
 }
 

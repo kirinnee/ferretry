@@ -127,21 +127,55 @@ describe('a queued item the server started itself', () => {
     });
   });
 
-  test('control: a finished newest turn without our message IS proof of absence, as before', async () => {
-    const w = consumedWorld([history(userTurn('turn-1', 'someone-else'))]);
-    expect(await sendProtocol(w.thread, { text: 'next' }, undefined, w.pause)).toEqual({
-      kind: 'unavailable',
-      reason: 'queue-not-started',
+  // The history may simply not hold the turn yet (or only the compaction that runs before the user message): none of these is proof.
+  for (const [name, turns] of [
+    ['no turn at all', []],
+    ['only the previous, finished turn', [userTurn('turn-1', 'someone-else')]],
+    [
+      'a new turn holding only the compaction that precedes the user message',
+      [userTurn('turn-1', 'someone-else'), { id: 'turn-2', items: [{ type: 'contextCompaction' }] }],
+    ],
+  ] as const)
+    test(`${name}: the item has left the queue, so it is unconfirmed, never "not started"`, async () => {
+      const w = consumedWorld([history(...turns)]);
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+      const settled = consumedWorld([history(...turns)]);
+      expect(await sendProtocol(settled.thread, { text: 'next' }, undefined, settled.pause)).toEqual({
+        kind: 'unavailable',
+        reason: 'unconfirmed',
+      });
+      expect(reads(settled.calls)).toBe(5);
     });
-    expect(reads(w.calls)).toBe(1);
-    expect(w.pauses).toHaveLength(0);
+
+  test('a turn that first shows only the compaction settles as started once the user message is recorded', async () => {
+    const w = consumedWorld([
+      history({ id: 'turn-2', items: [{ type: 'contextCompaction' }] }),
+      history({ id: 'turn-2', items: [{ type: 'contextCompaction' }, { type: 'userMessage', clientId: CLIENT }] }),
+    ]);
+    expect(await sendProtocol(w.thread, { text: 'next' }, undefined, w.pause)).toEqual({
+      kind: 'started',
+      turnId: 'turn-2',
+    });
+    expect(w.calls.filter(method => method === 'thread/queue/add')).toHaveLength(1);
   });
 
-  test('only the newest turn can be the opening one: an old empty turn does not block the proof', async () => {
-    const w = consumedWorld([history({ id: 'turn-0', items: [] }, userTurn('turn-1', 'someone-else'))]);
-    expect(await sendProtocol(w.thread, { text: 'next' }, undefined, w.pause)).toEqual({
+  test('only our own confirmed delete proves non-delivery: the server says deleted, so the typed fallback may run', async () => {
+    const w = consumedWorld([history(userTurn('turn-1', 'someone-else'))]);
+    const inner = w.thread.link.request;
+    const thread = {
+      ...w.thread,
+      link: {
+        ...w.thread.link,
+        request: async (method: string, params: unknown, options?: unknown) =>
+          method === 'thread/queue/delete'
+            ? { ok: true as const, result: { deleted: true } }
+            : (inner as (m: string, p: unknown, o?: unknown) => ReturnType<typeof inner>)(method, params, options),
+      },
+    } as CodexProtocolThread<CodexEvent, CodexView>;
+    expect(await sendProtocol(thread, { text: 'next' }, undefined, w.pause)).toEqual({
       kind: 'unavailable',
       reason: 'queue-not-started',
     });
+    expect(reads(w.calls)).toBe(0);
   });
 });

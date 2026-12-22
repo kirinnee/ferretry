@@ -582,9 +582,16 @@ trust_level = "trusted"
           return actual;
         },
       };
-      // Reviewer's reproduction: deletion COMMITTED, but its real successful reply is dropped.
-      const recoveredDelete = await sendProtocol({ ...thread, link: recovering }, { text: 'LOST_DELETE_P7_SYNTHETIC' });
-      expect(recoveredDelete).toEqual({ kind: 'unavailable', reason: 'queue-not-started' });
+      // Reviewer's reproduction: deletion COMMITTED, but its real successful reply is dropped. A dropped reply cannot be told from the
+      // server having started the item itself (its turn is not in the history yet), so this is unconfirmed, never "not started": only a
+      // delete the server CONFIRMED (`deleted: true`) lets the Mailbox type the message. The queue still must not hold it.
+      const recoveredDelete = await sendProtocol(
+        { ...thread, link: recovering },
+        { text: 'LOST_DELETE_P7_SYNTHETIC' },
+        undefined,
+        delay => realClock().sleep(delay),
+      );
+      expect(recoveredDelete).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
       expect(await link.request('thread/queue/list', { threadId })).toEqual({
         ok: true,
         result: {
