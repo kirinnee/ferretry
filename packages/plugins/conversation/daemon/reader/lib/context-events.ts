@@ -20,6 +20,7 @@ import {
   endReport,
   leftRunning,
   messageFrom,
+  namesExecCommand,
   polledHandles,
   startsNoCommand,
   shellCommandOf,
@@ -449,7 +450,9 @@ export class ContextEventReads {
               ...(polled === undefined ? {} : { polls: handle(polled) }),
               ...(alsoPolled.length === 0 ? {} : { alsoPolls: alsoPolled.map(handle) }),
               // A script that polls one command may start others in the same breath.
-              ...(polled !== undefined && raw !== undefined ? { starts: true as const } : {}),
+              ...(polled !== undefined && (raw !== undefined || namesExecCommand(item.call.input))
+                ? { starts: true as const }
+                : {}),
               ...(startsNoCommand(item.call.name, item.call.input) ? { noCommand: true as const } : {}),
             },
           };
