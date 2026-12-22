@@ -173,9 +173,14 @@ test('plan: tooling tests run (a changed one, and the one beside a changed scrip
     groups,
   );
   expect(p.scriptTests).toEqual(['scripts/ci/a.test.ts', 'scripts/ci/b.test.ts']);
-  // config/test-groups.json and ci.yaml are read by the tiers gate, which runs here: judged, not listed.
+  // The tiers gate reads test-groups.json and ci.yaml but judges neither completely (the ledger's one-group rule, action pins and job ceilings are other gates).
   expect(p.tiers).toBe(true);
-  expect(p.unjudged).toEqual(['scripts/ci/c.ts', 'scripts/ci/gone.ts (deleted)']);
+  expect(p.unjudged).toEqual([
+    '.github/workflows/ci.yaml',
+    'config/test-groups.json',
+    'scripts/ci/c.ts',
+    'scripts/ci/gone.ts (deleted)',
+  ]);
   expect(render(p)).toContain('NOT JUDGED');
 });
 
@@ -199,13 +204,18 @@ test('plan: any non-doc change, a deleted file or a config edit runs the test ti
   // The gate scans every file under packages/ and scripts/ (a README there is read for a probe-port helper): only docs/ and a root *.md are exempt.
   expect(plan(['packages/plugins/board/tests/unit/README.md'], [], finder([]), groups).tiers).toBe(true);
   expect(plan(['scripts/local/try/README.md'], [], finder([]), groups).tiers).toBe(true);
-  // A file only the gate reads is judged by it when it runs; a workflow it does not read is still named.
+  // A table or budget the gate checks end to end is judged by it when it runs; a workflow, a quarantine list or a file it only reads is still named.
   const read = plan(
-    ['config/test-seconds.tsv', 'config/browser-tests.tsv', '.github/workflows/int-after.yaml'],
+    [
+      'config/test-seconds.tsv',
+      'config/browser-tests.tsv',
+      '.github/workflows/int-after.yaml',
+      'config/test-quarantine.json',
+    ],
     [],
     finder([]),
     groups,
   );
-  expect(read.unjudged).toEqual(['.github/workflows/int-after.yaml']);
+  expect(read.unjudged).toEqual(['.github/workflows/int-after.yaml', 'config/test-quarantine.json']);
   expect(plan(['config/test-seconds.tsv'], [], finder([]), groups).unjudged).toEqual([]);
 });
