@@ -152,7 +152,6 @@ describe('Permissions under the real frame', () => {
 
   it('the cover of a silent Permissions page says "Decide later" and records LATER, not skipped', async () => {
     let later = 0;
-    let skipped = 0;
     await open('onboarding.permissions', quick(), {
       silent: true,
       onLater: () => {
@@ -164,6 +163,31 @@ describe('Permissions under the real frame', () => {
     expect(way.textContent).toBe('Decide later');
     await interact(async () => way.click());
     expect(later).toBe(1);
-    expect(skipped).toBe(0);
+  });
+
+  it('a save that fails twice the same way offers "Decide later" beside the failure, and it records LATER', async () => {
+    let later = 0;
+    const broken: PermissionsFiles = {
+      read: async name => file('', { etag: name }),
+      write: async () => {
+        throw new Error('The daemon answered 500.');
+      },
+    };
+    await open('onboarding.permissions', broken, {
+      onLater: () => {
+        later += 1;
+      },
+    });
+    await interact(async () => must(q<HTMLInputElement>('input[value="auto"]'), 'limits').click());
+    const press = () =>
+      interact(async () => next().dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 })));
+    await press();
+    await until(() => q('[data-flow-commit-error]') !== null);
+    expect(q('[data-flow-decide-later]'), 'once is not yet twice').toBeNull();
+    await press();
+    await until(() => q('[data-flow-decide-later]') !== null);
+    expect(q('[data-flow-commit-error]')?.textContent).toContain('Try Next again.');
+    await interact(async () => must(q<HTMLButtonElement>('[data-flow-decide-later]'), 'Decide later').click());
+    expect(later).toBe(1);
   });
 });

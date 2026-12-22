@@ -12,6 +12,7 @@ import { daemonSettingsHref } from '@ferretry/app';
 import { Check, Minus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { RouterLink, type SummaryStep } from '../../views/steps-screen.tsx';
+import type { StandingRow } from '../permissions/permissions-model.ts';
 import './end-page.css';
 
 interface Words {
@@ -87,13 +88,15 @@ const keyOf = (step: SummaryStep): string => `${step.plugin}.${step.id}`;
 const listed = (step: SummaryStep): boolean => step.asked === false && step.state !== 'skipped' && keyOf(step) in WORDS;
 
 /** The rows of the list, in order: permissions, then the rest as the table has them. */
-const defaultedRows = (steps: readonly SummaryStep[], standing?: string): readonly SummaryStep[] => {
+const defaultedRows = (steps: readonly SummaryStep[], standing?: StandingRow): readonly SummaryStep[] => {
   const order = Object.keys(WORDS);
   return (
     steps
       // The unanswered Permissions question is a row of its own, only when the files say what stands (it is read, never assumed).
       .map(step =>
-        standing !== undefined && unanswered(step) ? { ...step, asked: false as const, state: 'done' as const } : step,
+        standing !== undefined && unanswered(step)
+          ? { ...step, asked: false as const, state: standing.inEffect ? ('done' as const) : ('later' as const) }
+          : step,
       )
       .filter(listed)
       .filter(step => keyOf(step) !== FIRST || standing !== undefined)
@@ -142,11 +145,11 @@ function Row({
         <span className="fy-end__name">
           <span id={ids.name}>{words.name}</span>
           <span className="fy-end__note" id={ids.note}>
-            {set ? (note ?? words.words) : 'Left for later'}
+            {note ?? (set ? words.words : 'Left for later')}
           </span>
         </span>
         <span className="fy-end__go" id={ids.go}>
-          {set ? 'Change' : 'Set up'}
+          {set || note !== undefined ? 'Change' : 'Set up'}
           <span aria-hidden="true"> ›</span>
         </span>
       </RouterLink>
@@ -162,7 +165,7 @@ export function DefaultsSummary({
   readonly daemon: string;
   readonly steps: readonly SummaryStep[];
   /** What the permission files say now (the Permissions row's words), when it was read; the row is not listed without it. */
-  readonly standing?: string | undefined;
+  readonly standing?: StandingRow | undefined;
 }): ReactNode {
   const rows = defaultedRows(steps, standing);
   if (rows.length === 0) return null;
@@ -178,7 +181,12 @@ export function DefaultsSummary({
       <h2 className="fy-end__heading">Set for you</h2>
       <ul className="fy-end__rows">
         {rows.map(step => (
-          <Row key={keyOf(step)} daemon={daemon} step={step} note={keyOf(step) === FIRST ? standing : undefined} />
+          <Row
+            key={keyOf(step)}
+            daemon={daemon}
+            step={step}
+            note={keyOf(step) === FIRST ? standing?.words : undefined}
+          />
         ))}
       </ul>
     </section>

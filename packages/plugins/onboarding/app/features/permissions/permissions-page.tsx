@@ -18,7 +18,7 @@
 import { ChoiceList } from '@ferretry/app';
 import { HELD_SAVE_WORDS, type StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { GoOnLater, HeldSave } from '../setup-flow/held-save.ts';
+import { GoOnLater, HeldSave, RetryOrLater } from '../setup-flow/held-save.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import {
   type Item,
@@ -49,6 +49,12 @@ export interface PermissionsFiles {
 /** The daemon answered and said no: asking again with the same words changes nothing. */
 export class FileRefused extends Error {
   override readonly name = 'FileRefused';
+  /** Pressing Next again can change it (a passkey prompt that was cancelled), unlike a plain no. */
+  readonly again: boolean;
+  constructor(message: string, again = false) {
+    super(message);
+    this.again = again;
+  }
 }
 
 export interface ReadFile {
@@ -107,12 +113,16 @@ export function PermissionsPage({
   const [picked, setPicked] = useState<Mode | null>(null);
   /** Counts the presses of "Try again": each reads the files once more. */
   const [attempt, setAttempt] = useState(0);
+  /** Next is writing or reading again: what the files said before is no longer drawn (only a read that follows may speak). */
+  const [checking, setChecking] = useState(false);
   const host = useRef(step);
   host.current = step;
   /** Per tool, the pick its waiting change was sent with (this visit only): the same pick is not sent again. */
   const heldWith = useRef<Record<string, Mode>>({});
   /** What the first Next said (the pick and how each tool ended): the next Next with the same outcome goes on. */
   const told = useRef<string | null>(null);
+  /** The pick and outcome the last failed attempt ended with: the same twice offers "Decide later". */
+  const failedWith = useRef<string | null>(null);
 
   // A page with no tool that has a permission mode has nothing to ask: it passes itself over on mount, before it draws anything.
   const none = harnesses.length === 0;
@@ -148,9 +158,9 @@ export function PermissionsPage({
   const canGo = reads !== null && (shown !== null || allBlocked);
 
   // The footer's Next waits for the answer (a disabled act that says Next); the ordinary Next comes back with the choice.
+  // While the files are being read (first time, Try again) Next is off and nothing else speaks: the footer is never left as it was.
   useEffect(() => {
-    if (reads === null) return;
-    host.current?.act?.(canGo ? null : { label: 'Next', disabled: true, onClick: () => undefined });
+    host.current?.act?.(reads !== null && canGo ? null : { label: 'Next', disabled: true, onClick: () => undefined });
   }, [reads, canGo]);
   useEffect(() => () => host.current?.act?.(null), []);
 
@@ -160,49 +170,64 @@ export function PermissionsPage({
   const attemptNow = useCallback(async (): Promise<void> => {
     const { shown: pick, harnesses: tools, files: api } = latest.current;
     if (pick === null) return;
-    const before = await readAll(tools, api);
-    const refused: Record<string, { readonly words: string; readonly again: boolean }> = {};
-    for (const tool of tools) {
-      const read = before[tool.key] as Read;
-      if (read.file === null || planFor(read.standing, heldWith.current[tool.key], pick) !== 'write') continue;
-      try {
-        const outcome = await api.write(tool.file, withMode(read.file.text, pick), read.file.etag);
-        if (outcome === 'held') heldWith.current[tool.key] = pick;
-      } catch (cause) {
-        refused[tool.key] = { words: sentenceOf(cause), again: !(cause instanceof FileRefused) };
+    setChecking(true);
+    try {
+      const before = await readAll(tools, api);
+      const refused: Record<string, { readonly words: string; readonly again: boolean }> = {};
+      for (const tool of tools) {
+        const read = before[tool.key] as Read;
+        if (read.file === null || planFor(read.standing, heldWith.current[tool.key], pick) !== 'write') continue;
+        try {
+          const outcome = await api.write(tool.file, withMode(read.file.text, pick), read.file.etag);
+          if (outcome === 'held') heldWith.current[tool.key] = pick;
+        } catch (cause) {
+          refused[tool.key] = {
+            words: sentenceOf(cause),
+            again: !(cause instanceof FileRefused) || cause.again,
+          };
+        }
       }
+      // Every word comes from this read, never from what was sent: a failed attempt or a lost answer is read too.
+      const after = await readAll(tools, api);
+      setReads(after);
+      const items: Item[] = tools.map(tool => {
+        const was = before[tool.key] as Read;
+        const now = after[tool.key] as Read;
+        const outcome = now.failed === null ? outcomeOf(now.standing, pick) : 'unknown';
+        if (now.standing.state === 'ok') delete heldWith.current[tool.key];
+        const said = refused[tool.key];
+        return {
+          label: tool.label,
+          before: was.standing,
+          after: now.standing,
+          outcome,
+          reason: said?.words,
+          // Trying again can help only when the daemon failed or was silent, or a write was lost; not for an answer that says no.
+          retry: now.failed !== null || (outcome === 'unchanged' && (said === undefined || said.again)),
+        };
+      });
+      const verdict = verdictOf(items);
+      if (verdict === 'done') {
+        told.current = null;
+        failedWith.current = null;
+        host.current?.remember?.({ permissionAnswer: pick });
+        return;
+      }
+      const words = wordsOf(items, verdict, HELD_SAVE_WORDS);
+      const outcomeKey = `${pick}|${items.map(item => `${item.label}:${item.outcome}:${item.reason ?? ''}`).join(',')}`;
+      if (verdict === 'retry') {
+        // The same pick failing the same way twice: say it, and offer to decide later (nobody is stuck behind a daemon that cannot write).
+        const again = failedWith.current === outcomeKey;
+        failedWith.current = outcomeKey;
+        throw again ? new RetryOrLater(words) : new Error(words);
+      }
+      failedWith.current = null;
+      if (told.current === outcomeKey) throw new GoOnLater();
+      told.current = outcomeKey;
+      throw new HeldSave(words);
+    } finally {
+      setChecking(false);
     }
-    // Every word comes from this read, never from what was sent: a failed attempt or a lost answer is read too.
-    const after = await readAll(tools, api);
-    setReads(after);
-    const items: Item[] = tools.map(tool => {
-      const was = before[tool.key] as Read;
-      const now = after[tool.key] as Read;
-      const outcome = now.failed === null ? outcomeOf(now.standing, pick) : 'unknown';
-      if (now.standing.state === 'ok') delete heldWith.current[tool.key];
-      const said = refused[tool.key];
-      return {
-        label: tool.label,
-        before: was.standing,
-        after: now.standing,
-        outcome,
-        reason: said?.words,
-        // Trying again can help only when the daemon failed or was silent, or a write was lost; not for an answer that says no.
-        retry: now.failed !== null || (outcome === 'unchanged' && (said === undefined || said.again)),
-      };
-    });
-    const verdict = verdictOf(items);
-    if (verdict === 'done') {
-      told.current = null;
-      host.current?.remember?.({ permissionAnswer: pick });
-      return;
-    }
-    const words = wordsOf(items, verdict, HELD_SAVE_WORDS);
-    if (verdict === 'retry') throw new Error(words);
-    const outcomeKey = `${pick}|${items.map(item => `${item.label}:${item.outcome}`).join(',')}`;
-    if (told.current === outcomeKey) throw new GoOnLater();
-    told.current = outcomeKey;
-    throw new HeldSave(words);
   }, []);
 
   // One registration per KIND of Next and per pick: the frame clears its note whenever a save is registered, so an attempt (which
@@ -211,6 +236,7 @@ export function PermissionsPage({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is part of the key on purpose: a changed pick is a new save.
   useEffect(() => {
     told.current = null;
+    failedWith.current = null;
     if (kind === 'attempt') host.current?.commit(attemptNow);
     else if (kind === 'leave')
       host.current?.commit(async () => {
@@ -252,15 +278,21 @@ export function PermissionsPage({
         </div>
       )}
       <div className="flex min-w-0 flex-col gap-1 text-cell text-muted" data-permissions-now="">
-        {tools.map(harness => (
-          <p key={harness.key} className="m-0" data-permissions-tool={harness.key}>
-            {reads[harness.key]?.failed != null
-              ? `Could not read what applies for ${harness.label}.`
-              : standingLine(harness.label, stateOf(harness.key))}
+        {checking ? (
+          <p className="m-0" role="status" data-permissions-checking="">
+            Checking what applies…
           </p>
-        ))}
+        ) : (
+          tools.map(harness => (
+            <p key={harness.key} className="m-0" data-permissions-tool={harness.key}>
+              {reads[harness.key]?.failed != null
+                ? `Could not read what applies for ${harness.label}.`
+                : standingLine(harness.label, stateOf(harness.key))}
+            </p>
+          ))
+        )}
       </div>
-      {tools
+      {(checking ? [] : tools)
         .filter(
           harness =>
             stateOf(harness.key).state !== 'ok' &&
@@ -274,7 +306,7 @@ export function PermissionsPage({
             }`}
           </p>
         ))}
-      {firstFailed === undefined ? null : (
+      {firstFailed === undefined || checking ? null : (
         <p className="m-0 text-cell text-warn" role="alert" data-permissions-failed={firstFailed.key}>
           {`${firstFailed.label}: ${reads[firstFailed.key]?.failed ?? ''}`}{' '}
           <button

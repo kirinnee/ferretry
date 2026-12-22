@@ -348,6 +348,8 @@ const AUTHORITY_FIRST = 'onboarding.permissions';
  */
 const NO_SKIP: ReadonlySet<string> = new Set([AUTHORITY_FIRST]);
 export const canSkip = (key: string): boolean => !NO_SKIP.has(key);
+/** A step whose record is always its LAST answer: later replaces done, done replaces later (what is in effect decides, not the first answer). */
+export const lastAnswerWins = (key: string): boolean => key === AUTHORITY_FIRST;
 export const byAuthority = (a: FlowStep, b: FlowStep): number =>
   Number(b.key === AUTHORITY_FIRST) - Number(a.key === AUTHORITY_FIRST);
 

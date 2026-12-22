@@ -25,6 +25,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { Instant } from '@ferretry/std';
 import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPermissionsPanel } from '../../../app/features/permissions/permissions-panel.tsx';
 import { createAgentsPanel } from '../../../app/features/agents/agents-panel.tsx';
 import { useScan } from '../../../app/features/setup-flow/machine-scan.ts';
 import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx';
@@ -274,6 +275,11 @@ function RealAgentsPage({ step }: { readonly step: StepHost }): ReactNode {
   const Panel = useMemo(() => createAgentsPanel(must(flowClient, 'a client')), []);
   return <Panel step={step} />;
 }
+/** The real Permissions page (what the shell mounts), made for the flow's own client. */
+function RealPermissionsPage({ step }: { readonly step: StepHost }): ReactNode {
+  const Panel = useMemo(() => createPermissionsPanel(must(flowClient, 'a client'), { recheckMs: 20 }), []);
+  return <Panel step={step} />;
+}
 /** Another reader of the machine's scan, as the Settings import is: it reads the machine afresh (`refresh`). */
 function ScanReaderPage({ step }: { readonly step: StepHost }): ReactNode {
   useScan(must(flowClient, 'a client'), { run: 'settings-import', refresh: true });
@@ -299,6 +305,7 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
   'claude-code.installed': step => <ReadyPage step={step} />,
   'codex.installed': step => <ReadyPage step={step} />,
   'onboarding.appearance': step => <ReadyPage step={step} />,
+  'onboarding.permissions': step => <RealPermissionsPage step={step} />,
   'fake-pack.welcome': step => <WelcomePage step={step} />,
   'fake-pack.choose': step => <ChoosePage step={step} />,
   'fake-pack.finish': step => <FinishPage step={step} />,
@@ -341,6 +348,7 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
  */
 const DRAWN_BY: Readonly<Record<string, string>> = {
   'onboarding.agents': 'agents-step',
+  'onboarding.permissions': 'agents-step',
   'fake-pack.scan-reader': 'step',
 };
 
@@ -391,7 +399,9 @@ function setup(options: {
     readonly available?: boolean;
   }[];
   /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
-  readonly configFiles?: Readonly<Record<string, string | null>>;
+  readonly configFiles?: Record<string, string | null>;
+  /** File names whose write the machine refuses (403). */
+  readonly refusePut?: Set<string>;
   /** Holds a daemon answer until the returned promise settles (the test releases it). */
   readonly gate?: (state: string, step: string) => Promise<void> | undefined;
 }) {
@@ -445,7 +455,18 @@ function setup(options: {
           const path = (request as { query?: { path: string } } | undefined)?.query?.path ?? '';
           const text = options.configFiles?.[path];
           if (text === null) throw new Error('This machine did not answer.');
+          // Test values: `HANG` never answers, `PEND` is a file with a change that waits, `BAD` is a file that does not check.
+          if (text === 'HANG') return new Promise(() => undefined);
+          if (text?.startsWith('PEND')) return { text: 'permissionMode: skip\n', etag: 'e1', state: 'pending' };
+          if (text?.startsWith('BAD'))
+            return { text: 'permissionMode: auto\nbogus: 1\n', etag: 'e1', state: 'invalid' };
           return { text: text ?? '', etag: 'e1', absolutePath: `/fy/config/${path}` };
+        }
+        if (route === 'PUT /v1/config/file') {
+          const body = (request as unknown as { body: { path: string; text: string } }).body;
+          if (options.refusePut?.has(body.path) === true) throw Object.assign(new Error('no'), { status: 403 });
+          (options.configFiles as Record<string, string | null>)[body.path] = body.text;
+          return { outcome: 'applied' };
         }
         if (route === 'GET /v1/onboarding') {
           reads.push({ daemon: machine.id, init: request });
@@ -2488,5 +2509,173 @@ describe('the closing page after the Permissions question was left unanswered', 
     await toEnd();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
     expect(rowWords()).toBe('Could not read what applies for Claude Code.');
+    // Nothing in effect is known, so the row carries no tick.
+    expect(
+      view.container.querySelector('[data-defaults-row="onboarding.permissions"]')?.getAttribute('data-defaults-state'),
+    ).toBe('later');
+  });
+
+  it('carries the tick only when every tool is in effect', async () => {
+    view = await mount(left({ 'harness-claude-code.yaml': 'permissionMode: auto\n' }).tree);
+    await toEnd();
+    expect(
+      view.container.querySelector('[data-defaults-row="onboarding.permissions"]')?.getAttribute('data-defaults-state'),
+    ).toBe('set');
+  });
+});
+
+/**
+ * PERMISSIONS THROUGH THE REAL FLOW (the reviewers' probes J, M, N, O, Q as tests): the real Permissions page and the real closing page over
+ * a fake machine whose files can refuse a write, hang, or not check. What counts is what the person sees and what the machine records.
+ */
+describe('Permissions through the real flow: time and the last answer', () => {
+  const CL = { key: 'claude-code', label: 'Claude Code', install: { found: true as const, version: '2.1.0' } };
+  const CX = { key: 'codex', label: 'Codex', install: { found: true as const, version: '1.0.0' } };
+  const row = (): string | null =>
+    view?.container.querySelector('[data-defaults-row="onboarding.permissions"] .fy-end__note')?.textContent ?? null;
+  const atEnd = (): boolean => view?.container.querySelector('[data-flow-end]') !== null;
+  const states = (run: ReturnType<typeof setup>): string[] =>
+    run.answers.filter(answer => answer.step === 'permissions').map(answer => answer.state);
+  const pick = (mode: string) => press(`input[value="${mode}"]`);
+  const toEnd = async (): Promise<void> => {
+    for (let round = 0; round < 8 && !atEnd(); round += 1) {
+      await next();
+      await later(300);
+    }
+  };
+  const begin = async (
+    files: Record<string, string | null>,
+    harnesses: readonly unknown[],
+    extra: { readonly refusePut?: Set<string> } = {},
+    agents = false,
+  ): Promise<ReturnType<typeof setup>> => {
+    const base = fakeDaemon(A, 'Studio');
+    const steps = base.steps.map(step => ({ ...step, state: 'done' as const }));
+    const make = (id: string, order: number) => ({
+      plugin: 'onboarding',
+      id,
+      title: id,
+      order,
+      side: 'daemon' as const,
+      group: 'This machine',
+      stepHost: true as const,
+      state: 'pending' as const,
+    });
+    const run = setup({
+      machines: [
+        {
+          ...base,
+          steps: [...steps, ...(agents ? [make('agents', 2)] : []), make('permissions', 6)],
+          harnesses,
+        } as unknown as Machine,
+      ],
+      configFiles: files,
+      ...extra,
+    });
+    view = await mount(run.tree);
+    await later(500);
+    return run;
+  };
+
+  it('J: a tool whose install fact has not arrived is never "no tools": the question waits, Next is off, and the cover says Decide later (recorded later, never skipped)', async () => {
+    const run = await begin({ 'harness-claude-code.yaml': '' }, [{ key: 'claude-code', label: 'Claude Code' }]);
+    expect(pageKey()).toBe('onboarding.permissions');
+    expect(view?.container.querySelector('[data-permissions-defaults]')).toBeNull();
+    expect(view?.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(true);
+    expect(states(run)).toEqual([]);
+    await later(10_500);
+    const way = must(view?.container.querySelector<HTMLButtonElement>('[data-flow-skip]'), 'the cover way out');
+    expect(way.textContent).toBe('Decide later');
+    await press('[data-flow-skip]');
+    await later(300);
+    expect(states(run)).toEqual(['later']);
+  });
+
+  it('M: done for one tool, then a second is added and its file does not check: the record becomes LATER, with a row that says so', async () => {
+    const files: Record<string, string | null> = { 'harness-claude-code.yaml': '', 'harness-codex.yaml': '' };
+    const run = await begin(files, [CL, CX], {}, true);
+    await press('input[value="codex"], [data-agent="codex"] input');
+    await next();
+    await later(500);
+    await pick('auto');
+    await next();
+    await later(300);
+    expect(states(run)).toEqual(['done']);
+    for (let n = 0; n < 4 && pageKey() !== 'onboarding.agents'; n += 1) {
+      await press('[data-step-back]');
+      await later(300);
+    }
+    files['harness-codex.yaml'] = 'BAD';
+    await press('input[value="codex"], [data-agent="codex"] input');
+    await next();
+    await later(500);
+    await pick('auto');
+    await next();
+    await later(300);
+    await next();
+    await later(300);
+    await toEnd();
+    expect(states(run).at(-1)).toBe('later');
+    expect(row()).toContain('Could not read what applies for Codex.');
+    expect(
+      view?.container
+        .querySelector('[data-defaults-row="onboarding.permissions"]')
+        ?.getAttribute('data-defaults-state'),
+    ).toBe('later');
+  });
+
+  it('Q: done for one tool, then a second tool refuses the write: LATER replaces done, and the row says what applies', async () => {
+    const files: Record<string, string | null> = { 'harness-claude-code.yaml': '', 'harness-codex.yaml': '' };
+    const run = await begin(files, [CL, CX], { refusePut: new Set(['harness-codex.yaml']) }, true);
+    await press('input[value="codex"]');
+    await next();
+    await later(500);
+    await pick('auto');
+    await next();
+    await later(300);
+    for (let n = 0; n < 4 && pageKey() !== 'onboarding.agents'; n += 1) {
+      await press('[data-step-back]');
+      await later(300);
+    }
+    await press('input[value="codex"]');
+    await next();
+    await later(500);
+    await pick('auto');
+    await next();
+    await later(300);
+    await next();
+    await later(300);
+    await toEnd();
+    expect(states(run).at(-1)).toBe('later');
+    expect(row()).toContain('Codex acts without asking.');
+  });
+
+  it('N: the closing row never keeps an old reading while a new one is taken; a read that does not come is said', async () => {
+    const files: Record<string, string | null> = { 'harness-claude-code.yaml': '', 'harness-codex.yaml': '' };
+    const run = await begin(files, [CL, CX], { refusePut: new Set(['harness-codex.yaml']) });
+    await pick('auto');
+    await next();
+    await later(300);
+    await next();
+    await later(300);
+    await toEnd();
+    expect(row()).toBe('Claude Code stays within limits. Codex acts without asking.');
+    for (let n = 0; n < 8 && pageKey() !== 'onboarding.permissions'; n += 1) {
+      await press('[data-step-back]');
+      await later(300);
+    }
+    files['harness-codex.yaml'] = 'BAD';
+    await pick('skip');
+    await next();
+    await later(300);
+    await next();
+    await later(300);
+    files['harness-claude-code.yaml'] = 'HANG';
+    await toEnd();
+    await later(3000);
+    expect(row()).toBe('Checking what applies…');
+    await later(8000);
+    expect(row()).toBe('Could not read what applies.');
+    expect(states(run).at(-1)).toBe('later');
   });
 });

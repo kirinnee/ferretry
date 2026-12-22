@@ -10,7 +10,8 @@ import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { readStandingNow } from '../permissions/permissions-panel.tsx';
+import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
+import { readStandingWithin } from '../permissions/permissions-panel.tsx';
 import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
@@ -31,6 +32,8 @@ function resetScroll(from: HTMLElement | null): void {
 
 /** The plugin whose last page is project setup: its step memory says where the end page goes on. */
 const PROJECTS_PLUGIN = 'projects';
+/** How long the closing page waits for the permission files to be read before it says it could not. */
+const STANDING_WAIT_MS = 10_000;
 
 export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
   return function SetupFlow(_props: ScreenProps): ReactNode {
@@ -54,11 +57,13 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         step.id === 'permissions' &&
         (step.state === 'later' || step.state === 'pending'),
     );
-    const [standing, setStanding] = useState<string | undefined>(undefined);
+    const [standing, setStanding] = useState<StandingRow | undefined>(undefined);
     useEffect(() => {
       if (flow.at !== END || !left) return;
       let current = true;
-      void readStandingNow(client).then(words => current && setStanding(words));
+      // An earlier reading is never left standing while a new one is taken; a daemon that does not answer is said after 10 s.
+      setStanding(CHECKING);
+      void readStandingWithin(client, STANDING_WAIT_MS).then(row => current && setStanding(row));
       return () => {
         current = false;
       };

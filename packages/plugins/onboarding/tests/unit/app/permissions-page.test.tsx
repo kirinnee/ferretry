@@ -13,7 +13,7 @@ import {
   PermissionsPage,
   type ReadFile,
 } from '../../../app/features/permissions/permissions-page.tsx';
-import { GoOnLater, HeldSave } from '../../../app/features/setup-flow/held-save.ts';
+import { GoOnLater, HeldSave, RetryOrLater } from '../../../app/features/setup-flow/held-save.ts';
 
 ensureDom();
 
@@ -315,6 +315,91 @@ describe('Next: write what is not in effect, read everything again, say only wha
     expect((first as Error).message).toContain('Codex is set.');
     expect(writes.map(write => write.file)).toEqual([CODEX]);
     expect(root().textContent).toContain('Change this at the machine: /fy/config/harness-claude-code.yaml');
+  });
+});
+
+describe('time: the page speaks only from a read that is there', () => {
+  it('RULE 1: while Try again reads the files, Next is OFF and the footer is not left as it was', async () => {
+    const world = machine({});
+    world.reads.failing.add(CLAUDE);
+    await mountPage(world.files, BOTH);
+    await choose('auto');
+    expect(nextIsOff()).toBe(false);
+    const retry = must(root().querySelector<HTMLButtonElement>('[data-permissions-retry]'), 'Try again');
+    world.reads.failing.delete(CLAUDE);
+    let release: (value: ReadFile) => void = () => undefined;
+    const slow: PermissionsFiles = {
+      ...world.files,
+      read: () => new Promise<ReadFile>(resolve => (release = resolve)),
+    };
+    (world.files as { read: PermissionsFiles['read'] }).read = slow.read;
+    await interact(async () => retry.click());
+    expect(nextIsOff()).toBe(true);
+    expect(await pressNext()).toBe('went'); // nothing registered while it reads: a press cannot save or record anything
+    expect(remembered.permissionAnswer).toBeUndefined();
+    await interact(async () => release(file('')));
+  });
+
+  it('RULE 2: while the save reads the files again nothing old is drawn: "Checking what applies…" stands where the lines were', async () => {
+    const world = machine({ [CLAUDE]: file('permissionMode: auto\n'), [CODEX]: file('permissionMode: auto\n') });
+    await mountPage(world.files, BOTH);
+    expect(root().querySelector('[data-permissions-tool="claude-code"]')?.textContent).toBe(
+      'Claude Code stays within limits.',
+    );
+    await choose('skip');
+    // The read AFTER the write is held open: the old lines must not stay on screen as if they were current.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const realRead = world.files.read;
+    let reads = 0;
+    (world.files as { read: PermissionsFiles['read'] }).read = async name => {
+      reads += 1;
+      if (reads > 2) await gate;
+      return realRead(name);
+    };
+    const pending = Promise.resolve(held.save?.()).catch(() => undefined);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+    expect(root().querySelector('[data-permissions-checking]')).not.toBeNull();
+    expect(root().querySelector('[data-permissions-tool]')).toBeNull();
+    await interact(async () => {
+      release();
+      await pending;
+    });
+    expect(root().querySelector('[data-permissions-checking]')).toBeNull();
+  });
+
+  it('RULE 4: the same pick failing the same way twice offers "Decide later"; a different failure or a success starts again', async () => {
+    const { files, behave } = machine({}, { [CODEX]: 'error' });
+    await mountPage(files, coveredBy(['codex']));
+    await choose('auto');
+    const first = await pressNext();
+    expect(first).toBeInstanceOf(Error);
+    expect(first).not.toBeInstanceOf(RetryOrLater);
+    const second = await pressNext();
+    expect(second).toBeInstanceOf(RetryOrLater);
+    // The daemon is well again: the next Next goes on, recorded done.
+    delete behave[CODEX];
+    expect(await pressNext()).toBe('went');
+    expect(remembered.permissionAnswer).toBe('auto');
+  });
+
+  it('a cancelled passkey is retried, not gone on from: the next Next asks again', async () => {
+    const texts: Record<string, ReadFile> = {};
+    let refuse = true;
+    const files: PermissionsFiles = {
+      read: async name => texts[name] ?? file(''),
+      write: async (name, text, etag) => {
+        if (refuse) throw new FileRefused('you did not confirm with your passkey', true);
+        texts[name] = file(text, { etag: `${etag}+` });
+        return 'applied';
+      },
+    };
+    await mountPage(files, coveredBy(['codex']));
+    await choose('auto');
+    expect(await pressNext()).toBeInstanceOf(Error);
+    expect(await pressNext()).not.toBeInstanceOf(GoOnLater);
+    refuse = false;
+    expect(await pressNext()).toBe('went');
   });
 });
 

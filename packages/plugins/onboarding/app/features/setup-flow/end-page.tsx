@@ -16,6 +16,7 @@ import type { Unsaved } from './use-setup-flow.ts';
 import { type ReactNode, useMemo } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import type { RuntimesRead } from './runtimes-made.ts';
+import type { StandingRow } from '../permissions/permissions-model.ts';
 import { DefaultsSummary } from './defaults-summary.tsx';
 import { leftToFinish, SetupSummary } from './setup-summary.tsx';
 import { RouterLink } from '../../views/steps-screen.tsx';
@@ -61,7 +62,7 @@ export function EndPage({
   /** Where the machine's runtime check stands: until it has answered (or when it could not), the heading claims nothing. */
   readonly runtimesRead?: RuntimesRead;
   /** What the permission files say now, when the Permissions question was left unanswered (read by the flow, never assumed). */
-  readonly permissionsStanding?: string | undefined;
+  readonly permissionsStanding?: StandingRow | undefined;
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();

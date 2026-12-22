@@ -1,11 +1,19 @@
 /** The `onboarding.step` panel of the "Permissions" page, made for one machine's client (drawn by the setup flow). */
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { defaultPick, type Harness, segmentsOf } from '../agents/agents-model.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
-import { coveredBy, standingLine, standingOf, UNREAD } from './permissions-model.ts';
+import {
+  coveredBy,
+  factsPending,
+  rowOf,
+  type StandingRow,
+  standingOf,
+  UNREAD,
+  UNREADABLE,
+} from './permissions-model.ts';
 import { FileRefused, type PermissionsFiles, PermissionsPage, type ReadFile } from './permissions-page.tsx';
 
 const READ = 'GET /v1/config/file' as const;
@@ -23,8 +31,11 @@ const FileSchema = z.looseObject({
 const WroteSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
 
 /** The failure fields a shell client puts on what it throws (\`DaemonCallError\`): read structurally, never by class. */
-const failureOf = (cause: unknown): { readonly status?: number; readonly carrier?: boolean } =>
-  typeof cause === 'object' && cause !== null ? (cause as { status?: number; carrier?: boolean }) : {};
+const failureOf = (cause: unknown): { readonly status?: number; readonly carrier?: boolean; readonly code?: string } =>
+  typeof cause === 'object' && cause !== null ? (cause as { status?: number; carrier?: boolean; code?: string }) : {};
+
+/** The daemon asked for the passkey and the person did not confirm it: pressing Next again asks once more. */
+const STEP_UP_REQUIRED = 'step-up-required';
 
 /** An answer from the daemon that says no (not the carrier failing, not a file that moved): asking again changes nothing. */
 const refusal = (cause: unknown): boolean => {
@@ -34,11 +45,13 @@ const refusal = (cause: unknown): boolean => {
 
 /** Why the machine said no, in a sentence: a 403 is this device, anything else keeps the machine's own words. */
 const refusalWords = (cause: unknown): string =>
-  failureOf(cause).status === 403
-    ? 'this device may not change how your AI tools are set up'
-    : cause instanceof Error && cause.message.trim() !== ''
-      ? cause.message
-      : 'the machine refused it';
+  failureOf(cause).code === STEP_UP_REQUIRED
+    ? 'you did not confirm with your passkey'
+    : failureOf(cause).status === 403
+      ? 'this device may not change how your AI tools are set up'
+      : cause instanceof Error && cause.message.trim() !== ''
+        ? cause.message
+        : 'the machine refused it';
 
 export const filesOf = (client: PluginClient): PermissionsFiles => ({
   read: async (file): Promise<ReadFile> => {
@@ -59,7 +72,7 @@ export const filesOf = (client: PluginClient): PermissionsFiles => ({
         ? 'held'
         : 'applied';
     } catch (cause) {
-      if (refusal(cause)) throw new FileRefused(refusalWords(cause));
+      if (refusal(cause)) throw new FileRefused(refusalWords(cause), failureOf(cause).code === STEP_UP_REQUIRED);
       throw cause;
     }
   },
@@ -70,38 +83,55 @@ const readInstalled = async (client: PluginClient): Promise<readonly Harness[]> 
   (await endpointsClient(OnboardingEndpoints, client).view({ quiet: true })).harnesses ?? [];
 
 /**
- * What the covered tools' files say NOW, in words, for the closing page's row of a step left for later. A list that cannot be read or a
- * file that cannot be read says so: no answer is never shown as an answer.
+ * What the covered tools' files say NOW, for the closing page's row of a step left for later. A list or a file that cannot be read says
+ * so: no answer is never shown as an answer.
  */
-export async function readStandingNow(client: PluginClient): Promise<string> {
+async function readStandingNow(client: PluginClient): Promise<StandingRow> {
   let installed: readonly Harness[];
   try {
     installed = await readInstalled(client);
   } catch {
-    return 'Could not read what applies on this machine.';
+    return UNREADABLE;
   }
   const tools = coveredBy(installed.map(harness => harness.key));
-  if (tools.length === 0) return 'Could not read what applies on this machine.';
+  if (tools.length === 0) return UNREADABLE;
   const files = filesOf(client);
-  const lines = await Promise.all(
-    tools.map(async tool => {
-      try {
-        return standingLine(tool.label, standingOf(await files.read(tool.file)));
-      } catch {
-        return standingLine(tool.label, UNREAD);
-      }
-    }),
+  return rowOf(
+    await Promise.all(
+      tools.map(async tool => {
+        try {
+          return { label: tool.label, standing: standingOf(await files.read(tool.file)) };
+        } catch {
+          return { label: tool.label, standing: UNREAD };
+        }
+      }),
+    ),
   );
-  return lines.join(' ');
 }
+
+/** The same read, but a daemon that never answers is said after `ms`: the row never waits for ever. */
+export const readStandingWithin = (client: PluginClient, ms: number): Promise<StandingRow> =>
+  new Promise(resolve => {
+    const timer = setTimeout(() => resolve(UNREADABLE), ms);
+    void readStandingNow(client).then(row => {
+      clearTimeout(timer);
+      resolve(row);
+    });
+  });
 
 type Installed = readonly Harness[] | 'failed' | null;
 
-export function createPermissionsPanel(client: PluginClient) {
+/** How soon the list is asked again while a covered tool still has no install fact (the agents page does the same, once more shortly after). */
+const FACTS_RECHECK_MS = 1_500;
+
+export function createPermissionsPanel(client: PluginClient, options: { readonly recheckMs?: number } = {}) {
   const files = filesOf(client);
+  const recheckMs = options.recheckMs ?? FACTS_RECHECK_MS;
   return function PermissionsPanel({ step }: PanelProps): ReactNode {
     const [installed, setInstalled] = useState<Installed>(null);
     const [again, setAgain] = useState(0);
+    const host = useRef(step);
+    host.current = step;
     // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is how Try again asks for the list once more.
     useEffect(() => {
       let current = true;
@@ -115,21 +145,33 @@ export function createPermissionsPanel(client: PluginClient) {
     }, [again]);
     // The pick of "Which AI" (this run's memory), else the one that page ticks by default.
     const said = step?.segment.agentsOn;
+    const picked = typeof said === 'string';
+    // A covered tool whose install fact has not arrived and nothing picked in this run: the default pick cannot be told yet, so the
+    // question is not decided (never passed over as "no tools") and the list is asked again shortly after.
+    const waiting = installed !== null && installed !== 'failed' && !picked && factsPending(installed);
     const harnesses = useMemo(() => {
-      if (installed === null || installed === 'failed') return null;
-      const on =
-        typeof said === 'string'
-          ? said.split(',').filter(id => id !== '')
-          : segmentsOf(defaultPick(installed), [], installed).on;
+      if (installed === null || installed === 'failed' || waiting) return null;
+      const on = picked
+        ? said.split(',').filter(id => id !== '')
+        : segmentsOf(defaultPick(installed), [], installed).on;
       return coveredBy(on);
-    }, [installed, said]);
-    // The list failed: it is NOT "no tools" (that passes the page over); the page says so and offers Try again, and holds Next.
+    }, [installed, said, picked, waiting]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `installed` re-arms the timer after each read.
     useEffect(() => {
-      if (installed !== 'failed') return;
-      step?.ready();
-      step?.act?.({ label: 'Next', disabled: true, onClick: () => undefined });
-      return () => step?.act?.(null);
-    }, [installed, step]);
+      if (!waiting) return;
+      const timer = setTimeout(() => setAgain(count => count + 1), recheckMs);
+      return () => clearTimeout(timer);
+      // `installed` is a new list at every read, so each answer that still lacks the facts arms the next ask.
+    }, [waiting, installed]);
+    // Whenever the page is not drawn (reading the list, a failed list, facts still coming) Next is off and nothing else speaks; the
+    // footer is never left as it was. The failed list is shown (ready) so Try again can be pressed.
+    const holding = harnesses === null;
+    useEffect(() => {
+      if (!holding) return;
+      if (installed === 'failed') host.current?.ready();
+      host.current?.act?.({ label: 'Next', disabled: true, onClick: () => undefined });
+    }, [holding, installed]);
+    useEffect(() => () => host.current?.act?.(null), []);
     if (installed === 'failed')
       return (
         <p className="m-0 text-cell text-warn" role="alert" data-permissions-list-failed="">

@@ -5,6 +5,9 @@
 import { describe, expect, it } from 'bun:test';
 import {
   coveredBy,
+  factsPending,
+  rowLine,
+  rowOf,
   type FileFacts,
   type Item,
   modeOf,
@@ -184,5 +187,28 @@ describe('the words of the two choices', () => {
     expect(optionsOf(coveredBy(['codex']))[0]?.value).toBe(
       'Codex changes files in the project folder and can ask you for more.',
     );
+  });
+});
+
+describe('the closing row and the facts the page waits for', () => {
+  it('a change that waits says what applies meanwhile; a tick only when every tool is in effect', () => {
+    expect(rowLine('Codex', PENDING)).toBe('Codex waits for your OK. Until then the old setting applies.');
+    expect(rowOf([{ label: 'Codex', standing: ok('auto') }]).inEffect).toBe(true);
+    expect(rowOf([{ label: 'Codex', standing: PENDING }]).inEffect).toBe(false);
+    expect(rowOf([{ label: 'Codex', standing: INVALID }]).inEffect).toBe(false);
+    expect(rowOf([]).inEffect).toBe(false);
+  });
+
+  it('a covered tool with no install fact is pending; a tool the page does not cover never holds it up', () => {
+    expect(factsPending([{ key: 'claude-code' }])).toBe(true);
+    expect(factsPending([{ key: 'claude-code', install: { found: true } }, { key: 'codex' }])).toBe(true);
+    expect(
+      factsPending([
+        { key: 'claude-code', install: { found: false } },
+        { key: 'codex', install: { found: true } },
+      ]),
+    ).toBe(false);
+    expect(factsPending([{ key: 'some-other-tool' }])).toBe(false);
+    expect(factsPending([])).toBe(false);
   });
 });

@@ -59,6 +59,7 @@ import {
   END,
   isAnsweredBefore,
   isOffer,
+  lastAnswerWins,
   markNotNeeded,
   passedOver,
   passesOffer,
@@ -399,7 +400,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const answer = useCallback(
     (step: FlowStep, how: HowAnswered): void => {
       const before = answeredNow.current.get(step.key);
-      if (before === how || (before !== undefined && before !== 'later')) return;
+      if (before === how || (before !== undefined && before !== 'later' && !lastAnswerWins(step.key))) return;
       answeredNow.current.set(step.key, how);
       record(step, how);
     },

@@ -16,3 +16,11 @@ export class GoOnLater extends Error {
     super('Go on, left for later.');
   }
 }
+
+/**
+ * A save that failed the same way twice for the same pick: the frame says it as a failure (red, as ever) and offers "Decide later"
+ * beside it, which leaves the page recorded LATER. Nobody is stuck behind a daemon that answers but can never write.
+ */
+export class RetryOrLater extends Error {
+  override readonly name = 'RetryOrLater';
+}

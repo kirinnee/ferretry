@@ -199,3 +199,28 @@ export const standingLine = (label: string, standing: Standing): string =>
     : standing.state === 'pending'
       ? `${label} waits for your OK.`
       : `Could not read what applies for ${label}.`;
+
+/** What the closing page says about one tool; a change that waits adds what applies meanwhile (the file route gives no mode for it). */
+export const rowLine = (label: string, standing: Standing): string =>
+  standing.state === 'pending'
+    ? `${label} waits for your OK. Until then the old setting applies.`
+    : standingLine(label, standing);
+
+/** The closing row of a step left for later: its words, and whether EVERY tool is in effect (only then it carries a tick). */
+export interface StandingRow {
+  readonly words: string;
+  readonly inEffect: boolean;
+}
+/** Until the read is there, and when it did not come: never an old answer, never an invented one. */
+export const CHECKING: StandingRow = { words: 'Checking what applies…', inEffect: false };
+export const UNREADABLE: StandingRow = { words: 'Could not read what applies.', inEffect: false };
+export const rowOf = (lines: readonly { readonly label: string; readonly standing: Standing }[]): StandingRow => ({
+  words: lines.map(line => rowLine(line.label, line.standing)).join(' '),
+  inEffect: lines.length > 0 && lines.every(line => line.standing.state === 'ok'),
+});
+
+/** A covered tool whose install fact has not arrived yet (the facts are held in memory: the first read after a restart has none). */
+export const factsPending = (listed: readonly { readonly key: string; readonly install?: unknown }[]): boolean =>
+  coveredBy(listed.map(entry => entry.key)).some(
+    tool => listed.find(entry => entry.key === tool.key)?.install === undefined,
+  );
