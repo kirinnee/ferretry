@@ -75,7 +75,10 @@ let echo: { readonly header: string | null; readonly body: string } | undefined;
 async function opened(attributes = PASSWORD, place = 'main', icon = false, origin = ORIGIN) {
   const url = `${origin}/?attributes=${encodeURIComponent(attributes)}&place=${place}&case=${++fixtureId}${icon ? '&icon=1' : ''}`;
   pageId = (await client.newPage({ url })).actedPageId;
-  const raw = context.pages().find(page => page.url() === url);
+  // The worker opened it over its own connection; this one hears of the page a moment later.
+  const found = () => context.pages().find(page => page.url() === url);
+  for (const until = Date.now() + 5_000; found() === undefined && Date.now() < until; ) await Bun.sleep(10);
+  const raw = found();
   if (!raw) throw new Error('Chromium did not expose the fixture page');
   await raw.bringToFront();
   const document = place === 'iframe' || place === 'cross' ? raw.frameLocator('iframe') : raw;

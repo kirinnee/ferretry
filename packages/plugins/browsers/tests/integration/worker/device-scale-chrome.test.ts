@@ -27,6 +27,8 @@ const THROTTLE = Math.max(1, Number(process.env.DSC_CPU_THROTTLE ?? 1) || 1);
 const WAIT_MS = 10_000;
 /** Quiet for this long means the chain is over: it is longer than the one-second confirmation of a sharp picture. */
 const QUIET_MS = 1_300;
+/** Quiet longer than a guarded page's last look (`SHARP_RECONCILE_MS`, 2 s) before its idle time is judged. */
+const GUARDED_QUIET_MS = 2_500;
 /** Nightly: every timing offset and every lateness. The blocking run takes the ones on each side of the settle time and the middle lateness. */
 const FULL = process.env.FY_TEST_FULL === '1';
 /** How long an idle page is watched for a shot or a frame: past the product's longest timer (2 s, SHARP_RECONCILE_MS). */
@@ -759,7 +761,7 @@ describe('a screen that watches the page sharply', () => {
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
         try {
           await seen.base.next(each => scaleOf(each) === scale, 'guarded first picture', 0);
-          await quiet(seen, QUIET_MS, 20_000);
+          await quiet(seen, GUARDED_QUIET_MS, 20_000);
           const frames = seen.arrivals.length;
           const shots = wire.state.shots;
           await Bun.sleep(IDLE_MS);
@@ -879,7 +881,7 @@ describe('a screen that watches the page sharply', () => {
       await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
       try {
         await seen.base.next(each => scaleOf(each) === scale, 'initial guarded picture with delayed redraws', 0);
-        await quiet(seen, QUIET_MS, 20_000);
+        await quiet(seen, GUARDED_QUIET_MS, 20_000);
         const frames = seen.arrivals.length,
           shots = wire.state.shots;
         await Bun.sleep(IDLE_MS);
@@ -912,7 +914,7 @@ describe('a screen that watches the page sharply', () => {
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
         try {
           await seen.base.next(each => scaleOf(each) === scale, 'first picture', 0);
-          await quiet(seen, 2_500 + late * 2, 12_000);
+          await quiet(seen, GUARDED_QUIET_MS + late * 2, 12_000);
           const frames = seen.arrivals.length,
             shots = wire.state.shots;
           await Bun.sleep(3_000);
