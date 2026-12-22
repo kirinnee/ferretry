@@ -20,6 +20,7 @@ import {
   costHeadline,
   costRows,
   dearestTurns,
+  backgroundFailures,
   durationHeadline,
   spanKey,
   timeRows,
@@ -179,6 +180,7 @@ export function TimePanel({
           ) : null}
           <Section title="Where it went">
             <WhereItWent
+              elsewhere={backgroundFailures(analysis, rows)}
               chosen={chosen}
               onChoose={setChosen}
               rows={rows}

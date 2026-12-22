@@ -688,6 +688,40 @@ describe('a Codex command left running goes beside, followed by all its handles'
     );
   });
 
+  test('every failure is marked exactly once: on its row beside when it was put there, else on the main span that heard it', () => {
+    const marks = (events: ContextEvent[]): number => {
+      const state = finish(fold(events));
+      return (
+        state.spans.filter(span => span.failed === true).length +
+        state.closedBeside.filter(row => row.failed === true).length
+      );
+    };
+    // a failed poll of a command we do not know: its own main span
+    const unknown = finish(fold(poll(new Scenario().person(0), 10, 'p1', 'zz', { ended: { failed: true } }).events));
+    expect(unknown.spans.filter(span => span.failed === true)).toHaveLength(1);
+    // a failed result of a call naming no poll that carries a handle a row holds (a poll through a variable): that row
+    const variable = finish(
+      fold(
+        started('s1').call(10, 'c2', 'exec', { command: 'git' }).result(12, 'c2', { running: 's1', exitFailed: true })
+          .events,
+      ),
+    );
+    expect(variable.spans.filter(span => span.failed === true)).toHaveLength(0);
+    expect(variable.closedBeside.filter(row => row.failed === true)).toHaveLength(1);
+    // a failed poll of a known command: the row, not also the poll
+    expect(marks(poll(started('s1'), 10, 'p1', 's1', { ended: { failed: true } }).events)).toBe(1);
+    // five failed commands and three failed polls of unknown ones are eight marks
+    const s = new Scenario().person(0);
+    for (let n = 0; n < 5; n += 1) {
+      s.call(2 * n, `c${String(n)}`, 'exec', { command: 'build' }).result(2 * n, `c${String(n)}`, {
+        running: `k${String(n)}`,
+      });
+      poll(s, 2 * n + 1, `p${String(n)}`, `k${String(n)}`, { ended: { failed: true } });
+    }
+    for (let n = 0; n < 3; n += 1) poll(s, 20 + n * 2, `u${String(n)}`, `zz${String(n)}`, { ended: { failed: true } });
+    expect(marks(s.events)).toBe(8);
+  });
+
   test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
     const many = Array.from({ length: 40 }, (_, n) => `h${String(n)}`);
     const one = fold(started('h0', many.slice(1)).events);
@@ -771,6 +805,14 @@ describe('handles that move, multiply and never end', () => {
         expect(span.from, where).toBe((done.spans[index] as Span).to);
       expect(totalMs(done), where).toBe(wallOf(done));
       for (const row of done.closedBeside) expect(row.to, where).toBeGreaterThanOrEqual(row.from);
+      const failedResults = s.events.filter(
+        event =>
+          event.kind === 'tool-result' && (event.isError || event.ended?.failed === true || event.exitFailed === true),
+      ).length;
+      const marked =
+        done.spans.filter(span => span.failed === true).length +
+        done.closedBeside.filter(row => row.failed === true).length;
+      expect(marked, where).toBeLessThanOrEqual(failedResults);
       // the next person closes whatever never ended: nothing stays open for ever
       const after = fold([
         ...s.events,

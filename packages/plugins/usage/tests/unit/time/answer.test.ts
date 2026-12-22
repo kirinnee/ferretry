@@ -5,7 +5,9 @@ import { err, ok } from '@ferretry/std';
 import { TimeAnalysisSchema, TIME_LIMITS } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
+import { CONTEXT_LIMITS } from '../../../daemon/lib/context/analyzer.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
+import { foldSpans, type Span } from '../../../daemon/lib/time/spans.ts';
 import { estimatedTimeBytes, TIME_CACHE_LIMITS, TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { emptyTime, foldTime } from '../../../daemon/lib/time/fold.ts';
 import { CATALOG, T0 } from '../../support/context-fixtures.ts';
@@ -356,5 +358,178 @@ describe('the cache', () => {
     const state = emptyTime();
     foldTime(state, []);
     expect(state.startedAt).toBeUndefined();
+  });
+});
+
+describe('an answer at the edges of what one read may do', () => {
+  type Ask = { from?: number; validateOnly?: boolean };
+  const pageOf = (over: {
+    from: number;
+    end: number;
+    size: number;
+    spendFromOffset?: number;
+    events?: readonly ContextEvent[];
+  }) => ({ v: 1, spendFromOffset: 0, file: 'file-1', checkpoint: 'c', events: [], ...over }) as ContextEventPage;
+  const over = (
+    events: (
+      ferret: string,
+      options?: Ask,
+    ) => Promise<ReturnType<typeof ok<ContextEventPage>> | ReturnType<typeof err<{ code: string; message: string }>>>,
+    get: () => Promise<FerretSummary | undefined> = async () => summary('stopped'),
+    cache = new TimeFoldCache(),
+  ) =>
+    new TimeAnalyzer({
+      events: events as never,
+      costs: {
+        read: async () => {
+          throw new Error('no cost');
+        },
+      },
+      cache,
+      get,
+      rates: async () => CATALOG,
+      nowMs: () => T0 + 10_000_000,
+      yieldToLoop: async () => undefined,
+    });
+  const first = new Scenario().person(0).reply(2).events;
+  const whole = new Scenario().person(0).reply(2).person(50).events;
+
+  test('starts over from the top when the transcript file was replaced under its offsets, once', async () => {
+    const asked: number[] = [];
+    const analyzer = over(async (_ferret, options = {}) => {
+      asked.push(options.from ?? 0);
+      if (asked.length === 1) return ok(pageOf({ from: 0, end: 100, size: 200, events: first }));
+      if (asked.length === 2) return err({ code: 'log_cursor_stale', message: 'replaced' });
+      return ok(pageOf({ from: 0, end: 200, size: 200, events: whole }));
+    });
+    const answer = await analyzer.analyze(lead, {});
+    expect(asked).toEqual([0, 100, 0]);
+    expect(answer.wallMs).toBe(50_000);
+    expect(answer.cut).not.toContain('time');
+  });
+
+  test('starts over when the transcript is no longer the same owner’s, instead of adding one ferret’s time to another’s', async () => {
+    const asked: number[] = [];
+    let owner = 0;
+    const cache = new TimeFoldCache();
+    const analyzer = over(
+      async (_ferret, options = {}) => {
+        const from = options.from ?? 0;
+        asked.push(from);
+        if (owner === 0) return ok(pageOf({ from: 0, end: 100, size: 100, events: first }));
+        return from === 0
+          ? ok(pageOf({ from: 0, end: 200, size: 200, spendFromOffset: 5, events: whole }))
+          : ok(pageOf({ from, end: from, size: 100, spendFromOffset: 5 }));
+      },
+      undefined,
+      cache,
+    );
+    await analyzer.analyze(lead, {});
+    owner = 1;
+    const answer = await analyzer.analyze(lead, {});
+    expect(asked).toEqual([0, 100, 0]);
+    expect(answer.wallMs).toBe(50_000);
+  });
+
+  test('stops at the read limit with a probe, says the time is cut, and keeps what it read for the next request', async () => {
+    const cache = new TimeFoldCache();
+    const probes: (boolean | undefined)[] = [];
+    const analyzer = over(
+      async (_ferret, options = {}) => {
+        probes.push(options.validateOnly);
+        const from = options.from ?? 0;
+        return ok(
+          from === 0
+            ? pageOf({ from: 0, end: CONTEXT_LIMITS.readBytes + 1, size: 3 * CONTEXT_LIMITS.readBytes, events: first })
+            : pageOf({ from, end: from, size: 3 * CONTEXT_LIMITS.readBytes }),
+        );
+      },
+      undefined,
+      cache,
+    );
+    const answer = await analyzer.analyze(lead, {});
+    expect(probes).toEqual([undefined, true]);
+    expect(answer).toMatchObject({ status: 'partial', note: expect.stringContaining('read limit') });
+    expect(answer.cut).toContain('time');
+    expect(cache.get(lead)?.offset).toBe(CONTEXT_LIMITS.readBytes + 1);
+  });
+
+  test('tells a request that comes when the daemon is already reading its limit that it is busy, and frees the place afterwards', async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const analyzer = over(
+      async () => ok(pageOf({ from: 0, end: 100, size: 100, events: first })),
+      async () => {
+        await held;
+        return summary('stopped');
+      },
+    );
+    const running = Array.from({ length: CONTEXT_LIMITS.analyses }, (_, n) =>
+      analyzer.analyze(`r${String(n)}` as FerretId, {}),
+    );
+    await expect(analyzer.analyze('one-too-many' as FerretId, {})).rejects.toMatchObject({
+      status: 429,
+      code: 'time_busy',
+    });
+    release();
+    await Promise.all(running);
+    expect((await analyzer.analyze(lead, {})).status).not.toBe('unreadable');
+  });
+
+  test('a ferret that is gone is not found, and what was kept of it is forgotten', async () => {
+    const cache = new TimeFoldCache();
+    cache.set(lead, emptyTime());
+    const analyzer = over(
+      async () => ok(pageOf({ from: 0, end: 0, size: 0 })),
+      async () => undefined,
+      cache,
+    );
+    await expect(analyzer.analyze(lead, {})).rejects.toMatchObject({ status: 404, code: 'not_found' });
+    expect(cache.get(lead)).toBeUndefined();
+  });
+
+  test('lists a command left running beside the ferret in its own row, with whether its end was recorded', async () => {
+    const events = new Scenario()
+      .person(0)
+      .call(3, 'bg', 'Bash', { command: 'build' })
+      .result(4, 'bg', { background: 'h1' })
+      .reply(6)
+      .person(90, 'harness', { ended: { task: 'h1', failed: true } })
+      .reply(92).events;
+    const ended = await rig(events).analyzer.analyze(lead, {});
+    expect(ended.beside).toEqual([
+      expect.objectContaining({ kind: 'build', endKnown: true, failed: true, from: 3_000, to: 90_000 }),
+    ]);
+    const open = await rig(events.slice(0, 4)).analyzer.analyze(lead, {});
+    expect(open.beside).toEqual([expect.objectContaining({ endKnown: false })]);
+    expect(open.besideTotal).toBe(1);
+  });
+});
+
+describe('the cache and the span folding, on their own', () => {
+  test('counts the bytes it holds, and gives them back when a ferret leaves', () => {
+    const cache = new TimeFoldCache();
+    const fold = emptyTime();
+    cache.set('a', fold);
+    expect(cache.bytes).toBe(estimatedTimeBytes(fold));
+    cache.remove('a');
+    expect(cache.bytes).toBe(0);
+  });
+
+  test('joins a span narrower than the minimum into its neighbour of the same kind, and keeps what is wide or different', () => {
+    const span = (kind: Span['kind'], from: number, to: number): Span => ({ kind, waiting: false, from, to });
+    const folded = foldSpans(
+      [span('model', 0, 1), span('model', 1, 2), span('build', 2, 500), span('model', 500, 900)],
+      10,
+      100,
+      false,
+    );
+    expect(folded.map(each => [each.kind, each.from, each.to])).toEqual([
+      ['model', 0, 2],
+      ['build', 2, 500],
+      ['model', 500, 900],
+    ]);
   });
 });

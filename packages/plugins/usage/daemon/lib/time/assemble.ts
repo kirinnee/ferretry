@@ -39,11 +39,12 @@ const toSpan = (span: Span, startedAt: number): TimeSpan => ({
   ...(span.offset === undefined ? {} : { offset: span.offset }),
 });
 
-/** The part of `span` inside [from, to) (absolute times), or none. */
-const clipped = (span: Span, from: number, to: number): Span | undefined =>
-  span.to <= from || span.from >= to
-    ? undefined
-    : { ...span, from: Math.max(span.from, from), to: Math.min(span.to, to) };
+/** The part of `span` inside [from, to) (absolute times); the caller has already kept only spans that touch it. */
+const clipped = (span: Span, from: number, to: number): Span => ({
+  ...span,
+  from: Math.max(span.from, from),
+  to: Math.min(span.to, to),
+});
 
 function besideOf(row: BesideRow, startedAt: number): TimeBeside {
   return {
@@ -127,7 +128,6 @@ export function assembleTime(input: {
       ? fold.totals
       : touching.reduce<Record<string, number>>((sum, span) => {
           const part = clipped(span, base + from, base + to);
-          if (part === undefined) return sum;
           const key = `${part.kind}|${part.waiting ? 1 : 0}`;
           sum[key] = (sum[key] ?? 0) + (part.to - part.from);
           return sum;
