@@ -132,43 +132,35 @@
       "name": "shard-3",
       "job": "a",
       "prefixes": [
-        "packages/cli/tests/integration/terminal/",
-        "packages/plugins/board/tests/integration/app/work-prose.visual.test.ts",
-        "packages/plugins/copilot/",
-        "packages/plugins/devices/",
-        "packages/plugins/logins/",
-        "packages/plugins/mcp/",
-        "packages/plugins/onboarding/",
-        "packages/plugins/opencode/",
-        "packages/plugins/packs/",
-        "packages/plugins/shells/",
-        "packages/plugins/writing/"
+        "packages/plugins/conversation/",
+        "packages/plugins/voice/"
       ]
     },
     {
       "name": "shard-4",
       "job": "a",
       "prefixes": [
-        "packages/plugins/runtimes/"
+        "packages/plugins/warden/"
       ]
     },
     {
       "name": "shard-5",
       "job": "a",
       "prefixes": [
-        "packages/plugins/accounts/"
+        "packages/cli/tests/integration/"
       ]
     },
     {
       "name": "shard-6",
       "job": "a",
       "prefixes": [
-        "packages/core/kernel/tests/integration/app/plugins-settings.visual.test.ts",
-        "packages/plugins/lessons/",
-        "packages/plugins/skills/",
-        "packages/plugins/streaming/",
-        "packages/plugins/tools/",
-        "packages/plugins/usage/"
+        "packages/app/tests/integration/",
+        "packages/app/tests/integration/two-release/",
+        "packages/cli/tests/integration/update/",
+        "packages/plugins/projects/",
+        "packages/plugins/registry-mcp/",
+        "packages/plugins/remotes/",
+        "packages/plugins/updates/"
       ],
       "folderDefault": true
     },
@@ -183,45 +175,104 @@
       "name": "shard-8",
       "job": "b",
       "prefixes": [
-        "packages/plugins/board/"
+        "packages/cli/tests/integration/two-release/",
+        "packages/plugins/ferretry-harness/",
+        "packages/plugins/registry/",
+        "packages/plugins/tools/"
       ]
     },
     {
       "name": "shard-9",
       "job": "b",
       "prefixes": [
-        "packages/plugins/terminals/"
+        "packages/plugins/runtimes/"
       ]
     },
     {
       "name": "shard-10",
       "job": "b",
       "prefixes": [
-        "packages/plugins/warden/"
+        "packages/core/vault/",
+        "packages/plugins/logins/tests/integration/app/logins-settings.visual.test.ts"
       ]
     },
     {
       "name": "shard-11",
       "job": "b",
       "prefixes": [
-        "packages/cli/tests/integration/agent-tools/",
         "packages/core/ferrets/",
-        "packages/plugins/antigravity/",
-        "packages/plugins/connections/",
-        "packages/plugins/dsh/"
+        "packages/plugins/chatgpt-signin/",
+        "packages/plugins/loops/",
+        "packages/plugins/pulls/",
+        "packages/plugins/relocate/"
       ]
     },
     {
       "name": "shard-12",
       "job": "b",
       "prefixes": [
-        "packages/cli/tests/integration/"
+        "packages/plugins/connections/",
+        "packages/plugins/dsh/",
+        "packages/plugins/git-accounts/",
+        "packages/plugins/skills/"
       ],
       "folderDefault": true
     },
     {
       "name": "shard-13",
       "job": "c",
+      "prefixes": [
+        "packages/plugins/access/tests/integration/app/connect-confirm.visual.test.ts"
+      ]
+    },
+    {
+      "name": "shard-14",
+      "job": "c",
+      "prefixes": [
+        "packages/plugins/terminals/"
+      ]
+    },
+    {
+      "name": "shard-15",
+      "job": "c",
+      "prefixes": [
+        "packages/cli/tests/integration/agent-tools/",
+        "packages/plugins/access/",
+        "packages/plugins/board/tests/integration/app/work-prose.visual.test.ts",
+        "packages/plugins/logins/",
+        "packages/plugins/mcp/"
+      ]
+    },
+    {
+      "name": "shard-16",
+      "job": "c",
+      "prefixes": [
+        "packages/plugins/codex/"
+      ]
+    },
+    {
+      "name": "shard-17",
+      "job": "c",
+      "prefixes": [
+        "packages/plugins/acp/"
+      ]
+    },
+    {
+      "name": "shard-18",
+      "job": "c",
+      "prefixes": [
+        "packages/app/tests/integration/real-registry/",
+        "packages/cli/tests/integration/daemon/",
+        "packages/core/asks/",
+        "packages/core/mailbox/",
+        "packages/plugins/feed/",
+        "packages/plugins/kiro/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-19",
+      "job": "d",
       "prefixes": [
         "packages/app/tests/integration/command-bar-parity.visual.test.ts",
         "packages/app/tests/integration/durian-worker-dev.test.ts",
@@ -291,104 +342,55 @@
       ]
     },
     {
-      "name": "shard-14",
-      "job": "c",
-      "prefixes": [
-        "packages/core/vault/"
-      ]
-    },
-    {
-      "name": "shard-15",
-      "job": "c",
-      "prefixes": [
-        "packages/app/tests/integration/real-registry/",
-        "packages/core/asks/",
-        "packages/core/gate/",
-        "packages/plugins/feed/",
-        "packages/plugins/relocate/",
-        "packages/plugins/remotes/"
-      ]
-    },
-    {
-      "name": "shard-16",
-      "job": "c",
-      "prefixes": [
-        "packages/cli/tests/integration/daemon/",
-        "packages/plugins/browsers/tests/integration/app/browser-show-page.visual.test.ts",
-        "packages/plugins/ferretry-harness/",
-        "packages/plugins/projects/",
-        "packages/plugins/updates/"
-      ]
-    },
-    {
-      "name": "shard-17",
-      "job": "c",
-      "prefixes": [
-        "packages/cli/tests/integration/update/",
-        "packages/plugins/plugin-host/"
-      ]
-    },
-    {
-      "name": "shard-18",
-      "job": "c",
-      "prefixes": [
-        "packages/app/tests/integration/",
-        "packages/app/tests/integration/two-release/",
-        "packages/cli/tests/integration/two-release/",
-        "packages/plugins/access/",
-        "packages/plugins/chatgpt-signin/",
-        "packages/plugins/git-accounts/"
-      ],
-      "folderDefault": true
-    },
-    {
-      "name": "shard-19",
-      "job": "d",
-      "prefixes": [
-        "packages/plugins/access/tests/integration/app/connect-confirm.visual.test.ts"
-      ]
-    },
-    {
       "name": "shard-20",
       "job": "d",
       "prefixes": [
-        "packages/plugins/claude-code/",
-        "packages/plugins/proxies/",
-        "packages/plugins/registry-mcp/",
-        "packages/plugins/voice/"
+        "packages/plugins/board/"
       ]
     },
     {
       "name": "shard-21",
       "job": "d",
       "prefixes": [
-        "packages/core/mailbox/",
-        "packages/plugins/connector/",
-        "packages/plugins/loops/",
-        "packages/plugins/registry/"
+        "packages/cli/tests/integration/terminal/",
+        "packages/core/gate/",
+        "packages/plugins/devices/",
+        "packages/plugins/onboarding/",
+        "packages/plugins/opencode/",
+        "packages/plugins/plugin-host/",
+        "packages/plugins/shells/",
+        "packages/plugins/voice/tests/integration/app/voice-mode-setup.visual.test.ts",
+        "packages/plugins/writing/"
       ]
     },
     {
       "name": "shard-22",
       "job": "d",
       "prefixes": [
-        "packages/plugins/codex/"
+        "packages/plugins/accounts/"
       ]
     },
     {
       "name": "shard-23",
       "job": "d",
       "prefixes": [
-        "packages/plugins/conversation/",
-        "packages/plugins/kiro/",
-        "packages/plugins/pulls/"
+        "packages/core/kernel/tests/integration/app/plugins-settings.visual.test.ts",
+        "packages/plugins/copilot/",
+        "packages/plugins/lessons/",
+        "packages/plugins/packs/",
+        "packages/plugins/streaming/",
+        "packages/plugins/usage/"
       ]
     },
     {
       "name": "shard-24",
       "job": "d",
       "prefixes": [
-        "packages/plugins/acp/"
+        "packages/plugins/antigravity/",
+        "packages/plugins/browsers/tests/integration/app/browser-show-page.visual.test.ts",
+        "packages/plugins/claude-code/",
+        "packages/plugins/connector/",
+        "packages/plugins/proxies/"
       ],
       "folderDefault": true
     }
