@@ -23,6 +23,7 @@ import { SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract
 import {
   actionsAttached,
   blockCentred,
+  cells,
   onePrimary,
   sceneBuilder,
   settled,
@@ -39,6 +40,13 @@ export interface SignInStepOptions {
   readonly styles?: readonly string[];
   /** Also run the three "every palette on one style" sweeps. */
   readonly palettes: boolean;
+  /**
+   * Sample the (look x width x scheme) grid with `cells()`: the first phone-light and the first desktop-dark row, so list the riskiest
+   * style FIRST. Every state (scene) still runs; `FY_VISUAL_GRID=full` runs every row. The realworld file leaves it off.
+   */
+  readonly sample?: boolean;
+  /** Which of the three matrices this file runs; omitted: all of them (a file over 30 s is split by this). */
+  readonly parts?: readonly ('sign-in' | 'agy' | 'builtin')[];
 }
 
 /**
@@ -61,6 +69,21 @@ export function registerSignInStep(options: SignInStepOptions): void {
   const styleList = STYLES.filter(candidate => options.styles === undefined || options.styles.includes(candidate.id));
 
   setDefaultTimeout(240_000);
+
+  const wants = (part: 'sign-in' | 'agy' | 'builtin'): boolean =>
+    options.parts === undefined || options.parts.includes(part);
+  /** The rows each (width, scheme) page walks: every listed look, or the sample of them (one look per cell). */
+  const cellGroups = (() => {
+    const rows = options.pairs.flatMap(([width, mode]) => styleList.map(look => ({ look, width, mode })));
+    const picked = options.sample === true ? cells(rows, { sample: ['look'] }) : rows;
+    const out: { width: number; mode: 'light' | 'dark'; looks: (typeof STYLES)[number][] }[] = [];
+    for (const row of picked) {
+      const found = out.find(group => group.width === row.width && group.mode === row.mode);
+      if (found === undefined) out.push({ width: row.width, mode: row.mode, looks: [row.look] });
+      else found.looks.push(row.look);
+    }
+    return out;
+  })();
 
   const packageRoot = resolve(import.meta.dir, '../app');
   const shotsDir = process.env.FY_SIGN_IN_STEP_SHOTS_DIR ?? '';
@@ -267,39 +290,40 @@ export function registerSignInStep(options: SignInStepOptions): void {
     return { style, palette, mode, width, scene, fails, warns };
   };
 
-  describe('O6b: the Sign in page, in every style, light and dark, at four widths', () => {
-    for (const [width, mode] of options.pairs)
-      for (const scene of SCENES)
-        it(`${width}-${mode}: ${scene} in ${styleList.length} styles`, async () => {
-          const { context, tab } = await session(width, mode);
-          const failed: string[] = [];
-          try {
-            for (const entry of styleList) {
-              const row = await measureLook(
-                tab,
-                scene,
-                width,
-                entry.id,
-                entry.defaultPalette,
-                mode,
-                entry.loud === true,
-              );
-              rows.push(row);
-              if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
-              if (
-                shotsDir !== '' &&
-                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
-              )
-                await tab.screenshot({ path: join(shotsDir, `${scene}-${entry.id}-${width}-${mode}.png`) });
+  if (wants('sign-in'))
+    describe('O6b: the Sign in page, in every style, light and dark, at four widths', () => {
+      for (const { width, mode, looks } of cellGroups)
+        for (const scene of SCENES)
+          it(`${width}-${mode}: ${scene} in ${looks.length} style(s)`, async () => {
+            const { context, tab } = await session(width, mode);
+            const failed: string[] = [];
+            try {
+              for (const entry of looks) {
+                const row = await measureLook(
+                  tab,
+                  scene,
+                  width,
+                  entry.id,
+                  entry.defaultPalette,
+                  mode,
+                  entry.loud === true,
+                );
+                rows.push(row);
+                if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
+                if (
+                  shotsDir !== '' &&
+                  ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
+                )
+                  await tab.screenshot({ path: join(shotsDir, `${scene}-${entry.id}-${width}-${mode}.png`) });
+              }
+            } finally {
+              await context.close();
             }
-          } finally {
-            await context.close();
-          }
-          expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
-        });
-  });
+            expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+          });
+    });
 
-  if (options.palettes)
+  if (options.palettes && wants('sign-in'))
     describe('O6b: every palette on one style', () => {
       for (const width of [390, 1_440] as const)
         for (const mode of ['light', 'dark'] as const)
@@ -485,39 +509,40 @@ export function registerSignInStep(options: SignInStepOptions): void {
     return { style, palette, mode, width, scene: `agy-${scene}`, fails, warns };
   };
 
-  describe('Antigravity row: the Sign in page, in every style, light and dark, at four widths', () => {
-    for (const [width, mode] of options.pairs)
-      for (const scene of AGY_SCENES)
-        it(`${width}-${mode}: ${scene} in ${styleList.length} styles`, async () => {
-          const { context, tab } = await session(width, mode);
-          const failed: string[] = [];
-          try {
-            for (const entry of styleList) {
-              const row = await measureAgy(
-                tab,
-                scene,
-                width,
-                entry.id,
-                entry.defaultPalette,
-                mode,
-                entry.loud === true,
-              );
-              rows.push(row);
-              if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
-              if (
-                shotsDir !== '' &&
-                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
-              )
-                await tab.screenshot({ path: join(shotsDir, `agy-${scene}-${entry.id}-${width}-${mode}.png`) });
+  if (wants('agy'))
+    describe('Antigravity row: the Sign in page, in every style, light and dark, at four widths', () => {
+      for (const { width, mode, looks } of cellGroups)
+        for (const scene of AGY_SCENES)
+          it(`${width}-${mode}: ${scene} in ${looks.length} style(s)`, async () => {
+            const { context, tab } = await session(width, mode);
+            const failed: string[] = [];
+            try {
+              for (const entry of looks) {
+                const row = await measureAgy(
+                  tab,
+                  scene,
+                  width,
+                  entry.id,
+                  entry.defaultPalette,
+                  mode,
+                  entry.loud === true,
+                );
+                rows.push(row);
+                if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
+                if (
+                  shotsDir !== '' &&
+                  ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
+                )
+                  await tab.screenshot({ path: join(shotsDir, `agy-${scene}-${entry.id}-${width}-${mode}.png`) });
+              }
+            } finally {
+              await context.close();
             }
-          } finally {
-            await context.close();
-          }
-          expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
-        });
-  });
+            expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+          });
+    });
 
-  if (options.palettes)
+  if (options.palettes && wants('agy'))
     describe('Antigravity row: every palette on one style', () => {
       for (const width of [390, 1_440] as const)
         for (const mode of ['light', 'dark'] as const)
@@ -637,39 +662,40 @@ export function registerSignInStep(options: SignInStepOptions): void {
     return { style, palette, mode, width, scene: `builtin-${scene}`, fails, warns };
   };
 
-  describe('Built-in row: the Sign in page, in every style, light and dark, at four widths', () => {
-    for (const [width, mode] of options.pairs)
-      for (const scene of BUILTIN_SCENES)
-        it(`${width}-${mode}: ${scene} in ${styleList.length} styles`, async () => {
-          const { context, tab } = await session(width, mode);
-          const failed: string[] = [];
-          try {
-            for (const entry of styleList) {
-              const row = await measureBuiltin(
-                tab,
-                scene,
-                width,
-                entry.id,
-                entry.defaultPalette,
-                mode,
-                entry.loud === true,
-              );
-              rows.push(row);
-              if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
-              if (
-                shotsDir !== '' &&
-                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
-              )
-                await tab.screenshot({ path: join(shotsDir, `builtin-${scene}-${entry.id}-${width}-${mode}.png`) });
+  if (wants('builtin'))
+    describe('Built-in row: the Sign in page, in every style, light and dark, at four widths', () => {
+      for (const { width, mode, looks } of cellGroups)
+        for (const scene of BUILTIN_SCENES)
+          it(`${width}-${mode}: ${scene} in ${looks.length} style(s)`, async () => {
+            const { context, tab } = await session(width, mode);
+            const failed: string[] = [];
+            try {
+              for (const entry of looks) {
+                const row = await measureBuiltin(
+                  tab,
+                  scene,
+                  width,
+                  entry.id,
+                  entry.defaultPalette,
+                  mode,
+                  entry.loud === true,
+                );
+                rows.push(row);
+                if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
+                if (
+                  shotsDir !== '' &&
+                  ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
+                )
+                  await tab.screenshot({ path: join(shotsDir, `builtin-${scene}-${entry.id}-${width}-${mode}.png`) });
+              }
+            } finally {
+              await context.close();
             }
-          } finally {
-            await context.close();
-          }
-          expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
-        });
-  });
+            expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+          });
+    });
 
-  if (options.palettes)
+  if (options.palettes && wants('builtin'))
     describe('Built-in row: every palette on one style', () => {
       for (const width of [390, 1_440] as const)
         for (const mode of ['light', 'dark'] as const)
