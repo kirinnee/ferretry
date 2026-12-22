@@ -19,6 +19,67 @@ const at = (root: RootHandle, name: string): FencedPath => {
 };
 
 for (const descriptorPath of [true, false]) {
+  test(`successful deletion receipts identify entries and the removed root (descriptor path ${descriptorPath})`, async () => {
+    const f = await fresh(
+      nodeFs(
+        () => 'receipt',
+        descriptorPath
+          ? {}
+          : {
+              descriptorFolder: '/nonexistent-descriptor-folder',
+              descriptorCalls: loadDescriptorCalls,
+              bracket: loadProcessBracket,
+            },
+      ),
+    );
+    const receipts: string[] = [];
+    expect(
+      await f.root.remove(f.checkout, {
+        expectedIdentity: f.identity,
+        afterDelete: async relative => {
+          receipts.push(relative);
+          expect(await f.root.fileIdentity(at(f.root, relative ? `checkout/${relative}` : 'checkout'))).toBeUndefined();
+        },
+      }),
+    ).toBe('deleted');
+    expect(receipts).toEqual(['keep', '']);
+    await f.root.remove(f.checkout, {
+      expectedIdentity: f.identity,
+      afterDelete: async () => {
+        throw new Error('absence is not a deletion receipt');
+      },
+    });
+  });
+
+  test(`a failed receipt stops before another real delete (descriptor path ${descriptorPath})`, async () => {
+    const f = await fresh(
+      nodeFs(
+        () => 'receipt-failure',
+        descriptorPath
+          ? {}
+          : {
+              descriptorFolder: '/nonexistent-descriptor-folder',
+              descriptorCalls: loadDescriptorCalls,
+              bracket: loadProcessBracket,
+            },
+      ),
+    );
+    let receipts = 0;
+    await expect(
+      f.root.remove(f.checkout, {
+        expectedIdentity: f.identity,
+        afterDelete: async relative => {
+          expect(relative).toBe('keep');
+          receipts++;
+          throw new Error('journal unavailable after unlink');
+        },
+      }),
+    ).rejects.toThrow('journal unavailable after unlink');
+    expect(receipts).toBe(1);
+    expect(await f.root.fileIdentity(f.checkout)).toEqual(f.identity);
+    expect(await f.root.fileIdentity(at(f.root, 'checkout/keep'))).toBeUndefined();
+  });
+
   test(`a veto after the device preflight keeps every checkout entry (descriptor path ${descriptorPath})`, async () => {
     const fs = nodeFs(
       () => crypto.randomUUID(),

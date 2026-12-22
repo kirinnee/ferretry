@@ -39,6 +39,147 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
 });
 
 const yes = answering(async () => true);
+
+function withJournalProbe(f: Awaited<ReturnType<typeof fixture>>, inspect: (row: ManagedWorktree) => void) {
+  const port = f.state.port([WorktreesFile]);
+  const wrapped = Object.create(port) as typeof port;
+  wrapped.update = (async (file: Parameters<typeof port.update>[0], change: (current: never) => unknown) =>
+    await port.update(file, ((current: never) => {
+      const next = change(current) as { worktrees: readonly ManagedWorktree[] };
+      inspect(next.worktrees[0]!);
+      return next;
+    }) as never)) as typeof port.update;
+  return buildWorktrees({
+    state: wrapped,
+    clock: f.clock,
+    io: f.io,
+    sessions: async () => [],
+    terminalRoots: async () => [],
+    trashKept: (_path, reason) => f.kept.push(reason),
+    stateHomeHolding: async () => undefined,
+    processInUse: async () => false,
+    newId: () => 'unused-token',
+    withFerretMove: async <T>(folder: string, move: () => Promise<T>) => await f.folders.move(folder, move),
+  });
+}
+
+test('r6 probe 1: a failed journal after the first real unlink cannot restore an incomplete checkout', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  let failed = false;
+  const service = withJournalProbe(f, row => {
+    if (row.trash?.phase === 'purging') {
+      failed = true;
+      throw new Error('disk full recording first unlink');
+    }
+  });
+  await service.trash!.purge(yes);
+  const held = quarantinePath(f.row());
+  expect(failed).toBe(true);
+  expect(existsSync(path.join(held, '.git'))).toBe(false);
+  expect(f.row().trash?.phase).toBe('purge-pending');
+  const response = await f
+    .build()
+    .routes['POST /v1/worktrees/restore']({
+      request: { text: async () => JSON.stringify({ path: f.target }) },
+    } as never)
+    .catch((error: { status: number; message: string }) => {
+      expect(error.message).toContain('may be incomplete');
+      return { status: error.status };
+    });
+  expect(response.status).toBe(409);
+  expect(f.row().trash?.phase).toBe('purge-pending');
+  expect(existsSync(held)).toBe(true);
+  expect(existsSync(f.target)).toBe(false);
+});
+
+test('r6 probe 2: a moved intact pending checkout keeps its live Git metadata', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  let allowed = true;
+  const service = withJournalProbe(f, row => {
+    if (row.trash?.phase === 'purge-pending') allowed = false;
+  });
+  await service.trash!.purge(saying(() => allowed));
+  expect(allowed).toBe(false);
+  expect(f.row().trash?.phase).toBe('purge-pending');
+  const held = quarantinePath(f.row()),
+    moved = `${held}-still-live`;
+  await rename(held, moved);
+  const head = await setupGit(moved, 'rev-parse', 'HEAD');
+  expect(head.trim()).toBe(f.row().trash!.head);
+  await f.build().trash!.purge(yes);
+  expect(existsSync(f.row().gitDir)).toBe(true);
+  expect(f.row().removedAt).toBeUndefined();
+  expect(f.row().trash?.phase).toBe('purge-pending');
+  expect(await setupGit(moved, 'rev-parse', 'HEAD')).toBe(head);
+  expect(f.kept.length).toBeGreaterThan(0);
+});
+
+test.each(['edited', 'staged', 'untracked'] as const)(
+  'pending restore preserves %s work after proving readable Git status',
+  async kind => {
+    const f = await fixture();
+    await f.trash();
+    f.clock.advance(7 * 86400000);
+    let allowed = true;
+    await withJournalProbe(f, row => {
+      if (row.trash?.phase === 'purge-pending') allowed = false;
+    }).trash!.purge(saying(() => allowed));
+    const held = quarantinePath(f.row());
+    const name = kind === 'untracked' ? 'new-note' : 'README.md';
+    await Bun.write(path.join(held, name), 'valuable uncommitted work');
+    if (kind === 'staged') await setupGit(held, 'add', name);
+    await f.build().trash!.restore(f.target);
+    expect(await readFile(path.join(f.target, name), 'utf8')).toBe('valuable uncommitted work');
+    expect(f.row().trash).toBeUndefined();
+    expect((await setupGit(f.target, 'status', '--porcelain')).trim()).not.toBe('');
+  },
+);
+
+test('a failed root-removal receipt preserves metadata even after a durable first-unlink receipt', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  let failed = false;
+  await withJournalProbe(f, row => {
+    if (row.trash?.identity.checkoutRemoved) {
+      failed = true;
+      throw new Error('disk full recording root removal');
+    }
+  }).trash!.purge(yes);
+  expect(failed).toBe(true);
+  expect(f.row().trash?.identity.firstUnlinkDone).toBe(f.row().trash?.identity.checkout);
+  expect(f.row().trash?.identity.checkoutRemoved).toBeUndefined();
+  expect(existsSync(quarantinePath(f.row()))).toBe(false);
+  await f.build().trash!.purge(yes);
+  expect(existsSync(f.row().gitDir)).toBe(true);
+  expect(f.row().removedAt).toBeUndefined();
+});
+
+test('a failed first unlink produces no deletion receipt and still permits an intact pending restore', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  const held = quarantinePath(f.row()),
+    remove = f.io.fileSystem.removeTree;
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held) {
+      await args[2]?.('.git');
+      args[4]?.();
+      throw new Error('unlink refused by filesystem');
+    }
+    return await remove(...args);
+  };
+  await f.built.trash!.purge(yes);
+  expect(f.row().trash?.phase).toBe('purge-pending');
+  expect(f.row().trash?.identity.firstUnlinkDone).toBeUndefined();
+  await f.build().trash!.restore(f.target);
+  expect((await setupGit(f.target, 'status', '--porcelain')).trim()).toBe('');
+});
+
 async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   const w = await worktreeRouteWorld('retained-trash');
   await Bun.write(
@@ -384,7 +525,9 @@ test('purge resumes its authorized deletion after a crash removes the checkout G
       // The kernel asks its permission immediately before every delete; this stand-in deletes, so it asks too.
       args[4]?.();
       await unlink(path.join(held, '.git'));
+      await args[5]?.('.git');
       await unlink(path.join(held, 'README.md'));
+      await args[5]?.('README.md');
       throw new Error('partial checkout deletion');
     }
     return await remove(...args);
@@ -786,20 +929,27 @@ test('each purge chunk excludes a new ferret launch in the held checkout', async
   const held = quarantinePath(f.row()),
     remove = f.io.fileSystem.removeTree;
   let attempts = 0;
-  f.io.fileSystem.removeTree = async (target, identity, veto) =>
-    await remove(target, identity, async relative => {
-      await veto?.(relative);
-      if (target === held) {
-        attempts += 1;
-        expect(
-          await f.folders.launch(
-            path.join(held, 'inside'),
-            () => 'refused',
-            async () => 'launched',
-          ),
-        ).toBe('refused');
-      }
-    });
+  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit, receipt) =>
+    await remove(
+      target,
+      identity,
+      async relative => {
+        await veto?.(relative);
+        if (target === held) {
+          attempts += 1;
+          expect(
+            await f.folders.launch(
+              path.join(held, 'inside'),
+              () => 'refused',
+              async () => 'launched',
+            ),
+          ).toBe('refused');
+        }
+      },
+      resumed,
+      permit,
+      receipt,
+    );
   await f.built.trash!.purge(yes);
   expect(attempts).toBeGreaterThan(0);
   expect(f.kept).toEqual([]);
@@ -827,7 +977,7 @@ test('a crash preserves .gitignore until its ignored siblings are gone', async (
     held = quarantinePath(row),
     remove = f.io.fileSystem.removeTree;
   f.clock.advance(7 * 86400000);
-  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit) =>
+  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit, receipt) =>
     await remove(
       target,
       identity,
@@ -837,6 +987,7 @@ test('a crash preserves .gitignore until its ignored siblings are gone', async (
       },
       resumed,
       permit,
+      receipt,
     );
   await f.built.trash!.purge(yes);
   expect(await readFile(path.join(held, 'node_modules', 'b'), 'utf8')).toBe('remaining');
@@ -871,6 +1022,7 @@ test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktr
         // The kernel asks its permission immediately before every delete; this stand-in deletes, so it asks too.
         args[4]?.();
         await unlink(path.join(held, '.git'));
+        await args[5]?.('.git');
         throw new Error('crash');
       }
       return await remove(...args);
@@ -890,7 +1042,7 @@ test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktr
   },
 );
 
-test('a crash after checkout deletion but before its flag still finishes only the recorded metadata', async () => {
+test('a crash after the durable root-removal receipt still finishes only the recorded metadata', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -898,12 +1050,13 @@ test('a crash after checkout deletion but before its flag still finishes only th
     remove = f.io.fileSystem.removeTree;
   f.io.fileSystem.removeTree = async (...args) => {
     const result = await remove(...args);
-    if (args[0] === held) throw new Error('crash before checkoutRemoved');
+    if (args[0] === held) throw new Error('crash after the receipts');
     return result;
   };
   await f.built.trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('purging');
-  expect(f.row().trash!.identity.checkoutRemoved).not.toBe(true);
+  expect(f.row().trash!.identity.firstUnlinkDone).toBe(f.row().trash!.identity.checkout);
+  expect(f.row().trash!.identity.checkoutRemoved).toBe(true);
   expect(await f.io.fileSystem.type(held)).toBe('missing');
   f.io.fileSystem.removeTree = remove;
   await f.build().trash!.purge(yes);
@@ -1271,7 +1424,7 @@ test('a subtree moved outside during a handoff is never reached by the reopened 
   const outside = path.join(f.parent, 'moved-out-cache');
   let moved: Promise<unknown> | undefined,
     walks = 0;
-  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit) => {
+  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit, receipt) => {
     if (target === held) walks += 1;
     return await remove(
       target,
@@ -1287,6 +1440,7 @@ test('a subtree moved outside during a handoff is never reached by the reopened 
       },
       resumed,
       permit,
+      receipt,
     );
   };
   await f.built.trash!.purge(yes);
@@ -1361,8 +1515,8 @@ test('a chunk runs at least as long as the pass that opened its walk, so looking
     const held = quarantinePath(f.row()),
       remove = f.io.fileSystem.removeTree;
     let count = 0;
-    f.io.fileSystem.removeTree = async (target, expected, veto, resumed, permit) => {
-      if (target !== held) return await remove(target, expected, veto, resumed, permit);
+    f.io.fileSystem.removeTree = async (target, expected, veto, resumed, permit, receipt) => {
+      if (target !== held) return await remove(target, expected, veto, resumed, permit, receipt);
       count++;
       let first = true;
       return await remove(
@@ -1376,6 +1530,7 @@ test('a chunk runs at least as long as the pass that opened its walk, so looking
         },
         resumed,
         permit,
+        receipt,
       );
     };
     await f.built.trash!.purge(yes);
@@ -1428,8 +1583,8 @@ test('probe: permission revoked while the purge journal write is in flight leave
   // Nothing was deleted, and the checkout is restorable: the row never says it is being purged.
   expect([0, 1, 2, 3, 4].filter(n => existsSync(inside(n))).length).toBe(5);
   expect(f.row().trash?.phase).toBe('purge-pending');
-  // Seen from outside it is still a held checkout.
-  expect((await f.build().trash!.list())[0]!.phase).toBe('held');
+  // A pending outcome is exposed honestly; it must prove integrity to restore.
+  expect((await f.build().trash!.list())[0]!.phase).toBe('purge-pending');
   await f.build().trash!.restore(f.target);
   expect(existsSync(path.join(f.target, 'node_modules', 'f0'))).toBe(true);
   expect(f.row().trash).toBeUndefined();
@@ -1457,6 +1612,7 @@ test('a purge that finds its journal still pending carries on, and flips to purg
           },
           args[3],
           args[4],
+          args[5],
         )
       : await remove(...args);
   await first.trash!.purge(saying(() => allowed));
@@ -1474,6 +1630,7 @@ test('a purge that finds its journal still pending carries on, and flips to purg
         },
         args[3],
         args[4],
+        args[5],
       );
     return await remove(...args);
   };

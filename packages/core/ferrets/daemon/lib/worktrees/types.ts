@@ -74,8 +74,8 @@ export interface WorktreeListEntry {
 export interface ManagedWorktree {
   readonly trash?: {
     /**
-     * `purge-pending`: the purge has journalled its identity and is about to delete, but no delete has run yet, so the
-     * checkout is still whole and restorable. The first delete that actually runs flips it to `purging`.
+     * `purge-pending`: deletion was prepared but its outcome may be unknown (a receipt write may have failed).
+     * Restore must freshly prove integrity. A durable receipt for the first successful delete flips it to `purging`.
      */
     readonly phase: 'moving' | 'held' | 'restoring' | 'purge-pending' | 'purging';
     readonly trashedAt: string;
@@ -164,6 +164,8 @@ export interface WorktreeAdoptionIdentity {
 
 /** Durable proofs of completed checkout deletion and entry into metadata cleanup. */
 export interface WorktreeRemovalIdentity extends WorktreeAdoptionIdentity {
+  /** Successful deletion receipt bound to the checkout root's claimed device/inode, never merely permission to delete. */
+  readonly firstUnlinkDone?: string;
   readonly checkoutRemoved?: true;
   readonly metadataCleanupStarted?: true;
 }

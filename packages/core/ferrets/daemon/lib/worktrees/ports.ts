@@ -118,6 +118,8 @@ export interface WorktreeFileSystem {
     /** A continuation of a removal whose whole tree was already inspected: only the per-folder proofs repeat. */
     resumed?: true,
     permit?: () => void,
+    /** Actual deletion receipt; '' means this identity-bound root was removed. */
+    afterDelete?: (relativePath: string) => Promise<void>,
   ): Promise<'deleted' | 'already_missing'>;
   makeDirectory(target: string, mode: number): Promise<void>;
   realPath(target: string): Promise<string>;

@@ -11,6 +11,8 @@ import { WorktreeError } from './errors.ts';
 import { WORKTREE_TRASH_KEEP_MS } from './trash-policy.ts';
 
 interface TrashDisk {
+  /** Pending deletion can have lost files even when its receipt could not be journalled. */
+  restorable(entry: ManagedWorktree): Promise<void>;
   /** Refuses when the held checkout is not exactly what was recorded when the move began (head, branch, files). */
   unchanged(entry: ManagedWorktree): Promise<void>;
   location(entry: ManagedWorktree, check: () => Promise<void>): Promise<'held' | 'original'>;
@@ -55,8 +57,7 @@ const view = (entry: ManagedWorktree): TrashedWorktree => ({
   path: entry.path,
   branch: entry.branch,
   trashedAt: entry.trash!.trashedAt,
-  // A purge that has not deleted anything yet is, to a reader, still a held checkout (it restores like one).
-  phase: entry.trash!.phase === 'purge-pending' ? 'held' : entry.trash!.phase,
+  phase: entry.trash!.phase,
   expiresAt: new Date(Date.parse(entry.trash!.trashedAt) + WORKTREE_TRASH_KEEP_MS).toISOString(),
 });
 
@@ -194,6 +195,7 @@ export class WorktreeTrash {
       const at = await this.needs.disk.location(entry, async () => await this.check(entry));
       if (entry.trash.phase !== 'restoring' && at !== 'held')
         return refuse('the original name is not free; trash kept');
+      if (entry.trash.phase === 'purge-pending') await this.needs.disk.restorable(entry);
       await this.save(entry, { ...entry.trash, phase: 'restoring' });
       entry = await this.row(path);
       try {

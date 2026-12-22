@@ -55,6 +55,7 @@ interface Walk {
   /** Identity-bound: every entry, and the folder that holds it, is proven on the tree's device right before it goes. */
   readonly bound: boolean;
   readonly beforeDelete?: (relativePath?: string) => Promise<void>;
+  readonly afterDelete?: (relativePath: string) => Promise<void>;
   /** Asked with nothing awaited between it and the system call: the last thing before each unlink and rmdir. */
   readonly permit?: () => void;
 }
@@ -80,6 +81,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
   beforeDelete?: (relativePath?: string) => Promise<void>,
   resumed?: true,
   permit?: () => void,
+  afterDelete?: (relativePath: string) => Promise<void>,
 ) => Promise<void | 'deleted' | 'already_missing'> {
   const { parentScope, openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse, removed } = checks;
   const errnoOf = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -113,6 +115,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       }
       permit?.();
       await scope.fs.unlink(through);
+      await walk.afterDelete?.(relative);
       await removed(scope, expected);
       return;
     }
@@ -138,6 +141,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     if (!inspect) {
       permit?.();
       await scope.fs.rmdir(through);
+      await walk.afterDelete?.(relative);
       await removed(scope, expected);
     }
   }
@@ -172,6 +176,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         stillHere(await look(), expected, device);
       }
       await steps.unlink(name, permit).catch(error => heldFailure(error));
+      await walk.afterDelete?.(relative);
       await removed(scope, expected);
       return;
     }
@@ -195,6 +200,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     stillHere(await look(), expected, device);
     if (!inspect) {
       await removal.rmdir(name, permit).catch(error => heldFailure(error));
+      await walk.afterDelete?.(relative);
       await removed(scope, expected);
     }
   }
@@ -219,6 +225,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     beforeDelete?: (relativePath?: string) => Promise<void>,
     resumed?: true,
     permit?: () => void,
+    afterDelete?: (relativePath: string) => Promise<void>,
   ): Promise<'deleted' | 'already_missing'> {
     const identity = await removal.lstat(leaf).catch(error => heldFailure(error));
     if (identity === undefined) return 'already_missing';
@@ -227,7 +234,10 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     if (onlyIfEmpty && identity.kind === 'directory') {
       await beforeDelete?.('');
       const result = await removeEmptyFolder(() => removal.rmdir(leaf, permit).catch(error => heldFailure(error)));
-      if (result === 'deleted') await removed(scope, identity);
+      if (result === 'deleted') {
+        await afterDelete?.('');
+        await removed(scope, identity);
+      }
       return result;
     }
     const bound = expectedIdentity !== undefined;
@@ -240,7 +250,13 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         ...walk,
         inspect: resumed === true ? 'device' : 'all',
       });
-    await removeWithinHeld(scope, steps, removal, leaf, identity, { ...walk, inspect: false, beforeDelete, permit });
+    await removeWithinHeld(scope, steps, removal, leaf, identity, {
+      ...walk,
+      inspect: false,
+      beforeDelete,
+      permit,
+      afterDelete,
+    });
     if (expectedIdentity !== undefined && (await removal.lstat(leaf).catch(error => heldFailure(error))) !== undefined)
       refuse('changed');
     return 'deleted';
@@ -272,6 +288,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     beforeDelete?: (relativePath?: string) => Promise<void>,
     resumed?: true,
     permit?: () => void,
+    afterDelete?: (relativePath: string) => Promise<void>,
   ): Promise<void | 'deleted' | 'already_missing'> {
     const leaf = basename(full);
     const parent = dirname(full);
@@ -298,6 +315,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
             beforeDelete,
             resumed,
             permit,
+            afterDelete,
           );
           if (expectedIdentity !== undefined) await folder.sync();
           return result;
@@ -317,6 +335,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         await beforeDelete?.('');
         permit?.();
         await scope.fs.unlink(join(parent, leaf));
+        await afterDelete?.('');
         await removed(scope, found);
         return;
       }
@@ -330,7 +349,10 @@ export function rootRemoval<S extends RemovalScope>(checks: {
           permit?.();
           return scope.fs.rmdir(through);
         });
-        if (result === 'deleted') await removed(scope, identity);
+        if (result === 'deleted') {
+          await afterDelete?.('');
+          await removed(scope, identity);
+        }
         return result;
       }
       const bound = expectedIdentity !== undefined;
@@ -339,7 +361,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       if (bound && identity.device !== folder.identity.device) refuse('cross_device');
       if (bound)
         await removeWithin(scope, through, identity, { ...walk, inspect: resumed === true ? 'device' : 'all' });
-      await removeWithin(scope, through, identity, { ...walk, inspect: false, beforeDelete, permit });
+      await removeWithin(scope, through, identity, { ...walk, inspect: false, beforeDelete, permit, afterDelete });
       if (expectedIdentity !== undefined && (await scope.fs.identity(through)) !== undefined) refuse('changed');
       if (expectedIdentity !== undefined) await folder.sync();
       return 'deleted';

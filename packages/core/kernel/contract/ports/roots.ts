@@ -484,6 +484,8 @@ export interface RootHandle {
       readonly expectedIdentity?: RootIdentity;
       /** Veto before each unlink/rmdir. Name relative to the removed tree, '' for its root; omitted only by partial test doubles. Throwing preserves remaining entries. */
       readonly beforeDelete?: (relativePath?: string) => Promise<void>;
+      /** Receipt after a successful unlink/rmdir, before the next entry. '' proves this exact root was removed. Throwing stops the walk. */
+      readonly afterDelete?: (relativePath: string) => Promise<void>;
       /**
        * Identity-bound removal that CONTINUES one whose whole tree was already inspected (a long purge that gave way to the
        * queue and reopens from the root). The full inspection is replaced by a cheaper DEVICE-ONLY pass over the WHOLE

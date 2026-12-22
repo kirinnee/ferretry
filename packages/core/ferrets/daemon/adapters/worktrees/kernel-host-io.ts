@@ -149,7 +149,7 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
         permit,
       );
     },
-    removeTree: async (target, expected, beforeDelete, resumed, permit) => {
+    removeTree: async (target, expected, beforeDelete, resumed, permit, afterDelete) => {
       const { root, fenced } = route(target);
       const [device, inode] = expected.split(':').map(BigInt);
       const result = await root.remove(fenced, {
@@ -157,6 +157,7 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
         beforeDelete,
         ...(resumed === true ? { resumed } : {}),
         ...(permit === undefined ? {} : { permit }),
+        ...(afterDelete === undefined ? {} : { afterDelete }),
       });
       if (result === undefined) throw new Error('identity-bound removal did not report its outcome');
       return result;

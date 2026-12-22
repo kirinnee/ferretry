@@ -129,6 +129,7 @@ function world() {
       },
     },
     disk: {
+      restorable: async () => {},
       unchanged: async () => {
         if (changedAfterMove) throw new Error('a commit landed after the last look');
       },
@@ -219,7 +220,7 @@ test('trash journal precedes the retained move, retry is idempotent, and purge j
   expect(w.state.worktrees[0]!.removedAt).toBeDefined();
   expect(w.state.worktrees[0]!.trash).toBeUndefined();
 });
-test('a purge journalled pending but not yet deleting is listed held, restores, and is carried on by the next purge', async () => {
+test('a purge journalled pending is listed as uncertain, proves restore integrity, and can resume', async () => {
   const w = world();
   await w.guard.trash(request, yes);
   w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
@@ -231,7 +232,7 @@ test('a purge journalled pending but not yet deleting is listed held, restores, 
   };
   await w.guard.purge(yes);
   expect(w.state.worktrees[0]!.trash!.phase).toBe('purge-pending');
-  expect((await w.guard.list())[0]!.phase).toBe('held');
+  expect((await w.guard.list())[0]!.phase).toBe('purge-pending');
   // Nothing was deleted: a later purge picks the pending row up again.
   w.deps.disk.purge = purge;
   await w.guard.purge(yes);

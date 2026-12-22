@@ -16,6 +16,10 @@ export const ManagedWorktreeRecordSchema = z.strictObject({
       trashedAt: z.string().datetime(),
       head: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u),
       identity: AdoptionIdentitySchema.extend({
+        firstUnlinkDone: z
+          .string()
+          .regex(/^\d+:\d+$/)
+          .optional(),
         checkoutRemoved: z.literal(true).optional(),
         metadataCleanupStarted: z.literal(true).optional(),
       }),
@@ -26,6 +30,10 @@ export const ManagedWorktreeRecordSchema = z.strictObject({
   adoptionIdentity: AdoptionIdentitySchema.optional(),
   pendingMove: z.strictObject({ destination: z.string().min(1), identity: AdoptionIdentitySchema }).optional(),
   removalIdentity: AdoptionIdentitySchema.extend({
+    firstUnlinkDone: z
+      .string()
+      .regex(/^\d+:\d+$/)
+      .optional(),
     checkoutRemoved: z.literal(true).optional(),
     metadataCleanupStarted: z.literal(true).optional(),
   }).optional(),

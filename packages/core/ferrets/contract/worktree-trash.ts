@@ -21,7 +21,7 @@ export const TrashedWorktreeSchema = z.strictObject({
   branch: z.string().min(1),
   trashedAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
-  phase: z.enum(['moving', 'held', 'restoring', 'purging']),
+  phase: z.enum(['moving', 'held', 'restoring', 'purge-pending', 'purging']),
 });
 export type TrashedWorktree = z.infer<typeof TrashedWorktreeSchema>;
 export const TrashedWorktreesSchema = z.array(TrashedWorktreeSchema);
