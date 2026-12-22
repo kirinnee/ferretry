@@ -191,8 +191,12 @@ export function FlameChart(props: FlameChartProps) {
   const columnW = down ? width / Math.max(1, shownLevels) : 0;
   const chartH = down ? downH : Math.max(1, shownLevels) * pitch + 2;
 
+  // A zoom made from the chart (a tap, a key, "All", a crumb) may take away the bar that holds the focus: the focus then goes to the bar that
+  // holds it now, never to the page body. Only while the focus is still in the chart, so a reader who has moved on to the search keeps it.
+  const wantFocus = useRef(false);
   const zoomTo = useCallback(
     (next: ZoomTarget | undefined): void => {
+      wantFocus.current = true;
       if (next === undefined) {
         onZoom(undefined);
         return;
@@ -251,6 +255,31 @@ export function FlameChart(props: FlameChartProps) {
       (tree.byId.get(rect.id)?.children.some(child => !drawn.has(child) && deepHas(child)) ?? false)
     );
   };
+
+  useEffect(() => {
+    if (!wantFocus.current) return;
+    const root = host.current;
+    if (root === null) return;
+    const at = document.activeElement;
+    const inChart = at !== null && root.contains(at);
+    const onBar = inChart && at.closest('[data-frame]') !== null;
+    const stray = at === null || at === document.body || (inChart && !onBar);
+    if (onBar || !stray) {
+      wantFocus.current = false;
+      return;
+    }
+    // the bar that holds what had the focus: itself, its group, or the nearest bar above it
+    let holder: string | undefined;
+    for (let id = focusId; id !== undefined && holder === undefined; id = tree.byId.get(id)?.parent) {
+      holder = rects.find(rect => rect.id === id || rect.folded?.ids.includes(id))?.id;
+    }
+    holder ??= rects[0]?.id;
+    if (holder === undefined) return;
+    wantFocus.current = false;
+    setFocusId(holder);
+    setActive(holder);
+    root.querySelector<SVGElement>(`[data-frame="${CSS.escape(holder)}"]`)?.focus();
+  }, [rects, focusId, tree]);
 
   const moveFocus = (to: string | undefined): void => {
     if (to === undefined) return;

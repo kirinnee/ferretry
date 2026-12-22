@@ -127,7 +127,7 @@ export function Drawer({
         {/* THE LIST SLOT: the ferret list (its Mine / All / Agents header and rows) is drawn here, whole; the rail has no room for it. */}
         {rail || !drawerHoldsSide(plan.side) || holds === undefined || navDaemon === undefined ? null : (
           <div
-            className="fy-drawer__list"
+            className="fy-drawer__list fy-outer-room"
             data-slot="side"
             data-holds={holdsFerretList(holds) ? 'ferret-list' : undefined}
           >

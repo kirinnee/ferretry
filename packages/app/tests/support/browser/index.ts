@@ -25,6 +25,7 @@ export const sceneServerCommand = (entry?: string): string[] => [
 ];
 
 export { sceneOrigin } from './scene-server.ts';
+export { measureOuterRoom, type OuterRoomMiss, type OuterRoomRead } from './outer-room.ts';
 export { hiddenFocusStops, pageSettled } from './stepper-layout.ts';
 export { type CellLike, cells, fullGrid } from './visual-cells.ts';
 export {

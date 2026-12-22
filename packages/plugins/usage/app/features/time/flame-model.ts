@@ -755,6 +755,9 @@ export function layoutFrames(
       const a1 = axis.x(Math.min(frame.to, view.hi));
       if (a1 - a0 < minPx) {
         run.push(frame);
+        // A group is closed once it is wide enough to be told from its neighbours: one bar for the whole of a long turn would be the whole
+        // view, and a tap on it would zoom to the same picture. Several groups, each smaller, always show more when opened.
+        if (a1 - axis.x(Math.max((run[0] as Frame).from, view.lo)) >= Math.max(24, minPx * 4)) flush();
         continue;
       }
       flush();

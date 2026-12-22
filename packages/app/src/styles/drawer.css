@@ -5,7 +5,8 @@
    ============================================================================ */
 .fy-drawer {
   /* The side margin the list, Find and the dock share: one small step, not a gutter (owner, 19 Dec: "I don't like that they use so much space"). */
-  --drawer-pad-x: var(--gap-xs);
+  /* ... and never less than the room the style paints beyond a control (`outer-room.css`), so the list slot's controls are not shaved at the drawer's edge. */
+  --drawer-pad-x: max(var(--gap-xs), var(--room-control-left), var(--room-control-right));
   display: flex;
   flex: none;
   flex-direction: column;
@@ -194,7 +195,10 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding-top: var(--gap-xs);
+  /* The room a style paints beyond its controls (`outer-room.css`): the list slot cuts, so it gives it back inside itself. Its divider is
+     on top, so the top does not grow outward; the gap above is its own. */
+  --room-pad-top: var(--gap-xs);
+  --room-bleed-top: 0;
   border-top: var(--border-width) solid var(--border);
   /* Any other left-side view (a screen, a panel stack) scrolls in its own slot, as it always did. */
   overflow-y: auto;
