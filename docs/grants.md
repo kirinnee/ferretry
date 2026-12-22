@@ -757,6 +757,8 @@ only its own items (and a lead its sub-ferrets'), the owner any.
 In 4.x an agenda answer could **confirm a held configuration change**; in 5.0 none does: the owner confirms one only
 through `POST /v1/config/confirm` (Settings › Files or `fy config confirm`), which asks that file's grant itself
 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+`POST /v1/config/discard` drops a held edit and is judged like `confirm` (the file's `configure`, the fleet's `use`, never an
+agent), but asks no passkey of its own: it only tightens, so the unlock is all it needs.
 
 ## Permissive by default; LOCALITY is the layer
 

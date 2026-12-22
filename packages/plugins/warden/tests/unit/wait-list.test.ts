@@ -1,3 +1,4 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { describe, expect, it } from 'bun:test';
 import { peerWait, waitLive, waitLoops, waitNotices, type FerretWait } from '../../daemon/lib/wait-list.ts';
 import { WardenWaitList, type WaitListPorts, type WaitListSnapshot } from '../../daemon/lib/wait-list-service.ts';
@@ -878,4 +879,81 @@ describe('a replay is never forgotten, and a loop is written down like any wait 
       ['mid', w.sent[0]!.id],
     ]);
   });
+});
+
+for (const network of NETWORKS)
+  it('offline wait-list: ' + network, async () => {
+    const w = world();
+    Object.assign(w.ports, { offlineNow: offlineGate(network) });
+    await w.look();
+    expect(w.sent.length).toBe(network === 'refused' ? 0 : 2);
+    if (network === 'refused') expect(w.memory()).toEqual({});
+  });
+it('wait-list holds a send when masking discovers an outage, without claiming it', async () => {
+  const w = world();
+  let down = false;
+  Object.assign(w.ports, { offlineNow: async () => down });
+  w.ports.mask = async text => {
+    down = true;
+    return text;
+  };
+  await w.look();
+  expect(w.sent).toEqual([]);
+  expect(w.memory()).toEqual({});
+});
+
+it('returns a wait-list claim when the outage starts during the durable write', async () => {
+  const w = world();
+  let down = false;
+  Object.assign(w.ports, { offlineNow: async () => down });
+  const write = w.ports.memory.write;
+  let first = true;
+  w.ports.memory.write = async value => {
+    await write(value);
+    if (first) {
+      first = false;
+      down = true;
+    }
+  };
+  await w.look();
+  expect(w.sent).toEqual([]);
+  expect(w.memory()).toEqual({});
+});
+
+it('the final send port can report an outage without consuming a wait-list claim', async () => {
+  const w = world();
+  w.ports.send = async () => 'offline';
+  await w.look();
+  expect(w.memory()).toEqual({});
+  expect(w.sent).toEqual([]);
+});
+
+it('r1-5 leaves unled history and journal untouched if masking discovers the outage', async () => {
+  const w = world();
+  w.set({ ...snapshot(), fleet: [a, b] });
+  w.ports.held = async () => 'held';
+  let down = false;
+  Object.assign(w.ports, { offlineNow: async () => down });
+  w.ports.mask = async text => {
+    down = true;
+    return text;
+  };
+  await w.look();
+  expect(w.memory()).toEqual({});
+  expect(w.unled).toEqual([]);
+});
+
+it('r1-5 an outage give-back write failure does not become a failed look journal', async () => {
+  const w = world();
+  let down = false;
+  Object.assign(w.ports, { offlineNow: async () => down });
+  w.ports.send = async () => {
+    down = true;
+    w.ports.memory.write = async () => {
+      throw Error('disk refused rollback');
+    };
+    return 'offline';
+  };
+  await expect(w.look()).resolves.toBeUndefined();
+  expect(w.sent).toEqual([]);
 });

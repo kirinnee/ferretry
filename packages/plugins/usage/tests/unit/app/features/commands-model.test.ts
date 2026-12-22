@@ -162,7 +162,8 @@ describe('usage#0 what a row says about its failures and its missing prices', ()
       commandRow('build'),
     ];
     const reasons = commandSheet(commandCost(rows)).lines.map(line => line.reason);
-    expect(reasons).toEqual(['2 requests unpriced: No price is known for this model.', 'A cut transcript.', undefined]);
+    // The row without a price comes last.
+    expect(reasons).toEqual(['2 requests unpriced: No price is known for this model.', undefined, 'A cut transcript.']);
     expect(commandSheet(commandCost([commandRow('test', { unpricedRequests: 1, why: 'Why.' })])).lines[0]?.reason).toBe(
       '1 request unpriced: Why.',
     );
@@ -237,5 +238,35 @@ describe('usage#0 "billed yet" only when it is true', () => {
     expect(commandSentence(ended)).toContain('took the longest: <1s over 2 runs.');
     const unended = commandCost([commandRow('test', { ...zero, totalMs: 0, endUnknown: 2, runs: 2 })]);
     expect(commandSentence(unended)).toContain('took the longest: no end was recorded over 2 runs.');
+  });
+});
+
+describe('usage#0 what could be priced, and where unpriced rows stand', () => {
+  it('claims "the most" only of what could be priced when the answer is cut or a row is unpriced, and says nothing more otherwise', () => {
+    const cut = { partial: { why: 'A transcript was cut short.' } };
+    const lead = 'Of what could be priced, ';
+    // Cut: what was not read was not priced either, so one wording is always true.
+    expect(commandSentence(commandCost([commandRow('test')], cut))).toStartWith(`${lead}Tests cost the most: `);
+    // Unpriced beside it.
+    const unpriced = [commandRow('git'), commandRow('test', { usdFirst: null, usdCarried: null })];
+    expect(commandSentence(commandCost(unpriced))).toStartWith(`${lead}Git costs the most: `);
+    // Both.
+    expect(commandSentence(commandCost(unpriced, cut))).toStartWith(`${lead}Git costs the most: `);
+    // Neither.
+    expect(commandSentence(commandCost([commandRow('git'), commandRow('test', { usdFirst: 1 })]))).toStartWith(
+      'Git costs the most: ',
+    );
+    expect(commandSentence(commandCost([commandRow('test', { unpricedRequests: 1 }), commandRow('git')]))).toStartWith(
+      'Tests and Git tie',
+    );
+  });
+
+  it('puts rows without a price last, in the order the rows were given otherwise', () => {
+    const rows = [
+      commandRow('test', { usdFirst: 1_000_000, usdCarried: 0 }),
+      commandRow('build', { usdFirst: null, usdCarried: null }),
+      commandRow('git', { usdFirst: 500_000, usdCarried: 0 }),
+    ];
+    expect(commandSheet(commandCost(rows)).lines.map(line => line.group)).toEqual(['test', 'git', 'build']);
   });
 });

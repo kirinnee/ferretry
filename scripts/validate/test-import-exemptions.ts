@@ -3,6 +3,7 @@ import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { heldWholeSaveExemption } from './held-whole-save-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
@@ -389,6 +390,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
+  ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

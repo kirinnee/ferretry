@@ -145,10 +145,10 @@ export const ANALYTICS_PRICING_SETTLE_MS = 5_000;
 export const ARCHIVED_READS_PER_PASS = 48;
 
 /** How many reads of an archived session may come back without a proven row before it is asked only once a day. */
-export const ARCHIVED_MISSES_BEFORE_QUIET = 3;
+const ARCHIVED_MISSES_BEFORE_QUIET = 3;
 
 /** How long an archived session that missed {@link ARCHIVED_MISSES_BEFORE_QUIET} times in a row waits before it is asked again. */
-export const ARCHIVED_QUIET_MS = 24 * 60 * 60_000;
+const ARCHIVED_QUIET_MS = 24 * 60 * 60_000;
 
 /** How soon a pass that stopped at its read cap is followed by the next, to keep catching up. */
 export const ANALYTICS_CATCH_UP_MS = 60_000;
@@ -323,6 +323,14 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
 
   get rebuildRequired(): boolean {
     return this.parts.rebuildRequired;
+  }
+
+  /**
+   * Whether nothing is due: a pass has run, none is asked for, and the last one left no session unread for its cap. What
+   * work that may wait for (the commands' backfill) asks, so it never competes with the ingestion it follows.
+   */
+  get idle(): boolean {
+    return this.pass !== undefined && this.pending === 0 && this.pass.postponed === 0;
   }
 
   /** Discard the whole materialization and rebuild it from the durable records. */

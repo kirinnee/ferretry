@@ -212,7 +212,7 @@ describe('Next', () => {
   it("is refused while a ticked tool has no login, with the tools named, and Later (the shell's) never asks", async () => {
     const { held } = await mountPage();
     expect(held.save).not.toBeNull();
-    await expect(held.save?.()).rejects.toThrow('Sign in to Claude Code and Codex, or press Later.');
+    await expect(held.save?.()).rejects.toThrow('Sign in to Claude Code and Codex, or press Skip for now.');
   });
 
   it('is released the moment every ticked tool has a login that works (the page stays: it was shown)', async () => {
@@ -382,7 +382,7 @@ describe('a tool that signs in through its own CLI on this machine', () => {
 
   it('beside a tool that does need a login, only that tool is named when Next is refused', async () => {
     const { held } = await mountPage({ tools: [AGY, CODEX], memory: { agentsOn: 'antigravity,codex' } });
-    await expect(held.save?.()).rejects.toThrow('Sign in to Codex, or press Later.');
+    await expect(held.save?.()).rejects.toThrow('Sign in to Codex, or press Skip for now.');
   });
 });
 

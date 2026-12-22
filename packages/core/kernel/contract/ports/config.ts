@@ -143,7 +143,8 @@ export interface ConfigPort {
    * A PATCH of a file with an edit held for the owner is made to BOTH versions, as {@link writeAsOwner} makes one: the
    * caller's change is judged against the version in effect alone, and the held edit, changed, stays held (answered as
    * `stillHeld`), so a caller who may confirm a loosening never confirms the held one with it. A WHOLE text is the
-   * caller's whole text and replaces the held edit.
+   * caller's whole text: it replaces the held edit when it no longer loosens against the version in effect, and is HELD
+   * WHOLE when it still does (Gate's yes included, and the judge is not asked): only `confirm` by etag releases it.
    */
   write(
     def: ConfigFileDef<any> | ConfigCollectionDef<any>,
@@ -168,7 +169,8 @@ export interface ConfigPort {
    * owner for its own references alone. A PATCH of a file with an edit held for the owner is made to BOTH versions, as
    * {@link writeAsOwner} makes one (the version in effect, patched and judged as the caller's own act; the held version,
    * patched, stays held and is answered as `stillHeld`), so a patch of one field never puts the held edit into effect;
-   * a WHOLE text is the caller's whole text, and replaces the held edit. The question
+   * a WHOLE text is the caller's whole text: it replaces the held edit when it no longer loosens, and is held whole when it
+   * still does (docs/config-files.md rule 3). The question
    * is SYNCHRONOUS (nothing can time out; a missing judge, a throw or no answer holds) and is asked of the standing as
    * it is WHEN THE WRITE HAPPENS, not as it was when the call was admitted: the ambient scope also covers work the call
    * spawns (a timer, a listener) long after it ended, so a device revoked, locked or narrowed since holds. A route that

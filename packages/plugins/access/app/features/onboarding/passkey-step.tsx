@@ -1,19 +1,18 @@
 /**
  * THE `access.passkey` ONBOARDING STEP (side: client): "Add a passkey on this device", drawn through the setup flow's
  * `StepHost`, with two explicit buttons for the answer (never a selection: a radio fires on arrow keys). The buttons are the
- * footer's, not the body's (O3): "Add a passkey" is the footer primary through `step.act` (there is no Next) and "Not now" its one
- * quiet action; the body draws only words.
+ * footer's, not the body's (O3): "Add a passkey" is the footer primary through `step.act` (there is no Next) and the way past is the
+ * frame's own *Skip for now*, which records the page as left for later (the page registers no quiet action of its own, so the frame
+ * draws that one); the body draws only words.
  *
  * The page decides whether to show, never the shell: it reads this machine's passkeys once and
  *   - skips as `already-set` when this device already holds a passkey for the machine,
  *   - skips as `not-needed` when there is nothing it could do (no machine in scope, no browser support, no first-passkey
  *     window open, or a read that failed or never answered),
- *   - otherwise lifts the loading cover (`ready`) and offers two actions: "Add a passkey", or "Not now".
+ *   - otherwise lifts the loading cover (`ready`) and offers "Add a passkey", beside the frame's *Skip for now*.
  * Pressing "Add a passkey" runs the existing `addPasskeyCeremony` (the window, who may register and the ceremony are
  * unchanged); the page holds the footer while the browser asks (`busy`) and records the answer (`done`) only when a
- * passkey was really added. "Not now" is the whole answer and moves on at once (`next`); the page itself records nothing, so
- * what Next means is the shell's rule (a page that reported `ready()` and never `done()` is recorded done once), and
- * a passkey can always be added later in Settings › Security while the window is open. No credential, key or challenge is kept in state or drawn; failures
+ * passkey was really added. Skipping is the shell's (`Skip for now` records it as left for later, so the end page says it was left and links to Settings, and never ticks a passkey nobody added); a passkey can always be added later in Settings › Security while the window is open. No credential, key or challenge is kept in state or drawn; failures
  * show the same sentence the inline offer shows.
  */
 
@@ -148,14 +147,10 @@ export function PasskeyStep({
     setAdding(true);
     void add(offer);
   };
-  const notNow = () => {
-    if (step === undefined || added || running.current) return;
-    step.next();
-  };
 
   // The answer is the footer's: the page hands it over, and takes it back once a passkey is added (Next then moves on).
-  const press = useRef({ addNow, notNow });
-  press.current = { addNow, notNow };
+  const press = useRef({ addNow });
+  press.current = { addNow };
   const offering = step !== undefined && offer !== null && !added;
   useEffect(() => {
     if (!offering) return undefined;
@@ -165,7 +160,6 @@ export function PasskeyStep({
       busyLabel: 'Waiting for your device…',
       disabled: adding,
       onClick: () => press.current.addNow(),
-      quiet: { label: 'Not now', disabled: adding, onClick: () => press.current.notNow() },
     });
     return () => step.act?.(null);
   }, [offering, adding, step]);

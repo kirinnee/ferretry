@@ -5495,6 +5495,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/usage/insights/commands",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/usage/pricing",
       "minimum": "operator",
       "caller": "any",
@@ -7065,6 +7073,22 @@
     {
       "table": "route",
       "key": "POST /v1/config/confirm",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/config/discard",
       "minimum": "operator",
       "caller": "person",
       "capability": {

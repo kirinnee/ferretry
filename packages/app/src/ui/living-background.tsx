@@ -38,9 +38,18 @@ export interface LivingBackgroundProps {
    * Draw the stars and shooting streaks. Defaults to on for `viewport` (a first-run page) and off for `parent` (a card).
    */
   readonly stars?: boolean;
+  /**
+   * Draw the dot grid. On by default; the first run turns it off (with the stars) and keeps only the soft glow, so no dot
+   * ever sits behind a word.
+   */
+  readonly grid?: boolean;
 }
 
-export function LivingBackground({ fill = 'viewport', stars = fill === 'viewport' }: LivingBackgroundProps) {
+export function LivingBackground({
+  fill = 'viewport',
+  stars = fill === 'viewport',
+  grid = true,
+}: LivingBackgroundProps) {
   const visible = useDocumentVisible();
   const moving = useMotionAllowed();
   const pattern = `fy-lb-dots-${useId().replaceAll(':', '')}`;
@@ -63,14 +72,16 @@ export function LivingBackground({ fill = 'viewport', stars = fill === 'viewport
           <i className="fy-lb-streak fy-lb-streak-c" />
         </div>
       ) : null}
-      <svg aria-hidden="true" className="fy-lb-grid" focusable="false" height="100%" width="100%">
-        <defs>
-          <pattern height="28" id={pattern} patternUnits="userSpaceOnUse" width="28">
-            <circle cx="14" cy="14" fill="currentColor" r="1.4" />
-          </pattern>
-        </defs>
-        <rect fill={`url(#${pattern})`} height="100%" width="100%" />
-      </svg>
+      {grid ? (
+        <svg aria-hidden="true" className="fy-lb-grid" focusable="false" height="100%" width="100%">
+          <defs>
+            <pattern height="28" id={pattern} patternUnits="userSpaceOnUse" width="28">
+              <circle cx="14" cy="14" fill="currentColor" r="1.4" />
+            </pattern>
+          </defs>
+          <rect fill={`url(#${pattern})`} height="100%" width="100%" />
+        </svg>
+      ) : null}
     </div>
   );
 }

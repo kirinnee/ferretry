@@ -198,6 +198,7 @@
         "packages/app/tests/integration/machine-stop.visual.test.ts",
         "packages/app/tests/integration/mobile-pages.visual.test.ts",
         "packages/app/tests/integration/notification-open.test.ts",
+        "packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts",
         "packages/app/tests/integration/onboarding-e2e.visual.test.ts",
         "packages/app/tests/integration/pairing-code-leak.visual.test.ts",
         "packages/app/tests/integration/plugin-frame.security.test.ts",

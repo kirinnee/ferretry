@@ -853,7 +853,10 @@ places, both by the held edit's etag so nobody confirms an edit they did not see
 - at the machine, `fy config confirm <file>` (not `accounts.yaml`: a default account takes effect only with the app's
   passkey, and the refusal says so).
 
-Both are `POST /v1/config/confirm`, judged by Gate. **No agenda answer confirms anything.** The 4.x
+Both are `POST /v1/config/confirm`, judged by Gate. The owner refuses one with `fy config discard <file>` or the
+**Discard** button beside Confirm in Settings › Files (`POST /v1/config/discard`, a person's only, no passkey of its own). A
+discard also drops everything else saved in that file since then; the button asks first, and `fy config discard`
+asks too or takes `--etag` naming the version that was read. **No agenda answer confirms anything.** The 4.x
 `fy agenda add --confirms <file>`, whose Allow was the confirmation, is gone: the CLI has no such flag, and the
 agenda route answers `410 gone` to a request that still names `confirms`.
 

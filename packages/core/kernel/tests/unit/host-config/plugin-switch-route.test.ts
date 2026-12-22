@@ -302,6 +302,27 @@ describe('what a switch writes', () => {
     expect(json(await w.post({ id: 'speaker', to: 'on' }))).toMatchObject({ outcome: 'pending', restartNeeded: false });
   });
 
+  test('a switch from somebody who may loosen never puts ANOTHER waiting change into effect: the text it saves over it is held', async () => {
+    const w = world({ running: { streaming: false, speaker: false } });
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'plugins:\n  streaming: off\n  speaker: off\n', {
+      confirmedLoosening: true,
+    });
+    // A ferret's edit turns Speaker on: held, written to the disk.
+    const other = await w.files
+      .writer()
+      .write({ plugin: 'kernel', def: PluginsConfig } as never, 'plugins:\n  streaming: off\n  speaker: on\n', {
+        confirmedLoosening: false,
+      });
+    expect(other.kind).toBe('held');
+    // The host admin (the world's judge says mayLoosen) switches Live replies ON, reading the disk text and writing it whole.
+    const answer = json(await w.post({ id: 'streaming', to: 'on' }));
+    expect(answer).toMatchObject({ outcome: 'pending', restartNeeded: false });
+    expect(w.files.writer().held()).toHaveLength(1);
+    expect(w.files.port('kernel').file(PluginsConfig)).toMatchObject({ plugins: { speaker: 'off' } });
+    expect(String(w.fs.snapshot().get(PLUGINS))).toContain('speaker: on');
+  });
+
   test('"behind" is judged by what is written: Board on with an agenda: off line starts no Agenda', async () => {
     const w = world({ running: { board: true, agenda: false } });
     await w.files.reload();
