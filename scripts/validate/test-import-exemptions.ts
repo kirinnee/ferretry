@@ -69,6 +69,17 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
     toPkg.name === '@ferretry/plugin-claude-code' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // Warden proof limits-10: one scenario file composes MCP's real launch parts and its real sign-in request reconciler, because a
+  // contract fake cannot prove that a missing token never blocks a start and raises exactly one request. Two exact files, no glob.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    toPkg.name === '@ferretry/plugin-mcp' &&
+    to === 'daemon' &&
+    inside(edge) === 'tests/unit/proof/scenarios/limits-10.test.ts' &&
+    ['daemon/lib/launch-parts.ts', 'daemon/features/sign-in-asks/index.ts'].some(
+      target => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target),
+    ),
   // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
   // Only this named integration test may reach these five tail composition entry points.
   ({ edge, from, toPkg }) =>
@@ -79,6 +90,16 @@ const ROWS: readonly Row[] = [
       name =>
         toPkg.name === `@ferretry/plugin-${name}` &&
         resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+    ),
+  // A Codex send whose answer is lost is followed through Codex's real send part, the real Mailbox and Codex's real transcript reader to the
+  // words the chat shows: a stand-in for either Codex half would invent the very id that proves the message arrived. Only this one test may.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/integration/daemon/codex-lost-reply.test.ts' &&
+    toPkg.name === '@ferretry/plugin-codex' &&
+    ['daemon/harness/parts/inject.ts', 'daemon/lib/app-server/view.ts', 'tail/lib/translator.ts'].some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
   // The ACP record file's proof reads what the real fold writes with the real Tail host and today's readers (dsh's and Ferretry's own
   // agent's) side by side: parity needs those exact files and no other part of any of them. Only this one test may; the route-switch test
@@ -150,11 +171,14 @@ const ROWS: readonly Row[] = [
     ['host/state/memory-fs.ts', 'host/state/state-port.ts'].some(
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
-  // These two exact composition proofs read real Conversation records for accounting and bounded cold reads.
+  // These exact composition proofs read real Conversation records for accounting, bounded cold reads, and the Time timeline
+  // (a Claude and a Codex transcript through the real reader; a 60 MB fold).
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-usage' &&
     (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/integration/time-route.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/time/fold-60mb.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts`) &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'daemon' &&

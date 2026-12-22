@@ -15,3 +15,17 @@ describe('the lazy Ferret', () => {
     }
   });
 });
+
+describe('the empty box at head sizes', () => {
+  it('is square at 72 px and under, like the head drawing', async () => {
+    const Ferret = lazyFerret(() => Promise.reject(new Error('gone')));
+    const view = await mount(<Ferret pose="sit" size={64} />);
+    try {
+      const style = view.container.querySelector('svg.fy-mascot')?.getAttribute('style') ?? '';
+      expect(style).toContain('height: 64px');
+      expect(style).toContain('width: 64px');
+    } finally {
+      await view.unmount();
+    }
+  });
+});

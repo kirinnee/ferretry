@@ -1,7 +1,38 @@
 import { describe, expect, it } from 'bun:test';
 import { CaptureValues } from '../../../daemon/worker/capture/values.ts';
+import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
+import { observeInputFields } from '../../../daemon/target/lib/fields.ts';
+import { FakeWorld } from '../../support/page-world.ts';
 
 describe('worker-private capture masks', () => {
+  it('remembers guarded password-change values before insertion, even if the page clears the field', async () => {
+    const world = new FakeWorld();
+    world.element('#next', 12, ['type', 'password']);
+    const seen = await observeInputFields(world.subject, [
+      { id: 'next', target: { kind: 'selector', selector: '#next' } },
+    ]);
+    if (!seen.ok) throw new Error('fixture field not observed');
+    const context = { pages: () => [], on: () => undefined };
+    const page = { context: () => context } as never;
+    const capture = new BrowserCapture(
+      async () => {
+        throw new Error('no browser needed');
+      },
+      async () => {
+        throw new Error('no compositor needed');
+      },
+      async work => await work,
+      () => 0,
+      async () => undefined,
+    );
+    capture.rememberInput(page, {
+      expected: { ...seen.facts, sessionAccount: 'octo' },
+      values: [{ field: 'next', text: 'synthetic-guarded-password' }],
+    });
+    expect(capture.masks(page).text('synthetic-guarded-password')).toBe('[redacted]');
+    expect(capture.of(page).hasKnownNodes()).toBe(true);
+  });
+
   it('replaces each native field mask without keeping prefixes, and retains its last value when cleared', () => {
     const masks = new CaptureValues();
     for (const value of ['h', 'hu', 'hun', 'hunt', 'hunte', 'hunter', 'hunter2']) masks.observe('field', value);

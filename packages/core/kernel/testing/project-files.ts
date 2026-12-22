@@ -19,6 +19,7 @@ import {
   type RootHandle,
   type RootLstat,
   type RootStat,
+  type RootWriteOptions,
 } from '../contract/ports.ts';
 import { lexicalInRoot, RootError } from '../host/roots.ts';
 import { chainProblem, permittedMode, spellingHolds } from '../host/root-rules.ts';
@@ -140,17 +141,16 @@ export function projectFilesHandle(twin: ProjectFilesTwin): RootHandle {
     length >= 0 &&
     length <= MAX_ROOT_WINDOW_BYTES;
   /** A write: the leaf is never followed; a link at it, or a file with a second name, is refused. */
-  const writing = (
-    path: string,
-    text: string,
-    options: { readonly mode?: number; readonly exclusive?: boolean; readonly replaceExisting?: boolean } | undefined,
-  ): string => {
+  const writing = async (path: string, text: string, options: RootWriteOptions | undefined): Promise<string> => {
     const full = reachForWrite(path, 'file', 'follow');
     const name = key(full);
     if (hardLinks.has(name) && files.has(name)) throw new RootError('hard_link');
     if (options?.exclusive === true && (files.has(name) || links.has(name))) throw new Error(`${full} already exists`);
     if (options?.replaceExisting === true && !files.has(name)) throw new RootError('outside');
     const kept = options?.replaceExisting === true ? modes.get(name) : undefined;
+    // The caller's last look (`RootWriteOptions.beforeReplace`): asked after every check, before anything is replaced; a throw
+    // replaces nothing.
+    if (options?.replaceExisting === true) await options.beforeReplace?.();
     files.set(name, text);
     modes.set(name, options?.mode ?? kept ?? 0o600);
     return full;
@@ -177,10 +177,10 @@ export function projectFilesHandle(twin: ProjectFilesTwin): RootHandle {
       return { bytes: bytes.slice(Math.max(0, bytes.length - maxBytes)), size: bytes.length };
     },
     writeText: async (path, text, options) => {
-      writing(path, text, options);
+      await writing(path, text, options);
     },
     writeBytes: async (path, bytes, options) => {
-      writing(path, new TextDecoder().decode(bytes), options);
+      await writing(path, new TextDecoder().decode(bytes), options);
     },
     publish: async (path, bytes, options) => {
       const full = reachForWrite(path, 'file', 'follow');

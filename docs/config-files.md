@@ -107,13 +107,13 @@ that is not there). Three rules, in order:
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
    one field never puts that held edit into effect; a WHOLE text is the caller's whole text). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
-   a held edit by its etag — at the machine with `fy config confirm <file>`, in the app with a passkey
-   proved for that act (`loosen-config`), or by answering **Allow** on the agenda item a ferret raised with
-   `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
-   confirmation can never put into effect an edit nobody saw. The same item's **Discard change** drops a held
-   edit: the file goes back to the version in effect, or is removed when it never was in effect. The same Discard is
-   `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, and `POST /v1/config/discard`: a person's
-   only (an agent credential is refused), and it asks no passkey of its own, because it only tightens.
+   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app with a passkey
+   proved for that act (`loosen-config`), from Settings › Files or the Requests screen — so a confirmation can never
+   put into effect an edit nobody saw. No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+   The owner DISCARDS a held edit (the file goes back to the version in effect, or is removed when it never was in
+   effect) with `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, or
+   `POST /v1/config/discard`: a person's only (an agent credential is refused), and it asks no passkey of its own,
+   because it only tightens.
    **The daemon also asks the owner itself:** it raises one Request per held edit, names who made it from the session
    credential, and ends it when the edit is confirmed, discarded or changed ([agenda.md](agenda.md#the-daemon-asks-the-owner-itself)).
    Answering that Request confirms nothing: **Allow** is `POST /v1/config/confirm` and **Refuse** is `POST /v1/config/discard`,
@@ -349,9 +349,8 @@ loosens (a budget, a rule) is held with the file still in effect unless somebody
 device's passkey proof is never spent on a removal, so its loosening removal is held. `PUT /v1/config/file` is a person's route (`caller: 'person'`): a ferret's
 credential, or the admin token naming a ferret's session, is refused with `403 owner_only` before the body is read,
 so `fy config write` from inside a ferret is refused too. A ferret's one write door is `config.write`
-(`POST /v1/agent/config`), where every loosening is held. An agent never confirms. The agenda's Allow
-([agenda.md](agenda.md#confirming-a-configuration-change)) is a third door to the same act and asks exactly
-what `POST /v1/config/confirm` asks: one rule, `heldEditRefusal` in `runtime/mounts/config-files.ts`.
+(`POST /v1/agent/config`), where every loosening is held. An agent never confirms, and no agenda answer
+confirms for it ([agenda.md](agenda.md#confirming-a-configuration-change)): `POST /v1/config/confirm` is the one door.
 
 ## Default accounts
 

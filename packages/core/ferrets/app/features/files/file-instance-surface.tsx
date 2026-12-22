@@ -21,6 +21,7 @@ import { useFsResource } from './files-resource.ts';
 import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files-tab-model.ts';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
+import { langFromPath } from './seams.tsx';
 import { scopeKey } from './scope.ts';
 import type { FsFile } from './wire.ts';
 
@@ -201,7 +202,7 @@ export const useFileInstanceSurface = ({
           </Note>
         ) : diffHasBody ? (
           <>
-            <DiffBody parsed={parsedDiff} />
+            <DiffBody parsed={parsedDiff} lang={langFromPath(tab.path)} />
             {parsedDiff.truncated && (
               <div className="kt-fs-note" role="status">
                 Showing the first {parsedDiff.lines.length.toLocaleString()} of {parsedDiff.total.toLocaleString()} diff

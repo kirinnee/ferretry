@@ -756,6 +756,62 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent: 'an answered request is closed: a repeat finds it gone and does nothing',
       }),
+      // CHANGE A PASSWORD (W4-1b): the Requests modal's cards and the owner's ONE yes; the owner's own ask (their passkeyed call IS the
+      // yes); the owner's call on a new password that was typed but never proven; where a site changes a password. Never a value.
+      route('GET /v1/password-changes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/password-changes/:id/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'an answered request is closed: a repeat finds it gone and changes nothing',
+      }),
+      route('POST /v1/accounts/:id/password/change', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'a change of this account that is already running answers busy; a repeat starts no second one',
+      }),
+      route('POST /v1/accounts/:id/password/pending/promote', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'after the first call there is no pending password: a repeat changes nothing',
+      }),
+      route('POST /v1/accounts/:id/password/pending/discard', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'after the first call there is no pending password: a repeat changes nothing',
+      }),
+      route('PUT /v1/accounts/:id/change-url', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
+      }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
         caller: 'person',
@@ -907,6 +963,14 @@ export default definePlugin({
         capability: USE.secrets,
         guard: NO_VALUE,
         summary: 'sign in to a site or tool by name; you never name or see a username or password',
+      }),
+      // CHANGE A PASSWORD (W4-1b): the ferret names an account; the machine raises the owner's ONE request and changes nothing until
+      // the owner says yes. The answer is a request id, "changed" or a stop: never a username or a value.
+      tool('change_password', {
+        ...TOOL,
+        capability: USE.secrets,
+        guard: NO_VALUE,
+        summary: "ask the owner to change an account's password (one yes); you never see the old or the new one",
       }),
       tool('secure_copy', {
         ...TOOL,
@@ -1134,6 +1198,34 @@ export default definePlugin({
           { flag: '--rules <text>', help: 'the passwordrules text of the site' },
           { flag: '-y, --yes', help: 'do not ask before replacing the current password' },
         ],
+      }),
+      verb('account password change', {
+        summary:
+          "change an account's password on its site: the machine types a new one it makes, the old stays current until a sign-in with the new works",
+        args: [{ name: 'id', help: 'the account' }],
+        options: [
+          { flag: '--ferret <name>', help: "the ferret whose browser session the machine\'s window belongs to" },
+          { flag: '--site <host>', help: 'the site, when the account signs in at several' },
+          { flag: '-y, --yes', help: 'do not ask first' },
+        ],
+      }),
+      verb('account password change-url', {
+        summary: 'record where a site changes a password, for a site with no /.well-known/change-password',
+        args: [
+          { name: 'id', help: 'the account' },
+          { name: 'url', help: "an https address on the account's own site, or - to forget it" },
+        ],
+      }),
+      verb('account password promote', {
+        summary:
+          'make a new password that was typed but never proven the current one (check the site accepts it first)',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [{ flag: '-y, --yes', help: 'do not ask first' }],
+      }),
+      verb('account password discard', {
+        summary: 'forget a new password that was typed but never proven; the current one is untouched',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [{ flag: '-y, --yes', help: 'do not ask first' }],
       }),
       verb('account rename', {
         summary: 'change a handle; the values follow it',

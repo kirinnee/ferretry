@@ -172,12 +172,23 @@ export interface WorkerClientOptions {
   readonly frameIntervalMs?: number;
 }
 
+/** One JOIN of a viewer, told apart by identity: a screen can leave and come back while its first start is under way. */
+interface CastJoin {
+  /** Told that the picture stopped: see `BrowserAutomation.startScreencast`. */
+  readonly stopped: (() => void) | undefined;
+}
+
 interface PageCast {
-  readonly listeners: Set<(frame: BrowserScreencastFrame) => void>;
+  /** Every viewer by its listener. */
+  readonly listeners: Map<(frame: BrowserScreencastFrame) => void, CastJoin>;
   readonly governor: BrowserFrameGovernor<BrowserScreencastFrame>;
   token: string;
   /** The last start asked for: a viewer joining queues its own behind it. */
   start?: Promise<void>;
+  /** A start of this cast has landed: from then until the stop the worker has the page as watched, and asks for a refused picture by itself. */
+  landed: boolean;
+  /** The worker gave up asking, and no picture has come since. */
+  stopped: boolean;
 }
 
 interface Pending {
@@ -477,11 +488,13 @@ export class BrowserWorkerClient implements BrowserAutomation {
     readonly url?: string;
     readonly incognito?: boolean;
     readonly secureContext?: string;
+    readonly boundOrigin?: string;
   }): Promise<BrowserPageActed> {
     return this.action('newPage', {
       ...(options.url === undefined ? {} : { url: options.url }),
       ...(options.incognito === true ? { incognito: true } : {}),
       ...(options.secureContext === undefined ? {} : { secureContext: options.secureContext }),
+      ...(options.boundOrigin === undefined ? {} : { boundOrigin: options.boundOrigin }),
     });
   }
 
@@ -607,9 +620,11 @@ export class BrowserWorkerClient implements BrowserAutomation {
     pageId: string,
     viewport: BrowserViewport,
     listener: (frame: BrowserScreencastFrame) => void,
+    stopped?: () => void,
   ): Promise<void> {
     const cast = this.castOf(pageId);
-    cast.listeners.add(listener);
+    const join: CastJoin = { stopped };
+    cast.listeners.set(listener, join);
     const request = async (): Promise<void> => {
       // Everybody left while this start waited its turn, and the stop is already sent: it would start a picture for nobody.
       if (cast.listeners.size === 0) return;
@@ -625,10 +640,19 @@ export class BrowserWorkerClient implements BrowserAutomation {
     cast.start = start;
     try {
       await start;
+      cast.landed = true;
     } catch (error) {
-      // A failed start is this viewer's failure alone: a viewer already streaming keeps its stream (the worker asks for it again), and
-      // a queued viewer tries its own start. With nobody left the worker is told so, or it would bring the picture back for no one: the
-      // others may have left while this start was under way, when this viewer still counted.
+      // Left meanwhile, or left and came back: this join is over, and a newer one has a start of its own still to come.
+      if (cast.listeners.get(listener) !== join) throw error;
+      // A picture this page already had is asked for again by the worker for everybody who watches, this viewer included. Failing it here
+      // instead would have its screen reconnect over and over, and every try would begin the worker's asks afresh.
+      // Only for a refusal: a worker that does not ANSWER may be asking for nothing, and waiting on it would be silent for ever.
+      const refused = error instanceof BrowserTransportError && error.status === 502;
+      if (refused && cast.landed && !this.closed) {
+        if (cast.stopped) this.tellStopped(join);
+        return;
+      }
+      // This viewer's failure alone: a queued viewer tries its own start.
       cast.listeners.delete(listener);
       void this.leave(pageId, cast).catch(() => undefined);
       throw error;
@@ -640,6 +664,14 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const cast = this.casts.get(pageId);
     if (cast === undefined || !cast.listeners.delete(listener)) return;
     await this.leave(pageId, cast);
+  }
+
+  private tellStopped(join: CastJoin): void {
+    try {
+      join.stopped?.();
+    } catch {
+      // As with a frame: one failing viewer must not stop the reader.
+    }
   }
 
   /** Ends the page's stream if its last viewer is gone. */
@@ -754,7 +786,15 @@ export class BrowserWorkerClient implements BrowserAutomation {
         // a frame nobody asked for still costs every viewer a repaint.
         const cast = this.casts.get(event.frame.pageId);
         if (cast === undefined) return;
+        cast.stopped = false;
         cast.governor.capture(cast.token, event.frame, () => this.acknowledgeFrame(event.ackId));
+        return;
+      }
+      case 'picture-stopped': {
+        const cast = this.casts.get(event.pageId);
+        if (cast === undefined) return;
+        cast.stopped = true;
+        for (const join of [...cast.listeners.values()]) this.tellStopped(join);
         return;
       }
       case 'page-closed':
@@ -802,15 +842,17 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private castOf(pageId: string): PageCast {
     const existing = this.casts.get(pageId);
     if (existing !== undefined) return existing;
-    const listeners = new Set<(frame: BrowserScreencastFrame) => void>();
+    const listeners: PageCast['listeners'] = new Map();
     const cast: PageCast = {
       listeners,
       token: '',
+      landed: false,
+      stopped: false,
       governor: new BrowserFrameGovernor<BrowserScreencastFrame>(
         this.clock,
         {
           write: frame => {
-            for (const listener of [...listeners]) {
+            for (const listener of [...listeners.keys()]) {
               try {
                 listener(frame);
               } catch {

@@ -64,6 +64,12 @@ export interface AccountGenerateOptions extends AccountYesOptions {
   readonly rules?: string | undefined;
 }
 
+/** `fy account password change`. */
+export interface AccountChangeOptions extends AccountYesOptions {
+  readonly ferret?: string | undefined;
+  readonly site?: string | undefined;
+}
+
 export interface AccountHintOptions {
   readonly json?: boolean | undefined;
 }
@@ -208,6 +214,67 @@ export class AccountController {
     const made = await this.ports.gateway.generatePassword(handle, body);
     this.ports.out.success(
       `New password made and saved for ${handle} (${String(made.length)} ${made.style === 'pin' ? 'digits' : 'characters'}${made.ruleApplied ? ', shaped by the site rules' : ''}).${made.keptOld ? ' The old one is kept in history.' : ''}`,
+    );
+  }
+
+  /** `fy account password change`: the owner's call is the yes; the machine does the rest and this prints no value. */
+  async changePassword(id: string, options: AccountChangeOptions): Promise<void> {
+    const handle = accountHandle(id);
+    const account = await this.#account(handle);
+    if (options.ferret === undefined)
+      throw new Error('name the ferret whose browser session the window belongs to: --ferret <name>');
+    if (
+      !(await this.#confirmed(
+        options,
+        `Change the password of ${handle} (${account.label}) on its site now? The machine types a new one it makes and keeps the old one until a sign-in with the new works. Type yes: `,
+      ))
+    )
+      return void this.ports.out.success(`Kept the password of ${handle}.`);
+    const result = await this.ports.gateway.changePassword(handle, {
+      ferret: options.ferret,
+      ...(options.site === undefined ? {} : { host: options.site }),
+    });
+    if (result.status === 'stopped') throw new Error(result.why);
+    this.ports.out.success(
+      result.status === 'started'
+        ? `Started: the machine is changing ${handle} on ${result.host} in its own window. See the account for the result.`
+        : `Waiting: request ${result.status === 'waiting' ? result.request : ''} is open.`,
+    );
+  }
+
+  /** `fy account password change-url`: `-` forgets it. */
+  async changeUrl(id: string, url: string): Promise<void> {
+    const handle = accountHandle(id);
+    await this.ports.gateway.setChangeUrl(handle, url === '-' ? null : url);
+    this.ports.out.success(
+      url === '-' ? `Forgot the change page of ${handle}.` : `Recorded the change page of ${handle}.`,
+    );
+  }
+
+  /** `fy account password promote`: the owner checked the site accepts the new password. */
+  async promotePending(id: string, options: AccountYesOptions): Promise<void> {
+    const handle = accountHandle(id);
+    if (
+      !(await this.#confirmed(
+        options,
+        `Make the pending password of ${handle} the current one? Only do this after you checked the site accepts it. The old one goes to history. Type yes: `,
+      ))
+    )
+      return void this.ports.out.success(`Kept the password of ${handle}.`);
+    const done = await this.ports.gateway.actOnPending(handle, 'promote');
+    this.ports.out.success(
+      done.acted ? `The pending password of ${handle} is now the current one.` : `${handle} has no pending password.`,
+    );
+  }
+
+  /** `fy account password discard`. */
+  async discardPending(id: string, options: AccountYesOptions): Promise<void> {
+    const handle = accountHandle(id);
+    if (!(await this.#confirmed(options, `Forget the pending password of ${handle}? Type yes: `)))
+      return void this.ports.out.success(`Kept the pending password of ${handle}.`);
+    const done = await this.ports.gateway.actOnPending(handle, 'discard');
+    this.ports.out.success(
+      done.acted ? `Forgot the pending password of ${handle}.` : `${handle} has no pending password.`,
     );
   }
 

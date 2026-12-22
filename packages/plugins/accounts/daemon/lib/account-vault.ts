@@ -54,11 +54,12 @@ const historyMaskId = (sealedName: string): string =>
  */
 export function maskRoleOf(
   account: Pick<AccountRecord, 'seals' | 'factors'> &
-    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'ssh'>>,
+    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'pendingPassword' | 'ssh'>>,
   name: string,
 ): string {
   if (name === account.seals.password) return 'password';
   if (account.history?.some(each => each.seal === name) === true) return 'history';
+  if (account.pendingPassword?.seal === name) return 'pending';
   const extra = account.extras?.find(field => field.seal === name);
   if (extra !== undefined) return `extra:${extra.id}`;
   const code = account.recoveryCodes?.findIndex(each => each.seal === name) ?? -1;
@@ -159,7 +160,10 @@ export class AccountVault implements AccountSealPort {
         const role = maskRoleOf(account, name);
         // A HISTORY value is masked under a generic name that holds no account handle and no position: the marker an agent
         // reads (`secretMask(name)`) must not say which account's older password it hid. The digest keeps it unique and durable.
-        add(role === 'history' ? `login:history:${historyMaskId(name)}` : `login:${id}:${role}`, name);
+        add(
+          role === 'history' || role === 'pending' ? `login:${role}:${historyMaskId(name)}` : `login:${id}:${role}`,
+          name,
+        );
       }
     }
     for (const [name, value] of opened) if (!named.has(name)) byName.set(`login:unnamed:${name}`, value);
@@ -202,6 +206,28 @@ export class AccountVault implements AccountSealPort {
     if (code === undefined)
       throw new LoginEntryError('no_such_field', `${account.label} has a 2FA key that is not base32`);
     return code;
+  }
+
+  /**
+   * An account's password for the machine's own change window (W4-1b): the current one, or the pending one, made inside the
+   * use boundary like {@link fill} and handed only to the closure that types it. Never an owner route, never a ferret.
+   */
+  async passwordFor(id: AccountId, which: 'current' | 'pending'): Promise<string | undefined> {
+    const { document } = await this.documents.read();
+    const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
+    if (account === undefined) return undefined;
+    refuseArchived(account);
+    const name = which === 'current' ? account.seals.password : account.pendingPassword?.seal;
+    return name === undefined ? undefined : await this.open(name);
+  }
+
+  /** An account's username as stored, for the machine's own window (W4-1b). */
+  async usernameFor(id: AccountId): Promise<string | undefined> {
+    const { document } = await this.documents.read();
+    const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
+    if (account === undefined) return undefined;
+    refuseArchived(account);
+    return account.username;
   }
 
   /**
