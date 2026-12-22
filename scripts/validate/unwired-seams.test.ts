@@ -11,6 +11,7 @@ import type { Manifest } from '../../packages/core/kernel/manifest/index.ts';
 import {
   type Facts,
   type UnwiredEntry,
+  callsOwnRow,
   check,
   codeSeamsOf,
   routeRegex,
@@ -109,6 +110,15 @@ describe('unwired-seams: R3 a port nothing reaches', () => {
   test("a port its own app or cli half reaches over the plugin's routes is consumed", () => {
     const f = facts({ halfReach: new Map([['asks', true]]) });
     expect(unwiredSeams(f).map(s => s.seam)).not.toContain('port:lonely');
+  });
+
+  test('a half reaches it through the endpoint table too: a client built over the table AND a row called', () => {
+    const tables = [{ table: 'NotesEndpoints', rows: new Map([['list', 'GET /v1/notes']]) }];
+    const client = 'const api = endpointsClient(NotesEndpoints, client);';
+    expect(callsOwnRow(tables, [client, 'await api.list()'])).toBe(true);
+    expect(callsOwnRow(tables, [client])).toBe(false);
+    expect(callsOwnRow(tables, ['endpointsClient(OtherEndpoints, client).list()'])).toBe(false);
+    expect(callsOwnRow([], [client, 'await api.list()'])).toBe(false);
   });
 
   test('a kernel-bound port is consumed by the kernel', () => {

@@ -77,6 +77,17 @@ describe('useRead', () => {
     expect(screen()).toEqual(['newer', undefined]);
   });
 
+  test('what a write just answered is not undone by a read that began before it', async () => {
+    await open();
+    await at(0, read => read.answer('before'));
+    await interact(() => void shown.refresh());
+    await interact(() => shown.set(() => 'written'));
+    await at(1, read => read.answer('before'));
+    expect(screen()).toEqual(['written', undefined]);
+    await at(2, read => read.answer('written, read back'));
+    expect([shown.value, daemon.waiting.length]).toEqual(['written, read back', 3]);
+  });
+
   test('another subject starts from nothing, and nothing the old one hears is shown', async () => {
     await open();
     await at(0, read => read.answer('of a'));

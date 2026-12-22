@@ -819,6 +819,20 @@ describe('contract-consumes', () => {
     expect(found).toContain('fetch bypasses the generated client');
     expect(found).toContain('calls GET /v1/beta of beta');
   });
+  test('planted: an endpoint table with a row for another package’s route', async () => {
+    const f = ws(
+      [
+        withRoute('alpha', {
+          contract: `const row = (key: string) => ({ kind: 'endpoint', key });\nexport const AlphaEndpoints = { mine: row('GET /v1/alpha'), theirs: row('GET /v1/beta') };\n`,
+        }),
+        withRoute('beta'),
+      ],
+      { pending: ['alpha', 'beta'] },
+    );
+    const found = messages(await run(contractConsumes, f));
+    expect(found).toContain('AlphaEndpoints.theirs is GET /v1/beta, which is not a route of alpha');
+    expect(found).not.toContain('AlphaEndpoints.mine');
+  });
   test('a declared consumption passes', async () => {
     const f = ws(
       [

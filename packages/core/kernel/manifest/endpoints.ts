@@ -1,7 +1,7 @@
 import type { z } from 'zod';
 import { parseBody } from '../contract/body.ts';
 import type { Endpoint, EndpointParameter, EndpointTable } from '../contract/endpoint.ts';
-import { ApiError, type ApiResponse, decodeParameter, jsonResponse, NoEffectError } from '../contract/http.ts';
+import { ApiError, type ApiResponse, decodeParameter, jsonResponse } from '../contract/http.ts';
 import type { CallContext, RouteHandler } from '../contract/route.ts';
 import type { PluginClient } from './implement.ts';
 
@@ -45,8 +45,8 @@ export type ServedEndpoints<Table extends EndpointTable> = {
 
 /**
  * The route handlers of a table: each reads at most its row's `maxBytes`, parses the body against the row's schema and
- * decodes the path before the plugin's own code runs. A refused body is a plain `ApiError`, as the plugins' own parsers
- * answered it, so an `idempotent` route keeps the refusal for that request id.
+ * decodes the path before the plugin's own code runs. Either refusal is a 4xx that did nothing, so an `idempotent` route
+ * lets the same request id be sent again.
  *
  * `restate` turns the plugin's own error into the refusal a client reads (an `ApiError` to throw instead); anything it
  * hands back unchanged is thrown as it was. It is told the route, for a log line.
@@ -65,7 +65,8 @@ export function serveEndpoints<const Table extends EndpointTable>(
     }) => Promise<unknown>;
     served[row.key] = async call => {
       const params = decodedParameters(row, call);
-      const body = row.request === undefined ? undefined : await readBody(row, call);
+      const body =
+        row.request === undefined ? undefined : await parseBody(call.request, row.request, { maxBytes: row.maxBytes });
       const answer = await handle({ call, params, body }).catch((error: unknown) => {
         throw restate(error, row.key);
       });
@@ -86,15 +87,6 @@ function decodedParameters(row: Endpoint, call: CallContext): Readonly<Record<st
     params[name] = decoded;
   }
   return params;
-}
-
-async function readBody(row: Endpoint, call: CallContext): Promise<unknown> {
-  try {
-    return await parseBody(call.request, row.request as z.ZodType, { maxBytes: row.maxBytes });
-  } catch (error) {
-    if (!(error instanceof NoEffectError)) throw error;
-    throw new ApiError(error.status, error.message, error.code, error.validationIssues, error.extra);
-  }
 }
 
 // ─── the app's and the CLI's half ─────────────────────────────────────────────────────────────────────────────────

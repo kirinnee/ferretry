@@ -19,7 +19,7 @@ export interface Read<Value> {
   readonly reload: () => Promise<void>;
   /** The page's own re-read (after a write, a sign-in, a dialog closing). Neither ever rejects. */
   readonly refresh: () => Promise<void>;
-  /** Puts an answer the screen already holds on it (what a write just returned), with no read. */
+  /** Puts an answer the screen already holds on it (what a write just returned). A read in flight is asked again. */
   readonly set: (next: (current: Value | undefined) => Value | undefined) => void;
 }
 
@@ -91,7 +91,14 @@ export function useRead<Value>(
     show(value => ({ value }));
     return ask(true);
   }, [ask, show]);
-  const set = useCallback<Read<Value>['set']>(next => show(value => ({ value: next(value) })), [show]);
+  const set = useCallback<Read<Value>['set']>(
+    next => {
+      show(value => ({ value: next(value) }));
+      // A read that began before this answer may carry what was true before it: ask again.
+      if (subject.live && subject.reading !== undefined) void refresh();
+    },
+    [subject, show, refresh],
+  );
 
   useEffect(() => {
     subject.live = true;

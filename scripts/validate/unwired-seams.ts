@@ -6,8 +6,8 @@
  * - R1 a hook offered with no taker (and, for a provide hook with a closed key set, a KEY with no taker);
  * - R2 a hook the offerer's own daemon code never reads or invokes;
  * - R3 a port provided that nothing reaches: no other manifest needs or uses it, the kernel does not bind it, and
- *   the plugin's own `app/` and `cli/` halves never name one of its route paths (the way a half reaches its own
- *   port over HTTP). Static and narrow by ruling (britnee): a port consumed some other way is listed, not guessed at;
+ *   the plugin's own `app/` and `cli/` halves never name one of its route paths nor call a row of its endpoint table
+ *   (the ways a half reaches its own port over HTTP). Static and narrow by ruling (britnee): a port consumed some other way is listed, not guessed at;
  *
  * - R4 a seam left unbound in code: `unbound(` / `unboundFn(`, a `notBuilt*` fallback, a hard-coded
  *   `const x: T | undefined = undefined;`, read by one fixed regex.
@@ -24,6 +24,7 @@ import { join, relative } from 'node:path';
 import type { HookDef } from '../../packages/core/kernel/contract/index.ts';
 import type { Manifest } from '../../packages/core/kernel/manifest/index.ts';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
+import { type EndpointRows, endpointTables } from '../gen/lib/endpoints.ts';
 import { readPendingMerged, readPendingMergedBase } from '../gen/lib/pending-files.ts';
 import { contractPath } from '../gen/lib/workspace.ts';
 
@@ -49,7 +50,7 @@ export interface Facts {
   /** offerer id → hook names its daemon code reads or invokes */
   readonly hookReads: ReadonlyMap<string, ReadonlySet<string>>;
   readonly codeSeams: readonly CodeSeam[];
-  /** plugin id → its own app/ or cli/ code names one of that plugin's route paths (R3) */
+  /** plugin id → its own app/ or cli/ code names one of that plugin's route paths, or calls one of its rows (R3) */
   readonly halfReach: ReadonlyMap<string, boolean>;
   /** repo-relative daemon source files that exist (R5: a code entry names a real file) */
   readonly existingFiles: ReadonlySet<string>;
@@ -163,13 +164,21 @@ export function routeRegex(path: string): RegExp {
   return new RegExp(body + '(?=[\'"`?#\\s]|$)');
 }
 
-/** R3: whether any of these files names one of the manifest's own route paths. */
-function namesOwnRoute(manifest: Manifest | undefined, files: readonly string[]): boolean {
+/** R3: whether any of these sources names one of the manifest's own route paths. */
+function namesOwnRoute(manifest: Manifest | undefined, texts: readonly string[]): boolean {
   const patterns = (manifest?.actions?.routes ?? []).map(r => routeRegex(r.path));
-  if (patterns.length === 0 || files.length === 0) return false;
-  return files.some(file => {
-    const text = stripComments(readFileSync(file, 'utf8'));
-    return patterns.some(pattern => pattern.test(text));
+  return texts.some(text => patterns.some(pattern => pattern.test(text)));
+}
+
+/**
+ * R3: whether these sources build a client over one of the plugin's own endpoint tables (`endpointsClient(NotesEndpoints,`)
+ * and call one of its rows (`.list(`). A client nobody calls a row of reaches nothing.
+ */
+export function callsOwnRow(tables: readonly EndpointRows[], texts: readonly string[]): boolean {
+  return tables.some(({ table, rows }) => {
+    const client = new RegExp(`\\bendpointsClient\\(\\s*${escapeRe(table)}\\b`);
+    const row = new RegExp(`\\.(?:${[...rows.keys()].map(escapeRe).join('|')})\\s*\\(`);
+    return texts.some(text => client.test(text)) && texts.some(text => row.test(text));
   });
 }
 
@@ -194,13 +203,14 @@ export async function readFacts(ctx: Parameters<Check['run']>[0]): Promise<Facts
     for (const file of files) existingFiles.add(relative(ctx.root, file));
     for (const source of sources)
       codeSeams.push(...codeSeamsOf(source.rel, readFileSync(join(ctx.root, source.rel), 'utf8')));
+    const halves = [
+      ...listTs(join(pkg.dir, 'app')),
+      ...listTs(join(pkg.dir, 'cli')),
+      ...listTsx(join(pkg.dir, 'app')),
+    ].map(file => stripComments(readFileSync(file, 'utf8')));
     halfReach.set(
       id,
-      namesOwnRoute(model.graph.manifests.get(id), [
-        ...listTs(join(pkg.dir, 'app')),
-        ...listTs(join(pkg.dir, 'cli')),
-        ...listTsx(join(pkg.dir, 'app')),
-      ]),
+      namesOwnRoute(model.graph.manifests.get(id), halves) || callsOwnRow(await endpointTables(pkg), halves),
     );
     const offers = model.graph.manifests.get(id)?.hooks?.offers ?? [];
     if (offers.length === 0) continue;

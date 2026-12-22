@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { BodyTooLargeError } from '../../../contract/body.ts';
 import { endpoint, endpoints } from '../../../contract/endpoint.ts';
-import { ApiError, type ApiRequest, jsonResponse, NoEffectError } from '../../../contract/http.ts';
+import { ApiError, type ApiRequest, jsonResponse } from '../../../contract/http.ts';
 import type { CallContext } from '../../../contract/route.ts';
 import { endpointsClient, rawAnswer, serveEndpoints } from '../../../manifest/endpoints.ts';
 
@@ -65,10 +65,9 @@ describe('serveEndpoints', () => {
     ['not JSON', '{', 400, 'invalid_json'],
     ['a wrong field', '{"text":""}', 400, 'invalid_request'],
     ['over the row’s own limit', `{"text":"${'x'.repeat(80)}"}`, 413, 'body_too_large'],
-  ])('a body that is %s is a plain refusal, so an exactly-once route keeps it', async (_, body, status, code) => {
+  ])('a body that is %s is refused before the handler', async (_, body, status, code) => {
     const error = await refusal(write(call(at, body)));
     expect([error.status, error.code]).toEqual([status, code]);
-    expect(error).not.toBeInstanceOf(NoEffectError);
   });
 
   test('a path that would leave its segment is refused by name before the body is read', async () => {
