@@ -99,9 +99,11 @@ export interface StepUpDialogProps {
   readonly copy?: PasskeyPromptCopy;
   /** How the machine is named to a person: its label, or its address. */
   readonly machineName: (daemonId: string) => string;
+  /** The words of one line of a bound prompt as the shell wants them said (a machine's id as "name (full id)"). */
+  readonly describeLine?: (line: string) => string;
 }
 
-export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpDialogProps) {
+export function StepUpDialog({ gate, machineName, describeLine, copy = STEP_UP_COPY }: StepUpDialogProps) {
   const uid = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const prompt = useSyncExternalStore(
@@ -129,7 +131,7 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
   // A standing sign-in rule brings its words as STRUCTURE (`prompt.words`): its rows and its red block are separate
   // lists, so a row can never be drawn as a warning. Other acts bring text, split here.
   const structured = prompt.words;
-  const lines = prompt.acts.flatMap(act => act.split('\n'));
+  const lines = prompt.acts.flatMap(act => act.split('\n')).map(line => describeLine?.(line) ?? line);
   const listed = prompt.bound === true && stepUp;
   // A device with no passkey yet, inside its window: the way in is to set one up, so the prompt says so
   // first — the other remedies are for after the window has closed, and its failure sentence names them.

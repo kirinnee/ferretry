@@ -473,13 +473,14 @@ export const BrowsersPort = definePort<BrowsersApi>('browsers');
 
 /**
  * A page opened or closed, a person took the browser over or handed it back, or an agent is driving a page (the
- * "Ferret is typing here" marker). Read the port for the truth.
+ * "Ferret is typing here" marker). `updated`: a page's title, address or tab icon moved (told by the worker, at most about twice a
+ * second per page; it carries none of them). Read the port for the truth.
  */
 export const PageChanged = defineEvent(
   'browsers.page-changed',
   z.strictObject({
     ferret: z.string().min(1),
     page: BrowserPageIdSchema,
-    change: z.enum(['opened', 'closed', 'taken-over', 'handed-back', 'handed-over', 'asked', 'driving']),
+    change: z.enum(['opened', 'closed', 'taken-over', 'handed-back', 'handed-over', 'asked', 'driving', 'updated']),
   }),
 );
