@@ -72,7 +72,7 @@ for (const area of [
       );
     });
 
-it('uses aria-labelledby before aria-label and refuses unresolved accessible names', () => {
+it('uses valid aria-labelledby references before falling back to aria-label', () => {
   should(
     accounts(
       `${session('octo')}<h2 id="title">Session</h2><section aria-label="Help" aria-labelledby="title"><p>Signed in as other-person</p></section>`,
@@ -82,7 +82,7 @@ it('uses aria-labelledby before aria-label and refuses unresolved accessible nam
     accounts(
       '<nav aria-label="Account" aria-labelledby="missing"><p>Signed in as octo</p><a href="/logout">Sign out</a></nav>',
     ),
-  ).eql([]);
+  ).eql([0]);
 });
 
 it('keeps editable and unrelated form text outside identity proof', () => {

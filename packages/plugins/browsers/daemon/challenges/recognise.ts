@@ -313,7 +313,8 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   const sessionArea = element => element.closest(sessionSelector);
   const sessionName = area => {
     const by = area.getAttribute('aria-labelledby');
-    return (by ? by.trim().split(/\\s+/).map(id => (document.getElementById(id) || {}).textContent || '').join(' ') : area.getAttribute('aria-label') || '')
+    const references = by ? by.trim().split(/\\s+/).map(id => document.getElementById(id)).filter(Boolean) : [];
+    return (references.length > 0 ? references.map(element => element.textContent || '').join(' ') : area.getAttribute('aria-label') || '')
       .replace(/\\s+/g, ' ').trim();
   };
   const namedSession = area => /^(?:account|your account|current account|session|user account)$/i.test(sessionName(area));
@@ -323,12 +324,14 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   const sessionNamed = area && shown(area) && namedSession(area);
   // A shared sign-out says nothing about how many identities are active. Read every explicitly named session area,
   // while keeping public content, unrelated regions and editable statements outside this evidence.
-  const identities = sessionNamed ? [...document.querySelectorAll(sessionSelector)].filter(shown).filter(namedSession)
-    .flatMap(region => [...region.querySelectorAll('p, span, a, [aria-label]')].filter(shown)
+  const statements = region => [...region.querySelectorAll('p, span, a, [aria-label]')].filter(shown)
       .filter(element => sessionArea(element) === region && (!element.closest('form') || element.closest('form') === region) && !element.closest('input, textarea, [contenteditable]:not([contenteditable=false])') && !element.querySelector('input, textarea, [contenteditable]:not([contenteditable=false])'))
       .map(element => ({ region, text: (element.innerText || '').replace(/\\s+/g, ' ').trim() }))
-      .filter(entry => /^signed in as\\s+\\S/i.test(entry.text))) : [];
-  const identity = identities.length === 1 && identities[0].region === area ? identities[0].text.replace(/^signed in as\\s+/i, '') : undefined;
+      .filter(entry => /^signed in as\\s+\\S/i.test(entry.text));
+  const regions = [...document.querySelectorAll(sessionSelector)].filter(shown);
+  const unresolved = regions.some(region => sessionName(region) === '' && statements(region).length > 0);
+  const identities = sessionNamed ? regions.filter(namedSession).flatMap(statements) : [];
+  const identity = !unresolved && identities.length === 1 && identities[0].region === area ? identities[0].text.replace(/^signed in as\\s+/i, '') : undefined;
   const accounts = accountNames.flatMap((name, index) => identity === name ? [index] : []);
   const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
   // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
