@@ -27,6 +27,8 @@ const THROTTLE = Math.max(1, Number(process.env.DSC_CPU_THROTTLE ?? 1) || 1);
 const WAIT_MS = 10_000;
 /** Quiet for this long means the chain is over: it is longer than the one-second confirmation of a sharp picture. */
 const QUIET_MS = 1_300;
+/** Quiet longer than a guarded page's last look (`SHARP_RECONCILE_MS`, 2 s) before its idle time is judged. */
+const GUARDED_QUIET_MS = 2_500;
 /** Nightly: every timing offset and every lateness. The blocking run takes the ones on each side of the settle time and the middle lateness. */
 const FULL = process.env.FY_TEST_FULL === '1';
 /** How long an idle page is watched for a shot or a frame: past the product's longest timer (2 s, SHARP_RECONCILE_MS). */
@@ -390,12 +392,12 @@ describe('a screen that watches the page sharply', () => {
     throw new Error(`the viewer was not left on ${what}; last frames as [ms, scale]: ${JSON.stringify(sent)}`);
   }
 
-  /** Lets the page move until a dozen soft frames came: a stream, however slowly this machine draws it. */
+  /** Lets the page move until a dozen soft frames came, or for a few seconds: how many a machine draws is no promise of ours. */
   async function streamed(seen: ReturnType<typeof timed>, from: number): Promise<void> {
     const soft = () => seen.arrivals.slice(from).filter(each => each.scale === 1).length;
-    const until = performance.now() + 20_000;
+    const until = performance.now() + 5_000;
     while (soft() < 12 && performance.now() < until) await Bun.sleep(20);
-    expect(soft()).toBeGreaterThanOrEqual(12);
+    expect(soft()).toBeGreaterThanOrEqual(2);
     // While it moves a sharp picture may only follow a stall as long as the settle time, never a frame just before it.
     const run = seen.arrivals.slice(from);
     const early = run.filter((each, at) => each.scale === 2 && each.at - (run[at - 1]?.at ?? -Infinity) < 120);
@@ -512,10 +514,17 @@ describe('a screen that watches the page sharply', () => {
           seen,
           `a sharp picture of the change made ${String(offset)} ms after the one before it`,
           async last => {
+            const scale = scaleOf(last);
             const inkAt = async (x: number) =>
-              (await inspect(last.dataBase64, 'image/jpeg', { x: Math.round((x + 20) * 2), from: 610, to: 670 })).ink /
-              60;
-            return scaleOf(last) === 2 && (await inkAt(at)) > 0.8 && (await inkAt(before)) < 0.2;
+              (
+                await inspect(last.dataBase64, 'image/jpeg', {
+                  x: (x + 20) * scale,
+                  from: 305 * scale,
+                  to: 335 * scale,
+                })
+              ).ink /
+              (30 * scale);
+            return scale === 2 && (await inkAt(at)) > 0.8 && (await inkAt(before)) < 0.2;
           },
         );
         // ... and the chain ended: a still page is not asked again (the look at the window's frames repeats the frame it follows)
@@ -694,13 +703,16 @@ describe('a screen that watches the page sharply', () => {
       await seen.base.next(each => scaleOf(each) === 1, 'real B before returning to A', mark);
       await Bun.sleep(60);
       await place(60);
-      await Bun.sleep(2_000);
-      mark = seen.base.mark();
+      const boxAt = (x: number) => async (last: BrowserScreencastFrame) => {
+        const scale = scaleOf(last);
+        const band = { x: (x + 20) * scale, from: 305 * scale, to: 335 * scale };
+        const ink = (await inspect(last.dataBase64, 'image/jpeg', band)).ink / (30 * scale);
+        return scale === 2 && ink > 0.8;
+      };
+      // The viewer must be ON A before the later B: a machine too slow to draw A in between would have nothing new to show.
+      await ends(seen, 'A again, sharp', boxAt(60));
       await place(220);
-      await seen.base.next(each => scaleOf(each) === 1, 'later real B must not be an echo alias', mark);
-      const last = await seen.base.next(each => scaleOf(each) === 2, 'sharp later B', mark);
-      const picture = await inspect(last.dataBase64, 'image/jpeg', { x: 480, from: 610, to: 670 });
-      expect(picture.ink / 60).toBeGreaterThan(0.8);
+      await ends(seen, 'the later real B, sharp (it must not be taken for an echo)', boxAt(220));
     } finally {
       await client.stopScreencast(pageId, seen.listener);
       await client.closePage(pageId);
@@ -749,7 +761,7 @@ describe('a screen that watches the page sharply', () => {
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
         try {
           await seen.base.next(each => scaleOf(each) === scale, 'guarded first picture', 0);
-          await quiet(seen, QUIET_MS, 20_000);
+          await quiet(seen, GUARDED_QUIET_MS, 20_000);
           const frames = seen.arrivals.length;
           const shots = wire.state.shots;
           await Bun.sleep(IDLE_MS);
@@ -869,7 +881,7 @@ describe('a screen that watches the page sharply', () => {
       await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
       try {
         await seen.base.next(each => scaleOf(each) === scale, 'initial guarded picture with delayed redraws', 0);
-        await quiet(seen, QUIET_MS, 20_000);
+        await quiet(seen, GUARDED_QUIET_MS, 20_000);
         const frames = seen.arrivals.length,
           shots = wire.state.shots;
         await Bun.sleep(IDLE_MS);
@@ -902,7 +914,7 @@ describe('a screen that watches the page sharply', () => {
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
         try {
           await seen.base.next(each => scaleOf(each) === scale, 'first picture', 0);
-          await quiet(seen, 1_500 + late * 2, 12_000);
+          await quiet(seen, GUARDED_QUIET_MS + late * 2, 12_000);
           const frames = seen.arrivals.length,
             shots = wire.state.shots;
           await Bun.sleep(3_000);

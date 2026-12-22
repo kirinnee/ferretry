@@ -48,7 +48,7 @@ export const fullGrid = (): boolean => process.env.FY_VISUAL_GRID === 'full';
 /** Keys that may differ between two rows of one width and scheme without meaning a different state: only a label. */
 const LABEL_KEYS: readonly string[] = ['name'];
 
-export interface CellsOptions {
+interface CellsOptions {
   /** Row keys the sample may drop (a look, say): rows that differ ONLY in these may share a width and scheme. */
   readonly sample?: readonly string[];
 }
