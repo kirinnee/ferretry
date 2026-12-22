@@ -3,13 +3,18 @@ import { EmptyFerret } from '../../../src/ui/empty-ferret.tsx';
 import { mount } from '../../support/dom.ts';
 
 describe('EmptyFerret', () => {
-  it('holds its fixed 112 px box, hidden from assistive tech', async () => {
-    const view = await mount(<EmptyFerret pose="sleep" />);
+  it('is a fixed box sized by css (card by default, page when asked), hidden from assistive tech', async () => {
+    const view = await mount(
+      <>
+        <EmptyFerret pose="sit" />
+        <EmptyFerret aside kind="page" pose="sleep" />
+      </>,
+    );
     try {
-      const box = view.container.querySelector<HTMLElement>('[data-empty-ferret="sleep"]');
-      expect(box?.getAttribute('aria-hidden')).toBe('true');
-      expect(box?.style.height).toBe('112px');
-      expect(box?.querySelector('svg.fy-mascot')?.getAttribute('style')).toContain('height: 112px');
+      const boxes = [...view.container.querySelectorAll<HTMLElement>('[data-empty-ferret]')];
+      expect(boxes.map(box => box.getAttribute('data-kind'))).toEqual(['card']);
+      expect(boxes[0]?.getAttribute('aria-hidden')).toBe('true');
+      expect(boxes[0]?.querySelector('svg.fy-mascot')).not.toBeNull();
     } finally {
       await view.unmount();
     }

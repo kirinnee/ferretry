@@ -37,7 +37,7 @@ export function PlaceStatus({
   if (none && list.complete)
     return (
       <>
-        {pose === undefined ? null : <EmptyFerret pose={pose} />}
+        {pose === undefined ? null : <EmptyFerret kind="page" pose={pose} />}
         <p
           className="fy-asks__status"
           data-asks-empty=""

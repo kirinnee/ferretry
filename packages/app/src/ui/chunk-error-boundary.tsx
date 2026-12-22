@@ -133,7 +133,7 @@ export class ChunkErrorBoundary extends Component<ChunkErrorBoundaryProps, Chunk
         role="alert"
         className="fy-room flex h-full min-h-0 w-full flex-col items-center justify-center gap-2 px-panel text-center"
       >
-        <EmptyFerret pose="worried" />
+        <EmptyFerret kind="page" pose="worried" />
         {/*
           NEUTRAL ABOUT THE CAUSE, ON PURPOSE. This boundary catches every render
           error, not only a pruned chunk (see the header), so naming a cause here

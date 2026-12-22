@@ -6,7 +6,8 @@
  *
  * THE RULES OF THE PLACE. Only where one short line stands in real empty space, never in a dense work screen. The box is
  * fixed (112 px tall) from the first paint, whether or not the drawing has arrived, so the line below it never moves when
- * it does. The drawing is the app's lazy `Ferret` (`ferret/app-ferret.ts`): until it is there the box is empty, and if it can
+ * it does (`empty-ferret.css` sizes it: 112 px in a card and the side list, 144 px, 160 from 1024 px wide, on a page that
+ * is empty; `sleep` and `peek` are cropped to the drawing, which sits low in the box). The drawing is the app's lazy `Ferret` (`ferret/app-ferret.ts`): until it is there the box is empty, and if it can
  * never load (a page that failed to load is one of these places) the box stays empty and the words stand alone. It only
  * blinks and breathes: the poses' own moves are off (`empty-ferret.css`).
  *
@@ -18,12 +19,11 @@
  */
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import './empty-ferret.css';
-import { sizeStyle } from './ferret/box.ts';
 import { Ferret } from './ferret/app-ferret.ts';
 import type { PoseName } from './ferret/poses.ts';
 
-/** The box's height in px: inside the 96 to 128 px the places are designed for. */
-const HEIGHT = 112;
+/** The height the drawing is told it has (under 200, so no paper grain): the box itself is sized by `empty-ferret.css`. */
+const DRAWN_AT = 144;
 
 interface Claim {
   readonly aside: boolean;
@@ -44,9 +44,13 @@ export interface EmptyFerretProps {
   readonly pose: PoseName;
   /** The place is a side column beside the page's main area: any other empty ferret on the screen wins over this one. */
   readonly aside?: boolean;
+  /** `page`: the whole page area is empty (bigger, 32 px of air above). `card`, the default: a panel or card (112 px, 24 px). */
+  readonly kind?: 'page' | 'card';
+  /** Left-aligned with the words beside it, not centred (a card whose text is left-aligned). */
+  readonly start?: boolean;
 }
 
-export function EmptyFerret({ pose, aside = false }: EmptyFerretProps) {
+export function EmptyFerret({ pose, aside = false, kind = 'card', start = false }: EmptyFerretProps) {
   const claim = useRef<Claim>({ aside });
   const wins = useSyncExternalStore(subscribe, () => winner() === claim.current);
   useLayoutEffect(() => {
@@ -60,8 +64,14 @@ export function EmptyFerret({ pose, aside = false }: EmptyFerretProps) {
   }, []);
   if (!wins) return null;
   return (
-    <div aria-hidden="true" className="fy-empty-ferret" data-empty-ferret={pose} style={sizeStyle(HEIGHT)}>
-      <Ferret follow={false} pose={pose} size={HEIGHT} />
+    <div
+      aria-hidden="true"
+      className="fy-empty-ferret"
+      data-empty-ferret={pose}
+      data-kind={aside ? 'aside' : kind}
+      data-start={start ? '' : undefined}
+    >
+      <Ferret follow={false} pose={pose} size={DRAWN_AT} />
     </div>
   );
 }

@@ -60,6 +60,10 @@
   font-size: var(--text-sm, 0.85rem);
   overflow-wrap: anywhere;
 }
+/* The card's own padding is the air above the ferret, and the ferret is left-aligned with the words. */
+.fy-stop__card > .fy-empty-ferret {
+  margin-top: 0;
+}
 @media (max-width: 479.98px) {
   .fy-stop {
     align-items: flex-start;

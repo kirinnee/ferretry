@@ -1,9 +1,48 @@
-/* THE FERRET OF AN EMPTY PAGE (`empty-ferret.tsx`): a fixed box, centred above the line, taking no pointer. */
+/* THE FERRET OF AN EMPTY PAGE (`empty-ferret.tsx`): a fixed box, centred above the line, taking no pointer.
+   The box is sized here and only here, from the first paint: the drawing (inline-sized by the component) is made to fill it. */
 .fy-empty-ferret {
+  --h: 112px;
+  --crop: 0;
   display: block;
   flex: none;
-  margin-inline: auto;
+  box-sizing: content-box;
+  width: calc(var(--h) * 0.6818);
+  height: calc(var(--h) * (1 - var(--crop)));
+  margin: 24px auto 0;
+  overflow: visible;
   pointer-events: none;
+}
+.fy-empty-ferret > svg {
+  height: var(--h) !important;
+  width: 100% !important;
+  margin-top: calc(var(--h) * var(--crop) * -1);
+}
+/* A page that is empty: bigger, and 32 px of air under the row above. The side list keeps 112 px and no air of its own. */
+.fy-empty-ferret[data-kind='page'] {
+  --h: 144px;
+  margin-top: 32px;
+}
+.fy-empty-ferret[data-kind='aside'] {
+  margin-top: 0;
+}
+@media (min-width: 1024px) {
+  .fy-empty-ferret[data-kind='page'] {
+    --h: 160px;
+  }
+}
+.fy-empty-ferret[data-start] {
+  margin-inline: 0 auto;
+}
+
+/* These two poses sit low in the picture's box (the drawing starts 46 % and 58 % down it): the box is cropped to the drawing,
+   so no hole stands over the head. The crop is part of the box from the first paint, so nothing moves when the drawing loads. */
+.fy-empty-ferret[data-empty-ferret='sleep'] {
+  --crop: 0.43;
+  overflow: hidden;
+}
+.fy-empty-ferret[data-empty-ferret='peek'] {
+  --crop: 0.55;
+  overflow: hidden;
 }
 
 /* A column that may be too narrow for one says so by being a `fy-room`: under 200 px of free width, no ferret. */

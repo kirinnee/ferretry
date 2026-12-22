@@ -455,7 +455,7 @@ export function BoardPage({
         model.groups.length === 0 ? (
           filters.project === null ? (
             <div className="fy-board__empty-state">
-              <EmptyFerret pose="think" />
+              <EmptyFerret kind="page" pose="think" />
               <p className="fy-board__empty">No project has a board yet.</p>
             </div>
           ) : (

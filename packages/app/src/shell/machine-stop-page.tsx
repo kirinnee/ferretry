@@ -46,7 +46,7 @@ export function MachineStopPage({ daemon, facts }: { readonly daemon: string | u
   return (
     <section className="fy-stop" data-machine-stop={stop.kind} aria-labelledby="fy-stop-headline">
       <div className="fy-stop__card">
-        <EmptyFerret pose={RESTS.has(stop.kind) ? 'sit' : 'worried'} />
+        <EmptyFerret pose={RESTS.has(stop.kind) ? 'sit' : 'worried'} start />
         <h1 id="fy-stop-headline" ref={headline} tabIndex={-1} className="fy-stop__headline">
           {stop.headline}
         </h1>

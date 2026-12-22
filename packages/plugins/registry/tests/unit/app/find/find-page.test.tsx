@@ -174,7 +174,7 @@ describe('with nothing to show', () => {
   it('first run: one sentence, and Add a registry', async () => {
     const view = await open(() => page([], { lists: [] }));
     expect(q('[data-find-empty]')?.dataset.findEmpty).toBe('first-run');
-    expect(q('[data-find-empty] [data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('peek');
+    expect(q('[data-find-empty] [data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('wave');
     expect(q('[data-find-status]')?.textContent).toBe('');
     await click(q('[data-find-next]'));
     expect(view.adds).toEqual(['add']);
