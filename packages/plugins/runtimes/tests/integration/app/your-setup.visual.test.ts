@@ -62,6 +62,10 @@ const measureLook = async (
 ): Promise<Row> => {
   // The look is attributes on <html> (the scene reads them once, at boot): change them on the live page, no reload.
   await setLook(tab, style, palette);
+  // The frame holds the block's top once the page has stood at one height for 400 ms (it centres while content still arrives), so a
+  // look with another height would read "centred 0.443" from the top the last look left. A window `resize` is the frame's own way
+  // to let go of a held top (the sign-in rig does the same): the page then centres afresh, as it does on a first load.
+  await tab.evaluate(() => window.dispatchEvent(new Event('resize')));
   await settled(tab);
   const fails: string[] = [];
   const warns: string[] = [];
