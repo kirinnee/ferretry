@@ -256,6 +256,7 @@ async function openPhone(browser: Browser, tag: string, view: { w: number; h: nu
 }
 
 const phones: Phone[] = [];
+const dumpDaemons: Daemon[] = [];
 let shotNo = 0;
 async function shot(p: Phone, name: string): Promise<string> {
   shotNo += 1;
@@ -433,6 +434,7 @@ async function main(): Promise<void> {
   const A = await startDaemon('Alpha');
   const B = await startDaemon('Bravo');
   alive.push(A.child, B.child);
+  dumpDaemons.push(A, B);
   const tlsFiles = { key: join(WORK, 'k.pem'), cert: join(WORK, 'c.pem') };
   const fronts = [frontDaemon(A, tlsFiles), frontDaemon(B, tlsFiles)];
   stoppers.push(() => fronts.forEach(f => f.stop(true)));
@@ -578,6 +580,12 @@ main()
     for (const ph of phones) {
       await shot(ph, "failure").catch(() => undefined);
       log(`[${ph.tag}] at failure the dialog says: ${(await dialogText(ph)).slice(0, 900)}`);
+      const creds = (await ph.cdp.send('WebAuthn.getCredentials', { authenticatorId: ph.authenticatorId }).catch(() => ({ credentials: [] }))) as { credentials: { rpId?: string; signCount?: number }[] };
+      log(`[${ph.tag}] virtual authenticator holds ${creds.credentials.length} credentials: ${creds.credentials.map(c => `${c.rpId}#${c.signCount}`).join(' ')}`);
+      for (const d of dumpDaemons) {
+        const lf = join(d.home, 'logs', 'fyd.log');
+        if (existsSync(lf)) log(`daemon ${d.name} log tail: ${scrub(readFileSync(lf, 'utf8').split('\n').slice(-12).join(' | ')).slice(0, 1800)}`);
+      }
     }
     log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
     process.exitCode = 1;
