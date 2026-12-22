@@ -85,10 +85,9 @@ export class BrowserCapture {
     makeCompositor: () => Promise<Page>,
     private readonly deadline: <T>(work: Promise<T>) => Promise<T>,
     private readonly now: () => number,
+    private readonly wait: (milliseconds: number) => Promise<void>,
     /** The scale a page is drawn at (1 unless a screen watches it sharply): an agent's clipped screenshot is asked for at CSS size regardless. */
     private readonly scaleOf: (page: Page) => number = () => 1,
-    private readonly wait: (milliseconds: number) => Promise<void> = milliseconds =>
-      new Promise(resolve => setTimeout(resolve, milliseconds)),
   ) {
     this.pixels = new CapturePixels(makeCompositor);
   }

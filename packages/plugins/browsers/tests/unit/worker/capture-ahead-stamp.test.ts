@@ -31,7 +31,6 @@ function screen() {
     },
     work => work,
     () => now,
-    () => 1,
     async milliseconds => {
       waited.push(milliseconds);
       now += milliseconds;

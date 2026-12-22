@@ -28,6 +28,7 @@ async function withCapture(work: (page: Page, session: CDPSession, capture: Brow
       },
       work => work,
       () => Date.now(),
+      milliseconds => Bun.sleep(milliseconds),
     );
     const session = await context.newCDPSession(page);
     sessions.set(page, session);

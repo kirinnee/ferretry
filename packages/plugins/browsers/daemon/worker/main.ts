@@ -209,6 +209,7 @@ const capture = new BrowserCapture(
   },
   work => within(2000, work),
   () => Date.now(),
+  async milliseconds => await new Promise(resolve => setTimeout(resolve, milliseconds)),
   page => viewports.get(pageId(page))?.scale ?? 1,
 );
 
