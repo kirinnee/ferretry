@@ -64,13 +64,19 @@ describe('cells', () => {
   it('lets a named key be dropped on purpose, and still throws for any other that differs', () => {
     const looks = [
       { name: 'a', height: 800, width: 390, scheme: 'light', look: 'genz' },
-      { name: 'b', height: 900, width: 390, scheme: 'light', look: 'studio' },
+      { name: 'b', height: 800, width: 390, scheme: 'light', look: 'studio' },
       { name: 'c', height: 800, width: 1_280, scheme: 'dark', look: 'genz' },
     ];
     expect(cells(looks, { sample: ['look'] }).map(row => row.name)).toEqual(['a', 'c']);
     process.env.FY_VISUAL_GRID = 'full';
     expect(cells(looks, { sample: ['look'] })).toHaveLength(3);
     expect(() => cells(looks)).toThrow('differ in look');
+    // A shorter window of the same width (a keyboard open) is a different state, not a label.
+    const shorter = [
+      { width: 390, height: 844, scheme: 'light' },
+      { width: 390, height: 500, scheme: 'light' },
+    ];
+    expect(() => cells(shorter)).toThrow('differ in height');
     const both = [
       { width: 390, scheme: 'light', look: 'genz', state: 'x' },
       { width: 390, scheme: 'light', look: 'studio', state: 'y' },
