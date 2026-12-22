@@ -84,7 +84,7 @@ test('two together sets that share a file become one group, so a file is never d
 });
 
 test('an apart file never shares a group with the files it must stay away from', () => {
-  const fragile = 'packages/app/tests/integration/real-registry/fragile.test.tsx';
+  const more: Record<string, number> = { ...world, [fragile]: 10 };
   const more = { ...world, [fragile]: 10 };
   for (const n of ['p', 'q', 'r', 's', 't', 'u', 'v', 'w']) more[`packages/app/tests/integration/${n}.test.ts`] = 40;
   const all = Object.keys(more);
