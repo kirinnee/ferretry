@@ -16,62 +16,19 @@
  * Set `FY_BUTTON_SHOTS_DIR=<dir>` to keep the screenshots; `FY_BUTTON_THEMES_REPORT=<file>` writes the pass/fail table (markdown);
  * `FY_BUTTON_SHEET_DIR=<dir>` keeps `sheet-<style>-<390-dark|1440-light>.png` for the contact sheet.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
 import { DEFAULT_PALETTE, PALETTES, STYLES, defaultPaletteOf } from '../../src/theme/catalog.ts';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sharedChromium, visualScene } from '../support/browser/index.ts';
 import { expectOnePrimary, onePrimary } from '../support/browser/one-primary.ts';
 import { contrastRatio, luminance } from '../support/theme-matrix.ts';
 
 setDefaultTimeout(60_000);
 
-const packageRoot = import.meta.dir;
+const scene = visualScene({ entry: 'fixtures/button-system-scene.tsx', from: import.meta.dir, shots: 'BUTTON' });
 const shotsDir = process.env.FY_BUTTON_SHOTS_DIR ?? '';
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-button-system-'));
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      sceneBuilder,
-      '--out',
-      directory,
-      '--entry',
-      resolve(packageRoot, 'fixtures/button-system-scene.tsx'),
-    ],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the button system scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
 
 const VARIANTS = [
   { name: '1440-light', width: 1_440, height: 900, phone: false, scheme: 'light' },
@@ -83,10 +40,10 @@ type Variant = (typeof VARIANTS)[number];
 
 const open = async (
   variant: Variant,
-  scene: string,
+  sceneName: string,
   theme: { style: string; palette: string } = { style: 'studio', palette: 'studio' },
 ) => {
-  const context = await browser.newContext({
+  const context = await (await sharedChromium()).newContext({
     viewport: { width: variant.width, height: variant.height },
     colorScheme: variant.scheme,
     hasTouch: variant.phone,
@@ -95,7 +52,7 @@ const open = async (
   });
   const tab = await context.newPage();
   await tab.goto(
-    `${server?.url.origin ?? ''}/?style=${theme.style}&palette=${theme.palette}&mode=${variant.scheme}&scene=${scene}`,
+    `${scene.origin()}/?style=${theme.style}&palette=${theme.palette}&mode=${variant.scheme}&scene=${sceneName}`,
   );
   await tab.waitForSelector('[data-case]');
   await tab.evaluate(async () => await document.fonts.ready);
@@ -152,7 +109,7 @@ const cell = (variant: string, size: string, state: string): string =>
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 
 describe('Onboarding O2: the button system', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: every variant x size x state follows the rules`, async () => {
       const { tab, close } = await open(variant, 'matrix');
       try {
@@ -319,8 +276,6 @@ describe('Onboarding O2: the button system', () => {
 // OWNER ADD (F8214): every style x its default palette x both modes x four widths, and the 12 palettes on Studio.
 // ---------------------------------------------------------------------------------------------------------------------
 
-const WIDTHS = [390, 768, 1_440, 1_860] as const;
-const MODES = ['light', 'dark'] as const;
 const reportFile = process.env.FY_BUTTON_THEMES_REPORT ?? '';
 const sheetDir = process.env.FY_BUTTON_SHEET_DIR ?? '';
 
@@ -405,11 +360,19 @@ const focusFindings = async (tab: Page): Promise<Finding[]> => {
     await tab.focus(cell(v, 'md', 'rest'));
     await tab.keyboard.press('Shift+Tab');
     await tab.keyboard.press('Tab');
-    // The ring and its band ease in (box-shadow transitions); read them once they have settled.
-    await tab.waitForTimeout(450);
     const ring = await tab.evaluate(
       sel => {
         const element = document.querySelector(sel) as HTMLElement;
+        // The ring and its band ease in (box-shadow transitions): force the style, then run those transitions to their end, so the
+        // settled values are the ones read (no sleep, and the same end state the 450 ms wait reached).
+        void getComputedStyle(element).outlineWidth;
+        for (const animation of document.getAnimations()) {
+          try {
+            animation.finish();
+          } catch {
+            // an endless animation has no end to run to
+          }
+        }
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 1;
         const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
@@ -499,75 +462,111 @@ interface Row {
 const rows: Row[] = [];
 const faces = new Set<string>();
 
-const runTheme = async (style: string, palette: string, mode: (typeof MODES)[number], loud: boolean): Promise<void> => {
-  for (const width of WIDTHS) {
-    const phone = width === 390;
-    const context = await browser.newContext({
-      viewport: { width, height: 1_400 },
-      colorScheme: mode,
-      hasTouch: phone,
-      isMobile: phone,
-      deviceScaleFactor: 1,
-    });
-    try {
-      const tab = await context.newPage();
-      await tab.goto(`${server?.url.origin ?? ''}/?style=${style}&palette=${palette}&mode=${mode}&scene=matrix`);
-      await tab.waitForSelector('[data-case]');
-      await tab.evaluate(async () => await document.fonts.ready);
-      const measured = await measureTheme(tab);
-      // The focus ring is read once per theme (the ring does not depend on the width), at the phone and the widest desktop.
-      const focus = width === 390 || width === 1_860 ? await focusFindings(tab) : [];
-      const all = [...measured, ...focus];
-      faces.add(
-        await tab.evaluate(
-          () =>
-            getComputedStyle(document.querySelector('.kt-btn') as Element).borderRadius +
-            '|' +
-            getComputedStyle(document.querySelector('.kt-btn') as Element).fontFamily,
-        ),
-      );
-      const hard = all.filter(f => f.check === 'overflow' || f.check === 'focus-ring' || !loud);
-      const warn = all.filter(f => !hard.includes(f));
-      rows.push({ style, palette, mode, width, loud, hard, warn });
-      if (
-        sheetDir !== '' &&
-        palette === defaultPaletteOf(style as never) &&
-        ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light'))
-      ) {
-        const sheet = await context.newPage();
-        await sheet.goto(`${server?.url.origin ?? ''}/?style=${style}&palette=${palette}&mode=${mode}&scene=sheet`);
-        await sheet.waitForSelector('[data-case]');
-        await mkdir(sheetDir, { recursive: true });
-        await sheet.locator('[data-case]').screenshot({ path: join(sheetDir, `sheet-${style}-${width}-${mode}.png`) });
+/**
+ * Every width x scheme the theme matrix covers. `cells()` runs one phone-light row and one desktop-dark row of them (the first of
+ * each: 390 light, then 768 dark, the narrowest desktop and so the tightest wrap) and all of them under FY_VISUAL_GRID=full.
+ * The focus ring does not depend on the width, so it is read in every cell that runs.
+ */
+const GRID = [390, 768, 1_440, 1_860].flatMap(width =>
+  (['light', 'dark'] as const).map(scheme => ({ width, scheme, height: 1_400, phone: width === 390 })),
+);
+type Cell = (typeof GRID)[number];
+
+/** One live page per width, opened on first use (the helper opens nothing until `.get()`) and reused by every style, palette and scheme at that width. */
+const livePages = new Map(
+  [390, 768, 1_440, 1_860].map(width => [
+    width,
+    scene.page({ width, scheme: 'light', height: 1_400, phone: width === 390 }, { context: { deviceScaleFactor: 1 } }),
+  ]),
+);
+const liveAt = (cell: Cell) => livePages.get(cell.width) as ReturnType<typeof scene.page>;
+
+/** Wear a look on the live page, as the app itself does (three attributes on the root), and let it finish easing in. */
+const wear = async (tab: Page, style: string, palette: string, mode: string): Promise<void> => {
+  await tab.evaluate(
+    async ([s, p, m]) => {
+      const root = document.documentElement;
+      root.setAttribute('data-style', s as string);
+      root.setAttribute('data-palette', p as string);
+      root.setAttribute('data-mode', m as string);
+      void getComputedStyle(root).color;
+      await document.fonts.ready;
+      for (const animation of document.getAnimations()) {
+        try {
+          animation.finish();
+        } catch {
+          // an endless animation has no end to run to
+        }
       }
-    } finally {
-      await context.close();
-    }
+    },
+    [style, palette, mode] as const,
+  );
+};
+
+const runTheme = async (style: string, palette: string, cell: Cell, loud: boolean): Promise<void> => {
+  const { page: tab, run } = await liveAt(cell).get();
+  if (!(await tab.evaluate(() => document.querySelector('[data-case="matrix"]') !== null))) {
+    await run.goto(`/?style=${style}&palette=${palette}&mode=${cell.scheme}&scene=matrix`);
+    await tab.waitForSelector('[data-case]');
   }
+  await wear(tab, style, palette, cell.scheme);
+  const measured = await measureTheme(tab);
+  const focus = await focusFindings(tab);
+  const all = [...measured, ...focus];
+  faces.add(
+    await tab.evaluate(
+      () =>
+        getComputedStyle(document.querySelector('.kt-btn') as Element).borderRadius +
+        '|' +
+        getComputedStyle(document.querySelector('.kt-btn') as Element).fontFamily,
+    ),
+  );
+  const hard = all.filter(f => f.check === 'overflow' || f.check === 'focus-ring' || !loud);
+  const warn = all.filter(f => !hard.includes(f));
+  rows.push({ style, palette, mode: cell.scheme, width: cell.width, loud, hard, warn });
+  if (
+    sheetDir !== '' &&
+    palette === defaultPaletteOf(style as never) &&
+    ((cell.width === 390 && cell.scheme === 'dark') || (cell.width === 1_440 && cell.scheme === 'light'))
+  )
+    await scene.open(cell, async (sheet, sheetRun) => {
+      await sheetRun.goto(`/?style=${style}&palette=${palette}&mode=${cell.scheme}&scene=sheet`);
+      await sheet.waitForSelector('[data-case]');
+      await mkdir(sheetDir, { recursive: true });
+      await sheet
+        .locator('[data-case]')
+        .screenshot({ path: join(sheetDir, `sheet-${style}-${cell.width}-${cell.scheme}.png`) });
+    });
 };
 
 describe('Onboarding O2 / F8214: the button system fits every style, palette, mode and width', () => {
   for (const style of STYLES) {
-    for (const mode of MODES) {
-      it(`${style.id} (${defaultPaletteOf(style.id)}) ${mode}: contrast, no overflow, focus ring at 390/768/1440/1860`, async () => {
-        await runTheme(style.id, defaultPaletteOf(style.id), mode, style.loud === true);
+    for (const cell of cells(GRID)) {
+      it(`${style.id} (${defaultPaletteOf(style.id)}) ${cell.width} ${cell.scheme}: contrast, no overflow, focus ring`, async () => {
+        await runTheme(style.id, defaultPaletteOf(style.id), cell, style.loud === true);
         const mine = rows.filter(
-          r => r.style === style.id && r.mode === mode && r.palette === defaultPaletteOf(style.id),
+          r =>
+            r.style === style.id &&
+            r.mode === cell.scheme &&
+            r.width === cell.width &&
+            r.palette === defaultPaletteOf(style.id),
         );
         const failed = mine.flatMap(r => r.hard.map(f => `${r.width}: [${f.check}] ${f.what}`));
-        expect(failed, `${style.id} ${mode}`).toEqual([]);
+        expect(failed, `${style.id} ${cell.width} ${cell.scheme}`).toEqual([]);
       });
     }
   }
 
-  for (const palette of PALETTES) {
-    for (const mode of MODES) {
-      it(`studio x ${palette.id} ${mode}: the palette spot-check`, async () => {
-        if (palette.id === DEFAULT_PALETTE) return; // covered by the studio row above
-        await runTheme('studio', palette.id, mode, false);
-        const mine = rows.filter(r => r.style === 'studio' && r.mode === mode && r.palette === palette.id);
+  // The default palette is the style row above (Studio's own), so it is not repeated here.
+  for (const palette of PALETTES.filter(candidate => candidate.id !== DEFAULT_PALETTE)) {
+    for (const cell of cells(GRID)) {
+      it(`studio x ${palette.id} ${cell.width} ${cell.scheme}: the palette spot-check`, async () => {
+        await runTheme('studio', palette.id, cell, false);
+        const mine = rows.filter(
+          r => r.style === 'studio' && r.mode === cell.scheme && r.width === cell.width && r.palette === palette.id,
+        );
         const failed = mine.flatMap(r => r.hard.map(f => `${r.width}: [${f.check}] ${f.what}`));
-        expect(failed, `studio ${palette.id} ${mode}`).toEqual([]);
+        expect(failed, `studio ${palette.id} ${cell.width} ${cell.scheme}`).toEqual([]);
       });
     }
   }
@@ -584,7 +583,7 @@ describe('Onboarding O2 / F8214: the button system fits every style, palette, mo
         const warn = Array.from(new Set(mine.flatMap(r => r.warn.map(f => `${r.width} ${f.check}`))));
         const result =
           hard.length > 0 ? `FAIL: ${hard.join('; ')}` : warn.length > 0 ? `PASS (warn: ${warn.join('; ')})` : 'PASS';
-        return `| ${style} | ${palette} | ${mode} | 390 768 1440 1860 | ${result} |`;
+        return `| ${style} | ${palette} | ${mode} | ${Array.from(new Set(mine.map(r => r.width))).join(' ')} | ${result} |`;
       }),
     ].join('\n');
     if (reportFile !== '') await Bun.write(reportFile, table + '\n');
