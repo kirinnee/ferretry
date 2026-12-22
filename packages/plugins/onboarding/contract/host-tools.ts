@@ -49,5 +49,3 @@ export const hasRequiredGap = (view: HostToolsView): boolean =>
 /** Every row that is not simply there: what the setup page lists and `fy onboard --check` prints. */
 export const gapsOf = (view: HostToolsView): readonly HostToolRow[] =>
   view.tools.filter(row => row.state !== 'present');
-
-export const HOST_TOOLS_ROUTE = 'GET /v1/onboarding/host-tools' as const;

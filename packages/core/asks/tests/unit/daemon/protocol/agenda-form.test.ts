@@ -9,7 +9,7 @@ import {
   type AgendaFormField,
 } from '../../../../contract/snapshot/agenda.ts';
 import { agendaTaskAnswers, agendaShape } from '../../../../contract/snapshot/agenda-task.ts';
-import { formAnswerProblems, formFieldName, formWords } from '../../../../contract/snapshot/agenda-form.ts';
+import { formFieldName, formWords } from '../../../../contract/snapshot/agenda-form.ts';
 import { AGENDA_SHAPE_LINE, agendaShapeProblems } from '../../../../contract/snapshot/agenda-shape.ts';
 
 const region: AgendaFormField = {
@@ -157,24 +157,6 @@ describe('a filled-in form', () => {
   it('should name a field by its own name, else its question without the closing mark', () => {
     should(formFieldName(alerts)).equal('Alerts');
     should(formFieldName(region)).equal('Which region');
-  });
-
-  it('should find no problem in a form answered in part, or not at all: every field is optional (&F922)', () => {
-    should(formAnswerProblems(FIELDS, answers.slice(0, 1))).deepEqual([]);
-    should(formAnswerProblems(FIELDS, [])).deepEqual([]);
-  });
-
-  it('should accept answers that fit and name each problem when they do not', () => {
-    should(formAnswerProblems(FIELDS, answers)).deepEqual([]);
-    should(formAnswerProblems(FIELDS, [{ id: '9', picked: 'x' }])[0]).containEql('no field "9"');
-    should(formAnswerProblems(FIELDS, [{ id: '1', picked: 'Asia' }])[0]).containEql('not an option');
-    should(formAnswerProblems(FIELDS, [{ id: '1', picked: ['EU', 'US'] }])[0]).containEql('exactly one');
-    should(
-      formAnswerProblems(FIELDS, [
-        { id: '1', picked: 'EU' },
-        { id: '1', picked: 'US' },
-      ])[0],
-    ).containEql('twice');
   });
 });
 

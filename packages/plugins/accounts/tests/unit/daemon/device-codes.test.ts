@@ -125,6 +125,7 @@ const LISTING: AccountList = AccountListSchema.parse({
   v: 1,
   health: 'ready',
   accounts: ['PROD', 'CLOUD'].map((id, n) => ({
+    kind: 'login',
     id,
     label: id === 'PROD' ? 'Prod AWS' : 'Cloud',
     username: 'sentinel.user@example.test',

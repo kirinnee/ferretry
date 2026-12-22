@@ -20,7 +20,7 @@ import {
  *
  * Departure: today's `GET /v1/sessions/:sessionId/skills` carries `precedence: 1` to keep a winner over
  * `/v1/sessions/by-request/skills`. That shadow belongs to the old layout; the new path has no such sibling, so the
- * field is dropped (the descriptor-parity harness will say if one turns up).
+ * field is dropped (the route-security check will say if one turns up).
  */
 export default definePlugin({
   id: 'skills',

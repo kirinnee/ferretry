@@ -1,12 +1,12 @@
 import { useRouter } from '@ferretry/app';
 import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
-import type { ListClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { PullsList } from './pulls-list.tsx';
 import { ProjectChecksSource, ProjectRuns } from './project-ci.tsx';
 import { ProjectPulls, type ProjectPullsProps } from './project-section.tsx';
 
 /** The `pulls` screen: `pulls`. A daemon-less address is said so, never read. */
-export const createPullsScreen = (client: ListClient): AppComponent<ScreenProps> =>
+export const createPullsScreen = (client: PullsClient): AppComponent<ScreenProps> =>
   function PullsScreen() {
     const { route, navigate } = useRouter();
     const daemon = route.kind === 'screen' ? route.daemon : undefined;

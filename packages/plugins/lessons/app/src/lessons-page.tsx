@@ -19,17 +19,10 @@ import type {
   LessonsFerret,
 } from '../../contract/index.ts';
 import { Lightbulb, ScanSearch, X } from 'lucide-react';
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRead } from '@ferretry/app';
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { cn, Loading } from '@ferretry/app/ui';
-import type { LessonsConnection } from './api.ts';
-import {
-  actOnLessonsProposal,
-  applyLessonsProposal,
-  fetchApplyPreview,
-  fetchLessonsConfig,
-  fetchLessonsProposals,
-  lessonsErrorMessage,
-} from './api.ts';
+import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   emptyTabSentence,
@@ -74,9 +67,9 @@ function LessonsHub({
   now,
   timeZone,
 }: LessonsPageProps) {
-  const [proposals, setProposals] = useState<readonly ProposalView[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [defaultAgent, setDefaultAgent] = useState<string | undefined>(undefined);
+  const { api } = connection;
+  const { value: proposals, error, refresh, set: setProposals } = useRead(call => api.list(call), [api]);
+  const defaultAgent = useRead(call => api.config(call), [api]).value?.agent;
   const [tab, setTab] = useState<ProposalState>('pending');
   const [source, setSource] = useState<SourceFilter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -84,51 +77,23 @@ function LessonsHub({
   const [scanScope, setScanScope] = useState<LessonsScanScope | null>(null);
   const scanControl = useLessonsScan(connection, scanPollMs);
   const lessons = usePassiveLessons(connection);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
 
   const byId = useMemo(() => new Map((ferrets ?? []).map(view => [view.ferretId, view])), [ferrets]);
-
-  const load = useCallback(async () => {
-    try {
-      const next = await fetchLessonsProposals(connection);
-      if (!alive.current) return;
-      setProposals(next);
-      setError(null);
-    } catch (reason) {
-      if (alive.current) setError(lessonsErrorMessage(reason));
-    }
-  }, [connection]);
-
-  useEffect(() => {
-    void load();
-    fetchLessonsConfig(connection).then(
-      config => {
-        if (alive.current) setDefaultAgent(config.agent);
-      },
-      () => undefined,
-    );
-  }, [load, connection]);
 
   // A scan that ends while the hub is open has added lessons: read them.
   const scan = scanControl.scan;
   const wasRunning = useRef(false);
   useEffect(() => {
     const running = scan?.state === 'running';
-    if (wasRunning.current && !running) void load();
+    if (wasRunning.current && !running) void refresh();
     wasRunning.current = running;
-  }, [scan, load]);
+  }, [scan, refresh]);
 
   const replace = (next: ProposalView) =>
     setProposals(current => (current ?? []).map(proposal => (proposal.id === next.id ? next : proposal)));
 
   const act = async (id: string, action: LessonsActionRequest) => {
-    const next = await actOnLessonsProposal(connection, id, action);
+    const next = await api.judge({ params: { id }, body: action });
     replace(next);
     const said: Partial<Record<LessonsActionRequest['action'], string>> = {
       accept: 'Accepted — apply it from the Accepted tab.',
@@ -141,10 +106,10 @@ function LessonsHub({
     if (next.state !== tab) setOpenId(null);
   };
 
-  const preview = (id: string): Promise<LessonsApplyPreview> => fetchApplyPreview(connection, id);
+  const preview = (id: string): Promise<LessonsApplyPreview> => api.applyPreview({ params: { id } });
 
   const apply = async (id: string, shown: LessonsApplyPreview) => {
-    const next = await applyLessonsProposal(connection, id, shown.etag);
+    const next = await api.apply({ params: { id }, body: { etag: shown.etag } });
     replace(next);
     setOpenId(null);
     setNotice(`Wrote the lesson to ${next.applied?.path ?? shown.path}.`);
@@ -219,12 +184,12 @@ function LessonsHub({
             </button>
           </div>
         )}
-        {error !== null && (
+        {error !== undefined && (
           <p
             role="alert"
             className="m-0 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui text-warn"
           >
-            {error}
+            {lessonsErrorMessage(error)}
           </p>
         )}
         <SourceFilterControl value={source} onChange={setSource} />
@@ -237,7 +202,7 @@ function LessonsHub({
           }}
         />
         <div role="tabpanel" id="lessons-lessons" aria-labelledby={`lessons-tab-${tab}`}>
-          {proposals === null && error === null ? (
+          {proposals === undefined && error === undefined ? (
             <Loading kind="page" label="Reading lessons…" />
           ) : rows.length === 0 ? (
             <p className="kt-panel m-0 p-4 text-ui text-muted">{emptyTabSentence(tab, source)}</p>

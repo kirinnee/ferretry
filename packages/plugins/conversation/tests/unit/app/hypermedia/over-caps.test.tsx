@@ -107,7 +107,7 @@ describe('readMessage is given Durian’s UNTRUSTED_LIMITS, never its default', 
       seen = options?.limits;
       return parse(text, { frontMatter: false });
     }) as typeof parse;
-    readMessage('# A message', 'p-', false, false, spy);
+    readMessage('# A message', 'p-', false, spy);
     expect(seen).toEqual({ ...UNTRUSTED_LIMITS, ...PARSER_LIMITS });
   });
 
@@ -127,7 +127,7 @@ describe('readMessage is given Durian’s UNTRUSTED_LIMITS, never its default', 
 const capped =
   (text: string, cap: keyof Limits): typeof readMessage =>
   (source, idPrefix, arriving) =>
-    readMessage(source, idPrefix, arriving, false, ((_held: string, options?: Parameters<typeof parse>[1]) =>
+    readMessage(source, idPrefix, arriving, ((_held: string, options?: Parameters<typeof parse>[1]) =>
       withYaml(() => parse(text, { ...options, limits: { ...options?.limits, [cap]: 1 } }))) as typeof parse);
 
 describe('a message over a cap is plain text through the worker and on the page', () => {

@@ -5,3 +5,7 @@ export * from './wire.ts';
 export * from './words.ts';
 export * from './jobs.ts';
 export * from './held-pipes.ts';
+export * from './processes.ts';
+export * from './surface-control.ts';
+export * from './limits-view.ts';
+export * from './endpoints.ts';

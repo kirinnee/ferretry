@@ -1,35 +1,17 @@
+import cli from '../../../cli/index.ts';
 import { GLOBAL_LESSONS_DOCUMENT } from '../../../contract/index.ts';
 import type {
-  AgentLessonToolResult,
   EvidenceView,
-  LessonsActionRequest,
   LessonsApplyPreview,
   LessonsConfig,
-  LessonsGlobalDocument,
   LessonsPatchResponse,
   LessonsScanEstimate,
   LessonsScanProgress,
-  LessonsScanRequest,
   LessonsStatus,
-  ProposalState,
   ProposalView,
   RunManifest,
 } from '../../../contract/index.ts';
-import type { ILessonsGateway, ILessonsOutput } from '../../../cli/lib/ports.ts';
-
-/** Captures what a controller printed, so tests read the rendering rather than a mock call. */
-export class CapturingOutput implements ILessonsOutput {
-  readonly lines: string[] = [];
-
-  success(message: string): void {
-    this.lines.push(message);
-  }
-
-  /** Everything printed, joined the way a terminal would show it. */
-  get text(): string {
-    return this.lines.join('\n');
-  }
-}
+import manifest from '../../../manifest.ts';
 
 function evidence(overrides: Partial<EvidenceView> = {}): EvidenceView {
   return {
@@ -66,7 +48,7 @@ export function proposal(id: string, overrides: Partial<ProposalView> = {}): Pro
   };
 }
 
-export function runManifest(overrides: Partial<RunManifest> = {}): RunManifest {
+function runManifest(overrides: Partial<RunManifest> = {}): RunManifest {
   return {
     runId: 'run-7',
     startedAt: '2026-07-31T09:00:00.000Z',
@@ -86,7 +68,7 @@ export function runManifest(overrides: Partial<RunManifest> = {}): RunManifest {
   };
 }
 
-export function learningStatus(overrides: Partial<LessonsStatus> = {}): LessonsStatus {
+function learningStatus(overrides: Partial<LessonsStatus> = {}): LessonsStatus {
   return {
     enabled: true,
     intervalMinutes: 60,
@@ -100,7 +82,7 @@ export function learningStatus(overrides: Partial<LessonsStatus> = {}): LessonsS
   };
 }
 
-export function learningConfig(overrides: Partial<LessonsConfig> = {}): LessonsConfig {
+function learningConfig(overrides: Partial<LessonsConfig> = {}): LessonsConfig {
   return {
     enabled: true,
     agent: 'miner',
@@ -146,7 +128,7 @@ export function scanEstimate(overrides: Partial<LessonsScanEstimate> = {}): Less
   };
 }
 
-export function scanProgress(overrides: Partial<LessonsScanProgress> = {}): LessonsScanProgress {
+function scanProgress(overrides: Partial<LessonsScanProgress> = {}): LessonsScanProgress {
   return {
     runId: 'scan-1',
     state: 'running',
@@ -159,119 +141,57 @@ export function scanProgress(overrides: Partial<LessonsScanProgress> = {}): Less
   };
 }
 
-/** What one gateway call recorded. */
-export interface ActCall {
-  readonly id: string;
-  readonly request: LessonsActionRequest;
-}
-
-/**
- * A gateway that answers from a fixed board and records what was asked of it.
- *
- * It is a fake, not a mock: the controller's decisions are asserted through the payload it produced
- * and the text it printed, never through "was this called".
- */
-/** What one `apply` recorded. */
-export interface ApplyCall {
-  readonly id: string;
-  readonly etag: string;
-}
-
-export class RecordingLessonsGateway implements ILessonsGateway {
-  readonly listed: Array<ProposalState | undefined> = [];
-  readonly acted: ActCall[] = [];
-  readonly ran: boolean[] = [];
-  readonly patched: string[] = [];
-  readonly previewed: string[] = [];
-  readonly applied: ApplyCall[] = [];
-  readonly estimated: LessonsScanRequest[] = [];
-  readonly scanned: LessonsScanRequest[] = [];
-  readonly suggested: Array<{ readonly rule: string; readonly scope: string }> = [];
-  suggestion: AgentLessonToolResult = { summary: 'filed as a new lesson', outcome: 'filed' };
-
-  constructor(
-    private readonly board: readonly ProposalView[] = [proposal('p1')],
-    private readonly result: ProposalView = proposal('p1', { state: 'accepted' }),
-    private readonly manifest: RunManifest = runManifest(),
-    private readonly statusView: LessonsStatus = learningStatus(),
-    private readonly configView: LessonsConfig = learningConfig(),
-    private readonly patchView: LessonsPatchResponse = patchResponse(),
-    private readonly previewView: LessonsApplyPreview = applyPreview(),
-    private readonly appliedView: ProposalView = proposal('p1', { state: 'applied' }),
-    private readonly estimateView: LessonsScanEstimate = scanEstimate(),
-    private readonly scanView: LessonsScanProgress = scanProgress(),
-  ) {}
-
-  suggest(rule: string, scope: string): Promise<AgentLessonToolResult> {
-    this.suggested.push({ rule, scope });
-    return Promise.resolve(this.suggestion);
-  }
-
-  status(): Promise<LessonsStatus> {
-    return Promise.resolve(this.statusView);
-  }
-
-  proposals(state?: ProposalState): Promise<readonly ProposalView[]> {
-    this.listed.push(state);
-    return Promise.resolve(state === undefined ? this.board : this.board.filter(item => item.state === state));
-  }
-
-  act(id: string, request: LessonsActionRequest): Promise<ProposalView> {
-    this.acted.push({ id, request });
-    return Promise.resolve(this.result);
-  }
-
-  run(spawn: boolean): Promise<RunManifest> {
-    this.ran.push(spawn);
-    return Promise.resolve(this.manifest);
-  }
-
-  config(): Promise<LessonsConfig> {
-    return Promise.resolve(this.configView);
-  }
-
-  patch(id: string): Promise<LessonsPatchResponse> {
-    this.patched.push(id);
-    return Promise.resolve(this.patchView);
-  }
-
-  applyPreview(id: string): Promise<LessonsApplyPreview> {
-    this.previewed.push(id);
-    return Promise.resolve(this.previewView);
-  }
-
-  apply(id: string, etag: string): Promise<ProposalView> {
-    this.applied.push({ id, etag });
-    return Promise.resolve(this.appliedView);
-  }
-
-  scanEstimate(request: LessonsScanRequest): Promise<LessonsScanEstimate> {
-    this.estimated.push(request);
-    return Promise.resolve(this.estimateView);
-  }
-
-  scan(request: LessonsScanRequest): Promise<LessonsScanProgress> {
-    this.scanned.push(request);
-    return Promise.resolve(this.scanView);
-  }
-
-  /** The Global document this fake holds; `writeGlobalDocument` replaces it when the etag matches. */
-  globalView: LessonsGlobalDocument = {
+/** What the daemon answers each route, unless a test says otherwise. */
+const ANSWERS: Readonly<Record<string, unknown>> = {
+  'GET /v1/lessons/proposals': [proposal('p1')],
+  'POST /v1/lessons/proposals/:id': proposal('p1', { state: 'accepted' }),
+  'GET /v1/lessons/proposals/:id/apply-preview': applyPreview(),
+  'POST /v1/lessons/proposals/:id/apply': proposal('p1', { state: 'applied' }),
+  'GET /v1/lessons/proposals/:id/patch': patchResponse(),
+  'GET /v1/lessons/config': learningConfig(),
+  'GET /v1/lessons/status': learningStatus(),
+  'POST /v1/lessons/run': runManifest(),
+  'POST /v1/lessons/scan/estimate': scanEstimate(),
+  'POST /v1/lessons/scan': scanProgress(),
+  'POST /v1/lessons/suggest': { summary: 'Filed a new Global lesson for the owner to review.', outcome: 'filed' },
+  'GET /v1/lessons/global': {
     name: GLOBAL_LESSONS_DOCUMENT,
     text: '## Lessons\n\n- Use bun, not Python.\n- Run commands through direnv exec.\n',
     etag: 'etag-1',
     notes: [],
+  },
+  'PUT /v1/lessons/global': { name: GLOBAL_LESSONS_DOCUMENT, text: '', etag: 'etag-2', notes: [] },
+};
+
+interface Asked {
+  readonly route: string;
+  readonly init: { readonly params?: unknown; readonly body?: unknown; readonly query?: unknown };
+}
+
+/** Runs one verb of the real CLI half over a scripted daemon: what it asked, printed and exited with. */
+export async function run(
+  verb: string,
+  args: readonly string[] = [],
+  options: Readonly<Record<string, string | boolean>> = {},
+  answers: Readonly<Record<string, unknown>> = {},
+) {
+  const calls: Asked[] = [];
+  const out: string[] = [];
+  const err: string[] = [];
+  const call = async (route: string, init: Asked['init'] = {}) => {
+    calls.push({ route, init });
+    const answer = answers[route] ?? ANSWERS[route];
+    if (answer === undefined) throw new Error(`unscripted ${route}`);
+    return answer;
   };
-  readonly globalWrites: Array<{ readonly text: string; readonly etag: string }> = [];
-
-  globalDocument(): Promise<LessonsGlobalDocument> {
-    return Promise.resolve(this.globalView);
-  }
-
-  writeGlobalDocument(text: string, etag: string): Promise<LessonsGlobalDocument> {
-    this.globalWrites.push({ text, etag });
-    if (etag !== this.globalView.etag) return Promise.reject(new Error('the Global lessons document changed'));
-    this.globalView = { ...this.globalView, text, etag: `etag-${String(this.globalWrites.length + 1)}` };
-    return Promise.resolve(this.globalView);
-  }
+  if (cli.build === undefined) throw new Error('the CLI half has no builder');
+  const half = cli.build({
+    manifest,
+    client: { call } as never,
+    io: { out: text => out.push(text), err: text => err.push(text), isTty: false },
+  });
+  const handler = (half.verbs as Record<string, (invocation: unknown) => Promise<number>>)[verb];
+  if (handler === undefined) throw new Error(`no verb ${verb}`);
+  const code = await handler({ args, options });
+  return { code, calls, out: out.join(''), err: err.join('') };
 }

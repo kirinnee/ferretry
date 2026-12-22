@@ -5,10 +5,10 @@ import should from 'should';
 import { AUDIT } from '../../../../contract/policy.ts';
 import manifest from '../../../../manifest.ts';
 import { redactorOf } from '../../../../daemon/processes.ts';
-import { consoleInputHandler } from '../../../../daemon/lib/runtime/mounts/session-console-input.ts';
 import {
   ATTACH_PANE,
   answer,
+  consoleInputHandler,
   consoleSubsystem,
   consoleTmux,
   ferretDirectory,

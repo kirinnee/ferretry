@@ -1,30 +1,10 @@
 import type { ApiRoute as KernelRoute, RouteHandler } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import { milliseconds } from '@ferretry/std';
 import type manifest from '../manifest.ts';
-import {
-  type SessionHandoverNeeds,
-  type SessionHandoverProvides,
-  sessionHandoverModule,
-} from './modules/session-handover.ts';
 import { type SessionMoveNeeds, type SessionMoveProvides, sessionMoveModule } from './modules/session-move.ts';
-
-/**
- * Moves (ferrets-c): the bodies of today's `session-handover` and `session-migrate` modules (refactor/finish), built
- * once inside Ferrets' `build(ctx)`, in today's order: the handover, then the move. The fork is not here: it is
- * `forks.feature.ts`, a harness cut and a start (c58-37 PR8). Every constructor is pure; the one timer (the handover reconcile loop) runs on the kernel clock and is armed by
- * {@link BuiltMoves.arm}, never by the build.
- *
- * The owners each module borrows (session storage, lifecycle, launch, accounts, planner, transcripts, attachments) are
- * ferrets-a's and the Conversation port's code; they arrive here as `deps`, the very typed needs today's modules
- * declare, so this file adds no second owner of any of them.
- */
 
 /** The routes this unit serves, exactly as `manifest.ts` declares them. */
 export const MOVE_ROUTE_KEYS = [
-  'POST /v1/ferrets/:ferretId/handover',
-  'GET /v1/ferrets/:ferretId/handover',
-  'POST /v1/ferrets/:ferretId/handover/cancel',
   'GET /v1/ferrets/:ferretId/relaunch-settings',
   'POST /v1/ferrets/:ferretId/conversion-preview',
   'POST /v1/ferrets/:ferretId/move',
@@ -34,8 +14,6 @@ type MoveRouteKey = (typeof MOVE_ROUTE_KEYS)[number];
 
 /** What `buildMoves` is built from: each module's needs, less what this file composes itself. */
 export interface MovesDeps {
-  /** The handover's needs; `every` is the kernel clock's and is filled here. */
-  readonly handover: Omit<SessionHandoverNeeds, 'every'>;
   readonly move: SessionMoveNeeds;
 }
 
@@ -44,10 +22,6 @@ export interface BuiltMoves {
   readonly routes: { readonly [K in MoveRouteKey]: RouteHandler };
   /** The mover: the restart service and the Warden's auto-move take it (today's `sessionMigrate.provides`). */
   readonly move: SessionMoveProvides;
-  /** The handover service and its reconcile loop. */
-  readonly handover: SessionHandoverProvides;
-  /** Arms the handover reconcile loop (today: `start()` arms it beside the warden sweep). Returns its disarm. */
-  readonly arm: () => () => void;
 }
 
 /** Today's mounted routes, keyed the way the manifest names them; a missing or extra route is a wiring fault. */
@@ -74,19 +48,9 @@ export function buildMoves(ctx: DaemonContext<typeof manifest>, deps: MovesDeps)
     onRelease: (_label: string, release: () => void | Promise<void>) => ctx.kernel.lifecycle.onStop(release),
     releasing: () => ctx.kernel.lifecycle.stopping(),
   };
-  const handover = sessionHandoverModule.build(
-    {
-      ...deps.handover,
-      every: (intervalMs: number, tick: () => void) => ctx.kernel.clock.every(milliseconds(intervalMs), tick),
-    },
-    undefined,
-    lifecycle,
-  );
   const move = sessionMoveModule.build(deps.move, undefined, lifecycle);
   return {
-    routes: keyed([...(handover.contributes.routes ?? []), ...(move.contributes.routes ?? [])]),
+    routes: keyed(move.contributes.routes ?? []),
     move: move.provides,
-    handover: handover.provides,
-    arm: () => handover.jobs.arm(),
   };
 }

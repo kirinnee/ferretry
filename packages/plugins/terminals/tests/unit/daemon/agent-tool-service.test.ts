@@ -8,7 +8,7 @@ import {
   TerminalToolService,
 } from '../../../daemon/lib/agent-tools/service.ts';
 import type { AgentToolCaller, RecordedSurfaceEvent } from '../../../daemon/lib/agent-tools/types.ts';
-import { TerminalMountError } from '../../../daemon/lib/runtime/mounts/terminals.ts';
+import { TerminalMountError } from '../../../daemon/lib/runtime/mounts/refusals.ts';
 
 const SESSION = 'f-1';
 const AT = '2026-11-07T10:00:00.000Z';
