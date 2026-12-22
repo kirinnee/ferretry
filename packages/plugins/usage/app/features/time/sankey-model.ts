@@ -525,7 +525,7 @@ export function buildSankeyTree(
     const list = [...level.values()].sort(
       (a, b) => b.ms - a.ms || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
     );
-    const shown = open.has(parent) || list.length <= MAX_NODES ? list : list.slice(0, MAX_NODES - 1);
+    const shown = everythingOpen || open.has(parent) || list.length <= MAX_NODES ? list : list.slice(0, MAX_NODES - 1);
     for (const draft of shown) {
       out.push({
         id: draft.id,
