@@ -179,9 +179,9 @@ export function commandSentence(cost: CommandCost): string {
     const unpricedElsewhere = rows.some(
       row => !leaders.some(entry => entry.row === row) && (commandGroupUsd(row) === null || row.unpricedRequests > 0),
     );
-    // A cut answer may be missing a whole row, so it is the stronger caveat: "read" when it holds, with or without unpriced rows.
-    const lead =
-      cost.partial !== null ? 'Of what could be read, ' : unpricedElsewhere ? 'Of what could be priced, ' : '';
+    // A cut answer may be missing a whole row (what was not read was not priced either), and an unpriced row may be the
+    // dearest: one wording that is true for both.
+    const lead = cost.partial !== null || unpricedElsewhere ? 'Of what could be priced, ' : '';
     const first = leaders[0]!;
     const amount = `${isFloor(cost, first.row) ? 'at least ' : ''}${estimatedUsd(top)}`;
     // The input total is only said when it is exact; a floor is left to the table's "at least" row.

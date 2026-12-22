@@ -241,14 +241,21 @@ describe('usage#0 "billed yet" only when it is true', () => {
   });
 });
 
-describe('usage#0 what could be read, and where unpriced rows stand', () => {
-  it('claims "the most" only of what could be read when the answer is cut, and says read alone when both hold', () => {
+describe('usage#0 what could be priced, and where unpriced rows stand', () => {
+  it('claims "the most" only of what could be priced when the answer is cut or a row is unpriced, and says nothing more otherwise', () => {
     const cut = { partial: { why: 'A transcript was cut short.' } };
-    expect(commandSentence(commandCost([commandRow('test')], cut))).toStartWith(
-      'Of what could be read, Tests cost the most: ',
+    const lead = 'Of what could be priced, ';
+    // Cut: what was not read was not priced either, so one wording is always true.
+    expect(commandSentence(commandCost([commandRow('test')], cut))).toStartWith(`${lead}Tests cost the most: `);
+    // Unpriced beside it.
+    const unpriced = [commandRow('git'), commandRow('test', { usdFirst: null, usdCarried: null })];
+    expect(commandSentence(commandCost(unpriced))).toStartWith(`${lead}Git costs the most: `);
+    // Both.
+    expect(commandSentence(commandCost(unpriced, cut))).toStartWith(`${lead}Git costs the most: `);
+    // Neither.
+    expect(commandSentence(commandCost([commandRow('git'), commandRow('test', { usdFirst: 1 })]))).toStartWith(
+      'Git costs the most: ',
     );
-    const both = commandCost([commandRow('git'), commandRow('test', { usdFirst: null, usdCarried: null })], cut);
-    expect(commandSentence(both)).toStartWith('Of what could be read, Git costs the most: ');
     expect(commandSentence(commandCost([commandRow('test', { unpricedRequests: 1 }), commandRow('git')]))).toStartWith(
       'Tests and Git tie',
     );
