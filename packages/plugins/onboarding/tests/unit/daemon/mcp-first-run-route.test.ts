@@ -4,7 +4,6 @@ import { DEFAULT_GATE_CONFIG, DEFAULT_GATE_SECURITY } from '@ferretry/core-gate/
 import { deviceStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { McpScanViewSchema } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
-import { mcpFirstRunRoutes } from '../../../daemon/routes/mcp-first-run.ts';
 import manifest from '../../../manifest.ts';
 
 describe('GET /v1/onboarding/mcp/scan', () => {
@@ -50,11 +49,5 @@ describe('GET /v1/onboarding/mcp/scan', () => {
     } finally {
       await subject.stop();
     }
-  });
-  test('answers the scan as JSON', async () => {
-    const view = McpScanViewSchema.parse({ rows: [], problems: ['MCP is off.'] });
-    const answer = await mcpFirstRunRoutes(async () => view)['GET /v1/onboarding/mcp/scan']({} as never);
-    expect(answer.status).toBe(200);
-    expect(JSON.parse(answer.body as string)).toEqual(view);
   });
 });

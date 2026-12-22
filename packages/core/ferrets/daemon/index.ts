@@ -82,7 +82,7 @@ import { LedgerNameClaimStore, stateClaimLedger } from './adapters/names/name-cl
 import { StateCallsignCounters } from './adapters/names/state-callsign-counters.ts';
 import { ambiguousAgentAddressMessage } from '../contract/agent-address.ts';
 import { FerretRegistry } from './lib/registry/registry.ts';
-import { heldLifecycleLauncher } from './adapters/session/lifecycle/ferret-session-lifecycle-launcher.ts';
+
 import { ConversationLeaseStateDisk } from './adapters/session/lifecycle/conversation-lease-disk.ts';
 import { processIncarnationFor } from './adapters/session/lifecycle/process-incarnation.ts';
 import { hostBootId } from './adapters/causes/host-boot-id.ts';
@@ -91,7 +91,7 @@ import { createCauseLedger } from './lib/ferrets/causes.ts';
 import { ConversationLeaseStore } from '../contract/conversation-lease.ts';
 import { ConversationLeases, registryLeaseSessions } from './lib/session/lifecycle/conversation-leases.ts';
 import { FerretTokenDirectory, type TokenEntry } from './lib/tokens/tokens.ts';
-import { DirectoryCutOff } from './lib/tokens/cut-off-mark.ts';
+
 import { instructionsAnswer } from './lib/agent-control/instructions.ts';
 import { LaunchEnvironmentStore, switchesOfRecord } from './lib/agent-control/launch-environment.ts';
 import { agentControlReader } from './lib/agent-control/reader.ts';
@@ -445,7 +445,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       tokens: entries.map(entry => ({ ...entry })) as never,
     });
   // Owner cut-off waits for held tokens to load (unknown is not "not cut off"); every write persists `tokens.json`.
-  const tokenCutOff = new DirectoryCutOff({ ready, tokens, save: saveTokens, now: () => kernel.clock.now() });
   // One set of conversation leases for the whole daemon: the lifecycle claims through it before a pane exists, and Ferrets'
   // launch (the ONE place every pane opens) holds the pane's conversation on it and frees it when the ferret stops.
   const conversationLeases = new ConversationLeases(
@@ -487,29 +486,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     });
 
   const sessionFilesDeps = {
-    // The members marked `satisfies` at the end are REQUIRED here (a daemon without them runs a second cut-off fact or no
-    // pane launcher), though a unit fixture may leave them off.
-    tokenCutOff,
-    // The lifecycle's pane launcher: a thin adapter over Ferrets' own launch and stop (the held variants, the lifecycle
-    // holds the ferret's key on the shared queue), so a lifecycle opens a pane through the ONE launch path. `service` is
-    // built below; every call here is made after it exists.
-    launcher: heldLifecycleLauncher(() => service, {
-      handleOf: ferret => registry.get(ferret)?.handle as RunnerHandle | undefined,
-      harnessOf: ferret => registry.get(ferret)?.harness,
-      runner: runnerOf,
-      sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
-      nowMs: () => kernel.clock.nowMs(),
-    }),
-    // One live writer per harness conversation, claimed before a pane exists. The disk is the daemon's twin of what
-    // `fy history claim` reads and locks (the same files and the same `flock`), so a wrapper's claim in a pane and this
-    // one decide against one set of leases; the holder is the session plus this daemon's pid until the lifecycle (or
-    // Ferrets' launch) moves it onto the pane's.
-    leases: conversationLeases,
     roots: kernel.roots,
     storage: sessionStore,
     clock: { now: () => kernel.clock.now() },
     sleep: async delay => await kernel.clock.sleep(delay),
-    paths: kernel.paths,
     // The requested label and parent: lineage uses them only for a ferret with no session document yet.
     fleet: () =>
       registry.list().map(ferret => {
@@ -526,7 +506,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return record === undefined ? undefined : { record, details: registry.detailsOf(record.id) };
     },
     log,
-  } satisfies SessionFilesDeps & Required<Pick<SessionFilesDeps, 'tokenCutOff' | 'launcher' | 'leases'>>;
+  } satisfies SessionFilesDeps;
   const sessionFiles = new SessionFiles(sessionFilesDeps);
   // Every held ferret gets its session document once the records and the store's archive are loaded, before any start
   // or resume reads the fleet's lineage (which refuses while an indexed ferret has none). Each stamp waits for it.

@@ -720,13 +720,13 @@ describe('what the index says when a look or an offer fails (r11 S11 CI coverage
   });
 });
 
-describe('an upgrade recomputes the fallback titles of the conversations already indexed, and only those', () => {
+describe('incomplete reads recompute titles on retry', () => {
   const OLD_FALLBACK = 'Look at Why the Deploy';
   const NEW_FALLBACK = 'Deploy Script Keeps Failing';
   const FIRST = 'Look at why the deploy script keeps failing on every push to main';
 
-  /** A cache an earlier build wrote: the rows as they stood, the title rule it knew not yet stamped, a fallback title it made. */
-  const upgraded = async (
+  /** An interrupted read left cached titles and rows waiting for a complete read. */
+  const incomplete = async (
     options: { readonly names?: () => FerretConversationNames; readonly transcript?: string } = {},
   ) => {
     const sqlite = memorySqlite();
@@ -744,7 +744,7 @@ describe('an upgrade recomputes the fallback titles of the conversations already
       });
     owner.set(pathOf(A), talk(FIRST) + (options.transcript ?? ''));
     await make().refresh();
-    sqlite.database.run("DELETE FROM meta WHERE k = 'title_rule'");
+    sqlite.database.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
     sqlite.database.run('UPDATE conv SET file_title = ?, title = CASE WHEN index_title IS NULL THEN ? ELSE title END', [
       OLD_FALLBACK,
       OLD_FALLBACK,
@@ -753,7 +753,7 @@ describe('an upgrade recomputes the fallback titles of the conversations already
   };
 
   test('a row holding the old fallback title shows the new one after one refresh, and the next refresh reads nothing', async () => {
-    const { owner, fresh, sqlite } = await upgraded();
+    const { owner, fresh, sqlite } = await incomplete();
     const index = fresh();
     await index.refresh();
     expect(index.query().conversations[0]?.row.title).toBe(NEW_FALLBACK);
@@ -763,8 +763,8 @@ describe('an upgrade recomputes the fallback titles of the conversations already
     expect(owner.bytesRead).toBe(read);
   });
 
-  test('an append after the upgrade does not carry the old fallback title forward', async () => {
-    const { owner, fresh } = await upgraded();
+  test('an append after an incomplete read does not carry the old fallback title forward', async () => {
+    const { owner, fresh } = await incomplete();
     owner.append(pathOf(A), talk('and then tidy the logs', '2026-02-01T09:30:00.000Z'));
     const index = fresh();
     await index.refresh();
@@ -773,17 +773,17 @@ describe('an upgrade recomputes the fallback titles of the conversations already
 
   test('a title the harness wrote (/rename) survives the recompute byte for byte', async () => {
     const written = 'Rotate the staging keys — Q3 (ünï)';
-    const { fresh } = await upgraded({ transcript: rec({ type: 'custom-title', customTitle: written }) });
+    const { fresh } = await incomplete({ transcript: rec({ type: 'custom-title', customTitle: written }) });
     const index = fresh();
     await index.refresh();
     expect(index.query().conversations[0]?.row.title).toBe(written);
   });
 
-  test('a cached title an earlier build made from the Vault input mark is made again, clean, by the next refresh', async () => {
+  test('a cached title containing a Vault input mark is made again, clean, by the next complete read', async () => {
     const dirty = 'Fix Checkout Redacted:input A7 Before';
-    const { fresh, sqlite } = await upgraded({ transcript: '' });
+    const { fresh, sqlite } = await incomplete({ transcript: '' });
     sqlite.database.run('UPDATE conv SET file_title = ?, title = ?', [dirty, dirty]);
-    sqlite.database.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('title_rule', '1')");
+    sqlite.database.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
     const index = fresh();
     await index.refresh();
     expect(index.query().conversations[0]?.row.title).toBe(NEW_FALLBACK);
@@ -794,7 +794,7 @@ describe('an upgrade recomputes the fallback titles of the conversations already
 
   test("an owner's Rename on the ferret survives the recompute byte for byte", async () => {
     const renamed = 'My own words, here — v2';
-    const { fresh, sqlite } = await upgraded({ names: () => ferretOf({ title: renamed, titleSource: 'owner' }) });
+    const { fresh, sqlite } = await incomplete({ names: () => ferretOf({ title: renamed, titleSource: 'owner' }) });
     const index = fresh();
     await index.refresh();
     expect(index.query().conversations[0]?.row.title).toBe(renamed);

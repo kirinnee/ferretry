@@ -77,7 +77,7 @@ export class AccountExport {
           : [];
         const fields = [
           `Ferretry account: ${selection.accounts[accountIndex]}`,
-          `Ferretry kind: ${account.kind ?? 'login'}`,
+          `Ferretry kind: ${account.kind}`,
           ...(account.extras ?? []).map(field => `${field.label}: ${field.value ?? value(field.seal)}`),
         ];
         for (const seed of seeds.slice(1)) fields.push(`TOTP ${seed.label}: ${seed.uri}`);

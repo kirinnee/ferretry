@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { BrowserActionSchema } from '../../../../contract/wire/browser.ts';
 import * as pointer from '../../../../contract/wire/pointer.ts';
-import { BrowserToolCallSchema as AgentToolCallSchema } from '../../../../daemon/tools/wire.ts';
+import { BrowserToolCallSchema as AgentToolCallSchema } from '../../../../contract/wire/tool-call.ts';
 import {
   assertCoversEverySchema,
   assertRejects,

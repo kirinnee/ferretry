@@ -1,6 +1,6 @@
-import { ApiError, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
-import { OpenUrlRequestSchema, type OpenUrlView } from '../../contract/index.ts';
-import { parseBody } from '../pages/body.ts';
+import { ApiError } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
+import { BrowsersEndpoints, type OpenUrlView } from '../../contract/index.ts';
 import { OpenUrlError, type OpenUrlErrorCode } from './service.ts';
 
 /** Hands one web address to this computer's own browser. */
@@ -22,21 +22,21 @@ const REFUSALS: Readonly<Record<OpenUrlErrorCode, number>> = {
  * the body, a header or a peer address can widen it. `noStore` because the answer names a host the reader opened.
  */
 export function systemOpenRoutes(subsystem: SystemOpenSubsystem) {
-  return {
-    'POST /v1/system/open-url': (async call => {
-      const body = await parseBody(call.request, OpenUrlRequestSchema);
-      try {
-        return jsonResponse(await subsystem.open(body.url));
-      } catch (error) {
-        if (!(error instanceof OpenUrlError)) throw error;
-        throw new ApiError(
-          REFUSALS[error.code],
-          error.message,
-          error.code,
-          undefined,
-          error.retryAfterSeconds === undefined ? undefined : { retryAfterSeconds: error.retryAfterSeconds },
-        );
-      }
-    }) satisfies RouteHandler,
-  } as const;
+  const { openUrl } = BrowsersEndpoints;
+  return serveEndpoints(
+    { openUrl },
+    {
+      openUrl: async ({ body }) => await subsystem.open(body.url),
+    },
+    error => {
+      if (!(error instanceof OpenUrlError)) return error;
+      return new ApiError(
+        REFUSALS[error.code],
+        error.message,
+        error.code,
+        undefined,
+        error.retryAfterSeconds === undefined ? undefined : { retryAfterSeconds: error.retryAfterSeconds },
+      );
+    },
+  );
 }

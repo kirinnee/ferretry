@@ -12,7 +12,6 @@ import { agentItem, snapshot } from './cli/fixtures.ts';
 
 const BOARD = 'GET /v1/ferrets/:ferretId/agenda';
 const ACT = 'POST /v1/ferrets/:ferretId/agenda';
-const REPLIES = 'POST /v1/ferrets/:ferretId/agenda/replies';
 const OPEN_ITEM = agentItem('A3', 'pick a relay', { title: 'Relay', stillOpen: '- the region' });
 
 interface Call {
@@ -28,7 +27,6 @@ function run(options: { readonly env?: Record<string, string>; readonly files?: 
   const answers: Record<string, unknown> = {
     [BOARD]: empty,
     [ACT]: empty,
-    [REPLIES]: empty,
   };
   const client: PluginClient = {
     call: async (route, init) => {

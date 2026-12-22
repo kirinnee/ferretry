@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo } from '@ferretry/kernel/manifest';
-import { ONBOARDING_CODES } from '../../../contract/index.ts';
 import cli from '../../../cli/index.ts';
-import { onboardClient } from '../../../cli/lib/client.ts';
 
 interface Call {
   readonly route: string;
@@ -160,20 +158,5 @@ describe('onboarding cli half', () => {
     expect(await half({ 'GET /v1/onboarding': { nope: true } }, terminal).onboard({ args: [], options: {} })).toBe(1);
     expect(out).toEqual([]);
     expect(err.join('')).not.toBe('');
-  });
-});
-
-describe('onboard client', () => {
-  test('an unknown step answers undefined, not an error', async () => {
-    const refusal = Object.assign(new Error('There is no first-run step logins:nope.'), {
-      code: ONBOARDING_CODES.unknownStep,
-    });
-    const api = onboardClient(client({ 'POST /v1/onboarding/steps/:plugin/:stepId': refusal }));
-    expect(await api.record('logins', 'nope', { state: 'done' })).toBeUndefined();
-  });
-
-  test('any other refusal is thrown', async () => {
-    const api = onboardClient(client({ 'POST /v1/onboarding/steps/:plugin/:stepId': new Error('503') }));
-    await expect(api.record('logins', 'login', { state: 'done' })).rejects.toThrow('503');
   });
 });

@@ -316,14 +316,12 @@ const DeclaredWaitSchema = z.object({
 /**
  * The named sections of the system prompt Ferretry appends to an agent, in the order a wrapper
  * composes them (`@ferretry/fleet` `launchInstructions`): the tools, the settings rules, the notify rule and the board rules every agent
- * gets, then each per-ferret section its launch switched on. `attention` is the notify rule's old name, kept so a
- * launch record made before the rename still parses.
+ * gets, then each per-ferret section its launch switched on.
  */
 export const LaunchInstructionSectionIdSchema = z.enum([
   'tools',
   'settings',
   'jobs',
-  'attention',
   'notify',
   'board',
   'asks',
@@ -381,6 +379,8 @@ export const SessionStateSchema = z.object({
   lastDiffAt: InstantSchema.optional(),
   exitCode: z.number().int().optional(),
   reason: z.string().optional(),
+  /** The pane handle a failed stop (`kill_failed`) was made through, so a later stop can stop through it again. */
+  stopHandle: z.string().min(1).optional(),
   health: SessionHealthSchema.optional(),
   promptReady: z.boolean().optional(),
   remoteControlUrl: z.url().optional(),
