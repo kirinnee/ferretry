@@ -106,7 +106,7 @@ export class EndedBrowsers {
     const came = this.came.get(ferret) ?? 0;
     // A removed or archived ferret is gone whatever its last state says; a stopped one must still be stopped.
     const state = this.final.has(ferret) ? undefined : await this.ports.stateOf(ferret).catch(() => 'unknown');
-    if (state !== undefined && state !== 'stopped') return this.back(ferret);
+    if ((state !== undefined && state !== 'stopped') || (this.came.get(ferret) ?? 0) !== came) return this.back(ferret);
     const left = await this.ports.release(ferret).catch(() => 0);
     if ((this.came.get(ferret) ?? 0) !== came) return;
     if (left > 0) this.waiting.add(ferret);
