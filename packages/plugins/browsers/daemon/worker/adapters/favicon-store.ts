@@ -76,10 +76,11 @@ export function rowsOfNode(sqlite: NodeSqlite, path: string): Rows {
 }
 
 /** The runtime's own SQLite: `bun:sqlite` in the compiled worker, `node:sqlite` in the source worker (which runs under Node). Either missing is no store. */
-const openRows: OpenRows = async path =>
-  process.versions.bun !== undefined
-    ? rowsOfBun((await import('bun:sqlite')) as unknown as BunSqlite, path)
-    : rowsOfNode((await import('node:sqlite')) as unknown as NodeSqlite, path);
+const openRows: OpenRows = async path => {
+  const bun = process.versions.bun !== undefined;
+  const sqlite = bun ? await import('bun:sqlite') : await import('node:sqlite');
+  return (bun ? rowsOfBun : rowsOfNode)(sqlite as never, path);
+};
 
 const bytesOf = (value: unknown): Uint8Array | undefined => (value instanceof Uint8Array ? value : undefined);
 
