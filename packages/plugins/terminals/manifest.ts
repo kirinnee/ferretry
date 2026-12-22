@@ -654,7 +654,7 @@ export default definePlugin({
       JobAttachments,
       /** A held child's folder: its pipe, its output file, its pid and its exit. */
       HeldPipeFolders,
-      /** The call meter's rows: numbers only, 30 days (docs/call-meter.md). */
+      /** The call meter's rows: numbers and words of a closed list, 30 days and about 500 MB (docs/call-meter.md). */
       CallMeterStore,
     ],
     config: [

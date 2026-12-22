@@ -298,24 +298,21 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Stop needs two tries',
     test: 'one child ignores its stop. It is stopped by the check.',
-    status: 'pending',
-    slice: 'slice 13 (stop check)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-5',
     group: 'lifecycle',
     title: 'Done, never said so',
     test: 'a merged PR and an idle ferret. Stopped within 15 min.',
-    status: 'pending',
-    slice: 'slice 14 (done check)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-6',
     group: 'lifecycle',
     title: 'Reviewer never stops',
     test: 'a reviewer writes its file and idles. Stopped; lead told once.',
-    status: 'pending',
-    slice: 'slice 14 (done check)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-7',
@@ -376,8 +373,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Machine restarted',
     test: 'reboot with 5 running, 2 stopped by you, 1 mid-build. Only the 5 return; the builder is told its build was cut.',
-    status: 'pending',
-    slice: 'slice 10 (reboot revive by boot id)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-15',
@@ -744,8 +740,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'machine',
     title: 'Ghost ferrets after restart',
     test: 'restart with a stale list. No action taken on a ghost.',
-    status: 'pending',
-    slice: 'unplaced: the Warden lead names the slice',
+    status: 'scenario',
   },
   {
     id: 'machine-9',
@@ -761,7 +756,8 @@ export const CASES: readonly ProofCase[] = [
     title: 'Disk fills',
     test: 'fill the disk to 92 %. Temp folders go to trash; a folder with unpushed work stays.',
     status: 'pending',
-    slice: 'slice 28 (7-day trash)',
+    slice:
+      'slice 28 (7-day trash); needs the real Tidy unpushed verdict (integration tier) and a disk level as an input',
   },
   {
     id: 'machine-11',

@@ -4,7 +4,9 @@
  * Nothing here knows what a default is. Each plugin keeps its own write: its page is mounted (never seen) and registers the save
  * its footer's Next would have run (`StepHost.commit`, contract rule 8); this host runs that save ONCE when the page says it is
  * `ready()`, and tells the flow how it ended:
- *   - `done`    the save ran (or the page had none: its defaults are live), so the step is recorded done and defaulted;
+ *   - `done`    the save ran (or the page had none: its defaults are live), so the step is recorded done and defaulted. The
+ *               host also says whether a registered save really RAN and resolved (`wrote`): only then did this run apply
+ *               anything; a page with no save, or one that called `done()` itself, wrote nothing the host knows of;
  *   - `found`   the page found its answer already set (`skip('already-set')`);
  *   - `skipped` the page is not needed here (`skip('not-needed')`, `notNeeded()`, or the plugin offers no page);
  *   - `later`   the save was refused, or the page stayed silent: the step is left for later, with its Set up link.
@@ -49,7 +51,7 @@ function Runner({
 }: Common & {
   readonly step: FlowStep;
   readonly daemon: string;
-  readonly onEnd: (how: Settled) => void;
+  readonly onEnd: (how: Settled, wrote: boolean) => void;
 }): ReactNode {
   const latest = useRef({ segment, remember, onEnd });
   latest.current = { segment, remember, onEnd };
@@ -57,10 +59,10 @@ function Runner({
   const commit = useRef<(() => Promise<void>) | null>(null);
   const over = useRef(false);
   const ready = useRef(false);
-  const end = useCallback((how: Settled): void => {
+  const end = useCallback((how: Settled, wrote = false): void => {
     if (over.current) return;
     over.current = true;
-    latest.current.onEnd(how);
+    latest.current.onEnd(how, wrote);
   }, []);
   const host = useMemo<StepHost>(() => {
     const run = (): void => {
@@ -72,7 +74,7 @@ function Runner({
       }
       // A save may throw before it hands back its promise: that is a refused save too.
       new Promise<void>(resolve => resolve(save())).then(
-        () => end('done'),
+        () => end('done', true),
         () => end('later'),
       );
     };
@@ -121,7 +123,8 @@ export function DefaultsHost({
   readonly steps: readonly FlowStep[];
   /** The machine whose panel draws a page when no other carries it. */
   readonly target: string;
-  readonly onSettled: (step: FlowStep, how: Settled) => void;
+  /** `wrote`: a save the page registered ran and resolved (a page with no save, or one that said `done()` itself, did not write). */
+  readonly onSettled: (step: FlowStep, how: Settled, wrote: boolean) => void;
 }): ReactNode {
   const [offstage] = useState(() => document.createElement('div'));
   const [ended, setEnded] = useState<ReadonlySet<string>>(new Set());
@@ -129,11 +132,11 @@ export function DefaultsHost({
   const [refused, setRefused] = useState(false);
   const told = useRef(new Set<string>());
   const settle = useCallback(
-    (step: FlowStep, how: Settled): void => {
+    (step: FlowStep, how: Settled, wrote = false): void => {
       if (told.current.has(step.key)) return;
       told.current.add(step.key);
       if (how === 'later') setRefused(true);
-      onSettled(step, how);
+      onSettled(step, how, wrote);
       setEnded(known => new Set(known).add(step.key));
     },
     [onSettled],
@@ -160,7 +163,7 @@ export function DefaultsHost({
           segment={segment}
           remember={remember}
           {...(silenceMs === undefined ? {} : { silenceMs })}
-          onEnd={how => settle(step, how)}
+          onEnd={(how, wrote) => settle(step, how, wrote)}
         />
       </div>
     )),
