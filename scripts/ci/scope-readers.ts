@@ -38,7 +38,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { importsAndOpaqueOf, parser } from '../gen/lib/imports.ts';
+import { hashOfSource, importsAndOpaqueOf, parser } from '../gen/lib/imports.ts';
 import type { Workspace } from '../gen/lib/workspace.ts';
 
 type Node = { type: string; [key: string]: unknown };
@@ -239,12 +239,55 @@ const lineOf = (source: string, offset: unknown): number => {
   return line;
 };
 
+const escaped = (names: Iterable<string>): string =>
+  [...names].map(name => name.replace(/[$/.*+?^{}()|[\]\\]/g, '\\$&')).join('|');
+
+/**
+ * THE TEXT GATE. Building the syntax tree of a file in JavaScript costs far more than parsing it (the parser hands the tree
+ * over lazily), and most test files can read nothing. The gate looks for BARE WORDS, never for the shape of a call, so
+ * comments, line breaks, optional chaining, computed members and every spelling the analysis understands are covered; a file
+ * that none of these words appears in has no reason, and its tree is never built:
+ *   - any READ_APIS name;
+ *   - an FS_OBJECTS name together with any FS_ONLY_APIS name or `main` (`Bun.file(`, `fs['promises'].open(`, `Bun.main`; the
+ *     analysis asks for these chains: a callee of FS_ONLY_APIS is a read only on one of
+ *     those objects or when it is bound from a file-system module, which the next line names);
+ *   - `process` together with `cwd` (`process.cwd()`);
+ *   - the quoted name of a file-system module (FS_MODULES): every binding of a file-system callee comes from one;
+ *   - an anchor: `meta` (`import.meta`), `new . target`, `__dirname`, `__filename`. A spawn is a reason only when an
+ *     argument holds an anchor, so SPAWN_APIS need no spelling of their own;
+ *   - a backslash escape `\u` or `\x`: an identifier or a module name spelled in escapes is no word the gate can read, so such
+ *     a file always gets its tree.
+ * A match proves nothing: it only sends the file on to the full analysis, so a word in a comment costs time and never a
+ * wrong answer. `scope-readers.test.ts` holds a case for every name and spelling above and for the ones a reviewer found.
+ */
+const word = (names: Iterable<string>): RegExp => new RegExp(`\\b(?:${escaped(names)})\\b`);
+const READ_WORD = word(READ_APIS);
+const OBJECT_WORD = word(FS_OBJECTS);
+const PROCESS_WORD = word(['process']);
+const CWD_WORD = word(['cwd']);
+const OBJECT_COMPANION = word([...FS_ONLY_APIS, 'main']);
+const MODULE_NAME = new RegExp(`['"\`](?:${escaped(FS_MODULES)})['"\`]`);
+const ANCHOR_WORD =
+  /\bmeta\b|__dirname|__filename|\bnew\s*\.\s*target\b|\bnew(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\.(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*target\b/;
+const ESCAPE = /\\[ux]/;
+export const MAY_READ = {
+  test: (source: string): boolean =>
+    READ_WORD.test(source) ||
+    (OBJECT_WORD.test(source) && OBJECT_COMPANION.test(source)) ||
+    (PROCESS_WORD.test(source) && CWD_WORD.test(source)) ||
+    MODULE_NAME.test(source) ||
+    ANCHOR_WORD.test(source) ||
+    ESCAPE.test(source),
+};
+
 /** One file on its own: its anchors and its read calls, without its helpers. */
-export function readsOf(file: string, source: string, isTest: boolean): string[] {
+/** `gated: false` skips the text gate, so a test can prove the gate never changes an answer. */
+export function readsOf(file: string, source: string, isTest: boolean, gated = true): string[] {
   let program: Node;
   try {
     const parsed = parser()(file, source, { sourceType: 'module' });
     if (parsed.errors.length > 0) return [`the file could not be parsed (${parsed.errors[0]?.message ?? 'error'})`];
+    if (gated && !MAY_READ.test(source)) return [];
     program = parsed.program as unknown as Node;
   } catch (error) {
     return [`the file could not be parsed (${error instanceof Error ? error.message : String(error)})`];
@@ -512,7 +555,13 @@ function helpersOf(ws: Workspace, file: string, root: string): { files: string[]
 }
 
 /** The reasons a test file (and its helpers, transitively) may read outside its own temp folders; empty when none. */
-export function readersOf(ws: Workspace, testFile: string, cache = new Map<string, FileReads>()): string[] {
+export function readersOf(
+  ws: Workspace,
+  testFile: string,
+  cache = new Map<string, FileReads>(),
+  /** What a worker already found in test files (scope-pool.ts): used for a file only while its bytes still hash to it. */
+  found: ReadonlyMap<string, { readonly hash: string; readonly reasons: string[] }> = new Map(),
+): string[] {
   const reasons: string[] = [];
   const seen = new Set<string>();
   const visit = (file: string, isTest: boolean): void => {
@@ -520,9 +569,21 @@ export function readersOf(ws: Workspace, testFile: string, cache = new Map<strin
     seen.add(file);
     let entry = cache.get(file);
     if (entry === undefined) {
-      const own = readsOf(file, readFileSync(file, 'utf8'), isTest);
-      const found = helpersOf(ws, file, ws.root);
-      entry = { reasons: [...own, ...found.reasons], helpers: found.files };
+      const source = readFileSync(file, 'utf8');
+      // The imports first: they are the same parse the graph already did (remembered by imports.ts), and a file they read
+      // whole has no syntax error, so a file the text gate clears has nothing else to say and its tree is never built.
+      const helped = helpersOf(ws, file, ws.root);
+      const early = isTest ? found.get(file) : undefined;
+      // A file under no workspace package is not parsed by the imports (they answer [] for it), so only a file inside one
+      // may be cleared on their word.
+      const imported = ws.ownerOf(file) !== undefined;
+      const own =
+        early !== undefined && early.hash === hashOfSource(source)
+          ? early.reasons
+          : imported && helped.reasons.length === 0 && !MAY_READ.test(source)
+            ? []
+            : readsOf(file, source, isTest);
+      entry = { reasons: [...own, ...helped.reasons], helpers: helped.files };
       cache.set(file, entry);
     }
     const where = relative(ws.root, file);
