@@ -89,14 +89,10 @@ const text = (value: TranscriptJsonValue | undefined): string | undefined =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
 
 /**
- * The raw handle of the command a call POLLS: Codex `wait` (`cell_id`), `write_stdin` (`session_id`), either of them called
- * from a script, and Claude's `TaskOutput` (`task_id`). The kind is part of the handle so a cell and a session never collide.
+ * Every command a call POLLS, in the order its script names them (a script can poll several), at most {@link MAX_SESSIONS}: Codex
+ * `wait` (`cell_id`), `write_stdin` (`session_id`), either of them called from a script, and Claude's `TaskOutput`
+ * (`task_id`). The kind is part of the handle so a cell and a session never collide.
  */
-export function polledHandle(tool: string, input: TranscriptJsonValue): string | undefined {
-  return polledHandles(tool, input)[0];
-}
-
-/** Every command a call polls, in the order its script names them (a script can poll several), at most {@link MAX_SESSIONS}. */
 export function polledHandles(tool: string, input: TranscriptJsonValue): string[] {
   const name = tool.toLowerCase();
   if (typeof input === 'string') {
