@@ -155,7 +155,7 @@ describe('paint sheet', () => {
                 );
                 const p2 = await dpr2.newPage();
                 await draw(p2, { goto: async p => void (await p2.goto(`${run.origin}${p}`)) }, variant, scheme, s);
-                const grab = async (name: string, sel: string, pad = 14) => {
+                const grab = async (name: string, sel: string, pad = 14, maxW = 1280) => {
                   const box = await p2
                     .locator(sel)
                     .first()
@@ -167,12 +167,13 @@ describe('paint sheet', () => {
                     clip: {
                       x: Math.max(0, box.x - pad),
                       y: Math.max(0, box.y - pad),
-                      width: Math.min(1280, box.width + pad * 2),
+                      width: Math.min(maxW, box.width + pad * 2),
                       height: box.height + pad * 2,
                     },
                   });
                 };
-                await grab('composer', '.fy-composer-row');
+                await grab('composer', '.fy-composer-row', 14, 470);
+                await grab('send', '.fy-composer-send', 30);
                 await grab('row', '[data-sbar-session][aria-current]');
                 await grab('needs', '[data-sbar-needs-you]');
                 await grab('button', '.kt-btn[data-variant="primary"]');
