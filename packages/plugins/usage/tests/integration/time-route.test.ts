@@ -269,12 +269,22 @@ describe('GET /v1/ferrets/:ferretId/time over the real reader', () => {
     await h.stop();
   });
 
-  test('Codex: a command kept running and polled is one command from its first call to the poll that ended it', async () => {
+  test('Codex: a command kept running and polled is one row beside from its first call to the poll that ended it', async () => {
     const h = await boot();
     const answer = TimeAnalysisSchema.parse((await timeOf(h, 'helper')).json());
+    // the command goes on beside as ONE row from its first call to the poll that ended it; the first stretch and each poll wait in
+    // its kind, and the model's own time between them stays the model's
+    expect(answer.beside).toEqual([
+      expect.objectContaining({
+        kind: 'build',
+        command: 'build',
+        endKnown: true,
+        from: 5_000 - 1_000,
+        to: 56_000 - 1_000,
+      }),
+    ]);
     const builds = answer.main.filter(span => span.kind === 'build');
-    expect(builds).toHaveLength(1);
-    expect(builds[0]).toMatchObject({ command: 'build', waiting: false, from: 5_000 - 1_000, to: 56_000 - 1_000 });
+    expect(builds.length).toBeGreaterThanOrEqual(2);
     expect(answer.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(answer.wallMs);
     await h.stop();
   });
