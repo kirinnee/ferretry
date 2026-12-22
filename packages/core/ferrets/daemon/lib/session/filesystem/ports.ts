@@ -423,3 +423,12 @@ export interface SessionGit {
  * @internal
  */
 export type AfterValidationHook = () => Promise<void>;
+
+/**
+ * Replaces the bytes of ONE EXISTING regular file of a session's folder, atomically, and nothing else: it makes no file,
+ * follows no link, keeps the file's mode, and refuses (`FsError`) what the folder's own fence refuses. The save's one
+ * write, behind the gates the service ran; the kernel's root does the replacing, so no temp-and-rename lives here.
+ */
+export interface SessionFileWriter {
+  replace(rel: string, bytes: Uint8Array): Promise<void>;
+}

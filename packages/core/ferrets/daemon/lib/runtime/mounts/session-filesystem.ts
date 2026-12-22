@@ -11,6 +11,7 @@ import {
   type RouteHandler,
   textResponse,
 } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
 import {
   bareMediaName,
@@ -22,6 +23,7 @@ import {
   mediaTypeOf,
   parseMediaRange,
 } from '../../../../contract/media-bytes.ts';
+import { type FsSaveAnswer, type FsSaveRequest, FerretFileEndpoints } from '../../../../contract/file-save.ts';
 import { SESSION_FILE_INDEX_VERSION, type SessionFileIndexResponse } from '../../protocol/session-search.ts';
 import {
   type ByteWindow,
@@ -33,6 +35,8 @@ import {
   redactedFileBase64,
   fileHoldsValue,
   redactedFile,
+  SaveLocks,
+  SaveRefusal,
   type SessionFilesystem,
   type SessionReadFence,
 } from '../../session/filesystem/index.ts';
@@ -63,7 +67,12 @@ type RouteContext = CallContext;
  * hands it no token. A person (a paired device, the owner at the machine) is unchanged, so the owner's viewer
  * still opens any session's files (docs/agent-tools.md § "Reading a session's files").
  *
- * WHAT IS DELIBERATELY NOT SERVED. There is no write surface — no upload, no rename, no delete — and no
+ * THE ONE WRITE: a PERSON's SAVE (`PUT fs/file`) of an existing text file, whole, if it still is the version they opened
+ * (`save` below, docs/grants.md § "Saving a file"). No upload, no create, no rename, no delete, no folder; an agent has its
+ * own tools and is refused. It is behind every gate a read has, run for the file as it is now, and the state-home fence for
+ * a person too.
+ *
+ * WHAT IS DELIBERATELY NOT SERVED. There is no other write surface, and no
  * `?force` override for either secrets gate. The gitignore gate over-blocks build output, and that is the
  * right direction to be wrong in: gitignore is the one machine-readable place a human has already
  * declared "this must not leave the machine".
@@ -73,8 +82,25 @@ type RouteContext = CallContext;
 // than 403 for `unsupported`: it is a statement about the daemon, not about the caller's authority or the path.
 function refuse(error: unknown): never {
   if (error instanceof FsError) throw new ApiError(FS_ERROR_STATUS[error.code], error.message, error.code);
+  if (error instanceof SaveRefusal)
+    throw new ApiError(
+      SAVE_STATUS[error.code],
+      error.message,
+      error.code,
+      undefined,
+      error.current === undefined ? undefined : { current: error.current },
+    );
   throw error;
 }
+
+/** The status each of a save's own refusals answers. `changed` is the one that carries the file as it is now. */
+const SAVE_STATUS: Readonly<Record<SaveRefusal['code'], number>> = {
+  changed: 409,
+  holds_secret: 403,
+  too_large: 413,
+  not_text: 422,
+  invalid_content: 400,
+};
 
 /** The `path` query parameter, which the file and diff routes require and the listing treats as the root. */
 function requiredPath(context: RouteContext): string {
@@ -236,11 +262,14 @@ async function file(
   const target = requiredPath(context);
   const rev = queryValue(context.request, 'rev');
   const format = queryValue(context.request, 'format');
+  // A PERSON's read of the working tree, as text, may be edited: the view also says its version, or why it has none.
+  const edit = fence === undefined && rev === undefined && format === undefined && filesystem === workingTree;
   let view: Awaited<ReturnType<SessionFilesystem['readFile']>>;
   try {
     view = await filesystem.readFile(cwd, target, {
       ...(rev === 'head' ? { rev: 'head' as const } : {}),
       ...(format === 'base64' ? { base64: true } : {}),
+      ...(edit ? { edit: true as const } : {}),
       ...(fence === undefined ? {} : { fence }),
     });
   } catch (error) {
@@ -250,6 +279,34 @@ async function file(
   if (view.content === undefined && view.base64 === undefined) return jsonResponse(view);
   // The vault opens HERE and only here (after every gate); a vault that cannot open serves no bytes (fail closed).
   return await deps.redaction.read(async scope => await fileResponse(view, scope, fence !== undefined));
+}
+
+/**
+ * A person's save: the whole text, if the file still has `version`. Answers the version of what is on disk now.
+ * `path` is the only query parameter: a `rev`, a `scope` or a `format` names a read, never a save.
+ */
+// read-scoped: none — the vault opens only inside `holdsValue`, after every gate, and answers a verdict, never bytes
+async function save(
+  filesystem: SessionFilesystem,
+  deps: FileBrowserDeps,
+  cwd: string,
+  context: RouteContext,
+  body: FsSaveRequest,
+  locks: SaveLocks,
+): Promise<FsSaveAnswer> {
+  for (const name of ['rev', 'scope', 'format'])
+    if (queryValue(context.request, name) !== undefined)
+      throw new ApiError(400, `query parameter "${name}" does not apply to a save`, 'invalid_query');
+  const target = requiredPath(context);
+  try {
+    const version = await filesystem.saveFile(cwd, target, body, {
+      locks,
+      holdsValue: async bytes => await deps.redaction.read(async scope => await fileHoldsValue(bytes, scope)),
+    });
+    return { version };
+  } catch (error) {
+    return refuse(error);
+  }
 }
 
 /** The one place file bytes leave the daemon: text masked through the read's scope, character for character. */
@@ -264,8 +321,16 @@ async function fileResponse(view: FsFileView, scope: RedactionScope, agent: bool
   // The refusal rests on what the scope REPORTED, never on how the masked text compares to the original.
   const redacted = text?.covered === true || bytes?.covered === true;
   if (redacted && agent) throw holdsSecret(view.path);
+  const { version, readOnly, ...served } = view;
+  // NEVER the hash of a file that holds a vault value: a hash can confirm a guess. The person is shown masks, so the file is
+  // read-only; the scan is the save's own (every encoding), not only what was masked in the text.
+  const masked =
+    version !== undefined &&
+    (redacted || (view.content !== undefined && (await fileHoldsValue(Buffer.from(view.content, 'utf8'), scope))));
   return jsonResponse({
-    ...view,
+    ...served,
+    ...(masked ? { readOnly: 'masked' } : readOnly === undefined ? {} : { readOnly }),
+    ...(masked || version === undefined ? {} : { version }),
     ...(content === undefined ? {} : { content }),
     ...(base64 === undefined ? {} : { base64 }),
     ...(redacted ? { redacted: true } : {}),
@@ -437,9 +502,10 @@ export interface FileBrowserDeps {
   readonly redaction: Pick<Redaction, 'read'>;
 }
 
-/** The four route keys, as `manifest.ts` declares them (today's `/v1/sessions/:sessionId/fs…`, renamed). */
+/** The route keys, as `manifest.ts` declares them (today's `/v1/sessions/:sessionId/fs…`, renamed). */
 const FILE_BROWSER_ROUTE_KEYS = [
   'GET /v1/ferrets/:ferretId/fs/file',
+  'PUT /v1/ferrets/:ferretId/fs/file',
   'GET /v1/ferrets/:ferretId/fs/media',
   'GET /v1/ferrets/:ferretId/fs/index',
   'GET /v1/ferrets/:ferretId/fs/changes',
@@ -464,6 +530,8 @@ function notBuilt(): never {
 export function sessionFilesystemRoutes(deps: FileBrowserDeps): { readonly [K in FileBrowserRouteKey]: RouteHandler } {
   // One verdict memory for this mount: a media file is scanned for vault values once, not once per piece it is served in.
   const scans = new MediaScanCache();
+  // One save at a time per real file, for every ferret of this daemon.
+  const locks = new SaveLocks();
   const bound =
     (handler: (filesystem: SessionFilesystem, deps: FileBrowserDeps, context: RouteContext) => Promise<ApiResponse>) =>
     async (context: RouteContext): Promise<ApiResponse> => {
@@ -474,7 +542,19 @@ export function sessionFilesystemRoutes(deps: FileBrowserDeps): { readonly [K in
       // The handler is told what the check found, not asked to check again.
       return await handler(filesystem, { ...deps, reach: async () => reached }, context);
     };
+  const saved = serveEndpoints(FerretFileEndpoints, {
+    save: async ({ call, body }) => {
+      const reached = await deps.reach(call);
+      // A save is a person's: an agent has its own tools. Admission refuses it already (`caller: 'person'`); this is the second lock.
+      if (reached.fence !== undefined)
+        throw new ApiError(403, 'a save is for a person; an agent writes with its own tools', 'agent_not_allowed');
+      const filesystem = typeof deps.filesystem === 'function' ? deps.filesystem(reached.id) : deps.filesystem;
+      if (filesystem === undefined) return notBuilt();
+      return await save(filesystem, deps, reached.cwd, call, body, locks);
+    },
+  });
   return {
+    ...saved,
     'GET /v1/ferrets/:ferretId/fs/file': bound(file),
     'GET /v1/ferrets/:ferretId/fs/media': bound((filesystem, bounded, context) =>
       media(filesystem, bounded, context, scans),

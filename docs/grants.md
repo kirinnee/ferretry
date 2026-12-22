@@ -672,6 +672,37 @@ plays (a 32 MiB file is eight requests), and the first request scans the whole f
 others read only their range ([a file is scanned once](#media-scan-once)). `GET` only; `HEAD` is not routed. The working tree keeps its mebibyte: only the
 media folder has this route.
 
+<a id="save-file"></a>
+
+**Saving a file is `filesystem` _configure_, a person's act, and no new capability.** `PUT /v1/ferrets/:ferretId/fs/file?path=`
+with `{ content, version }` replaces the text of ONE existing file of a ferret's folder
+(`core/ferrets/contract/file-save.ts`; the daemon half is `lib/session/filesystem/service.ts` `saveFile`). It is
+`operator`, `caller: 'person'` (an agent is refused at admission, and again in the handler: it has its own tools),
+`filesystem` _configure_ (the axis the worktree writes use, so a governed device needs the passkey unlock and its step-up),
+`noStore`, `guard: 'secrets'`, and audited as `file.saved` ([audit.md](audit.md#file-saved)). A `--limited` device or one with
+`filesystem` configure off is refused with the same `403` before anything is read.
+
+**What `filesystem` configure now also allows: a device holding it can change a file that later RUNS.** The route writes any
+text file of a ferret's folder that a read could serve, and a ferret's folder holds scripts, `package.json`, hooks and CI
+files. A device that can save can therefore change code the ferret, a build or the person runs next. That is the same reach
+`POST /v1/worktrees` and `.mcp.json` writes already gave this grant; it is declared here so nobody grants it believing it
+is a viewer's.
+
+| Risk                                               | What stops it                                                                                                                                                                                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A save silently overwrites what a ferret wrote     | The read answers `version`, the SHA-256 of the exact bytes on disk; a save sends it back and is refused `409 changed`, with the text and version now there, when the file no longer has it. The version, never a clock.                                             |
+| A save writes masks over a secret                  | A file that holds a vault value is read-only (`readOnly: masked`, no `version`) and a save of it is `403 holds_secret`. No hash of such a file is ever answered: a hash can confirm a guess.                                                                        |
+| A save reaches the daemon's config, keys or grants | The pin is the agent's fence for a person too: the state home (by name and by identity) and a file with more than one name are refused (`403 denied`), and nothing inside any `.git` is saved.                                                                      |
+| A link makes the write land somewhere else         | The walk allows no link anywhere on the way; the write is the kernel's `replaceExisting`, which replaces a regular file only, never through a link, keeps its mode and puts the new file in with one rename. A name swapped for a link is `changed`, never written. |
+| A save creates, renames or deletes                 | It cannot: a name that is gone is `404 not_found` and is never recreated; there is no create, rename, delete or folder route.                                                                                                                                       |
+| A body no file could be                            | The text is at most the read's 1 MiB (`413 too_large`), well-formed UTF-8 with no NUL (`400 invalid_content`); the body is read to a bound of six times that plus an envelope (JSON can spell one byte as six) and refused before any disk work.                    |
+| Two saves at once                                  | One at a time per real file: look, compare, write. The second finds the first's text and is `409 changed`.                                                                                                                                                          |
+
+**The gap that cannot be closed, said plainly.** A ferret writes through its own tools and holds no lock this daemon can ask
+it to obey. The save looks at the file again as late as it can, from the same descriptor, and proves the name still
+reaches it; a write that lands after that look and before the rename is replaced by the save. The window is microseconds,
+never zero, and nothing in this route can make it zero.
+
 <a id="media-scan-once"></a>
 
 **A media file is scanned for vault values once, not once per piece.** The scan reads every byte, so doing it for each
