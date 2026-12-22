@@ -1,9 +1,10 @@
 import { Loading, UnderlineTabs } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useRead } from '@ferretry/app';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { budgetSentence, PullsChanged, type PullPage } from '../../../contract/index.ts';
 import { CiTab as CiRunsTab } from '../ci-run/ci-runs-list.tsx';
-import { type PullAddress, type PullsClient, readPullPage, reasonOf } from '../../lib/client.ts';
+import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
 import { changesThisPull } from '../../lib/live.ts';
 import { projectPagePath } from '../../lib/paths.ts';
 import { useEnqueueSend } from '../../lib/enqueue-send.ts';
@@ -34,49 +35,38 @@ function useReading(
   client: PullsClient,
   address: PullAddress,
 ): { reading: Reading; refresh: () => void; changes: number } {
-  const [reading, setReading] = useState<Reading>({ status: 'loading' });
-  const [tick, setTick] = useState(0);
+  const api = pullsApi(client);
   const [changes, setChanges] = useState(0);
   const { project, owner, name, number } = address;
+  const { value, error, refresh } = useRead(
+    call => api.page({ params: pullParams({ project, owner, name, number }), ...call }),
+    [api, project, owner, name, number],
+  );
   useEffect(
     () =>
       client.subscribe?.(PullsChanged, payload => {
         if (!changesThisPull(payload, { project, owner, name, number })) return;
-        setChanges(value => value + 1);
-        setTick(value => value + 1);
+        setChanges(count => count + 1);
+        void refresh();
       }),
-    [client, project, owner, name, number],
+    [client, project, owner, name, number, refresh],
   );
-  useEffect(() => {
-    let live = true;
-    void tick;
-    readPullPage(client, { project, owner, name, number }).then(
-      answer => {
-        if (!live) return;
-        setReading(previous =>
-          answer.kind === 'page'
-            ? { status: 'ready', page: answer }
-            : {
-                status: 'paused',
-                until: answer.until,
-                ...('page' in previous && previous.page ? { page: previous.page } : {}),
-              },
-        );
-      },
-      (cause: unknown) => {
-        if (!live) return;
-        setReading(previous =>
-          previous.status === 'ready'
-            ? { status: 'ready', page: previous.page, stale: reasonOf(cause) }
-            : { status: 'failed', message: reasonOf(cause) },
-        );
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [client, project, owner, name, number, tick]);
-  return { reading, refresh: useCallback(() => setTick(value => value + 1), []), changes };
+  // The last page this pull request showed, for a pause that comes after it (never another pull request's).
+  const shown = useRef<{ readonly key: string; readonly page: PullPage } | undefined>(undefined);
+  const key = JSON.stringify([project, owner, name, number]);
+  if (value?.kind === 'page') shown.current = { key, page: value };
+  const last = shown.current?.key === key ? shown.current.page : undefined;
+  const reading: Reading =
+    value?.kind === 'page'
+      ? error === undefined
+        ? { status: 'ready', page: value }
+        : { status: 'ready', page: value, stale: reasonOf(error) }
+      : error !== undefined
+        ? { status: 'failed', message: reasonOf(error) }
+        : value === undefined
+          ? { status: 'loading' }
+          : { status: 'paused', until: value.until, ...(last === undefined ? {} : { page: last }) };
+  return { reading, refresh: useCallback(() => void refresh(), [refresh]), changes };
 }
 
 function Pause({ until }: { readonly until: string }) {

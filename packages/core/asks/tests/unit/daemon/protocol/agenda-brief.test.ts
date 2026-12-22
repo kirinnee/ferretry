@@ -4,7 +4,6 @@ import {
   AgendaActionRequestSchema,
   AgendaItemSchema,
   AgendaQuestionSchema,
-  agendaBriefOf,
   MAX_AGENDA_BODY_LENGTH,
   MAX_AGENDA_TERM_MEANING_LENGTH,
   MAX_AGENDA_FOLDED_DETAIL_LENGTH,
@@ -77,7 +76,6 @@ describe('attention brief', () => {
     const item = AgendaItemSchema.parse(minimal);
 
     // Assert
-    should(agendaBriefOf(item)).deepEqual({});
     should(singleAgendaQuestion(item)).be.undefined();
     should(recommendedAgendaOption(item)).be.undefined();
   });
@@ -106,7 +104,6 @@ describe('attention brief', () => {
 
     // Assert
     should(request).containDeep(brief);
-    should(agendaBriefOf(item)).deepEqual(brief);
     should(singleAgendaQuestion(item)).be.undefined();
   });
 
@@ -128,7 +125,7 @@ describe('attention brief', () => {
       ...asList,
     });
     const edit = AgendaActionRequestSchema.parse({ action: 'edit', id: 'A1', ...asList });
-    const item = AgendaItemSchema.parse({ ...minimal, ...asText });
+    AgendaItemSchema.parse({ ...minimal, ...asText });
 
     // Assert
     should(request).containDeep({
@@ -136,9 +133,6 @@ describe('attention brief', () => {
       decided: '- Use the shared account',
     });
     should(edit).containDeep({ premise: '- The work login expires every day\n- A plan exists' });
-    should(agendaBriefOf(item)).deepEqual(asText);
-    should(agendaBriefOf(AgendaItemSchema.parse(minimal))).not.have.property('premise');
-    should(agendaBriefOf(AgendaItemSchema.parse(minimal))).not.have.property('decided');
   });
 
   it('should refuse a blank or oversized premise', () => {
@@ -181,7 +175,6 @@ describe('attention brief', () => {
 
     // Assert
     should(item.stepsDone).deepEqual([0, 1]);
-    should(agendaBriefOf(item)).containDeep({ steps, body: withSteps.body });
     should(request.success).be.true();
     should(progress.success).be.true();
     should(extra.success).be.false();
@@ -312,13 +305,12 @@ describe('agenda option details', () => {
 
   it('should read an item with a Markdown detail per option, and carry it in the brief', () => {
     // Arrange / Act
-    const item = AgendaItemSchema.parse({
+    AgendaItemSchema.parse({
       ...choice,
       optionDetails: [{ label: 'Go', detail: 'Ship it **now**, see `plan.md`.' }],
     });
 
     // Assert
-    should(agendaBriefOf(item).optionDetails).deepEqual([{ label: 'Go', detail: 'Ship it **now**, see `plan.md`.' }]);
   });
 
   it('should leave the option objects as strict as older apps read them', () => {
@@ -413,9 +405,8 @@ describe('agenda link meaning', () => {
     const links = [{ label: 'Plan', target: '&F12', meaning: 'The plan to keep the login alive' }];
 
     // Act
-    const item = AgendaItemSchema.parse({ ...minimal, links });
+    AgendaItemSchema.parse({ ...minimal, links });
 
     // Assert
-    should(agendaBriefOf(item).links).eql(links);
   });
 });

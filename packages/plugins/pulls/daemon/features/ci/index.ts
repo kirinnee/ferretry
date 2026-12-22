@@ -1,8 +1,7 @@
-import type { RouteHandler } from '@ferretry/kernel/contract';
-import { CiReader } from './reader.ts';
-import { JobLogCache, jobLogRoute } from './log-route.ts';
-import { type CiRouteDeps, runRoute, runsRoute } from './routes.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
+import { JobLogCache, jobLogHandler } from './log-route.ts';
+import { CiReader } from './reader.ts';
+import { type CiRouteDeps, runHandler, runsHandler } from './routes.ts';
 
 export interface CiServices {
   readonly github: GithubClient;
@@ -13,26 +12,12 @@ export interface CiServices {
 
 export { JobLogCache };
 
-/** CI data (r9 E8): a pull request's or branch's runs, and one run with its jobs, steps and timing. */
-export function ciRoutes(
-  services: CiServices,
-  logs: JobLogCache = new JobLogCache(),
-): Readonly<
-  Record<
-    | 'GET /v1/pulls/:project/:repo/runs'
-    | 'GET /v1/pulls/:project/:repo/runs/:runId'
-    | 'GET /v1/pulls/:project/:repo/jobs/:jobId/log',
-    RouteHandler
-  >
-> {
+/** CI data (r9 E8): a pull request's or branch's runs, one run with its jobs, steps and timing, and one job's log. */
+export function ciHandlers(services: CiServices, logs: JobLogCache = new JobLogCache()) {
   const deps: CiRouteDeps = {
     reader: new CiReader(services.github, services.nowMs),
     projects: services.projects,
     accounts: services.accounts,
   };
-  return {
-    'GET /v1/pulls/:project/:repo/runs': runsRoute(deps),
-    'GET /v1/pulls/:project/:repo/runs/:runId': runRoute(deps),
-    'GET /v1/pulls/:project/:repo/jobs/:jobId/log': jobLogRoute(deps, logs),
-  };
+  return { runs: runsHandler(deps), run: runHandler(deps), jobLog: jobLogHandler(deps, logs) };
 }

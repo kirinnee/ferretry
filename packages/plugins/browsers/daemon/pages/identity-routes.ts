@@ -1,10 +1,12 @@
 import { InstantSchema } from '@ferretry/std';
-import { ApiError, type CallContext, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import { ApiError } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   type BrowserIdentitiesView,
   type BrowserIdentityRow,
   type BrowsersConfig,
   BrowserIdentityKeySchema,
+  BrowsersEndpoints,
   DEFAULT_BROWSER_ENGINE,
   DEFAULT_BROWSER_IDENTITY,
   DEFAULT_MAX_RUNNING_IDENTITIES,
@@ -66,8 +68,7 @@ async function identitiesView(listing: IdentityListing): Promise<BrowserIdentiti
 }
 
 /** The identity a stop is about: a key the daemon would open, else a 404 that names it. */
-function stoppable(listing: IdentityListing, call: CallContext): string {
-  const named = call.params.get('identity') ?? '';
+function stoppable(listing: IdentityListing, named: string): string {
   const configured =
     listing.config()?.identities !== undefined && Object.hasOwn(listing.config()?.identities ?? {}, named);
   if (!BrowserIdentityKeySchema.safeParse(named).success || (named !== DEFAULT_BROWSER_IDENTITY && !configured))
@@ -81,12 +82,16 @@ function stoppable(listing: IdentityListing, call: CallContext): string {
  * next opens. Adding an identity is not here: it is a write of `browsers.yaml` through the config proposal path.
  */
 export function identityRoutes(listing: IdentityListing) {
-  return {
-    'GET /v1/browser/identities': (async () => jsonResponse(await identitiesView(listing))) satisfies RouteHandler,
-    'POST /v1/browser/identities/:identity/stop': (async call => {
-      const identity = stoppable(listing, call);
-      await listing.stop(identity);
-      return jsonResponse(await rowOf(listing, listing.config(), identity));
-    }) satisfies RouteHandler,
-  } as const;
+  const { identities, stopIdentity } = BrowsersEndpoints;
+  return serveEndpoints(
+    { identities, stopIdentity },
+    {
+      identities: async () => await identitiesView(listing),
+      stopIdentity: async ({ params }) => {
+        const identity = stoppable(listing, params.identity);
+        await listing.stop(identity);
+        return await rowOf(listing, listing.config(), identity);
+      },
+    },
+  );
 }

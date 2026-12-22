@@ -44,7 +44,6 @@ export const BoardReopenAttachmentsSchema = z.strictObject({
     .max(MAX_BOARD_REOPEN_ATTACHMENTS)
     .refine(ids => new Set(ids).size === ids.length, 'an attachment is named once'),
 });
-export type BoardReopenAttachments = z.infer<typeof BoardReopenAttachmentsSchema>;
 
 /**
  * Reads a card reference a person or ferret typed: `&F412` or a bare `F412`, in any case. The CLI's `--task`

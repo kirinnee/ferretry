@@ -412,7 +412,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
     on EVERY run (scoped or not) and fails on an item that names nothing that exists, is not a plain repo path or a missing package.
     GAPs: a spawned process, or a production function, that reads a path the test spelled as a plain string is not seen.
   - Always run, scoped or not: all platform tests, format, every gate hook, the build part (whole-repo typecheck), the `scripts`
-    part (registry and contract tests), the `guarantees` / `parity-ticks` checks and ports-pending.
+    part (registry and contract tests), the `guarantees` check and ports-pending.
   - **What a scoped run does NOT prove, and says so.** The unit coverage ledger judges the platform packages and the selected
     plugins only and ends with `SCOPED coverage ledger ... NOT the complete unit production ledger`, never the complete-ledger
     sentence. The guarantee proof is by test existence (`--existence-only`): a skipped plugin's tests did not run, so their PASS

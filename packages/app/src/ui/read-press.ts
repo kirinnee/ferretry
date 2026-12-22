@@ -5,9 +5,9 @@
  * this one helper: `client.call(route, { ...readPress(pressed) })`.
  */
 
-/** The call init a press adds to a read; nothing for the page's own read. */
+/** What a read says of who caused it: `false` a person's press, `true` a poll (it never prompts), nothing the page itself. */
 export interface ReadPress {
-  readonly quiet?: false;
+  readonly quiet?: boolean;
 }
 
 /** `{ quiet: false }` for a read a person pressed for, `{}` for one the page made by itself. */

@@ -1,7 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 import type { MadeCardAnswer } from '../../../contract/index.ts';
+import { type PullAddress, type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
 import { failureOf, isReceiptUnsure } from '../compose/api.ts';
-import { type IssueAddress, type IssuesClient, sendMakeCard } from './api.ts';
+
+type IssueAddress = PullAddress;
 
 /** One phase at a time: the page draws exactly this. */
 export type MakeCardPhase =
@@ -25,7 +27,7 @@ function mintRequestId(): string {
  * kept until the daemon answers or refuses for certain; a call that may have reached it is `unsure`, and pressing again is a
  * repeat of the same request.
  */
-export function useMakeCard(client: IssuesClient, address: IssueAddress, hooks: { readonly onMade: () => void }) {
+export function useMakeCard(client: PullsClient, address: IssueAddress, hooks: { readonly onMade: () => void }) {
   const [phase, setPhase] = useState<MakeCardPhase>({ status: 'idle' });
   const busy = useRef(false);
   const held = useRef<string | undefined>(undefined);
@@ -36,7 +38,11 @@ export function useMakeCard(client: IssuesClient, address: IssueAddress, hooks: 
     setPhase({ status: 'sending' });
     held.current ??= mintRequestId();
     try {
-      const card = await sendMakeCard(client, address, held.current);
+      const card = await pullsApi(client).makeCard({
+        params: pullParams(address),
+        body: {},
+        headers: { 'x-fy-request-id': held.current },
+      });
       held.current = undefined;
       setPhase({ status: 'made', card });
       onMade();
