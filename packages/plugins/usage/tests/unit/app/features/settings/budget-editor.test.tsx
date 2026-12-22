@@ -801,11 +801,10 @@ describe('BudgetEditor · saving', () => {
   });
 
   it('a login called "constructor" has no entry of limits, whatever the prototype holds', async () => {
-    const { loginLimits } = await import('../../../../../contract/index.ts');
+    const { loginLimits, LoginIdSchema } = await import('../../../../../contract/index.ts');
+    const login = LoginIdSchema.parse('claude-personal');
     expect(loginLimits({}, 'constructor')).toBeUndefined();
-    expect(loginLimits({ 'claude-personal': { daily: { hard: 5 } } }, 'claude-personal')).toEqual({
-      daily: { hard: 5 },
-    });
+    expect(loginLimits({ [login]: { daily: { hard: 5 } } }, login)).toEqual({ daily: { hard: 5 } });
   });
 
   it('F) a REMOVAL of the zone that waits is shown on the tab from the start', async () => {
