@@ -366,7 +366,7 @@ describe('SessionTerminalDeck close ask', () => {
 });
 
 describe('SessionTerminalDeck: a shell opening (the TerminalChanged event, change opened)', () => {
-  const OPENED = 'a1b2c3d4e5f6';
+  const OPENED = 'f6e5d4c3b2a1';
   test('lists again at once for a shell it has not seen, and not for one it already has', async () => {
     let heard: (terminalId: string) => void = () => undefined;
     let shells = [terminalView(FIRST, { title: 'build' })];
