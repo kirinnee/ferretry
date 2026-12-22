@@ -28,6 +28,11 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
   const calls: string[] = [];
   let failReads = false;
   let invalid = false;
+  let failStatus = false;
+  /** While set, a read of the status waits (a slow answer); released by `release`. */
+  let held: Promise<void> | null = null;
+  let release: () => void = () => undefined;
+  let noProvider = false;
   const pluginClient = {
     subscribe: (_event: unknown, listener: (frame: unknown) => void) => {
       listeners.add(listener);
@@ -63,8 +68,17 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
         inEffect = text;
         return { outcome: 'applied' };
       }
-      if (route === 'GET /v1/voice/reply-voice/elevenlabs')
-        return { usage: { day: '2026-12-22', usedChars: 0, dailyChars: 20_000 }, keySet: false, model: 'm' };
+      if (route === 'GET /v1/voice/reply-voice/elevenlabs') {
+        if (held !== null) await held;
+        if (failStatus) throw new Error('status down');
+        return {
+          usage: { day: '2026-12-22', usedChars: 0, dailyChars: 20_000 },
+          keySet: false,
+          model: 'm',
+          // The provider IN EFFECT (the last good version), never the file's text.
+          ...(noProvider ? {} : { provider: inEffect.includes('provider: elevenlabs') ? 'elevenlabs' : 'kokoro' }),
+        };
+      }
       throw new Error(`not in this fake: ${route}`);
     },
   };
@@ -85,6 +99,22 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
     failReads: (on: boolean) => {
       failReads = on;
     },
+    holdStatus: () => {
+      held = new Promise<void>(resolve => {
+        release = () => {
+          held = null;
+          resolve();
+        };
+      });
+    },
+    releaseStatus: () => release(),
+    failStatus: (on: boolean) => {
+      failStatus = on;
+    },
+    /** An older daemon: the status does not say which voice is in effect. */
+    noProvider: (on: boolean) => {
+      noProvider = on;
+    },
   };
 }
 
@@ -99,6 +129,8 @@ function Probe({ client, onOutcome }: { readonly client: never; readonly onOutco
         kokoro
       </button>
       <p data-provider>{state.choice.provider}</p>
+      <p data-in-effect>{state.inEffect ?? 'none'}</p>
+      <p data-reading>{String(state.reading)}</p>
       <p data-file-pending>{String(state.filePending)}</p>
       <p data-file-known>{String(state.fileKnown)}</p>
       <p data-pending>{state.pending}</p>
@@ -136,6 +168,43 @@ describe('the reply-voice form over the real client and the real route list', ()
     await settle();
     expect(q('[data-file-known]')).toBe('true');
     expect(q('[data-read-problem]')).toBe('');
+  });
+
+  test("the voice IN EFFECT is the machine's own answer, not the file: ElevenLabs waits, the free voice is in effect", async () => {
+    const world = machine({ text: ELEVEN, waiting: [ELEVENLABS_HELD_CHANGE] });
+    await mountProbe(world);
+    expect([q('[data-provider]'), q('[data-in-effect]'), q('[data-reading]')]).toEqual([
+      'elevenlabs',
+      'kokoro',
+      'false',
+    ]);
+  });
+
+  test('an older daemon that does not say it, or a status that cannot be read: none is in effect (no voice is named)', async () => {
+    const old = machine({ text: ELEVEN });
+    old.noProvider(true);
+    await mountProbe(old);
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'false']);
+    await mounted?.unmount();
+    const down = machine({ text: ELEVEN });
+    down.failStatus(true);
+    await mountProbe(down);
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'false']);
+  });
+
+  test("after the kernel's frame no voice is named until the new answer is there; then it is the new one", async () => {
+    const world = machine({ text: ELEVEN, waiting: [ELEVENLABS_HELD_CHANGE] });
+    await mountProbe(world);
+    expect(q('[data-in-effect]')).toBe('kokoro');
+    world.holdStatus();
+    await interact(async () => {
+      world.confirmElsewhere();
+    });
+    // The frame has arrived and the answer has not: the row says it is checking and names nothing.
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'true']);
+    world.releaseStatus();
+    await settle();
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['elevenlabs', 'false']);
   });
 
   test('a file read as waiting says so with the shared held words, also after a reload; nothing is called on', async () => {

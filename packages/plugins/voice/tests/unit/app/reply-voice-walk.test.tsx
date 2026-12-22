@@ -58,10 +58,13 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
   let inEffect = start;
   /** True when the page may be out of date: a frame was lost or a read failed since the last good read. */
   let dirty = false;
+  /** True when the page's idea of the voice IN EFFECT may be out of date: a frame was lost since the status was last served. */
+  let statusDirty = false;
   const listeners = new Set<(frame: unknown) => void>();
   const frame = (lossy = true) => {
     if (lossy && next() < luck.lostFrames) {
       dirty = true;
+      statusDirty = true;
       return;
     }
     for (const listener of listeners)
@@ -116,8 +119,16 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
         await new Promise(resolve => setTimeout(resolve, 0));
         return held ? { outcome: 'pending', pending: { changes: loosens } } : { outcome: 'applied' };
       }
-      if (route === 'GET /v1/voice/reply-voice/elevenlabs')
-        return { usage: { day: '2026-12-22', usedChars: 0, dailyChars: 20_000 }, keySet: false, model: 'm' };
+      if (route === 'GET /v1/voice/reply-voice/elevenlabs') {
+        statusDirty = false;
+        // The provider IN EFFECT (the last good version), never the file's text.
+        return {
+          usage: { day: '2026-12-22', usedChars: 0, dailyChars: 20_000 },
+          keySet: false,
+          model: 'm',
+          provider: providerOf(inEffect),
+        };
+      }
       throw new Error(`not in this fake: ${route}`);
     },
   };
@@ -138,6 +149,7 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
     file,
     effective: () => providerOf(inEffect),
     dirty: () => dirty,
+    statusDirty: () => statusDirty,
     /** Somebody else's edit waits in the same file. */
     otherEdit: () => {
       if (file.held.length === 0) {
@@ -239,6 +251,7 @@ describe('a random walk over the reply voice row', () => {
         'fix',
         'adminEleven',
         'adminKokoro',
+        'keep',
       ] as const;
       let previous = '';
       let lastKind = 'none';
@@ -280,6 +293,12 @@ describe('a random walk over the reply voice row', () => {
           if (no !== null) lastKind = 'no';
           await click(no);
         }
+        if (step === 'keep') {
+          // "Keep this machine's voice" is the press on "On this machine", nothing else.
+          const keep = mounted.container.querySelector('[data-voice-reply-keep]');
+          if (keep !== null) lastKind = 'machine';
+          await click(keep);
+        }
         if (step === 'other') world.otherEdit();
         if (step === 'confirm') world.confirm();
         if (step === 'discard') world.discard();
@@ -295,18 +314,30 @@ describe('a random walk over the reply voice row', () => {
         const left = phoneBefore && !store.get().replyOnPhone;
         if (left && world.effective() === 'elevenlabs') expect({ label, yesNow }).toEqual({ label, yesNow: true });
         // The phone's own voice is never left by a step that did not press anything of the row.
-        if (left) expect({ label, pressed: ['machine', 'yes'].includes(step) }).toEqual({ label, pressed: true });
+        if (left)
+          expect({ label, pressed: ['machine', 'yes', 'keep'].includes(step) }).toEqual({ label, pressed: true });
         // 2. nothing is called on or in use while the file waits (asserted while the page can know)
         if (!world.dirty() && !world.file.invalid && world.file.held.length > 0 && !store.get().replyOnPhone) {
           const text = mounted.container.textContent ?? '';
           expect({ label, waits: text.includes('Waiting for you') }).toEqual({ label, waits: true });
         }
-        // A broken file is not known: no machine source is shown chosen (asserted when the page read it).
-        if (!world.dirty() && world.file.invalid && !store.get().replyOnPhone) {
+        // 3. WHAT IS HIGHLIGHTED IS WHAT THE MACHINE REALLY USES (asserted while the page can know: no frame lost since the status was
+        // read): never the file's text, also while a change waits and while the file is broken; none while the status is read again.
+        if (!world.statusDirty() && !store.get().replyOnPhone) {
           const shown = mounted.container
             .querySelector('[data-voice-reply-source]')
             ?.getAttribute('data-voice-reply-source');
-          expect({ label, shown }).toEqual({ label, shown: 'unknown' });
+          expect({ label, shown }).toEqual({ label, shown: world.effective() });
+        }
+        // 4. THE GATE OF "Keep this machine's voice": only while ElevenLabs is what waits and the free voice is what is in effect.
+        if (!world.statusDirty() && !world.dirty() && !store.get().replyOnPhone) {
+          const keep = mounted.container.querySelector('[data-voice-reply-keep]') !== null;
+          const wanted =
+            world.file.held.length > 0 &&
+            !world.file.invalid &&
+            providerOf(world.file.text) === 'elevenlabs' &&
+            world.effective() === 'kokoro';
+          expect({ label, keep }).toEqual({ label, keep: wanted });
         }
       }
     });

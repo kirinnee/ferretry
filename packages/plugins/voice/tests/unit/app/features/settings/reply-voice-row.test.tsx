@@ -72,6 +72,7 @@ describe('Voice mode settings with a stored ElevenLabs key', () => {
         usage: { day: '2026-12-21', usedChars: 0, dailyChars: 20_000 },
         keySet: true,
         model: 'eleven_flash_v2_5',
+        provider: 'elevenlabs',
       },
       [`${ELEVENLABS_PATH}/voices`]: { voices: [{ id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah' }] },
     };
