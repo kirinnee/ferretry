@@ -9,6 +9,8 @@ export interface ScratchDirectory {
   writeFile(rel: string, data: string | Uint8Array, mode?: number): Promise<void>;
   /** A link whose target is text, never followed here. */
   symlink(rel: string, target: string): Promise<void>;
+  /** The bytes of a file this folder holds (a link is never followed, nothing outside the folder is reachable), at most 1 MiB. */
+  readFile(rel: string): Promise<Uint8Array>;
   /** Removes the folder and everything in it. */
   close(): Promise<void>;
 }

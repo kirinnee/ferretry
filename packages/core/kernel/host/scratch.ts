@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import type { FencedPath } from '../contract/bound.ts';
 import type { ScratchDirectory, ScratchPort } from '../contract/ports.ts';
 
+const MAX_READ_BYTES = 1_048_576;
+
 /** A plain relative name inside the scratch folder: no `..`, `.`, empty part, leading `/` or NUL. */
 function checked(rel: string): string {
   if (
@@ -52,6 +54,17 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
             await handle.writeFile(data);
             // a created file's mode is subject to umask; chmod on the open handle is not
             await handle.chmod(mode);
+          } finally {
+            await handle.close();
+          }
+        },
+        readFile: async rel => {
+          const handle = await open(inside(rel), constants.O_RDONLY | constants.O_NOFOLLOW);
+          try {
+            const info = await handle.stat();
+            if (!info.isFile() || info.size > MAX_READ_BYTES)
+              throw new Error('a scratch file read is a regular file of at most 1 MiB');
+            return new Uint8Array(await handle.readFile());
           } finally {
             await handle.close();
           }
