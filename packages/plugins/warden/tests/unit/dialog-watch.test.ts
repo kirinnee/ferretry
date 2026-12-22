@@ -692,6 +692,23 @@ describe('reading the ferrets that are parked on a dialog', () => {
     should(inventory.unreadable).not.containEql(quiet);
   });
 
+  it('should name a ferret whose state Ferrets could not read ({ unreadable: true }) apart from one that showed none', async () => {
+    // Arrange
+    const fleet = fleetOf({}, {});
+    const [flagged, quiet] = fleet.map(session => session.config.id);
+    const prompts = {
+      prompt: async (id: string) => (id === flagged ? { unreadable: true } : {}),
+    } as unknown as Pick<FerretsApi, 'prompt'>;
+
+    // Act
+    const inventory = await ferretInventory(prompts, async () => fleet);
+
+    // Assert
+    should(inventory.dialogs).eql([]);
+    should(inventory.unreadable).eql([flagged]);
+    should(inventory.unreadable).not.containEql(quiet);
+  });
+
   it('should read none from a Ferrets that offers no prompt read', async () => {
     // Act
     const found = await ferretDialogs({} as Pick<FerretsApi, 'prompt'>, async () => fleetOf({}));

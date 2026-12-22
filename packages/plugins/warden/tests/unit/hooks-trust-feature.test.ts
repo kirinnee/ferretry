@@ -23,6 +23,8 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
   const standingSeen: string[][] = [];
   const unreadableSeen: string[][] = [];
   const unreadable = new Set<string>();
+  /** Ferrets whose state Ferrets could not read, as it answers that: `{ unreadable: true }`, never `{}`. */
+  const flagged = new Set<string>();
   const asked = new Set<string>();
   const clock = { now: Date.parse('2026-12-21T20:00:00.000Z') };
   let tick: (() => void) | undefined;
@@ -43,6 +45,7 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
     ferrets: {
       prompt: async (id: string) => {
         if (unreadable.has(id)) throw new Error('the prompt could not be read');
+        if (flagged.has(id)) return { unreadable: true };
         return { dialog: { id: `${id}-d`, kind: 'hooks-review', harness: 'codex' } };
       },
       get: async (id: string) => ({ login: screens[id]?.login }),
@@ -101,6 +104,7 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
     standingSeen,
     unreadableSeen,
     unreadable,
+    flagged,
     clock,
     fail,
     screens,
@@ -239,6 +243,15 @@ describe('the hooks trust look', () => {
     await w.look();
     should(w.unreadableSeen.every(each => each.join() === 'auto1')).be.true();
     should(w.standingSeen.every(each => each.join() === 'auto2')).be.true();
+  });
+
+  it('should name a ferret whose state Ferrets could not read ({ unreadable: true }) as unreadable, never as showing no screen', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' }, auto2: { mode: 'auto', login: 'work' } });
+    w.flagged.add('auto1');
+    await w.look();
+    should(w.unreadableSeen.every(each => each.join() === 'auto1')).be.true();
+    should(w.standingSeen.every(each => each.join() === 'auto2')).be.true();
+    should(w.trace.filter(line => line.startsWith('decline'))).eql(['decline auto2']);
   });
 
   it('should call the clearer on a look that read NO review screen at all, so a confirmed-empty read ends the receipts', async () => {
