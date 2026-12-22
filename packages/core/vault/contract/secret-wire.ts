@@ -12,7 +12,13 @@ import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { SecretLimitsViewSchema } from './limits.ts';
 import { SecretTargetSchema } from './secret-scopes.ts';
-import { MAX_SECRETS_PER_DAEMON, SecretNameSchema, SecretSummarySchema, SecretValueSchema } from './secrets.ts';
+import {
+  MAX_SECRET_NAME_LENGTH,
+  MAX_SECRETS_PER_DAEMON,
+  SecretNameSchema,
+  SecretSummarySchema,
+  SecretValueSchema,
+} from './secrets.ts';
 
 // ─── listing ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -130,13 +136,52 @@ export const SecretCloneNamesSchema = z
   .refine(names => new Set(names).size === names.length, 'each secret is named once')
   .readonly();
 
+/** None, or some: a copy of accounts alone names no secret. */
+const SecretCloneNamesOrNoneSchema = z
+  .array(CloneableSecretNameSchema)
+  .max(MAX_SECRETS_PER_DAEMON)
+  .refine(names => new Set(names).size === names.length, 'each secret is named once')
+  .readonly();
+
+/** An account's handle as a copy names it: the same words a secret's name allows (Accounts' own `AccountIdSchema`). */
+/**
+ * An account is named by its HANDLE. A Git account (`github-<login>`) is not one: its token and project keys are sealed where Git
+ * accounts keeps them and are never copied, so it cannot be named here, and the sentence says so.
+ */
+export const CloneAccountIdSchema = z
+  .string()
+  .min(1)
+  .max(MAX_SECRET_NAME_LENGTH)
+  .regex(
+    /^[A-Z][A-Z0-9_]*$/u,
+    'an account is named by its handle (uppercase letters, digits and underscores); a Git account cannot be copied: its token and keys stay where they are sealed, and it is connected again on the other machine',
+  );
+export const MAX_CLONE_ACCOUNTS = 256;
+
+/** Which accounts to copy, and whether their 2FA seeds go with them (a separate tick: a seed on two machines doubles where codes are made). */
+export const SecretCloneAccountsAskSchema = z.strictObject({
+  ids: z
+    .array(CloneAccountIdSchema)
+    .min(1)
+    .max(MAX_CLONE_ACCOUNTS)
+    .refine(ids => new Set(ids).size === ids.length, 'each account is named once')
+    .readonly(),
+  seeds: z.boolean(),
+});
+export type SecretCloneAccountsAsk = z.infer<typeof SecretCloneAccountsAskSchema>;
+
+const hasSomething = (value: { names: readonly unknown[]; accounts?: unknown }): boolean =>
+  value.names.length > 0 || value.accounts !== undefined;
+const SOMETHING = 'a copy names at least one secret or one account';
+
 /**
  * What a person asks the TARGET for: an import that takes THESE secrets from THAT machine. The target signs what it is
- * told here into the offer, so an offer is good for one source and one selection and for nothing else.
+ * told here into the offer, so an offer is good for one source and one selection and for nothing else. A copy of
+ * accounts alone names no secret, so the list may be empty; what the SOURCE then seals is the accounts part.
  */
 export const SecretImportOpenRequestSchema = z.strictObject({
   sourceDaemonId: DaemonIdSchema,
-  names: SecretCloneNamesSchema,
+  names: SecretCloneNamesOrNoneSchema,
 });
 export type SecretImportOpenRequest = z.infer<typeof SecretImportOpenRequestSchema>;
 
@@ -149,7 +194,7 @@ export const SecretImportOfferSchema = z.strictObject({
   sourceDaemonId: DaemonIdSchema,
   scope: z.literal(SECRET_COPY_SCOPE),
   /** The exact names, in order, the offer is for: a different selection is a different offer. */
-  names: SecretCloneNamesSchema,
+  names: SecretCloneNamesOrNoneSchema,
   /** The target's Ed25519 daemon identity, as SubjectPublicKeyInfo DER. */
   identityKey: Base64UrlSchema,
   /** The import's one-time X25519 public key, raw. */
@@ -161,31 +206,55 @@ export const SecretImportOfferSchema = z.strictObject({
 export type SecretImportOffer = z.infer<typeof SecretImportOfferSchema>;
 
 /** What a person asks the SOURCE for: these names, sealed to that offer. */
-export const SecretExportRequestSchema = z.strictObject({
-  offer: SecretImportOfferSchema,
-  names: SecretCloneNamesSchema,
-});
+export const SecretExportRequestSchema = z
+  .strictObject({
+    offer: SecretImportOfferSchema,
+    names: SecretCloneNamesOrNoneSchema,
+    /** The accounts part, when the person ticked accounts. Names handles only; Accounts opens them, never this route. */
+    accounts: SecretCloneAccountsAskSchema.optional(),
+  })
+  .refine(hasSomething, SOMETHING);
 export type SecretExportRequest = z.infer<typeof SecretExportRequestSchema>;
 
 /** The sealed values, as the browser carries them; every field but `ciphertext` and `nonce` is authenticated. */
-export const SealedSecretBundleSchema = z.strictObject({
-  v: z.literal(SECRET_CLONE_SCHEMA_VERSION),
-  importId: SecretImportIdSchema,
-  sourceDaemonId: DaemonIdSchema,
-  targetDaemonId: DaemonIdSchema,
-  expiresAt: InstantSchema,
-  names: SecretCloneNamesSchema,
-  ephemeralKey: Base64UrlSchema,
-  nonce: Base64UrlSchema,
-  ciphertext: Base64UrlSchema,
-});
+export const SealedSecretBundleSchema = z
+  .strictObject({
+    v: z.literal(SECRET_CLONE_SCHEMA_VERSION),
+    importId: SecretImportIdSchema,
+    sourceDaemonId: DaemonIdSchema,
+    targetDaemonId: DaemonIdSchema,
+    expiresAt: InstantSchema,
+    names: SecretCloneNamesOrNoneSchema,
+    /** The accounts part: which handles and whether seeds (both authenticated by the bundle's header), and its own ciphertext. */
+    accounts: SecretCloneAccountsAskSchema.extend({ nonce: Base64UrlSchema, ciphertext: Base64UrlSchema }).optional(),
+    ephemeralKey: Base64UrlSchema,
+    nonce: Base64UrlSchema,
+    ciphertext: Base64UrlSchema,
+  })
+  .refine(hasSomething, SOMETHING);
 export type SealedSecretBundle = z.infer<typeof SealedSecretBundleSchema>;
 
 export const SecretExportResponseSchema = z.strictObject({
   bundle: SealedSecretBundleSchema,
-  names: SecretCloneNamesSchema,
+  names: SecretCloneNamesOrNoneSchema,
+  /** The handles sealed in the accounts part, when there was one. */
+  accounts: z.array(CloneAccountIdSchema).max(MAX_CLONE_ACCOUNTS).readonly().optional(),
 });
 export type SecretExportResponse = z.infer<typeof SecretExportResponseSchema>;
+
+/**
+ * What filing the accounts part did, as Accounts reports it and this daemon relays it: handles and short reasons, never a value.
+ * `imported` is new here (arriving Ask first); each `skipped` is an account this machine already holds at the same site and
+ * username, left exactly as it was (`as` is the handle it is held under here).
+ */
+export const CloneAccountsFiledSchema = z.strictObject({
+  imported: z.array(CloneAccountIdSchema).max(MAX_CLONE_ACCOUNTS).readonly(),
+  skipped: z
+    .array(z.strictObject({ id: CloneAccountIdSchema, as: CloneAccountIdSchema, why: z.literal('already-here') }))
+    .max(MAX_CLONE_ACCOUNTS)
+    .readonly(),
+});
+export type CloneAccountsFiled = z.infer<typeof CloneAccountsFiledSchema>;
 
 /** Completing an import on the target: the bundle and nothing else (S150: other fields refused at parse). */
 export const SecretImportCompleteRequestSchema = z.strictObject({ bundle: SealedSecretBundleSchema });
@@ -198,6 +267,8 @@ export const SecretImportResultSchema = z.strictObject({
   imported: z.array(CloneableSecretNameSchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
   filedAt: InstantSchema.optional(),
   kept: z.array(CloneableSecretNameSchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
+  /** What the accounts part did on this machine, when the bundle had one. */
+  accounts: CloneAccountsFiledSchema.optional(),
 });
 export type SecretImportResult = z.infer<typeof SecretImportResultSchema>;
 
@@ -210,6 +281,13 @@ export const SECRET_CLONE_REFUSALS = [
   'import_unknown',
   'import_spent',
   'bundle_invalid',
+  /** The accounts part was asked for and this machine's Accounts is off or missing. */
+  'accounts_unavailable',
+  /** Accounts said no to the part, in its own sentence (a handle that does not match, a part that does not read). */
+  'accounts_refused',
+  'unknown_account',
+  /** The accounts were filed and the secrets then could not be: the import is spent and the answer says exactly what is and is not here. */
+  'copy_incomplete',
 ] as const;
 export const SecretCloneRefusalSchema = z.enum(SECRET_CLONE_REFUSALS);
 export type SecretCloneRefusal = z.infer<typeof SecretCloneRefusalSchema>;

@@ -57,6 +57,7 @@ export function stepHarness(options: StepHarnessOptions = {}): StepHarness {
     },
     holdNext: held => void calls.push({ kind: 'holdNext', held }),
     act: spec => void calls.push({ kind: 'act', spec }),
+    say: words => void calls.push({ kind: 'say', words }),
     next: () => void calls.push({ kind: 'next' }),
     back: () => void calls.push({ kind: 'back' }),
   };

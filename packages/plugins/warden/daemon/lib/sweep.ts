@@ -248,6 +248,7 @@ import {
   parseWardenRuntimeState,
   recordSweepFingerprint,
   spawnSuppressionKey,
+  strictBlessings,
   WARDEN_HISTORY_LIMIT,
   type WardenAssignmentRecord,
   type WardenQueueEntryMeta,
@@ -744,7 +745,35 @@ export class WardenSweepService {
     private readonly settings: WardenSweepSettings,
   ) {
     // Every state write carries the daily rollup, so no call site has to remember to fold it.
-    this.ports = { ...ports, state: withDailyRollup(ports.state, ports.nowMs) };
+    this.ports = { ...ports, state: this.countingBlessings(withDailyRollup(ports.state, ports.nowMs)) };
+  }
+
+  private blessingChanges = 0;
+  private blessingsWritten: string | undefined;
+
+  /**
+   * A number that moves whenever a different set of blessings is written, before and after the write: what a synchronous
+   * last look compares to know its strict read is still the newest.
+   */
+  blessingRevision(): number {
+    return this.blessingChanges;
+  }
+
+  private countingBlessings(store: WardenStateStore): WardenStateStore {
+    return {
+      read: async () => await store.read(),
+      write: async state => {
+        const written = JSON.stringify(state.blessings ?? {});
+        if (written === this.blessingsWritten) return await store.write(state);
+        this.blessingChanges++;
+        try {
+          await store.write(state);
+          this.blessingsWritten = written;
+        } finally {
+          this.blessingChanges++;
+        }
+      },
+    };
   }
 
   /** The configuration as an operator reads it, with everything they should know
@@ -776,6 +805,15 @@ export class WardenSweepService {
     this.ports.journal.record('fleet.warden_config_changed', { fields: changedFields(patch, options) });
     // Answered from a re-read of the settings in effect, never from `next`, so the answer cannot disagree with them.
     return await this.view();
+  }
+
+  /**
+   * The sessions with a blessing in force, read strictly for destructive work: a damaged blessings section (or state) throws,
+   * so a cleanup that a blessing should stop does nothing that tick instead of reading "none".
+   */
+  async blessedOwners(): Promise<ReadonlySet<string>> {
+    const store = strictBlessings(await this.ports.state.read());
+    return new Set(blessingViews(store, this.ports.nowMs()).map(blessing => blessing.sessionId));
   }
 
   /**

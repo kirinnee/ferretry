@@ -462,3 +462,67 @@ describe('the members a notice about the Warden itself last raised', () => {
     should((await listed.read('warden:sweep-failing')).size).equal(0);
   });
 });
+
+describe('a blessings section that does not read strictly survives every sweep write', () => {
+  const GOOD = {
+    sessionId: 'f-good',
+    kinds: ['sus_thinking'],
+    status: 'thinking',
+    blessedAt: '2026-11-06T09:00:00.000Z',
+    expiresAt: '2099-11-06T09:00:00.000Z',
+  };
+  const seed = async (blessings: unknown) => {
+    const state = wardenState();
+    await state.update(WARDEN_STATE, () => ({ format: 1 as const, blessings, keepMe: 'x' }) as never);
+    return state;
+  };
+  const onDisk = async (state: ReturnType<typeof wardenState>) =>
+    (await state.read(WARDEN_STATE)) as { ok: true; value: { blessings?: unknown; lastSweepAt?: string } };
+  const damaged = { 'f-good': GOOD, 'f-bad': { sessionId: 'f-bad', kinds: 'nonsense' } };
+
+  it('should keep the section verbatim across an unrelated sweep write', async () => {
+    const state = await seed(damaged);
+    const store = new StateWardenStateStore(state);
+
+    await store.write({ lastSweepAt: '2026-11-06T09:01:00.000Z' });
+
+    const read = await onDisk(state);
+    should(read.value.blessings).eql(damaged);
+    should(read.value.lastSweepAt).equal('2026-11-06T09:01:00.000Z');
+  });
+
+  it('should keep the section verbatim across a ledger write that records actions', async () => {
+    const state = await seed(damaged);
+    const action: WardenAction = {
+      at: '2026-11-06T09:00:00.000Z',
+      sessionId: 'f1',
+      action: 'failover',
+      outcome: 'held',
+      by: 'warden',
+      actor: 'auto',
+      detail: 'x',
+    };
+
+    await new StateAutoMoveLedger(state).write({ sessions: {} }, [action]);
+
+    should((await onDisk(state)).value.blessings).eql(damaged);
+  });
+
+  it('should keep a section that is not a record at all', async () => {
+    const state = await seed(['not', 'a', 'record']);
+
+    await new StateWardenStateStore(state).write({ lastSweepAt: '2026-11-06T09:01:00.000Z' });
+
+    should((await onDisk(state)).value.blessings).eql(['not', 'a', 'record']);
+  });
+
+  it('should write a section that reads strictly as the sweep holds it', async () => {
+    const state = await seed({ 'f-good': GOOD });
+    const store = new StateWardenStateStore(state);
+
+    const next = { ...GOOD, sessionId: 'f-next' } as never;
+    await store.write({ blessings: { 'f-next': next }, lastSweepAt: '2026-11-06T09:01:00.000Z' });
+
+    should((await onDisk(state)).value.blessings).eql({ 'f-next': next });
+  });
+});

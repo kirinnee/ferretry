@@ -9,6 +9,7 @@ import {
   WARDEN_EPISODE_KEY,
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
+import { TidyPort } from '@ferretry/plugin-tidy/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
@@ -50,6 +51,7 @@ export const uses = {
   voice: VoicePort,
   mcp: McpPort,
   gate: GatePort,
+  tidy: TidyPort,
 };
 
 export const state = [

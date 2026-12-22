@@ -21,6 +21,8 @@ import {
   RedactionSources,
   ProfileSecrets,
   type DaemonId,
+  SecretCloneParts,
+  type SecretCloneAccounts,
   SecretScopes,
   SecretsChanged,
   type SecretName,
@@ -73,7 +75,13 @@ import {
   UndeclaredSecretError,
 } from './lib/secrets/reach.ts';
 import { ChildEnvironments, namesSecret } from './lib/secrets/child-environments.ts';
-import { type SecretCloneIdentitySource, SecretExportService, SecretImportService } from './lib/secrets/clone.ts';
+import {
+  type CloneAudit,
+  type SecretCloneIdentitySource,
+  SecretExportService,
+  SecretImportService,
+} from './lib/secrets/clone.ts';
+import { cloneAuditDrafts } from './lib/secrets/clone-audit.ts';
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
@@ -267,11 +275,23 @@ export default implementDaemon(manifest, {
       limitRefusals,
     );
     const crypto = new WebCryptoCloneCrypto();
+    // The accounts part of a copy is Accounts' (the `secrets.clone-parts` hook): absent or unavailable, a copy of accounts is refused.
+    const cloneAccounts = (): SecretCloneAccounts | undefined => {
+      if (ctx.hooks.declaredProvider(SecretCloneParts, 'accounts') === undefined) return undefined;
+      const provider = ctx.hooks.provider(SecretCloneParts, 'accounts');
+      return provider === 'unavailable' ? undefined : provider;
+    };
+    // A copy leaves one summary record by import id, and one per account by handle (`cloneAuditDrafts`): names and counts only.
+    const auditClone: CloneAudit = record => {
+      for (const draft of cloneAuditDrafts(record)) void ctx.needs.gate.audit(draft).catch(() => undefined);
+    };
     const imports = new SecretImportService({
       crypto,
       identity: kernelCloneIdentity(kernel),
       directory,
       clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
     });
     const exports = new SecretExportService({
       crypto,
@@ -279,6 +299,8 @@ export default implementDaemon(manifest, {
       vault,
       directory,
       clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
     });
 
     let generation = 0;

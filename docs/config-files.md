@@ -45,9 +45,9 @@ terminals open is one of them (`terminals.shell`, [terminals.md](terminals.md)).
 `schema` only for a name the daemon listed in `config/.schema/.published.json`, read as a regular file). Every other verb
 asks it, because the daemon owns the checker and the files' state (any `fy` command starts one): `check` and `status`
 read `GET /v1/config/status`, the schema list too, and a pinned `FY_URL` sends `path` and `schema` to the daemon it names;
-`show` one file with its etag, `write` and `confirm` change
+`show` one file with its etag, `write`, `confirm` and `discard` change
 one. `fy config write <file> [--if-match <etag>]` reads the text from stdin and is refused whole unless it checks, with
-every located problem said, and `fy config confirm <file>` names the etag it reviewed. A bare `fy config` is
+every located problem said, and `fy config confirm <file>` names the etag it reviewed; `fy config discard <file>` drops the waiting change by the same etag, and the file goes back to the version in effect. A bare `fy config` is
 `check`. (Declared GAP: `check` and the schema list need the daemon; v4 ran them with it stopped.)
 
 One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
@@ -110,7 +110,10 @@ that is not there). Three rules, in order:
    a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app (Settings › Files) with a
    passkey proved for that act (`loosen-config`) — so a confirmation can never put into effect an edit nobody saw.
    No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)), and the daemon
-   does not yet tell the owner that an edit is held: a declared GAP there.
+   does not yet tell the owner that an edit is held: a declared GAP there. The owner DISCARDS a held edit (the file goes
+   back to the version in effect, or is removed when it never was in effect) with `fy config discard <file>`, the
+   **Discard** button beside Confirm in Settings › Files, or `POST /v1/config/discard`: a person's only (an agent
+   credential is refused), and it asks no passkey of its own, because it only tightens.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
@@ -318,6 +321,7 @@ left out.
 | `PUT /v1/config/file`          | the file's capability, `configure`; `If-Match: <etag>`                                                                                                                     | write a file that checks; a loosening may be held      |
 | `DELETE /v1/config/file?path=` | the file's capability, `configure`; `If-Match: <etag>` (or `?etag=`) required                                                                                              | remove one declared file; a loosening removal is held  |
 | `POST /v1/config/confirm`      | the file's capability, `configure`; fresh passkey remotely                                                                                                                 | confirm one held edit by its etag                      |
+| `POST /v1/config/discard`      | the file's capability, `configure`; no passkey of its own (it only tightens); never an agent                                                                               | drop one held edit by its etag                         |
 | `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹                                       | the owner sets or clears one default account line      |
 | `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account    |
 | `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                   |
@@ -733,6 +737,14 @@ ended, gets that browser closed — the browser only, never the ferret, and the 
 of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLeftovers` (default **on**);
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
+
+**Old worktrees are cleaned up by rule, and only when you say so.** `mayActAlone.cleanUpWorktrees` (default **off**, its own
+switch, separate from `closeLeftovers`; switching it on is a loosening, held for the owner) lets the Warden, once an hour
+and with Tidy, Projects and Pulls live, ask Tidy to move the checkout of a merged, clean, long-ended ferret into a
+seven-day trash, and delete trash older than seven days. Core is handed the Warden's own "may this still happen?" and asks
+it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
+off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
+(or a provider missing) trash that already exists is simply kept, never purged.
 
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses

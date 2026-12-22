@@ -757,6 +757,8 @@ only its own items (and a lead its sub-ferrets'), the owner any.
 In 4.x an agenda answer could **confirm a held configuration change**; in 5.0 none does: the owner confirms one only
 through `POST /v1/config/confirm` (Settings › Files or `fy config confirm`), which asks that file's grant itself
 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+`POST /v1/config/discard` drops a held edit and is judged like `confirm` (the file's `configure`, the fleet's `use`, never an
+agent), but asks no passkey of its own: it only tightens, so the unlock is all it needs.
 
 ## Permissive by default; LOCALITY is the layer
 
@@ -776,7 +778,7 @@ The prompt comes when the person presses something (a press is never quiet), and
 **unlock** is the **second layer**: a governed caller does nothing until its device unlocks the machine,
 and the unlock then stands in for the step-up over every `configure` and the `use` of `terminal`,
 `browser`, `pairing`, `secrets`, `sharing` and `device` — except minting a code, widening a device, sealing secrets for
-another machine ([secrets.md](secrets.md#copying-secrets-to-another-machine)), or turning "what agents
+another machine — its secrets and, since W4-4b, its accounts too ([secrets.md](secrets.md#copying-secrets-to-another-machine)), or turning "what agents
 may control" back ON (terminals/browsers/files) from a remote device, which always want a passkey for
 that act ([design/zero-trust.md](design/zero-trust.md) B1). Turning one of those three OFF never asks
 for more than the ordinary `fleet.configure` step-up — only the ON half of a write does, so a single
@@ -1067,7 +1069,7 @@ rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rule
 included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
 the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
 gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
-default's `ad_<24 hex of the SHA-256 of that one line>`, or an import's `imp_<24 hex of the SHA-256 of the staged import's id and the exact selection, seeds included>`, nothing being staged with Access for those three), opens no step-up window, and is never the fresh proof another act takes; a
+default's `ad_<the whole SHA-256, 64 hex, of that one line>`, or an import's `imp_<the whole SHA-256, 64 hex, of the staged import's id and the exact selection, seeds included>`, nothing being staged with Access for those three), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
 [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
@@ -1099,6 +1101,18 @@ list when they land. All five are claimed at the route, never read off the unloc
 `approve-plugin`, `approve-account-default` and `import-accounts`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
 local caller**: the `registry-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
 the machine installs from a file, or moves a ferret, without one.
+
+**`copy-accounts`: copying accounts to another machine** (W4-4b, review of #4121) is asked of EVERY caller and is one of the acts that
+return a value, so **no build skips it** (`STEP_UP_ACTS_RETURN_VALUE`, beside reveal and export). The offer's "target" is whoever signed
+it and anyone can mint one, so a copy of accounts is, in effect, a reveal of those accounts to that target: the proof is bound to
+`cpa_<the whole SHA-256, 64 hex, of the import id, the target's daemon id, the offer's public key, the secret names, the account handles and the
+seeds flag>`, derived from the one verified offer and the exact request, and the 403's summary shows the target's whole daemon id, the
+number of accounts and secrets, and "with" or "without 2FA seeds". The caller must be a governed paired device holding **both**
+`secrets.configure` and `fleet.configure` (the same check as reveal and export); the admin token and every ferret are refused. The target
+claims `import-accounts` for the same copy before the import is spent, so there are two passkeys, one per machine. **Declared gap:
+this machine cannot know which machines you paired** — the source holds no record of the other machine's identity, so it cannot refuse an
+offer from an identity somebody made up; your passkey approval of the fingerprint shown is the proof, and the app must offer only machines
+this device has pinned, with their name beside the fingerprint (the later "Copy to machine" panel). A copy of secrets alone stays `clone-secrets`.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
@@ -1267,8 +1281,8 @@ What does **not** change: grants still narrow exactly as before (a `--limited` d
 still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
 predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
 a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
-ceremony; the app starts none. **The two acts that return a plaintext value are the exception** (`reveal-value` and `export-accounts`,
-[Owner reveal and export](#owner-reveal-and-export)): no build skips them, and a claim is checked for its act and its staged subject before any bypass can
+ceremony; the app starts none. **The acts that return a plaintext value are the exception** (`reveal-value` and `export-accounts`,
+[Owner reveal and export](#owner-reveal-and-export), and `copy-accounts`, which seals accounts for a machine the caller names): no build skips them, and a claim is checked for its act and its staged subject before any bypass can
 accept it. Every act that would have asked a passkey and was admitted without one leaves a
 `step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
 build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.

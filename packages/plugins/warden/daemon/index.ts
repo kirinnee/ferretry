@@ -89,6 +89,7 @@ export default implementDaemon(manifest, {
       accounts: () => ctx.uses.accounts.current(),
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
+      tidy: () => ctx.uses.tidy?.current(),
       projects: () => ctx.uses.projects.current(),
       pulls: () => ctx.uses.pulls.current(),
       terminals: () => ctx.uses.terminals.current(),
@@ -102,7 +103,7 @@ export default implementDaemon(manifest, {
     });
 
     // Arming reads the interval from `warden.yaml` and starts the timer: after `build`, in a job (§7.6 step 4).
-    let disarm: (() => void) | undefined;
+    let disarm: (() => void | Promise<void>) | undefined;
     kernel.lifecycle.onStop(() => disarm?.());
     kernel.jobs.add({
       id: 'warden-arm',

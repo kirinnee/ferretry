@@ -1,6 +1,6 @@
 import type { WardenAction } from '../lib/protocol.ts';
 import { recordWardenAction, wardenActionKey } from '../lib/record-action.ts';
-import { parseWardenRuntimeState, WARDEN_HISTORY_LIMIT } from '../lib/state.ts';
+import { parseWardenRuntimeState, strictBlessings, WARDEN_HISTORY_LIMIT } from '../lib/state.ts';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { WARDEN_STATE } from '../../contract/index.ts';
 import type {
@@ -20,6 +20,23 @@ const LEAD_ANSWERS_KEY = 'leadAnswersCursor';
 const NOTICE_KEY = 'machineNotices';
 /** What each machine notice last raised, by ref (`machine-notices.ts`), so a notice the owner closed stays closed after a restart. */
 const LISTED_KEY = 'listedNotices';
+
+/**
+ * A blessings section that does not read strictly (one malformed row among valid ones, or not a record) stays EXACTLY as it is
+ * on disk. A sweep reads state with the per-section salvage, which drops such a section; writing that back would erase the
+ * valid blessings with the damaged one, and a cleanup that a blessing exists to stop would then run. The raw section stays
+ * until a strict read succeeds (the owner repairs it); a new blessing is not recorded meanwhile.
+ */
+function withDamagedBlessings<T extends object>(current: unknown, next: T): T {
+  const raw = (current as Record<string, unknown> | undefined)?.blessings;
+  if (raw === undefined) return next;
+  try {
+    strictBlessings(current);
+    return next;
+  } catch {
+    return { ...next, blessings: raw } as T;
+  }
+}
 
 /** A file the kernel found damaged is never read as empty: the sweep fails and says so. */
 class WardenStateDamaged extends Error {
@@ -86,7 +103,7 @@ export class StateWardenStateStore implements WardenStateStore {
       let next = state;
       for (const entry of retained.toReversed()) if (entry.foreign) next = recordWardenAction(next, entry.action);
       const actions = retained.map(entry => entry.action);
-      return {
+      return withDamagedBlessings(current, {
         ...next,
         ...(actions.length === 0 ? {} : { actions }),
         ...(ledger === undefined ? {} : { [AUTO_MOVE_KEY]: ledger }),
@@ -95,7 +112,7 @@ export class StateWardenStateStore implements WardenStateStore {
         ...(notices === undefined ? {} : { [NOTICE_KEY]: notices }),
         ...(listed === undefined ? {} : { [LISTED_KEY]: listed }),
         format: 1 as const,
-      };
+      });
     });
     if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
   }
@@ -119,6 +136,7 @@ export class StateAutoMoveLedger {
       // Row and dedup marker share ONE durable update: neither can survive without the other.
       let next = parseWardenRuntimeState(current);
       for (const action of actions) next = recordWardenAction(next, action);
+      // (The current document is spread first, so a blessings section the salvage dropped stays as it is on disk.)
       return {
         ...(current as Record<string, unknown> | undefined),
         ...(actions.length === 0 ? {} : next),

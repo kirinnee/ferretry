@@ -1795,7 +1795,6 @@ unit	0.000	packages/plugins/access/tests/unit/app/device-name.test.ts
 unit	0.005	packages/plugins/access/tests/unit/app/device-permissions.test.ts
 unit	0.002	packages/plugins/access/tests/unit/app/features/device-notice/devices-looked.test.ts
 unit	0.089	packages/plugins/access/tests/unit/app/features/device-notice/new-device-notice.test.tsx
-unit	0.004	packages/plugins/access/tests/unit/app/features/end-mascot-panel.test.tsx
 unit	0.080	packages/plugins/access/tests/unit/app/features/first-passkey-offer.test.tsx
 unit	0.085	packages/plugins/access/tests/unit/app/features/pair-scanner.test.tsx
 unit	0.007	packages/plugins/access/tests/unit/app/features/paired-daemon-row.test.tsx
@@ -6350,6 +6349,15 @@ int	12.9	packages/core/ferrets/tests/integration/daemon/worktrees/trash-h.test.t
 int	9.7	packages/core/ferrets/tests/integration/daemon/worktrees/trash-i.test.ts
 int	12.8	packages/core/ferrets/tests/integration/daemon/worktrees/trash-j.test.ts
 int	14.7	packages/core/ferrets/tests/integration/daemon/worktrees/trash-k.test.ts
+int	22.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-l.test.ts
+int	25.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts
+int	22.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts
+int	9.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts
+int	20.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts
+int	19.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-q.test.ts
+int	15.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-r.test.ts
+int	10.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-s.test.ts
+int	10.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-t.test.ts
 int	0.5	packages/core/ferrets/tests/integration/pinned-archive-real.test.ts
 int	0.0	packages/core/ferrets/tests/integration/purge-real-roots.test.ts
 int	0.2	packages/core/ferrets/tests/integration/relocation-session-listing.test.ts

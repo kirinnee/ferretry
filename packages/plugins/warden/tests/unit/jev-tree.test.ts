@@ -67,6 +67,7 @@ const policy = (overrides: Partial<JevResponderPolicy> = {}): JevResponderPolicy
     failover: true,
     stop: true,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
   offered: ['nudge', 'resume', 'restart', 'failover', 'stop'],

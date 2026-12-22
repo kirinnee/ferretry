@@ -1474,7 +1474,7 @@ row. (The request body that carried the text is a JavaScript string the runtime 
 the held bytes, which is a declared limit, not a wipe of every copy the process ever made.)
 
 **The passkey** is `import-accounts`, asked of EVERY caller (the machine's own admin token holds no passkey, so `fy account
-import` shows the preview and says to finish in the app). Its subject is `imp_` and 24 hex digits of the SHA-256 of the import's
+import` shows the preview and says to finish in the app). Its subject is `imp_` and the whole SHA-256 of the import's
 id and the exact selection: which rows, which duplicates replace a password, and which rows' seeds go. The daemon derives it
 from the staged import and names it in the `403 grant_step_up_required`, so a proof for one selection saves that selection
 only; rows whose seeds would actually be saved change the subject when seeds are turned on. The daemon's bound summary
@@ -2119,13 +2119,120 @@ answers carry no bundle id. A lost vault key (`secrets.key`), or an entry that d
 Copy answer `500 links_store_damaged`; an entry that was never kept answers `link_not_live`. Either way the link itself
 still works for anyone who holds the URL.
 
+### Accounts travel in the same copy
+
+**Copying accounts to another machine (W4-4b; the design is `ferretry-secrets.pages.dev/accounts`, "Copy to another machine").** The
+secret copy above carries an optional **accounts part**. It is the same exchange: one import, one key pair, one import id in both
+security logs. Nothing is a second protocol. **It is not the same passkey, though: a copy that carries accounts hands the other machine
+every account value (and, ticked, the 2FA seeds), so it follows the owner's rules for reveal and export — a passkey on EACH machine,
+bound to exactly what travels, from a person's own paired device, with no build and no caller skipping it.** [Two passkeys](#two-passkeys-for-a-copy-of-accounts) below.
+
+| An account's…                                                                                                | Travels?                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name, kind, username, password, tags, favourite                                                              | **Yes.**                                                                                                                                                                                  |
+| Where it signs in: **sites and their match width** (a terminal place names this machine, so it stays behind) | **Yes.**                                                                                                                                                                                  |
+| Extra fields, the note (private or plain)                                                                    | **Yes.**                                                                                                                                                                                  |
+| **Recovery codes** not yet crossed off                                                                       | **Yes — with a line:** crossing one off on one machine does **not** cross it off on the other. Codes already used are left behind.                                                        |
+| 2FA keys: label and facts (phone ending, email, app)                                                         | **Yes.**                                                                                                                                                                                  |
+| A 2FA **seed** (Ferretry makes the codes)                                                                    | **Only if its own tick is on.** A seed on two machines doubles where codes are made, so it is a separate, unticked choice; with it off the key arrives as one the owner holds.            |
+| The account switch                                                                                           | **No.** The account arrives **Ask first**.                                                                                                                                                |
+| A sign-in's recipe and the form pins it learned, how a sign-in goes (a provider link), observed facts        | **No.** They are learned again here.                                                                                                                                                      |
+| Password history, the use log, "keep apart" links, which browser profile a sign-in lives in                  | **No.**                                                                                                                                                                                   |
+| An **SSH key account** (its private key and servers)                                                         | **Never. The copy is refused by name**: "DEPLOY is an SSH key account: a private key never leaves the machine that holds it, so nothing was copied." Make a new key on the other machine. |
+| A **Git account** (its token and project keys, shown in Accounts and kept by Git accounts)                   | **Never, and it cannot be named**: it is not an account of this store. A request that names one is refused 400 in words that say it is connected again on the other machine.              |
+
+**How it is built (`secrets.clone-parts`).** The Vault declares the hook and never imports Accounts; Accounts is the only taker. On the
+source the Vault hands Accounts a **sealer bound to that one import** — it can seal to the target's key and cannot open anything, and
+it works once. Accounts opens the picked accounts inside its own holder and returns **ciphertext only**; the browser that carries the
+bundle sees nothing else. The part is sealed under its own key, expanded from the bundle key, and both ends authenticate the
+header that names the handles and the seeds flag, so a part cannot be added, dropped, retargeted or turned into a seed copy in
+transit. On the target the Vault opens the part once, inside the import's one-time open, and Accounts files it.
+
+**A private key never travels, silently or otherwise.** Picking an SSH key account (or any account that holds an SSH key) refuses the WHOLE
+copy on the source, by the account's handle and with one true sentence, before any value is opened or sealed; and a bundle that carries one
+is refused by the target the same way, whoever sealed it, with nothing filed. A Git account's token and keys stay sealed where Git accounts keeps
+them; it is not an account handle here, so a copy cannot name it.
+
+**Create-only.** An account is never overwritten. One the target held **before this import** at the same site and the same username
+is **skipped, untouched, and listed** in the answer (`accounts.skipped`, with the handle it is held under). Two accounts of the same
+copy are never compared with each other, so two picked accounts at one site with the same username both arrive, and **an account with
+no username matches nothing** (two missing usernames are not a match). A handle already taken by a different account gets a free one
+(`GITHUB_2`). All accounts are filed in one all-or-nothing change, **before** the secrets, after the secrets were checked to fit, so a
+refusal by Accounts or by a full store leaves the machine untouched. Every filed account has no switch entry, so it reads **Ask first**.
+
+**A copy that stops part-way says so.** The accounts are filed first, so a failure after them leaves the machine with the accounts and
+without some secrets. **Any** error from the secrets write at that point — a `SecretStoreError`, a raw `ENOSPC` / `EIO` / `EROFS` out of the atomic
+write, the kernel's damaged-store error — becomes `copy_incomplete`, and the import stays spent. The answer:
+
+- names every account filed, by the handle it has **here**, and the skipped ones as skipped (with the handle they are held under);
+- uses fixed words for any error that is not a `SecretStoreError` ("the secret store could not be written") and **never its message**, which
+  can hold a path, in an answer, a log or a record;
+- does not say flatly that the secrets were not filed: the atomic write renames first and syncs the folder second, so an error can arrive
+  after the new file is in place. The names are **read back**, and the answer says which are held now and which are not; if the read
+  fails too it says the secrets **could not be confirmed**;
+- tells the person the next step: **make a new copy of the secrets only, and do not copy the accounts again.** A new import of the secrets
+  alone completes the copy (a create-only write: a secret that did land comes back as `kept`). Sending the accounts again never overwrites
+  one, but an account with no username, or no site, arrives again as `NAME_2`.
+
+An error from the **accounts** write that is not Accounts' own refusal has the same doubt, since Accounts write atomically too. It is answered
+by name as **not confirmed** ("Check Accounts on this machine to see which of them are here"), with no secret filed, and recorded.
+
+**What the security log says of it.** One row per filed account, by handle, outcome `succeeded` exactly as in a full copy. One summary row
+under the import id, **also `succeeded`** with `incomplete: true`, the counts (`accounts` filed, `secrets` held, `secretsNotConfirmed`,
+`accountsNotConfirmed`) and as many whole secret names as fit (`held`, `notConfirmed`, `unconfirmedAccounts`, then `+N`). A `failed` row would
+be false for the accounts that are filed and would be folded away by Gate (failed rows of one kind from one actor within 60 seconds fold
+whatever their subject), taking the accounts and the import id with it; a `succeeded` row of this kind folds only with an identical one.
+
+**The signed offer.** The accounts part rides on the same version and the same signed offer as the secrets: the offer binds the
+source machine and the secret names, and the source seals once per offer, exactly as for secrets. A copy of accounts alone opens its import
+with no names (the list may be empty). The account handles and the seeds flag are **not** in the signed offer: they are in the bundle's
+authenticated header, chosen on the source behind a passkey that is bound to them (the next section). A bundle with an accounts part on a machine whose Accounts is off is refused
+whole (`accounts_unavailable`), nothing filed.
+
+**Who and what is recorded.** A ferret can neither start nor answer a copy. Both machines record the import id, the other machine's
+id, the **handles** of the accounts, and counts — never a value. The target's log names the source from the bundle: that is **claimed,
+not proved** (the bundle is not signed by the source's identity).
+
+### Two passkeys for a copy of accounts
+
+- **On the source: `copy-accounts`, asked of EVERY caller.** The proof is claimed before anything is sealed and is bound to
+  `cpa_` and the whole SHA-256 (64 hex digits) of **the import id, the target's whole daemon id, the offer's public key, the secret names,
+  the account handles and whether 2FA seeds go**, all read from the one offer that verified (its signature, that its key hashes to the
+  id it names, its expiry, that it is not this machine and that it was opened for this machine and these names) and from the exact
+  request the daemon then seals. A proof for another list, for "no seeds", for another machine or for another offer pays for nothing
+  else; one proof, one use. The prompt names the target (its daemon id, in full, to compare with the fingerprint that machine
+  shows), the number of accounts and secrets, and "with 2FA seeds" or "without 2FA seeds". It never shows a value, and it never shows
+  a name the caller supplied.
+- **Who may ask.** Only a **governed paired device** holding **both `secrets.configure` and `fleet.configure`**, checked as a reveal
+  or an export is. The host's admin token over loopback (which every ferret holds) is refused, a device short of either grant is refused,
+  and a test or preview build does not skip the passkey. A copy of secrets alone is unchanged: `clone-secrets`.
+- **On the target: `import-accounts`, asked of EVERY caller.** Filing accounts and seeds needs the target's own passkey, claimed
+  **before the import is spent** and bound to the import id, the account handles in the bundle's authenticated header and the seeds
+  flag. A refused or cancelled passkey leaves the import usable until it expires. The source's passkey proves nothing here, since anyone can
+  seal a bundle of their own to an offer's public key. The admin token on the target is refused in words that say to finish from the app.
+
+**What a copy of accounts does not change on the way.** An **archived** account arrives **active** (Ask first), and an account the
+source set to **Never** arrives **Ask first** too: both are looser than on the source. Neither a recipe nor the switch travels.
+
+**Declared gaps.** There is **no panel**: 5.0 has no "Copy to another machine…" screen at all (`ports-pending/vault-secrets-tab-copy-another.txt`), so
+today the accounts part is requested in the body of `POST /v1/secrets/exports/:importId` (`accounts: { ids, seeds }`, `names` may be
+empty) and no `fy` verb drives the copy. A panel with a secrets tab and an accounts tab (with the seeds tick) is a **follow-up, not a
+promise**. **This machine cannot know which machines you paired.** The source daemon holds no record of the other machine's identity
+(paired devices are browsers; a worker machine dials in; only your device pins daemon fingerprints), so it cannot refuse an offer from
+an identity somebody made up. The proof is **your passkey approval of the fingerprint shown**; the app must therefore offer only
+machines this device has pinned, with their name beside the fingerprint. That app part belongs to the later "Copy to machine" panel,
+not to this change. A sign-in's way of signing in (a "via Google" link) and the browser profile a sign-in lives in are not carried.
+
 ### Who may do it
 
 All three routes are `secrets` / `configure` ([grants.md](grants.md)), so a device switched off on that
 axis can do none of them. On top of that, **sealing for another machine wants a passkey proved for that
 act alone, every time** — an unlocked device is asked again, whatever `stepUpOnActions` says, exactly
 like adding a device (`clone-secrets` in `STEP_UP_ACTS`; owner decision 2026-10-20: "require the passkey
-again"). The owner at the machine — `fy` with the host's admin token — is not asked, as everywhere.
+again"). The owner at the machine — `fy` with the host's admin token — is not asked, as everywhere. **That is for a copy of secrets.
+A copy that carries accounts is the stricter `copy-accounts` on the source and `import-accounts` on the target, asked of every caller
+(the machine's own admin token included, which is therefore refused), from a device holding `secrets.configure` and `fleet.configure`:
+[Two passkeys](#two-passkeys-for-a-copy-of-accounts).**
 
 ### What it protects against, and what it does not
 
@@ -2139,10 +2246,11 @@ It does NOT protect against:
 
 - **A compromised sending daemon.** It holds the values; it can send them anywhere. That was already
   game over.
-- **A device that may confirm the copy, choosing where it goes.** The sending machine proves only that
+- **A device that may confirm the copy, choosing where it goes (secrets).** The sending machine proves only that
   whoever holds the identity key the offer's daemon id fingerprints asked for these values — not that
   the identity is a machine **you** own. A device that can pass this passkey could hand the sender an
-  offer from an identity of its own. That device already holds `secrets` on the sending machine and could
+  offer from an identity of its own. (A copy of **accounts** is different: accounts have no such door, so the passkey is bound to the
+  target the owner is shown. See the gap below.) That device already holds `secrets` on the sending machine and could
   run `fy secret use --with KEY -- sh -c 'echo $KEY'`, so this opens no new door; the receiving daemon id is in
   the bundle and the import id in both security logs.
 - **The receiving machine.** Once copied, a secret is that machine's, under that machine's threat model.
