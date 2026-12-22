@@ -66,6 +66,8 @@ export interface MachineStop {
   readonly headline: string;
   /** One or two sentences of why, and what repairs it. */
   readonly why: string;
+  /** A second short paragraph, when the page has two things to say: what is going on in `why`, what to do here. */
+  readonly next?: string;
   /** The command a person runs on the machine, when the repair is one. */
   readonly command?: string;
   readonly primary: { readonly action: StopAction; readonly label: string };
@@ -152,7 +154,8 @@ export function describeStop(facts: StopFacts): MachineStop {
       return {
         kind: 'ferretry-4',
         headline: `${name} runs Ferretry 4`,
-        why: `${FERRETRY_FOUR_NEEDS} ${FERRETRY_FOUR_DETAIL}`,
+        why: FERRETRY_FOUR_NEEDS,
+        next: FERRETRY_FOUR_DETAIL,
         primary: { action: 'pair-new', label: 'See how to install 5.0' },
         reference: 'Reference: no plugin list (404 unknown_route) and a 4.x version.',
       };

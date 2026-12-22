@@ -341,10 +341,16 @@ describe('moving a ferret that hit a limit', () => {
     // Act
     const off = autoMoveSummary(wardenConfig(movesOff()));
     const triggerless = autoMoveSummary(moving({ when: [] }));
+    // A file that names only `budget_exceeded` still reads, but the summary promises no move (it is not active yet).
+    const dormant = autoMoveSummary(moving({ when: ['budget_exceeded'] }));
+    const mixed = autoMoveSummary(moving({ when: ['budget_exceeded', 'rate_limited'] }));
 
     // Assert
     expect(off).toBe('');
     expect(triggerless).toBe('');
+    expect(dormant).toBe('');
+    expect(mixed).toContain('When its login hits a usage limit, a ferret is moved');
+    expect(mixed).not.toContain('budget');
   });
 
   it('should describe moving in the summary by default, since nothing switched it off', () => {
@@ -365,7 +371,7 @@ describe('moving a ferret that hit a limit', () => {
     // Assert
     expect(asked).toContain('No AI runs and nothing is spent.');
     expect(asked).toEndWith(
-      ' When its login hits a usage limit or its login passes its hard spend budget or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are not stopped by the Warden yet: it names them and waits until they have ended.',
+      ' When its login hits a usage limit or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are not stopped by the Warden yet: it names them and waits until they have ended.',
     );
     expect(forced).toContain('the first ready one of claude-b → glm-a');
     expect(forced).toContain('at most 2 times an hour');

@@ -5,7 +5,7 @@ import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
-import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
+import { PENDING_READING_ATTRIBUTE, PLAIN_TEXT_NOTE, PlainFallback, TOO_LARGE_NOTE } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
 import { PLUGIN_TEXT_INLINE_DEF, usePluginProse } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
@@ -82,6 +82,11 @@ export interface HypermediaProseProps {
   readonly terms?: readonly ProseTerm[];
   /** The kind of text (`ferret-message`, `agenda-text`) whose PROSE plugins may change on screen (`plugin-text.tsx`). Absent: never. */
   readonly plugins?: ProseProps['postProcessing'];
+  /**
+   * The text is a FILE's, named by this key (`file:<path>`, `:masked` added for a masked file): it is read without the pre-parse limits, a file over
+   * the author's cap says why it is plain, and a rewrite of the SAME key keeps its last drawing until the new one is read (never another key's).
+   */
+  readonly fileKey?: string;
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -90,11 +95,12 @@ const HypermediaDocument = memo(function HypermediaDocument({
   arriving = false,
   terms,
   plugins,
+  fileKey,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
   // document arrives, and stays drawn, with a note, when the parse was too slow or failed.
-  const reading = useDurianReading(text, arriving);
+  const reading = useDurianReading(text, arriving, fileKey);
   // ONE ID PER MESSAGE: the document is kept by text, so its ids carry a prefix made of the text; each message on screen puts its
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
@@ -126,7 +132,8 @@ const HypermediaDocument = memo(function HypermediaDocument({
           // Until the document arrives, and for good when it cannot: the text as it is. The note is for a message that was NOT
           // read (too slow, failed, over a pre-parse limit, no worker); one over the author's cap is text without it, as before.
           <PlainFallback
-            noted={reading.kind === 'plain' && reading.reason !== 'capped'}
+            noted={reading.kind === 'plain' && (reading.reason !== 'capped' || fileKey !== undefined)}
+            words={reading.kind === 'plain' && reading.reason === 'capped' ? TOO_LARGE_NOTE : PLAIN_TEXT_NOTE}
             reason={reading.kind === 'plain' ? reading.reason : ''}
             text={text}
           />

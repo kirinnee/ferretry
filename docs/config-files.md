@@ -181,7 +181,7 @@ that is not there). Three rules, in order:
    - The judge is not asked, so a passkey proof is not spent on a save that is held anyway.
    - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
    - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
-   - **A confirm does not move the etag** (it changes no text). A save that sends only the field the person changed puts back nothing they did not choose; a save that sends more than that can put an untouched value back. Budgets sends a login's whole entry (`docs/budgets.md`). Not all other saves were checked.
+   - **A confirm does not move the etag** (it changes no text). A save that sends only the field the person changed puts back nothing they did not choose; a save that sends more than that can put an untouched value back. Budgets sends a login's whole entry (`docs/budgets.md`). These change only what the person changed: permissions, security settings, a device's permissions and unlock, the accounts' defaults, a secret's limits. Other saves may still send more.
    - A removal never puts a waiting edit into effect (the file goes back to its defaults).
    - A held REMOVAL is confirmed or discarded by an etag of its own, made of the text it would end and the sentences shown.
      So a yes to one removal never confirms a later one that ends more. The disk etag, for `ifMatch`, stays `absent`.
@@ -861,8 +861,8 @@ turning it back on from off is held for the owner); with it off the lead is only
 > **5.0: the Warden proposes, you approve.** Every move this section describes goes to a different login, and the Warden
 > no longer makes one by itself (no login is marked as one it may mix with). It raises one
 > approval per ferret on your Asks — "Move <ferret> to <login>?" — and makes the move, through the same safety checks
-> below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit, ended login or
-> budget stop, and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
+> below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit or ended login
+> (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
 > as "is moved once you approve". The approval is also when its background jobs are looked at: with
 > `forceStopBackground` on they are stopped as described below, otherwise the move is refused with the jobs named and the
 > approval stays open. The Warden no longer asks a ferret to stop its jobs and waits, so `waitMinutes` has no effect.
@@ -878,7 +878,7 @@ spelled `autoMove`; the converter carries every key of v4's `autoMigrate` across
 ```yaml
 autoMigrate:
   enabled: true
-  when: [rate_limited, budget_exceeded] # a usage limit; the login's hard spend budget
+  when: [rate_limited, login_ended] # a usage limit; the login's sign-in ended
   targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
   forceStopBackground: false
   waitMinutes: 10 # how long the ferret has to stop its own background jobs
@@ -886,8 +886,10 @@ autoMigrate:
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
 ```
 
-- **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `budget_exceeded`: the budget
-  check ([budgets.md](budgets.md)) offers the ferret to the Warden before it would stop it.
+- **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired
+  or was rejected. `budget_exceeded` is **not active yet**: the budget check ([budgets.md](budgets.md)) stops a ferret at its hard
+  limit and never offers it to the Warden to move, so no surface offers this one and the defaults leave it out. A file that still
+  names it is read as written (never refused), and `fy config check` says "not active yet" in one warning.
 - **Where.** Only a login of the same harness that `fy recommend` calls ready: an agent runtime, its CLI
   installed, signed in, not switched off, not holding spend, not out of quota — and never the login that ran out,
   or another runtime on it. `targets: []` stays within the provider (a catalog's provider, the harness's own for
@@ -933,7 +935,7 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   mover is wired in, the move is refused, never done unchecked.
 - **Background jobs.** Off (`forceStopBackground: false`): the ferret is asked, with `fy migrate`'s own message,
   to stop the jobs in the way, and given `waitMinutes`; still running after that, the owner is told and the
-  ferret stays. A budget stop does not wait. On: the Warden stops only the jobs the ferret started from its own
+  ferret stays. On: the Warden stops only the jobs the ferret started from its own
   tool shell, under its own tmux pane — children first, SIGTERM then SIGKILL. Each one is followed by its pid and
   start time wherever it goes (a child its dying shell left behind included), and signalled only while it is
   still the same process, so a reused pid is never hit; init, the daemon and its parent are never signalled. Any
@@ -948,8 +950,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   `maxMovesPerHour`, lowering `minHeadroomPercent`, and raising `staleAfterMs`.
 
 Every move, hold and failure is a `failover` under Recent triggers by `auto`, with the login it left and the one
-it went to, and is counted in Insights › Warden. The moves are kept in the Warden's own `auto-migrate.json`, which the sweep and the budget stop
-share under one lock, so the hourly limit counts every move however the two meet. The ferret's own log gets `warden.auto_migrated`,
+it went to, and is counted in Insights › Warden. The moves are kept in the Warden's own `auto-migrate.json`, which the sweep keeps under one lock, so the
+hourly limit counts every move however it was reached. The ferret's own log gets `warden.auto_migrated`,
 `warden.auto_migrate_asked` or `warden.auto_migrate_stopped_jobs`.
 
 ### Auto-revive

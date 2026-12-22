@@ -60,6 +60,21 @@ tile inherits them:
 
 A centred figure is centred with `margin-inline: auto`, not by hoping the column is as wide as the figure.
 
+## Loaders sit in the part they load
+
+The one loading system is `packages/app/src/ui/loading.tsx` (its header is the full rule). Owner, 2026-12-22: "when loading
+context etc, can you center the loader so it makes sense that each component is properly loading?"
+
+| Wait                                                                    | Draw                                                                                                           | Never                                                                             |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| The FIRST read of a panel, section, tab or dialog (nothing to show yet) | `<Loading kind="panel" label="Reading context…" />`: in the middle of that part, both ways, with its few words | An empty box, or a bar at the top of the window for a part that has nothing on it |
+| A REFRESH behind content that stands there                              | `kind="bar"`: the one top bar; nothing moves                                                                   | A loader over content that is already shown                                       |
+| A whole page or settings tab                                            | `kind="page"`                                                                                                  | One per panel inside it                                                           |
+
+A panel loader needs no fixed height (it holds a small minimum that leaves with it), keeps the 300 ms gate and reduced motion,
+and keeps only its words when its own page already shows a page loader above it in the same column (one wait, one wheel). A read that fails, or answers "nothing", ends its loader and shows its
+sentence or its empty page: a wheel that never stops is worse than an empty panel.
+
 ## Full-screen dialogs
 
 The shared `Dialog` exported by `@ferretry/app/ui` accepts `variant="fullscreen"` (the default remains `centred`).

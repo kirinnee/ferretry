@@ -65,6 +65,13 @@
   background: transparent;
 }
 
+/* The step pages' stuck foot (a page taller than the window, as with the keyboard open) fills the page colour inside the column, a
+   flat block with hard edges on the painted page. The same fill and the line above it, carried out to the window's edges at any
+   width (an image border 100vw wide on each side; it paints, it takes no room, so nothing scrolls sideways). */
+[data-style='paint'] .fy-spf__footer[data-stuck='true']:where(:not([data-swatch]:not([data-style='paint']) *)) {
+  border-image: linear-gradient(var(--border) 0 1px, var(--spf-fill, var(--bg)) 1px) 0 fill / 0 / 0 100vw;
+}
+
 /* Hand-cut corners on the one filled button. */
 [data-style='paint'] .kt-btn[data-variant='primary']:where(:not([data-swatch]:not([data-style='paint']) *)) {
   border-radius: 12px 15px 11px 16px / 15px 11px 16px 12px;

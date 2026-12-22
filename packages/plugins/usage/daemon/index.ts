@@ -1,4 +1,5 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import { MAX_WHY, NOTICE_BUZZ_URGENCY, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
@@ -78,7 +79,8 @@ import { systemHistoryJob } from './jobs/system-history.ts';
 import { SystemHistory } from './lib/system/history.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
-import { insightsAnswer, insightsForPort } from './routes/insights.ts';
+import { insightsAnswer, insightsForPort, wantsRunning } from './routes/insights.ts';
+import { insightsLive } from './routes/insights-live.ts';
 import { commandInsightsAnswer } from './routes/command-insights.ts';
 import { CommandCostFiller } from './lib/analytics/command-costs.ts';
 import { COMMAND_COST_RULES_VERSION } from './lib/context/command-cost.ts';
@@ -251,7 +253,7 @@ export default implementDaemon(manifest, {
         published = holds;
       },
       liveSessions: async logins => await sessions.live(logins),
-      stop: async session => await sessions.stop(session),
+      stop: async (session, reason) => await sessions.stop(session, reason),
       recentSession: async logins => await sessions.recent(logins),
       alternative: async (login, holds) => {
         const list = await needs.logins.list().catch(() => undefined);
@@ -267,6 +269,20 @@ export default implementDaemon(manifest, {
           'fy',
           (await needs.logins.list().catch(() => undefined))?.machine ?? 'this machine',
         );
+        // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
+        // (a failed raise throws: nothing is told yet, and the next tick tries again). Asks is a core piece: only a bare test
+        // host has none, and then there is no agenda to put it on.
+        await uses.asks.current()?.raise(
+          {
+            kind: 'notice',
+            title: text.title,
+            why: text.body.slice(0, MAX_WHY),
+            urgency: NOTICE_BUZZ_URGENCY,
+            about: { kind: 'machine' },
+            raisedBy: 'daemon',
+          },
+          { requestId: `usage.budget:${text.ref}`, raiseKey: RaiseKeySchema.parse(text.ref) },
+        );
         kernel.events.publish(BudgetReached, {
           ref: text.ref,
           login: notice.login,
@@ -275,6 +291,9 @@ export default implementDaemon(manifest, {
           title: text.title,
           summary: text.summary,
           body: text.body,
+          limit: text.limit,
+          resets: text.resets,
+          stopped: notice.stopped.map(({ id, name }) => ({ id, name })),
         });
       },
       remember: async holds => {
@@ -600,13 +619,29 @@ export default implementDaemon(manifest, {
         // never a header or a query value.
         'GET /v1/usage/insights': async call => {
           const caller = ferretOf(call);
+          const lineage =
+            caller === undefined
+              ? undefined
+              : { mayRead: (ferret: string) => needs.ferrets.mayTouch(caller, ferret as FerretId) };
+          // A question that did not ask for running ferrets reads nothing of them. One that did reads the registry's list and the
+          // figures Context already holds, and never a transcript. A malformed `running` is refused here, before any of it.
+          const live = wantsRunning(call.request)
+            ? await insightsLive(
+                {
+                  ferrets: async () => await needs.ferrets.list(),
+                  peek: context.peekSpend,
+                  catalog: effectiveRates,
+                  candidateFrom,
+                },
+                lineage?.mayRead ?? (() => true),
+              )
+            : undefined;
           return insightsAnswer(
             { index: () => ingestion.read() },
             call.request,
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
-            caller === undefined
-              ? undefined
-              : { mayRead: ferret => needs.ferrets.mayTouch(caller, ferret as FerretId) },
+            lineage,
+            live,
           );
         },
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
@@ -669,6 +704,9 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         'logins.changed': () => inner.invalidate(),
+        // A ferret stopped while idle starts no `turn.ended`, so the index would wait for the 15 minute backstop to take its row: its
+        // end is the signal. A revive (state not stopped, row held) is owed a pass too, to drop the old row.
+        'ferrets.changed': change => ingestion.ferretChanged(change.ferret, change.state === 'stopped'),
       },
       hooks: {
         // A pause refuses a NEW start on its login with the sentence that names the reset. A start naming no login is

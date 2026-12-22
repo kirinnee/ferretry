@@ -598,4 +598,48 @@ describe('merging analytics answers across machines', () => {
       should((actual as Error).message).containEql(message);
     });
   });
+
+  describe('the running ferrets a machine added', () => {
+    const counts = (running: number, counted: number, partlyRead: number, notCounted: number, ending: number) => ({
+      running,
+      counted,
+      partlyRead,
+      notCounted,
+      ending,
+    });
+
+    it.each([
+      {
+        name: 'both machines said',
+        left: counts(2, 1, 1, 0, 1),
+        right: counts(3, 1, 0, 2, 0),
+        expected: counts(5, 2, 1, 2, 1),
+      },
+      { name: 'only the first said', left: counts(2, 1, 1, 0, 1), right: undefined, expected: counts(2, 1, 1, 0, 1) },
+      { name: 'only the second said', left: undefined, right: counts(3, 1, 0, 2, 0), expected: counts(3, 1, 0, 2, 0) },
+      { name: 'neither said', left: undefined, right: undefined, expected: undefined },
+    ])('should add the counts when $name', ({ left, right, expected }) => {
+      // Arrange
+      const withRunning = (response: AnalyticsResponse, running: ReturnType<typeof counts> | undefined) =>
+        running === undefined ? response : { ...response, running };
+
+      // Act
+      const merged = mergeAnalyticsResponses([
+        withRunning(answer([], [], 'sum'), left),
+        withRunning(answer([], [], 'sum'), right),
+      ]);
+
+      // Assert
+      should(merged.running).deepEqual(expected);
+    });
+
+    it('should keep the counts of a raw answer too', () => {
+      const merged = mergeAnalyticsResponses([
+        { ...rawAnswer([], 1), running: counts(1, 1, 0, 0, 0) },
+        { ...rawAnswer([], 1), running: counts(1, 0, 0, 1, 0) },
+      ]);
+
+      should(merged.running).deepEqual(counts(2, 1, 0, 1, 0));
+    });
+  });
 });

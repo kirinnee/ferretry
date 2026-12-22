@@ -2,11 +2,13 @@ import {
   ACTIONS_ROW_SLOT,
   COMPACTION_HISTORY_KEY,
   CompactionHistoryHook,
+  FerretsChanged,
   FerretsPort,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { audit, cap } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
 import { LessonsPort } from '@ferretry/plugin-lessons/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
@@ -67,7 +69,7 @@ export default definePlugin({
   needs: { ferrets: FerretsPort, conversation: ConversationPort, logins: LoginsPort },
   // The Context view's "Suggest lesson" files a suggestion through Lessons' own route; without Lessons the call is refused.
   // Calls (Time) reads the call meter of Terminals; without Terminals, or on a daemon with no meter, CPU and memory are not shown.
-  uses: { lessons: LessonsPort, terminals: TerminalsPort },
+  uses: { lessons: LessonsPort, terminals: TerminalsPort, asks: AsksPortV2 },
   provides: { usage: UsagePort },
 
   actions: {
@@ -344,7 +346,8 @@ export default definePlugin({
     readModels: USAGE_READ_MODELS,
     publishes: [LoginPaused, LoginResumed, InsightsChanged, BudgetReached],
     // A login added, removed, signed in or out, or switched: the feed's next read probes again rather than serving the old accounts (J-0028).
-    subscribes: [LoginChanged],
+    // `ferrets.changed`: a ferret that stopped is owed an index pass within the settle time, whatever it was doing when it stopped.
+    subscribes: [LoginChanged, FerretsChanged],
   },
 
   // `ferrets.compaction-history` is the one taker: Usage keeps how long compactions take (F-0130) and fills the hook.
