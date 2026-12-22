@@ -161,6 +161,7 @@ it('a frozen frame is withheld when the field becomes a password exactly between
     () => decodingBrowser.newPage(),
     work => work,
     () => Date.now(),
+    milliseconds => Bun.sleep(milliseconds),
   );
   try {
     await capture.inspect([secret, plain]); // the context now holds a sensitive field: every frame is frozen
