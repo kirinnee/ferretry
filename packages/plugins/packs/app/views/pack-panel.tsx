@@ -7,6 +7,7 @@ import { HideEndedButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.
 import { PhoneList } from '../features/pack-tree/phone-list.tsx';
 import { ReportSheet } from '../features/pack-tree/report-sheet.tsx';
 import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
+import { NodeCard } from '../features/pack-tree/node-card.tsx';
 import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
 import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
@@ -131,6 +132,21 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     // The ferrets above the asked one hang above it as a chain; they are drawn and listed, never counted in the pack's totals.
     const above = useMemo(() => (table === undefined ? [] : ancestorsOf(table)), [table]);
     const tree = useMemo(() => treeWithAbove(above, shown), [above, shown]);
+    // A stopgap fold state: the ferrets above and "you are here" are open at first; a press flips a card from there.
+    const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
+    const flip = useCallback(
+      (id: string) =>
+        setFlipped(previous => {
+          const next = new Set(previous);
+          if (!next.delete(id)) next.add(id);
+          return next;
+        }),
+      [],
+    );
+    const openSet = useMemo(() => {
+      const initially = new Set([...above.map(member => member.id), ...(tree.here === undefined ? [] : [tree.here])]);
+      return new Set([...initially, ...flipped].filter(id => initially.has(id) !== flipped.has(id)));
+    }, [above, tree.here, flipped]);
     const depths = useMemo(() => depthsOf(shown), [shown]);
     const totals = useMemo(() => totalsOf(shown), [shown]);
     const cost = formatTotalCost(totals);
@@ -245,12 +261,17 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 <div className="fy-pk-overview">
                   {table.rows.length === 0 && above.length === 0 ? null : asTree ? (
                     <TreeCanvas
-                      height={shown.length > MANY_MEMBERS ? 520 : 340}
+                      height={shown.length > MANY_MEMBERS ? 520 : 420}
+                      here={tree.here}
                       limit={CANVAS_NODE_LIMIT}
                       nodes={tree.nodes}
-                      here={tree.here}
-                      nowMs={nowMs}
-                      onOpen={openChat}
+                      onSelect={openChat}
+                      onToggle={flip}
+                      open={openSet}
+                      renderCard={id => {
+                        const member = tree.nodes.get(id)?.member;
+                        return member === undefined ? null : <NodeCard here={id === tree.here} member={member} />;
+                      }}
                       root={tree.root}
                     />
                   ) : (
