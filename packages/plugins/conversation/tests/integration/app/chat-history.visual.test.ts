@@ -14,7 +14,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import type { TranscriptHistoryControl } from '../../../app/chat/transcript-history-row.tsx';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
+const sampledSchemes = (entries: readonly Sized[], scheme: 'light' | 'dark') => {
+  const picked = sampleGrid(entries);
+  return (['light', 'dark'] as const).filter(each => picked.some(cell => cell.scheme === each) && each === scheme);
+};
 
 type TranscriptHistoryStatus = TranscriptHistoryControl['status'];
 
@@ -92,7 +114,7 @@ const pendingBarVisible = async (tab: Page): Promise<void> => {
 
 const shoot = async (tab: Page, name: string): Promise<void> => {
   if (shotsDir === '') return;
-  await tab.waitForTimeout(150);
+  await settled(tab);
   if (await tab.evaluate(() => window.__olderHeld)) await pendingBarVisible(tab);
   await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
 };
@@ -143,8 +165,8 @@ const VIEWPORTS = [
 ] as const;
 
 describe('a pending older page has a visible loading indicator', () => {
-  for (const { name, viewport, deviceScaleFactor } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
       it(`shows the shell bar while a held page is pending on ${name} in ${scheme}`, async () => {
         const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
         try {
@@ -155,7 +177,7 @@ describe('a pending older page has a visible loading indicator', () => {
           await tab.evaluate(() => window.__holdOlder());
           for (let step = 0; step < 60 && !(await tab.evaluate(() => window.__olderHeld)); step++) {
             await wheelUp(tab, 100_000);
-            await tab.waitForTimeout(20);
+            await framesSettled(tab);
           }
           expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
           expect(await status(tab)).toBe('loading');
@@ -175,7 +197,7 @@ describe('a pending older page has a visible loading indicator', () => {
 });
 
 describe('phone search filter chips', () => {
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of sampledSchemes([390], 'light'))
     it(`keeps the last filter fully inside the phone in ${scheme}`, async () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
       try {
@@ -202,7 +224,7 @@ describe('phone search filter chips', () => {
 });
 
 describe('phone search input', () => {
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of sampledSchemes([390], 'light'))
     it(`gives the search input its row width and an unclipped placeholder in ${scheme}`, async () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
       try {
@@ -237,8 +259,8 @@ describe('phone search input', () => {
 });
 
 describe('scrolling a long chat back to its first message', () => {
-  for (const { name, viewport, deviceScaleFactor } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
       it(`reaches the first message without a jump on a ${name} in ${scheme}`, async () => {
         const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
         try {
@@ -282,7 +304,7 @@ describe('scrolling a long chat back to its first message', () => {
           // On up to the top, page by page.
           for (let step = 0; step < 400 && (await status(tab)) !== 'start'; step += 1) {
             await wheelUp(tab, 4_000);
-            await tab.waitForTimeout(20);
+            await framesSettled(tab);
           }
           expect(await status(tab)).toBe('start');
           await wheelUp(tab, 10_000);
@@ -335,7 +357,7 @@ describe('a failed older page', () => {
         await tab.evaluate(() => window.__failOlder());
         for (let step = 0; step < 60 && (await status(tab)) !== 'error'; step += 1) {
           await wheelUp(tab, 100_000);
-          await tab.waitForTimeout(40);
+          await framesSettled(tab);
         }
         expect(await status(tab)).toBe('error');
         await wheelUp(tab, 100_000);
@@ -363,8 +385,8 @@ describe('a failed older page', () => {
 });
 
 describe('searching a long chat and jumping to a match', () => {
-  for (const { name, viewport, deviceScaleFactor } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const { name, viewport, deviceScaleFactor } of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, { viewport }))
       it(`finds an old message, loads back to it and marks it on a ${name} in ${scheme}`, async () => {
         const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
         try {

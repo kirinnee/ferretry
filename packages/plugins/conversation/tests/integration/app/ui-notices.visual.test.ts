@@ -15,7 +15,25 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 setDefaultTimeout(30_000);
 const packageRoot = import.meta.dir;
@@ -154,8 +172,8 @@ const shot = async (tab: Page, name: string, state: string, scheme: string): Pro
   if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-${state}.png`) });
 };
 
-for (const viewport of VIEWPORTS)
-  for (const scheme of ['light', 'dark'] as const)
+for (const viewport of sampledEntries(VIEWPORTS))
+  for (const scheme of schemesAt(VIEWPORTS, viewport))
     describe(`the ferret page's quiet chrome (${viewport.name}, ${scheme})`, () => {
       it('draws the transcript notice as ONE line with Check again on it, the details behind a tap', async () => {
         const { tab, close } = await open(viewport, scheme, '&notice=1');

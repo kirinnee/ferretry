@@ -9,7 +9,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(90_000);
 
@@ -70,7 +70,7 @@ describe('map style row — fits its panel', () => {
             const tab = await context.newPage();
             await tab.goto(`${server?.url.origin ?? ''}/?view=${view}&panel=${panel}&scale=${scale}`);
             await tab.waitForSelector('[data-map-style-row]');
-            await tab.waitForTimeout(200);
+            await settled(tab);
             const escapes = await tab.evaluate(() => {
               const row = document.querySelector('[data-setting-row="Map style"]') as HTMLElement;
               const box = row.getBoundingClientRect();

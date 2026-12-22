@@ -11,7 +11,25 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 setDefaultTimeout(60_000);
 
@@ -99,8 +117,8 @@ const measure = async (tab: Page, name: (typeof ROWS)[number]) =>
   }));
 
 describe('Settings choice samples', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const) {
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
       it(`${viewport.name} ${scheme}: every card has a sample of the same fixed shape, and the cards are level`, async () => {
         const { tab, problems, close } = await open(viewport, scheme);
         try {
@@ -180,7 +198,7 @@ describe('Settings choice samples', () => {
         try {
           await rowOf(tab, 'Button layout').locator('input[value="auto"]').locator('xpath=ancestor::label').click();
           await rowOf(tab, 'Style').locator('input[value="rich"]').locator('xpath=ancestor::label').click();
-          await tab.waitForTimeout(300);
+          await settled(tab);
           expect(await tab.evaluate(() => document.getAnimations().length)).toBe(0);
           expect(await tab.locator('[data-choice-sample]').count()).toBe(6);
           expect(await tab.locator('[data-pulse="true"]').count(), 'no pulse is armed').toBe(0);
@@ -201,9 +219,9 @@ describe('Settings choice samples', () => {
       const opacity = async () => Number(await typed.evaluate(half => getComputedStyle(half).opacity));
       expect(await opacity()).toBe(1);
       await rowOf(tab, 'Button layout').locator('input[value="auto"]').locator('xpath=ancestor::label').click();
-      await tab.waitForTimeout(80);
+      await settled(tab);
       expect(await opacity(), 'the picture is arriving').toBeLessThan(0.9);
-      await tab.waitForTimeout(1_200);
+      await settled(tab);
       expect(await opacity(), 'back at rest').toBe(1);
       expect(await tab.evaluate(() => document.getAnimations().length), 'nothing keeps running').toBe(0);
     } finally {

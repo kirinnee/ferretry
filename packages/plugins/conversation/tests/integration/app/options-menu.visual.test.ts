@@ -14,7 +14,25 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneServerCommand, settled, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 setDefaultTimeout(120_000);
 
@@ -62,8 +80,8 @@ const menuShown = (page: Page): Promise<boolean> =>
     );
   });
 
-for (const size of WIDTHS)
-  for (const scheme of ['light', 'dark'] as const)
+for (const size of sampledEntries(WIDTHS))
+  for (const scheme of schemesAt(WIDTHS, size))
     describe(`the chat header's Options button at ${size.name} ${scheme}`, () => {
       it('opens its menu on a normal click, closes it again, and answers Enter and Space', async () => {
         const context = await browser.newContext({
@@ -84,14 +102,14 @@ for (const size of WIDTHS)
           await options.click();
           await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
           await page.waitForFunction(() => document.querySelector('[data-modes-body]') !== null);
-          await page.waitForTimeout(400);
+          await settled(page);
           expect(await menuShown(page), 'the menu is on screen after a click').toBe(true);
           if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${size.name}-${scheme}-open.png`) });
 
           if (size.phone) await page.getByRole('button', { name: 'Close options' }).last().click();
           else await options.click();
           await expect(options.getAttribute('aria-expanded')).resolves.toBe('false');
-          await page.waitForTimeout(400);
+          await settled(page);
           expect(await menuShown(page), 'the menu is gone after closing').toBe(false);
           if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${size.name}-${scheme}-closed.png`) });
 

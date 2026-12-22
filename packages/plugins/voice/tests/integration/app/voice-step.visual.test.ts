@@ -20,12 +20,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   arrowWalkRings,
+  cells,
   demoScroll,
   edgeRings,
   pinnedStrip,
   previewFit,
   ringContrastOf,
   sceneBuilder,
+  settled,
   sharedChromium,
   walkFocusRings,
 } from '@ferretry/app/testing/browser';
@@ -81,6 +83,27 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+
+/**
+ * The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly grid
+ * (FY_VISUAL_GRID=full) draws both widths in both themes.
+ */
+const SAMPLE = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(theme => ({
+      viewport,
+      width: viewport.width,
+      scheme: theme.endsWith('dark') ? 'dark' : 'light',
+      theme,
+    })),
+  ),
+);
+const SAMPLED_VIEWPORTS = VIEWPORTS.filter(viewport => SAMPLE.some(cell => cell.viewport === viewport));
+const themesOf = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLE.filter(cell => cell.viewport === viewport).map(cell => cell.theme);
+const themesWhere = (phone: boolean) => SAMPLE.filter(cell => cell.viewport.phone === phone).map(cell => cell.theme);
+const phoneThemes = themesWhere(true);
+const wideThemes = themesWhere(false);
 
 type Tab = Awaited<ReturnType<Awaited<ReturnType<typeof sharedChromium>>['newPage']>>;
 
@@ -274,12 +297,12 @@ const SPEEDUPS = '&view=speedups';
 const CARD = '.fy-engine-card';
 
 describe('the Voice first-run page', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       it(`cards stack, demo on the right, Parakeet 110M chosen, one line (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme, VOICE, CARD);
         try {
-          await tab.waitForTimeout(1_800);
+          await settled(tab);
           const g = await tab.evaluate(() => {
             const rect = (el: Element) => el.getBoundingClientRect();
             const cards = [...document.querySelectorAll('.fy-engine-card')].map(el => rect(el));
@@ -441,7 +464,7 @@ describe('the Voice first-run page', () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', VOICE, CARD);
     try {
       await tab.emulateMedia({ reducedMotion: 'reduce' });
-      await tab.waitForTimeout(300);
+      await settled(tab);
       const now = await tab.evaluate(() => ({
         names: (document.querySelector('[data-voice-demo]') as HTMLElement)
           .getAnimations({ subtree: true })
@@ -500,12 +523,12 @@ describe('the Voice first-run page', () => {
 });
 
 describe('the Speed-ups first-run page', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       it(`one line, demo on the right, key cards stacked (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme, SPEEDUPS, '[data-device-key]');
         try {
-          await tab.waitForTimeout(1_800);
+          await settled(tab);
           const g = await tab.evaluate(() => {
             const rect = (el: Element) => el.getBoundingClientRect();
             const rows = [...document.querySelectorAll('[data-device-key]')].map(el => rect(el));
@@ -600,8 +623,8 @@ const bodyButtons = (tab: Tab, scope: string) =>
   }, scope);
 
 describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       it(`every Install button is >= ${BUTTON_MIN_WIDTH} px wide, short list and every engine (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme, VOICE, CARD);
         try {
@@ -632,7 +655,7 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
             await tab.keyboard.press('Tab');
             await tab.keyboard.press('Shift+Tab');
             await tab.keyboard.press('Tab');
-            await tab.waitForTimeout(150);
+            await settled(tab);
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-voice-all-engines.png`) });
           }
         } finally {
@@ -643,7 +666,7 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
       it(`Save, Test and Remove are >= ${BUTTON_MIN_WIDTH} px wide on every key card (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme, SPEEDUPS, '[data-device-key]');
         try {
-          await tab.waitForTimeout(600);
+          await settled(tab);
           const buttons = (await bodyButtons(tab, '.fy-voice-step [data-device-key]')).filter(button =>
             /^(Save|Test|Remove)/.test(button.label),
           );
@@ -690,7 +713,7 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
           const frame = query === VOICE && !viewport.phone ? { ...viewport, height: 600 } : viewport;
           const { tab, close } = await open(frame, theme, query, waitFor);
           try {
-            await tab.waitForTimeout(600);
+            await settled(tab);
             const walk = await walkFocusRings(tab);
             expect(walk.stops.length).toBeGreaterThan(3);
             expect(walk.violations).toEqual([]);
@@ -733,7 +756,7 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
               if (shotsDir !== '') {
                 // The chosen card with its ring, and (below) one nobody chose: the page, and the card up close.
                 await ringed.evaluate(node => node.scrollIntoView({ block: 'center' }));
-                await tab.waitForTimeout(150);
+                await settled(tab);
                 await tab.screenshot({
                   path: join(shotsDir, `${viewport.name}-${theme}-voice-card-ring-chosen-page.png`),
                 });
@@ -746,7 +769,7 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
               const plain = await ringContrastOf(tab, '.fy-engine-card');
               if (shotsDir !== '') {
                 await ringed.evaluate(node => node.scrollIntoView({ block: 'center' }));
-                await tab.waitForTimeout(150);
+                await settled(tab);
                 await tab.screenshot({
                   path: join(shotsDir, `${viewport.name}-${theme}-voice-card-ring-plain-page.png`),
                 });
@@ -800,12 +823,12 @@ const TEST = '[data-voice-test]';
 const act = (tab: Tab, id: string) => tab.locator(`[data-test-action="${id}"]`);
 
 describe('O8 item 8: the Voice picture', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       it(`the wave turns into text over the radar (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme, PICKED, '[data-voice-demo]');
         try {
-          await tab.waitForTimeout(400);
+          await settled(tab);
           const g = await tab.evaluate(() => {
             const box = (selector: string) => {
               const rect = (document.querySelector(selector) as Element).getBoundingClientRect();
@@ -881,7 +904,7 @@ describe('O8 item 8: the Voice picture', () => {
           expect(g.radar.x).toBeGreaterThanOrEqual(g.demo.x);
           expect(g.radar.right).toBeLessThanOrEqual(g.demo.right + 1);
           if (shotsDir !== '') {
-            await tab.waitForTimeout(2_600);
+            await settled(tab);
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-o8-picture.png`) });
           }
         } finally {
@@ -932,15 +955,15 @@ describe('O8 item 8: test your audio', () => {
       expect(await act(tab, 'record').isDisabled()).toBe(true);
       expect(await tab.locator(TEST).innerText()).toContain('on-device voice');
       await act(tab, 'record').click({ force: true });
-      await tab.waitForTimeout(300);
+      await settled(tab);
       expect(await tab.evaluate(() => (window as unknown as { __recognitions: number }).__recognitions)).toBe(0);
     } finally {
       await close();
     }
   });
 
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       it(`asks for the microphone by a button, never on arrival; a yes unlocks recording (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme, `${PICKED}&mic=prompt`, TEST);
         try {
@@ -1089,14 +1112,14 @@ describe('the pinned Voice strip (O9)', () => {
   const PHONE = { name: '390', width: 390, height: 844, phone: true } as const;
   const WIDE = { name: '1440', width: 1_440, height: 900, phone: false } as const;
   for (const theme of THEMES) {
-    for (const where of ['top', 'mid', 'bottom'] as const) {
+    for (const where of phoneThemes.includes(theme) ? (['top', 'mid', 'bottom'] as const) : []) {
       it(`pins the heading and the demo over an opaque strip (390 ${theme}, scrolled to ${where})`, async () => {
         const { tab, close } = await open(PHONE, theme, VOICE, CARD);
         try {
           // Every engine open, so the page is long enough to scroll under the strip.
-          await tab.waitForTimeout(300);
+          await settled(tab);
           const strip = await pinnedStrip(tab, where);
-          await tab.waitForTimeout(150);
+          await settled(tab);
           expect(strip.scrollable, 'the page scrolls').toBeGreaterThan(200);
           expect(strip.opaque, 'the strip is opaque').toBe(true);
           expect(strip.pin.left, 'the strip starts at the screen edge').toBeLessThanOrEqual(0.5);
@@ -1119,26 +1142,27 @@ describe('the pinned Voice strip (O9)', () => {
         }
       });
     }
-    it(`keeps the demo to the right and pinned (1440 ${theme})`, async () => {
-      const { tab, close } = await open(WIDE, theme, VOICE, CARD);
-      try {
-        const g = await tab.evaluate(() => {
-          const demo = (document.querySelector('.fy-spf__demo') as HTMLElement).getBoundingClientRect();
-          const card = (document.querySelector('.fy-engine-card') as HTMLElement).getBoundingClientRect();
-          return {
-            demoX: demo.x,
-            cardRight: card.right,
-            position: getComputedStyle(document.querySelector('.fy-spf__demo') as Element).position,
-          };
-        });
-        expect(g.demoX).toBeGreaterThan(g.cardRight + 32);
-        expect(g.position).toBe('sticky');
-        await standOnWords(tab);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `1440-${theme}-voice.png`) });
-      } finally {
-        await close();
-      }
-    });
+    if (wideThemes.includes(theme))
+      it(`keeps the demo to the right and pinned (1440 ${theme})`, async () => {
+        const { tab, close } = await open(WIDE, theme, VOICE, CARD);
+        try {
+          const g = await tab.evaluate(() => {
+            const demo = (document.querySelector('.fy-spf__demo') as HTMLElement).getBoundingClientRect();
+            const card = (document.querySelector('.fy-engine-card') as HTMLElement).getBoundingClientRect();
+            return {
+              demoX: demo.x,
+              cardRight: card.right,
+              position: getComputedStyle(document.querySelector('.fy-spf__demo') as Element).position,
+            };
+          });
+          expect(g.demoX).toBeGreaterThan(g.cardRight + 32);
+          expect(g.position).toBe('sticky');
+          await standOnWords(tab);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `1440-${theme}-voice.png`) });
+        } finally {
+          await close();
+        }
+      });
   }
 });
 
@@ -1151,11 +1175,11 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
   const tall = (width: number, height = 844) =>
     ({ name: `${width}x${height}`, width, height, phone: width < 520 }) as const;
   for (const width of [390, 520, 650, 899, 900]) {
-    for (const theme of THEMES) {
+    for (const theme of width < 900 ? phoneThemes : wideThemes) {
       it(`fits the whole preview inside the slot (${width} wide, ${theme})`, async () => {
         const { tab, close } = await open(tall(width), theme, VOICE, CARD);
         try {
-          await tab.waitForTimeout(200);
+          await settled(tab);
           const fit = await previewFit(tab, '.fy-wd');
           expect(fit.outside, `parts of the preview outside the slot (slot ${JSON.stringify(fit.slot)})`).toEqual([]);
           expect(fit.clipped, 'the slot clips nothing').toBe(false);
@@ -1171,11 +1195,11 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
   }
   const WIDE_SHORT = { name: '1440x559', width: 1_440, height: 559, phone: false } as const;
   const WIDE = { name: '1440x650', width: 1_440, height: 650, phone: false } as const;
-  for (const theme of THEMES) {
+  for (const theme of wideThemes) {
     it(`does not pin the preview on a 559 px tall wide screen (${theme})`, async () => {
       const { tab, close } = await open(WIDE_SHORT, theme, VOICE, CARD);
       try {
-        await tab.waitForTimeout(300);
+        await settled(tab);
         const scroll = await demoScroll(tab);
         expect(scroll.scrollable, 'the page scrolls').toBeGreaterThan(150);
         expect(scroll.position, 'the preview is not sticky').not.toBe('sticky');
@@ -1191,7 +1215,7 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
     it(`keeps the preview pinned on a 650 px tall wide screen (${theme})`, async () => {
       const { tab, close } = await open(WIDE, theme, VOICE, CARD);
       try {
-        await tab.waitForTimeout(300);
+        await settled(tab);
         const scroll = await demoScroll(tab);
         expect(scroll.scrollable, 'the page scrolls').toBeGreaterThan(150);
         expect(scroll.position).toBe('sticky');

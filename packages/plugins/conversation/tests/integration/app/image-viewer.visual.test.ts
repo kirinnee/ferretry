@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 // A cold browser launch is slow; every scene below is one launch plus a short walk.
 setDefaultTimeout(90_000);
@@ -92,7 +92,7 @@ const withScene = async (
         `the scene did not draw: ${String(error)}\n${problems.join('\n')}\n${(await tab.locator('body').innerText()).slice(0, 1500)}\n${(await tab.content()).match(/data-fy-render[^ >]*/gu)?.join(' ')}`,
       );
     }
-    await tab.waitForTimeout(300);
+    await settled(tab);
     await run(tab, async name => {
       if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${name}.png`) });
     });
@@ -124,7 +124,7 @@ describe('the image viewer, opened from a picture in a message', () => {
           expect(overflow).toBeLessThanOrEqual(0);
           await shot(`${ctx}-viewer`);
           await tab.getByRole('button', { name: 'Actual size' }).click();
-          await tab.waitForTimeout(250);
+          await settled(tab);
           expect(await readout(tab)).toBe('100% · 1800×1200');
           await shot(`${ctx}-viewer-actual-size`);
           await tab.keyboard.press('Escape');

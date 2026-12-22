@@ -14,8 +14,26 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { ON_DEVICE_MODELS } from '../../../app/lib/stt/model-catalog.ts';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 setDefaultTimeout(60_000);
 
@@ -109,7 +127,7 @@ const tall = async (page: Page, viewport: Viewport, height: number): Promise<voi
 const shoot = async (page: Page, viewport: Viewport, scheme: string, name: string): Promise<void> => {
   if (shotsDir === '') return;
   await tall(page, viewport, 6_000);
-  await page.waitForTimeout(150);
+  await settled(page);
   await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${name}.png`), fullPage: true });
 };
 
@@ -146,8 +164,8 @@ const rect = async (page: Page, selector: string) =>
     });
 
 describe('Voice settings in the real Settings shell', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const) {
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
       it(`${viewport.name} ${scheme}: Voice (this device) fits the panel, its engine cards are one height and its controls are 44 px`, async () => {
         const { page, problems, close } = await open(viewport, scheme, 'voice');
         try {
@@ -290,8 +308,8 @@ describe('Voice settings in the real Settings shell', () => {
       });
     }
 
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, viewport))
       it(`${viewport.name} ${scheme}: choosing a style off "Off" with the keyboard only stages it, and Apply says what it turns on`, async () => {
         const { page, problems, close } = await open(viewport, scheme, 'voice-cleanup', '&style=off');
         try {
@@ -390,8 +408,8 @@ describe('Voice settings in the real Settings shell', () => {
   // r11 S5 review: a device that never chose an engine dictates with its MACHINE's default (voice.yaml). When that names the
   // browser, the card shown as selected is the browser's (its audio goes to the vendor), never Parakeet 110M; and pressing
   // 110M then is a real choice that is written, even though 110M is this device's own default.
-  for (const viewport of [VIEWPORTS[1], VIEWPORTS[2]])
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of sampledEntries([VIEWPORTS[1], VIEWPORTS[2]]))
+    for (const scheme of schemesAt([VIEWPORTS[1], VIEWPORTS[2]], viewport))
       it(`${viewport.name} ${scheme}: an unset device inherits a Browser machine default, and Parakeet 110M can be chosen over it`, async () => {
         const device = viewport.phone ? 'phone' : 'computer';
         const { page, problems, close } = await open(
@@ -433,8 +451,8 @@ describe('Voice settings in the real Settings shell', () => {
       });
 
   // r11 S3a: Voice's lists are the app's SelectBox, not the browser's select.
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const) {
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, viewport)) {
       it(`${viewport.name} ${scheme}: "Longest reading" is a SelectBox (no native select; ${viewport.phone ? 'a centred dialog' : viewport.name === '768' ? 'a centred dialog (the panel is a narrow container)' : 'a listbox under it'}); picking saves and survives a reload`, async () => {
         const { page, problems, close } = await open(viewport, scheme, 'voice');
         try {
@@ -445,7 +463,7 @@ describe('Voice settings in the real Settings shell', () => {
           const before = (await box.innerText()).trim();
           expect(before).not.toBe('No limit');
           await box.click();
-          await page.waitForTimeout(600);
+          await settled(page);
           const open = await page.evaluate(() => {
             const panel = document.querySelector('[role="dialog"], [data-select-popover]') as HTMLElement | null;
             const at = panel?.getBoundingClientRect();
@@ -498,8 +516,11 @@ describe('Voice settings in the real Settings shell', () => {
     }
 
   // r11 S3a: the correction provider is the app's SelectBox too; its choice is a write the page saves.
-  for (const viewport of VIEWPORTS.filter(each => each.name !== '768'))
-    for (const scheme of ['light', 'dark'] as const) {
+  for (const viewport of sampledEntries(VIEWPORTS.filter(each => each.name !== '768')))
+    for (const scheme of schemesAt(
+      VIEWPORTS.filter(each => each.name !== '768'),
+      viewport,
+    )) {
       it(`${viewport.name} ${scheme}: "Correction provider" is a SelectBox; picking on-device saves it, picking a hosted one stages it until Apply`, async () => {
         const { page, problems, close } = await open(viewport, scheme, 'voice');
         try {
@@ -511,7 +532,7 @@ describe('Voice settings in the real Settings shell', () => {
             await page.evaluate(() => (window as unknown as { __voiceWrites: unknown[] }).__voiceWrites);
           const before = (await writes()).length;
           await box.click();
-          await page.waitForTimeout(600);
+          await settled(page);
           expect(
             await page.locator('[role="dialog"] [role="option"], [data-select-popover] [role="option"]').count(),
           ).toBe(3);
@@ -528,7 +549,7 @@ describe('Voice settings in the real Settings shell', () => {
           );
           // And back to on-device saves straight away.
           await box.click();
-          await page.waitForTimeout(600);
+          await settled(page);
           await page.locator('[role="option"]', { hasText: 'On-device word correction' }).click();
           const back = (await writes()).slice(before + 1);
           expect(back.length, 'on-device saves once, with no Apply').toBe(1);
@@ -548,15 +569,15 @@ describe('the "Correction provider" list in Settings › Voice', () => {
     { name: '390', width: 390, height: 844, phone: true },
     { name: '1440', width: 1_440, height: 900, phone: false },
   ];
-  for (const viewport of E193_VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of sampledEntries(E193_VIEWPORTS))
+    for (const scheme of schemesAt(E193_VIEWPORTS, viewport))
       it(`${viewport.name} ${scheme}: lists only the choices that work, none greyed out, no "not available yet"`, async () => {
         const { page, problems, close } = await open(viewport, scheme, 'voice');
         try {
           const box = page.locator('#stt-enhancement-provider');
           await box.scrollIntoViewIfNeeded();
           await box.click();
-          await page.waitForTimeout(600);
+          await settled(page);
           const options = page.locator('[role="dialog"] [role="option"], [data-select-popover] [role="option"]');
           expect(await options.allInnerTexts()).toEqual([
             'On-device word correction',
@@ -578,8 +599,8 @@ describe('the "Correction provider" list in Settings › Voice', () => {
 
 // VC U12: Google's live transcriber is one more card in Settings › Voice, drawn by the same card as every engine.
 describe('the Google live-words engine card in Settings › Voice', () => {
-  for (const viewport of [VIEWPORTS[1], VIEWPORTS[2]])
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of sampledEntries([VIEWPORTS[1], VIEWPORTS[2]]))
+    for (const scheme of schemesAt([VIEWPORTS[1], VIEWPORTS[2]], viewport))
       it(`${viewport.name} ${scheme}: sits in the list at the cards' height, says its size, licence and credit, and has no Accuracy bar`, async () => {
         const device = viewport.phone ? 'phone' : 'computer';
         const { page, problems, close } = await open(viewport, scheme, 'voice', `&device=${device}`);

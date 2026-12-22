@@ -11,7 +11,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 import { fakeTilePng } from '../../support/app/fake-tile.ts';
 
 setDefaultTimeout(90_000);
@@ -112,7 +118,7 @@ describe('map style — Settings row and both styles of map', () => {
                 await tab.locator('[data-map-style-key="save"]').click();
                 await tab.waitForSelector('[data-map-style-key="problem"]');
               }
-              await tab.waitForTimeout(400);
+              await settled(tab);
 
               // No horizontal overflow at either width, in any view.
               const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

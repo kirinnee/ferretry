@@ -36,7 +36,7 @@ import should from 'should';
 import { PALETTES } from '@ferretry/app';
 import { fakeTilePng } from '../../support/app/fake-tile.ts';
 import { FY_RENDER_VISUAL_CASES } from './fixtures/fy-render-visual-cases.ts';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
 /** Set to capture PNGs. Never inside the repository — the artifacts are not source. */
@@ -47,6 +47,21 @@ const VIEWPORTS = [
   { height: 844, name: '390x844', width: 390 },
   { height: 900, name: '1440x900', width: 1_440 },
 ] as const;
+
+/**
+ * The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly grid
+ * (FY_VISUAL_GRID=full) draws both viewports in both themes.
+ */
+const SAMPLE = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(theme => ({ viewport, width: viewport.width, scheme: theme, theme })),
+  ),
+);
+const SAMPLED_VIEWPORTS = VIEWPORTS.filter(viewport => SAMPLE.some(cell => cell.viewport === viewport));
+const SAMPLED_THEMES = (['light', 'dark'] as const).filter(theme => SAMPLE.some(cell => cell.theme === theme));
+const themesOf = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLE.filter(cell => cell.viewport === viewport).map(cell => cell.theme);
+const viewportsOf = (theme: 'light' | 'dark') => SAMPLE.filter(cell => cell.theme === theme).map(cell => cell.viewport);
 
 /**
  * THE FIXTURES LIVE APART FROM THIS FILE, in `fixtures/fy-render-visual-cases.ts`,
@@ -382,8 +397,8 @@ describe('fy-render component evidence — the served stylesheet', () => {
 });
 
 describe('fy-render component evidence — Mermaid', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       const tag = theme === 'dark' ? '-dark' : '';
       test(`should draw a diagram by itself, inline, with no chrome at ${viewport.name} in ${theme}`, async () => {
         // Arrange
@@ -528,7 +543,7 @@ describe('fy-render component evidence — Lottie', () => {
       await page.mouse.move(0, 0);
       // A NEGATIVE proof: the tools must NOT fade out once the pointer leaves. Reading at once would pass
       // before a fade could begin, so the fade's own 120 ms (plus a frame of margin) is waited out.
-      await page.waitForTimeout(200);
+      await settled(page);
       should(await toolsOpacity(page)).equal(1);
       await shot('lottie-02-paused', { playing: 'false' });
     } finally {
@@ -671,8 +686,8 @@ describe('fy-render component evidence — layout and focus', () => {
 });
 
 describe('fy-render component evidence — Map', () => {
-  for (const theme of ['light', 'dark'] as const) {
-    for (const viewport of VIEWPORTS) {
+  for (const theme of SAMPLED_THEMES) {
+    for (const viewport of viewportsOf(theme)) {
       test(`should draw an interactive map with markers and a route, ${theme}, at ${viewport.name}`, async () => {
         // Arrange
         const scene = await openScene('map', viewport, { theme });
@@ -800,18 +815,18 @@ const pixelsOf = async (page: Page, hex: string): Promise<number> =>
   }, hex);
 
 /**
- * The chart is drawn. `settled` additionally waits out the 420 ms draw animation: a pixel reading or a
+ * The chart is drawn. `drawn` additionally waits out the 420 ms draw animation: a pixel reading or a
  * capture before it ends sees half-grown bars. A test that reads only text, geometry or state does not
  * need the animation over, so it does not pay for it.
  */
-const waitForChart = async (page: Page, settled = false): Promise<void> => {
+const waitForChart = async (page: Page, drawn = false): Promise<void> => {
   await page.waitForSelector('[data-fy-render-chart="drawn"]', { timeout: 40_000 });
-  if (settled || evidenceDir !== null) await waitForCanvasSettled(page);
+  if (drawn || evidenceDir !== null) await waitForCanvasSettled(page);
 };
 
 describe('fy-render component evidence — Chart', () => {
-  for (const theme of ['light', 'dark'] as const) {
-    for (const viewport of VIEWPORTS) {
+  for (const theme of SAMPLED_THEMES) {
+    for (const viewport of viewportsOf(theme)) {
       test(`should draw a stacked bar chart in the theme’s own colours, ${theme}, at ${viewport.name}`, async () => {
         // Arrange
         const scene = await openScene('chart-bar', viewport, { theme });
@@ -879,8 +894,8 @@ describe('fy-render component evidence — Chart', () => {
     }
   }
 
-  for (const theme of ['light', 'dark'] as const) {
-    for (const viewport of VIEWPORTS) {
+  for (const theme of SAMPLED_THEMES) {
+    for (const viewport of viewportsOf(theme)) {
       test(`should step through a frames chart with buttons and the keyboard, ${theme}, at ${viewport.name}`, async () => {
         // Arrange
         const scene = await openScene('chart-frames', viewport, { theme });
@@ -974,7 +989,7 @@ describe('fy-render component evidence — Chart', () => {
     }
   }, 120_000);
 
-  for (const theme of ['light', 'dark'] as const) {
+  for (const theme of themesOf(VIEWPORTS[1])) {
     test(`should draw a doughnut, a palette slice per label, ${theme}`, async () => {
       // Arrange
       const scene = await openScene('chart-doughnut', VIEWPORTS[1], { theme });
@@ -1193,8 +1208,8 @@ describe('fy-render component evidence — Mermaid in the theme', () => {
       ),
     ).toLowerCase();
 
-  for (const theme of ['light', 'dark'] as const) {
-    for (const viewport of VIEWPORTS) {
+  for (const theme of SAMPLED_THEMES) {
+    for (const viewport of viewportsOf(theme)) {
       test(`should paint a diagram from the app’s tokens, not Mermaid’s stock theme, ${theme}, at ${viewport.name}`, async () => {
         // Arrange
         const scene = await openScene('mermaid', viewport, { theme });
@@ -1296,8 +1311,8 @@ describe('fy-render component evidence — Mermaid on a phone', () => {
       };
     });
 
-  for (const theme of ['light', 'dark'] as const) {
-    for (const viewport of VIEWPORTS) {
+  for (const theme of SAMPLED_THEMES) {
+    for (const viewport of viewportsOf(theme)) {
       test(`should draw a left-to-right flowchart whole or legible, ${theme}, at ${viewport.name}`, async () => {
         // Arrange
         const scene = await openScene('mermaid-lr', viewport, { theme });
@@ -1401,8 +1416,8 @@ describe('fy-render component evidence — diagrams fit, zoom and pan', () => {
   };
 
   for (const which of ['mermaid-tall', 'mermaid-wide'] as const) {
-    for (const theme of ['light', 'dark'] as const) {
-      for (const viewport of VIEWPORTS) {
+    for (const theme of SAMPLED_THEMES) {
+      for (const viewport of viewportsOf(theme)) {
         test(`should fit, zoom, pan and go fullscreen: ${which}, ${theme}, at ${viewport.name}`, async () => {
           // Arrange
           const scene = await openScene(which, viewport, { theme });
@@ -1563,10 +1578,10 @@ describe('fy-render component evidence — a diagram never traps the scroll', ()
         touchPoints: [{ x: from.x + (by.x * step) / steps, y: from.y + (by.y * step) / steps }],
         type: 'touchMove',
       });
-      await page.waitForTimeout(16);
+      await settled(page);
     }
     await cdp.send('Input.dispatchTouchEvent', { touchPoints: [], type: 'touchEnd' });
-    await page.waitForTimeout(400);
+    await settled(page);
     await cdp.detach();
   };
 
@@ -1591,9 +1606,9 @@ describe('fy-render component evidence — a diagram never traps the scroll', ()
         // Act — a mouse wheel and a trackpad-sized wheel, both with the pointer over the picture.
         await page.mouse.move(at.x, at.y);
         await page.mouse.wheel(0, 300);
-        await page.waitForTimeout(400);
+        await settled(page);
         await page.mouse.wheel(0, 40);
-        await page.waitForTimeout(400);
+        await settled(page);
 
         // Assert — the page moved by the whole wheel, and the picture did not.
         should(await scrollY(page)).be.above(before + 300);

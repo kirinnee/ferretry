@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { buildOpusWorker, OPUS_WORKER_URL } from '../../support/app/opus-worker.ts';
 
 setDefaultTimeout(60_000);
@@ -66,6 +66,24 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 
+/**
+ * The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly grid
+ * (FY_VISUAL_GRID=full) draws both widths in both themes.
+ */
+const SAMPLE = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['studio-light', 'studio-dark'] as const).map(theme => ({
+      viewport,
+      width: viewport.width,
+      scheme: theme.endsWith('dark') ? 'dark' : 'light',
+      theme,
+    })),
+  ),
+);
+const SAMPLED_VIEWPORTS = VIEWPORTS.filter(viewport => SAMPLE.some(cell => cell.viewport === viewport));
+const themesOf = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLE.filter(cell => cell.viewport === viewport).map(cell => cell.theme);
+
 interface Fake {
   starts: string[];
   units: number;
@@ -105,8 +123,8 @@ const TALLEST_BAR = () => {
 };
 
 describe('Voice mode inline: no overlay', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of ['studio-light', 'studio-dark'] as const) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       const open = async (talk: string, reducedMotion = false, extra = '') => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -287,7 +305,7 @@ describe('Voice mode inline: no overlay', () => {
           await tab.locator('[data-voice-wave]').waitFor({ state: 'visible' });
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.units >= 5);
           // Quiet room: flat bars (2 px).
-          await tab.waitForTimeout(300);
+          await settled(tab);
           expect(await tab.evaluate(TALLEST_BAR)).toBeLessThanOrEqual(3);
           await shot(tab, 'on-quiet');
           // The person talks: the bars rise.
@@ -304,7 +322,7 @@ describe('Voice mode inline: no overlay', () => {
           expect(await mute.getAttribute('data-on')).toBe('true');
           await tab.waitForFunction(`(${TALLEST_BAR.toString()})() <= 3`);
           const loud = (await fakeOf(tab)).loudUnits;
-          await tab.waitForTimeout(400);
+          await settled(tab);
           const after = await fakeOf(tab);
           expect(after.micMuted).toBe(true);
           expect(after.loudUnits).toBe(loud);
@@ -329,7 +347,7 @@ describe('Voice mode inline: no overlay', () => {
           await tab.evaluate(() => {
             (window as unknown as { __loud: boolean }).__loud = true;
           });
-          await tab.waitForTimeout(400);
+          await settled(tab);
           // The level bar is a short, wide strip (at most 8 px tall) and loud fills part of it: no tall bars.
           expect(await tab.evaluate(TALLEST_BAR)).toBeLessThanOrEqual(8);
           expect(await tab.evaluate(TALLEST_BAR)).toBeGreaterThan(0);
@@ -354,7 +372,7 @@ describe('Voice mode inline: no overlay', () => {
           expect(await tab.evaluate(() => (window as unknown as { __reading: () => string }).__reading())).toBe(
             'finished',
           );
-          await tab.waitForTimeout(600);
+          await settled(tab);
           expect((await fakeOf(tab)).lines).toEqual([]);
           // The microphone was not touched by it.
           expect((await fakeOf(tab)).micMuted).toBe(false);
@@ -538,7 +556,7 @@ describe('Voice mode inline: no overlay', () => {
         try {
           await tab.locator('[data-voice-mode-start]').click();
           // Wait for the stream's first words too: on a build that starts voice mode anyway, "Listening." would be there by now.
-          await tab.waitForTimeout(1_000);
+          await settled(tab);
           if (shotsDir !== '')
             await tab.screenshot({
               path: join(shotsDir, `${viewport.name}-${theme}-stopped-${process.env.FY_STOPPED_PHASE ?? 'after'}.png`),
@@ -734,7 +752,7 @@ describe('Voice mode inline: no overlay', () => {
             .locator('[data-fake-file-input]')
             .setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from('x') });
           await tab.locator('[data-fake-tray]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(900);
+          await settled(tab);
           expect((await fakeOf(tab)).composed).toEqual([]);
           await tab.getByLabel('Send', { exact: true }).click();
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 1);

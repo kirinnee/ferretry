@@ -37,7 +37,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import type { Browser, Page } from 'playwright-core';
 import { PALETTES, RENDER_OPTIONAL_STYLE_TOKENS, STYLES } from '@ferretry/app';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, fullGrid, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import {
   THEME_IDS_JS,
   THEME_PACKS_CSS,
@@ -164,7 +164,7 @@ const open = async (
   return { tab, close: async () => await context.close() };
 };
 
-/** Two frames: a mutation observer fires, React commits, the browser paints. */
+/** Two frames: a mutation observer fires, React commits, the browser paints. (A look change is a few attributes: no quiet window is needed.) */
 const settle = async (tab: Page): Promise<void> => {
   await tab.evaluate(
     () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
@@ -538,24 +538,41 @@ const combinationsOf = (styles: readonly string[], palettes: readonly string[]):
     palettes.flatMap(palette => (['light', 'dark'] as const).map(mode => ({ style, palette, mode }))),
   );
 
+/** The riskiest looks first: the sample takes the first match (a loud style under the high-contrast palette). */
+const RISKIEST_STYLES = ['antiposh', 'genz', 'exaggerated', 'neumorphism'];
+const RISKIEST_PALETTES = ['contrast', 'vintage'];
+const rank = (list: readonly string[], id: string): number => (list.includes(id) ? list.indexOf(id) : list.length);
+
 /** The grid: what the registry says is installed. */
 const COMBINATIONS = combinationsOf(
-  STYLES.map(style => style.id),
-  PALETTES.map(palette => palette.id),
+  STYLES.map(style => style.id).sort((a, b) => rank(RISKIEST_STYLES, a) - rank(RISKIEST_STYLES, b)),
+  PALETTES.map(palette => palette.id).sort((a, b) => rank(RISKIEST_PALETTES, a) - rank(RISKIEST_PALETTES, b)),
 );
+
+/** One cell of the sweep: a look on a viewport. The default run keeps ONE phone-light and ONE desktop-dark; the nightly grid every one. */
+interface Cell {
+  readonly viewport: (typeof VIEWPORTS)[number];
+  readonly combo: Combo;
+}
+const sampledCells = (combos: readonly Combo[], viewports: readonly (typeof VIEWPORTS)[number][]): readonly Cell[] =>
+  cells(
+    viewports.flatMap(viewport =>
+      combos.map(combo => ({ viewport, combo, width: viewport.width, scheme: combo.mode })),
+    ),
+    { sample: ['combo'] },
+  );
 
 /** Every combination, at every viewport, measured: the worst row per (combination, category, what), and each combination's colours. */
 const sweep = async (
   site: Site | undefined,
-  combos: readonly Combo[],
-  viewports: readonly (typeof VIEWPORTS)[number][],
+  swept: readonly Cell[],
 ): Promise<{ readonly issues: Map<string, Issue>; readonly colours: Map<string, Colours> }> => {
   const issues = new Map<string, Issue>();
   const colours = new Map<string, Colours>();
-  for (const viewport of viewports) {
+  for (const viewport of VIEWPORTS.filter(each => swept.some(cell => cell.viewport === each))) {
     const { tab, close } = await open(viewport, site);
     try {
-      for (const combo of combos) {
+      for (const { combo } of swept.filter(cell => cell.viewport === viewport)) {
         await setLook(tab, combo.style, combo.palette, combo.mode);
         const measured = (await tab.evaluate(measureInPage, {
           highContrast: combo.palette === 'contrast',
@@ -602,7 +619,8 @@ describe('hypermedia across every theme (r12 H5)', () => {
     );
     expect(COMBINATIONS.length).toBe(STYLES.length * PALETTES.length * 2);
 
-    const { issues, colours } = await sweep(shipped, COMBINATIONS, VIEWPORTS);
+    const swept = sampledCells(COMBINATIONS, VIEWPORTS);
+    const { issues, colours } = await sweep(shipped, swept);
 
     // Each of the palette colours changes when only the palette does (the base drew one fixed set under all eight).
     // (A table header is the style's `--md-th-bg`, and several styles draw none under any palette; the equality check
@@ -612,9 +630,13 @@ describe('hypermedia across every theme (r12 H5)', () => {
       for (const style of STYLES)
         for (const mode of ['light', 'dark'] as const)
           for (const property of properties) {
-            const seen = new Set(
-              PALETTES.map(p => colours.get(`${viewport.name}/${style.id}/${p.id}/${mode}`)?.[property] ?? 'missing'),
-            );
+            // Only the palettes this run measured: the default sample measures one look per cell, so it has nothing to compare.
+            const measured = PALETTES.flatMap(p => {
+              const row = colours.get(`${viewport.name}/${style.id}/${p.id}/${mode}`);
+              return row === undefined ? [] : [row[property]];
+            });
+            if (measured.length < 2) continue;
+            const seen = new Set(measured);
             // (A style whose header is a label draws no band at all: transparent under every palette.)
             if (seen.size < 2 && [...seen][0] !== '0,0,0,0') {
               const id = `${style.id}/*/${mode}`;
@@ -715,8 +737,15 @@ describe('hypermedia across every theme (r12 H5)', () => {
       const styles = await packFolders(privateRoot, 'style');
       const found = (await packFolders(privateRoot, 'palette')).filter(id => id.startsWith('zz-fixture-'));
       expect(found.sort()).toEqual([OK, ...Object.keys(BREAKS)].sort());
-      const combos = combinationsOf(styles, found);
-      const { issues } = await sweep(privateSite, combos, [VIEWPORTS[1]]);
+      // The default run keeps the two riskiest styles; the nightly grid, every one.
+      const looked = fullGrid()
+        ? styles
+        : [...styles].sort((a, b) => rank(RISKIEST_STYLES, a) - rank(RISKIEST_STYLES, b)).slice(0, 2);
+      const combos = combinationsOf(looked, found);
+      const { issues } = await sweep(
+        privateSite,
+        combos.map(combo => ({ viewport: VIEWPORTS[1], combo })),
+      );
       const rowsOf = (id: string, category?: Category): Issue[] =>
         [...issues.values()].filter(
           row => row.combo.split('/')[1] === id && (category === undefined || row.category === category),
@@ -726,7 +755,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
       expect(rowsOf(OK).map(r => `${r.combo} | ${r.category} | ${r.what} | ${r.detail}`)).toEqual([]);
       // RED: each break is reported, in its own category, under every style and both modes.
       for (const [id, pack] of Object.entries(BREAKS))
-        for (const style of styles)
+        for (const style of looked)
           for (const mode of ['light', 'dark'] as const) {
             const here = rowsOf(id, pack.category).filter(row => row.combo === `${style}/${id}/${mode}`);
             expect([`${style}/${id}/${mode}`, pack.category, here.length > 0]).toEqual([

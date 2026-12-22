@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -61,6 +61,24 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 
+/**
+ * The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly grid
+ * (FY_VISUAL_GRID=full) draws both widths in both themes.
+ */
+const SAMPLE = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['studio-light', 'studio-dark'] as const).map(theme => ({
+      viewport,
+      width: viewport.width,
+      scheme: theme.endsWith('dark') ? 'dark' : 'light',
+      theme,
+    })),
+  ),
+);
+const SAMPLED_VIEWPORTS = VIEWPORTS.filter(viewport => SAMPLE.some(cell => cell.viewport === viewport));
+const themesOf = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLE.filter(cell => cell.viewport === viewport).map(cell => cell.theme);
+
 interface Fake {
   installs: number;
   removes: number;
@@ -79,8 +97,8 @@ interface Fake {
 }
 
 describe('Voice mode settings', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of ['studio-light', 'studio-dark'] as const) {
+  for (const viewport of SAMPLED_VIEWPORTS) {
+    for (const theme of themesOf(viewport)) {
       const open = async (state: string, extra = '') => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },

@@ -15,7 +15,25 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
 const packageRoot = import.meta.dir;
@@ -160,8 +178,8 @@ const open = async (
 };
 
 describe('the chat at its tail', () => {
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const { name } of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, VIEWPORTS.find(entry => entry.name === name) as Sized))
       it(`leaves at most one row between the last message and the composer (${name}, ${scheme})`, async () => {
         const { tab, close } = await open(name, scheme, '');
         try {
@@ -191,8 +209,8 @@ describe('the chat at its tail', () => {
         }
       });
 
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const { name } of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, VIEWPORTS.find(entry => entry.name === name) as Sized))
       it(`leaves no band above the composer in a chat with no agenda (${name}, ${scheme})`, async () => {
         const { tab, close } = await open(name, scheme, '&agenda=0');
         try {
@@ -297,9 +315,9 @@ describe('the chat at its tail', () => {
       });
       for (let step = 0; step < 40; step += 1) {
         await tab.mouse.wheel(0, 60);
-        await tab.waitForTimeout(16);
+        await tab.evaluate(() => new Promise<void>(frame => requestAnimationFrame(() => frame()))); // one frame between wheel steps
       }
-      await tab.waitForTimeout(800);
+      await settled(tab);
       const samples = (await tab.evaluate(() => (window as unknown as { __stop: () => unknown }).__stop())) as {
         height: number;
         row: number;

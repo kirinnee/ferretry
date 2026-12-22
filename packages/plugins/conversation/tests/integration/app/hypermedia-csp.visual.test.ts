@@ -22,7 +22,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { buildWorkerChunk } from '../../support/vite-scene.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 import { scanForHtmlSinks } from './support/sink-scan.ts';
@@ -229,6 +229,13 @@ const until = async (page: Page, expression: string, timeoutMs: number): Promise
   return false;
 };
 
+/** The default run draws ONE phone-light and ONE desktop-dark cell; every state (each test below) runs in both. */
+const CELLS = cells(
+  (['phone', 'desktop'] as const).flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ viewport, width: VIEWPORTS[viewport].viewport.width, scheme })),
+  ),
+);
+
 const open = async (
   query: string,
   options: {
@@ -300,7 +307,7 @@ const exercise = async (page: Page): Promise<void> => {
       `document.querySelector('.dh-doc [data-dh-mermaid] img[src^="data:image/svg+xml"]') !== null || document.querySelector('.dh-doc [data-fy-render-failure], .dh-doc .fy-render--fallback') !== null`,
       20_000,
     );
-  await page.waitForTimeout(hasDiagram || has3d ? 500 : 250);
+  await settled(page, { within: 15_000 });
 };
 
 /** Every way an author's text could have become a live part of the page, found in the message's own subtree. */
@@ -364,18 +371,27 @@ describe('Durian’s fixtures inside a transcript, under the real policy', () =>
   it('draws every fixture with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node', async () => {
     const failures: string[] = [];
     const plain: string[] = [];
-    for (const { name } of FIXTURES) {
-      const visit = await open(`fixture=${encodeURIComponent(name)}`);
-      try {
-        await exercise(visit.page);
-        await expectClean(visit, name);
-        if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null)) plain.push(name);
-      } catch (error) {
-        failures.push(`${name}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`);
-      } finally {
-        await visit.close();
+    // Every fixture keeps its own context and page (a fresh policy per fixture); four run at once, each taking the next one.
+    const queue = [...FIXTURES];
+    const lane = async (): Promise<void> => {
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        const { name } = next;
+        const visit = await open(`fixture=${encodeURIComponent(name)}`);
+        try {
+          await exercise(visit.page);
+          await expectClean(visit, name);
+          if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null))
+            plain.push(name);
+        } catch (error) {
+          failures.push(`${name}: ${error instanceof Error ? error.message.slice(0, 400) : String(error)}`);
+        } finally {
+          await visit.close();
+        }
       }
-    }
+    };
+    await Promise.all([lane(), lane(), lane(), lane()]);
+    failures.sort();
+    plain.sort();
     expect(failures).toEqual([]);
     // Only a hostile fixture may be over a pre-parse limit: no fixture of the format is shown as plain text.
     expect(plain.filter(name => !name.startsWith('hostile/'))).toEqual([]);
@@ -508,7 +524,7 @@ describe('an author’s chart cannot freeze the tab: the reviewer’s two charts
           source => (window as unknown as { fyStream: (text: string) => void }).fyStream(source),
           chart,
         );
-        await visit.page.waitForTimeout(400);
+        await settled(visit.page); // the shortest window that still fails on the old bug: quiet for 100 ms after the stream, then two frames
         const m = await visit.page.evaluate(() => ({
           code: [...document.querySelectorAll('.dh-doc .code-block .code-lang')].map(label => label.textContent),
           canvases: document.querySelectorAll('.dh-doc canvas').length,
@@ -533,7 +549,7 @@ describe('a held part (chart, code walk) is its readable source, with the author
       const text = [...lines, '', ':::llm', `About the ${name}.`, ':::'].join('\n');
       const visit = await open(`text=${encodeURIComponent(text)}`);
       try {
-        await visit.page.waitForTimeout(500);
+        await settled(visit.page);
         const m = await visit.page.evaluate(() => ({
           disclosures: [...document.querySelectorAll('.dh-doc details[data-fy-llm-only]')].map(d => ({
             open: (d as HTMLDetailsElement).open,
@@ -561,59 +577,58 @@ describe('a held part (chart, code walk) is its readable source, with the author
 });
 
 describe('the parts at a phone and a desktop width, light and dark', () => {
-  for (const viewport of ['phone', 'desktop'] as const)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`draws the showcase without sideways scroll (${viewport}, ${scheme})`, async () => {
-        const visit = await open('fixture=showcase', { viewport, scheme });
-        try {
-          await exercise(visit.page);
-          // The transcript scrolls inside the page (and rests at its end), so the page is made as tall as the message and
-          // one picture shows all of it. Drawing is measured again after the resize: a diagram fits its column.
-          // First as tall as a page may be, so nothing scrolls; then as tall as the message ends.
-          const width = VIEWPORTS[viewport].viewport.width;
-          await visit.page.setViewportSize({ width, height: 12_000 });
-          await visit.page.waitForTimeout(800);
-          const height = await visit.page.evaluate(() => {
+  for (const { viewport, scheme } of CELLS)
+    it(`draws the showcase without sideways scroll (${viewport}, ${scheme})`, async () => {
+      const visit = await open('fixture=showcase', { viewport, scheme });
+      try {
+        await exercise(visit.page);
+        // The transcript scrolls inside the page (and rests at its end), so the page is made as tall as the message and
+        // one picture shows all of it. Drawing is measured again after the resize: a diagram fits its column.
+        // First as tall as a page may be, so nothing scrolls; then as tall as the message ends.
+        const width = VIEWPORTS[viewport].viewport.width;
+        await visit.page.setViewportSize({ width, height: 12_000 });
+        await settled(visit.page);
+        const height = await visit.page.evaluate(() => {
+          const log = document.querySelector('.fy-chat-log') as HTMLElement | null;
+          if (log !== null) log.scrollTop = 0;
+          const bottom = document.querySelector('.dh-doc')?.getBoundingClientRect().bottom ?? 0;
+          return Math.ceil(bottom) + 80;
+        });
+        await visit.page.setViewportSize({ width, height });
+        await settled(visit.page);
+        const m = await visit.page.evaluate(() => ({
+          wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+          log: ((): boolean => {
             const log = document.querySelector('.fy-chat-log') as HTMLElement | null;
-            if (log !== null) log.scrollTop = 0;
-            const bottom = document.querySelector('.dh-doc')?.getBoundingClientRect().bottom ?? 0;
-            return Math.ceil(bottom) + 80;
-          });
-          await visit.page.setViewportSize({ width, height });
-          await visit.page.waitForTimeout(600);
-          const m = await visit.page.evaluate(() => ({
-            wide: document.documentElement.scrollWidth > window.innerWidth + 1,
-            log: ((): boolean => {
-              const log = document.querySelector('.fy-chat-log') as HTMLElement | null;
-              return log !== null && log.scrollWidth > log.clientWidth + 1;
-            })(),
-            chartCanvases: document.querySelectorAll('.dh-doc .chart canvas').length,
-            heldCharts: [...document.querySelectorAll('.dh-doc .code-block .code-lang')].filter(
-              label => label.textContent === 'chart',
-            ).length,
-            parts: [...document.querySelectorAll('.dh-doc [data-dh-part]')].map(part =>
-              part.getAttribute('data-dh-part'),
-            ),
-            images: document.querySelectorAll('.dh-doc [data-dh-mermaid] img[src^="data:image/svg+xml"]').length,
-          }));
-          expect(m.wide).toBe(false);
-          expect(m.log).toBe(false);
-          // A chart is held as code (S1): it is on the page as source and draws no canvas.
-          expect(m.chartCanvases).toBe(0);
-          expect(m.heldCharts).toBeGreaterThan(0);
-          expect(m.images).toBe(1);
-          for (const part of ['terminal', 'filetree', 'mermaid', 'tierlist']) expect(m.parts).toContain(part);
-          // r12 H11a: tabs, an accordion and an animation are held as code, like a chart.
-          expect(m.parts).not.toContain('chart');
-          expect(m.parts).not.toContain('tabs');
-          expect(m.parts).not.toContain('accordion');
-          expect(m.parts).not.toContain('animation');
-          await expectClean(visit, `showcase ${viewport} ${scheme}`);
-          if (shotsDir !== '') await visit.page.screenshot({ path: join(shotsDir, `parts-${viewport}-${scheme}.png`) });
-        } finally {
-          await visit.close();
-        }
-      }, 60_000);
+            return log !== null && log.scrollWidth > log.clientWidth + 1;
+          })(),
+          chartCanvases: document.querySelectorAll('.dh-doc .chart canvas').length,
+          heldCharts: [...document.querySelectorAll('.dh-doc .code-block .code-lang')].filter(
+            label => label.textContent === 'chart',
+          ).length,
+          parts: [...document.querySelectorAll('.dh-doc [data-dh-part]')].map(part =>
+            part.getAttribute('data-dh-part'),
+          ),
+          images: document.querySelectorAll('.dh-doc [data-dh-mermaid] img[src^="data:image/svg+xml"]').length,
+        }));
+        expect(m.wide).toBe(false);
+        expect(m.log).toBe(false);
+        // A chart is held as code (S1): it is on the page as source and draws no canvas.
+        expect(m.chartCanvases).toBe(0);
+        expect(m.heldCharts).toBeGreaterThan(0);
+        expect(m.images).toBe(1);
+        for (const part of ['terminal', 'filetree', 'mermaid', 'tierlist']) expect(m.parts).toContain(part);
+        // r12 H11a: tabs, an accordion and an animation are held as code, like a chart.
+        expect(m.parts).not.toContain('chart');
+        expect(m.parts).not.toContain('tabs');
+        expect(m.parts).not.toContain('accordion');
+        expect(m.parts).not.toContain('animation');
+        await expectClean(visit, `showcase ${viewport} ${scheme}`);
+        if (shotsDir !== '') await visit.page.screenshot({ path: join(shotsDir, `parts-${viewport}-${scheme}.png`) });
+      } finally {
+        await visit.close();
+      }
+    }, 60_000);
 });
 
 /**
@@ -722,38 +737,37 @@ describe('a message is read in the Durian worker, under the real policy', () => 
     '- first made-up item with a **bold** word',
     '- second made-up item with `code`',
   ].join('\n');
-  for (const viewport of ['phone', 'desktop'] as const)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`shows an ended message as its text with a note, inside the page (${viewport}, ${scheme})`, async () => {
-        slowWorker = true;
-        const visit = await open('text=', { viewport, scheme, init: PROBE });
-        try {
-          await visit.page.evaluate(
-            text => (window as unknown as { fyStream: (text: string) => void }).fyStream(text),
-            FAKE,
-          );
-          await until(visit.page, "document.querySelector('[data-fy-plain-note]') !== null", 5_000);
-          const m = await visit.page.evaluate(() => {
-            const note = document.querySelector<HTMLElement>('[data-fy-plain-note]');
-            const box = note?.getBoundingClientRect();
-            const style = note === null ? undefined : getComputedStyle(note);
-            return {
-              text: note?.textContent,
-              role: note?.getAttribute('role') ?? null,
-              inside: box !== undefined && box.left >= 0 && box.right <= window.innerWidth,
-              wide: document.documentElement.scrollWidth > window.innerWidth + 1,
-              fontSize: style?.fontSize,
-            };
-          });
-          expect(m).toMatchObject({ text: 'shown as plain text', role: null, inside: true, wide: false });
-          if (shotsDir !== '')
-            await visit.page.screenshot({ path: join(shotsDir, `plain-note-${viewport}-${scheme}.png`) });
-          await expectNoViolations(visit, 'ended message');
-        } finally {
-          slowWorker = false;
-          await visit.close();
-        }
-      }, 60_000);
+  for (const { viewport, scheme } of CELLS)
+    it(`shows an ended message as its text with a note, inside the page (${viewport}, ${scheme})`, async () => {
+      slowWorker = true;
+      const visit = await open('text=', { viewport, scheme, init: PROBE });
+      try {
+        await visit.page.evaluate(
+          text => (window as unknown as { fyStream: (text: string) => void }).fyStream(text),
+          FAKE,
+        );
+        await until(visit.page, "document.querySelector('[data-fy-plain-note]') !== null", 5_000);
+        const m = await visit.page.evaluate(() => {
+          const note = document.querySelector<HTMLElement>('[data-fy-plain-note]');
+          const box = note?.getBoundingClientRect();
+          const style = note === null ? undefined : getComputedStyle(note);
+          return {
+            text: note?.textContent,
+            role: note?.getAttribute('role') ?? null,
+            inside: box !== undefined && box.left >= 0 && box.right <= window.innerWidth,
+            wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+            fontSize: style?.fontSize,
+          };
+        });
+        expect(m).toMatchObject({ text: 'shown as plain text', role: null, inside: true, wide: false });
+        if (shotsDir !== '')
+          await visit.page.screenshot({ path: join(shotsDir, `plain-note-${viewport}-${scheme}.png`) });
+        await expectNoViolations(visit, 'ended message');
+      } finally {
+        slowWorker = false;
+        await visit.close();
+      }
+    }, 60_000);
 
   it('does not parse the killed message again, and the next message still reads (a new worker)', async () => {
     slowWorker = true;

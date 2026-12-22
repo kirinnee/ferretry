@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_CHANNEL_SHOTS_DIR ?? '';
@@ -116,7 +116,7 @@ describe('a message delivered through the channel', () => {
         // Nothing is cut at the screen's edge.
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         if (shotsDir !== '') {
-          await tab.waitForTimeout(150);
+          await settled(tab);
           await tab.screenshot({ path: join(shotsDir, `channel-delivery-${viewport.name}.png`) });
         }
       } finally {

@@ -7,7 +7,26 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
+const asStudio = (schemes: readonly ('light' | 'dark')[]) => schemes.map(scheme => `studio-${scheme}` as const);
 
 setDefaultTimeout(60_000);
 
@@ -58,8 +77,8 @@ const VIEWPORTS = [
 ] as const;
 
 describe('held words are one bubble', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const theme of asStudio(schemesAt(VIEWPORTS, viewport)))
       for (const scene of ['grown', 'expired'] as const)
         it(`${scene}: one bubble that fits (${viewport.name}, ${theme})`, async () => {
           const context = await browser.newContext({
@@ -87,7 +106,7 @@ describe('held words are one bubble', () => {
             expect(
               await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
             ).toBeLessThanOrEqual(0);
-            await tab.waitForTimeout(300);
+            await settled(tab);
             const report = await textContrast(tab, {
               within: '[data-fake-chat]',
               probes:

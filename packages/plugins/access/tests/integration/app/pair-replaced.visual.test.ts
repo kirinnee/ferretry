@@ -4,7 +4,25 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 let browser: Browser;
 let directory = '';
@@ -50,8 +68,8 @@ afterAll(async () => {
 });
 
 for (const style of ['studio', 'genz', 'neumorphism'])
-  for (const width of [390, 1440])
-    for (const scheme of ['light', 'dark'] as const)
+  for (const width of sampledEntries([390, 1440]))
+    for (const scheme of schemesAt([390, 1440], width))
       test(`replaced pair page: ${style} ${width} ${scheme}`, async () => {
         const context = await browser.newContext({
           viewport: { width, height: width === 390 ? 844 : 900 },

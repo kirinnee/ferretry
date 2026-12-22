@@ -17,10 +17,32 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { LinkableConversation } from '../../../contract/index.ts';
 import { ConversationIndex, type IndexSource } from '../../../daemon/links/lib/conversation-index.ts';
 import { claudeRecord, codexRollout, MemoryHistory, memorySqlite, PARSERS } from '../../support/history-tree.ts';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
+const sampledSchemes = (entries: readonly Sized[], scheme: 'light' | 'dark') => {
+  const picked = sampleGrid(entries);
+  return (['light', 'dark'] as const).filter(each => picked.some(cell => cell.scheme === each) && each === scheme);
+};
 
 setDefaultTimeout(90_000);
 
@@ -182,8 +204,8 @@ const noSideways = async (tab: Page): Promise<void> => {
 };
 
 describe('New ferret: continue a past conversation', () => {
-  for (const variant of VARIANTS)
-    for (const scheme of ['light', 'dark'] as const) {
+  for (const variant of sampledEntries(VARIANTS))
+    for (const scheme of schemesAt(VARIANTS, variant)) {
       it(`${variant.name} ${scheme}: one page: a New | Continue switch sits above the form; New is on, Continue shows the list`, () =>
         withPage(variant, scheme, '', async tab => {
           const fresh = await tab.evaluate(
@@ -327,7 +349,7 @@ describe('New ferret: continue a past conversation', () => {
     }
 
   // L200b: a title that ends in an ellipsis hides the one part that tells two alike conversations apart.
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of sampledSchemes([390], 'light'))
     it(`390 ${scheme}: two alike titles both show their ending on a phone (they wrap; the age stays compact)`, () =>
       withPage(VARIANTS[1], scheme, '&similar=1', async tab => {
         await tab.click(CONTINUE_CHOICE);
@@ -392,8 +414,8 @@ describe('New ferret: continue a past conversation', () => {
       expect(rowIds).toContain(CODEX);
     }));
 
-  for (const variant of VARIANTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const variant of sampledEntries(VARIANTS))
+    for (const scheme of schemesAt(VARIANTS, variant))
       it(`${variant.name} ${scheme}: the switch is a labelled radio group with ONE Tab stop, and the arrow keys move the choice with visible focus`, () =>
         withPage(variant, scheme, '', async tab => {
           expect(await tab.getAttribute(SWITCH, 'role')).toBe('radiogroup');
@@ -438,8 +460,8 @@ describe('New ferret: continue a past conversation', () => {
           ).toBe(true);
         }));
 
-  for (const variant of VARIANTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const variant of sampledEntries(VARIANTS))
+    for (const scheme of schemesAt(VARIANTS, variant))
       it(`${variant.name} ${scheme}: Continue with NO pick cannot start a ferret: Create is disabled and says why; a pick frees it`, () =>
         withPage(variant, scheme, '&continue=1&folder=/work/prefilled', async tab => {
           await tab.waitForSelector('[data-continue-row]');

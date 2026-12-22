@@ -14,7 +14,25 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_HELD_COPY_SHOTS_DIR ?? '';
@@ -95,7 +113,7 @@ const open = async (context: BrowserContext, mode: 'light' | 'dark'): Promise<Pa
   await tab.waitForSelector('.fy-transcript-content');
   // Open each held row's explanation, the way a tap on its clock mark does.
   for (const mark of await tab.locator('[data-send-receipt="held"]').all()) await mark.click();
-  await tab.waitForTimeout(150);
+  await settled(tab);
   return tab;
 };
 
@@ -129,8 +147,8 @@ const contrastOf = async (tab: Page, selector: string): Promise<number> =>
   }, selector);
 
 describe('the held sends’ copy, at a fixed clock', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const mode of schemesAt(VIEWPORTS, viewport))
       it(`says what is true about an ordinary held row, readably, at ${viewport.name} in ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         try {

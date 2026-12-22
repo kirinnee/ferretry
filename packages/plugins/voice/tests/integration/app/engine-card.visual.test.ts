@@ -10,7 +10,25 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 
@@ -94,8 +112,8 @@ const shoot = async (tab: Awaited<ReturnType<typeof open>>['tab'], path: string)
 };
 
 describe('the engine cards', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const) {
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const mode of schemesAt(VIEWPORTS, viewport)) {
       it(`keeps every first-run card its fixed height (108 px, 58 px for the two with no bars), stacked one to a row, never wider than the screen (${viewport.name}, ${mode})`, async () => {
         const { context, tab } = await open('short', viewport, mode);
         await tab.waitForSelector('.fy-engine-card');

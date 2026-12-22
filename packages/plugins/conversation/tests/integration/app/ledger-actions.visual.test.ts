@@ -14,7 +14,25 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
 const packageRoot = import.meta.dir;
@@ -168,19 +186,19 @@ describe('the ledger actions, captured', () => {
   it.if(shotsDir !== '')(
     'keeps each state at a phone and a desktop, light and dark, closed and open',
     async () => {
-      for (const viewport of VIEWPORTS)
-        for (const mode of ['light', 'dark'] as const)
+      for (const viewport of sampledEntries(VIEWPORTS))
+        for (const mode of schemesAt(VIEWPORTS, viewport))
           for (const state of STATES) {
             const context = await newContext(viewport, mode);
             try {
               const tab = await open(context, state, mode);
-              await tab.waitForTimeout(150);
+              await settled(tab);
               const name = `ledger-${tag}-${state}-${viewport.name}-${mode}`;
               await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
               const button = tab.getByRole('button', { name: 'Message actions' });
               if ((await button.count()) > 0) {
                 await button.click();
-                await tab.waitForTimeout(100);
+                await settled(tab);
                 await tab.screenshot({ path: join(shotsDir, `${name}-menu.png`) });
               }
             } finally {

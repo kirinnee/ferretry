@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { buildViteScene, type ViteScene } from '../../support/vite-scene.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
@@ -92,7 +92,7 @@ describe("an open notice whose description a plugin changed (the agenda's agenda
       const tab = await context.newPage();
       await tab.goto(`${origin}/?scene=notice&theme=studio-${variant.scheme}`);
       await tab.waitForSelector('[data-plugin-processed]', { timeout: 30_000 });
-      await tab.waitForTimeout(500);
+      await settled(tab);
       const state = await tab.evaluate(() => ({
         mark: document.querySelector('[data-plugin-mark]')?.textContent,
         title: document.querySelector('h1')?.textContent,
@@ -126,7 +126,7 @@ describe('a message a plugin changed', () => {
       const tab = await context.newPage();
       await tab.goto(`${origin}/?rows=8&theme=studio-${variant.scheme}`);
       await tab.waitForSelector('[data-plugin-processed]', { timeout: 30_000 });
-      await tab.waitForTimeout(500);
+      await settled(tab);
       const state = await tab.evaluate(() => ({
         mark: document.querySelector('[data-plugin-mark]')?.textContent,
         by: document.querySelector('[data-plugin-processed]')?.getAttribute('data-plugin-processed'),

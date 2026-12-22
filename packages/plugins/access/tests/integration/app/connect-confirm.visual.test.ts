@@ -2,7 +2,8 @@
  * Onboarding O4: the CONNECT page and the CONFIRM page, in a real browser over the pairing scene (`fixtures/pairing-scene.tsx`:
  * the REAL `PairingScreen`, fake data, the fixed fake pairing code only).
  *
- * Every style x its default palette x light + dark, at 390 / 768 / 1440 / 1860, for
+ * Every style x its default palette x light + dark, at 390 / 768 / 1440 / 1860 (the nightly grid, FY_VISUAL_GRID=full; the default
+ * run samples ONE phone-light and ONE desktop-dark cell per scene, riskiest looks first, and every scene below still runs), for
  *   - `connect`        the Connect page as this width's device draws it (a phone below 600px: Scan is the primary; otherwise the pasted
  *                      link and Continue), the install disclosure CLOSED;
  *   - `connect-open`   the same page with the one disclosure "Ferretry isn't on that computer yet" OPEN;
@@ -24,8 +25,10 @@ import { PALETTES, STYLES } from '@ferretry/app';
 import {
   actionsAttached,
   blockCentred,
+  cells,
   onePrimary,
   sceneBuilder,
+  settled,
   sharedChromium,
   textContrast,
   walkFocusRings,
@@ -105,7 +108,10 @@ interface Row {
 }
 const rows: Row[] = [];
 
+/** The looks most likely to break a page, first: the sample takes the first match (a loud style, then a heavy-shadow one). */
+const RISKIEST = ['exaggerated', 'neumorphism', 'antiposh', 'genz'];
 const WIDTHS = [390, 768, 1_440, 1_860] as const;
+const MODES = ['light', 'dark'] as const;
 const SCENES = ['connect', 'connect-open', 'connect-other', 'confirm'] as const;
 type SceneName = (typeof SCENES)[number];
 
@@ -159,7 +165,7 @@ const load = async (
     );
   }
   // Fonts and the first paint settle before anything is measured.
-  await tab.waitForTimeout(150);
+  await settled(tab);
 };
 
 /** One look through every hard and soft check. */
@@ -217,57 +223,89 @@ const measureLook = async (
   return { style, palette, mode, width, scene, fails, warns };
 };
 
+/** One look of a matrix: the style with the palette it is measured in. */
+interface Look {
+  readonly style: string;
+  readonly palette: string;
+  readonly loud: boolean;
+}
+
+/**
+ * The cells a matrix runs, grouped by width and scheme (one test per group, as before). The default run is the sample `cells()`
+ * picks: the FIRST phone-light and the FIRST desktop-dark row, so the riskiest looks are listed first; the nightly run has every row.
+ */
+const groupedCells = (
+  widths: readonly number[],
+  looks: readonly Look[],
+): readonly { readonly width: number; readonly mode: (typeof MODES)[number]; readonly looks: readonly Look[] }[] => {
+  const all = looks.flatMap(look => widths.flatMap(width => MODES.map(scheme => ({ width, scheme, look }))));
+  const groups = new Map<string, { width: number; mode: (typeof MODES)[number]; looks: Look[] }>();
+  for (const cell of cells(all, { sample: ['look'] })) {
+    const key = `${cell.width}-${cell.scheme}`;
+    const group = groups.get(key) ?? { width: cell.width, mode: cell.scheme, looks: [] };
+    group.looks.push(cell.look);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+};
+
+const STYLE_LOOKS: readonly Look[] = [...STYLES]
+  .sort((a, b) => RISKIEST.indexOf(a.id) - RISKIEST.indexOf(b.id))
+  .map(entry => ({ style: entry.id, palette: entry.defaultPalette, loud: entry.loud === true }));
+
 describe('O4: Connect (closed and open) and Confirm, in every style, light and dark, at four widths', () => {
-  for (const width of WIDTHS)
-    for (const mode of ['light', 'dark'] as const)
-      for (const scene of SCENES)
-        it(`${width}-${mode}: ${scene} in ${STYLES.length} styles`, async () => {
-          const { context, tab } = await session(width, mode);
-          const failed: string[] = [];
-          try {
-            for (const entry of STYLES) {
-              const row = await measureLook(
-                tab,
-                scene,
-                width,
-                entry.id,
-                entry.defaultPalette,
-                mode,
-                entry.loud === true,
-              );
-              rows.push(row);
-              if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
-              if (
-                shotsDir !== '' &&
-                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
-              )
-                await tab.screenshot({ path: join(shotsDir, `${scene}-${entry.id}-${width}-${mode}.png`) });
-            }
-          } finally {
-            await context.close();
+  // The four scenes (connect, connect-open, connect-other, confirm) are STATES: every one runs in the default run.
+  for (const scene of SCENES)
+    for (const group of groupedCells(WIDTHS, STYLE_LOOKS))
+      it(`${group.width}-${group.mode}: ${scene} in ${group.looks.length} styles`, async () => {
+        const { context, tab } = await session(group.width, group.mode);
+        const failed: string[] = [];
+        try {
+          for (const look of group.looks) {
+            // Each look loads its own page: the focus walk starts where the last one left the keyboard.
+            const row = await measureLook(tab, scene, group.width, look.style, look.palette, group.mode, look.loud);
+            rows.push(row);
+            if (row.fails.length > 0) failed.push(`${look.style}: ${row.fails.join('; ')}`);
+            if (
+              shotsDir !== '' &&
+              ((group.width === 390 && group.mode === 'dark') ||
+                (group.width === 1_440 && group.mode === 'light') ||
+                look.style === 'studio')
+            )
+              await tab.screenshot({
+                path: join(shotsDir, `${scene}-${look.style}-${group.width}-${group.mode}.png`),
+              });
           }
-          expect(failed.join('\n'), `looks that failed a hard check`).toBe('');
-        });
+        } finally {
+          await context.close();
+        }
+        expect(failed.join('\n'), `looks that failed a hard check`).toBe('');
+      });
 });
 
 describe('O4: every palette on one style', () => {
-  for (const width of [390, 1_440] as const)
-    for (const mode of ['light', 'dark'] as const)
-      for (const scene of ['connect', 'confirm'] as const)
-        it(`${width}-${mode}: ${scene} in ${PALETTES.length} palettes of studio`, async () => {
-          const { context, tab } = await session(width, mode);
-          const failed: string[] = [];
-          try {
-            for (const palette of PALETTES) {
-              const row = await measureLook(tab, scene, width, 'studio', palette.id, mode, false);
-              rows.push(row);
-              if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
-              if (shotsDir !== '' && ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light')))
-                await tab.screenshot({ path: join(shotsDir, `palette-${scene}-${palette.id}-${width}-${mode}.png`) });
-            }
-          } finally {
-            await context.close();
+  const palettes: readonly Look[] = PALETTES.map(palette => ({ style: 'studio', palette: palette.id, loud: false }));
+  for (const scene of ['connect', 'confirm'] as const)
+    for (const group of groupedCells([390, 1_440], palettes))
+      it(`${group.width}-${group.mode}: ${scene} in ${group.looks.length} palettes of studio`, async () => {
+        const { context, tab } = await session(group.width, group.mode);
+        const failed: string[] = [];
+        try {
+          for (const look of group.looks) {
+            const row = await measureLook(tab, scene, group.width, 'studio', look.palette, group.mode, false);
+            rows.push(row);
+            if (row.fails.length > 0) failed.push(`${look.palette}: ${row.fails.join('; ')}`);
+            if (
+              shotsDir !== '' &&
+              ((group.width === 390 && group.mode === 'dark') || (group.width === 1_440 && group.mode === 'light'))
+            )
+              await tab.screenshot({
+                path: join(shotsDir, `palette-${scene}-${look.palette}-${group.width}-${group.mode}.png`),
+              });
           }
-          expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
-        });
+        } finally {
+          await context.close();
+        }
+        expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
+      });
 });

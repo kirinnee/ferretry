@@ -15,8 +15,24 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledModes = (entries: readonly Sized[]): readonly ('light' | 'dark')[] =>
+  (['light', 'dark'] as const).filter(mode => sampleGrid(entries).some(cell => cell.scheme === mode));
+const entriesFor = <Entry extends Sized>(entries: readonly Entry[], mode: 'light' | 'dark'): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.scheme === mode && cell.width === widthOf(entry)));
+};
 
 setDefaultTimeout(30_000);
 
@@ -114,9 +130,9 @@ const geometry = async (tab: Page) =>
     };
   });
 
-for (const mode of ['light', 'dark'] as const)
+for (const mode of sampledModes(WINDOWS))
   describe(`the ferret page's composer (${mode})`, () => {
-    for (const size of WINDOWS)
+    for (const size of entriesFor(WINDOWS, mode))
       it(`at ${size.name}: Send is inside the window and sends${size.phone ? '' : ', and so does Enter'}`, async () => {
         const { tab, close } = await open(size, mode);
         try {

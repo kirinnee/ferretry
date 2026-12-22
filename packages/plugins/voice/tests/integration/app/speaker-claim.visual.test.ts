@@ -7,7 +7,26 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
+const asStudio = (schemes: readonly ('light' | 'dark')[]) => schemes.map(scheme => `studio-${scheme}` as const);
 
 setDefaultTimeout(60_000);
 
@@ -57,8 +76,8 @@ const VIEWPORTS = [
 ] as const;
 
 describe('"That was me" on a greyed dropped turn', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const theme of asStudio(schemesAt(VIEWPORTS, viewport)))
       it(`shows the button, then the late-tap note (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -89,7 +108,7 @@ describe('"That was me" on a greyed dropped turn', () => {
           expect(
             await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           ).toBeLessThanOrEqual(0);
-          await tab.waitForTimeout(300);
+          await settled(tab);
           const report = await textContrast(tab, {
             within: '[data-fake-chat]',
             probes: { words: '.fy-voice-chip__words', why: '.fy-voice-chip__why', button: '[data-live-draft-claim]' },
@@ -111,7 +130,7 @@ describe('"That was me" on a greyed dropped turn', () => {
           expect(await tab.locator('[data-live-draft-claim="0"]').count()).toBe(0);
           await tab.evaluate(() => (window as unknown as { __fail: (turn: number) => void }).__fail(1));
           await tab.locator('[data-live-draft-unclaimed="failed"]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(300);
+          await settled(tab);
           // The late-tap note is a warning, drawn with the status token: it reads in both themes.
           const late = await textContrast(tab, {
             within: '[data-fake-chat]',

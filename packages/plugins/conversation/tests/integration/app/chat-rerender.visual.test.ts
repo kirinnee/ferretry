@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
@@ -84,7 +84,7 @@ afterAll(async () => {
 
 const shoot = async (tab: Page, name: string): Promise<void> => {
   if (shotsDir === '') return;
-  await tab.waitForTimeout(150);
+  await settled(tab);
   await tab.screenshot({ path: join(shotsDir, `${tag}-${name}.png`) });
 };
 

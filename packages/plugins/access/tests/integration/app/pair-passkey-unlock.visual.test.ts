@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -94,7 +94,7 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
         await tab.getByRole('button', { name: 'Connect', exact: true }).click();
         await tab.waitForSelector('[data-first-passkey-add]');
         // Before the passkey: the machine\'s refusal is waiting, and the card holds it, so there is no modal.
-        await tab.waitForTimeout(300);
+        await settled(tab);
         expect(await tab.locator('[data-step-up-dialog]').count(), 'no modal over the offer').toBe(0);
         await tab.locator('[data-first-passkey-add]').click();
         await tab.waitForSelector('[data-passkey-unlock]');
@@ -102,7 +102,7 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
           'Passkey added. Touch it once more to unlock this device.',
         );
         // The moment that used to raise the second modal: leave it long enough for the gate to have shown it.
-        await tab.waitForTimeout(600);
+        await settled(tab);
         expect(await tab.locator('[data-step-up-dialog]').count(), 'no second modal after Passkey added').toBe(0);
         expect(await tab.locator('[role="dialog"]').count()).toBe(0);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-added-unlock-next.png`) });
@@ -134,7 +134,7 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
             () => (window as never as { __pairScene: { unlocked: { count: number } } }).__pairScene.unlocked.count,
           ),
         ).toBe(1);
-        await tab.waitForTimeout(400);
+        await settled(tab);
         expect(
           await tab.locator('[data-step-up-dialog]').count(),
           'the unlock answered the waiting request: no prompt',

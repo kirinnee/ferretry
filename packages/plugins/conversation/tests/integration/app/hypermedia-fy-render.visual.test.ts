@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
 const packageRoot = import.meta.dir;
@@ -92,6 +92,13 @@ const VIEWPORTS = [
   { name: 'desktop', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1 },
 ] as const;
 
+/** The default run draws ONE phone-light and ONE desktop-dark cell; every state (the describes below) runs in both. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(entry =>
+    (['light', 'dark'] as const).map(scheme => ({ name: entry.name, width: entry.viewport.width, scheme })),
+  ),
+);
+
 const open = async (
   name: (typeof VIEWPORTS)[number]['name'],
   scheme: 'light' | 'dark',
@@ -121,144 +128,141 @@ const open = async (
 };
 
 describe('an fy-render block inside a Durian message', () => {
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`draws the svg as an image, the html in its frame, and the rest as code (${name}, ${scheme})`, async () => {
-        const { tab, close, foreign } = await open(name, scheme);
-        try {
-          await tab.waitForFunction(() => {
-            const img = document.querySelector('.dh-doc [data-fy-render-type="svg"] img') as HTMLImageElement | null;
-            return img !== null && img.complete && img.naturalWidth > 0;
-          });
-          const m = await tab.evaluate(() => {
-            const doc = document.querySelector('.dh-doc') as HTMLElement;
-            const svgBlock = doc.querySelector('[data-fy-render-type="svg"]') as HTMLElement;
-            const frame = doc.querySelector('iframe[data-fy-render-frame="html"]') as HTMLIFrameElement;
-            const sandbox = frame.getAttribute('sandbox') ?? '';
-            return {
-              svgImages: svgBlock.querySelectorAll('img').length,
-              svgRunnable: svgBlock.querySelectorAll('object, embed, script, canvas, iframe').length,
-              frames: doc.querySelectorAll('iframe').length,
-              sandbox,
-              frameWidth: frame.getBoundingClientRect().width,
-              docWidth: doc.getBoundingClientRect().width,
-              authorScripts: doc.querySelectorAll('script').length,
-              authorSvgs: doc.querySelectorAll('rect[fill="#2b5cff"], circle[fill="#ffd23f"]').length,
-              handlers: [...doc.querySelectorAll('*')].filter(el =>
-                el.getAttributeNames().some(attribute => attribute.startsWith('on')),
-              ).length,
-              errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
-              drawnBlocks: doc.querySelectorAll('[data-fy-render-type]').length,
-              codeFences: [...doc.querySelectorAll('.code-block code')].map(code => code.textContent ?? ''),
-              overflow: document.documentElement.scrollWidth - window.innerWidth,
-            };
-          });
-          expect(m.svgImages).toBe(1);
-          expect(m.svgRunnable).toBe(0);
-          expect(m.frames).toBe(1);
-          expect(m.sandbox).toContain('allow-scripts');
-          expect(m.sandbox).not.toContain('allow-same-origin');
-          expect(m.frameWidth).toBeGreaterThan(100);
-          expect(m.frameWidth).toBeLessThanOrEqual(m.docWidth + 1);
-          expect(m.authorScripts).toBe(0);
-          expect(m.authorSvgs).toBe(0);
-          expect(m.handlers).toBe(0);
-          expect(m.errors).toBe(0);
-          // The svg block and the html block are the only drawn blocks; the two other fences are code.
-          expect(m.drawnBlocks).toBe(2);
-          expect(m.codeFences.some(text => text.includes('alt: not drawn'))).toBe(true);
-          expect(m.codeFences.some(text => text.includes('no boundary line'))).toBe(true);
-          expect(m.overflow).toBeLessThanOrEqual(0);
-          expect(foreign).toEqual([]);
-          if (shotsDir !== '') {
-            await tab.waitForTimeout(300);
-            await tab.screenshot({ path: join(shotsDir, `fy-render-${name}-${scheme}.png`) });
-          }
-        } finally {
-          await close();
+  for (const { name, scheme } of CELLS)
+    it(`draws the svg as an image, the html in its frame, and the rest as code (${name}, ${scheme})`, async () => {
+      const { tab, close, foreign } = await open(name, scheme);
+      try {
+        await tab.waitForFunction(() => {
+          const img = document.querySelector('.dh-doc [data-fy-render-type="svg"] img') as HTMLImageElement | null;
+          return img !== null && img.complete && img.naturalWidth > 0;
+        });
+        const m = await tab.evaluate(() => {
+          const doc = document.querySelector('.dh-doc') as HTMLElement;
+          const svgBlock = doc.querySelector('[data-fy-render-type="svg"]') as HTMLElement;
+          const frame = doc.querySelector('iframe[data-fy-render-frame="html"]') as HTMLIFrameElement;
+          const sandbox = frame.getAttribute('sandbox') ?? '';
+          return {
+            svgImages: svgBlock.querySelectorAll('img').length,
+            svgRunnable: svgBlock.querySelectorAll('object, embed, script, canvas, iframe').length,
+            frames: doc.querySelectorAll('iframe').length,
+            sandbox,
+            frameWidth: frame.getBoundingClientRect().width,
+            docWidth: doc.getBoundingClientRect().width,
+            authorScripts: doc.querySelectorAll('script').length,
+            authorSvgs: doc.querySelectorAll('rect[fill="#2b5cff"], circle[fill="#ffd23f"]').length,
+            handlers: [...doc.querySelectorAll('*')].filter(el =>
+              el.getAttributeNames().some(attribute => attribute.startsWith('on')),
+            ).length,
+            errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
+            drawnBlocks: doc.querySelectorAll('[data-fy-render-type]').length,
+            codeFences: [...doc.querySelectorAll('.code-block code')].map(code => code.textContent ?? ''),
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        expect(m.svgImages).toBe(1);
+        expect(m.svgRunnable).toBe(0);
+        expect(m.frames).toBe(1);
+        expect(m.sandbox).toContain('allow-scripts');
+        expect(m.sandbox).not.toContain('allow-same-origin');
+        expect(m.frameWidth).toBeGreaterThan(100);
+        expect(m.frameWidth).toBeLessThanOrEqual(m.docWidth + 1);
+        expect(m.authorScripts).toBe(0);
+        expect(m.authorSvgs).toBe(0);
+        expect(m.handlers).toBe(0);
+        expect(m.errors).toBe(0);
+        // The svg block and the html block are the only drawn blocks; the two other fences are code.
+        expect(m.drawnBlocks).toBe(2);
+        expect(m.codeFences.some(text => text.includes('alt: not drawn'))).toBe(true);
+        expect(m.codeFences.some(text => text.includes('no boundary line'))).toBe(true);
+        expect(m.overflow).toBeLessThanOrEqual(0);
+        expect(foreign).toEqual([]);
+        if (shotsDir !== '') {
+          await tab.screenshot({ path: join(shotsDir, `fy-render-${name}-${scheme}.png`) });
         }
-      });
+      } finally {
+        await close();
+      }
+    });
 });
 
 describe('a fence still streaming into the SAME message', () => {
   const TICKS = '`'.repeat(3);
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`keeps the mounted html frame, shows the partial fence as inert code, and draws it at its closer (${name}, ${scheme})`, async () => {
-        const { tab, close, foreign } = await open(name, scheme);
-        try {
-          await tab.evaluate(() => {
-            (window as unknown as { keptFrame: Element | null }).keptFrame = document.querySelector(
-              'iframe[data-fy-render-frame="html"]',
-            );
-          });
-          const state = async () =>
-            await tab.evaluate(() => {
-              const doc = document.querySelector('.dh-doc') as HTMLElement;
-              const kept = (window as unknown as { keptFrame: Element | null }).keptFrame;
-              const frames = doc.querySelectorAll('iframe[data-fy-render-frame="html"]');
-              return {
-                sameFrame: frames.length === 1 && frames[0] === kept,
-                keptConnected: kept?.isConnected === true,
-                frames: doc.querySelectorAll('iframe').length,
-                svgs: doc.querySelectorAll('[data-fy-render-type="svg"] img').length,
-                errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
-                neverClosed: document.body.textContent?.includes('never closed') === true,
-                unreadable: document.body.textContent?.includes('could not be read') === true,
-                partialCode: [...doc.querySelectorAll('.code-block code')].some(code =>
-                  (code.textContent ?? '').includes('alt: arriving'),
-                ),
-              };
-            });
-          const grow = async (extra: string) =>
-            await tab.evaluate(extra => {
-              const w = window as unknown as { fyStream: (text: string) => void; fyMessage: string };
-              w.fyStream(`${w.fyMessage}\n\n${extra}`);
-            }, extra);
-          const settle = async () => await tab.waitForTimeout(150);
-
-          const steps = [
-            `${TICKS}fy-render`,
-            `${TICKS}fy-render\ntype: svg\nalt: arriving`,
-            `${TICKS}fy-render\ntype: svg\nalt: arriving\n---\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`,
-          ];
-          const seen: Awaited<ReturnType<typeof state>>[] = [];
-          for (const step of steps) {
-            await grow(step);
-            await settle();
-            seen.push(await state());
-          }
-          for (const s of seen)
-            expect(s).toMatchObject({
-              sameFrame: true,
-              keptConnected: true,
-              frames: 1,
-              svgs: 1,
-              errors: 0,
-              neverClosed: false,
-              unreadable: false,
-            });
-          expect(seen.slice(1).every(s => s.partialCode)).toBe(true);
-
-          // Its closer arrives: now it is a block, and the frame beside it is still the one the reader was using.
-          await grow(`${steps[2]}\n${TICKS}`);
-          await tab.waitForFunction(
-            () => document.querySelectorAll('.dh-doc [data-fy-render-type="svg"] img').length === 2,
+  for (const { name, scheme } of CELLS)
+    it(`keeps the mounted html frame, shows the partial fence as inert code, and draws it at its closer (${name}, ${scheme})`, async () => {
+      const { tab, close, foreign } = await open(name, scheme);
+      try {
+        await tab.evaluate(() => {
+          (window as unknown as { keptFrame: Element | null }).keptFrame = document.querySelector(
+            'iframe[data-fy-render-frame="html"]',
           );
-          const after = await state();
-          expect(after).toMatchObject({
+        });
+        const state = async () =>
+          await tab.evaluate(() => {
+            const doc = document.querySelector('.dh-doc') as HTMLElement;
+            const kept = (window as unknown as { keptFrame: Element | null }).keptFrame;
+            const frames = doc.querySelectorAll('iframe[data-fy-render-frame="html"]');
+            return {
+              sameFrame: frames.length === 1 && frames[0] === kept,
+              keptConnected: kept?.isConnected === true,
+              frames: doc.querySelectorAll('iframe').length,
+              svgs: doc.querySelectorAll('[data-fy-render-type="svg"] img').length,
+              errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
+              neverClosed: document.body.textContent?.includes('never closed') === true,
+              unreadable: document.body.textContent?.includes('could not be read') === true,
+              partialCode: [...doc.querySelectorAll('.code-block code')].some(code =>
+                (code.textContent ?? '').includes('alt: arriving'),
+              ),
+            };
+          });
+        const grow = async (extra: string) =>
+          await tab.evaluate(extra => {
+            const w = window as unknown as { fyStream: (text: string) => void; fyMessage: string };
+            w.fyStream(`${w.fyMessage}\n\n${extra}`);
+          }, extra);
+        const settle = async () => await settled(tab);
+
+        const steps = [
+          `${TICKS}fy-render`,
+          `${TICKS}fy-render\ntype: svg\nalt: arriving`,
+          `${TICKS}fy-render\ntype: svg\nalt: arriving\n---\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`,
+        ];
+        const seen: Awaited<ReturnType<typeof state>>[] = [];
+        for (const step of steps) {
+          await grow(step);
+          await settle();
+          seen.push(await state());
+        }
+        for (const s of seen)
+          expect(s).toMatchObject({
             sameFrame: true,
             keptConnected: true,
             frames: 1,
-            svgs: 2,
+            svgs: 1,
             errors: 0,
-            partialCode: false,
+            neverClosed: false,
+            unreadable: false,
           });
-          expect(foreign).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
+        expect(seen.slice(1).every(s => s.partialCode)).toBe(true);
+
+        // Its closer arrives: now it is a block, and the frame beside it is still the one the reader was using.
+        await grow(`${steps[2]}\n${TICKS}`);
+        await tab.waitForFunction(
+          () => document.querySelectorAll('.dh-doc [data-fy-render-type="svg"] img').length === 2,
+        );
+        const after = await state();
+        expect(after).toMatchObject({
+          sameFrame: true,
+          keptConnected: true,
+          frames: 1,
+          svgs: 2,
+          errors: 0,
+          partialCode: false,
+        });
+        expect(foreign).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
 });
 
 describe('nothing at or after an unclosed opener draws while the message streams (r12 H3 R2)', () => {
@@ -317,57 +321,53 @@ describe('nothing at or after an unclosed opener draws while the message streams
     { name: 'open block in a quote, lone CR', lines: quoted(HTML), closer: `> ${TICKS}`, eol: '\r' },
   ];
 
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`keeps the iframe count at 0 until the closer (${name}, ${scheme})`, async () => {
-        const { tab, close, foreign } = await open(name, scheme);
-        try {
-          const show = async (text: string) => {
-            await tab.evaluate(
-              text => (window as unknown as { fyStream: (text: string) => void }).fyStream(text),
-              text,
-            );
-            await tab.waitForTimeout(400);
-            return await tab.evaluate(() => {
-              const doc = document.querySelector('.dh-doc') as HTMLElement;
-              return {
-                frames: doc.querySelectorAll('iframe').length,
-                blocks: doc.querySelectorAll('[data-fy-render-type]').length,
-                images: doc.querySelectorAll('[data-fy-render-type] img').length,
-                errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
-                code: doc.querySelectorAll('.code-block').length,
-              };
-            });
-          };
-          const measured: Record<string, unknown> = {};
-          for (const variant of VARIANTS) {
-            const eol = variant.eol ?? '\n';
-            const before = await show(['Here is the plan:', '', ...variant.lines].join(eol));
-            measured[variant.name] = before;
-            expect({ variant: variant.name, ...before }).toMatchObject({
-              variant: variant.name,
-              frames: 0,
-              blocks: 0,
-              images: 0,
-              errors: 0,
-            });
-            expect(before.code).toBeGreaterThan(0);
-            if (variant.closer === null) continue;
-            // The closer arrives: it is a block now.
-            const after = await show(['Here is the plan:', '', ...variant.lines, variant.closer].join(eol));
-            expect({ variant: variant.name, blocks: after.blocks, errors: after.errors }).toEqual({
-              variant: variant.name,
-              blocks: 1,
-              errors: 0,
-            });
-            expect(after.frames + after.images).toBe(1);
-          }
-          if (process.env.FY_MEASURE !== undefined) console.log(JSON.stringify(measured));
-          expect(foreign).toEqual([]);
-        } finally {
-          await close();
+  for (const { name, scheme } of CELLS)
+    it(`keeps the iframe count at 0 until the closer (${name}, ${scheme})`, async () => {
+      const { tab, close, foreign } = await open(name, scheme);
+      try {
+        const show = async (text: string) => {
+          await tab.evaluate(text => (window as unknown as { fyStream: (text: string) => void }).fyStream(text), text);
+          await settled(tab); // the shortest window that still fails on the old bug: the page quiet for 100 ms after the stream, then two frames
+          return await tab.evaluate(() => {
+            const doc = document.querySelector('.dh-doc') as HTMLElement;
+            return {
+              frames: doc.querySelectorAll('iframe').length,
+              blocks: doc.querySelectorAll('[data-fy-render-type]').length,
+              images: doc.querySelectorAll('[data-fy-render-type] img').length,
+              errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
+              code: doc.querySelectorAll('.code-block').length,
+            };
+          });
+        };
+        const measured: Record<string, unknown> = {};
+        for (const variant of VARIANTS) {
+          const eol = variant.eol ?? '\n';
+          const before = await show(['Here is the plan:', '', ...variant.lines].join(eol));
+          measured[variant.name] = before;
+          expect({ variant: variant.name, ...before }).toMatchObject({
+            variant: variant.name,
+            frames: 0,
+            blocks: 0,
+            images: 0,
+            errors: 0,
+          });
+          expect(before.code).toBeGreaterThan(0);
+          if (variant.closer === null) continue;
+          // The closer arrives: it is a block now.
+          const after = await show(['Here is the plan:', '', ...variant.lines, variant.closer].join(eol));
+          expect({ variant: variant.name, blocks: after.blocks, errors: after.errors }).toEqual({
+            variant: variant.name,
+            blocks: 1,
+            errors: 0,
+          });
+          expect(after.frames + after.images).toBe(1);
         }
-      }, 60_000);
+        if (process.env.FY_MEASURE !== undefined) console.log(JSON.stringify(measured));
+        expect(foreign).toEqual([]);
+      } finally {
+        await close();
+      }
+    }, 60_000);
 });
 
 describe('a closing delimiter that is the last line of a message still arriving does not run the partial body (r12 H3 R4)', () => {
@@ -386,66 +386,65 @@ describe('a closing delimiter that is the last line of a message still arriving 
     { name: 'quoted', lines: HTML(`${TICKS}fy-render`).map(line => `> ${line}`), closer: `> ${TICKS}` },
   ];
 
-  for (const { name } of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`keeps the iframe count at 0 while the closer is the last line, then draws it (${name}, ${scheme})`, async () => {
-        const { tab, close, foreign } = await open(name, scheme);
-        try {
-          const show = async (text: string, busy: boolean) => {
-            await tab.evaluate(
-              ([text, busy]) =>
-                (window as unknown as { fyStream: (text: string, busy: boolean) => void }).fyStream(
-                  text as string,
-                  busy as boolean,
-                ),
-              [text, busy] as const,
-            );
-            await tab.waitForTimeout(400);
-            return await tab.evaluate(() => {
-              const doc = document.querySelector('.dh-doc') as HTMLElement;
-              return {
-                frames: doc.querySelectorAll('iframe').length,
-                blocks: doc.querySelectorAll('[data-fy-render-type]').length,
-                errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
-                code: [...doc.querySelectorAll('.code-block code')].some(code =>
-                  (code.textContent ?? '').includes('<script>1</script>'),
-                ),
-              };
-            });
-          };
-          for (const cut of CUTS) {
-            const head = ['Here is the plan:', '', ...cut.lines];
-            const at = await show([...head, cut.closer].join('\n'), true);
-            // The next token turns the line into content: still nothing runs.
-            const next = await show([...head, `${cut.closer}js`].join('\n'), true);
-            // The line ends: it was a closer, and the block draws.
-            const ended = await show([...head, `${cut.closer}\n`].join('\n'), true);
-            // The same text as a FINAL message (not arriving) is drawn as it always was.
-            const final = await show([...head, cut.closer].join('\n'), false);
-            if (process.env.FY_MEASURE !== undefined)
-              console.log(JSON.stringify({ cut: cut.name, at, next, ended, final }));
-            expect({ cut: cut.name, ...at }).toMatchObject({
-              cut: cut.name,
-              frames: 0,
-              blocks: 0,
-              errors: 0,
-              code: true,
-            });
-            expect({ cut: cut.name, ...next }).toMatchObject({ cut: cut.name, frames: 0, blocks: 0, errors: 0 });
-            expect({ cut: cut.name, frames: ended.frames, errors: ended.errors }).toEqual({
-              cut: cut.name,
-              frames: 1,
-              errors: 0,
-            });
-            expect({ cut: cut.name, frames: final.frames, errors: final.errors }).toEqual({
-              cut: cut.name,
-              frames: 1,
-              errors: 0,
-            });
-          }
-          expect(foreign).toEqual([]);
-        } finally {
-          await close();
+  for (const { name, scheme } of CELLS)
+    it(`keeps the iframe count at 0 while the closer is the last line, then draws it (${name}, ${scheme})`, async () => {
+      const { tab, close, foreign } = await open(name, scheme);
+      try {
+        const show = async (text: string, busy: boolean) => {
+          await tab.evaluate(
+            ([text, busy]) =>
+              (window as unknown as { fyStream: (text: string, busy: boolean) => void }).fyStream(
+                text as string,
+                busy as boolean,
+              ),
+            [text, busy] as const,
+          );
+          await settled(tab); // the shortest window that still fails on the old bug: the page quiet for 100 ms after the stream, then two frames
+          return await tab.evaluate(() => {
+            const doc = document.querySelector('.dh-doc') as HTMLElement;
+            return {
+              frames: doc.querySelectorAll('iframe').length,
+              blocks: doc.querySelectorAll('[data-fy-render-type]').length,
+              errors: doc.querySelectorAll('.dh-error, [data-dh-missing]').length,
+              code: [...doc.querySelectorAll('.code-block code')].some(code =>
+                (code.textContent ?? '').includes('<script>1</script>'),
+              ),
+            };
+          });
+        };
+        for (const cut of CUTS) {
+          const head = ['Here is the plan:', '', ...cut.lines];
+          const at = await show([...head, cut.closer].join('\n'), true);
+          // The next token turns the line into content: still nothing runs.
+          const next = await show([...head, `${cut.closer}js`].join('\n'), true);
+          // The line ends: it was a closer, and the block draws.
+          const ended = await show([...head, `${cut.closer}\n`].join('\n'), true);
+          // The same text as a FINAL message (not arriving) is drawn as it always was.
+          const final = await show([...head, cut.closer].join('\n'), false);
+          if (process.env.FY_MEASURE !== undefined)
+            console.log(JSON.stringify({ cut: cut.name, at, next, ended, final }));
+          expect({ cut: cut.name, ...at }).toMatchObject({
+            cut: cut.name,
+            frames: 0,
+            blocks: 0,
+            errors: 0,
+            code: true,
+          });
+          expect({ cut: cut.name, ...next }).toMatchObject({ cut: cut.name, frames: 0, blocks: 0, errors: 0 });
+          expect({ cut: cut.name, frames: ended.frames, errors: ended.errors }).toEqual({
+            cut: cut.name,
+            frames: 1,
+            errors: 0,
+          });
+          expect({ cut: cut.name, frames: final.frames, errors: final.errors }).toEqual({
+            cut: cut.name,
+            frames: 1,
+            errors: 0,
+          });
         }
-      }, 90_000);
+        expect(foreign).toEqual([]);
+      } finally {
+        await close();
+      }
+    }, 90_000);
 });

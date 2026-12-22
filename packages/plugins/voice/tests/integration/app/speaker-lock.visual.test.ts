@@ -8,7 +8,26 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
+const asStudio = (schemes: readonly ('light' | 'dark')[]) => schemes.map(scheme => `studio-${scheme}` as const);
 
 setDefaultTimeout(60_000);
 
@@ -64,8 +83,8 @@ interface Fake {
 type Hear = (patch: Record<string, unknown>) => void;
 
 describe('Speaker lock on the page', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of ['studio-light', 'studio-dark'] as const) {
+  for (const viewport of sampledEntries(VIEWPORTS)) {
+    for (const theme of asStudio(schemesAt(VIEWPORTS, viewport))) {
       const open = async (view: 'panel' | 'settings') => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -93,7 +112,7 @@ describe('Speaker lock on the page', () => {
         (await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake)) as Fake;
       const shot = async (tab: Tab, name: string) => {
         if (shotsDir === '') return;
-        await tab.waitForTimeout(300); // the bubble fades in over 120 ms: shoot it settled
+        await settled(tab); // the bubble fades in over 120 ms: shoot it settled
         await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-${name}.png`) });
       };
       const fits = async (tab: Tab) => {

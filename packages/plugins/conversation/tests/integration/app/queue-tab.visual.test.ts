@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -77,7 +77,7 @@ const open = async (variant: (typeof VARIANTS)[number], query: string) => {
   tab.setDefaultTimeout(8_000);
   await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}${query}`);
   await tab.waitForSelector('[data-queue-page]');
-  await tab.waitForTimeout(150);
+  await settled(tab);
   return { tab, close: async () => await context.close() };
 };
 

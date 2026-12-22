@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ALL_PALETTE_IDS, sceneBuilder, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
+import { ALL_PALETTE_IDS, cells, sceneBuilder, sharedChromium, textContrast } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -68,9 +68,22 @@ const PROBES = {
   otherLabel: `${GROUP} label:not(:has(:checked)) .fy-cc__title`,
 } as const;
 
+/**
+ * The default run draws ONE palette in light and in dark (the look grid is the nightly run's, FY_VISUAL_GRID=full: every palette in
+ * both modes). The page is one width, so `cells()` keeps the first desktop-dark row and the nearest light one.
+ */
+const SAMPLE = cells(
+  ALL_PALETTE_IDS.flatMap(palette =>
+    (['light', 'dark'] as const).map(mode => ({ palette, width: 1_280, scheme: mode })),
+  ),
+  { sample: ['palette'] },
+);
+const SAMPLED_MODES = (['light', 'dark'] as const).filter(mode => SAMPLE.some(cell => cell.scheme === mode));
+const palettesOf = (mode: 'light' | 'dark') => SAMPLE.filter(cell => cell.scheme === mode).map(cell => cell.palette);
+
 describe("Voice's What to read under Neo", () => {
-  for (const mode of ['light', 'dark'] as const) {
-    for (const palette of ALL_PALETTE_IDS) {
+  for (const mode of SAMPLED_MODES) {
+    for (const palette of palettesOf(mode)) {
       it(`${palette}-${mode}: the chosen and unchosen cards reach 4.5:1`, async () => {
         const context = await browser.newContext({ viewport: { width: 1_280, height: 900 }, colorScheme: mode });
         const origin = server?.url.origin ?? '';

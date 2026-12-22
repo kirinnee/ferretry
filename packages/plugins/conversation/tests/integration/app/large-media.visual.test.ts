@@ -24,8 +24,26 @@ import { ApiError, errorResponse, type ApiResponse } from '@ferretry/kernel/cont
 import { answerRecords } from '@ferretry/kernel/session';
 import { bareMediaName, mediaAnswer, MEDIA_CHUNK_BYTES, mediaTypeOf } from '@ferretry/core-ferrets/contract';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import { findFfmpeg, noiseWebm, THREE_MIB, toneWav } from './support/large-media-assets.ts';
+
+/**
+ * THE SAMPLE. The default run draws ONE phone-light and ONE desktop-dark cell (every STATE below runs in both); the nightly
+ * grid (FY_VISUAL_GRID=full) draws every width in both schemes.
+ */
+type Sized = number | { readonly width: number } | { readonly viewport: { readonly width: number } };
+const widthOf = (entry: Sized): number =>
+  typeof entry === 'number' ? entry : 'width' in entry ? entry.width : entry.viewport.width;
+const sampleGrid = (entries: readonly Sized[]) =>
+  cells(entries.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: widthOf(entry), scheme }))));
+const sampledEntries = <Entry extends Sized>(entries: readonly Entry[]): readonly Entry[] => {
+  const picked = sampleGrid(entries);
+  return entries.filter(entry => picked.some(cell => cell.width === widthOf(entry)));
+};
+const schemesAt = (entries: readonly Sized[], entry: Sized): readonly ('light' | 'dark')[] =>
+  sampleGrid(entries)
+    .filter(cell => cell.width === widthOf(entry))
+    .map(cell => cell.scheme);
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_LARGE_MEDIA_SHOTS_DIR ?? '';
@@ -191,7 +209,7 @@ const open = async (
 };
 
 /** Waits for the player (or the row) the block settles on. */
-const settled = async (tab: Page): Promise<'player' | 'row'> => {
+const mediaOutcome = async (tab: Page): Promise<'player' | 'row'> => {
   await tab.waitForSelector(
     '[data-fy-render-media="audio"], [data-fy-render-media="video"], [data-fy-render-fallback]',
     {
@@ -230,13 +248,13 @@ const playAndSeek = async (tab: Page, selector: string) =>
   }, selector);
 
 describe('a media file over the JSON read, in a real browser', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, viewport))
       it(`plays a 3 MiB recording and seeks in it (${viewport.name}, ${scheme})`, async () => {
         const { tab, close } = await open('type=audio&src=media:song.wav', viewport, scheme);
         try {
           expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-          expect(await settled(tab)).toBe('player');
+          expect(await mediaOutcome(tab)).toBe('player');
           const read = await playAndSeek(tab, '[data-fy-render-media="audio"]');
           measured.push({
             case: `audio-${viewport.name}-${scheme}`,
@@ -264,8 +282,8 @@ describe('a media file over the JSON read, in a real browser', () => {
         }
       });
 
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of sampledEntries(VIEWPORTS))
+    for (const scheme of schemesAt(VIEWPORTS, viewport))
       it(`plays a 3 MiB video and seeks in it (${viewport.name}, ${scheme})`, async () => {
         if (webm === undefined) {
           console.warn('large-media: no Playwright ffmpeg on this machine; the video case did not run');
@@ -274,7 +292,7 @@ describe('a media file over the JSON read, in a real browser', () => {
         const { tab, close } = await open('type=video&src=media:clip.webm', viewport, scheme);
         try {
           expect(webm.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-          expect(await settled(tab)).toBe('player');
+          expect(await mediaOutcome(tab)).toBe('player');
           const read = await playAndSeek(tab, '[data-fy-render-media="video"]');
           measured.push({
             case: `video-${viewport.name}-${scheme}`,
@@ -305,7 +323,7 @@ describe('a media file over the JSON read, in a real browser', () => {
           if (shotsDir !== '') {
             // Chromium hides a paused video's controls a moment after the pointer leaves; the shot shows them.
             await tab.hover('video');
-            await tab.waitForTimeout(400);
+            await settled(tab);
             await tab.screenshot({ path: join(shotsDir, `video-${viewport.name}-${scheme}.png`) });
           }
         } finally {
@@ -316,7 +334,7 @@ describe('a media file over the JSON read, in a real browser', () => {
   it('still shows the 1 MB row for a working-tree file of the same size', async () => {
     const { tab, close } = await open('type=audio&src=@tree-clip.wav', VIEWPORTS[0], 'light');
     try {
-      expect(await settled(tab)).toBe('row');
+      expect(await mediaOutcome(tab)).toBe('row');
       const text = await tab.locator('[data-fy-render-fallback]').innerText();
       expect(text).toContain('larger than the 1 MB a workspace file can be shown at');
       expect(requests.filter(call => call.route === MEDIA)).toHaveLength(0);
