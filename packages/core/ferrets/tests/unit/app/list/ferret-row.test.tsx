@@ -200,3 +200,28 @@ describe('the pin button and the sub-ferret chevron', () => {
     expect(mounted.container.querySelector('.fy-sbar__children [data-test-kid]')).not.toBeNull();
   });
 });
+
+describe('a helper under its starter', () => {
+  const drawHelper = async (ferret: FerretSummary, helperOf?: string): Promise<Element> => {
+    mounted = await mount(
+      <ul>
+        <FerretRow active={false} daemon="alpha" ferret={ferret} {...(helperOf === undefined ? {} : { helperOf })} />
+      </ul>,
+    );
+    return must(mounted.container.querySelector(`[data-sbar-session="${ferret.id}"]`), 'the row');
+  };
+
+  it('says "helper of <name>" in words, and "auto helper of <name>" for an auto ferret', async () => {
+    const person = await drawHelper(ferretSummary('h1', { mode: 'interactive' }), 'Ship the pack graph');
+    expect(person.querySelector('[data-sbar-helper-of]')?.textContent).toBe('helper of Ship the pack graph');
+    await mounted?.unmount();
+
+    const auto = await drawHelper(ferretSummary('h2', { mode: 'auto' }), 'Ship the pack graph');
+    expect(auto.querySelector('[data-sbar-helper-of]')?.textContent).toBe('auto helper of Ship the pack graph');
+  });
+
+  it('says nothing for a ferret that is not nested under another', async () => {
+    const row = await drawHelper(ferretSummary('lead'));
+    expect(row.querySelector('[data-sbar-helper-of]')).toBeNull();
+  });
+});

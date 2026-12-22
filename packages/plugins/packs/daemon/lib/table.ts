@@ -14,6 +14,7 @@ import { type Instant, InstantSchema, instantFromEpochMs } from '@ferretry/std';
 import {
   PACK_ENDED_WINDOW_MS,
   PACK_LAST_LINE_MAX,
+  type PackAncestorRow,
   type PackRow,
   type PackRowState,
   type PackTable,
@@ -70,6 +71,30 @@ function packDepths(byId: ReadonlyMap<string, FerretSummary>, rootId: string): M
 }
 
 const isEnded = (ferret: FerretSummary): boolean => ferret.state === 'stopped';
+
+/**
+ * The ferrets ABOVE `rootId`: its parent, that one's parent, and so on up to the first ferret nobody started, oldest
+ * first. The walk stops at a parent no longer held (purged) and at a loop (no daemon writes one, but the visited set
+ * makes a malformed record end the walk instead of ending the daemon). `mayShow` is asked of each, nearest first, and the
+ * chain is cut at the first refusal, so what is returned is always one unbroken line down to the asked ferret.
+ */
+export function packAncestors(
+  ferrets: readonly FerretSummary[],
+  root: FerretSummary,
+  mayShow: (id: string) => boolean = () => true,
+): readonly FerretSummary[] {
+  const byId = ferretsById(ferrets);
+  const seen = new Set<string>([root.id.trim()]);
+  const up: FerretSummary[] = [];
+  for (let id = parentOf(root); id !== undefined && !seen.has(id); ) {
+    const ferret = byId.get(id);
+    if (ferret === undefined || !mayShow(id)) break;
+    seen.add(id);
+    up.push(ferret);
+    id = parentOf(ferret);
+  }
+  return up.reverse();
+}
 
 /**
  * The ferrets to list: every live one, and every one that ended inside `windowMs`, in tree order (a ferret, then its
@@ -263,6 +288,11 @@ export interface PackTableReads {
    * {@link SPEND_HIDDEN_WHY}. Absent, every member is readable (a person's table).
    */
   mayReadSpend?(ferret: string): boolean;
+  /**
+   * Whether the CALLER may see this ferret ABOVE the asked one at all (the same lineage test that let it ask for the pack).
+   * A refusal cuts the line of ancestors there. Absent, every ancestor is shown (a person's table).
+   */
+  mayShowAbove?(ferret: string): boolean;
   readonly nowMs: number;
   readonly endedWindowMs?: number;
 }
@@ -308,7 +338,18 @@ export async function readPackTable(
   reads: PackTableReads,
   limits: PackTableLimits = PACK_TABLE_LIMITS,
 ): Promise<PackTable> {
-  const { members, sitreps } = await readPackFacts(reads, limits);
+  const facts = await readPackFacts(reads, limits);
+  // The ferrets above the asked one are read like the rest but come LAST, so every bound below serves the pack first.
+  const above = packAncestors(reads.ferrets, reads.root, reads.mayShowAbove);
+  const aboveSitreps = await mapBounded(above, limits.concurrency, async ferret => {
+    try {
+      return await reads.sitrep(ferret.id);
+    } catch {
+      return undefined;
+    }
+  });
+  const members: readonly PackMember[] = [...facts.members, ...above.map(ferret => ({ ferret, depth: 0 }))];
+  const sitreps = [...facts.sitreps, ...aboveSitreps];
   const models = await mapBounded(members, limits.concurrency, async ({ ferret }) => {
     try {
       return await reads.model?.(ferret.id);
@@ -335,7 +376,8 @@ export async function readPackTable(
   );
   let remaining = limits.textBytes;
   const candidates = members.map((member, index) => {
-    if (!eligible.has(index)) return undefined;
+    // What a ferret above said is not shown: only names, ids, states and figures, like the rest of what a caller may see of it.
+    if (!eligible.has(index) || index >= facts.members.length) return undefined;
     const candidate = newestLine(member.ferret, sitreps[index]?.lines ?? []);
     if (candidate === undefined) return undefined;
     const bytes = new TextEncoder().encode(candidate.text).length;
@@ -344,7 +386,7 @@ export async function readPackTable(
     return candidate;
   });
   const lasts = await excerpts(candidates, reads.redact);
-  const [self, ...rows] = members.map(({ ferret, depth }, index) => {
+  const built = members.map(({ ferret, depth }, index) => {
     const lines = sitreps[index]?.lines ?? [];
     const state = packRowState(ferret.state, sitreps[index]?.blockers ?? 0);
     const parent = parentOf(ferret);
@@ -371,11 +413,22 @@ export async function readPackTable(
       ...(reads.figures === undefined ? {} : (measured ?? unreadWhy(limits.excerptRows))),
     };
   });
+  const [self, ...rest] = built;
+  const rows = rest.slice(0, facts.members.length - 1);
+  // A ferret above names its own parent only when that parent is in the line too: the oldest one the caller may see must not
+  // leak the id of one it may not.
+  const shownAbove = new Set<string>(above.map(ferret => ferret.id));
+  const ancestors = rest.slice(facts.members.length - 1).map(({ depth: _depth, parent, ...row }, index) => ({
+    ...row,
+    ...(parent !== undefined && shownAbove.has(parent) ? { parent } : {}),
+    above: above.length - index,
+  })) as PackAncestorRow[];
   return {
     root: { id: reads.root.id, name: reads.root.name },
     at: instantFromEpochMs(reads.nowMs),
     endedWindowMs: reads.endedWindowMs ?? PACK_ENDED_WINDOW_MS,
     ...(self === undefined ? {} : { self }),
+    ...(ancestors.length === 0 ? {} : { ancestors }),
     rows: rows as PackRow[],
   };
 }

@@ -49,8 +49,12 @@ export class TimeAnalyzer {
 
   constructor(private readonly deps: TimeAnalyzerDeps) {}
 
-  async analyze(root: FerretId, window: TimeWindow): Promise<TimeAnalysis> {
-    return await this.gated(async () => await this.#analyze(root, window));
+  async analyze(
+    root: FerretId,
+    window: TimeWindow,
+    options: { readonly breakdown?: boolean } = {},
+  ): Promise<TimeAnalysis> {
+    return await this.gated(async () => await this.#analyze(root, window, options.breakdown === true));
   }
 
   /** The one gate Time and Pack share: at most {@link CONTEXT_LIMITS}.analyses answers of either at once, one more is told it is busy. */
@@ -69,7 +73,7 @@ export class TimeAnalyzer {
     }
   }
 
-  async #analyze(root: FerretId, window: TimeWindow): Promise<TimeAnalysis> {
+  async #analyze(root: FerretId, window: TimeWindow, breakdown: boolean): Promise<TimeAnalysis> {
     const summary = await this.deps.get(root);
     if (summary === undefined) {
       this.deps.cache.remove(root);
@@ -94,6 +98,7 @@ export class TimeAnalyzer {
       helpers,
       now,
       window,
+      breakdown,
       status: advanced.status,
       note: advanced.note,
       cost,
