@@ -12,6 +12,7 @@ import {
   type MetricChartPoint,
   useDataView,
 } from '@ferretry/app/ui';
+import { ChartBox } from './analytics-cool.tsx';
 import { isTrend, trendChartModel } from './analytics-trend-points.ts';
 import { durationAxisTicks, formatAxisDuration } from './analytics-overview.ts';
 import {
@@ -43,7 +44,7 @@ const ADDITIVE_METRICS: ReadonlySet<AnalyticsMetric> = new Set<AnalyticsMetric>(
 ]);
 
 /** The most slices a donut draws: past this, the smallest fold into "other N" (the table under it lists every group). */
-export const QUERY_DONUT_MAX_SLICES = 6;
+const QUERY_DONUT_MAX_SLICES = 6;
 
 /** What a group states: its whole value, else the lower bound of the sessions that did; `null` when none did. */
 const figureOf = (measure: AnalyticsMeasure): number | null =>
@@ -114,21 +115,23 @@ function QueryDonut({
     };
   });
   return (
-    <DonutChart
-      centre={{
-        value: drawn.reduce((sum, part) => sum + (figureOf(part.measure) ?? 0), 0),
-        label: ANALYTICS_METRIC_LABELS[metric],
-      }}
-      format={value => `${partial ? '≥ ' : ''}${formatMetricMeasure(metric, { value, known: 1, total: 1 })}`}
-      hideTitle
-      note={
-        partial
-          ? 'Some sessions are unknown, so a group is at least what is shown; a group with no figure is listed and left out of the ring.'
-          : undefined
-      }
-      slices={slices}
-      title={ANALYTICS_METRIC_LABELS[metric]}
-    />
+    <ChartBox>
+      <DonutChart
+        centre={{
+          value: drawn.reduce((sum, part) => sum + (figureOf(part.measure) ?? 0), 0),
+          label: ANALYTICS_METRIC_LABELS[metric],
+        }}
+        format={value => `${partial ? '≥ ' : ''}${formatMetricMeasure(metric, { value, known: 1, total: 1 })}`}
+        hideTitle
+        note={
+          partial
+            ? 'Some sessions are unknown, so a group is at least what is shown; a group with no figure is listed and left out of the ring.'
+            : undefined
+        }
+        slices={slices}
+        title={ANALYTICS_METRIC_LABELS[metric]}
+      />
+    </ChartBox>
   );
 }
 

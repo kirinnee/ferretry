@@ -132,7 +132,7 @@ export function SideBySide({ rows }: { readonly rows: readonly OverviewRow[] }) 
   return (
     <section
       aria-labelledby="analytics-side-by-side"
-      className="kt-panel grid min-w-0 content-start gap-sm px-md py-md"
+      className="kt-panel grid min-w-0 content-start gap-sm px-md py-md [container-type:inline-size]"
       data-analytics-side-by-side=""
     >
       <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
