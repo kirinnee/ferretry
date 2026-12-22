@@ -276,7 +276,7 @@ describe('the Time page with the flame chart', () => {
     await pause(20);
     expect(client.calls.at(-1)?.query?.breakdown).toBe('1');
     expect(view.container.querySelector('[data-flame-whole]')?.textContent).toBe(
-      'Added up covers the whole time, not the part you zoomed to.',
+      'Added up covers the whole time, not the part you zoomed to. Failures are in In order.',
     );
     expect(view.container.querySelector('[data-flame-axis]')?.textContent).toBe('All of it');
     expect(

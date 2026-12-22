@@ -91,6 +91,16 @@ describe('Time flame chart', () => {
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           ).toBe(0);
+          // the chart fills its box: the drawing is as wide as the box it sits in (it was drawn at a fixed 640 once)
+          const gaps = await page.evaluate(() =>
+            [...document.querySelectorAll('[data-flame]')].map(box =>
+              Math.abs(
+                box.getBoundingClientRect().width - (box.querySelector('svg')?.getBoundingClientRect().width ?? 0),
+              ),
+            ),
+          );
+          expect(gaps.length).toBeGreaterThan(0);
+          for (const gap of gaps) expect(gap).toBeLessThan(2);
           await tall(run, page, `pack-${String(width)}-${look.name}-added`);
           expect(run.errors).toEqual([]);
         }));

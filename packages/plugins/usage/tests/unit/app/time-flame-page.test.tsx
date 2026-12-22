@@ -163,7 +163,7 @@ describe('the flame chart on its page: the way back', () => {
   it('in order: a crumb goes to the turn it names, Escape goes up one step, and the tapped bar keeps its focus and its words', async () => {
     timeHow.write('order');
     const { view, container } = await open(() => timeAnalysis());
-    const ci = callOf(container, /^Waiting for CI/);
+    const ci = callOf(container, /^gh/);
     await interact(() => ci.focus());
     await interact(() => ci.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     await clock.wait(600);
@@ -171,8 +171,8 @@ describe('the flame chart on its page: the way back', () => {
     expect(zoomed[0]).toBe('All');
     expect(zoomed).toContain('Turn 5');
     // the bar that was tapped is still the focused one, and its readout is on screen
-    expect(focusedLabel()).toMatch(/^Waiting for CI/);
-    expect(container.querySelector('[data-flame-readout]')?.textContent).toMatch(/Waiting for CI/);
+    expect(focusedLabel()).toMatch(/^gh/);
+    expect(container.querySelector('[data-flame-readout]')?.textContent).toMatch(/^gh/);
     // a parent is told by its whole time, not by the part in view as if it were all of it
     const turn = [...container.querySelectorAll<HTMLElement>('[data-frame]')].find(node =>
       /^Turn 5/.test(node.getAttribute('aria-label') ?? ''),
@@ -191,7 +191,7 @@ describe('the flame chart on its page: the way back', () => {
         ?.getAttribute('aria-label'),
     ).toMatch(/total 29 min/);
     // Escape from the turn goes to all of it
-    const bar = callOf(container, /^Waiting for CI/);
+    const bar = callOf(container, /^gh/);
     await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await clock.wait(600);
     expect(crumbsOf(container)).toEqual([]);
@@ -201,10 +201,10 @@ describe('the flame chart on its page: the way back', () => {
   it('in order: Escape from a call goes up past a parent that is as wide as the call', async () => {
     timeHow.write('order');
     const { view, container } = await open(() => timeAnalysis());
-    await tap(callOf(container, /^Waiting for CI/));
+    await tap(callOf(container, /^gh/));
     const before = crumbsOf(container).length;
     expect(before).toBeGreaterThan(2);
-    const bar = callOf(container, /^Waiting for CI/);
+    const bar = callOf(container, /^gh/);
     await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await clock.wait(600);
     expect(crumbsOf(container)).toEqual(['All', 'Turn 5']);
@@ -383,6 +383,9 @@ describe('the flame chart on its page: what the reader is told', () => {
   it('tells the colours in a key, lists the marked cuts in words, and shades neighbours of a row differently', async () => {
     timeHow.write('order');
     const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-kind="you"]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
     const key = [...container.querySelectorAll('[data-flame-key] li')].map(item => item.textContent);
     expect(key).toContain('Waiting for CI');
     expect(container.querySelector('[data-flame-marks]')?.textContent).toMatch(/Marked: .*waiting for you/);
