@@ -13,7 +13,7 @@ import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-co
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { ok } from '@ferretry/std';
+import { type Instant, ok } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { type CommandInsights, type ContextAnalysis } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
@@ -84,8 +84,8 @@ async function boot() {
       state: 'stopped',
       login: 'work',
       cause: { kind: 'completed' },
-      createdAt: session.createdAt,
-      stateAt: NOW,
+      createdAt: session.createdAt as Instant,
+      stateAt: NOW as Instant,
       ...('parent' in session ? { parent: ferretId(session.parent) } : {}),
     });
   const conversation = {
