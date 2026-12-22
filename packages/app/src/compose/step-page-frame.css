@@ -219,7 +219,7 @@
     inset-inline: 0;
     padding: 8px 0;
     position: absolute;
-    text-align: end;
+    text-align: start;
   }
   .fy-spf__footer .fy-spf__button {
     line-height: 1.25;
