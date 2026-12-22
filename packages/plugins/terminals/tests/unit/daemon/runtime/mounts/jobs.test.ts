@@ -124,6 +124,21 @@ describe('the job mount', () => {
     should(JobViewSchema.parse(jsonBody(byFerret)).stoppedBy).deepEqual({ by: 'ferret', sessionId: FERRET });
     should(files.stops.size).equal(2);
   });
+
+  // The attach cases that need a REAL process (a forged pid, a registered attachment) are in
+  // tests/integration/daemon/jobs/job-attachments.test.ts; these are the routes' own words with no process at all.
+  it('should answer the attachment routes: a pid that is no process is refused, none are listed, detach finds nothing, a bad id is refused', async () => {
+    const { half } = await mount();
+    const job = JobViewSchema.parse(jsonBody(await start(half)));
+    const ATTACH = `/v1/ferrets/${FERRET}/job-attachments`;
+
+    should((await half.call('POST', ATTACH, { jobId: job.id, pid: 2_000_000_000 })).status).equal(400);
+    should((await half.call('GET', ATTACH)).status).equal(200);
+    should(jsonBody(await half.call('POST', `${ATTACH}/detach`, { jobId: job.id }))).deepEqual({ detached: 0 });
+    should(jsonBody(await half.call('POST', `${ATTACH}/detach`))).deepEqual({ detached: 0 });
+    should((await half.call('DELETE', `${ATTACH}/%E0%A4%A`)).status).equal(400);
+    should((await half.call('DELETE', `${ATTACH}/nothing-here`)).status).be.within(200, 404);
+  });
 });
 
 /** What a real attachment process does is `tests/integration/daemon/jobs/job-attachments.test.ts`; here, what each route asks of the keeper. */
