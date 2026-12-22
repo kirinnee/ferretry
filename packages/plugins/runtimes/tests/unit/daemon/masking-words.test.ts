@@ -234,3 +234,26 @@ describe('a pair across two arguments is withheld whole in both views', () => {
     should(line).not.containEql('p1abcdefgh');
   });
 });
+
+describe('the settings entries and the Resolved view read every run as hidden', () => {
+  // A launch flag made of words is readable under the flag reading only; an entry value is not a launch flag.
+  it('hides a flag-shaped value held under a plain name', () => {
+    // Arrange
+    const value = '--allow-dangerously-skip-permissions';
+    const parsed = model({ settings: { base: { harness: 'claude', file: 'base.json' } } }, ['settings/base']);
+    const body = { note: value };
+
+    // Act
+    const entries = JSON.stringify(
+      componentCatalog(parsed, { ...FACTS, settingsBodies: { base: body } })
+        .kinds.flatMap(group => group.components)
+        .find(component => component.reference === 'settings/base')?.content,
+    );
+    const result = resolveProfile({ model: parsed, profile: 'p', harness: 'claude', settingsBodies: { base: body } });
+    if (!result.ok) throw new Error('expected a resolution');
+
+    // Assert
+    should(entries).not.containEql(value);
+    should(JSON.stringify(resolvedEntries(result.resolved))).not.containEql(value);
+  });
+});

@@ -308,3 +308,20 @@ describe('credentialEnvironmentView keeps every name the old logins rule hid hid
     should(JSON.stringify(actual)).containEql('plan');
   });
 });
+
+// masking-walk: a name that ends in a separator is read by its last non-empty part; a token glued behind a dollar sign and letters.
+describe('credentialEnvironmentView reads a trailing separator and a glued token form', () => {
+  it('hides OPENAI_KEY_ and a dollar sign followed by letters and a token', () => {
+    // Arrange
+    const glued = '$abcghp_0123456789abcdefghijklmnopqrstuvwxyz';
+    const env = { OPENAI_KEY_: '84719302', ANTHROPIC_KEYS__: '84719302', GLUED: glued, MODE: 'plan' };
+
+    // Act
+    const actual = credentialEnvironmentView(login({ harness: 'claude', env }), PRESETS, new Set());
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('84719302');
+    should(JSON.stringify(actual)).not.containEql('ghp_0123');
+    should(JSON.stringify(actual)).containEql('plan');
+  });
+});

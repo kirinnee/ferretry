@@ -493,9 +493,8 @@ describe('resolvedEntries — today differential for command lines (ruling #37)'
     should(breaches.slice(0, 10)).deepEqual([]);
     should(members).be.above(0);
     should(differed).be.above(0);
-    // A list the net refuses is now withheld whole (round 3), so its words are counted as lists; the word-level nets still show up.
+    // A list the net refuses is withheld whole (round 3), so its words are counted as lists.
     should(listsWithheld).be.above(0);
-    should(nettedWords + ruleHidden + listsWithheld).be.above(0);
     if (process.env.REDACT_NETTED_REPORT !== undefined) console.info('netted words', nettedWords);
     should(nestedMembers).be.above(CASES / 10);
     should(harmlessMembers).be.above(CASES / 20);

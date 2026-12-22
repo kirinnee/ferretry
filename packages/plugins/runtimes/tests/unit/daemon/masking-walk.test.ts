@@ -10,6 +10,7 @@
  *     and is not in the ledger below with its reason: a new place must say why it needs its own rule.
  * One file is left out of the scan on purpose: `packages/core/kernel/host/config/shown-text.ts`. The kernel read mask has its own
  * cutter and is routed through the rule by its own change, which registers it here; until then it is not walked.
+ * `shownWords` counts as asking the rule only in a file that imports `command-line.ts`: the name is also std's cutter and an unrelated helper.
  * What it does NOT catch: a new file or a new row that shows a value and asks no rule at all, and a new row in a registered
  * file whose field is not planted here. Contrast values (a model name, a path, a hash, a plain id) stay readable.
  *
@@ -138,6 +139,27 @@ const PLACES: readonly Place[] = [
           ...FACTS,
           settingsBodies: { s: { permissions: { defaultMode: value } } },
         }).runtimes.find(runtime => runtime.name === 'claude-default')?.fixedLayer?.overridden ?? [];
+      return JSON.stringify(rows);
+    },
+  },
+  {
+    file: `${SERVICE}/catalog.ts`,
+    name: 'the fixed-layer overridden FLAG row',
+    kinds: ['run'],
+    shown: ({ value }) => {
+      const parsed = parseAccountModel({
+        version: 1,
+        credentials: { 'claude-a': { harness: 'claude', store: 'ferretry' } },
+        components: { settings: { s: { harness: 'claude', flags: ['--permission-mode', value] } } },
+        profiles: { tuned: { layers: ['settings/s'] } },
+        runtimes: { 'claude-default': { credential: 'claude-a', profile: 'tuned' } },
+      });
+      const rows =
+        runtimeCatalog(parsed, { ...FACTS, settingsBodies: {} }).runtimes.find(
+          runtime => runtime.name === 'claude-default',
+        )?.fixedLayer?.overridden ?? [];
+      // A planted flag row must exist, or this place proves nothing.
+      if (rows.length === 0) throw new Error('the overridden flag row was not produced');
       return JSON.stringify(rows);
     },
   },
