@@ -65,6 +65,8 @@ export interface FeedAwarePollOptions<Event = unknown> {
   readonly feed?: LiveFeedSignal<Event>;
   readonly environment?: FeedAwarePollEnvironment;
   readonly settleMs?: number;
+  /** `false`: the caller has just read, so the first read here is the first tick's. */
+  readonly immediate?: false;
 }
 
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
@@ -160,7 +162,8 @@ export const startFeedAwarePoll = <Event = unknown>(options: FeedAwarePollOption
       }),
     );
 
-  readNow();
+  if (options.immediate === false) arm();
+  else readNow();
   return () => {
     stopped = true;
     if (timer !== undefined) environment.clearTimeout(timer);

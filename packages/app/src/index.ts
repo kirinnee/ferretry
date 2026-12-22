@@ -154,6 +154,10 @@ export {
   whileVisible,
 } from './poll/feed-aware-poll.ts';
 
+// ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
+export { type Action, useAction } from './hooks/use-action.ts';
+export { type Read, useRead } from './hooks/use-read.ts';
+
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
 export { LAYOUTS_PLUGIN } from './layout/daemon-layout.ts';

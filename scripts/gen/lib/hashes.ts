@@ -37,6 +37,13 @@ interface ZodLike {
 const isZod = (value: unknown): value is ZodLike =>
   typeof value === 'object' && value !== null && '_zod' in (value as object);
 
+/** A plugin's `endpoints({ … })`: its rows count as a member route's schemas do. */
+const isEndpointTable = (value: unknown): boolean => {
+  if (typeof value !== 'object' || value === null) return false;
+  const rows = Object.values(value);
+  return rows.length > 0 && rows.every(row => (row as { kind?: unknown } | null)?.kind === 'endpoint');
+};
+
 type ToJsonSchema = (schema: unknown, options: Record<string, unknown>) => unknown;
 
 /** zod's `toJSONSchema`, from the copy the kernel resolves (the workspace uses Bun's isolated linker). */
@@ -90,7 +97,7 @@ export async function surfaceOf(_ws: Workspace, subsystem: LoadedSubsystem, toJs
       else if (typeof value === 'object' && value !== null && 'kind' in value) {
         const kind = (value as { kind: unknown }).kind;
         if (kind === 'event' || kind === 'hook' || kind === 'port') schemas[name] = stable(value);
-      }
+      } else if (isEndpointTable(value)) schemas[name] = stable(value);
     }
   }
   return {
