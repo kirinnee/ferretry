@@ -68,8 +68,8 @@ afterAll(async () => {
 });
 
 const LOOKS = [
-  { style: 'studio', palette: 'studio' },
   { style: 'genz', palette: 'vaporwave' },
+  { style: 'studio', palette: 'studio' },
 ] as const;
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
@@ -166,49 +166,51 @@ const STATES: readonly State[] = [
   },
 ];
 
-for (const look of LOOKS) {
-  for (const { scheme, ...viewport } of cells(
-    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
-  )) {
-    describe(`fork: ${look.style} ${viewport.name} ${scheme}`, () => {
-      for (const state of STATES) {
-        it(state.name, async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-            colorScheme: scheme,
-            reducedMotion: 'reduce',
-          });
-          try {
-            const origin = server?.url.origin ?? '';
-            await context.route('**/*', async route =>
-              new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-            );
-            const page = await context.newPage();
-            page.setDefaultTimeout(8_000);
-            await page.goto(
-              `${origin}/?theme=${look.palette}-${scheme}&motion=reduced&${state.query}${viewport.phone ? '&compact=1' : ''}`,
-            );
-            await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
-            await page.waitForSelector(state.name === 'menu' ? '[data-ferret-actions-menu]' : '[data-fork-form]');
-            await page.evaluate(async () => await document.fonts.ready);
-            await state.act?.(page);
-            await settled(page);
-            await state.check(page, viewport.phone);
-            if (shotsDir !== '')
-              await page.screenshot({
-                path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
-                fullPage: true,
-              });
-            const misses = await roundSafeMisses(page);
-            expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-          } finally {
-            await context.close();
-          }
+// The look grid is sampled with the width and scheme; the riskiest look (genz) is listed first.
+for (const { scheme, look, ...viewport } of cells(
+  LOOKS.flatMap(look =>
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme, look }))),
+  ),
+  { sample: ['look'] },
+)) {
+  describe(`fork: ${look.style} ${viewport.name} ${scheme}`, () => {
+    for (const state of STATES) {
+      it(state.name, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
         });
-      }
-    });
-  }
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const page = await context.newPage();
+          page.setDefaultTimeout(8_000);
+          await page.goto(
+            `${origin}/?theme=${look.palette}-${scheme}&motion=reduced&${state.query}${viewport.phone ? '&compact=1' : ''}`,
+          );
+          await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
+          await page.waitForSelector(state.name === 'menu' ? '[data-ferret-actions-menu]' : '[data-fork-form]');
+          await page.evaluate(async () => await document.fonts.ready);
+          await state.act?.(page);
+          await settled(page);
+          await state.check(page, viewport.phone);
+          if (shotsDir !== '')
+            await page.screenshot({
+              path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
+              fullPage: true,
+            });
+          const misses = await roundSafeMisses(page);
+          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  });
 }

@@ -63,7 +63,7 @@ afterAll(async () => {
 });
 
 describe('the cut-off turn line', () => {
-  for (const { scheme: mode, width: width } of cells(
+  for (const { scheme: mode, width } of cells(
     ([390, 1_440] as const).flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ width: entry, scheme }))),
   ))
     for (const [rounding, family] of Object.entries(ROUNDING))

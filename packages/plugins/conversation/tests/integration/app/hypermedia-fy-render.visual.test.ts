@@ -93,11 +93,7 @@ const VIEWPORTS = [
 ] as const;
 
 /** The default run draws ONE phone-light and ONE desktop-dark cell; every state (the describes below) runs in both. */
-const CELLS = cells(
-  VIEWPORTS.flatMap(entry =>
-    (['light', 'dark'] as const).map(scheme => ({ name: entry.name, width: entry.viewport.width, scheme })),
-  ),
-);
+const CELLS = cells(VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))));
 
 const open = async (
   name: (typeof VIEWPORTS)[number]['name'],

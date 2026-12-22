@@ -31,7 +31,7 @@ afterAll(() => {
   server?.stop(true);
 });
 
-for (const { theme, width: width } of cells(
+for (const { theme, width } of cells(
   [390, 1280].flatMap(entry =>
     (['light', 'dark'] as const).map(scheme => ({ width: entry, scheme, theme: `studio-${scheme}` as const })),
   ),
