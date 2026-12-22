@@ -193,8 +193,8 @@ export function DefaultsSummary({
       </p>
     );
   return (
-    <section className="fy-end__list" data-end-list="defaults" aria-label="Set for you">
-      <h2 className="fy-end__heading">Set for you</h2>
+    <section className="fy-end__list" data-end-list="defaults" aria-label="Change any time">
+      <h2 className="fy-end__heading">Change any time</h2>
       <ul className="fy-end__rows">
         {rows.map(step => (
           <Row
