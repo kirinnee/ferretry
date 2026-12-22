@@ -198,7 +198,7 @@ export function filterSummary(filter: TreeFilter): string {
   return `Filter: ${parts.join(' · ')}`;
 }
 
-export type RowKind = 'group' | 'node' | 'more' | 'not-told' | 'program' | 'in-kind';
+type RowKind = 'group' | 'node' | 'more' | 'not-told' | 'program' | 'in-kind';
 
 export interface TreeRow {
   /** What a row is remembered by while it is open (unique in its table). */
@@ -490,6 +490,7 @@ export function programTable(
   const kindsCpu = sum(tree.groups.map(group => group.cpuMs));
   // One base for the table: all the time programs had alone, or all the processor time of the kinds (what no program was told for too).
   const total = order === 'time' ? sum(ranked.map(([, acc]) => key(acc))) : kindsCpu;
+  const NONE = { ownFrac: 0, waitFrac: 0 };
   const bar = (item: One): Pick<TreeRow, 'ownFrac' | 'waitFrac'> => ({ ownFrac: part(key(item), total), waitFrac: 0 });
   const rows: TreeRow[] = [];
   for (const [word, acc] of ranked) {
@@ -510,8 +511,8 @@ export function programTable(
       memory: memoryText(acc.peak),
       runs: String(acc.runs),
       cpuMs: acc.cpu,
-      ...bar(acc),
-      sharePct: pct(part(key(acc), total)),
+      ...(rest && order === 'time' ? NONE : bar(acc)),
+      sharePct: rest && order === 'time' ? '–' : pct(part(key(acc), total)), // no "itself" by time: no percent, no bar
     });
     if (!isOpen) continue;
     const kinds = [...acc.kinds].sort((a, b) => key(b[1]) - key(a[1]) || a[0].localeCompare(b[0]));
@@ -529,8 +530,8 @@ export function programTable(
         memory: memoryText(kind.peak),
         runs: String(kind.runs),
         cpuMs: kind.cpu,
-        ...bar(kind),
-        sharePct: pct(part(key(kind), total)),
+        ...(rest && order === 'time' ? NONE : bar(kind)),
+        sharePct: rest && order === 'time' ? '–' : pct(part(key(kind), total)),
       });
   }
   const told = match === undefined ? sum(tree.groups.map(notTold)) : 0;

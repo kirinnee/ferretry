@@ -685,7 +685,8 @@ describe('the table of programs', () => {
     expect(nbsp(nix.cpu)).toBe('38 s');
     expect(nix.memory).toBe('380 MB');
     expect(nix.runs).toBe('12');
-    expect(row(rows, 'word:short')).toMatchObject({ own: '–' }); // the meter's own words have no time of their own
+    expect(row(rows, 'word:short')).toMatchObject({ own: '–', sharePct: '–', ownFrac: 0 }); // no itself by time: no percent, no bar, never "0%"
+    expect(row(programTable(TREE, 'cpu', new Set()), 'word:short').sharePct).not.toBe('–'); // by processor it has a share
     const told = rows.at(-1) as TreeRow;
     expect(told).toMatchObject({ kind: 'not-told', label: 'Not told apart', own: '–' });
     expect(nbsp(told.cpu)).toBe('1.7 min'); // 23 s in type checks and 79 s in tests
