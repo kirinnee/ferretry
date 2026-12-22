@@ -2,8 +2,10 @@
 # Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
 
 2 packages/plugins/terminals/daemon/adapters/cgroups/disk-scheduler.ts::whole-read  # today: whole file read
-3 packages/plugins/terminals/daemon/adapters/cgroups/fleet-memory.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/plugins/terminals/daemon/adapters/cgroups/fleet-memory.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/terminals/daemon/adapters/cgroups/fleet-memory.ts::whole-read  # today: whole file read
+2 packages/plugins/terminals/daemon/adapters/cgroups/leftover-slices.ts::walk  # the runtime folder of ferret-slice drop-ins (grows with ended ferrets until the reaper empties it, five per tick) and one slice's own cgroup folder (a few entries)
+1 packages/plugins/terminals/daemon/adapters/cgroups/leftover-slices.ts::whole-read  # one kernel `cgroup.events` file (two lines)
 1 packages/plugins/terminals/daemon/adapters/cgroups/host-facts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/terminals/daemon/adapters/cgroups/host-facts.ts::whole-read  # today: whole file read
 1 packages/plugins/terminals/daemon/adapters/cgroups/service-weights.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)

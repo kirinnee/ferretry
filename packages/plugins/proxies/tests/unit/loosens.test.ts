@@ -30,10 +30,14 @@ describe('proxies.yaml loosens', () => {
   });
 
   test('other credentials on an existing proxy are held; a new proxy with credentials is held once', () => {
-    const other = { ...base.pool.us1!, password: '${secret:PROXY_US2_PASS}' };
+    const other = { ...base.pool.us1!, password: '${secret:PROXY_POOL_US2_PASS}' };
     expect(held(withPool({ us1: other }))).toEqual(['the proxy "us1" now signs in with other secrets']);
     expect(
-      held(withPool({ eu1: { ...base.pool.eu1!, username: '${secret:PROXY_A}', password: '${secret:PROXY_B}' } })),
+      held(
+        withPool({
+          eu1: { ...base.pool.eu1!, username: '${secret:PROXY_POOL_A}', password: '${secret:PROXY_POOL_B}' },
+        }),
+      ),
     ).toEqual(['the proxy "eu1" now signs in with other secrets']);
   });
 

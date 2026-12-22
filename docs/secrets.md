@@ -1922,6 +1922,8 @@ Copy to another machine…** does the same from the other end. Either way a pers
 name — each row says where that machine's configuration uses it, and whether the receiving machine
 already holds one (it is **kept**: a copy only adds, never replaces) — and the sending machine asks for a
 **passkey for that copy**.
+
+**Today a copy to another machine works only through the API** (`POST /v1/secrets/imports`, `POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`): 5.0 has no "Copy to another machine…" panel and no `fy` verb for it yet. A panel and a verb are a named follow-up, not a promise; read the panel and "Copy secrets from…" wording in this section as the design.
 Secrets never travel as a side effect of copying configuration. The one exception is the keys of the **API-key
 logins** being cloned, which are named in the preview and follow in the same sealed copy — see
 [Sign-ins are not copied; API keys are](#sign-ins-are-not-copied-api-keys-are).
@@ -2026,18 +2028,26 @@ plan older than the update. A report that writes nothing answers `recorded: 0`.
 The browser holds a session to both machines, so it carries messages between them — and it is
 structurally unable to read what it carries.
 
-1. **The receiving machine opens an import** (`POST /v1/secrets/imports`): a one-time X25519 key pair,
-   an id and a five-minute expiry. It signs the public half with its own **daemon identity** — the
-   Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. The private half
+1. **The receiving machine opens an import** (`POST /v1/secrets/imports`, body `{ sourceDaemonId, names }`):
+   a one-time X25519 key pair, an id and a five-minute expiry. It signs the WHOLE offer — the public half, the
+   expiry, the **source machine's daemon id, the scope (`machine`) and the exact names, in order** — with its own **daemon
+   identity**, the Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. One live offer is
+   therefore good for one source and one selection and for nothing else. The private half
    stays in that daemon's memory and nowhere else; a restart forgets it.
 2. **The sending machine seals the chosen values** (`POST /v1/secrets/exports/:importId`). It checks the
-   offer's signature, that the key hashes to the daemon id the offer names, the expiry, and that it is
-   not being asked to copy to itself. Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
+   offer's signature, that the key hashes to the daemon id the offer names, the expiry, that it is not being
+   asked to copy to itself, that the offer names THIS machine as its source and that the names asked for are exactly
+   the offer's. An offer opened for another source or another selection is refused `offer_invalid`. **One offer seals
+   once**: before sealing, the source durably claims the import in a separate authenticated seal in its vault document,
+   so a second request is refused `import_spent` even after a source restart. It retains at most 64 claims through each
+   offer's acceptance window (expiry plus the source's 60-second clock allowance), prunes only expired claims and
+   refuses new ones when full. The claim rechecks expiry after waiting for the vault's write turn and before writing.
+   Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
    with the import id) → AES-256-GCM, with both daemon ids, the import id, the expiry and the names as
    authenticated data. It answers that bundle and nothing else.
 3. **The receiving machine opens it once** (`POST /v1/secrets/imports/:importId`) and files the values in
    its own store. The import is spent by the first attempt, success or not, so a replayed, tampered,
-   re-pointed or late bundle is refused and no bundle can be tried twice against the same key. It checks
+   re-pointed, re-selected or late bundle is refused and no bundle can be tried twice against the same key. It checks
    that every value fits before writing any: a half-copied set is worse than none. **A copy only adds**: a name it
    already holds is never written, and the answer says which names were `imported` (new here, filed at `filedAt`) and
    which were `kept`.
@@ -2826,8 +2836,10 @@ could not apply. The write it gets is **create-only**, and nothing wider:
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
   (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
+  Proxies declares it too, for `PROXY_POOL_<NAME>_USER` / `PROXY_POOL_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
+  effect (never replacing an existing write). Its prefix-restricted grant has no take-back or stored-value comparison member. Removing a proxy keeps the credentials unless the owner explicitly selects their deletion through the existing Secrets route ([proxies.md](proxies.md)).
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
-  this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
+  this caller's own, reads nothing out and records `import-take-back`. This existing import-only grant is not handed to prefix-restricted filing callers such as Proxies. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
   and `fetchMinted` answer minted names only, so MCP can add and take back such a key and never read or place it.
 - **The write is recorded as the caller's** in the mint ledger (as any plugin's `put`), with ids and a write nonce, never a
@@ -3011,6 +3023,31 @@ admin:ssh_signing_key, read:user, user:email` (`GITHUB_TOKEN_SCOPES`): `admin:` 
 asked (the check requires at least these, never at most), and GitHub gives no way to narrow a classic token to some repositories.
 The 401 note lives in the daemon's memory: after a restart it returns on the first call GitHub refuses.
 
+### A Git account is shown in Accounts and stored where it was (W4-5: `accounts`, `git-accounts`)
+
+Accounts' list is **one list of everything Ferretry signs in with**, so each connected Git account appears in it as a read-only
+item tagged "Git": its token ("token connected, scopes …"), each project's SSH key (public line, fingerprint, registered or being
+repaired) and its signing key. **Storage did not move**: the token and the private keys stay sealed where they were
+(`state/git-accounts/tokens.json`, `keys.json`), under the same vault key, in a holder that `use` and `${secret:NAME}` still cannot reach.
+Moving the seals would add no protection and would put the push path at risk.
+
+- **The seam is a read-only hook.** Accounts OFFERS `accounts.git-view` (key `git`, `takers: ['git-accounts']`); Git accounts is the one
+  plugin that answers it, with the facts `GET /v1/git-accounts` and `GET /v1/git-accounts/project-keys` already answer. Accounts
+  reads it through `GET /v1/accounts/git-accounts` (the owner's view: `secrets.use`, person only; a ferret is refused) and parses
+  the answer with a **strict schema** (`accounts/contract/git-view.ts`): fixed field names, and every text field refuses what a token
+  (`ghp_…`, `github_pat_…`) or a private key (`-----BEGIN … PRIVATE KEY`) looks like. A provider that answers anything else is
+  refused, not passed on. Git accounts builds the answer into a new object, so a field added to its record later is never carried across by accident.
+- **No new holder.** Accounts holds no token and no private key, a ferret gets nothing it did not get at launch, the audit is unchanged
+  (a read), and Git accounts off answers `available: false`, which the screen never draws as "no Git accounts".
+- **Governance is the project link.** The item shows "Used by projects linked to this account" in place of the account switch: a ferret
+  uses a Git account only inside a project linked to it and only through git and gh. No new switch semantics.
+- **Archive is not offered** for a Git item: it would hide the account from every linked project and silently break their pushes. The
+  disabled button says so. Search matches the login, name, host and project names; the item appears under All only.
+- **Reconnect, remove, backup and signing stay Git accounts' own routes and gates**, reached from the item by one link to Settings ›
+  GitHub accounts.
+
+**GAP.** If the owner later wants the two sealed files merged into Accounts' document, that is a follow-up with an upgrade step; this piece does not do it.
+
 ## A project's SSH key (B3, per project since P7: `git-accounts`)
 
 **Each project has its own SSH key on each Git account it uses, made by Ferretry, and removed with the project.** A ferret
@@ -3122,6 +3159,68 @@ same OS user can connect to it (the folder is `0700` and the socket `0600`, so n
 
 **GAP — SAML single sign-on.** An organisation that enforces SSO needs the key authorised once on GitHub before a push
 to its repositories works; Ferretry cannot do that for the person. Each project has its own key, so it is one click per project on such an organisation (the key list at `github.com/settings/keys` has an "Authorize" button beside each). The account and project screens say so: "Ferretry made a key for this project on @login. On SAML-SSO orgs, authorise it once."
+
+## An SSH key for any server (W3-3b: `accounts`)
+
+**The owner adds (or Ferretry makes) an SSH key for a server; a ferret can `ssh deploy@box` and it works, and the private key never
+leaves the machine's agent.** The kind is `ssh-key` (an account of its own: no password, 2FA keys or sign-ins ride on it, and a merge
+that would join one with a note, recovery codes or another key is refused in words).
+
+- **The key.** Pasted into a write-only box (an unencrypted OpenSSH or PEM private key) or **made here** (ed25519, made in the
+  daemon). It is **sealed** with the account's other secrets (`ssh.seal`, role `SSH`, a masked-output role like any other). The
+  public key and its fingerprint are shown and copyable; there is no route, command or log that returns the private half. It reaches
+  exactly two places: `ssh-keygen -y -f /dev/stdin` (to derive a pasted public key, on stdin) and the daemon's own
+  agent, over a connected descriptor authenticated against the exact spawned pid (Linux `SO_PEERCRED`, Darwin `LOCAL_PEERPID`).
+  Replacing the pathname cannot redirect that established channel. Never a file, argument, environment variable or log line.
+- **Servers.** `user@host[:port]` (a DNS name or an IPv4 address; port 22 is written as none) and the server's **pinned host key**.
+  The owner presses "Look at its host key" (the daemon runs `ssh-keyscan` and shows each type with its fingerprint), compares a
+  fingerprint with one they trust, and presses the one that matches: the daemon scans again and pins **only the key with that
+  fingerprint**. **A ferret never pins a host key, never adds a server and never trusts on first use**: every one of these routes
+  is a person's (`owned`), and a server with no pinned key is not usable.
+- **Delivery, "through the machine".** A ferret's launch gets an `ssh` shim first on its `PATH` (the `gh` shim's pattern: a static
+  `sh` script that runs `fy ssh-plan -- "$@"` and then the real `ssh` with the plan's words). The daemon decides from the ferret's
+  own credential. For a destination that is a **pinned server of an account the ferret may use**, the real `ssh` runs as
+  `ssh -F none -o IdentitiesOnly=yes -o IdentityAgent=<that grant's socket> -o IdentityFile=<public key file> -o
+StrictHostKeyChecking=yes -o UserKnownHostsFile=<the server's pinned file> -o GlobalKnownHostsFile=none -o PasswordAuthentication=no
+-o ForwardAgent=no -l <user> [-p <port>] …`. Any **other** host runs plain `ssh` with the ferret's own arguments and **no Ferretry
+  identity**, so a password prompt keeps today's proved-prompt request. A pinned-server connection accepts only a small set of options
+  (`-p -l -4 -6 -q -v -T -t -n -x -C -N -s` and `-o` for `ConnectTimeout`, `ServerAliveInterval`, `ServerAliveCountMax`,
+  `BatchMode`, `LogLevel`); anything else (`-J`, `-F`, `-i`, `ProxyCommand`, `-L`…) is refused in words, because it could send the identity
+  somewhere the owner did not pin.
+- **The account switch governs use.** **Ask first** raises one just-in-time request (`accounts.ssh-grant:<ferret>:<server>`; ids and
+  `user@host` only, never the account or the key); the owner's **Yes** lasts until the ferret stops, 8 hours at most, for **that one
+  server**; the ask approves nothing by itself, and the answer carries the revision the request showed so one that moved grants
+  nothing. **Never** and **archived** refuse in words **without asking**. No passkey is needed to use (the key is already sealed in
+  the machine's agent). Owner routes: `GET /v1/ssh-grants`, `POST /v1/ssh-grants/:ask/answer`; the plan is `POST /v1/ssh-plan`
+  (a ferret's, outside `/v1/accounts` because every write there is a person's).
+- **Agents.** One foreground OpenSSH agent per owner-approved (ferret, account, server) grant, in a fresh daemon-created
+  `0700` directory. Only the daemon chooses the path. The daemon sends the standard ADD_ID_CONSTRAINED message with
+  the pinned host keys, one user and destination, and a lifetime no longer than the grant. OpenSSH 8.9 or newer is required;
+  an agent that rejects the destination extension fails closed, with no unconstrained fallback. The exact child is killed
+  at expiry, ferret stop, archive, deletion, key/server/pin changes, explicit switch change and daemon stop.
+  A file reload refuses new grants from its start and stages Never until the old agent's exit is confirmed after TERM,
+  socket unlink and KILL (250 ms grace); each retirement settles or the 2-second deadline passes before Never publishes.
+  `accounts.ssh-agent-exit-unconfirmed` records incomplete cutoffs with account, server, ferret, pid and separate exit/socket
+  confirmation flags, without subprocess output. Only confirmed exit guarantees an
+  in-flight signature cannot finish after publication; a rejected or failed reload restores grants under the effective policy.
+- **Consent.** SSH keys are Ask first / Never only. A website's automatic permission never skips the SSH grant. Website
+  sign-ins cannot be added to SSH-key accounts; even an inherited automatic website rule still requires an SSH yes.
+- **Audit.** `accounts.ssh-plan-issued` records a plan, never a successful SSH connection. The agent records
+  `accounts.ssh-agent-started` after constrained loading and `accounts.ssh-agent-ended` at teardown, with account,
+  server, ferret, reason and the number of successful signatures (zero means never signed; `unknown` when the installed
+  agent's debug marker cannot establish the count). Raw debug output is drained in memory, never written, logged or audited.
+  A peer mismatch refuses before the Vault opens and records `accounts.ssh-agent-refused` with names only.
+
+**GAP — same UID.** while a grant lives, a same-user process can reach that grant's agent socket and get signatures for the ONE approved destination only; it cannot extract the key or sign for another host.
+
+The owner-only directory prevents access by other UIDs; it does not isolate a ferret running as the daemon's UID.
+The OpenSSH restriction binds the server's pinned host key and user, rather than an independently proved DNS name or TCP port:
+servers intentionally sharing that host key cannot be distinguished by the agent alone. The shim still pins the configured host/port.
+Interactive SSH is preserved: the ferret runs the real ssh, and the audit never claims the remote command succeeded.
+
+**GAP — the host-key look can be intercepted.** `ssh-keyscan` runs from this machine; an attacker on the path between the machine and
+the server shows the attacker's key to the daemon too. The owner's defence is to compare the fingerprint with one from a trusted
+source (the server's console, a provider's page) before pressing it, and the screen says so.
 
 ## A Git account's GPG signing key (G8: `git-accounts`)
 

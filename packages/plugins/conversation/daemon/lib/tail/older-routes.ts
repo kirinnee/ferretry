@@ -17,7 +17,16 @@ import {
 } from '@ferretry/kernel/contract';
 import type { TailOlderWhy } from '@ferretry/core-ferrets/contract';
 import { pacedMask } from '../../seams/paced-mask.ts';
-import { afterOf, aroundOf, olderOf, type OlderDeps, type StoredMasks, wholeOf } from './older.ts';
+import {
+  afterOf,
+  aroundOf,
+  olderOf,
+  type OlderDeps,
+  searchOf,
+  type SearchWho,
+  type StoredMasks,
+  wholeOf,
+} from './older.ts';
 
 type Call = Parameters<RouteHandler>[0];
 
@@ -47,6 +56,9 @@ const IDENTITY = /^[0-9a-f]{16}$/u;
 const MAX_ROWS = 50;
 const MAX_AROUND = 25;
 const MAX_ID = 512;
+/** The longest words a search takes: the host's own bound. */
+const MAX_QUERY = 200;
+const WHO: ReadonlySet<string> = new Set<SearchWho>(['me', 'agent', 'all']);
 
 const invalid = (message: string): ApiError => new ApiError(400, message, 'invalid_query');
 
@@ -79,6 +91,7 @@ export function olderRoutes({ reads, redaction, exists }: OlderRoutesDeps): {
   readonly rows: RouteHandler;
   readonly row: RouteHandler;
   readonly around: RouteHandler;
+  readonly search: RouteHandler;
 } {
   const known = async (call: Call): Promise<string> => {
     const decoded = decodeParameter(call.params.get('ferretId') ?? '');
@@ -137,16 +150,49 @@ export function olderRoutes({ reads, redaction, exists }: OlderRoutesDeps): {
       return jsonResponse(answer.value);
     },
     around: async call => {
+      const recordId = idQuery(call, 'recordId');
+      const placed = ['identity', 'offset'].filter(name => queryValue(call.request, name) !== undefined);
+      if (recordId !== undefined && placed.length > 0)
+        throw invalid(`give a "recordId" or a place ("identity" and "offset"), not both: got ${placed.join(' and ')}`);
+      const before = wholeQuery(call, 'before', 1, MAX_AROUND, 10);
+      const after = wholeQuery(call, 'after', 0, MAX_AROUND, 10);
+      if (recordId !== undefined) {
+        const ferret = await known(call);
+        const answer = await masking(masks => aroundOf(reads, ferret, { recordId, before, after }, masks));
+        if (!answer.ok) throw failed(answer);
+        return jsonResponse(answer.value);
+      }
       const identity = queryValue(call.request, 'identity') ?? '';
       if (!IDENTITY.test(identity))
         throw invalid('query parameter "identity" must be a file identity, 16 hex characters');
       if (queryValue(call.request, 'offset') === undefined)
         throw invalid('query parameter "offset" is the byte a line starts at');
       const offset = wholeQuery(call, 'offset', 0, Number.MAX_SAFE_INTEGER, 0);
-      const before = wholeQuery(call, 'before', 1, MAX_AROUND, 10);
-      const after = wholeQuery(call, 'after', 0, MAX_AROUND, 10);
       const ferret = await known(call);
       const answer = await masking(masks => aroundOf(reads, ferret, { identity, offset, before, after }, masks));
+      if (!answer.ok) throw failed(answer);
+      return jsonResponse(answer.value);
+    },
+    // read-scoped: none — the route only parses the query and delegates to searchOf, which masks every row before it matches
+    search: async call => {
+      const q = queryValue(call.request, 'q') ?? '';
+      if (q.trim() === '' || q.length > MAX_QUERY)
+        throw invalid(`query parameter "q" must be the words to find, 1 to ${MAX_QUERY} characters`);
+      const who = queryValue(call.request, 'who') ?? 'all';
+      if (!WHO.has(who)) throw invalid('query parameter "who" must be "me", "agent" or "all"');
+      const tools = queryValue(call.request, 'tools') ?? 'false';
+      if (tools !== 'true' && tools !== 'false') throw invalid('query parameter "tools" must be "true" or "false"');
+      const before = queryValue(call.request, 'before');
+      const at = before === undefined ? undefined : cursorOf('before', before);
+      const ferret = await known(call);
+      const answer = await masking(masks =>
+        searchOf(
+          reads,
+          ferret,
+          { q, who: who as SearchWho, tools: tools === 'true', ...(at === undefined ? {} : { before: at }) },
+          masks,
+        ),
+      );
       if (!answer.ok) throw failed(answer);
       return jsonResponse(answer.value);
     },

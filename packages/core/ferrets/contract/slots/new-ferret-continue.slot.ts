@@ -3,7 +3,7 @@ import type { ConversationSource } from '../kinds/conversation-stage.ts';
 
 /**
  * The new-ferret page's "Continue a past conversation" list: Conversation contributes it (it owns the listing of the
- * conversations this machine's harnesses hold). A pick fills the page's own form, and Create starts the ferret as usual
+ * conversations this machine's harnesses hold). A pick fills the page's own form, and Start ferret starts it as usual
  * with the conversation named, so the harness resumes it.
  */
 export const NEW_FERRET_CONTINUE_SLOT = 'ferrets.new-ferret-continue' as const;
@@ -24,7 +24,7 @@ export interface ContinuePick {
   /** The harness's own conversation id: what a start names to resume it. */
   readonly conversation: string;
   readonly source?: ConversationSource;
-  /** The folder it ran in: it fills the Folder box. */
+  /** The folder it ran in: it fills the Works in field. */
   readonly folder: string;
   /** What the row is called (its title, else what was first said). */
   readonly title: string;

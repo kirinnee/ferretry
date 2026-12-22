@@ -10,6 +10,7 @@ interface Viewport {
   readonly scale?: number;
 }
 interface Cast {
+  readonly page: Page;
   readonly session: CDPSession;
   readonly listener: (event: CaptureFrameEvent) => void;
   readonly frames: SharpSettle<CaptureFrameEvent>;
@@ -30,6 +31,10 @@ interface ScreencastPorts {
 export class Screencasts {
   private readonly casts = new Map<string, Cast>();
   private readonly epochs = new Map<string, number>();
+  /** The newest start of each page, while it is being prepared: whether somebody watched before it, and whether the last viewer left meanwhile. */
+  private readonly starting = new Map<string, { readonly watched: boolean; left: boolean }>();
+  /** Pages somebody watches whose picture could not be started again: no cast, until an ask or a newer start brings one back. */
+  private readonly lost = new Map<string, Page>();
   private readonly rearm: CastRearm;
 
   constructor(private readonly ports: ScreencastPorts) {
@@ -45,6 +50,11 @@ export class Screencasts {
     return this.casts.has(id);
   }
 
+  /** Somebody watches this page, whether or not its picture is running at the moment. */
+  watched(id: string): boolean {
+    return this.casts.has(id) || this.lost.has(id);
+  }
+
   touched(id: string): void {
     this.casts.get(id)?.frames.touched();
   }
@@ -57,9 +67,35 @@ export class Screencasts {
   }
 
   async start(page: Page, viewport: Viewport): Promise<void> {
-    const { capture } = this.ports;
     const id = this.ports.id(page);
-    await this.stop(id, false);
+    const before = this.starting.get(id);
+    // A first start that fails is its viewer's failure alone. One that was to replace a picture has somebody waiting for it.
+    const own = { watched: this.watched(id) || (before?.watched === true && !before.left), left: false };
+    this.starting.set(id, own);
+    try {
+      await this.begin(page, id, viewport);
+    } finally {
+      // Nothing to settle when a newer start has taken over: that one still needs the guard.
+      if (this.starting.get(id) === own) {
+        this.starting.delete(id);
+        if (this.casts.has(id)) this.lost.delete(id);
+        else if (own.watched && !own.left && !page.isClosed()) {
+          // Refused while somebody watches: asked for again, and the guard stays awake, also once the asks are used up, until they leave.
+          this.lost.set(id, page);
+          this.rearm.withheld(page, id, this.epochs.get(id) ?? 0);
+        } else {
+          // No cast and no viewer, however it ended: the guard it kept or woke may sleep.
+          this.lost.delete(id);
+          this.rearm.settled(id);
+          this.ports.capture.framesEnded(page);
+        }
+      }
+    }
+  }
+
+  private async begin(page: Page, id: string, viewport: Viewport): Promise<void> {
+    const { capture } = this.ports;
+    await this.end(id, false);
     const epoch = this.epochs.get(id);
     const session = await this.ports.session(page);
     const alive = () => this.epochs.get(id) === epoch && this.casts.get(id)?.session === session;
@@ -112,7 +148,7 @@ export class Screencasts {
     // The tab can close (or a newer start win) while the cast is prepared: its stop() found nothing to stop, so nothing is registered.
     if (page.isClosed()) throw new Error('The page closed before its picture started.');
     if (this.epochs.get(id) !== epoch) return;
-    const cast: Cast = { session, listener, frames };
+    const cast: Cast = { page, session, listener, frames };
     this.casts.set(id, cast);
     session.on('Page.screencastFrame', listener);
     try {
@@ -124,23 +160,36 @@ export class Screencasts {
         everyNthFrame: 1,
       });
     } catch (error) {
-      if (this.casts.get(id) === cast) await this.stop(id, false);
+      if (this.casts.get(id) === cast) await this.end(id, false);
       throw error;
     }
   }
 
-  async stop(id: string, cancelRearm = true): Promise<void> {
+  async stop(id: string): Promise<void> {
+    await this.end(id, true);
+  }
+
+  /** `left`: nobody watches the page any more. Otherwise a new cast of it follows at once, and the guard must stay awake in between. */
+  private async end(id: string, left: boolean): Promise<void> {
     this.epochs.set(id, (this.epochs.get(id) ?? 0) + 1);
     const cast = this.casts.get(id);
     this.casts.delete(id);
     cast?.frames.stop();
-    if (cancelRearm) this.rearm.settled(id);
+    if (left) {
+      const page = cast?.page ?? this.lost.get(id);
+      const starting = this.starting.get(id);
+      if (starting !== undefined) starting.left = true;
+      this.lost.delete(id);
+      this.rearm.settled(id);
+      if (page !== undefined) this.ports.capture.framesEnded(page);
+    }
     if (cast === undefined) return;
     cast.session.off('Page.screencastFrame', cast.listener);
     await cast.session.send('Page.stopScreencast').catch(() => undefined);
   }
 
   async close(): Promise<void> {
-    for (const id of this.casts.keys()) await this.stop(id);
+    // A page whose start is still being prepared too: refused after this, it would be asked for again.
+    for (const id of new Set([...this.casts.keys(), ...this.lost.keys(), ...this.starting.keys()])) await this.stop(id);
   }
 }
