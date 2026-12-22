@@ -104,11 +104,8 @@ export class SeenIcons {
       // Readable only after Chrome reported a qualifying response and counted bytes for it: a body of unknown size is never asked for.
       if (candidate.answered && candidate.decoded > 0) {
         candidate.phase = 'finished';
-        try {
-          this.finished?.();
-        } catch {
-          // A wake-up only.
-        }
+        // A throw is caught by the listener wrapper above: it is a wake-up only.
+        this.finished?.();
       } else this.#candidates.delete(id);
     });
     on('Network.loadingFailed', params => this.#candidates.delete(text(params.requestId) ?? ''));
