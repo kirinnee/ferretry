@@ -341,12 +341,15 @@ describe('1b) budget saves run one at a time, and each is judged as ITS OWN call
       const m = await machineFor('limited-device');
       const limited = () => m.patch('limited-device', BETA_RAISE_BODY);
       const admin = () => m.patch('host-admin', { login: 'alpha', budget: ALPHA_DAILY_LOWER });
-      const [x, y] =
+      const answers =
         order === 'limited-device first'
           ? await Promise.all([limited(), admin()])
-          : (await Promise.all([admin(), limited()])).reverse();
-      expect(classOf(x)).toBe('refused 403 grant_device_not_granted');
-      expect(classOf(y)).toBe('applied');
+          : await Promise.all([admin(), limited()]);
+      const limitedAnswer = answers[order === 'limited-device first' ? 0 : 1];
+      const adminAnswer = answers[order === 'limited-device first' ? 1 : 0];
+      if (limitedAnswer === undefined || adminAnswer === undefined) throw new Error('a save was not answered');
+      expect(classOf(limitedAnswer)).toBe('refused 403 grant_device_not_granted');
+      expect(classOf(adminAnswer)).toBe('applied');
     });
 });
 

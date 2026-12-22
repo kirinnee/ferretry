@@ -171,4 +171,123 @@ describe('what the budget save refuses', () => {
       await expect(budgetSave(config)(request(body))).rejects.toMatchObject({ status: 400 });
     expect(sent).toEqual([]);
   });
+
+  describe('the edit says what it STARTED FROM (round 4): the route writes only when that is what is in effect now', () => {
+    const IN_EFFECT = { budgets: { work: { daily: { hard: 20 }, weekly: { hard: 100 } } }, timeZone: 'Asia/Tokyo' };
+    const conflict = async (config: BudgetSaveConfig, body: unknown) =>
+      await budgetSave(config)(request(body)).catch((cause: unknown) => cause);
+
+    test('the same entry, in another key order, is the one in effect: it is written', async () => {
+      const sent: Sent[] = [];
+      const config = port({ before: OK, after: OK, outcome: WRITTEN, value: IN_EFFECT, sent });
+      const answer = await said(config, {
+        login: 'work',
+        budget: { daily: { hard: 10 }, weekly: { hard: 100 } },
+        from: { weekly: { hard: 100 }, daily: { hard: 20 } },
+      });
+      expect(answer.outcome).toBe('applied');
+      expect(sent).toHaveLength(1);
+    });
+
+    test('another entry than the one in effect is a 409 config_conflict and nothing is written', async () => {
+      const sent: Sent[] = [];
+      const config = port({ before: OK, after: OK, outcome: WRITTEN, value: IN_EFFECT, sent });
+      expect(
+        await conflict(config, {
+          login: 'work',
+          budget: { daily: { hard: 10 } },
+          from: { daily: { hard: 20 }, weekly: { hard: 500 } },
+        }),
+      ).toMatchObject({ status: 409, code: 'config_conflict' });
+      // A login that has no entry in effect, and an edit that says it began from one.
+      expect(
+        await conflict(config, { login: 'other', budget: { daily: { hard: 10 } }, from: { daily: { hard: 20 } } }),
+      ).toMatchObject({ status: 409, code: 'config_conflict' });
+      expect(sent).toEqual([]);
+    });
+
+    test('a new login that began from nothing is written, and so is a login called "constructor" (the prototype is no entry)', async () => {
+      const sent: Sent[] = [];
+      const config = port({ before: OK, after: OK, outcome: WRITTEN, value: IN_EFFECT, sent });
+      for (const login of ['other', 'constructor'])
+        expect((await said(config, { login, budget: LOWER, from: null })).outcome).toBe('applied');
+      expect(sent).toHaveLength(2);
+    });
+
+    test('a file with nothing in effect: every login began from nothing', async () => {
+      const sent: Sent[] = [];
+      const config = port({ before: OK, after: OK, outcome: WRITTEN, value: undefined, sent });
+      expect((await said(config, { login: 'work', budget: LOWER, from: null })).outcome).toBe('applied');
+      expect(sent).toHaveLength(1);
+    });
+
+    test('the zone call says the zone it began with: another zone is a 409, the same one (or none, when none is named) is written', async () => {
+      const sent: Sent[] = [];
+      const config = port({ before: OK, after: OK, outcome: WRITTEN, value: IN_EFFECT, sent });
+      expect(await conflict(config, { timeZone: 'UTC', from: 'Europe/London' })).toMatchObject({
+        status: 409,
+        code: 'config_conflict',
+      });
+      expect(sent).toEqual([]);
+      expect((await said(config, { timeZone: 'UTC', from: 'Asia/Tokyo' })).outcome).toBe('applied');
+      const none = port({ before: OK, after: OK, outcome: WRITTEN, value: { budgets: {} }, sent });
+      expect((await said(none, { timeZone: 'UTC', from: null })).outcome).toBe('applied');
+      expect(await conflict(none, { timeZone: 'UTC', from: 'Asia/Tokyo' })).toMatchObject({ status: 409 });
+    });
+  });
+
+  describe('one budget save at a time', () => {
+    const deferred = () => {
+      let release: () => void = () => undefined;
+      const done = new Promise<void>(resolve => (release = resolve));
+      return { done, release };
+    };
+
+    test('a second save does not reach the writer before the first has finished, and each is answered', async () => {
+      const gate = deferred();
+      const order: string[] = [];
+      let calls = 0;
+      const config: BudgetSaveConfig = {
+        etag: async () => 'e',
+        file: (() => undefined) as never,
+        fileState: () => OK,
+        writeAsOwner: (async () => {
+          calls += 1;
+          const mine = calls;
+          order.push(`start ${String(mine)}`);
+          if (mine === 1) await gate.done;
+          order.push(`end ${String(mine)}`);
+          return WRITTEN;
+        }) as never,
+      };
+      const route = budgetSave(config);
+      const first = route(request({ login: 'work', budget: LOWER }));
+      const second = route(request({ login: 'other', budget: LOWER }));
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      expect(order).toEqual(['start 1']);
+      gate.release();
+      expect((await first).status).toBe(200);
+      expect((await second).status).toBe(200);
+      expect(order).toEqual(['start 1', 'end 1', 'start 2', 'end 2']);
+    });
+
+    test('a save that FAILS does not block the next one', async () => {
+      let calls = 0;
+      const config: BudgetSaveConfig = {
+        etag: async () => 'e',
+        file: (() => undefined) as never,
+        fileState: () => OK,
+        writeAsOwner: (async () => {
+          calls += 1;
+          if (calls === 1) throw new Error('the writer failed');
+          return WRITTEN;
+        }) as never,
+      };
+      const route = budgetSave(config);
+      const first = route(request({ login: 'work', budget: LOWER })).catch((cause: unknown) => cause);
+      const second = route(request({ login: 'other', budget: LOWER }));
+      expect(await first).toBeInstanceOf(Error);
+      expect((await second).status).toBe(200);
+    });
+  });
 });
