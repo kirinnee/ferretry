@@ -200,4 +200,36 @@ describe('McpFerretsBehind names only ferrets that are proved behind', () => {
     should(w.hooks.reads).equal(after);
     should(named(w.events)).eql([]);
   });
+
+  it('should not name a ferret that holds the server when its commit hook was lost: the sweep promotes before it announces', async () => {
+    const w = world();
+    await w.begin('a');
+    should(await w.parts('a')).be.true();
+    // a sign-in finishes while it starts: the server stays pending
+    w.feature.signInFinished('linear');
+    await settle();
+    // it comes up, but the commit hook never ran (nothing calls committed)
+    w.live.set('a', { state: 'working', handle: '%a-up', at: new Date(w.clock.nowMs() + 1).toISOString() });
+    await w.sweeps(5);
+    should(named(w.events)).eql([]);
+  });
+
+  it('should keep the server pending when a ferret relaunched during the read, and name it once the launch is stable', async () => {
+    const w = world();
+    w.sign(false);
+    await w.begin('a');
+    await w.parts('a');
+    await w.up('a');
+    w.sign(true);
+    // it relaunches WITHOUT the server while the announcement reads its bindings: that read says nothing about the new launch
+    w.hooks.wrappedBy = async id => {
+      w.hooks.wrappedBy = undefined;
+      w.live.set(id, { state: 'working', handle: '%relaunched', at: new Date(w.clock.nowMs() + 5).toISOString() });
+    };
+    w.feature.signInFinished('linear');
+    await settle();
+    should(named(w.events)).eql([]);
+    await w.sweeps(1);
+    should(named(w.events)).eql(['a']);
+  });
 });

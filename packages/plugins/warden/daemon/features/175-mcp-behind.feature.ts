@@ -14,12 +14,7 @@ function register({ host, kernel, ferrets }: Pick<WardenContext, 'host' | 'kerne
       if (found !== undefined) return found;
       return (await ferrets.rosterComplete?.()) === true ? 'gone' : undefined;
     },
-    serverGone: async server => {
-      const connections = await host.mcp?.()?.connections();
-      if (connections === undefined) return false;
-      const connection = connections.find(one => one.component === server);
-      return connection === undefined || connection.state === 'needs-sign-in';
-    },
+    connections: async () => await host.mcp?.()?.connections(),
     store: new StateMachineMembers(kernel.state, MCP_BEHIND_REF),
     log: (event, data) => kernel.log.info(event, data),
   });

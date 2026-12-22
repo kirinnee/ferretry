@@ -12,14 +12,21 @@ function world(overrides: Partial<McpBehindPorts> = {}, saved: Rows = {}) {
       ['a', running],
       ['b', running],
     ]),
-    gone: new Set<string>(),
+    connections: new Map<string, string>([
+      ['linear', 'signed-in'],
+      ['github', 'signed-in'],
+    ]),
+    reads: 0,
     rows: saved,
     writes: 0,
     logs: [] as string[],
   };
   const ports: McpBehindPorts = {
     ferret: async id => state.ferrets.get(id),
-    serverGone: async server => state.gone.has(server),
+    connections: async () => {
+      state.reads += 1;
+      return [...state.connections].map(([component, state]) => ({ component, state }));
+    },
     store: {
       read: async () => state.rows,
       write: async rows => {
@@ -89,28 +96,74 @@ describe('McpBehind', () => {
     should(w.state.rows).eql({ b: ['linear'] });
   });
 
-  it('should drop a server that is gone or signed out, and its ferret once nothing else is missed', async () => {
+  it('should drop a server only when its connection is gone, and its ferret once nothing else is missed', async () => {
     const w = world();
     await miss(w.behind, 'linear', ['a', 'b']);
     await miss(w.behind, 'github', ['a']);
-    w.state.gone.add('github');
+    w.state.connections.delete('github');
     should(await w.behind.list()).eql([
       { ferret: 'a', servers: ['linear'] },
       { ferret: 'b', servers: ['linear'] },
     ]);
-    w.state.gone.add('linear');
+    w.state.connections.delete('linear');
     should(await w.behind.list()).eql([]);
     should(w.state.rows).eql({});
   });
 
-  it('should keep a server it cannot prove gone', async () => {
-    const w = world({
-      serverGone: async () => {
+  it('should keep a row hidden while its server needs a sign-in, and show it again after the sign-in', async () => {
+    const w = world();
+    await miss(w.behind, 'linear', ['a', 'b']);
+    await miss(w.behind, 'github', ['a']);
+    w.state.connections.set('linear', 'needs-sign-in');
+    should(await w.behind.list()).eql([{ ferret: 'a', servers: ['github'] }]);
+    should(w.state.rows).eql({ a: ['github', 'linear'], b: ['linear'] });
+    w.state.connections.set('linear', 'signed-in');
+    should(await w.behind.list()).eql([
+      { ferret: 'a', servers: ['github', 'linear'] },
+      { ferret: 'b', servers: ['linear'] },
+    ]);
+    // a restart in the window forgets nothing either
+    w.state.connections.set('linear', 'needs-sign-in');
+    should(await new McpBehind(w.ports).list()).eql([{ ferret: 'a', servers: ['github'] }]);
+    should(w.state.rows).eql({ a: ['github', 'linear'], b: ['linear'] });
+  });
+
+  it('should read the connections once for the whole list, and not at all with nothing listed', async () => {
+    const w = world();
+    should(await w.behind.list()).eql([]);
+    should(w.state.reads).equal(0);
+    await miss(w.behind, 'linear', ['a', 'b']);
+    await miss(w.behind, 'github', ['a']);
+    await w.behind.list();
+    should(w.state.reads).equal(1);
+  });
+
+  it('should drop nothing and hide nothing when the connections cannot be read', async () => {
+    for (const read of [
+      async () => undefined,
+      async () => {
         throw new Error('mcp is off');
+      },
+    ]) {
+      const w = world({ connections: read });
+      await miss(w.behind, 'linear', ['a']);
+      should(await w.behind.list()).eql([{ ferret: 'a', servers: ['linear'] }]);
+    }
+  });
+
+  it('should drop nothing and hide nothing when only the second read of a missing server fails', async () => {
+    let reads = 0;
+    const w = world({
+      connections: async () => {
+        reads += 1;
+        if (reads > 1) throw new Error('mcp is busy');
+        return [{ component: 'github', state: 'needs-sign-in' }];
       },
     });
     await miss(w.behind, 'linear', ['a']);
-    should(await w.behind.list()).eql([{ ferret: 'a', servers: ['linear'] }]);
+    await miss(w.behind, 'github', ['a']);
+    should(await w.behind.list()).eql([{ ferret: 'a', servers: ['github', 'linear'] }]);
+    should(w.state.rows).eql({ a: ['github', 'linear'] });
   });
 
   it('should keep what is listed across a daemon restart, and read the ferret again then', async () => {
@@ -201,13 +254,59 @@ describe('McpBehind', () => {
   it('should keep a row when a first read says the server is gone and the read again says it is not (a sign-in finished meanwhile)', async () => {
     let reads = 0;
     const w = world({
-      serverGone: async () => {
+      connections: async () => {
         reads += 1;
-        return reads === 1;
+        return reads === 1 ? [] : [{ component: 'linear', state: 'signed-in' }];
       },
     });
     await miss(w.behind, 'linear', ['a']);
     should(await w.behind.list()).eql([{ ferret: 'a', servers: ['linear'] }]);
     should(reads).equal(2);
+  });
+
+  it('should write nothing for an event that adds nothing, and write again what an earlier write lost', async () => {
+    let failing = true;
+    const w = world({
+      store: {
+        read: async () => ({}),
+        write: async rows => {
+          w.state.writes += 1;
+          if (failing) throw new Error('disk full');
+          w.state.rows = rows;
+        },
+      },
+    });
+    await miss(w.behind, 'linear', ['a']);
+    should(w.state.writes).equal(1);
+    await miss(w.behind, 'linear', ['a']);
+    should(w.state.writes).equal(2);
+    failing = false;
+    await miss(w.behind, 'linear', ['a']);
+    should(w.state.writes).equal(3);
+    should(w.state.rows).eql({ a: ['linear'] });
+    for (let again = 0; again < 40; again += 1) await miss(w.behind, 'linear', ['a']);
+    should(w.state.writes).equal(3);
+  });
+
+  it('should save an event that arrived before the rows could be read once they can be', async () => {
+    let readable = false;
+    const w = world({
+      store: {
+        read: async () => {
+          if (!readable) throw new Error('unreadable');
+          return {};
+        },
+        write: async rows => {
+          w.state.rows = rows;
+          w.state.writes += 1;
+        },
+      },
+    });
+    await miss(w.behind, 'linear', ['a']);
+    should(w.state.writes).equal(0);
+    readable = true;
+    await miss(w.behind, 'linear', ['a']);
+    should(w.state.rows).eql({ a: ['linear'] });
+    should(w.state.writes).equal(1);
   });
 });

@@ -164,13 +164,25 @@ describe('MCP behind in the Warden', () => {
     should(w.acts).eql([]);
   });
 
-  it('should drop a row when the server is signed out or gone', async () => {
+  it('should hide a row while the server needs a sign-in, keep it, and show it again after the sign-in', async () => {
     const w = world();
     await w.behind();
     w.connections[0] = { ...w.connections[0]!, state: 'needs-sign-in' };
     should((await w.status()).mcpOutdated).eql([]);
+    should((await w.status()).mcpOutdated).eql([]);
+    // an event while it waits (a ferret that started against the refusal) adds its row too
+    await w.behind(['auto']);
+    w.restart();
+    should((await w.status()).mcpOutdated).eql([]);
+    w.connections[0] = { ...w.connections[0]!, state: 'signed-in' };
+    should((await w.status()).mcpOutdated).eql(both);
+  });
+
+  it('should drop a row when the server is gone', async () => {
+    const w = world();
     await w.behind();
     w.connections.length = 0;
     should((await w.status()).mcpOutdated).eql([]);
+    should(w.acts).eql([]);
   });
 });

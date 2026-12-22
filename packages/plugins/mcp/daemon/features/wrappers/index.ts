@@ -167,10 +167,12 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     // Capture candidates before ANY await: even running() may return a stale launch after a replacement commits.
     const grants = wrappers.grants();
     wrappers.heal();
-    for (const [server, notice] of [...pendingBehind]) await announce(server, notice.reason).catch(() => undefined);
     const running = await keeping.running();
     // The durable receipt is the authority even if the commit hook was missed. Promotion changes the captured version.
     const affected = new Set(running.flatMap(current => promote(current)));
+    // Promote BEFORE announcing: a ferret whose commit hook missed its read already holds the server, and only its promotion
+    // shows that. Announcing first named it, and nothing ever takes a name back.
+    for (const [server, notice] of [...pendingBehind]) await announce(server, notice.reason).catch(() => undefined);
     const attempts = launches.active(kernel.clock.nowMs());
     const held = new Set(grants.map(grant => grant.ferret));
     const upstreams = new Map<string, string | undefined>();
