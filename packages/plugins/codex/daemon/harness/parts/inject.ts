@@ -1,4 +1,4 @@
-import { seconds } from '@ferretry/std';
+import { milliseconds, seconds, type Duration } from '@ferretry/std';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { HarnessProtocolSendResult } from '@ferretry/core-ferrets/contract';
 import type { HarnessPart } from './context.ts';
@@ -35,40 +35,65 @@ const historyProof = z.object({
   }),
 });
 
-/** Read the server after an ambiguous mutation; absence in the queue alone never proves non-delivery. */
+/** How long to wait between two reads of an OPENING turn, and how many reads in all (the last one is not followed by a wait). */
+const OPEN_TURN_WAIT = milliseconds(200);
+const OPEN_TURN_READS = 5;
+
+/** What a caller lends to wait between reads (the kernel clock's sleep); without one an opening turn is answered at once as unconfirmed. */
+type Pause = (delay: Duration) => Promise<void>;
+
+/**
+ * Read the server after an ambiguous mutation; absence in the queue alone never proves non-delivery.
+ *
+ * The server may start the item ITSELF while the thread is idle (measured by the P7 SIT under load: queue/start then answers
+ * "queued submission not found"). Its new turn is in the history before that turn holds its user message, so the newest turn
+ * being EMPTY means "opening, possibly ours", never "absent". With a pause the read repeats a few times until the turn holds
+ * its message (started) or is settled as someone else's; without proof it stays unconfirmed, which the Mailbox keeps as
+ * unknown under this send's key and never types again.
+ */
 async function resolveSubmission(
   thread: CodexProtocolThread<CodexEvent, CodexView>,
   submissionId: string,
   clientUserMessageId: string,
+  pause?: Pause,
 ): Promise<CodexProtocolSendResult> {
   const uncertain = { kind: 'unavailable', reason: 'unconfirmed' } as const;
-  const listed = await thread.link.request(
-    'thread/queue/list',
-    { threadId: thread.threadId, limit: MAX_QUEUED_SUBMISSIONS },
-    { timeoutMs: INJECT_TIMEOUT },
-  );
-  if (!listed.ok) return uncertain;
-  const queue = queueProof.safeParse(listed.result);
-  // Offsets race with deletions: a target can move into a page already read. Only ONE complete snapshot proves absence.
-  if (!queue.success || queue.data.nextCursor !== null || queue.data.data.length > MAX_QUEUED_SUBMISSIONS)
-    return uncertain;
-  // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
-  if (queue.data.data.some(item => item.id === submissionId)) return { kind: 'queued', submissionId };
-  // Queue first, history second: a TUI draining the item between reads must appear in the later history.
+  for (let read = 1; ; read += 1) {
+    const listed = await thread.link.request(
+      'thread/queue/list',
+      { threadId: thread.threadId, limit: MAX_QUEUED_SUBMISSIONS },
+      { timeoutMs: INJECT_TIMEOUT },
+    );
+    if (!listed.ok) return uncertain;
+    const queue = queueProof.safeParse(listed.result);
+    // Offsets race with deletions: a target can move into a page already read. Only ONE complete snapshot proves absence.
+    if (!queue.success || queue.data.nextCursor !== null || queue.data.data.length > MAX_QUEUED_SUBMISSIONS)
+      return uncertain;
+    // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
+    if (queue.data.data.some(item => item.id === submissionId)) return { kind: 'queued', submissionId };
+    // Queue first, history second: a TUI draining the item between reads must appear in the later history.
+    const turns = await readTurns(thread);
+    if (turns === undefined) return uncertain;
+    const delivered = turns.find(turn =>
+      turn.items.some(item => item.type === 'userMessage' && item.clientId === clientUserMessageId),
+    );
+    if (delivered !== undefined) return { kind: 'started', turnId: delivered.id };
+    // The newest turn with no items is one still being opened: it may be this very item, so absence is not proved.
+    if (turns.at(-1)?.items.length !== 0) return { kind: 'unavailable', reason: 'queue-not-started' };
+    if (pause === undefined || read >= OPEN_TURN_READS) return uncertain;
+    await pause(OPEN_TURN_WAIT);
+  }
+}
+
+async function readTurns(thread: CodexProtocolThread<CodexEvent, CodexView>) {
   const read = await thread.link.request(
     'thread/read',
     { threadId: thread.threadId, includeTurns: true },
     { timeoutMs: INJECT_TIMEOUT },
   );
-  if (!read.ok) return uncertain;
+  if (!read.ok) return undefined;
   const history = historyProof.safeParse(read.result);
-  if (!history.success || history.data.thread.id !== thread.threadId) return uncertain;
-  const delivered = history.data.thread.turns.find(turn =>
-    turn.items.some(item => item.type === 'userMessage' && item.clientId === clientUserMessageId),
-  );
-  return delivered === undefined
-    ? { kind: 'unavailable', reason: 'queue-not-started' }
-    : { kind: 'started', turnId: delivered.id };
+  return history.success && history.data.thread.id === thread.threadId ? history.data.thread.turns : undefined;
 }
 
 /** Both operations share the same thread owner and read its view afresh on each call. */
@@ -90,6 +115,7 @@ export async function sendProtocol(
   thread: CodexProtocolThread<CodexEvent, CodexView>,
   input: CodexProtocolSend,
   clientUserMessageId: string = crypto.randomUUID(),
+  pause?: Pause,
 ): Promise<CodexProtocolSendResult> {
   if (thread.link.state !== 'ready') return { kind: 'unavailable', reason: 'link-down' };
   const view = threadView(thread.view(), thread.threadId);
@@ -115,9 +141,10 @@ export async function sendProtocol(
     const turn = parseTurnStartReply(started.result);
     return turn.type === 'turn-accepted' && turn.turnId.length > 0
       ? { kind: 'started', turnId: turn.turnId }
-      : resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId);
+      : resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId, pause);
   }
-  if (started.reason !== 'refused') return resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId);
+  if (started.reason !== 'refused')
+    return resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId, pause);
   // Only the pinned server's specific busy refusal proves a turn is pending; our local view proves nothing here.
   if (started.code === -32600 && started.message === 'thread already has an active or pending turn')
     return { kind: 'queued', submissionId: proof.submissionId };
@@ -126,7 +153,7 @@ export async function sendProtocol(
   const removed = await thread.link.request('thread/queue/delete', queued, { timeoutMs: INJECT_TIMEOUT });
   return removed.ok && deletedProof.safeParse(removed.result).success
     ? { kind: 'unavailable', reason: 'queue-not-started' }
-    : resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId);
+    : resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId, pause);
 }
 
 /** How long one `codex queue` hand-over may take: the spike measured under a second; this is the ceiling. */
@@ -169,7 +196,9 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChanne
           const view = connection.view();
           key = crypto.randomUUID();
           dispatched = true;
-          const sent = await sendProtocol({ ...connection, view: () => view }, { text }, key);
+          const sent = await sendProtocol({ ...connection, view: () => view }, { text }, key, delay =>
+            kernel.clock.sleep(delay, controller.signal),
+          );
           if (sent.kind !== 'unavailable') return { outcome: 'handed', key };
           return sent.reason === 'unconfirmed'
             ? { outcome: 'uncertain', key, reason: 'Codex did not confirm the protocol send' }

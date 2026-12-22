@@ -465,7 +465,14 @@ trust_level = "trusted"
           return method === 'thread/queue/start' ? { ok: false, reason: 'timeout', method } : actual;
         },
       };
-      const recoveredStart = await sendProtocol({ ...thread, link: lostStart }, { text: 'LOST_START_P7_SYNTHETIC' });
+      // The server opens the turn a moment before that turn holds its user message: the Tail lends the kernel's sleep so the read settles
+      // on it (an empty newest turn is "opening, maybe ours", never proof of absence).
+      const recoveredStart = await sendProtocol(
+        { ...thread, link: lostStart },
+        { text: 'LOST_START_P7_SYNTHETIC' },
+        undefined,
+        delay => realClock().sleep(delay),
+      );
       expect(['started', 'queued']).toContain(recoveredStart.kind);
       await until(
         'recovered start delivered once',
