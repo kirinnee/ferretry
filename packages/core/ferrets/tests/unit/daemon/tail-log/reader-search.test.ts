@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import type { SecretName } from '@ferretry/core-vault/contract';
+import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import { createTailLogReader, searchNeedle } from '../../../../daemon/lib/tail-log/reader.ts';
 import { createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
 import { clock, entry, ferret, sqliteDouble } from './support.ts';
@@ -80,26 +82,41 @@ describe('the tail log reader: search', () => {
   });
 
   test('a mask in the query never reaches the prefilter: a row stored raw is found by the words as they are SHOWN', async () => {
-    // Stored raw; the secret was registered later, so the chat shows `before ******** after`. The raw body holds no `*`.
-    const { reader } = await logOf([{ text: 'before sk-live-77aa after' }, { text: 'unrelated' }]);
-    for (const shown of [
-      'before ******** after',
-      'before [secret:API_KEY] after',
-      'before [secret:API',
-      'before ****',
-    ]) {
-      const found = await reader.search(ferret('oak'), { text: shown, kinds: ALL, before: undefined });
+    // Stored raw; API_KEY was registered afterwards, so Vault's own mask shows `before [redacted:API_KEY] after`. The raw body holds no mask; a mask-only query narrows nothing (it widens, it may keep other rows).
+    const value = 'sk-live-77aa-zq';
+    const raw = `before ${value} after`;
+    const redaction = new FakeRedaction(new Map([['API_KEY' as SecretName, value]]));
+    const masked = async (text: string): Promise<string> => await redaction.read(scope => scope.text(text));
+    const shown = await masked(raw);
+    expect(shown).toBe('before [redacted:API_KEY] after');
+    const { reader } = await logOf([{ text: raw }, { text: 'unrelated items[0] is here' }]);
+    const search = async (text: string) => {
+      const found = await reader.search(ferret('oak'), { text, kinds: ALL, before: undefined });
       if (!found.ok) throw new Error('refused');
-      expect([shown, ids(found.value.rows)]).toEqual([shown, ['r1']]);
-    }
-    // Only the unmasked parts narrow; a query that is only a mask narrows nothing.
+      return found.value.rows;
+    };
+    for (const query of [
+      'before [redacted:API_KEY] after',
+      '[redacted:API_KEY]',
+      '[redacted:API',
+      'API_KEY] after',
+      'before ******** after',
+    ])
+      expect([query, ids(await search(query)).includes('r1')]).toEqual([query, true]);
+    // The caller masks a row BEFORE it matches: the value itself finds nothing once masked, and what comes back shows no value.
+    const hits = await Promise.all((await search(value)).map(async row => await masked(row.body)));
+    expect(hits.filter(text => text.toLowerCase().includes(value))).toEqual([]);
+    // An ordinary bracket still narrows by its longest run, and still finds its row.
+    expect(searchNeedle('items[0] is')).toBe('items');
+    expect(ids(await search('items[0] is'))).toEqual(['r2']);
+    expect(ids(await search('items[0'))).toEqual(['r2']);
+    expect(ids(await search('items'))).toEqual(['r2']);
+    // Only unmasked text narrows.
     expect(searchNeedle('before ******** after')).toBe('before ');
-    expect(searchNeedle('x ***** longer word')).toBe(' longer word');
-    expect(searchNeedle('[secret:API_KEY]')).toBeUndefined();
-    expect(searchNeedle('****')).toBeUndefined();
+    expect(searchNeedle('[redacted:API_KEY]')).toBeUndefined();
+    expect(searchNeedle('API_KEY] after')).toBe(' after');
+    expect(searchNeedle('[redacted:API')).toBeUndefined();
     expect(searchNeedle('plain words')).toBe('plain words');
-    // The secret's own value still narrows by the raw text (the daemon's matcher refuses it once masked).
-    expect(searchNeedle('sk-live-77aa')).toBe('sk-live-77aa');
   });
 
   test('it is case-insensitive, both ways', async () => {
