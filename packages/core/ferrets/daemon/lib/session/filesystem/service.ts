@@ -75,7 +75,7 @@ export const AGENT_READ_FENCE: SessionReadFence = Object.freeze({ caller: 'agent
  * A person's SAVE sits behind the agent's fence: the state home and a file with more than one name are refused for a write
  * as for an agent's read, because a save must never reach the daemon's own config, keys or grants.
  */
-export const SAVE_FENCE: SessionReadFence = Object.freeze({ caller: 'save' });
+const SAVE_FENCE: SessionReadFence = Object.freeze({ caller: 'save' });
 
 const refusedFor = (fence: SessionReadFence): string =>
   fence.caller === 'save' ? 'so it is not saved' : 'so it is not read for an agent';
