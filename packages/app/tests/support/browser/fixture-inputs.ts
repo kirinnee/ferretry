@@ -30,6 +30,10 @@ export const sceneInputPatterns: readonly string[] = [
   'packages/core/kernel/host/**',
   'packages/plugins/*/manifest/**',
   'packages/app/tests/unit/client/**',
+  // The same check over all 64 bundle-path scene files then named these: the unit-test supports the scenes reuse, and the daemon/worker library code a contract file re-exports.
+  'packages/core/*/tests/{unit,support}/**',
+  'packages/plugins/*/tests/unit/**',
+  'packages/plugins/*/{daemon,worker}/{lib,src}/**',
   'packages/core/*/*.ts',
   'packages/core/*/package.json',
   'packages/plugins/*/{app,contract}/**',
