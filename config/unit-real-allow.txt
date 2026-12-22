@@ -152,8 +152,6 @@ server	packages/plugins/proxies/tests/unit/daemon/forwarder-host.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/forwarder.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/upstream.test.ts
 server	packages/plugins/proxies/tests/unit/launch-part.test.ts
-wait	packages/plugins/registry/tests/unit/daemon/member-sessions.test.ts
-wait	packages/plugins/registry/tests/unit/daemon/public-registry-host.test.ts
 process,wait	packages/plugins/relocate/tests/unit/app/interrupted-move.test.ts
 process	packages/plugins/relocate/tests/unit/app/resume-flow.test.ts
 process	packages/plugins/relocate/tests/unit/binary-inspection.test.ts
