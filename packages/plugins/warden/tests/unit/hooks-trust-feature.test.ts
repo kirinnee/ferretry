@@ -21,6 +21,11 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
   const made: string[] = [];
   const armedFns: (() => boolean)[] = [];
   const standingSeen: string[][] = [];
+  const unreadableSeen: string[][] = [];
+  const unreadable = new Set<string>();
+  /** Ferrets whose state Ferrets could not read, as it answers that: `{ unreadable: true }`, never `{}`. */
+  const flagged = new Set<string>();
+  const asked = new Set<string>();
   const clock = { now: Date.parse('2026-12-21T20:00:00.000Z') };
   let tick: (() => void) | undefined;
   let stops = 0;
@@ -38,13 +43,24 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
       state: wardenState(),
     },
     ferrets: {
-      prompt: async (id: string) => ({ dialog: { id: `${id}-d`, kind: 'hooks-review', harness: 'codex' } }),
+      prompt: async (id: string) => {
+        if (unreadable.has(id)) throw new Error('the prompt could not be read');
+        if (flagged.has(id)) return { unreadable: true };
+        return { dialog: { id: `${id}-d`, kind: 'hooks-review', harness: 'codex' } };
+      },
       get: async (id: string) => ({ login: screens[id]?.login }),
     },
     machineNotices: {
-      raiseOrUpdate: async (ref: string) => {
+      // The agenda as Asks keeps it: a notice per (ref, day), made once; a login is "raised" once any day's notice exists.
+      raiseOnce: async (ref: string, _request: unknown, episode: string) => {
         if (fail.raise) throw new Error('the agenda refused');
+        if (asked.has(`${ref}:${episode}`)) return;
+        asked.add(`${ref}:${episode}`);
         trace.push(`raise ${ref}`);
+      },
+      standing: async (ref: string) => {
+        const open = [...asked].some(key => key.startsWith(`${ref}:`));
+        return { raised: open, open };
       },
       resolve: async (ref: string) => void trace.push(`close ${ref}`),
     },
@@ -56,8 +72,13 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
         made.push(ref);
         if (armedNow !== undefined) armedFns.push(armedNow);
         return {
-          clear: async (dialogs: readonly { sessionId: string }[], standing?: readonly { sessionId: string }[]) => {
+          clear: async (
+            dialogs: readonly { sessionId: string }[],
+            standing?: readonly { sessionId: string }[],
+            unreadableNow?: readonly string[],
+          ) => {
             standingSeen.push((standing ?? []).map(each => each.sessionId));
+            unreadableSeen.push([...(unreadableNow ?? [])]);
             for (const each of dialogs) trace.push(`decline ${each.sessionId}`);
             return { toTell: [] };
           },
@@ -81,6 +102,9 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
     made,
     armedFns,
     standingSeen,
+    unreadableSeen,
+    unreadable,
+    flagged,
     clock,
     fail,
     screens,
@@ -139,13 +163,13 @@ describe('the hooks trust look', () => {
     should(w.trace).eql(['raise warden:hooks-trust:work', 'decline auto1']);
   });
 
-  it('should raise again only on a later Pacific day', async () => {
+  it('should not raise again on a later day while the notice still stands', async () => {
     const w = world({ auto1: { mode: 'auto', login: 'work' } });
     await w.look();
     await w.look();
     w.clock.now += 24 * 3_600_000;
     await w.look();
-    should(w.trace.filter(line => line.startsWith('raise'))).have.length(2);
+    should(w.trace.filter(line => line.startsWith('raise'))).have.length(1);
   });
 
   it('should clear through a dialog clearer of its own, made once under its own memory', async () => {
@@ -209,7 +233,45 @@ describe('the hooks trust look', () => {
     should(w.standingSeen).eql([
       ['auto1', 'auto2', 'mine'],
       ['auto1', 'auto2', 'mine'],
+      ['auto1', 'auto2', 'mine'],
     ]);
+  });
+
+  it('should name the ferrets whose screen could NOT be read, so a failed read forgets no receipt', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' }, auto2: { mode: 'auto', login: 'work' } });
+    w.unreadable.add('auto1');
+    await w.look();
+    should(w.unreadableSeen.every(each => each.join() === 'auto1')).be.true();
+    should(w.standingSeen.every(each => each.join() === 'auto2')).be.true();
+  });
+
+  it('should name a ferret whose state Ferrets could not read ({ unreadable: true }) as unreadable, never as showing no screen', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' }, auto2: { mode: 'auto', login: 'work' } });
+    w.flagged.add('auto1');
+    await w.look();
+    should(w.unreadableSeen.every(each => each.join() === 'auto1')).be.true();
+    should(w.standingSeen.every(each => each.join() === 'auto2')).be.true();
+    should(w.trace.filter(line => line.startsWith('decline'))).eql(['decline auto2']);
+  });
+
+  it('should call the clearer on a look that read NO review screen at all, so a confirmed-empty read ends the receipts', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' } });
+    await w.look();
+    delete w.screens.auto1;
+    const before = w.standingSeen.length;
+    await w.look();
+    should(w.standingSeen.length).equal(before + 1);
+    should(w.standingSeen.at(-1)).eql([]);
+  });
+
+  it('should forget nothing while Warden is off, nor once it is disarmed', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' } }, { enabled: false });
+    await w.look();
+    should(w.standingSeen).eql([]);
+    w.set(true);
+    w.disarm();
+    await w.look();
+    should(w.standingSeen).eql([]);
   });
 
   it('should give the clearer the feature’s own armed answer, to be asked right before every key', async () => {

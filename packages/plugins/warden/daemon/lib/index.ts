@@ -66,6 +66,12 @@ export * from './input-stuck-list.ts';
 export * from './inbox-stuck-list.ts';
 export * from './save-options.ts';
 export * from './sweep.ts';
+export {
+  collapseUnwatchedFleet,
+  investigationsOffMessage,
+  STALLED_MONITOR_FLEET_KEY,
+  UNSUPERVISED_FLEET_KEY,
+} from './sweep-words.ts';
 export * from './time.ts';
 export * from './triage.ts';
 export * from './triggers.ts';

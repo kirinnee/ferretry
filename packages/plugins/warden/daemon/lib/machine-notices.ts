@@ -33,6 +33,35 @@ export interface ListedNoticesStore {
   forget(ref: string): Promise<void>;
 }
 
+/** What the notices under one ref stand at (`MachineAgendaPort.standing`). */
+export interface NoticeStanding {
+  readonly raised: boolean;
+  readonly open: boolean;
+  /** When the latest closed one was closed; absent while open, never raised, or when a closed one has no readable close time. */
+  readonly closedAtMs?: number;
+}
+
+/** A notice raised once per EPISODE (a day, say), whose episodes are read back: what a cooldown that only Asks may decide needs. */
+export interface MachineEpisodePort {
+  /**
+   * Raises the notice of ONE episode (`episode` is part of its key) at most once, EVER: Asks answers a second raise of the same
+   * episode with the ask it already holds, open or closed, and never opens it again. A notice the owner dismissed therefore cannot be
+   * reopened inside its episode by anyone, in whatever order the reads and the dismissal landed.
+   */
+  raiseOnce(ref: string, request: MachineRaise, episode: string): Promise<unknown>;
+  /**
+   * Where the notices under `ref` (one per episode) stand NOW: `raised: false` when none was ever raised; else `open` when any is
+   * open, else when the latest was closed (`closedAtMs`; absent when no close time can be read from a closed one). THROWS when it
+   * cannot be read.
+   */
+  standing(ref: string): Promise<NoticeStanding>;
+}
+
+/** Closes every notice of every episode raised under a ref (`MachineEpisodePort.raiseOnce`): idempotent, a no-op when none is open. */
+export interface MachineEpisodeCloser {
+  resolveEpisodes(ref: string, note?: string): Promise<unknown>;
+}
+
 /** Raise or refresh the notice for one cause; close it when the cause clears. */
 /** The ONE notice for a key, for life: a second raise of the same key (a retry, a restart) says nothing more. */
 export interface MachineKeyedPort {
@@ -41,10 +70,5 @@ export interface MachineKeyedPort {
 
 export interface MachineAgendaPort {
   raiseOrUpdate(ref: string, request: MachineRaise, members?: readonly string[]): Promise<unknown>;
-  /**
-   * Where the notice under `ref` stands: open, or closed (`closedAtMs`: when the owner closed it, when that is known), or never
-   * raised (`open: false`, no time). THROWS when it cannot be read. Absent: the port cannot tell.
-   */
-  standing?(ref: string): Promise<{ readonly open: boolean; readonly closedAtMs?: number }>;
   resolve(ref: string, note?: string): Promise<unknown>;
 }

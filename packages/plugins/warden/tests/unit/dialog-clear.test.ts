@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { CLAUDE_DIALOG_RULES, CODEX_DIALOG_RULES, DIALOG_NUDGES } from '../support/dialog-rules.ts';
@@ -19,6 +20,7 @@ import {
   type WatchedDialog,
   type ClearableDialogWords,
   type ScreenState,
+  UNREADABLE,
 } from '../../daemon/lib/index.ts';
 
 /**
@@ -1137,8 +1139,9 @@ describe('a ferret the owner drives: only the owner’s list, only while idle', 
 
     // Assert
     should(looks.map(each => each.toTell)).eql([[dialog], [dialog], [dialog], [dialog]]);
-    should(afterTold).eql({ f1: ['aaaaaaaaaaaaaaaa', 'told'] });
-    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa', 'told'] });
+    should(afterTold.f1?.[1]).equal('told');
+    should(afterTold.f1?.[0]).match(/^aaaaaaaaaaaaaaaa#[0-9a-f]+$/u);
+    should(memory()).eql(afterTold);
     should(state.pressed).eql([]);
   });
 
@@ -1159,7 +1162,8 @@ describe('a ferret the owner drives: only the owner’s list, only while idle', 
     should(told.toTell).eql([dialog]);
     should(answered).eql({ toTell: [], cleared: 1 });
     should(state.pressed).eql(screen.keys);
-    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa'] });
+    should(Object.keys(memory())).eql(['f1']);
+    should(memory().f1).have.length(1);
   });
 
   it('should keep a told screen told when a person takes it between the look and the key', async () => {
@@ -1392,5 +1396,307 @@ describe('a clear that is disarmed presses nothing more, inside the key guard', 
     const { clear } = stand(fake.ports, BUILT_IN, { armed: () => true });
     await clear.clear([watched(screen)]);
     should(fake.state.pressed).eql(['Down', 'Down', 'Enter']);
+  });
+});
+
+describe('a receipt ends only when a successful read shows its screen gone', () => {
+  const screen = SCREENS.find(value => value.rule === 'codex-hooks-review')!;
+  const second = (): WatchedDialog => ({ ...watched(screen), sessionId: 'f2', name: 'bea' });
+
+  function twoStuck() {
+    const a = fakePane(screen, { stuck: true });
+    const b = fakePane(screen, { stuck: true });
+    const panes = { f1: a, f2: b } as Record<string, ReturnType<typeof fakePane>>;
+    return {
+      a,
+      b,
+      ports: {
+        words: async () => screen.dialog,
+        frame: async (id: string) => await panes[id]!.ports.frame(),
+        key: async (id: string, key: FormKey) => await panes[id]!.ports.key(id, key),
+      } as unknown as Pick<DialogClearPorts, 'frame' | 'key' | 'words'>,
+    };
+  }
+
+  it('should keep the receipt of a ferret whose screen could not be read, so its unchanged dialog is never keyed again', async () => {
+    const { a, ports } = twoStuck();
+    const { clear, memory } = stand(ports);
+    const both = [watched(screen), second()];
+    await clear.clear([both[0]!], both);
+    await clear.clear([both[1]!], both);
+    const keysOfA = a.state.pressed.length;
+    // A: its prompt read failed this tick (it is absent from what stands, and named unreadable); B is read and cleared.
+    await clear.clear([both[1]!], [both[1]!], ['f1']);
+    should(Object.keys(memory()).sort()).eql(['f1', 'f2']);
+    // A's screen is back, unchanged: it is not keyed again.
+    await clear.clear([both[0]!], both);
+    should(a.state.pressed).have.length(keysOfA);
+  });
+
+  it('should forget every receipt of a ferret read, successfully, with no screen at all', async () => {
+    const { ports } = twoStuck();
+    const { clear, memory } = stand(ports);
+    const both = [watched(screen), second()];
+    await clear.clear([both[0]!], both);
+    await clear.clear([both[1]!], both);
+    await clear.clear([], []);
+    should(memory()).eql({});
+  });
+
+  it('should key a new episode of the same dialog id again once the empty read ended the old receipt', async () => {
+    const pane = fakePane(screen, { stuck: true });
+    const { clear } = stand(pane.ports);
+    await clear.clear([watched(screen)]);
+    const first = pane.state.pressed.length;
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed).have.length(first);
+    await clear.clear([], []);
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed.length).be.greaterThan(first);
+  });
+
+  it('should take a screen with the same id but other words for a NEW episode, and keep only a digest of the words', async () => {
+    let words = screen.dialog;
+    const pane = fakePane(screen, { stuck: true });
+    const { clear, memory } = stand({ ...pane.ports, words: async () => words });
+    await clear.clear([watched(screen)]);
+    const first = pane.state.pressed.length;
+    const receipt = memory().f1?.[0] ?? '';
+    should(receipt).match(/^aaaaaaaaaaaaaaaa#[0-9a-f]+$/u);
+    words = { ...screen.dialog, body: 'another body under the same id' };
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed.length).be.greaterThan(first);
+    should(memory().f1?.[0]).not.equal(receipt);
+  });
+
+  it('should press no key when the disarm lands during the screen-state read of a ferret the owner drives', async () => {
+    const listed = SCREENS.find(value => value.rule === 'claude-settings-error')!;
+    const pane = fakePane(listed);
+    let armed = true;
+    let release: () => void = () => undefined;
+    let reads = 0;
+    const { clear } = stand(pane.ports, BUILT_IN, {
+      armed: () => armed,
+      // The first read decides the look; the second is the one right before the first key, and it is held.
+      screenState: async () => {
+        reads += 1;
+        if (reads !== 2) return 'idle';
+        return await new Promise<ScreenState>(resolve => {
+          release = () => resolve('idle');
+        });
+      },
+    });
+    const pending = clear.clear([watched(listed, undefined, 'interactive')]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    armed = false;
+    release();
+    await pending;
+    should(pane.state.pressed).eql([]);
+  });
+
+  it('should type a key in ONE place only, behind the armed check', () => {
+    const source = readFileSync(new URL('../../daemon/lib/dialog-clear.ts', import.meta.url), 'utf8');
+    should(source.match(/this\.ports\.key\(/gu)).have.length(1);
+  });
+});
+
+describe('a key is never sent twice: unknown reads, write-ahead receipts, older receipts, the last look', () => {
+  const screen = SCREENS.find(value => value.rule === 'codex-hooks-review')!;
+  const second = (): WatchedDialog => ({ ...watched(screen), sessionId: 'f2', name: 'bea' });
+
+  /** Two ferrets on the same review screen; their keys never take, so both screens stay up. */
+  function twoStuck() {
+    const a = fakePane(screen, { stuck: true });
+    const b = fakePane(screen, { stuck: true });
+    const panes = { f1: a, f2: b } as Record<string, ReturnType<typeof fakePane>>;
+    return {
+      a,
+      b,
+      ports: {
+        words: async () => screen.dialog,
+        frame: async (id: string) => await panes[id]!.ports.frame(),
+        key: async (id: string, key: FormKey) => await panes[id]!.ports.key(id, key),
+      } as unknown as Pick<DialogClearPorts, 'frame' | 'key' | 'words'>,
+    };
+  }
+
+  it('should keep every receipt of a ferret whose words could not be read, and key nothing, then not key it again once it reads', async () => {
+    const pane = fakePane(screen, { stuck: true });
+    let unreadable = false;
+    const { clear, memory } = stand({ ...pane.ports, words: async () => (unreadable ? UNREADABLE : screen.dialog) });
+    await clear.clear([watched(screen)]);
+    const keys = pane.state.pressed.length;
+    const receipt = memory().f1;
+    should(receipt).not.equal(undefined);
+    // The second read failed: it is the notice's for now, no key, and the receipt is untouched.
+    unreadable = true;
+    const lost = await clear.clear([watched(screen)]);
+    should(lost.toTell).eql([watched(screen)]);
+    should(memory().f1).eql(receipt);
+    should(pane.state.pressed).have.length(keys);
+    // The next good read of the same, unchanged screen: still no second key.
+    unreadable = false;
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed).have.length(keys);
+  });
+
+  it('should keep the receipt of a ferret whose words could not be read while another ferret is cleared', async () => {
+    const { a, ports } = twoStuck();
+    let unreadable = false;
+    const { clear, memory } = stand({
+      ...ports,
+      words: async (id: string) => (unreadable && id === 'f1' ? UNREADABLE : screen.dialog),
+    });
+    const both = [watched(screen), second()];
+    await clear.clear([both[0]!], both);
+    await clear.clear([both[1]!], both);
+    const keys = a.state.pressed.length;
+    unreadable = true;
+    await clear.clear([both[0]!, both[1]!], both);
+    should(Object.keys(memory()).sort()).eql(['f1', 'f2']);
+    unreadable = false;
+    await clear.clear([both[0]!], both);
+    should(a.state.pressed).have.length(keys);
+  });
+
+  it('should write the receipt BEFORE the first key, so a daemon that dies between a key and the end of the look finds it', async () => {
+    const pane = fakePane(screen);
+    let onDisk: Record<string, readonly string[]> = {};
+    const seenAtKey: Record<string, readonly string[]>[] = [];
+    const base = stand(
+      {
+        ...pane.ports,
+        key: async (id, key) => {
+          seenAtKey.push(onDisk);
+          // The daemon exits right after the Enter: nothing after it runs.
+          if (key === 'Enter') {
+            await pane.ports.key(id, key);
+            throw new Error('the daemon exited');
+          }
+          return await pane.ports.key(id, key);
+        },
+      },
+      BUILT_IN,
+      {
+        memory: {
+          read: async () => onDisk,
+          write: async next => {
+            onDisk = next;
+          },
+        },
+      },
+    );
+    await base.clear.clear([watched(screen)]).catch(() => undefined);
+    should(seenAtKey.length).be.greaterThan(0);
+    for (const seen of seenAtKey) should(Object.keys(seen)).eql(['f1']);
+    // A restart over what was on disk presses nothing again, though the screen (stuck for the test) still stands.
+    const stuck = fakePane(screen, { stuck: true });
+    const restarted = stand(stuck.ports, BUILT_IN, {
+      memory: { read: async () => onDisk, write: async () => undefined },
+    });
+    await restarted.clear.clear([watched(screen)]);
+    should(stuck.state.pressed).eql([]);
+  });
+
+  it('should send nothing when the receipt cannot be written, and say so', async () => {
+    const pane = fakePane(screen);
+    const { clear, events } = stand(pane.ports, BUILT_IN, {
+      memory: {
+        read: async () => ({}),
+        write: async () => {
+          throw new Error('the state file is read-only');
+        },
+      },
+    });
+    const result = await clear.clear([watched(screen)]).catch(() => undefined);
+    should(pane.state.pressed).eql([]);
+    should(result?.cleared ?? 0).equal(0);
+    should(events.map(event => event.type)).containEql('fleet.warden_dialog_clear_receipt_unwritten');
+  });
+
+  it('should take back the receipt of a press that was called off before any key, so the screen is tried again', async () => {
+    const pane = fakePane(screen);
+    let handed = true;
+    const { clear, memory } = stand(
+      { ...pane.ports, key: async (id, key) => (handed ? false : await pane.ports.key(id, key)) },
+      BUILT_IN,
+      { armed: () => !handed },
+    );
+    await clear.clear([watched(screen)]);
+    should(memory()).eql({});
+    handed = false;
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed).eql(['Down', 'Down', 'Enter']);
+  });
+
+  it('should take a receipt that holds only the bare dialog id as the screen already keyed, and write it as the episode', async () => {
+    const pane = fakePane(screen, { stuck: true });
+    let disk: Record<string, readonly string[]> = { f1: [screen.dialog.id] };
+    const { clear } = stand(pane.ports, BUILT_IN, {
+      memory: {
+        read: async () => disk,
+        write: async next => {
+          disk = next;
+        },
+      },
+    });
+    const result = await clear.clear([watched(screen)]);
+    should(pane.state.pressed).eql([]);
+    should(result.cleared).equal(0);
+    should(disk.f1?.[0]).match(/^aaaaaaaaaaaaaaaa#[0-9a-f]+$/u);
+  });
+
+  it('should hand the guarded key a synchronous last look and press nothing when the disarm lands after the pane was bound', async () => {
+    const fake = fakePane(screen);
+    let armed = true;
+    const { clear, memory } = stand(
+      {
+        ...fake.ports,
+        frame: async () => ({ ...(await fake.ports.frame())!, launch: 'launch-1' }),
+        // A runner as the real one: the final bounded confirm, THEN the pane metadata read (the disarm lands there), then the last look.
+        key: async (id, key, stillOn, only) => {
+          should(only?.last).be.a.Function();
+          if (only !== undefined && !(await only.confirm())) return false;
+          const live = await fake.ports.frame();
+          if (live === undefined || !stillOn(live)) return false;
+          if (key === 'Enter') armed = false;
+          if (only?.last?.() === false) return false;
+          return await fake.ports.key(id, key);
+        },
+      },
+      BUILT_IN,
+      { armed: () => armed, screenState: async () => 'idle' },
+    );
+    const result = await clear.clear([watched(screen)]);
+    should(fake.state.pressed).eql(['Down', 'Down']);
+    should(result).eql({ toTell: [], cleared: 0 });
+    should(memory()).eql({});
+  });
+
+  it('should check armed again on the very frame an older host types the key for, right after that frame is read', async () => {
+    const fake = fakePane(screen);
+    let armed = true;
+    const { clear } = stand(
+      {
+        ...fake.ports,
+        // No launch is bound: the port reads the pane at the write; the disarm lands during that read.
+        key: async (id, key, stillOn) => {
+          const live = await fake.ports.frame();
+          if (key === 'Enter') armed = false;
+          return live !== undefined && stillOn(live) && (await fake.ports.key(id, key));
+        },
+      },
+      BUILT_IN,
+      { armed: () => armed },
+    );
+    await clear.clear([watched(screen)]);
+    should(fake.state.pressed).eql(['Down', 'Down']);
+  });
+
+  it('should write a receipt in ONE place before the keys and the rest of the memory after them', () => {
+    const source = readFileSync(new URL('../../daemon/lib/dialog-clear.ts', import.meta.url), 'utf8');
+    // One write-ahead (before the first key) and one final write; nothing else touches the memory.
+    should(source.match(/this\.ports\.memory\.write\(/gu)).have.length(2);
+    should(source.match(/await commit\(\)/gu)).have.length(1);
   });
 });
