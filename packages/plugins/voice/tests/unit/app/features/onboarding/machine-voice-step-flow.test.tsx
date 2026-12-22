@@ -9,7 +9,7 @@
  * The flow screen is Onboarding's own (a tests-only carve-out in `context-imports`); the page is this plugin's own, placed in the
  * `onboarding.step` slot.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ComponentType, Suspense, type ReactNode } from 'react';
 import onboardingApp from '@ferretry/plugin-onboarding/app';
@@ -80,7 +80,13 @@ function machine() {
 }
 
 let view: Mounted | undefined;
+/** True once the running test is over: a wait for a condition ends there (with the test, never with a count of turns). */
+let over = false;
+beforeEach(() => {
+  over = false;
+});
 afterEach(async () => {
+  over = true;
   await view?.unmount();
   view = undefined;
 });
@@ -126,19 +132,26 @@ async function openFlow() {
     </harness.Harness>
   );
   view = await mount(tree);
-  await settle();
+  // The step is drawn through Suspense: wait for the page, its body and its footer, not for a count of turns.
+  await until(
+    () =>
+      pageKey() === 'voice.machine' &&
+      root().querySelector('[data-voice-machine-step]') !== null &&
+      root().querySelector('[data-step-next]') !== null &&
+      root().querySelector('[data-step-quiet]') !== null,
+  );
   return gone;
 }
 
-const settle = async (): Promise<void> => {
-  await interact(async () => {
-    for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
-  });
+/** Lets the page and its promises run, inside `act`, until `done` holds (a busy server only makes it later). */
+const until = async (done: () => boolean): Promise<void> => {
+  while (!over && !done()) await interact(async () => await new Promise(resolve => setTimeout(resolve, 1)));
 };
 const root = (): HTMLElement => must(view, 'a mounted flow').container;
-const press = async (selector: string): Promise<void> => {
+/** Presses a footer button, then waits until the flow has left this page and the answer is on its way out. */
+const press = async (selector: string, gone: { readonly answers: readonly string[] }): Promise<void> => {
   await interact(() => must(root().querySelector<HTMLElement>(selector), selector).click());
-  await settle();
+  await until(() => pageKey() === 'warden.warden' && gone.answers.length > 0);
 };
 const pageKey = (): string | null | undefined =>
   root().querySelector('[data-flow-page]')?.getAttribute('data-flow-page');
@@ -155,7 +168,7 @@ describe('Voice on this machine inside the real setup flow', () => {
 
   test('Skip goes on to the next page, records `skipped`, and asks the machine for no install', async () => {
     const gone = await openFlow();
-    await press('[data-step-quiet]');
+    await press('[data-step-quiet]', gone);
     expect(pageKey()).not.toBe('voice.machine');
     expect(pageKey()).toBe('warden.warden');
     expect(gone.answers).toEqual(['skipped']);
@@ -164,7 +177,7 @@ describe('Voice on this machine inside the real setup flow', () => {
 
   test('Done goes on to the next page and records `done`', async () => {
     const gone = await openFlow();
-    await press('[data-step-next]');
+    await press('[data-step-next]', gone);
     expect(pageKey()).toBe('warden.warden');
     expect(gone.answers).toEqual(['done']);
     expect(installRequests(gone.requests)).toEqual([]);
