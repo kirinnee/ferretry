@@ -638,7 +638,7 @@ async function saveStep(p: Phone, target: Daemon, pics: string): Promise<string>
   await p.page.getByRole('button', { name: new RegExp(`^2\\. Save on `) }).click();
   await answerPrompts(
     p,
-    '[data-copy-step="done"], [data-copy-step="partway"], [data-copy-step="unknown"], [data-copy-notice]',
+    '[data-copy-step="done"], [data-copy-step="partway"], [data-copy-step="unknown"]',
     'save',
     pics,
   );
