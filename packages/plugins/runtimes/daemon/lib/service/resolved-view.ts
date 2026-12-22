@@ -18,8 +18,9 @@
  * Pure.
  */
 import { type Conflict, type FlatLayer, type ResolvedProfile, settingsKey } from '../account/layering.ts';
+import { unnamedSecretRanges } from '@ferretry/std/credential-words';
 import { harnessKey } from './foreign.ts';
-import { componentSecret } from './sealed-field.ts';
+import { componentSecret, listSecret } from './sealed-field.ts';
 import {
   commandWithheld,
   commandWordsOf,
@@ -50,7 +51,10 @@ const shown = (value: unknown): string => (typeof value === 'string' ? value : J
  */
 function said(name: string, value: unknown): Pick<ResolvedSetter, 'value' | 'hidden'> {
   const text = shown(value);
-  return componentSecret(name, text) || valueWithheld(name, value)
+  return componentSecret(name, text) ||
+    valueWithheld(name, value) ||
+    listSecret(value) ||
+    unnamedSecretRanges(text).length > 0
     ? { value: RESOLVED_HIDDEN_TEXT, hidden: true }
     : { value: text };
 }
