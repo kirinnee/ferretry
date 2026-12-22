@@ -307,6 +307,14 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
   };
 
   return {
+    // The Warden's own reach into a move's way (`warden/auto-move-service.ts`); no route serves it.
+    blockingJobs: async reference => {
+      const id = existing(reference);
+      // ADVISORY: names only the jobs the move's report POSITIVELY identifies. The move's own gate (unforced) stays the
+      // final authority on every move, so a pane that cannot be observed answers no jobs here and the gate refuses it, as it
+      // does without the Warden — this read can never wedge a move that would otherwise go through.
+      return parts.preflight.visibleJobs(await inspect(id, await subject(id)));
+    },
     askToStopJobs: async reference => await askToStopJobs(existing(reference)),
     conversionPreview: async (reference, request) => await conversionPreview(existing(reference), request),
     move: async (reference, request) => {

@@ -114,7 +114,11 @@ const mountPage = async (options: Options = {}) => {
   return { ...fake, current };
 };
 
-const settle = (ms = 20): Promise<void> => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+/** Lets queued work run: turns of the event loop, never a timer. */
+const settle = (_ms = 20): Promise<void> =>
+  interact(async () => {
+    for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+  });
 const row = (key: string): string => view?.container.querySelector(`[data-choice="${key}"]`)?.textContent ?? '';
 const press = async (way: 'sign-in' | 'key'): Promise<void> => {
   await interact(() => must(view?.container.querySelector<HTMLElement>(`[data-sign-in-way="${way}"]`), way).click());

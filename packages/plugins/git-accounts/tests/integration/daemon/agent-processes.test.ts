@@ -132,6 +132,16 @@ describe('elsewhere (macOS) the ABSOLUTE system ps is run through the real spawn
     expect(await table.read(78)).toBeUndefined();
   });
 
+  test('a busy host whose command lines pass 1 MiB is still listed whole, down to its last process', async () => {
+    const busy = script(
+      scratch(),
+      'busy',
+      "#!/bin/sh\nhead -c 1200000 /dev/zero | tr '\\0' x | sed 's/^/ 76 501 /'\nprintf '\\n 77 501 ssh-agent -D -a /x/github-1.sock\\n'\n",
+    );
+    const listed = await psAgentProcesses(spawn, { platform: 'darwin', systemPs: [busy] }).list();
+    expect(listed?.map(entry => entry.pid)).toEqual([76, 77]);
+  });
+
   test('a ps that fails, or cannot even start, answers undefined', async () => {
     const folder = scratch();
     const failing = script(folder, 'failing', '#!/bin/sh\necho 77 501 x\nexit 3\n');

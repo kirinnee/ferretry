@@ -28,7 +28,7 @@ import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
 import { RetainedQuarantine } from '../adapters/worktrees/retained-quarantine.ts';
 import { WorktreeTrash } from '../lib/worktrees/trash.ts';
-import { verifyTrashStatus } from '../adapters/worktrees/trash-status.ts';
+import { verifyTrashIntegrity, verifyTrashStatus } from '../adapters/worktrees/trash-status.ts';
 import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo-list-gate.ts';
 
 /**
@@ -102,7 +102,11 @@ export interface BuiltWorktrees {
   /** Where managed checkouts live; `undefined` while this daemon hosts none. */
   readonly managedRoot: string | undefined;
   /** Every worktree of the repository whose common directory this is (the repository listing). */
-  readonly listRepo: (commonDirectory: string) => Promise<RepoWorktreeListResponse>;
+  readonly listRepo: (
+    commonDirectory: string,
+    scope?: RepoListScope,
+    only?: string,
+  ) => Promise<RepoWorktreeListResponse>;
   /** Every worktree of the repository a registered project records; an unknown project is refused. */
   readonly listProjectRepo: (project: string, commonDirectory?: string) => Promise<RepoWorktreeListResponse>;
   readonly routes: { readonly [K in WorktreeRouteKey]: RouteHandler };
@@ -218,6 +222,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
                       ? await remove()
                       : await needs.withTerminalRemoval(folder, remove),
                   ),
+            entry => verifyTrashIntegrity(gateway!, io.pinner, entry),
           ),
           exclusive: act => service.runExclusive(act),
         });
@@ -226,6 +231,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     host: WorktreeHostIo | undefined,
     commonDirectory: string,
     scope?: RepoListScope,
+    only?: string,
   ): Promise<RepoWorktreeListResponse> => {
     if (host === undefined || runner === undefined)
       throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
@@ -285,14 +291,18 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       },
     });
     try {
-      return await lister.list(commonDirectory);
+      return await lister.list(commonDirectory, only);
     } finally {
       await reader.close();
     }
   };
-  const listRepo = async (commonDirectory: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse> => {
+  const listRepo = async (
+    commonDirectory: string,
+    scope?: RepoListScope,
+    only?: string,
+  ): Promise<RepoWorktreeListResponse> => {
     await scope?.require(commonDirectory);
-    return await listFrom(io, commonDirectory, scope);
+    return await listFrom(io, commonDirectory, scope, only);
   };
   const projectHost = async (project: string, commonDirectory?: string, scope?: RepoListScope) => {
     const recorded = await needs.projectRepository?.(project, commonDirectory);

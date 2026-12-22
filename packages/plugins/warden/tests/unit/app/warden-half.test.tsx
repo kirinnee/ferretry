@@ -22,7 +22,12 @@ import { wardenConfig, wardenStatus } from '../../support/app/warden.ts';
 // The views are lazy chunks and `settle` below waits a fixed number of turns for them: load them here, once, so a first load on
 // a busy machine, or in a process no other file warmed them in, is not what a test waits on.
 ensureDom();
-await Promise.all([import('../../../app/views/warden-settings.tsx'), import('../../../app/views/warden-screen.tsx')]);
+await Promise.all([
+  import('../../../app/views/warden-settings.tsx'),
+  import('../../../app/views/warden-screen.tsx'),
+  import('../../../app/views/warden-dashboard.tsx'),
+  import('../../../app/views/warden-ferret.tsx'),
+]);
 
 interface Fake extends PluginClient {
   readonly calls: string[];

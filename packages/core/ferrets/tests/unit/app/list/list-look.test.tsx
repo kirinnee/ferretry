@@ -1,9 +1,15 @@
 // The last round of the list review (N1–N4): what the list does while a full read is pending, when an answer to "Show all"
 // is too late, whose rows the polled and the kept list are, and the picture of a locked list with nothing saved.
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { createElement as h } from 'react';
 import { deviceControls } from '@ferretry/app';
-import { RouterProvider, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
+import {
+  installManualClock,
+  type ManualClock,
+  RouterProvider,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import { usePolledList } from '../../../../app/features/list/use-polled-list.ts';
 import { type FakeSync, fakeSync } from './fake-sync.ts';
@@ -15,9 +21,15 @@ const screen = [{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Fer
 const rowIds = (root: ParentNode) =>
   [...root.querySelectorAll('[data-sbar-session]')].map(node => node.getAttribute('data-sbar-session'));
 
+// A timer the list owns (the pointer hold, the "may be missing" line) runs on a clock the test moves, never on a real wait.
+let clock: ManualClock | undefined;
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 
@@ -114,6 +126,7 @@ test('the polled list releases the last answer when its client changes', async (
 test('a pointer released outside the list does not keep new rows hidden', async () => {
   const fake = fakeSync();
   fake.setFleet([running]);
+  clock = installManualClock();
   const view = await draw(fake, listDaemon([]));
   try {
     const list = view.container.querySelector('.fy-sbar__list');
@@ -121,9 +134,7 @@ test('a pointer released outside the list does not keep new rows hidden', async 
     await interact(() => list?.dispatchEvent(new Event('pointerdown', { bubbles: true })));
     await interact(() => document.body.dispatchEvent(new Event('pointerup', { bubbles: true })));
     await interact(() => fake.setFleet([running, { ...running, id: 'new-running' } as typeof running]));
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 700));
-    });
+    await interact(() => clock?.advance(700));
     expect(rowIds(view.container)).toContain('new-running');
   } finally {
     await view.unmount();
@@ -218,14 +229,13 @@ test('on a live link the window rows show at once, and the line that some may be
   const daemon = listDaemon([]);
   const pending = Promise.withResolvers<void>();
   daemon.hold = pending.promise;
+  clock = installManualClock();
   const view = await draw(fake, daemon);
   try {
     expect(rowIds(view.container)).toContain(running.id);
     expect(view.container.querySelector('[data-sbar-partial]')).toBeNull();
     expect(view.container.querySelector('[data-sbar-older]')).toBeNull();
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 1_100));
-    });
+    await interact(() => clock?.advance(1_100));
     expect(view.container.querySelector('[data-sbar-partial]')).not.toBeNull();
     expect(view.container.textContent).not.toContain('Can’t reach');
     pending.resolve();

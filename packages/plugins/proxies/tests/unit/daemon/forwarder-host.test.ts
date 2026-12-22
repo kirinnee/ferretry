@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { installMemoryNet } from '../support/memory-net.ts';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { type ForwarderFile, PROXIES_FORWARDER } from '../../../contract/index.ts';
 import { ForwarderHost } from '../../../daemon/lib/forwarder-host.ts';
 import { Loopback } from '../support/loopback.ts';
+
+installMemoryNet();
 
 const net = new Loopback();
 const hosts: ForwarderHost[] = [];

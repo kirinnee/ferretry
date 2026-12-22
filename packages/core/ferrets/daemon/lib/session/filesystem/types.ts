@@ -1,4 +1,5 @@
 import { FsError, type FsErrorCode } from '@ferretry/kernel/contract';
+import type { FsReadOnlyReason } from '../../../../contract/file-save.ts';
 
 /**
  * The frozen vocabulary of the session working-tree viewer.
@@ -152,6 +153,13 @@ export interface FsFileView {
   readonly rev?: 'head';
   /** Set by the route, never the service: a vault value was masked in the bytes served, so this is not the file. */
   readonly redacted?: true;
+  /**
+   * SHA-256 of the exact bytes on disk, asked for by a person's working-tree read (`edit`) and present only for a file that
+   * may be edited. The route drops it for a file holding a vault value (a hash can confirm a guess).
+   */
+  readonly version?: string;
+  /** Why a file that was asked for editing carries no {@link version}; the route adds `masked`. */
+  readonly readOnly?: FsReadOnlyReason;
 }
 
 export interface FsDiffView {
@@ -185,4 +193,13 @@ export interface ResolvedTarget {
    * returned.
    */
   readonly absolute: string;
+}
+
+/**
+ * What a person's save carries to the service: the whole new text and the version it was made from. The route has already
+ * parsed and bounded it.
+ */
+export interface FsSaveInput {
+  readonly content: string;
+  readonly version: string;
 }

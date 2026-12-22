@@ -2,8 +2,16 @@
  * THE "CONNECTION DROPS ON THIS DEVICE" CARD (v4's Settings › Machine › Performance card, e2-gaps line 27): it lists
  * what the browser's drop log kept, says so plainly when nothing was lost, and sits in this device's Connection panel.
  */
-import { expect, test } from 'bun:test';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { afterEach, expect, test } from 'bun:test';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+} from '@ferretry/app/testing';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -17,6 +25,12 @@ import {
 } from '../../../app/features/carrier/device-connection-panel.tsx';
 import { type CarrierDrop, CarrierDropLog } from '../../../app/lib/carrier-drops.ts';
 import { CarrierPreferenceStore } from '../../../app/lib/carrier-preference.ts';
+
+let clock: ManualClock | null = null;
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
 
 const MACHINE = 'fy_daemon_machineOne';
 const memory = () => {
@@ -159,7 +173,13 @@ test('Clear forgets the drops of this machine and leaves those of another', () =
 });
 
 test('Copy report waits on the clipboard, says Copied after, and shows a refusal as its own words, never "Copied" (B5-24)', async () => {
-  const wait = (ms: number): Promise<void> => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  ensureDom();
+  clock = installManualClock();
+  const wait = (ms: number): Promise<void> =>
+    interact(async () => {
+      clock?.advance(ms);
+      for (let turn = 0; turn < 5; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    });
   const find = (mounted: Mounted): HTMLElement =>
     must(
       [...mounted.container.querySelectorAll<HTMLElement>('button')].find(each =>

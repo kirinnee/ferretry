@@ -31,7 +31,7 @@ export interface TranscriptUnboundNoticeProps {
 export const TRANSCRIPT_UNBOUND_SHORT = 'No transcript found for this chat';
 
 export const TRANSCRIPT_UNBOUND_COPY =
-  'Ferretry can’t find a transcript it can prove belongs to this session, so Chat stays empty and messages show as unconfirmed — even if the agent answered. The Console tab shows what the agent actually has.';
+  'Ferretry can’t find a transcript it can prove belongs to this session, so Chat stays empty and messages show as “Not sure it arrived” — even if the agent answered. The Console tab shows what the agent actually has.';
 
 export const TRANSCRIPT_UNBOUND_RESTART_COPY =
   'Restarting starts the CLI with a transcript Ferretry can read. Its current conversation can’t be resumed, because Ferretry can’t prove which one it was.';

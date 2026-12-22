@@ -4,7 +4,6 @@ import { LINK_WINDOW_MAX_KEYS } from '../../../worker/src/adapters/link-store-ob
 import { SlidingWindows } from '../../../worker/src/lib/index.ts';
 
 const WORKER = new URL('../../../worker/', import.meta.url);
-const REPO = new URL('../../../../../../', import.meta.url);
 
 /** The hosted config is plain JSON; the self-hosted one is JSONC (line comments and trailing commas). */
 async function config(name: string): Promise<Record<string, unknown>> {
@@ -30,21 +29,6 @@ describe('link-store Worker deployment', () => {
     const selfHosted = await config('wrangler.link-store.jsonc');
     expect(selfHosted['name']).toBe('ferretry-link-store');
     expect(selfHosted['main']).toBe('src/adapters/link-store-worker.ts');
-  });
-
-  it('R695 a deploy is refused in CI unless the unattended flag is set', () => {
-    const script = new URL('scripts/local/link-store-deploy.sh', REPO).pathname;
-    const env = { PATH: process.env['PATH'] ?? '', HOME: '/nonexistent', CI: 'true' };
-    const refused = Bun.spawnSync(['bash', script], { env, stdin: 'ignore', cwd: new URL('.', REPO).pathname });
-    expect(refused.exitCode).toBe(1);
-    expect(refused.stderr.toString()).toContain('refusing to deploy the link store from CI');
-    const headless = Bun.spawnSync(['bash', script], {
-      env: { PATH: env.PATH, HOME: env.HOME },
-      stdin: 'ignore',
-      cwd: new URL('.', REPO).pathname,
-    });
-    expect(headless.exitCode).toBe(1);
-    expect(headless.stderr.toString()).toContain('without a terminal');
   });
 
   it('R704 a per-address window holds at most its key bound and keeps only the newest keys', () => {

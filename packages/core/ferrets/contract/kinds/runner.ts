@@ -465,8 +465,11 @@ export interface Runner {
     handle: RunnerHandle,
     key: FormKey,
     ferret?: FerretId,
-    /** Must honor the existing unattended stop guard or refuse; never silently ignore this option. */
-    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+    /**
+     * `refuseOverPrompt` must honor the existing unattended stop guard or refuse; never silently ignore it. `last` is a synchronous
+     * check run after every read and immediately before the key is sent: `false` sends nothing (rejects as not ready).
+     */
+    options?: Pick<RunnerStop, 'refuseOverPrompt'> & { readonly last?: () => boolean },
   ): Promise<void>;
   /**
    * Additive (live model switch): ONE row digit of {@link PICKER_KEYS} typed at the pane for a numbered model picker,

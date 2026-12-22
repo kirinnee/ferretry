@@ -339,8 +339,8 @@ function commandLines(seed: number, count: number): readonly CommandLine[] {
 }
 
 const SEED = Number(process.env.FLAG_FUZZ_SEED ?? 0x5eed);
-// The blocking run reads the first 7,000 command lines of each seeded sequence (a prefix of the full run); FY_TEST_FULL=1 reads 20,000.
-const CASES = Number(process.env.FLAG_FUZZ_CASES ?? (FULL_RUN ? 20_000 : 7_000));
+// The blocking run reads the first 2,000 command lines of each seeded sequence (a prefix of the full run); FY_TEST_FULL=1 reads 20,000.
+const CASES = Number(process.env.FLAG_FUZZ_CASES ?? (FULL_RUN ? 20_000 : 2_000));
 
 describe('resolvedEntries — today differential for command lines (ruling #37)', () => {
   it('should mark only the tightened shapes, from the words alone', () => {

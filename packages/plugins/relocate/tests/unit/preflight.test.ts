@@ -3,6 +3,9 @@ import { RELOCATE_MAX_BUNDLE_BYTES, RELOCATE_MAX_FILE_BYTES } from '../../contra
 import { FERRET } from '../support/fake-ferrets.ts';
 import { openOffer } from '../support/identity.ts';
 import { world } from '../support/world.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 const refusal = async (promise: Promise<unknown>) =>
   await promise.then(

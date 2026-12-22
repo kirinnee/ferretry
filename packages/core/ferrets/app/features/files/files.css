@@ -63,6 +63,7 @@
   flex: 0 0 auto;
   align-items: center;
   margin-inline-start: auto;
+  padding-inline-end: var(--gap-xs);
 }
 
 .kt-fs-icon-button {
@@ -682,6 +683,9 @@ button.kt-fs-row:active {
   overflow-x: auto;
   background: var(--code-bg);
   overscroll-behavior-x: contain;
+  /* No ligatures, in reading AND editing (so the two look the same): the font joins "//" into one shape, and Chrome repainted only part
+     of it in a freshly typed line, so the first slash vanished on screen (the text was right). */
+  font-variant-ligatures: none;
 }
 
 /* A phone keeps it modest, so the code is not squeezed. */
@@ -804,7 +808,7 @@ button.kt-fs-row:active {
   flex: 0 0 auto;
   min-width: calc(var(--kt-fs-digits, 4) * 1ch);
   padding-inline: 2px;
-  color: var(--muted);
+  color: var(--diff-num);
   text-align: end;
   user-select: none;
 }
@@ -838,22 +842,22 @@ button.kt-fs-row:active {
 }
 
 .kt-fs-diff-line[data-kind='add'] {
-  background: var(--ok-bg);
-  color: var(--fg);
+  background: var(--diff-add-bg);
+  color: var(--diff-fg);
 }
 
 .kt-fs-diff-line[data-kind='add'] .kt-fs-sign {
-  color: var(--ok);
+  color: var(--diff-add-sign);
   font-weight: var(--weight-strong);
 }
 
 .kt-fs-diff-line[data-kind='del'] {
-  background: var(--err-bg);
-  color: var(--fg);
+  background: var(--diff-del-bg);
+  color: var(--diff-fg);
 }
 
 .kt-fs-diff-line[data-kind='del'] .kt-fs-sign {
-  color: var(--err);
+  color: var(--diff-del-sign);
   font-weight: var(--weight-strong);
 }
 
@@ -988,4 +992,185 @@ button.kt-fs-row:active {
     height: var(--target-floor);
     transform: translate(-50%, -50%);
   }
+}
+
+/* ---- editing ---------------------------------------------------------------
+   The editor (file-editor-kit.ts) takes its font, line height, gutter and padding from the SAME `.kt-fs-code` variables the
+   reading view uses, so pressing Edit moves no line of text. The vertical scroll stays the pane's own (`.kt-fs-scroll`);
+   the editor grows to its text and only a long line scrolls sideways, inside it. */
+.kt-fs-code[data-edit-frame] {
+  overflow: visible;
+}
+
+.kt-fs-editor {
+  min-width: 0;
+}
+
+.kt-fs-edit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  padding-inline: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+/* Words AND weight, never colour alone: an unsaved draft is the loud one, a saved one is quiet. */
+.kt-fs-edit-status[data-phase='dirty'],
+.kt-fs-edit-status[data-phase='refused'],
+.kt-fs-edit-status[data-phase='offline'] {
+  color: var(--fg);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-edit-status[data-phase='conflict'] {
+  color: var(--warn);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-edit-status[data-phase='gone'] {
+  color: var(--err);
+  font-weight: var(--weight-strong);
+}
+
+/* A worded button on the bar keeps the 44px target, like Reload. */
+.kt-fs-actions .kt-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.kt-fs-conflict {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.kt-fs-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm);
+  border-block-end: var(--stroke) solid var(--border-soft);
+}
+
+.kt-fs-conflict-actions .kt-btn {
+  min-height: 44px;
+}
+
+/* Both versions: side by side (a phone gets one column, see file-merge.tsx). Each says which it is, above its text. */
+.kt-fs-merge .cm-mergeViewEditors {
+  flex-direction: row;
+}
+
+.kt-fs-merge .cm-mergeViewEditor::before {
+  content: attr(data-label);
+  display: block;
+  padding: var(--gap-xs) var(--gap-md);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+/* The plain-text fallbacks (the editor or the merge view could not be loaded): the same font and ground as the code. */
+.kt-fs-plain {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 40vh;
+  padding: var(--gap-md);
+  border: 0;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: 1.65;
+  tab-size: 2;
+  white-space: pre;
+  resize: none;
+}
+
+.kt-fs-plain-pair {
+  display: flex;
+  flex-direction: row;
+}
+
+.kt-fs-plain-pair > label {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.kt-fs-plain-pair > label > span {
+  display: block;
+  padding: var(--gap-xs) var(--gap-md);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+@media (max-width: 767px) {
+  .kt-fs-plain-pair {
+    flex-direction: column;
+  }
+}
+
+/* The conflict view's "N unchanged lines" bar, from our own tokens: CodeMirror's default is a light grey that glares in a dark theme,
+   and its two marks draw as empty boxes in some fonts. */
+.kt-fs-merge .cm-collapsedLines {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+}
+
+.kt-fs-merge .cm-collapsedLines::before,
+.kt-fs-merge .cm-collapsedLines::after {
+  content: none;
+}
+
+/* The phone's one-column conflict view: a line saying what the colours mean, and the accept / reject buttons of each changed block at a
+   thumb's size. */
+.kt-fs-merge-legend {
+  margin: 0;
+  padding: var(--gap-xs) var(--gap-md);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+/* Accept / Reject of a changed block, from our own tokens (CodeMirror's are saturated green and red with white text). The extra class
+   outranks the editor's own theme rule, which is scoped to the editor. */
+.kt-fs-merge .cm-editor .cm-chunkButtons button {
+  min-height: 44px;
+  padding-inline: var(--gap-md);
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-3);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-merge .cm-editor .cm-chunkButtons button[name='accept'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* On a phone the buttons are a row of their own above the red lines, not floated over them (a long line would run under them), and stay
+   at the left edge of the pane while a long line is scrolled sideways. */
+.kt-fs-merge[data-phone] .cm-chunkButtons {
+  position: sticky;
+  inset-inline-start: 0;
+  display: flex;
+  width: fit-content;
+  gap: var(--gap-xs);
+  padding: var(--gap-xs) var(--gap-sm);
+  background: var(--surface-2);
 }

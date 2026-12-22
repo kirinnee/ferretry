@@ -10,6 +10,7 @@ import {
   wardenLoginProblem,
   wardenNeedsYouCount,
   wardenPacedUntil,
+  wardenSelfWatchLine,
   wardenTriageLabel,
 } from '../../../app/features/warden/warden-status-model.ts';
 import {
@@ -286,5 +287,31 @@ describe('the investigation login', () => {
 
     // Act / Assert
     expect(wardenTriageLabel(status)).toBe('Rules only (no login)');
+  });
+});
+
+describe('wardenSelfWatchLine', () => {
+  it('says nothing from an older daemon that sends no field, nor for a healthy sweep', () => {
+    expect(wardenSelfWatchLine(wardenStatus())).toBeUndefined();
+    expect(wardenSelfWatchLine(wardenStatus({ selfWatch: { state: 'ok' } }))).toBeUndefined();
+  });
+
+  it('gives the daemon’s sentence, and alarms for quiet, silent and failing', () => {
+    for (const state of ['quiet', 'silent', 'failing'] as const)
+      expect(wardenSelfWatchLine(wardenStatus({ selfWatch: { state, sentence: 'It is stuck.' } }))).toEqual({
+        sentence: 'It is stuck.',
+        alarming: true,
+      });
+  });
+
+  it('tells, without alarm, of a daemon that is late', () => {
+    expect(wardenSelfWatchLine(wardenStatus({ selfWatch: { state: 'overloaded' } }))).toEqual({
+      sentence: 'Warden is late because the daemon is overloaded.',
+      alarming: false,
+    });
+  });
+
+  it('has a plain sentence of its own when a daemon names a problem without one', () => {
+    expect(wardenSelfWatchLine(wardenStatus({ selfWatch: { state: 'silent' } }))?.sentence).toContain('not sweeping');
   });
 });

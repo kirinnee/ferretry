@@ -24,8 +24,8 @@ describe('accounts manifest', () => {
       audit: SKIP_READ,
     });
   });
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the SSH key grant and plan routes, the owner reveal and export routes, the four import routes and the registry-run route, and the Git accounts view route", () => {
-    expect(routes).toHaveLength(89);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the SSH key grant and plan routes, the six password-change routes, the owner reveal and export routes, the four import routes and the registry-run route, and the Git accounts view route", () => {
+    expect(routes).toHaveLength(95);
   });
   test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
     for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {
@@ -90,6 +90,7 @@ describe('accounts manifest', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
       'sign_in',
+      'change_password',
       'secure_copy',
       'secure_list',
       'secure_discard',
@@ -98,13 +99,14 @@ describe('accounts manifest', () => {
     ]);
     for (const entry of manifest.actions.agentTools) expect(entry.guard).not.toBe('secrets');
   });
-  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login three step-up stage hooks and launch parts (no ask source: v2 asks have none)', () => {
+  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login, copy-accounts, three step-up stage hooks and launch parts (no ask source: v2 asks have none)', () => {
     expect(Object.keys(manifest.needs ?? {}).sort()).toEqual(['asks', 'gate', 'sealed', 'vault']);
     expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : ''}`)).toEqual([
       'redaction.sources:source',
       'input.phone-approval:phone',
       'input.secure-copy:copy',
       'input.saved:saved',
+      'secrets.clone-parts:accounts',
       'step-up.stages:add-2fa-key',
       'step-up.stages:approve-sign-in-rule',
       'step-up.stages:approve-paste-rule',

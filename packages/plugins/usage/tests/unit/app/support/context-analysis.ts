@@ -271,6 +271,7 @@ export const contextAnalysis = (
       { source: 'file-reads', tokens: est(3_860_000), sharePercent: 19 },
       { source: 'messages', tokens: est(3_450_000), sharePercent: 17 },
     ],
+    commands: { rows: [], inputUsdMicros: 0, otherInputUsdMicros: 0, partial: null },
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
     ...patch,
   });

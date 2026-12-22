@@ -4,7 +4,7 @@
  * navigation list draws five rows in their final order.
  */
 import { SETTING_PREVIEW_PLAY_MS } from '@ferretry/app';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { installManualClock, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { LayoutPreview } from '../../../app/features/layout/previews/layout-preview.tsx';
 import { NavListPreview } from '../../../app/features/layout/previews/nav-list-preview.tsx';
@@ -163,15 +163,20 @@ describe('the previews', () => {
   });
 
   test("hiding a navigation item plays once and rests on the primitive's own timer (the list scene never fires animationend)", async () => {
-    mounted = await mount(<NavListPreview items={['ferrets', 'agenda', 'board', 'projects']} label="Items" />);
-    expect(frame(mounted.container).getAttribute('data-sp-state')).toBe('still');
-    await mounted.render(<NavListPreview items={['ferrets', 'agenda', 'board']} label="Items" />);
-    expect(frame(mounted.container).getAttribute('data-sp-state')).toBe('playing');
-    // No animationend is dispatched: the list scene switches its layers' own animation off in the stylesheet.
-    await interact(async () => {
-      await new Promise<void>(resolve => setTimeout(resolve, SETTING_PREVIEW_PLAY_MS + 150));
-    });
-    expect(frame(mounted.container).getAttribute('data-sp-state')).toBe('still');
-    expect(mounted.container.querySelectorAll('.fy-ls-nrow').length).toBe(5);
+    // The primitive's timer runs on a manual clock, so the play length passes without real time.
+    const clock = installManualClock();
+    try {
+      mounted = await mount(<NavListPreview items={['ferrets', 'agenda', 'board', 'projects']} label="Items" />);
+      expect(frame(mounted.container).getAttribute('data-sp-state')).toBe('still');
+      await mounted.render(<NavListPreview items={['ferrets', 'agenda', 'board']} label="Items" />);
+      expect(frame(mounted.container).getAttribute('data-sp-state')).toBe('playing');
+      // No animationend is dispatched: the list scene switches its layers' own animation off in the stylesheet.
+      clock.advance(SETTING_PREVIEW_PLAY_MS + 150);
+      await interact(() => new Promise<void>(resolve => setImmediate(resolve)));
+      expect(frame(mounted.container).getAttribute('data-sp-state')).toBe('still');
+      expect(mounted.container.querySelectorAll('.fy-ls-nrow').length).toBe(5);
+    } finally {
+      clock.restore();
+    }
   });
 });

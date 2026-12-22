@@ -9,6 +9,7 @@
  */
 import { SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
 import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
   ArrowDown,
@@ -45,9 +46,7 @@ const testLine = (test: SearchTestResult | undefined): string | undefined =>
 
 /** What a setup that did not take effect says, in the owner's words. */
 const heldLine = (result: SearchSetupResult): string | undefined =>
-  result.outcome === 'applied' && result.held.length === 0
-    ? undefined
-    : `Saved, but not in effect until you confirm it: ${result.held.join('; ')}.`;
+  result.outcome === 'applied' && result.held.length === 0 ? undefined : waitingChangeWords(result.held);
 
 const KEY_LINK_CLASS = '[overflow-wrap:anywhere] text-accent underline';
 const INPUT_CLASS =

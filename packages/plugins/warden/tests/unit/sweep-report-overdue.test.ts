@@ -134,6 +134,37 @@ describe('a sub-ferret that has not answered its parent', () => {
     should(journalTypes(subject)).not.containEql('fleet.warden_overdue_told');
   });
 
+  it('should remember nothing as tried when the nudge was refused at the call because the internet went', async () => {
+    const subject = harness({
+      config: enabled(),
+      fleet: [leadWithName, reviewer()],
+      exchanges: ledgers({ reviewer: [asked] }),
+      remedyRefusedOffline: 'nudge',
+    });
+    await subject.service.run({ force: false });
+    should(subject.state().overdue).be.undefined();
+    should(journalTypes(subject)).not.containEql('fleet.warden_overdue_failed');
+  });
+
+  it('should keep an earlier memory entry when a later word was refused at the call because the internet went', async () => {
+    let now = NOW;
+    let refusing: string | undefined;
+    const subject = harness({
+      config: enabled(),
+      fleet: [leadWithName, reviewer()],
+      exchanges: ledgers({ reviewer: [asked], lead: [earlierAnswer] }),
+      remedyRefusedOffline: () => refusing,
+      now: () => now,
+    });
+    await subject.service.run({ force: false });
+    const before = subject.state().overdue;
+    should(before?.reviewer?.nudgedAt).equal(iso(NOW));
+    refusing = 'nudge';
+    now = NOW + 25 * MINUTE;
+    await subject.service.run({ force: false });
+    should(subject.state().overdue).eql(before);
+  });
+
   it('should try again for the next unanswered message (a new episode)', async () => {
     // Arrange
     let now = NOW;

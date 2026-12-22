@@ -1,5 +1,5 @@
 /** Plain carrier refusals cannot destroy a key or make an enduring stop page. */
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { isDeviceRefusal } from '../../../src/client/transport.ts';
 import { type ConnectPorts, registeredConnect } from '../../../src/connect/provides.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
@@ -13,12 +13,23 @@ import { newDaemonIdentity, readyFrame, relayCrypto, testDevice, testSessionId }
 import { rotatingDial } from '../../../src/testing/rotating-daemon.ts';
 import { WebCryptoRelayCrypto } from '../../../src/session/webcrypto.ts';
 import { CORE, inventoryOf } from '../client/fixtures.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/**
+ * Moves the page clock 5 ms at a time, with a real turn of the event loop between (the sealed session settles on WebCrypto),
+ * until the condition holds. The retry backoff runs out on the page clock: nothing really waits. A bound on turns, not on
+ * time, ends a retry that never recovers.
+ */
 const until = async (condition: () => boolean) => {
-  const deadline = Date.now() + 3_000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error('the background retry did not recover');
-    await new Promise(resolve => setTimeout(resolve, 5));
+  for (let turns = 0; !condition(); turns += 1) {
+    if (turns > 100_000) throw new Error('the background retry did not recover');
+    clock.advance(5);
+    await new Promise(resolve => setImmediate(resolve));
   }
 };
 
