@@ -709,6 +709,26 @@ describe('a close is settled only by the thread that holds the connection (N5)',
     expect(await closing).toBe(false);
   });
 
+  test('a close that misses its deadline leaves no stale hold behind: the key is not left out, so a later look is posted at once (R4-3)', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const asked = source.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    await asked;
+    const closing = source.close();
+    r.advance(ROWS_DEADLINE_MS);
+    await tick();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await closing).toBe(false);
+    // The close was never an ordinary look: nothing may have been left out for it.
+    const again = source.version();
+    await tick();
+    expect(r.started[1]?.posted.some(entry => entry.op === 'version')).toBe(true);
+    r.started[1]?.reply(answer(r.started[1].posted.at(-1)?.id ?? 0, 1));
+    expect((await again).ok).toBe(true);
+  });
+
   test('a thread that crashed holds nothing: closing what it held is released at once, with nothing asked', async () => {
     const r = rig();
     const source = r.client.source('/db', descriptor);

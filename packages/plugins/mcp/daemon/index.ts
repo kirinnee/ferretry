@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
+  MCP_WRAPPER_CONFIG,
   MCP_EVENING_STATE,
   mcpOAuthSecretNames,
   parseMcpProjectSubject,
@@ -59,9 +60,12 @@ import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
+import { signInAsksFeature } from './features/sign-in-asks/index.ts';
+import { signInAskNeeds } from './features/sign-in-asks/desired.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
 import { runningWrapperLaunches } from './adapters/wrapper-launches.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
+import { tokenBindingsFeature } from './features/token/launch.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
 import { mcpComponentSource } from './lib/profile-component-source.ts';
@@ -212,10 +216,25 @@ export default implementDaemon(manifest, {
     const servers = reach.observeServers(
       combinedMcpOAuthServers(new ConfigMcpServers(items), new ProjectMcpOAuthServers(folders, documents)),
     );
+    const signInAsks = signInAsksFeature({
+      kernel,
+      asks: () => asks,
+      desired: signInAskNeeds({
+        items,
+        runtimes: () => runtimes.current(),
+        ferrets,
+        catalog: () => catalog,
+        oauth: () => oauth,
+        log: kernel.log,
+      }),
+      nameOf: component => parseMcpProjectSubject(component)?.name ?? component,
+    });
     // Late-bound: the wrappers are built after the service that renews the tokens they hold.
     let wrappersOf: McpWrappers | undefined;
     const oauth = new McpOAuthService({
       onRefreshed: component => void wrappersOf?.signInChanged(component).catch(() => undefined),
+      onNeedsSignIn: component => signInAsks.refused(component),
+      onSignedIn: component => signInAsks.signedIn(component),
       servers,
       http: new FetchMcpOAuthHttp(kernel.fetch),
       crypto: webCryptoMcpOAuth,
@@ -228,13 +247,17 @@ export default implementDaemon(manifest, {
       reach,
     });
 
+    // The gateway's off switch (`enabled` in config/mcp-wrappers.yaml, default on), read at each launch and sweep.
+    const gatewayOn = (): boolean => kernel.config.file(MCP_WRAPPER_CONFIG)?.enabled !== false;
     // ── the wrappers (features/wrappers): one child per signed-in remote server, holding its token ─────────────────────
+    const tokenBindings = tokenBindingsFeature(kernel.state, ferrets, kernel.log, kernel.clock);
     const wrapping = wrappersFeature({
       kernel,
       oauth,
       vault,
       execPath: process.execPath,
       credential: () => randomBytes(32).toString('base64url'),
+      enabled: gatewayOn,
     });
     const { wrappers } = wrapping;
     wrappersOf = wrappers;
@@ -300,6 +323,7 @@ export default implementDaemon(manifest, {
         ),
     });
     const launch = new McpLaunchParts({
+      tokenBindings,
       bindScreens: (ferret, bindings) => screenBindings.record(ferret, bindings),
       catalog: {
         live: async subject => {
@@ -318,6 +342,8 @@ export default implementDaemon(manifest, {
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
       wrappers: wrapping.launch,
+      wrappersEnabled: gatewayOn,
+      signIn: signInAsks,
       log: kernel.log,
     });
 
@@ -524,7 +550,9 @@ export default implementDaemon(manifest, {
       bindings: async subject => await launch.bindings(subject),
       signInRequired: async name => await oauth.signInRequired(name),
       value: async name => await mintedValueOf(vault)?.mintedValue(name),
-      renew: async name => await oauth.refreshForLaunch([name]),
+      renew: async name => {
+        await oauth.refreshForLaunch([name]);
+      },
       now: () => kernel.clock.nowMs(),
     });
 
@@ -557,6 +585,13 @@ export default implementDaemon(manifest, {
         await kernel.state.write(MCP_EVENING_STATE, state);
       },
       asks,
+    });
+    kernel.jobs.add({
+      id: 'mcp-sign-in-requests',
+      schedule: { every: milliseconds(60_000) },
+      run: async () => {
+        await signInAsks.retry();
+      },
     });
     kernel.jobs.add({
       id: 'evening-sign-ins',
@@ -629,6 +664,7 @@ export default implementDaemon(manifest, {
       },
       provides: { mcp: api },
       beforeListen: async () => {
+        void signInAsks.retry();
         // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
         await wrapping.boot();
         await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));
