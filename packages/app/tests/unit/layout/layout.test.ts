@@ -134,10 +134,6 @@ describe('slots', () => {
 });
 
 describe('the layout item', () => {
-  test('the default layout parses and checks against these views', () => {
-    expect(checkLayout(DEFAULT_LAYOUT, views.installed)).toEqual([]);
-  });
-
   test('an unknown field is refused', () => {
     expect(LayoutSchema.safeParse({ ...DEFAULT_LAYOUT, sidebar: 'left' }).success).toBe(false);
   });

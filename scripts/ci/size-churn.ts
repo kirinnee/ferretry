@@ -18,6 +18,9 @@
  * Why the churn window and not the whole history: the number answers "is this file being fought over NOW". Why a count of
  * merges and not of commits: a merge is a PR, and PRs are what collide.
  *
+ * A third, PR-wide check counts ADDED test and product lines over the same merge-base diff. At 200+ added test lines,
+ * tests may not exceed product additions unless the body explains why under `## Test size`. Deletions buy no room.
+ *
  * `evaluate` is pure; git and the file system are below it. Modes: the CI step (`FY_ONE_FOLDER_*` environment, like
  * one-folder.ts), `--all` (judge every tracked source file of the working tree, as if the PR touched all: "is the base
  * green"), and `--replay [ref] [count]` (what the rule would have flagged on each of the last `count` merges).
@@ -31,6 +34,7 @@ import { ONE_FOLDER_BASE_REF, packageRoots } from './one-folder.ts';
 export const SIZE_LIMIT = 1500;
 export const CHURN_MERGES = 6;
 export const CHURN_WINDOW = 80;
+export const TEST_ADDED_FLOOR = 200;
 
 export type Rule = 'size' | 'churn' | 'ceiling' | 'expired';
 
@@ -72,12 +76,82 @@ const TEST_FILE = /\.(test|spec)\.tsx?$/;
  * `migration/` either: the one-time converter is a tool beside the product, kept isolated (scripts/validate/migration-isolated.sh
  * forbids any file outside its folder, a composition.tsv included, from naming it), so it cannot carry a declaration.
  */
-export const isSource = (file: string): boolean =>
-  /\.tsx?$/.test(file) &&
-  !file.startsWith('migration/') &&
-  !file.endsWith('.d.ts') &&
-  !TEST_FILE.test(file) &&
-  !NOT_SOURCE.test(file);
+const fileKind = (file: string): 'test' | 'product' | undefined => {
+  if (
+    !/\.tsx?$/.test(file) ||
+    file.startsWith('migration/') ||
+    file.endsWith('.d.ts') ||
+    /(^|\/)(generated|node_modules)\//.test(file)
+  )
+    return undefined;
+  return TEST_FILE.test(file) || NOT_SOURCE.test(file) ? 'test' : 'product';
+};
+
+export const isSource = (file: string): boolean => fileKind(file) === 'product';
+
+/** Exact, case-insensitive heading and comment handling like one-folder.ts; ignore fenced examples. */
+const testSizeReason = (body: string): string => {
+  let fence = '';
+  const lines = body
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split(/\r?\n/)
+    .filter(line => {
+      const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fence !== '') {
+        if (
+          marker !== null &&
+          marker[1]?.[0] === fence[0] &&
+          (marker[1] as string).length >= fence.length &&
+          marker[2]?.trim() === ''
+        )
+          fence = '';
+        return false;
+      }
+      if (marker === null) return true;
+      fence = marker[1] as string;
+      return false;
+    });
+  const start = lines.findIndex(line => /^ {0,3}##[ \t]+Test size[ \t]*#*[ \t]*$/i.test(line));
+  if (start < 0) return '';
+  const section = lines.slice(start + 1);
+  const end = section.findIndex(line => /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line));
+  return section
+    .slice(0, end < 0 ? undefined : end)
+    .join('\n')
+    .trim();
+};
+
+/** Added lines only. Tests include the test/support/fixture paths already excluded from `isSource`. */
+function testSize(root: string, base: string, head: string, body: string): RunResult {
+  const diff = git(root, ['diff', '--numstat', '--find-renames', '-z', `${base}...${head}`]);
+  if (!diff.ok) return { code: 1, lines: ['❌ size/churn: added lines could not be computed. Re-run the job.'] };
+  let testAdded = 0;
+  let productAdded = 0;
+  const records = diff.out.split('\0');
+  for (let index = 0; index < records.length; index++) {
+    const match = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(records[index] as string);
+    // A rename's numstat record has no path, followed by separate old and new NUL-delimited paths.
+    let file = match?.[3];
+    if (file === '') {
+      file = records[index + 2];
+      index += 2;
+    }
+    if (match === null || match[1] === '-' || file === undefined) continue;
+    const kind = fileKind(file);
+    if (kind === 'test') testAdded += Number(match[1]);
+    else if (kind === 'product') productAdded += Number(match[1]);
+  }
+  const counts = `${testAdded} test lines added, ${productAdded} product lines added`;
+  const excess = testAdded >= TEST_ADDED_FLOOR && testAdded > productAdded;
+  if (excess && testSizeReason(body) === '')
+    return {
+      code: 1,
+      lines: [
+        `❌ Test size: ${counts}. At ${TEST_ADDED_FLOOR}+ added test lines, tests may not exceed product additions. Reduce test additions or add a non-empty reason under \`## Test size\` in the PR body.`,
+      ],
+    };
+  return { code: 0, lines: [`✅ Test size: ${counts}${excess ? '; explained under ## Test size' : ''}.`] };
+}
 
 const FIX =
   'split it by feature (one file per feature) or declare it `oversize` (limit, expiry, reason) in its composition.tsv';
@@ -262,7 +336,8 @@ export function run(root: string, env: Record<string, string | undefined>): RunR
     };
   const window = churnWindow(root, base);
   const result = judge(root, files.files, path => showAt(root, head, path), window, true, today());
-  return { code: result.ok ? 0 : 1, lines: describe(result, window) };
+  const ratio = testSize(root, base, head, env.FY_ONE_FOLDER_PR_BODY ?? '');
+  return { code: result.ok && ratio.code === 0 ? 0 : 1, lines: [...describe(result, window), ...ratio.lines] };
 }
 
 /** `--all`: judge every tracked source file of the working tree against the window ending at HEAD. */

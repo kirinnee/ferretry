@@ -14,7 +14,9 @@ import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { resolvedEntries } from '../../../daemon/lib/service/resolved-view.ts';
 import { shownWords, shownWordsEtag } from '../../../daemon/lib/service/command-line.ts';
-import { HIDDEN, nestedBreach, nestedFamily } from '../../../../../std/tests/support/command-line-family.ts';
+import { HIDDEN, nestedBreach } from '../../../../../std/tests/support/command-line-family.ts';
+import { unreadAxisValues } from '../../support/blocking-sample.ts';
+import { BLOCKING_NESTED_FAMILY, FULL_NESTED_FAMILY, nestedAxes } from '../../support/nested-family.ts';
 
 const FAKE_SECRET = 'not-a-real-secret-0000';
 const FAKE_TOKEN = 'sk-not-a-real-key-0000';
@@ -50,9 +52,16 @@ const hid = (shown: string): CommandWord => ({ shown, hidden: true });
 const stood = (words: readonly string[], withheld: boolean, shown: readonly CommandWord[] | undefined) =>
   withheld ? words.map(() => hid(WITHHELD_WORDS_TEXT)) : (shown ?? []);
 
+/** A list of flags read once: the generated family is read by the shape test and again by the Resolved view test. */
+const FLAGS_READ = new Map<string, readonly CommandWord[]>();
 const flagsOf = (flags: readonly string[]): readonly CommandWord[] => {
+  const key = JSON.stringify(flags);
+  const known = FLAGS_READ.get(key);
+  if (known !== undefined) return known;
   const detail = detailOf({ settings: { base: { harness: 'claude', flags: [...flags] } } }, 'settings', 'base');
-  return detail.kind === 'settings' ? stood(flags, detail.flagsWithheld === true, detail.flags) : [];
+  const read = detail.kind === 'settings' ? stood(flags, detail.flagsWithheld === true, detail.flags) : [];
+  FLAGS_READ.set(key, read);
+  return read;
 };
 
 const argsOf = (args: readonly string[], command = 'run-server'): readonly CommandWord[] => {
@@ -63,6 +72,9 @@ const argsOf = (args: readonly string[], command = 'run-server'): readonly Comma
 /** A detail's words as the Resolved view's `{ value, hidden }` pairs, for the shared family checks. */
 const asShown = (words: readonly CommandWord[]) =>
   words.map(word => (typeof word === 'string' ? { value: word } : { value: word.shown, hidden: true as const }));
+
+/** The generated family as a blocking run reads it (all of it with FY_TEST_FULL=1), shared with the Resolved view tests. */
+const FAMILY = BLOCKING_NESTED_FAMILY;
 
 // Every generated shape, not a timing claim: CI measured 5.19 s (run 42805644732) for the generated-shape case and 4.13 s
 // for the Resolved view case, under --coverage, against bun's 5 s default. 30 s leaves room; the work is linear.
@@ -177,7 +189,7 @@ describe('componentDetail — a credential nested inside a value (R-0082, ruling
     ]);
   });
 
-  const cases = nestedFamily();
+  const cases = FAMILY;
 
   it(
     `R-0082 should hide every nested secret of every generated shape (${String(cases.length)} shapes) in flags and arguments, and touch no control`,
@@ -339,12 +351,16 @@ describe('componentDetail — the #40 rule after review r3 (R-0082, N1)', () => 
 });
 
 describe('componentDetail — one rule with the Resolved view (rulings #39, #40)', () => {
+  it('R-0082 should read every kind of generated shape in a blocking run (every value of every axis of the family)', () => {
+    should(unreadAxisValues(FULL_NESTED_FAMILY, FAMILY, nestedAxes)).deepEqual([]);
+  });
+
   it(
     'R-0082 should show every launch flag word for word as the Resolved view does (the #37 and #40 families)',
     () => {
       // Arrange
       const lines = [
-        ...nestedFamily().map(family => family.words),
+        ...FAMILY.map(family => family.words),
         ['--token', FAKE_SECRET, `--header=Bearer ${FAKE_GH}`, `-H${FAKE_TOKEN}`, '--model', 'x'],
       ];
 

@@ -19,6 +19,12 @@
  * the wall-clock time from the file's header line (`<path>.test.ts:`, which Bun prints when it starts a file) to the next
  * one. Past it, the run is ended the same way, saying `FILE TIMEOUT` and the file's name. `0` turns the cap off.
  *
+ * A FINISHED RUN MUST EXIT. Once Bun has printed its closing line (`Ran N tests across M files`), the run has `FY_TEST_EXIT_SECONDS` (default 30) to
+ * end; past it the tree is killed saying `DID NOT EXIT` and the group, because something still holds the process open (a scene server, a
+ * socket) and the silence rule alone would hold the whole job for `<seconds>` more (CI practice run 50965651651: part a took 11 min).
+ * A GROUP HAS A HARD WALL CAP. `FY_TEST_GROUP_SECONDS` (default 1200, 0 = off) bounds the whole run, printing or not, and says `GROUP TIMEOUT`
+ * with `FY_TEST_GROUP` (the group's name, set by scripts/ci/test.sh), so a hang can never eat the job unnamed.
+ *
  * Usage: `stall-watch.ts <seconds> -- <command> [args...]` — exits with the command's own status otherwise.
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -35,6 +41,13 @@ if (!Number.isFinite(fileLimitSeconds) || fileLimitSeconds < 0) {
   process.exit(2);
 }
 /** Bun's file header, bare or inside a GitHub Actions group: `[::group::]<path>.test.ts:`. */
+const exitSeconds = Number(process.env.FY_TEST_EXIT_SECONDS ?? '30');
+const groupSeconds = Number(process.env.FY_TEST_GROUP_SECONDS ?? '1200');
+const groupName = process.env.FY_TEST_GROUP ?? '(unnamed group)';
+const startedMs = Date.now();
+let finishedMs = 0;
+/** Bun's closing line. */
+const SUMMARY = /^Ran \d+ tests? across \d+ files?\./u;
 const FILE_HEADER = /([^\s:]+\.test\.[cm]?[jt]sx?):$/u;
 
 const child = Bun.spawn(command, { stdin: 'inherit', stdout: 'pipe', stderr: 'pipe' });
@@ -54,6 +67,7 @@ async function relay(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStrea
       .filter(line => line.trim() !== '');
     lastLine = lines.at(-1) ?? lastLine;
     for (const line of lines) {
+      if (finishedMs === 0 && SUMMARY.test(line.trim())) finishedMs = Date.now();
       const file = FILE_HEADER.exec(line.trim())?.[1];
       if (file === undefined || file === currentFile) continue;
       currentFile = file;
@@ -126,6 +140,16 @@ async function stacks(pid: number): Promise<string> {
 
 /** Why the run must end now, or nothing: the silence rule first, then the per-file cap. */
 function verdict(now: number): readonly string[] | undefined {
+  if (finishedMs > 0 && exitSeconds > 0 && now - finishedMs >= exitSeconds * 1000)
+    return [
+      `❌ DID NOT EXIT: group ${groupName} printed its closing line ${String(exitSeconds)} s ago (FY_TEST_EXIT_SECONDS) and the process is still alive, so it is killed.`,
+      '   Every test passed or failed already: something still holds the process open (a child server, a socket, a timer). Find it, stop it in an afterAll.',
+    ];
+  if (groupSeconds > 0 && now - startedMs >= groupSeconds * 1000)
+    return [
+      `❌ GROUP TIMEOUT: group ${groupName} ran for ${String(groupSeconds)} s (FY_TEST_GROUP_SECONDS), so the run is killed.`,
+      '   A group holds at most 780 s of test time (scripts/ci/test-seconds.ts): it is hung or far slower than its table rows say.',
+    ];
   if (now - lastOutputMs >= limitSeconds * 1000)
     return [
       `❌ STALLED: ${command.join(' ')} printed nothing for ${String(limitSeconds)} s, so it is killed.`,

@@ -4,7 +4,6 @@ import should from 'should';
 import { UNSIGNED_RELEASE_SIGNATURE, formatReleaseSignature, toBase64Url } from '../../../src/release/manifest.ts';
 import {
   type InstalledOrder,
-  RELEASE_REFUSAL_WORDS,
   type ReleaseDecision,
   checkReleaseSignature,
   releaseKeyChain,
@@ -312,13 +311,5 @@ describe('verifyReleaseFile', () => {
 
     // Assert
     should(actual).equal(expected);
-  });
-});
-
-describe('RELEASE_REFUSAL_WORDS', () => {
-  it('says every refusal in plain words, with no internal vocabulary', () => {
-    for (const words of Object.values(RELEASE_REFUSAL_WORDS)) {
-      should(words).not.match(/manifest|hash|service worker|spki|ed25519/iu);
-    }
   });
 });

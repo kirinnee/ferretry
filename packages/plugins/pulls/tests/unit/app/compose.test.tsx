@@ -356,6 +356,39 @@ describe('the comment box', () => {
     await mounted.unmount();
   });
 
+  it('a secret-shaped inline comment, posted anyway, keeps its line-comment route, request id, commit, path, side and range', async () => {
+    const { client, calls } = scripted((_call, count) => {
+      if (count === 1) throw refusal('pulls_secret_shaped', 'This looks like a secret. Remove it, or post anyway.');
+      return POSTED;
+    });
+    const mounted = await open(client);
+    await press(mounted, '[data-probe="range"]');
+    await ready(mounted);
+    await type(mounted, SECRET);
+    await tap(mounted);
+    await settled(mounted, '[data-compose-secret]');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).not.toHaveProperty('postAnyway');
+    const anyway = must(
+      [...mounted.container.querySelectorAll<HTMLButtonElement>('[data-compose-secret] button')].find(b =>
+        b.textContent?.includes('Post anyway'),
+      ),
+      'post anyway',
+    );
+    await interact(() => anyway.click());
+    await settled(mounted, '[data-compose-posted]');
+    expect(calls).toHaveLength(2);
+    expect(calls.map(call => call.route)).toEqual([
+      'POST /v1/pulls/:project/:repo/:number/line-comment',
+      'POST /v1/pulls/:project/:repo/:number/line-comment',
+    ]);
+    expect(calls[1]?.headers?.['x-fy-request-id']).toBe(calls[0]?.headers?.['x-fy-request-id']);
+    const place = { body: SECRET, commitId: HEAD, path: 'src/a.ts', side: 'right', line: 12, startLine: 10 };
+    expect(calls[0]?.body).toMatchObject(place);
+    expect(calls[1]?.body).toMatchObject({ ...place, postAnyway: true });
+    await mounted.unmount();
+  });
+
   it('when the answer is lost it says "not sure", reads the thread again, and a new post is the person’s choice', async () => {
     const { client, calls } = scripted((_call, count) => {
       if (count === 1) throw refusal('carrier', 'the connection closed', { carrier: true });

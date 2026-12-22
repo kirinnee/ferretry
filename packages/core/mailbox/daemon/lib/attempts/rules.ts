@@ -10,6 +10,9 @@ import type { ProcessFence } from './process-proof.ts';
 
 /** One attempt as the ledger keeps it: the contract's row plus the sentence that explains a doubtful end. */
 export interface StoredAttempt extends AttemptRecord {
+  /** Payload durable before any hand: the inline text or turn pointer, independent of a native channel's full prose. */
+  readonly typedText?: string;
+  readonly typedWords?: string;
   /** Committed before the physical executor runs; an unanswered start is never permission to run again. */
   readonly execution?: { readonly started: true };
   readonly reason?: string;
@@ -29,6 +32,8 @@ export interface StoredAttempt extends AttemptRecord {
 /** One send and every try of it. A word claim keeps its actual outbound text for the positive own-words probe. */
 export interface SendEntry {
   readonly sendId: string;
+  /** A committed fate still owed to the public ledger and its idempotent effects; compaction must retain it. */
+  readonly projectionPending?: true;
   readonly text?: string;
   /** The original masked match survives a refused channel; raw outbound text is never used to replace it. */
   readonly matchWords?: string;
@@ -66,6 +71,9 @@ export const isClaimed = (phase: AttemptPhase): boolean =>
   phase === 'acked' || phase === 'proven' || phase === 'unconfirmed';
 
 export const lastAttempt = (entry: SendEntry): StoredAttempt | undefined => entry.attempts.at(-1);
+
+export const attemptText = (entry: SendEntry, attempt = lastAttempt(entry)): string =>
+  (attempt?.channel === 'typed' ? attempt.typedText : undefined) ?? entry.text ?? '';
 
 /** The channel the next attempt would use: only when every attempt so far was refused (S-1, S-4, S-5). */
 export function nextChannel(entry: SendEntry): ChannelKind | undefined {
@@ -157,5 +165,5 @@ export function moveAttempt(
 const withoutText = (entry: SendEntry): SendEntry => {
   if (entry.words !== undefined) return entry;
   const { text: _text, matchWords: _matchWords, ...rest } = entry;
-  return rest;
+  return { ...rest, attempts: rest.attempts.map(({ typedText: _typedText, ...attempt }) => attempt) };
 };
