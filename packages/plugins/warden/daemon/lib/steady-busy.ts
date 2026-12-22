@@ -43,16 +43,36 @@ export type SteadyBusyTick = 'sent' | 'skipped' | 'failed';
 
 /** The credential ids of the runtimes whose name is in `names`, each once, in catalog order. */
 export function busyLogins(catalog: readonly BusyRuntimeRow[], names: ReadonlySet<string>): readonly string[] {
-  void catalog;
-  void names;
-  return [];
+  return [...new Set(catalog.filter(runtime => names.has(runtime.name)).map(runtime => runtime.credential.id))];
 }
 
 export class WardenSteadyBusy {
+  private reading = false;
+  private failing = false;
+
   constructor(private readonly ports: SteadyBusyPorts) {}
 
+  /** One tick: read who is working, tell Usage. Total: it never throws, and a tick that overlaps another does nothing. */
   async tick(): Promise<SteadyBusyTick> {
-    void this.ports;
-    return 'skipped';
+    if (this.reading || this.ports.stopped()) return 'skipped';
+    this.reading = true;
+    try {
+      const [catalog, logins, working] = await Promise.all([
+        this.ports.catalog(),
+        this.ports.logins(),
+        this.ports.working(),
+      ]);
+      // Without Runtimes or Logins nothing is known of a login, so nothing is said; a stop that came while reading wins.
+      if (catalog === undefined || logins === undefined || this.ports.stopped()) return 'skipped';
+      const told = await this.ports.send({ logins, busy: busyLogins(catalog, new Set(working)) });
+      this.failing = false;
+      return told ? 'sent' : 'skipped';
+    } catch (error) {
+      if (!this.failing) this.ports.journal('warden.steady_busy_failed', { error: String(error) });
+      this.failing = true;
+      return 'failed';
+    } finally {
+      this.reading = false;
+    }
   }
 }

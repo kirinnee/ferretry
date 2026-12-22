@@ -2,6 +2,7 @@ import type { FerretPaneLimit } from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi, UsageHeadroomApi, UsageSteadyReading } from '../../contract/others.ts';
 import type { FleetCredentialView, PackFleetFacts } from '../lib/foreign-pack.ts';
+import { busyLogins } from '../lib/steady-busy.ts';
 import { FactsUnavailableError } from '../lib/facts-unavailable.ts';
 import type { PaneLimit } from '../lib/foreign-pane-limit.ts';
 
@@ -42,12 +43,15 @@ export class WardenFleetFacts {
       usage?.paneLimits === undefined ? [] : settle(async () => (await usage.paneLimits?.()) ?? [], []),
       settle(async () => await this.ferretLimits(), []),
     ]);
-    const busyNames = new Set(await settle(async () => await this.busyRuntimes(), []));
-    const credentials = await withSteadyReadings(
-      read,
-      usage,
-      catalog.filter(runtime => busyNames.has(runtime.name)).map(runtime => runtime.credential.id),
+    // A busy set that cannot be read is NOT an empty one: that would demote every working login to idle, so Usage is not
+    // asked at all and the rows stay exactly as Logins gave them.
+    const busyNames = await settle<ReadonlySet<string> | undefined>(
+      async () => new Set(await this.busyRuntimes()),
+      undefined,
     );
+    const now = this.now();
+    const credentials =
+      busyNames === undefined ? read : await withSteadyReadings(read, usage, busyLogins(catalog, busyNames), now);
     // A limit is the LOGIN's, whichever runtime's ferret hit it; a ferret that names no login is known by its runtime.
     const paneLimits = new Map<string, PaneLimit>();
     const add = (login: string, limit: PaneLimit): void => {
@@ -82,7 +86,7 @@ export class WardenFleetFacts {
       tools,
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
-      now: this.now(),
+      now,
       ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
     } as PackFleetFacts;
   }
@@ -145,16 +149,22 @@ function withLoginFacts(row: FleetCredentialView): FleetCredentialView {
   };
 }
 
+type CredentialUsage = FleetCredentialView['usage'];
+type UsageWindow = CredentialUsage['fiveHour'];
+
 /**
- * Usage's steady reads laid over the logins' own rows. Only a row Usage stamps `freshAt` (a provider endpoint measured it
- * just now) replaces a login's usage, and it carries that stamp as its age; a cached native reading, a missing or failing
- * Usage, a malformed row or an unparseable stamp leaves the row exactly as Logins gave it, so a number is never made
- * fresher than it was measured and an unknown stays unknown.
+ * Usage's steady reads laid over the logins' own rows. A row replaces a login's usage only when it is a provider reading
+ * Usage stamps `freshAt` (an endpoint measured it just now) AND that stamp is newer than the evidence Logins already
+ * carries (an older or equal one is never laid over it); it then carries the stamp as its age. A cached native reading, a
+ * missing or failing Usage, a malformed row or an unparseable stamp leaves the row exactly as Logins gave it, so a number is
+ * never made fresher than it was measured and an unknown stays unknown. A newer row that leaves out a window Logins had
+ * exhausted, with its reset still ahead, never drops it: a partial answer is not a reset.
  */
 async function withSteadyReadings(
   credentials: readonly FleetCredentialView[],
   usage: UsageHeadroomApi | undefined,
   busy: readonly string[],
+  now: string,
 ): Promise<readonly FleetCredentialView[]> {
   const readings = usage?.readings;
   if (usage === undefined || readings === undefined || credentials.length === 0) return credentials;
@@ -163,14 +173,35 @@ async function withSteadyReadings(
     async () => await readings.call(usage, { logins, busy: busy.filter(id => logins.includes(id)) }),
     [],
   );
-  const fresh = new Map<string, FleetCredentialView['usage']>();
+  const fresh = new Map<string, { readonly reading: CredentialUsage; readonly freshAt: string }>();
   for (const row of rows) {
     if (row.source !== 'provider' || row.freshAt === undefined || Number.isNaN(Date.parse(row.freshAt))) continue;
     if (!isRecord(row.reading) || !isRecord(row.reading.fiveHour) || !isRecord(row.reading.weekly)) continue;
-    fresh.set(row.login, { ...(row.reading as unknown as FleetCredentialView['usage']), at: row.freshAt });
+    fresh.set(row.login, { reading: row.reading as unknown as CredentialUsage, freshAt: row.freshAt });
   }
   return credentials.map(credential => {
-    const usageNow = fresh.get(credential.id);
-    return usageNow === undefined ? credential : { ...credential, usage: usageNow };
+    const found = fresh.get(credential.id);
+    if (found === undefined) return credential;
+    const measured = Date.parse(credential.usage.at ?? credential.usage.provider?.at ?? '');
+    // An unparseable (or missing) stamp on the row is no evidence of its age: a valid newer stamp may replace it.
+    if (!Number.isNaN(measured) && Date.parse(found.freshAt) <= measured) return credential;
+    return {
+      ...credential,
+      usage: {
+        ...found.reading,
+        fiveHour: keptWindow(credential.usage.fiveHour, found.reading.fiveHour, now),
+        weekly: keptWindow(credential.usage.weekly, found.reading.weekly, now),
+        at: found.freshAt,
+      },
+    };
   });
+}
+
+/** The newer row's window, unless it says nothing of it and Logins had it exhausted until a reset that has not come. */
+function keptWindow(before: UsageWindow, after: UsageWindow, now: string): UsageWindow {
+  if (after.usedPercent !== undefined || after.resetsAt !== undefined) return after;
+  const left = (before as Readonly<Record<string, unknown>>).leftPercent;
+  const exhausted = (before.usedPercent ?? 0) >= 100 || (typeof left === 'number' && left <= 0);
+  const ahead = before.resetsAt !== undefined && Date.parse(before.resetsAt) > Date.parse(now);
+  return exhausted && ahead ? before : after;
 }
