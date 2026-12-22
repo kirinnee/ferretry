@@ -78,11 +78,13 @@ and any ancestor that cuts (`overflow` other than visible, `contain: paint`, `cl
    padding by the room, taken back by a negative margin, so content stays at the same x and y and a style with room 0 changes nothing. A
    box with its own padding says so (`--room-pad`, `--room-pad-x` ...) and only the missing part is added; a box with its own edge,
    background or border sets `--room-bleed: 0` (or one side, `--room-bleed-top`), and its padding is raised instead. No page writes a pixel number.
+   The class's inputs (`--room-pad*`, `--room-bleed*`, `--room-margin*`) are registered with `@property { inherits: false }`, so a box with the class
+   inside another one gets its own room once, never the outer box's numbers again (Safari 16.4+, Firefox 128+; an older engine ignores the registration and the inner box shows the inherited padding, nothing is cut).
 4. **A browser check** (`tests/support/browser/outer-room.ts`) measures it as drawn: for every painted control and panel, box + shadow +
    outline must lie inside every ancestor that cuts, unless it is simply scrolled out. `outer-room.visual.test.ts` runs it on the real
-   ferret list (40 rows) in Studio, Neo, Anti-Posh, Gen Z and Pixel at 390 and 1280, and holds that nothing moves in Studio.
+   ferret list (40 rows) over EVERY style folder, light and dark, at 390 and 1280, on one page that only switches `data-style` (at rest, under the pointer, with the keyboard ring), and holds that nothing moves in Studio (against numbers measured on the train tip). The unit test is the fast first look; the browser check is what the button really draws. Known cuts are pinned there by name (Neumorphism's hover edge).
 
-What it does not judge: a tilt (a rotation grows a box by an amount that depends on the box), a `filter: drop-shadow`, a pseudo-element a
+What it does not judge: a shadow written straight into a rule instead of a token (the unit test reads tokens; only the browser check sees it, and only for the button), a tilt (a rotation grows a box by an amount that depends on the box), a `filter: drop-shadow`, a pseudo-element a
 style draws itself, a sticky header (it sticks at the scroll box's edge, so give it `top: var(--room-ex-top)`), and every cutting box not yet
 on the class (the settings pages, chip rows and sideways scrollers: found by running the check over each page).
 
