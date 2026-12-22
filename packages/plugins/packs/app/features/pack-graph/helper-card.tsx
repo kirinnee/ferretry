@@ -95,7 +95,7 @@ function Facts({ member }: { readonly member: Member }) {
   return (
     <p className="fy-pg-facts" data-pack-figures="" title={why}>
       {facts.map((fact, index) => (
-        <span key={fact.label}>
+        <span className={index >= facts.length - 2 ? 'fy-pg-keep' : undefined} key={fact.label}>
           {index === 0 ? '' : ' · '}
           {fact.label === 'cost' ? '' : `${fact.label} `}
           <b data-missing={fact.missing ? '' : undefined}>{fact.value}</b>

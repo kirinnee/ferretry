@@ -138,6 +138,10 @@
   line-height: 1.35;
   margin: 0;
 }
+/* The last two facts (context and price) move together: the price never stands alone with a dot hanging above it. */
+.fy-pg-keep {
+  white-space: nowrap;
+}
 .fy-pg-facts b {
   color: var(--fg);
   font-weight: 600;

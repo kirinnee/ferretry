@@ -108,6 +108,10 @@ function makePack(): PackTable {
     for (const r of rows)
       if (r.depth >= 2 || r === rows[0]) r.name = r.depth >= 3 ? 'longnamewithnospace' : 'x'.repeat(49);
   }
+  // The daemon lists rows in tree order: a ferret, then everything it started, then its next sibling.
+  const inTreeOrder = (list: readonly PackRow[], parent: string): PackRow[] =>
+    list.filter(r => r.parent === parent).flatMap(r => [r, ...inTreeOrder(list, r.id)]);
+  const ordered = inTreeOrder(rows, 'f-mara');
   const aboveCount = params.get('empty') === '1' ? 2 : Number(params.get('above') ?? 2);
   const ancestors: PackAncestorRow[] = [];
   if (aboveCount >= 1)
@@ -134,7 +138,7 @@ function makePack(): PackTable {
     at: minutes(0),
     endedWindowMs: 7_200_000,
     self: { ...ME, parent: aboveCount >= 1 ? 'f-rhea' : undefined } as PackSelfRow,
-    rows,
+    rows: ordered,
     ...(ancestors.length === 0 ? {} : { ancestors }),
   } as PackTable;
 }

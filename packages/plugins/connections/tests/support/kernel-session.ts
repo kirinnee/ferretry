@@ -5,6 +5,7 @@
  * (an in-memory device table, a pair mode that records every attempt), the dispatcher and the clock are fakes.
  */
 
+import { afterEach, beforeEach } from 'bun:test';
 import {
   type ApiRequest,
   type ApiResponse,
@@ -176,6 +177,15 @@ export async function kernelFixture(): Promise<KernelFixture> {
  * The browser's end of one session: it speaks the kernel's client half of §6 over whatever the carrier gives
  * it — bytes to deliver, and bytes (or an end) it receives — and keeps every frame that crossed the wire.
  */
+/** True once the running test is over: a wait for a condition ends there (with the test, never with a count of rounds). */
+let testOver = false;
+beforeEach(() => {
+  testOver = false;
+});
+afterEach(() => {
+  testOver = true;
+});
+
 export class BrowserEnd {
   readonly wire: Uint8Array[] = [];
   readonly records: Record<string, unknown>[] = [];
@@ -243,6 +253,16 @@ export class BrowserEnd {
     }
   }
 
+  /**
+   * Settle again and again until `done` holds, or the session has ended (then once more, for what it sent on its way
+   * out), or the test is over. The crypto behind every frame is real WebCrypto, which takes real time: a fixed number of
+   * rounds is a guess a busy server loses.
+   */
+  async until(done: () => boolean): Promise<void> {
+    await this.settled();
+    while (!done() && this.end === undefined && !testOver) await this.settled();
+  }
+
   get keyed(): boolean {
     return this.#channel !== undefined;
   }
@@ -259,7 +279,9 @@ export class BrowserEnd {
         payload: session.utf8Bytes(JSON.stringify(pending.hello)),
       }),
     );
-    await this.settled();
+    // The daemon's hello comes from real WebCrypto, which takes real time: wait for it (or for the daemon to end the
+    // session, which is its refusal), never for a count of rounds a busy server can outlast.
+    await this.until(() => this.#hello !== undefined || this.end !== undefined);
     const frame = this.#hello;
     if (frame === undefined) return false;
     const hello = session.decodeDaemonHello(frame.payload);

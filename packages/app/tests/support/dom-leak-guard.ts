@@ -1,4 +1,6 @@
-import { afterEach } from 'bun:test';
+import { relative } from 'node:path';
+import { afterEach, beforeEach } from 'bun:test';
+import { DaemonClient } from '../../src/client/daemon-client.ts';
 import { resetInputModalityStore } from '../../src/ui/hooks/use-input-modality.ts';
 
 /**
@@ -30,6 +32,13 @@ import { resetInputModalityStore } from '../../src/ui/hooks/use-input-modality.t
  *    The native ones are captured here, before any DOM registers, and put back after every test. No unit
  *    DOM file reaches a network (each hands its component a fake).
  *
+ * 3. CLIENTS. A `DaemonClient` that is never stopped dials its event feed again and again, with a jittered wait of a few
+ *    hundred milliseconds each time, for as long as the process lives, so its timer fires inside whichever later file is
+ *    running (the no-real-waits guard then blamed phone-serve's "one hiccup" test for a wait it never armed). Every
+ *    shell test mounts a runtime that makes one, and not every test stops it. When a NEW file's first test begins, every
+ *    client an EARLIER file used and left running is stopped, so a leak ends where the file does and can never reach a
+ *    later one. A client is met through its methods (wrapped below), not through a registry the product keeps.
+ *
  * It is an `afterEach`, not an `afterAll`: Bun runs a preload's `afterAll` once for the whole run, not once
  * per file. So a root is mounted INSIDE the test that uses it, never in a `beforeAll`.
  */
@@ -57,4 +66,40 @@ afterEach(async () => {
   // The shared input-capability store keeps the first `matchMedia` answers it got: forget them (after the unmounts
   // above, so no mounted reader is left subscribed to a store that restarts).
   resetInputModalityStore();
+});
+
+/** The test file that is running now (Bun points `main` at each file in turn). */
+const running = (): string => relative(process.cwd(), Bun.main);
+const clientFile = new Map<DaemonClient, string>();
+const stoppedClients = new WeakSet<DaemonClient>();
+const clientProto = DaemonClient.prototype as unknown as Record<string, unknown>;
+for (const name of Object.getOwnPropertyNames(clientProto)) {
+  const real = Object.getOwnPropertyDescriptor(clientProto, name)?.value;
+  if (name === 'constructor' || typeof real !== 'function') continue;
+  Reflect.set(clientProto, name, function (this: DaemonClient, ...args: unknown[]) {
+    if (name === 'stop') stoppedClients.add(this);
+    else if (!stoppedClients.has(this) && !clientFile.has(this)) clientFile.set(this, running());
+    return (real as (...given: unknown[]) => unknown).apply(this, args);
+  });
+}
+let lastFile = '';
+beforeEach(() => {
+  const file = running();
+  if (file === lastFile) return;
+  lastFile = file;
+  const left = new Map<string, number>();
+  for (const [client, born] of [...clientFile]) {
+    if (born === file) continue;
+    clientFile.delete(client);
+    if (stoppedClients.has(client)) continue;
+    left.set(born, (left.get(born) ?? 0) + 1);
+    try {
+      client.stop();
+    } catch {
+      // Best effort: a fake transport an earlier file tore down may refuse its close; the client is dropped either way.
+    }
+  }
+  // One line per file that left clients running, so a leak stays visible; it is not a failure.
+  for (const [born, count] of left)
+    console.warn(`dom-leak-guard: ${born} left ${String(count)} DaemonClient(s) running; stopped them before ${file}`);
 });
