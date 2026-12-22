@@ -81,7 +81,7 @@ export const savedBesideWaitingWords = (sentences: readonly string[]): string =>
 export const replacedWaitingWords = (sentences: readonly string[]): string =>
   sentences.length === 0
     ? ''
-    : `Taken out of what was waiting, it never took effect: ${sentences.map(sentence => `"${terminalLine(sentence)}"`).join('; ')}.`;
+    : `Taken out of what was waiting, it never took effect: ${sentences.map(sentence => `“${terminalLine(sentence)}”`).join('; ')}.`;
 
 /** A terminal's version of {@link savedBesideWaitingWords}: in effect, WHAT still waits, and only then the command that lists it. */
 export const savedBesideWaitingInTerminal = (input: {

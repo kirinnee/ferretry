@@ -715,7 +715,7 @@ describe('the Agents tab', () => {
     await click(view.container, '[data-agent-control-keep-off="ferretrySettings"]');
     expect(saves(calls)).toEqual([{ ferretrySettings: false }]);
     expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
-      'Taken out of what was waiting, it never took effect: "agents may now control Ferretry settings".',
+      'Taken out of what was waiting, it never took effect: “agents may now control Ferretry settings”.',
     );
   });
 
@@ -735,7 +735,7 @@ describe('the Agents tab', () => {
     await click(view.container, '[data-change-submit]');
     expect(saves(calls)).toEqual([{ terminals: false }, { pageScripts: true }]);
     expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
-      'Taken out of what was waiting, it never took effect: "agents may now control Ferretry settings".',
+      'Taken out of what was waiting, it never took effect: “agents may now control Ferretry settings”.',
     );
   });
 
