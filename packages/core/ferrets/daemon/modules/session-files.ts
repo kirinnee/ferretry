@@ -147,7 +147,13 @@ export class SessionFiles {
       write: async (id, environment) => await this.environmentStore(id).write(id, environment),
     };
     this.port = {
-      recordStop: async (ferret, outcome, reason) => {
+      fencedHandle: async ferret => {
+        const state = await deps.storage.readState(parseSessionId(ferret));
+        if (typeof state !== 'object' || state === null || Array.isArray(state)) return undefined;
+        const fence = state as { readonly status?: unknown; readonly stopHandle?: unknown };
+        return fence.status === 'kill_failed' && typeof fence.stopHandle === 'string' ? fence.stopHandle : undefined;
+      },
+      recordStop: async (ferret, outcome, reason, handle) => {
         const id = parseSessionId(ferret);
         // A normal stop already follows the registry. Only a confirmed retry clears an earlier failed stop.
         if (outcome === 'confirmed') {
@@ -163,10 +169,13 @@ export class SessionFiles {
         await deps.storage.updateState(id, current => {
           const state = typeof current === 'object' && current !== null && !Array.isArray(current) ? current : {};
           if (outcome === 'confirmed' && (!('status' in state) || state.status !== 'kill_failed')) return current;
+          // A confirmed stop drops the handle the fence kept: it names a pane that is gone.
+          const { stopHandle: _gone, ...kept } = state as Record<string, unknown>;
           return {
-            ...state,
+            ...(outcome === 'confirmed' ? kept : state),
             status: outcome === 'failed' ? 'kill_failed' : 'stopped',
             reason,
+            ...(outcome === 'failed' && handle !== undefined ? { stopHandle: handle } : {}),
             ...(outcome === 'confirmed' ? { finishedAt: deps.clock.now() } : {}),
           };
         });

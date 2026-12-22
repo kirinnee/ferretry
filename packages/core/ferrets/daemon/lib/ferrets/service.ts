@@ -531,7 +531,9 @@ export interface FerretSessionPort extends SessionLaunchReads {
    */
   askedQuestion?(ferret: FerretId): Promise<{ readonly payload: string; readonly writtenAt: Instant } | undefined>;
   /** A failed stop fences runtime input until a later stop confirms the pane is gone. Written while the mutation queue is held. */
-  recordStop?(ferret: FerretId, outcome: 'failed' | 'confirmed', reason: string): Promise<void>;
+  recordStop?(ferret: FerretId, outcome: 'failed' | 'confirmed', reason: string, handle?: string): Promise<void>;
+  /** The pane handle a failed stop kept (`kill_failed`), so a later stop can stop through it after a watcher settled. */
+  fencedHandle?(ferret: FerretId): Promise<string | undefined>;
   /**
    * Port-only (not on the contract): whether a ferret started under `parent` would be stamped into the Warden's
    * lineage, decided from the SAME source and rule the start's stamp uses (the session documents, `resolveWardenLineage`),
@@ -1335,7 +1337,11 @@ export class FerretsService
     const said = reason?.trim() || DEFAULT_STOP_REASON;
     if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
-    if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
+    // A failed stop fences the ferret until a stop that RAN succeeds: a pane that vanished (the watcher's proof) says
+    // nothing about the processes it owned, so the cleanup runs again even for a ferret the registry already calls
+    // stopped, and even when its terminal is gone. An unreadable fence counts as one.
+    const fenced = record.machine === undefined && (await this.stopFenced(ferret));
+    if (record.state === 'stopped' && !fenced) return await this.restateStop(record, reason, cause);
     if (record.machine !== undefined) {
       // Asked first: the neighbours hear `ferret.stopping` only once the machine agreed, so a refused stop leaves nothing undone.
       await stopOnMachine(this.remote, record, how);
@@ -1345,32 +1351,44 @@ export class FerretsService
     }
     this.ports.stopping?.(ferret);
     this.stopListeners.tell(ferret, 'stop', record.handle);
+    // The pane to stop through: the record's, or for a ferret a watcher already settled, the one its failed stop kept.
+    const handle =
+      record.handle ?? (fenced ? await this.ports.session?.fencedHandle?.(ferret).catch(() => undefined) : undefined);
     try {
       const harness = this.ports.harness(record.harness);
       const runner = this.ports.runner(ferret);
-      if (record.handle !== undefined && (harness === undefined || runner === undefined))
+      if (handle !== undefined && (harness === undefined || runner === undefined))
         throw new ApiError(
           503,
           'the harness or runner needed to stop this ferret is unavailable',
           'plugin_unavailable',
         );
-      if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
+      if (handle !== undefined && harness !== undefined && runner !== undefined) {
         // Its own terminal already gone: the handle the record kept names nobody (or, after a server restart, another
         // ferret's pane), so there is nothing to read or stop.
-        if (!(await this.terminalGone(ferret, runner))) {
-          await this.keepLastScreen(ferret, runner, record.handle as RunnerHandle);
-          await harness.stop(ferret, record.handle as RunnerHandle, runner, how);
+        if (fenced || !(await this.terminalGone(ferret, runner))) {
+          await this.keepLastScreen(ferret, runner, handle as RunnerHandle);
+          await harness.stop(ferret, handle as RunnerHandle, runner, how);
         }
-      }
+      } else if (fenced)
+        // No handle to stop through: nothing can prove the old processes ended, so the fence stays.
+        throw new ApiError(
+          409,
+          `the previous terminal shutdown for ${ferret} was not confirmed and no terminal is recorded to stop again`,
+          'stop_unconfirmed',
+        );
     } catch (error) {
       await this.ports.session?.recordStop?.(
         ferret,
         'failed',
         `${said}: ${error instanceof Error ? error.message : String(error)}`,
+        handle,
       );
       throw error;
     }
-    await this.ports.session?.recordStop?.(ferret, 'confirmed', said);
+    // Best effort: a fence that cannot be lifted (an unreadable document) stays and refuses a resume, but it never keeps
+    // this stop from settling, revoking the credential and releasing the lease.
+    await this.ports.session?.recordStop?.(ferret, 'confirmed', said).catch(() => undefined);
     await this.settle(record, 'stopped', 'stopped', cause);
     // Today's `session.stopped` journal event, with the reason the caller gave or the lifecycle default.
     await this.ports.history?.(ferret, 'session.stopped', { reason: reason?.trim() || DEFAULT_STOP_REASON });
@@ -1426,8 +1444,6 @@ export class FerretsService
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
-      // This observation proves shutdown under the same queue as stop; a generic registry edge cannot clear its fence.
-      await this.ports.session?.recordStop?.(ferret, 'confirmed', exited.reason);
       this.ports.stopping?.(ferret);
       this.stopListeners.tell(ferret, 'ended', handle);
       await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone', explained: exited.explained });
@@ -1468,7 +1484,6 @@ export class FerretsService
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (!(await stillExited().catch(() => false))) return false;
-      await this.ports.session?.recordStop?.(ferret, 'confirmed', end.reason);
       this.ports.stopping?.(ferret);
       this.stopListeners.tell(ferret, 'ended', handle);
       // What the pane still shows is kept as the stored last screen (0600, its own folder, masked again on every read),
@@ -1567,6 +1582,11 @@ export class FerretsService
         throw error;
       }
     });
+  }
+
+  /** Whether the ferret's last stop is still unconfirmed (its document says `kill_failed`); a read that fails says yes. */
+  private async stopFenced(ferret: FerretId): Promise<boolean> {
+    return (await this.ports.stopUnconfirmed?.(ferret).catch(() => true)) === true;
   }
 
   /** Why a resume is refused over a stop nobody confirmed (`restart-guards.ts`), or `undefined`: a read that fails refuses too. */
