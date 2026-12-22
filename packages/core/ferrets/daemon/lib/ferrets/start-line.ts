@@ -178,7 +178,8 @@ export class StartLine {
       });
     }
     // The WHOLE line is in order of when each started waiting (a start that queued before the first look sits among the restored ones).
-    this.order.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+    // (a stable sort by time alone: two starts in the same instant keep the order they came in)
+    this.order.sort((a, b) => a.since.localeCompare(b.since));
     for (const each of this.order) this.reshow(each.id);
     return { took, unreadable };
   }

@@ -83,7 +83,7 @@ async function stateOf(id: string): Promise<string> {
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  expect(code, err).toBe(0);
+  expect(code, err + daemon.diagnose()).toBe(0);
   return (JSON.parse(out) as { state: string }).state;
 }
 

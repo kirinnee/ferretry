@@ -192,9 +192,17 @@ describe('the line itself', () => {
     const { line } = lineOver(files);
     await line.hold(ferretId('mid'), queued('2026-12-22T10:05:00.000Z'));
     const { took } = await line.rebuild([ferretId('mid'), ferretId('new'), ferretId('old'), ferretId('old')]);
-    expect(took).toEqual([ferretId('new'), ferretId('old')]);
+    expect(took).toEqual([ferretId('old'), ferretId('new')]);
     expect(line.entries().map(each => each.id)).toEqual([ferretId('old'), ferretId('mid'), ferretId('new')]);
     expect(line.size()).toBe(3);
+  });
+
+  test('two starts in the same instant keep the order they came in, even across a rebuild', async () => {
+    const { line } = lineOver();
+    await line.hold(ferretId('zeta'), queued('2026-12-22T10:00:00.000Z'));
+    await line.hold(ferretId('alpha'), queued('2026-12-22T10:00:00.000Z'));
+    await line.rebuild([]);
+    expect(line.entries().map(each => each.id)).toEqual([ferretId('zeta'), ferretId('alpha')]);
   });
 
   test('a request file that cannot be read is reported, never put in the line', async () => {
