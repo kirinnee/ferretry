@@ -278,7 +278,7 @@ describe('a restart verdict', () => {
 });
 
 describe('a restart whose stop is refused at the call itself', () => {
-  it('should send no start, and say the restart was refused (not that its outcome is unknown)', async () => {
+  it('should send no start and leave nothing behind: no episode, no delay, no budget', async () => {
     const n = net();
     const calls: string[] = [];
     const ports = {
@@ -313,7 +313,10 @@ describe('a restart whose stop is refused at the call itself', () => {
       written = next;
     });
     should(calls).eql([]);
-    should(pass.act?.detail ?? '').match(/internet is down/u);
-    should(written).not.be.undefined();
+    // Nothing happened: no act, no delay, no episode and no restart budget charged.
+    should(pass.act).be.undefined();
+    should(pass.offline).be.true();
+    should(written?.recoveryEpisodes?.s1).be.undefined();
+    should(written?.recoveryRestarts?.s1).be.undefined();
   });
 });

@@ -9,12 +9,12 @@ import daemon from '../../daemon/index.ts';
 
 const worker = `fy_device_id_${'a'.repeat(22)}`;
 const pair = { worker, proxy: 'home' };
-const entry = { url: 'http://proxy.test:8080', username: '${secret:PROXY_U}', password: '${secret:PROXY_P}' };
+const entry = { url: 'http://proxy.test:8080', username: '${secret:PROXY_POOL_U}', password: '${secret:PROXY_POOL_P}' };
 async function world() {
   return await testHost({
     plugins: [daemon],
     config: { 'proxies.yaml': { pool: { home: entry }, machine: { via: 'home' } } },
-    vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
+    vault: { PROXY_POOL_U: 'fixture-user', PROXY_POOL_P: 'fixture-password' },
     fakes: {
       vault: new FakeVault(),
       sealed: new FakeSealedDocuments(),
@@ -118,7 +118,7 @@ test('Vault-backed consent refuses hand-written, edited and corrupt records on r
   let host = await testHost({
     plugins: [vaultDaemon, daemon],
     config: { 'proxies.yaml': { pool: { home: entry }, machine: { via: 'home' } } },
-    vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
+    vault: { PROXY_POOL_U: 'fixture-user', PROXY_POOL_P: 'fixture-password' },
     fakes: { gate: new FakeGate(), asks: { registerSource: () => {} } },
     uses: {
       access: fakeAccess({
@@ -205,7 +205,7 @@ test('a failed approval write while another approved launch awaits its final sen
   const subject = await testHost({
     plugins: [daemon],
     config: { 'proxies.yaml': { pool: { home: entry }, machine: { via: 'home' } } },
-    vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
+    vault: { PROXY_POOL_U: 'fixture-user', PROXY_POOL_P: 'fixture-password' },
     fakes: {
       vault: new FakeVault(),
       sealed: {

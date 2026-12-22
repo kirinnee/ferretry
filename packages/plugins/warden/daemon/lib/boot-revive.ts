@@ -8,7 +8,7 @@ export interface BootRecovery {
   owed(): Promise<readonly BootRecoveryRow[]>;
   close(row: BootRecoveryRow): Promise<void>;
   change(row: BootRecoveryRow, phase: BootRecoveryRow['phase'], word?: BootRecoveryRow['word']): Promise<boolean>;
-  reopen(row: BootRecoveryRow): Promise<boolean>;
+  reopen?(row: BootRecoveryRow): Promise<boolean>;
 }
 
 interface BootHold {
@@ -224,7 +224,7 @@ export class BootRevive {
 
   /** A start refused at the call because the internet went: nothing started, so the row is owed again. */
   async reopen(subject: ReviveSubject): Promise<void> {
-    await this.ports.recovery?.reopen(handoff(subject));
+    await this.ports.recovery?.reopen?.(handoff(subject));
   }
 
   async finish(subject: ReviveSubject, outcome: WardenResumeOutcome): Promise<void> {

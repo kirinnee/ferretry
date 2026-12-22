@@ -174,6 +174,30 @@ A slowed ferret (`high` rose) and a killed one (`oom_kill` rose) each get a note
 reason says "killed for memory" instead of "ended by signal 9". The watcher reads two small files per ferret
 every 30 s and never on a request.
 
+### Who is told what
+
+`GET /v1/cgroups/config` (which `fy daemon status` and the app read) is **built for one caller**. A person sees every row.
+A **ferret** gets the machine's settings and only the live rows of itself and its helpers (the `mayTouch` rule every
+per-ferret read uses): the data is cut first, then the sentences and counts are built from what is left, so "3 ferrets
+slowed" counts only its own. A kill with no known owner, and a launch failure that is not its own, are left out; a call whose
+ferret cannot be established, or whose lineage check fails, sees no rows. "All ferrets are slowed" (the shared fleet limit)
+stays, because it is about the caller too. What a killed ferret was running is its program's own name plus a second word
+**only** from a short list (`test`, `run`, `build`, `install`, `typecheck`…); any other argument is dropped everywhere
+(view, journal note, end reason), so a secret typed as an argument never appears.
+
+### Leftover slices
+
+A ferret's slice (`<product>_fleet-<id>.slice`) and its drop-ins under `/run/user/<uid>/systemd/user.control` are not removed
+by systemd when the ferret ends (an empty slice stays active). Two things keep that cheap and bounded:
+
+- **The look opens only running ferrets' slices** (plus the groups the previous look saw, so a ferret killed whole is still
+  blamed and noted), never the whole folder.
+- **An ended ferret's slice is removed**, five per tick: `systemctl --user stop` (only when the group has no child and
+  `cgroup.events` says `populated 0`, read just before) and then `revert` (removes the drop-ins), both with `--no-reload` (a reload of the user manager takes minutes on a loaded machine and answers nothing meanwhile). A slice is touched only if its
+  name maps to a ferret **this** daemon knows and knows to be ended — an older daemon's, or a stranger's, never — and never the
+  fleet's or the browser's. The ferret's launch lock is shared with the launch planner, and a launch in the last ten minutes
+  blocks removal (the real scope starts just after the plan). A refusal is retried after 5 minutes, doubling to an hour.
+
 ## Worked example
 
 A box with **61 GiB RAM, 32 cores, and `MemoryHigh=48G` on `user-1000.slice`** (an earlier state of the box
@@ -291,4 +315,9 @@ owner; without it the ferrets simply get the budget minus 4 GiB. On a box with n
   using the memory is the biggest process at the last look near the limit, not at the instant of the kill.
 - The "killed for memory" end reason applies to the self-check's exit pass; a pane exit a session worker
   settles keeps its ordinary wording.
+- Removing a slice is stop-then-revert with the checks above read just before; systemd offers no "stop only if empty", so a
+  process placed into that slice by something other than this daemon's launch path in that instant would be stopped.
+- The look reads the slices of ferrets running now and of groups an earlier look in this daemon process saw. A ferret that was
+  stopped before this daemon process ever saw it running, and whose scope still holds processes, is not watched for memory
+  until it runs again (it is still capped by its slice; only the slowed/killed report is missing).
 - macOS memory is observed on a timer, so a spike between two looks is not seen.
