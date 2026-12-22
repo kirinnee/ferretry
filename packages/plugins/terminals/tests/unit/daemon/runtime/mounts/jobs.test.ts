@@ -143,11 +143,22 @@ describe('the job mount', () => {
 
 /** What a real attachment process does is `tests/integration/daemon/jobs/job-attachments.test.ts`; here, what each route asks of the keeper. */
 describe('the job attachment routes', () => {
+  // The row's answer is checked against its schema before it leaves, so the fake keeper answers a whole view.
+  const ATTACHED = {
+    id: 'a1',
+    sessionId: 's1',
+    jobId: 'j1',
+    pid: 7,
+    registeredAt: '2026-11-16T00:00:00.000Z',
+    detaching: false,
+  };
   const attachments = () => {
     const asked: unknown[][] = [];
     const jobs = {
-      listAttachments: async (...args: unknown[]) => (asked.push(['list', ...args]), { attachments: [] }),
-      registerAttachment: async (...args: unknown[]) => (asked.push(['register', ...args]), { id: 'a1' }),
+      listAttachments: async (...args: unknown[]) => (
+        asked.push(['list', ...args]), { sessionId: 's1', attachments: [] }
+      ),
+      registerAttachment: async (...args: unknown[]) => (asked.push(['register', ...args]), ATTACHED),
       unregisterAttachment: async (...args: unknown[]) => void asked.push(['unregister', ...args]),
       detachAll: async (...args: unknown[]) => (asked.push(['detach', ...args]), 2),
     } as unknown as JobSubsystem;
@@ -164,8 +175,8 @@ describe('the job attachment routes', () => {
     const one = await answer(routes[`POST ${AT}/detach`], { body: JSON.stringify({ jobId: 'say' }) });
     await answer(routes[`POST ${AT}/detach`], { body: JSON.stringify({}) });
 
-    should(listed).deepEqual({ status: 200, body: { attachments: [] } });
-    should(plain).deepEqual({ status: 200, body: { id: 'a1' } });
+    should(listed).deepEqual({ status: 200, body: { sessionId: 's1', attachments: [] } });
+    should(plain).deepEqual({ status: 200, body: ATTACHED });
     should(gone).deepEqual({ status: 200, body: { ok: true } });
     should(one).deepEqual({ status: 200, body: { detached: 2 } });
     should(asked).deepEqual([
