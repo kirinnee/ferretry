@@ -1,5 +1,7 @@
 import { expect, it } from 'bun:test';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
+import { readPairingScreen } from '../../../daemon/target/lib/pairing-screen.ts';
+import type { InputCdpSession } from '../../../daemon/target/lib/fields.ts';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 
 async function withCapture(work: (page: Page, session: CDPSession, capture: BrowserCapture) => Promise<void>) {
@@ -93,3 +95,29 @@ it('primes before the first real screencast frame of a static clean page', async
     }
   });
 }, 15_000);
+
+for (const read of [false, true]) {
+  it(`sees a field that is a password for a moment ${read ? "after something else read the page's document over the page's own session" : 'on a page nothing else reads'}`, async () => {
+    await withCapture(async (page, session, capture) => {
+      await capture.prepareFrames(page);
+      await Bun.sleep(100);
+      expect(await capture.frame(page, 'before', Date.now() / 1000)).toBe('before');
+      // Every description of a page starts with this read. Chrome's DOM.getDocument makes its session forget every element it reported on.
+      if (read)
+        expect(await readPairingScreen(session as unknown as InputCdpSession)).toEqual({ marked: false, seen: 0 });
+      await page.evaluate(() => {
+        const field = document.querySelector('input');
+        if (!field) throw new Error('fixture field missing');
+        field.type = 'password';
+        field.type = 'text';
+      });
+      // Long enough after it that no date margin covers the picture: only the events of the flip can tell
+      await Bun.sleep(150);
+      const answer = await capture.frame(page, 'after', Date.now() / 1000).catch(() => 'withheld');
+      expect({ answer: answer === 'after' ? 'SENT' : 'not sent', guarded: capture.paintsOwnPixels(page) }).toEqual({
+        answer: 'not sent',
+        guarded: true,
+      });
+    });
+  }, 15_000);
+}

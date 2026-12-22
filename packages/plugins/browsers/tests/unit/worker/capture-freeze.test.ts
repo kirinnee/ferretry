@@ -13,7 +13,11 @@ function twoTabs(
   const commands: [Tab, State][] = [];
   const lifecycle = new Map<Tab, State>();
   const sessions = new Map<Page, CDPSession>();
-  const context = { pages: () => [...sessions.keys()], on: () => undefined } as unknown as BrowserContext;
+  const context = {
+    pages: () => [...sessions.keys()],
+    on: () => undefined,
+    newCDPSession: async (page: Page) => sessions.get(page),
+  } as unknown as BrowserContext;
 
   const addTab = (name: Tab) => {
     const page = {
