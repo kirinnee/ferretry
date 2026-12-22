@@ -296,7 +296,7 @@ test('there is no one-folder workflow: the rules run in the node proof (scripts/
   for (const rule of ['one-folder', 'composition-guard', 'size-churn']) expect(script).toContain(rule);
   expect(script).toContain('|| status=1');
   expect(script).toContain('FY_ONE_FOLDER_EVENT=pull_request');
-  expect(script).toContain('FY_ONE_FOLDER_BASE_REF="${FY_ONE_FOLDER_BASE_REF:-rebuild/5.0-after}"');
+  expect(script).toContain('FY_ONE_FOLDER_BASE_REF=rebuild/5.0-after');
   // the body is data: read from a file or the environment, never interpolated into a command
   expect(script).toContain('--body-file');
   expect(script).not.toMatch(/\bgh\b/);
