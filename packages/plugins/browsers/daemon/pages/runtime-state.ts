@@ -25,6 +25,8 @@ export interface Viewer {
   pageId: string;
   readonly frame: (frame: BrowserScreencastFrame) => void;
   readonly terminal: (signal: ViewerTerminalSignal) => void;
+  /** The live picture of this page stopped (`BrowserAutomation.startScreencast`). */
+  readonly pictureStopped: ((pageId: string) => void) | undefined;
 }
 
 /** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */

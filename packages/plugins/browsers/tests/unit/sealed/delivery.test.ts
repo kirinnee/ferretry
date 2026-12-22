@@ -84,9 +84,17 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
     const sealed = new SealedPages();
     const gate = new SealedGate({ sealed, mask: async text => text });
     let deliver: ((frame: BrowserScreencastFrame) => void) | undefined;
+    let stop: ((pageId: string) => void) | undefined;
     const host = {
-      attachViewer: async (_session: string, onFrame: (frame: BrowserScreencastFrame) => void) => {
+      attachViewer: async (
+        _session: string,
+        onFrame: (frame: BrowserScreencastFrame) => void,
+        _terminal: unknown,
+        _caller: string,
+        onPictureStopped: (pageId: string) => void,
+      ) => {
         deliver = onFrame;
+        stop = onPictureStopped;
         return { viewerId: 'v1', detach: () => undefined };
       },
     };
@@ -104,9 +112,12 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
     });
     const frames: unknown[] = [];
     const ended: ViewerTerminalSignal[] = [];
+    const stopped: string[] = [];
     return {
       sealed,
       frames,
+      stopped,
+      pictureStops: () => stop?.(shot.pageId),
       ended,
       release,
       async attach() {
@@ -114,6 +125,7 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
           'f1',
           each => frames.push(each),
           signal => ended.push(signal),
+          pageId => stopped.push(pageId),
         );
       },
       send: () => deliver?.(shot),
@@ -135,9 +147,12 @@ describe('R1: the viewer socket’s frame is checked again where it is sent', ()
   it('should end an agent stream that is already open the moment a value is sealed, with no new frame needed', async () => {
     const w = world();
     await w.attach();
+    w.pictureStops();
 
     w.sealed.hold('f1', 'token', [SOURCE], LIVE);
+    w.pictureStops();
 
+    should(w.stopped).eql([shot.pageId]);
     should(w.ended).have.length(1);
     should(w.ended[0]?.code).equal(1008);
     should(w.ended[0]?.reason).containEql('picture of a page cannot be masked');
@@ -157,8 +172,8 @@ describe('R1: a frame held back for a congested socket is not resent once a valu
     sent: Uint8Array[] = [];
     closes: { code: number; reason: string }[] = [];
     buffered = 1;
-    send(envelope: Uint8Array): void {
-      this.sent.push(envelope);
+    send(envelope: string | Uint8Array): void {
+      if (typeof envelope !== 'string') this.sent.push(envelope);
     }
     close(code: number, reason: string): void {
       this.closes.push({ code, reason });

@@ -3,12 +3,13 @@
  * and the agent never showed it there in time.
  *
  * The person's text stays in the composer above, so nothing is lost. Three taps, each on exactly that
- * send: "Send it" presses Enter on it in the agent's box, "Clear it" takes it back out, and "Retry"
+ * send: "Send it" presses Enter on it in the agent's box, "Clear it" takes it back out, and "Send again"
  * types it again — which the daemon does only when it can prove no copy is sitting there. No session
  * id and no terminal remedy: the person is in the app, and the app can do it.
  */
 
 import { Button } from '@ferretry/app/ui';
+import { NOT_SURE_SENT } from '../../contract/send-words.ts';
 import type { UnconfirmedAction } from './unconfirmed-send.ts';
 // The two notices share one stylesheet.
 import './occupied-composer-notice.css';
@@ -26,14 +27,14 @@ export interface UnconfirmedSendNoticeProps {
 const LABELS: Readonly<Record<UnconfirmedAction, string>> = {
   submit: 'Send it',
   clear: 'Clear it',
-  retry: 'Retry',
+  retry: 'Send again',
 };
 
 export function UnconfirmedSendNotice({ busy, failure, actions, onAct }: UnconfirmedSendNoticeProps) {
   return (
-    <section aria-label="Message not confirmed" className="fy-occupied-composer" data-unconfirmed-send="">
+    <section aria-label={NOT_SURE_SENT} className="fy-occupied-composer" data-unconfirmed-send="">
       <p className="fy-occupied-composer__ask">
-        Your message was typed into the agent’s box, but the agent hasn’t shown it yet, so it wasn’t sent.
+        {NOT_SURE_SENT}. Your message was typed into the agent’s box, but the agent hasn’t shown it yet.
       </p>
       {actions.length === 0 ? null : (
         <div className="fy-occupied-composer__actions">
@@ -54,7 +55,7 @@ export function UnconfirmedSendNotice({ busy, failure, actions, onAct }: Unconfi
       <p className="fy-occupied-composer__hint">
         {actions.length === 0
           ? 'Check the agent’s box in the terminal before sending it again.'
-          : 'Send it presses Enter on it in the agent’s box. Clear it takes it out and keeps your text here. Retry types it again only if the box is empty.'}
+          : 'Send it presses Enter on it in the agent’s box. Clear it takes it out and keeps your text here. Send again types it only if the box is empty.'}
       </p>
       {failure === undefined ? null : (
         <p className="fy-occupied-composer__failure" role="alert">

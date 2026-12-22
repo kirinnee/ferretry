@@ -250,6 +250,8 @@ export interface BrowserOpenOptions {
   readonly openedBy?: SurfaceOpener;
   /** A throwaway context with its own cookies and storage, discarded when the page closes. */
   readonly incognito?: boolean;
+  /** Machine-only HTTPS origin fence, installed before first navigation. */
+  readonly boundOrigin?: string;
   /** Which identity's browser opens it (`./identities.ts`); absent, the one the session already uses, else the default. */
   readonly identity?: string;
 }
@@ -271,6 +273,7 @@ export interface BrowserSubsystem {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
+    onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment>;
   /** A person's input goes to the page the NAMED live display is showing, and nowhere else. */
   dispatchHumanInput(sessionId: string, input: BrowserInputEvent, viewer: ViewerRef, page?: string): Promise<void>;
@@ -749,6 +752,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     frame: (frame: BrowserScreencastFrame) => void,
     terminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
+    pictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
@@ -761,7 +765,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         'capacity',
         `this ferret's browser already has ${MAX_VIEWERS_PER_SESSION} screens watching it; close one to open another`,
       );
-    const viewer: Viewer = { sessionId, id: crypto.randomUUID(), caller, pageId, frame, terminal };
+    const viewer: Viewer = { sessionId, id: crypto.randomUUID(), caller, pageId, frame, terminal, pictureStopped };
     run.viewers.add(viewer);
     try {
       await this.cast(run, viewer);
@@ -907,11 +911,12 @@ export class BrowserSessionService implements BrowserSubsystem {
         ...(options.url === undefined ? {} : { url: options.url }),
         // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
         // of an ordinary ferret still gets its own, closed with its last page.
-        ...(this.secure.has(sessionId)
-          ? { incognito: true, secureContext: sessionId }
-          : options.incognito === true
-            ? { incognito: true }
+        ...(options.incognito === true
+          ? { incognito: true }
+          : this.secure.has(sessionId)
+            ? { incognito: true, secureContext: sessionId }
             : {}),
+        ...(options.boundOrigin === undefined ? {} : { boundOrigin: options.boundOrigin }),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));
@@ -1064,10 +1069,9 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   private async cast(run: Running, viewer: Viewer): Promise<void> {
-    await run.driver.startScreencast(
-      viewer.pageId,
-      run.viewports.get(viewer.pageId) ?? DEFAULT_BROWSER_VIEWPORT,
-      viewer.frame,
+    const { pageId } = viewer;
+    await run.driver.startScreencast(pageId, run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT, viewer.frame, () =>
+      viewer.pictureStopped?.(pageId),
     );
   }
 

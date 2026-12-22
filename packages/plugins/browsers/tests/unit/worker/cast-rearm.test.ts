@@ -21,6 +21,7 @@ function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {})
   const epochs = new Map<string, number>([['p1', 1]]);
   const timers: Scheduled[] = [];
   const restarts: string[] = [];
+  const usedUp: string[] = [];
   /** The page's queue: one chain per page, in order, as the worker's own. */
   const queues = new Map<string, Promise<unknown>>();
   const order: string[] = [];
@@ -31,6 +32,7 @@ function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {})
       if (restartMoves) epochs.set(id, (epochs.get(id) ?? 0) + 1);
     },
     epoch: id => epochs.get(id),
+    usedUp: id => usedUp.push(id),
     queue: (id, work) => {
       const next = (queues.get(id) ?? Promise.resolve()).then(work);
       queues.set(
@@ -56,7 +58,7 @@ function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {})
     await Promise.all([...queues.values()]);
     await Bun.sleep(0);
   };
-  return { rearm, epochs, timers, restarts, queues, order, fire };
+  return { rearm, epochs, timers, restarts, usedUp, queues, order, fire };
 }
 
 describe('asking a cast for a fresh frame after the guard withheld one', () => {
@@ -159,9 +161,11 @@ describe('asking a cast for a fresh frame after the guard withheld one', () => {
   });
 
   it('should stop asking after a few withheld frames in a row, and start again once one goes out', async () => {
-    const { rearm, restarts, timers, fire } = rig();
+    const { rearm, restarts, usedUp, timers, fire } = rig();
 
     for (let ask = 0; ask < 12; ask += 1) {
+      // Said once, when the eighth ask brought nothing, and not before.
+      should(usedUp).have.length(ask > 8 ? 1 : 0);
       rearm.withheld(PAGE, 'p1', 1);
       await fire();
     }
