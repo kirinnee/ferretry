@@ -122,6 +122,9 @@
   font-size: var(--text-xs);
 }
 @container (min-width: 640px) {
+  .ctx-vt > span:first-child {
+    flex: 0 1 auto;
+  }
   .ctx-vt .ctx-hint {
     order: 0;
     flex: 1;

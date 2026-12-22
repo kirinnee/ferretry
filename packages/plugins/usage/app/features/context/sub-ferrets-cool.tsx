@@ -67,6 +67,14 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
   });
   const links: LinkGraphLink[] = [...lineage].flatMap(([to, from]) => (from === undefined ? [] : [{ from, to }]));
   const chosen = (picked ?? costliest(subFerrets)).filter(id => listed.has(id));
+  // A pick keeps the colour it has in the graph and the table when it has a curve and no earlier pick took it; otherwise the first free one.
+  const toneOf = new Map<FerretId, string>();
+  for (const id of chosen) {
+    const own = analysis.growth.series.some(series => series.ferret === id) ? colourOfFerret(analysis, id) : undefined;
+    const taken = new Set(toneOf.values());
+    const free = [0, 1, 2, 3, 4, 5].map(vizTone).find(tone => !taken.has(tone));
+    toneOf.set(id, own !== undefined && !taken.has(own) ? own : (free ?? vizTone(0)));
+  }
   const axes: RadarAxis[] = MEASURES.map(measure => {
     const known = subFerrets.flatMap(row => measure.read(row) ?? []);
     const max = Math.max(0, ...known);
@@ -77,7 +85,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
       maxText: known.length > 0 ? measure.text(max) : 'none known',
     };
   });
-  const items = chosen.flatMap((id, place) => {
+  const items = chosen.flatMap(id => {
     const row = subFerrets.find(other => other.ferret === id);
     return row === undefined
       ? []
@@ -85,7 +93,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
           {
             key: id,
             label: row.name,
-            tone: vizTone(place),
+            tone: toneOf.get(id) ?? vizTone(0),
             values: MEASURES.map(measure => measure.read(row)),
             texts: MEASURES.map(measure => {
               const value = measure.read(row);
@@ -95,8 +103,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
         ];
   });
   // One drawn shape is the largest on every axis whatever it is, which says nothing: it needs a second to be set against.
-  const enough =
-    items.length >= 2 && items.every(item => item.values.filter(value => value !== null).length >= MIN_KNOWN);
+  const enough = items.filter(item => item.values.filter(value => value !== null).length >= MIN_KNOWN).length >= 2;
   const toggle = (id: string): void => {
     const next = chosen.includes(id) ? chosen.filter(other => other !== id) : [...chosen, id];
     setRefused(next.length > MAX_PICKED);
@@ -107,7 +114,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
       <LinkGraph
         format={usdText}
         links={links}
-        more={Math.max(0, analysis.subFerretsTotal - subFerrets.length)}
+        more={Math.max(0, analysis.subFerretsTotal - links.length)}
         nodes={nodes}
         title="Who started whom"
       />
@@ -132,7 +139,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
                 type="button"
               >
                 {chosen.includes(row.ferret) ? (
-                  <span className="ctx-sw" style={{ background: vizTone(chosen.indexOf(row.ferret)) }} />
+                  <span className="ctx-sw" style={{ background: toneOf.get(row.ferret) }} />
                 ) : null}
                 {row.name}
               </button>
@@ -149,7 +156,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
               hideNames
               hideTitle
               items={items}
-              lit={hover}
+              lit={hover !== null && chosen.includes(hover) ? hover : null}
               note={`Each axis is scaled to the largest of all ${String(subFerrets.length)} sub-ferrets listed. Brief and result are estimated (~).`}
               title="Sub-ferrets side by side"
             />
