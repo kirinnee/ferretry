@@ -108,3 +108,63 @@ describe('Voice mode settings with a stored ElevenLabs key', () => {
     }
   });
 });
+
+describe('Voice mode settings: what the reply voice row says is in use', () => {
+  const settingsOver = (fileText: string, statusProvider: string | undefined) => {
+    const answers: Record<string, unknown> = {
+      '/v1/voice/engine': {
+        state: 'ready',
+        machine: 'desk',
+        label: 'Parakeet',
+        sizeBytes: 1,
+        doneBytes: 1,
+        loaded: false,
+      },
+      '/v1/voice/reply-voice': view({ state: 'ready' }),
+      [ELEVENLABS_PATH]: {
+        usage: { day: '2026-12-21', usedChars: 0, dailyChars: 20_000 },
+        keySet: true,
+        model: 'eleven_flash_v2_5',
+        ...(statusProvider === undefined ? {} : { provider: statusProvider }),
+      },
+    };
+    const client = {
+      request: async (path: string, schema: { parse: (value: unknown) => unknown }) => {
+        if (path.startsWith('/v1/config/file?')) return schema.parse({ text: fileText, etag: 'one' });
+        if (path in answers) return schema.parse(answers[path]);
+        throw new Error('not in this fake');
+      },
+    };
+    return mount(
+      <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore(null)}>
+        <VoiceModeSettings
+          connection={daemonConnection({ daemonId: 'a', baseUrl: 'https://a.example.test', deviceId: 'token-a' })}
+          createClient={async () => client as never}
+        />
+      </LiveVoiceSettingsProvider>,
+    );
+  };
+  const settle = () => interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+
+  it('"ElevenLabs reads the replies now" follows the voice IN EFFECT the machine says, never the file: ElevenLabs only waits, so Hear it stays', async () => {
+    const mounted = await settingsOver('replyVoice:\n  provider: elevenlabs\n', 'kokoro');
+    try {
+      await settle();
+      expect(mounted.container.querySelector('[data-voice-hear-elsewhere]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('and it is said once the machine says ElevenLabs is in effect, whatever the file says', async () => {
+    const mounted = await settingsOver('replyVoice:\n  provider: kokoro\n', 'elevenlabs');
+    try {
+      await settle();
+      expect(mounted.container.querySelector('[data-voice-hear-elsewhere]')?.textContent).toContain(
+        'ElevenLabs reads the replies now',
+      );
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});

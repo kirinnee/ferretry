@@ -60,6 +60,8 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
   let dirty = false;
   /** True when the page's idea of the voice IN EFFECT may be out of date: a frame was lost since the status was last served. */
   let statusDirty = false;
+  /** How many reads of the file the page has made that WORKED (a press's own fresh answer is one of them). */
+  let goodFileReads = 0;
   const listeners = new Set<(frame: unknown) => void>();
   const frame = (lossy = true) => {
     if (lossy && next() < luck.lostFrames) {
@@ -88,6 +90,7 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
           throw new Error('network');
         }
         dirty = false;
+        goodFileReads += 1;
         return {
           path: 'voice.yaml',
           exists: true,
@@ -150,6 +153,7 @@ function machine(start: string, next: () => number, luck: Luck, gateReads = fals
     effective: () => providerOf(inEffect),
     dirty: () => dirty,
     statusDirty: () => statusDirty,
+    goodFileReads: () => goodFileReads,
     /** Somebody else's edit waits in the same file. */
     otherEdit: () => {
       if (file.held.length === 0) {
@@ -269,13 +273,17 @@ describe('a random walk over the reply voice row', () => {
               : (steps[Math.floor(next() * steps.length)] ?? 'phone');
         previous = step;
         const phoneBefore = store.get().replyOnPhone;
+        const readsBefore = world.goodFileReads();
         let yesNow = false;
+        /** The step pressed a choice that reads voice.yaml first (a press of the machine voice, a yes, Keep). */
+        let pressedReading = false;
         if (step === 'phone') {
           lastKind = 'phone';
           await click(radio("Phone's own voice"));
         }
         if (step === 'machine') {
           lastKind = 'machine';
+          pressedReading = true;
           await click(radio('On this machine'));
         }
         if (step === 'eleven') {
@@ -285,7 +293,10 @@ describe('a random walk over the reply voice row', () => {
         if (step === 'yes') {
           const yes = mounted.container.querySelector('[data-voice-eleven-yes]');
           yesNow = yes !== null;
-          if (yes !== null) lastKind = 'yes';
+          if (yes !== null) {
+            lastKind = 'yes';
+            pressedReading = true;
+          }
           await click(yes);
         }
         if (step === 'no') {
@@ -296,7 +307,10 @@ describe('a random walk over the reply voice row', () => {
         if (step === 'keep') {
           // "Keep this machine's voice" is the press on "On this machine", nothing else.
           const keep = mounted.container.querySelector('[data-voice-reply-keep]');
-          if (keep !== null) lastKind = 'machine';
+          if (keep !== null) {
+            lastKind = 'machine';
+            pressedReading = true;
+          }
           await click(keep);
         }
         if (step === 'other') world.otherEdit();
@@ -328,6 +342,14 @@ describe('a random walk over the reply voice row', () => {
             .querySelector('[data-voice-reply-source]')
             ?.getAttribute('data-voice-reply-source');
           expect({ label, shown }).toEqual({ label, shown: world.effective() });
+        }
+        // 3b. AFTER A PRESS WHOSE READS WORKED the highlight is TRUE, also after a lost frame: the press read the file and, beside it, the
+        // voice in effect, so what the page believed before it cannot stay.
+        if (pressedReading && world.goodFileReads() > readsBefore && !store.get().replyOnPhone) {
+          const shown = mounted.container
+            .querySelector('[data-voice-reply-source]')
+            ?.getAttribute('data-voice-reply-source');
+          expect({ label, afterPress: shown }).toEqual({ label, afterPress: world.effective() });
         }
         // 4. THE GATE OF "Keep this machine's voice": only while ElevenLabs is what waits and the free voice is what is in effect, and
         // never on a device that is on its own phone voice (the press would switch that off).
