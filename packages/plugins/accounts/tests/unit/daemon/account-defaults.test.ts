@@ -492,23 +492,32 @@ describe('docker sign-in (W3-3a2)', () => {
     const defaults = new AccountDefaults({
       inEffect: () => w.file,
       dockerSignIn: () => state,
+      dockerProgram: async () => ({ found: true as const, path: '/usr/bin/docker' }),
       writer,
       listing: async () => list(),
     });
     return { defaults, w };
   };
-  it('should read off with no line, and with no reader wired', () => {
-    should(over('off').defaults.dockerSignInView()).deepEqual({ enabled: false, supported: true });
+  it('should read off with no line, and with no reader wired', async () => {
+    should(await over('off').defaults.dockerSignInView()).deepEqual({
+      enabled: false,
+      supported: true,
+      program: { found: true, path: '/usr/bin/docker' },
+    });
     const bare = new AccountDefaults({
       inEffect: () => ({}),
       writer: { amend: async () => {} },
       listing: async () => list(),
     });
-    should(bare.dockerSignInView()).deepEqual({ enabled: false, supported: true });
+    should(await bare.dockerSignInView()).deepEqual({
+      enabled: false,
+      supported: true,
+      program: { found: false, why: 'No docker was found in a trusted place on this machine.' },
+    });
   });
   it('should say it is unsupported off Linux, and refuse to turn it on there', async () => {
     const { defaults, w } = over('linux-only');
-    should(defaults.dockerSignInView()).deepEqual({ enabled: false, supported: false });
+    should(await defaults.dockerSignInView()).toMatchObject({ enabled: false, supported: false });
     await defaults.setDockerSignIn(true).then(
       () => should.fail('turned on', 'refused', 'macOS'),
       error => should(error).be.instanceOf(DockerSignInUnsupported),

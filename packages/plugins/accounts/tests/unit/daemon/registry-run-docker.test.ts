@@ -408,12 +408,32 @@ describe('a docker run', () => {
     expect(said.stderr).toContain('adds settings of its own');
     expect(said.stderr).toContain('Nix');
     expect(said.stderr).toContain('no login');
+    expect(said.stderr).toContain('docker.io');
+    expect(said.stderr).toContain('first on Ferretry’s path');
     expect(said.stderr).toContain("docker's own login");
     for (const other of [[], ['parent'], ['folder', 'executable']] as HelperRefusal[][]) {
       const quiet = await run1(other);
       if (quiet.status !== 'ran') throw new Error('did not run');
       expect(quiet.stderr).toBe('credentials not found');
     }
+  });
+
+  test('a program the lookup refused (a plain client that cannot be bound) means nothing was made, and the sentence is the answer', async () => {
+    const w = world({
+      overrides: {
+        program: async () => ({
+          refusal: 'The plain docker client in this Nix package cannot be trusted, so nothing ran.',
+        }),
+      },
+    });
+    const answer = await w.service.run('f1', run(['pull', 'alpine']));
+    expect(answer).toEqual({
+      status: 'refused',
+      why: 'The plain docker client in this Nix package cannot be trusted, so nothing ran.',
+    });
+    expect(w.commands).toEqual([]);
+    expect(w.events).toEqual([]);
+    expect(w.directories).toEqual([]);
   });
 
   test('a seal that fails means docker is never started, and the channel and the folder are closed', async () => {

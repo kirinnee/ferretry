@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { RootsPort } from '@ferretry/kernel/contract';
-import { locateProgram } from '../../../daemon/features/registry-run/adapters/program.ts';
+import { locateDocker, locateProgram } from '../../../daemon/features/registry-run/adapters/program.ts';
 import { readArchive } from '../../../daemon/features/registry-run/adapters/archive.ts';
 describe('proven npm program lookup', () => {
   const ports = (found: string | undefined, state = false) => ({
@@ -101,6 +101,102 @@ describe('native docker program lookup', () => {
         ) as never,
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('the plain docker client behind the Nix wrapper (location only: never read, guessed or run)', () => {
+  const HASH = 'a'.repeat(32);
+  const PKG = `/nix/store/${HASH}-docker-29.9.1`;
+  const WRAPPER = `${PKG}/bin/docker`;
+  const CLIENT = `${PKG}/libexec/docker/docker`;
+  /** A world where `docker` resolves to `found`, the canonical file of that is `real`, and each client path binds as the table says. */
+  const world = (
+    found: string,
+    real: string,
+    clients: Record<string, 'ok' | 'missing' | 'untrusted' | { link: string }> = {},
+  ) => {
+    const bound: string[] = [];
+    const ports = {
+      daemonPath: () => '/home/u/.nix-profile/bin:/usr/bin',
+      which: async () => found,
+      stateHomeHolding: async (p: string) => (p.startsWith('/state') ? '/state' : undefined),
+      bindProgram: async (path: string, options?: { requireProof?: true }) => {
+        bound.push(path);
+        if (path === found) return { program: real, verify: async () => true };
+        const how = clients[path];
+        if (how === undefined || how === 'missing') {
+          if (options?.requireProof === true) return undefined;
+          return undefined;
+        }
+        if (how === 'untrusted') {
+          if (options?.requireProof === true) throw new Error(`Cannot prove the installed program: ${path}`);
+          return undefined;
+        }
+        if (how === 'ok') return { program: path, verify: async () => true };
+        return { program: how.link, verify: async () => true };
+      },
+    };
+    return { ports, bound };
+  };
+  const used = async (w: ReturnType<typeof world>) => await locateDocker(w.ports as never);
+
+  test('the same package folder: the plain client is bound and started, the wrapper is not', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'ok' });
+    expect(await used(w)).toMatchObject({ path: CLIENT, args: [], searchPath: '' });
+    expect(w.bound).toEqual([WRAPPER, CLIENT]);
+  });
+  test('found through a link (the profile) that resolves to exactly the package wrapper: the same', async () => {
+    const w = world('/home/u/.nix-profile/bin/docker', WRAPPER, { [CLIENT]: 'ok' });
+    expect(await used(w)).toMatchObject({ path: CLIENT });
+  });
+  test('the plain client verifies as itself (the identity bound), not as the wrapper', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'ok' });
+    const program = await used(w);
+    if (program === undefined || 'refusal' in program) throw new Error('not found');
+    expect(await program.verify()).toBe(true);
+  });
+  test('another package folder holds the client: today’s lookup stands (the wrapper), and that folder is never asked', async () => {
+    const other = `/nix/store/${'b'.repeat(32)}-docker-29.9.1/libexec/docker/docker`;
+    const w = world(WRAPPER, WRAPPER, { [other]: 'ok' });
+    expect(await used(w)).toMatchObject({ path: WRAPPER });
+    expect(w.bound).toEqual([WRAPPER, CLIENT]);
+  });
+  test('a link in place of the client (it resolves elsewhere): not the plain client, today’s lookup stands', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: { link: '/nix/store/' + 'c'.repeat(32) + '-x/bin/docker' } });
+    expect(await used(w)).toMatchObject({ path: WRAPPER });
+  });
+  test('a missing client: today’s lookup stands (the wrapper, which the channel then refuses with plain words)', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'missing' });
+    expect(await used(w)).toMatchObject({ path: WRAPPER });
+  });
+  test('a client that cannot be bound (a user-owned single-user store): refused, no fallback to the wrapper, and the words name the package', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'untrusted' });
+    const answer = await used(w);
+    expect(answer).toHaveProperty('refusal');
+    const words = (answer as { refusal: string }).refusal;
+    expect(words).toContain(CLIENT);
+    expect(words).toContain('docker.io');
+    expect(words).toContain('first on Ferretry’s path');
+    expect(words).toContain('no fallback'.replace('no fallback', 'does not fall back'));
+  });
+  test('a client in the state home is refused, never started', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: { link: '/state/docker' } });
+    expect(await used(w)).toMatchObject({ path: WRAPPER });
+  });
+  test.each([
+    ['a look-alike outside /nix/store', `/opt/nix/store/${HASH}-docker-29.9.1/bin/docker`],
+    ['a store path that is not one package folder (two levels)', `/nix/store/${HASH}-docker/extra/bin/docker`],
+    ['a folder that is not a store hash', '/nix/store/docker-29.9.1/bin/docker'],
+    ['a different program name', `${PKG}/bin/dockerd`],
+    ['/usr/bin/docker', '/usr/bin/docker'],
+  ])('%s: today’s lookup, the client path is never asked', async (_name, real) => {
+    const w = world(real, real, { [`${real.slice(0, real.lastIndexOf('/bin/'))}/libexec/docker/docker`]: 'ok' });
+    expect(await used(w)).toMatchObject({ path: real });
+    expect(w.bound).toEqual([real]);
+  });
+  test('locateProgram("docker") keeps answering a program or nothing, never a refusal', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'untrusted' });
+    expect(await locateProgram('docker', w.ports as never)).toBeUndefined();
   });
 });
 

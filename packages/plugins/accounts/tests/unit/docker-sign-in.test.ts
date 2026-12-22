@@ -56,11 +56,13 @@ describe('the file line and the words', () => {
       'Another program running as your user could catch the login while docker signs in.',
     );
     expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('Linux only for now');
+    expect(DOCKER_SIGN_IN_WORDS.usedLabel).toBe('Docker used');
+    expect(DOCKER_SIGN_IN_WORDS.noDocker).toBe('No docker was found in a trusted place on this machine.');
     expect(DOCKER_SIGN_IN_WORDS.addsSettings).toBe(
       'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
     );
     expect(DOCKER_SIGN_IN_WORDS.refusedAddsSettings).toBe(
-      "Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Sign in with docker's own login in a terminal on this machine instead.",
+      "Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Install your system's docker client package (on Ubuntu: docker.io) and put it first on Ferretry’s path, or sign in with docker's own login in a terminal on this machine.",
     );
     expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('on a Mac'.replace('on', 'On'));
   });

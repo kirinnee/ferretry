@@ -25,11 +25,25 @@ class Refused extends Error {
   }
 }
 
-const draw = async (read: { enabled: boolean; supported: boolean }, put?: (call: Call) => unknown) => {
+const FOUND = {
+  found: true,
+  path: '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-docker-29.9.1/libexec/docker/docker',
+} as const;
+const draw = async (
+  given: { enabled: boolean; supported: boolean; program?: unknown },
+  put?: (call: Call) => unknown,
+) => {
+  const read = { program: FOUND, ...given };
   const fake = fakeClient(call => {
     if (call.route === 'GET /v1/accounts/docker-sign-in') return read;
     if (call.route === 'PUT /v1/accounts/docker-sign-in')
-      return put?.(call) ?? { enabled: (call.body as { enabled: boolean }).enabled, supported: read.supported };
+      return (
+        put?.(call) ?? {
+          enabled: (call.body as { enabled: boolean }).enabled,
+          supported: read.supported,
+          program: read.program,
+        }
+      );
     throw new Error(`no answer for ${call.route}`);
   });
   const view = await mount(<DockerSignInPanel client={fake.client} />);
@@ -54,6 +68,20 @@ describe('the docker sign-in switch', () => {
       'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
     );
     expect(shown.puts()).toEqual([]);
+  });
+  it('shows which docker would be used, by path, found without starting anything', async () => {
+    const shown = await draw({ enabled: false, supported: true });
+    expect(shown.text('[data-accounts-docker-sign-in-program]')).toBe(`Docker used: ${FOUND.path}`);
+  });
+  it('says so, in plain words, when no docker can be used', async () => {
+    const shown = await draw({
+      enabled: false,
+      supported: true,
+      program: { found: false, why: 'The plain docker client in this Nix package cannot be trusted, so nothing ran.' },
+    });
+    expect(shown.text('[data-accounts-docker-sign-in-program]')).toBe(
+      'Docker used: none. The plain docker client in this Nix package cannot be trusted, so nothing ran.',
+    );
   });
   it('is a switch with a 44 px target, described by both lines', async () => {
     const shown = await draw({ enabled: false, supported: true });
