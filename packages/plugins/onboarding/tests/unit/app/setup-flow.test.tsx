@@ -315,9 +315,7 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
   'fake-pack.forgot': step => <ReadyPage step={step} />,
   'projects.first-ferret': step => <ProjectSetupPage step={step} />,
   'projects.github': step => <ReadyPage step={step} />,
-  'onboarding.permissions': step => (
-    <DefaultWritePage step={step} subject="onboarding.permissions" value="autonomous" />
-  ),
+  'voice.speedups': step => <DefaultWritePage step={step} subject="voice.speedups" value="off" />,
   'warden.warden': step => <DefaultWritePage step={step} subject="warden.warden" value="rules" />,
   // A pick's own pages (the real ones are the harness plugins'): each is ready at once; the Ready page is the real shared body.
   ...Object.fromEntries(
@@ -342,7 +340,6 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
 const DRAWN_BY: Readonly<Record<string, string>> = {
   'onboarding.agents': 'agents-step',
   'fake-pack.scan-reader': 'step',
-  'onboarding.permissions': 'name-step',
 };
 
 const stepPanel = (plugin: string, id: string): PlacedPanel => ({
@@ -391,6 +388,8 @@ function setup(options: {
     /** Whether the runtime can start (default true). */
     readonly available?: boolean;
   }[];
+  /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
+  readonly configFiles?: Readonly<Record<string, string | null>>;
   /** Holds a daemon answer until the returned promise settles (the test releases it). */
   readonly gate?: (state: string, step: string) => Promise<void> | undefined;
 }) {
@@ -440,6 +439,12 @@ function setup(options: {
               launch: { available: available ?? true },
             })),
           };
+        if (route === 'GET /v1/config/file') {
+          const path = (request as { query?: { path: string } } | undefined)?.query?.path ?? '';
+          const text = options.configFiles?.[path];
+          if (text === null) throw new Error('This machine did not answer.');
+          return { text: text ?? '', etag: 'e1', absolutePath: `/fy/config/${path}` };
+        }
         if (route === 'GET /v1/onboarding') {
           reads.push({ daemon: machine.id, init: request });
           if (options.hangReads?.has(machine.id) === true) return new Promise(() => undefined);
@@ -508,6 +513,7 @@ function setup(options: {
       stepPanel('runtimes', 'step'),
       stepPanel('lessons', 'step'),
       stepPanel('warden', 'step'),
+      stepPanel('voice', 'step'),
     ],
   };
   const tree = (
@@ -2257,7 +2263,7 @@ describe('steps the setup never asks (asked: false)', () => {
     name: 'Studio',
     steps: [
       { ...must(welcome, 'a welcome step'), state },
-      { ...unasked('onboarding', 'permissions', 'Permissions', 6), state },
+      { ...unasked('voice', 'speedups', 'Speed-ups', 6), state },
       { ...unasked('warden', 'warden', 'Let the Warden watch your ferrets?', 60), state },
       unasked('projects', 'github', 'Connect GitHub', 91, 'client'),
     ],
@@ -2291,7 +2297,7 @@ describe('steps the setup never asks (asked: false)', () => {
     await next();
     await settleAll();
     expect(view.container.querySelector('[data-default-page]')).toBeNull();
-    expect(view.container.querySelector('[data-flow-page="onboarding.permissions"]')).toBeNull();
+    expect(view.container.querySelector('[data-flow-page="voice.speedups"]')).toBeNull();
   });
 
   it('answers each with its OWN default at the closing page: written once, recorded done, listed with a working Change link', async () => {
@@ -2299,15 +2305,15 @@ describe('steps the setup never asks (asked: false)', () => {
     const run = setup({ machines: [machine()] });
     await reachEnd(run);
     expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
-    expect(defaults.writes).toEqual(['onboarding.permissions=autonomous', 'warden.warden=rules']);
+    expect(defaults.writes).toEqual(['voice.speedups=off', 'warden.warden=rules']);
     expect(run.answers.filter(answer => answer.state === 'done').map(answer => answer.step)).toEqual(
-      expect.arrayContaining(['permissions', 'warden']),
+      expect.arrayContaining(['speedups', 'warden']),
     );
-    // Permissions has real authority: it is the FIRST row, and every row's Change link goes to its own Settings page.
-    expect(rowKeys()).toEqual(['onboarding.permissions', 'warden.warden']);
+    // Every row's Change link goes to its own Settings page.
+    expect(rowKeys()).toEqual(['warden.warden', 'voice.speedups']);
     const change = (key: string) =>
       view?.container.querySelector(`[data-defaults-change="${key}"]`)?.getAttribute('href');
-    expect(change('onboarding.permissions')).toBe(`/d/${A}/settings/runtimes/agents`);
+    expect(change('voice.speedups')).toBe(`/d/${A}/settings/voice/speedups`);
     expect(change('warden.warden')).toBe(`/d/${A}/settings/warden`);
     expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
   });
@@ -2332,9 +2338,7 @@ describe('steps the setup never asks (asked: false)', () => {
     }
     // The link's accessible NAME is the row's name, its note and its action, in that order: an aria-label would replace the note,
     // and "Ferrets act without asking"-style notes are safety sentences a screen reader must still hear.
-    expect(nameOf('onboarding.permissions')).toBe(
-      "Permissions Your ferrets work on their own, inside Ferretry's autonomous defaults. Change",
-    );
+    expect(nameOf('voice.speedups')).toBe('Speed-ups Off until you add a key. Change');
     expect(nameOf('onboarding.appearance')).toMatch(/^Look .+ Change$/u);
     expect(view?.container.querySelector('[data-defaults-change]')?.hasAttribute('aria-label')).toBe(false);
   });
@@ -2386,14 +2390,14 @@ describe('steps the setup never asks (asked: false)', () => {
     await settleAll();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
     expect(defaults.writes).toHaveLength(2);
-    expect(rowKeys()).toEqual(['onboarding.permissions', 'warden.warden']);
+    expect(rowKeys()).toEqual(['warden.warden', 'voice.speedups']);
   });
 
   it('a reload with only the first recorded writes only the second, and the first is never written twice', async () => {
     reset();
     const half: Machine = {
       ...machine(),
-      steps: machine().steps.map(step => (step.id === 'permissions' ? { ...step, state: 'done' as const } : step)),
+      steps: machine().steps.map(step => (step.id === 'speedups' ? { ...step, state: 'done' as const } : step)),
     };
     view = await mount(setup({ machines: [half] }).tree);
     await settle();
@@ -2404,17 +2408,66 @@ describe('steps the setup never asks (asked: false)', () => {
 
   it('a refused default is left for later and stops the rest: nothing else is written, one refusal meets the person', async () => {
     reset();
-    defaults.refuse = new Set(['onboarding.permissions']);
+    defaults.refuse = new Set(['voice.speedups']);
     const run = setup({ machines: [machine()] });
     await reachEnd(run);
-    expect(defaults.writes).toEqual(['onboarding.permissions=autonomous']);
+    expect(defaults.writes).toEqual(['voice.speedups=off']);
     expect(run.answers.filter(answer => answer.state === 'later').map(answer => answer.step)).toEqual(
-      expect.arrayContaining(['permissions', 'warden']),
+      expect.arrayContaining(['speedups', 'warden']),
     );
-    const row = view?.container.querySelector('[data-defaults-row="onboarding.permissions"]');
+    const row = view?.container.querySelector('[data-defaults-row="voice.speedups"]');
     expect(row?.getAttribute('data-defaults-state')).toBe('later');
     expect(row?.textContent).toContain('Set up');
     // A row left for later says so in its accessible name too, then its action.
-    expect(nameOf('onboarding.permissions')).toBe('Permissions Left for later Set up');
+    expect(nameOf('voice.speedups')).toBe('Speed-ups Left for later Set up');
+  });
+});
+
+describe('the closing page after the Permissions question was left unanswered', () => {
+  const CLAUDE = { key: 'claude-code', label: 'Claude Code' };
+  /** Walks this device's pages (nothing is recorded on this device yet) to the closing page. */
+  const toEnd = async (): Promise<void> => {
+    for (let round = 0; round < 8 && view?.container.querySelector('[data-flow-end]') === null; round += 1) {
+      await next();
+      for (let again = 0; again < 4; again += 1) await settle();
+    }
+  };
+  const left = (configFiles: Readonly<Record<string, string | null>>): ReturnType<typeof setup> => {
+    const base = fakeDaemon(A, 'Studio');
+    const steps = base.steps.map(step => ({ ...step, state: 'done' as const }));
+    const permissions = {
+      plugin: 'onboarding',
+      id: 'permissions',
+      title: 'How much may ferrets do alone?',
+      order: 6,
+      side: 'daemon' as const,
+      stepHost: true as const,
+      state: 'later' as const,
+    };
+    return setup({
+      machines: [{ ...base, steps: [...steps, permissions], harnesses: [CLAUDE] } as unknown as Machine],
+      configFiles,
+    });
+  };
+  const rowWords = (): string | undefined =>
+    view?.container.querySelector('[data-defaults-row="onboarding.permissions"] .fy-end__note')?.textContent ??
+    undefined;
+
+  it('says what the files say now: Skip when nothing is written, Auto after "Keep within limits"', async () => {
+    view = await mount(left({}).tree);
+    await toEnd();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(rowWords()).toBe('Ferrets act without asking.');
+    await view.unmount();
+    view = await mount(left({ 'harness-claude-code.yaml': 'permissionMode: auto\n' }).tree);
+    await toEnd();
+    expect(rowWords()).toBe('Ferrets stay within limits.');
+  });
+
+  it('says nothing when the file cannot be read: no row rather than a sentence that may be untrue', async () => {
+    view = await mount(left({ 'harness-claude-code.yaml': null }).tree);
+    await toEnd();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(rowWords()).toBeUndefined();
   });
 });

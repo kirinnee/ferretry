@@ -46,6 +46,7 @@ export function EndPage({
   runtimesRead = 'made',
   onRetry,
   offers = [],
+  permissionsStanding,
 }: {
   readonly daemon: string;
   /** Where project setup left the person (the project it registered): the way on is then "Open <project>", not a second project button. */
@@ -59,6 +60,8 @@ export function EndPage({
   readonly offers?: readonly string[];
   /** Where the machine's runtime check stands: until it has answered (or when it could not), the heading claims nothing. */
   readonly runtimesRead?: RuntimesRead;
+  /** What the permission files say now, when the Permissions question was left unanswered (read by the flow, never assumed). */
+  readonly permissionsStanding?: string | undefined;
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();
@@ -110,7 +113,7 @@ export function EndPage({
         <p className="fy-end__note" data-flow-end-conversations="">
           {PAST_CONVERSATIONS_LINE}
         </p>
-        <DefaultsSummary daemon={daemon} steps={summary} />
+        <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} />
         {offers.includes(GITHUB_OFFER) ? <GithubOffer daemon={daemon} /> : null}
         {action === undefined ? null : (
           <section className="fy-end__start" data-flow-end-start="" aria-label="Start with">

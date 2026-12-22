@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { defaultPick, segmentsOf, type Harness } from '../agents/agents-model.ts';
 import { type PermissionsFiles, type ReadFile, PermissionsPage } from './permissions-page.tsx';
-import { coveredBy } from './permissions-model.ts';
+import { coveredBy, modeOf, type Standing, standingOf } from './permissions-model.ts';
 
 const READ = 'GET /v1/config/file' as const;
 const WRITE = 'PUT /v1/config/file' as const;
@@ -42,6 +42,29 @@ const filesOf = (client: PluginClient): PermissionsFiles => ({
 /** The harnesses installed on this machine (`GET /v1/onboarding` `harnesses`), read quietly. */
 const readInstalled = async (client: PluginClient): Promise<readonly Harness[]> =>
   (await endpointsClient(OnboardingEndpoints, client).view({ quiet: true })).harnesses ?? [];
+
+/** What the covered tools' files say now (every tool that has one: the page that would have asked is gone). */
+export async function readStanding(client: PluginClient, installed: readonly string[]): Promise<Standing> {
+  const files = filesOf(client);
+  const modes = await Promise.all(
+    coveredBy(installed).map(async harness => {
+      try {
+        const read = await files.read(harness.file);
+        return read.withheld || read.pending ? null : modeOf(read.text);
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return standingOf(modes);
+}
+
+export async function readStandingNow(client: PluginClient): Promise<Standing> {
+  return await readStanding(
+    client,
+    (await readInstalled(client).catch(() => [])).map(harness => harness.key),
+  );
+}
 
 export function createPermissionsPanel(client: PluginClient) {
   const files = filesOf(client);

@@ -9,7 +9,9 @@ import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { standingWords } from '../permissions/permissions-model.ts';
+import { readStandingNow } from '../permissions/permissions-panel.tsx';
 import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
@@ -46,6 +48,22 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     // The first ferret (projects' last step) said where its conversation is: once the closing steps have settled their
     // defaults, the flow goes there instead of drawing the end page. A settle that failed keeps the end page, with its retry.
     const router = useOptionalRouter();
+    // The Permissions question left unanswered: the closing page says what the files say now (read once, only then).
+    const left = flow.summary.some(
+      step =>
+        step.plugin === 'onboarding' &&
+        step.id === 'permissions' &&
+        (step.state === 'later' || step.state === 'pending'),
+    );
+    const [standing, setStanding] = useState<string | undefined>(undefined);
+    useEffect(() => {
+      if (flow.at !== END || !left) return;
+      let current = true;
+      void readStandingNow(client).then(read => current && setStanding(standingWords(read)));
+      return () => {
+        current = false;
+      };
+    }, [flow.at, left]);
     const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
     const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
@@ -95,6 +113,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             unsaved={flow.unsaved}
             onRetry={flow.retryStep}
             offers={flow.offers.map(step => step.key)}
+            permissionsStanding={standing}
           />
         );
       }
