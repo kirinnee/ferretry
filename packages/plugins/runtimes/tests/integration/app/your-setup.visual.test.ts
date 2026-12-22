@@ -1,6 +1,7 @@
 /**
  * "BRING YOUR SETUP OVER?" IN A REAL BROWSER: the real page in the app's own step frame over a fixed fake machine
- * (`fixtures/your-setup-scene.tsx`), at 390 / 768 / 1440 / 1860, light and dark, in every style x its default palette, for the
+ * (`fixtures/your-setup-scene.tsx`), at 390 / 768 / 1440 / 1860, light and dark, in every style x its default palette (the default run
+ * samples one phone-light and one desktop-dark cell; `FY_VISUAL_GRID=full` runs every one), for the
  * three states the design names: one tool, two tools, and Choose open. Each look runs:
  *
  *   - the block is centred (0.40 above / below) and the actions sit 32px under it, when the page fits;
@@ -12,64 +13,26 @@
  * `FY_YOUR_SETUP_REPORT=<file>` writes the pass/fail table (markdown); `FY_YOUR_SETUP_SHOTS_DIR=<dir>` keeps one PNG per style
  * (390 dark and 1440 light) for each state.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { afterAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { STYLES } from '@ferretry/app';
 import {
   actionsAttached,
   blockCentred,
+  cells,
   onePrimary,
-  sceneBuilder,
-  sharedChromium,
+  settled,
   textContrast,
+  visualScene,
   walkFocusRings,
 } from '@ferretry/app/testing/browser';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
+import { setLook } from '../support/live-look.ts';
 
 setDefaultTimeout(180_000);
 
-const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_YOUR_SETUP_SHOTS_DIR ?? '';
 const reportFile = process.env.FY_YOUR_SETUP_REPORT ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-your-setup-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/your-setup-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the your-setup scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
+const scene = visualScene({ entry: 'fixtures/your-setup-scene.tsx', from: import.meta.dir, shots: 'YOUR_SETUP' });
 
 const STATES = [
   { state: 'one-tool', scene: 'one', choose: false },
@@ -88,24 +51,6 @@ interface Row {
 }
 const rows: Row[] = [];
 
-const session = async (width: number, scheme: 'light' | 'dark'): Promise<{ context: BrowserContext; tab: Page }> => {
-  const phone = width < 600;
-  const context = await browser.newContext({
-    viewport: { width, height: phone ? 800 : 900 },
-    deviceScaleFactor: phone ? 2 : 1,
-    hasTouch: phone,
-    isMobile: phone,
-    colorScheme: scheme,
-  });
-  const origin = server?.url.origin ?? '';
-  await context.route('**/*', async route =>
-    new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-  );
-  const tab = await context.newPage();
-  tab.setDefaultTimeout(10_000);
-  return { context, tab };
-};
-
 const measureLook = async (
   tab: Page,
   style: string,
@@ -115,14 +60,9 @@ const measureLook = async (
   entry: State,
   loud: boolean,
 ): Promise<Row> => {
-  await tab.goto(`${server?.url.origin ?? ''}/?scene=${entry.scene}&style=${style}&palette=${palette}&mode=${mode}`);
-  await tab.waitForSelector('[data-your-setup-tool]');
-  if (entry.choose) {
-    await tab.locator('[data-your-setup-tool] [data-choice="choose"]').first().click();
-    await tab.waitForSelector('[data-found-list]');
-  }
-  // The frame holds the top only once the page has stood at one height for 400 ms (it centres while content still arrives).
-  await tab.waitForTimeout(700);
+  // The look is attributes on <html> (the scene reads them once, at boot): change them on the live page, no reload.
+  await setLook(tab, style, palette);
+  await settled(tab);
   const fails: string[] = [];
   const warns: string[] = [];
   const tools = await tab.locator('[data-your-setup-tool]').count();
@@ -163,34 +103,66 @@ const measureLook = async (
   return { style, mode, width, state: entry.state, fails, warns };
 };
 
-describe('Bring your setup over?: every style x its default palette x light + dark x one tool, two tools, Choose open', () => {
-  for (const width of [390, 768, 1_440, 1_860] as const)
-    for (const mode of ['light', 'dark'] as const)
-      for (const entry of STATES)
-        it(`${width}-${mode}: ${entry.state} in ${STYLES.length} styles`, async () => {
-          const { context, tab } = await session(width, mode);
+/**
+ * One row per look x width x scheme. The sample (`cells`) takes the FIRST phone-light and the FIRST desktop-dark row, so the two
+ * roundest looks lead, one each (Gen Z: pill controls; Neumorphism: widest radii and padding); the nightly grid runs every look.
+ */
+const WIDTHS = [390, 768, 1_440, 1_860] as const;
+const LOOKS = [
+  { style: 'genz', phone: 'light' },
+  { style: 'neumorphism', phone: 'dark' },
+];
+const ROWS = [
+  ...LOOKS.flatMap(({ style, phone }) => {
+    const entry = STYLES.find(candidate => candidate.id === style);
+    return entry === undefined
+      ? []
+      : [
+          { entry, width: 390, mode: phone },
+          { entry, width: 1_440, mode: phone === 'light' ? 'dark' : 'light' },
+        ];
+  }),
+  ...STYLES.flatMap(entry =>
+    WIDTHS.flatMap(width => (['light', 'dark'] as const).map(mode => ({ entry, width, mode }))),
+  ),
+] as readonly { readonly entry: (typeof STYLES)[number]; readonly width: number; readonly mode: 'light' | 'dark' }[];
+
+/** The sampled rows grouped back into one page per width x scheme, each walking its looks on that live page. */
+const groups = (): readonly {
+  readonly width: number;
+  readonly mode: 'light' | 'dark';
+  readonly looks: readonly (typeof STYLES)[number][];
+}[] => {
+  const out: { width: number; mode: 'light' | 'dark'; looks: (typeof STYLES)[number][] }[] = [];
+  for (const row of cells(ROWS)) {
+    const found = out.find(group => group.width === row.width && group.mode === row.mode);
+    if (found === undefined) out.push({ width: row.width, mode: row.mode, looks: [row.entry] });
+    else if (!found.looks.includes(row.entry)) found.looks.push(row.entry);
+  }
+  return out;
+};
+
+describe('Bring your setup over?: width x scheme x one tool, two tools, Choose open, across the looks', () => {
+  for (const { width, mode, looks } of groups())
+    for (const entry of STATES)
+      it(`${width}-${mode}: ${entry.state} in ${looks.length} style(s)`, () =>
+        scene.open({ width, scheme: mode }, async (tab, run) => {
+          await run.goto(`/?scene=${entry.scene}&mode=${mode}`);
+          await tab.waitForSelector('[data-your-setup-tool]');
+          if (entry.choose) {
+            await tab.locator('[data-your-setup-tool] [data-choice="choose"]').first().click();
+            await tab.waitForSelector('[data-found-list]');
+          }
           const failed: string[] = [];
-          try {
-            for (const style of STYLES) {
-              const row = await measureLook(
-                tab,
-                style.id,
-                style.defaultPalette,
-                mode,
-                width,
-                entry,
-                style.loud === true,
-              );
-              rows.push(row);
-              if (row.fails.length > 0) failed.push(`${style.id}: ${row.fails.join('; ')}`);
-              if (shotsDir !== '' && ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light')))
-                await tab.screenshot({ path: join(shotsDir, `${entry.state}-${style.id}-${width}-${mode}.png`) });
-            }
-          } finally {
-            await context.close();
+          for (const style of looks) {
+            const row = await measureLook(tab, style.id, style.defaultPalette, mode, width, entry, style.loud === true);
+            rows.push(row);
+            if (row.fails.length > 0) failed.push(`${style.id}: ${row.fails.join('; ')}`);
+            if ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light'))
+              await run.shot(tab, `${entry.state}-${style.id}-${width}-${mode}`);
           }
           expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
-        });
+        }));
 });
 
 afterAll(async () => {

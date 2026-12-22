@@ -10,23 +10,23 @@
  * `FY_END_DEFAULTS_REPORT=<file>` writes the pass/fail table (markdown); `FY_END_DEFAULTS_SHOTS_DIR=<dir>` keeps one PNG per style
  * (390 dark and 1440 light, and studio in every width).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { afterAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import type { Page } from 'playwright-core';
 import { PALETTES, STYLES } from '@ferretry/app';
-import { onePrimary, sceneBuilder, sharedChromium, textContrast, walkFocusRings } from '@ferretry/app/testing/browser';
+import { cells, onePrimary, settled, textContrast, visualScene, walkFocusRings } from '@ferretry/app/testing/browser';
+import { setLook } from '../support/live-look.ts';
 
 setDefaultTimeout(240_000);
 
-const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_END_DEFAULTS_SHOTS_DIR ?? '';
 const reportFile = process.env.FY_END_DEFAULTS_REPORT ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
+// Reduced motion is behaviour, not grid: every cell keeps it. The page has no first-paint or stored-choice case here.
+const scene = visualScene({
+  entry: 'fixtures/end-page-scene.tsx',
+  from: import.meta.dir,
+  shots: 'END_DEFAULTS',
+  context: { reducedMotion: 'reduce' },
+});
 
 interface Row {
   readonly style: string;
@@ -38,37 +38,7 @@ interface Row {
 }
 const rows: Row[] = [];
 
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-end-defaults-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/end-page-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>html,body{height:100%;margin:0}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 240_000);
-
 afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
   if (reportFile === '' || rows.length === 0) return;
   const table = [
     '| style | palette | mode | width | result |',
@@ -88,27 +58,9 @@ afterAll(async () => {
 });
 
 const WIDTHS = [390, 768, 1_440, 1_860] as const;
-const isPhone = (width: number): boolean => width < 600;
+const MODES = ['light', 'dark'] as const;
 
-const session = async (width: number, scheme: 'light' | 'dark'): Promise<{ context: BrowserContext; tab: Page }> => {
-  const context = await browser.newContext({
-    viewport: { width, height: isPhone(width) ? 800 : 900 },
-    deviceScaleFactor: isPhone(width) ? 2 : 1,
-    hasTouch: isPhone(width),
-    isMobile: isPhone(width),
-    colorScheme: scheme,
-    reducedMotion: 'reduce',
-  });
-  const origin = server?.url.origin ?? '';
-  await context.route('**/*', async route =>
-    new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-  );
-  const tab = await context.newPage();
-  tab.setDefaultTimeout(10_000);
-  return { context, tab };
-};
-
-/** One look through every hard and soft check. */
+/** One look through every hard and soft check, on the live page. `shoot` keeps the picture of the whole page when it is given. */
 const measureLook = async (
   tab: Page,
   width: number,
@@ -116,27 +68,18 @@ const measureLook = async (
   palette: string,
   mode: 'light' | 'dark',
   loud: boolean,
-  shot?: string,
+  shoot?: () => Promise<void>,
 ): Promise<Row> => {
-  await tab.goto(
-    `${server?.url.origin ?? ''}/?case=defaults&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
-  );
-  await tab.waitForSelector('[data-defaults-row]');
-  // The shell paints the default look first and the picked one a moment later; fonts settle before anything is measured.
-  await tab.waitForTimeout(300);
-  // The top of the page is reachable: scrolled to the start, the heading is on screen (a long list never hangs above the top edge).
-  await tab.evaluate(() => {
-    for (const node of document.querySelectorAll<HTMLElement>('*')) if (node.scrollTop > 0) node.scrollTop = 0;
-    window.scrollTo(0, 0);
-  });
-  await tab.waitForTimeout(100);
+  // The look is attributes on <html>: change them on the live page (settled() waits out the repaint and the fonts), no reload.
+  await setLook(tab, style, palette);
+  await settled(tab);
   const fails: string[] = [];
   const warns: string[] = [];
   const titleTop = await tab.evaluate(
     () => document.querySelector('.fy-spf__title')?.getBoundingClientRect().top ?? -1,
   );
   if (titleTop < 0) fails.push(`the heading starts ${Math.round(-titleTop)}px above the top of the screen`);
-  if (shot !== undefined) {
+  if (shoot !== undefined) {
     // The picture is of the WHOLE page: the window is made as tall as the page for one shot (the page scrolls inside the frame, so a
     // full-page capture cannot see past the first screen), then put back.
     const page = await tab.evaluate(() =>
@@ -144,10 +87,10 @@ const measureLook = async (
     );
     const before = tab.viewportSize();
     await tab.setViewportSize({ width, height: Math.min(Math.max(page, 800), 3_000) });
-    await tab.waitForTimeout(300);
-    await tab.screenshot({ path: shot });
+    await settled(tab);
+    await shoot();
     if (before !== null) await tab.setViewportSize(before);
-    await tab.waitForTimeout(200);
+    await settled(tab);
   }
   const overflow = await tab.evaluate(() =>
     Math.max(
@@ -198,51 +141,72 @@ const measureLook = async (
   return { style, palette, mode, width, fails, warns };
 };
 
+/**
+ * One row per look x width x scheme. The sample takes the first phone-light and the first desktop-dark row, so the roundest looks
+ * lead (Gen Z, then Neumorphism: the widest radii and padding); the nightly grid (FY_VISUAL_GRID=full) runs every look.
+ */
+const LEAD = ['genz', 'neumorphism'] as const;
+const LOOK_ROWS = [
+  { entry: STYLES.find(entry => entry.id === LEAD[0]), width: 390, mode: 'light' },
+  { entry: STYLES.find(entry => entry.id === LEAD[1]), width: 1_440, mode: 'dark' },
+  ...STYLES.flatMap(entry => WIDTHS.flatMap(width => MODES.map(mode => ({ entry, width, mode })))),
+].filter(row => row.entry !== undefined) as readonly {
+  readonly entry: (typeof STYLES)[number];
+  readonly width: number;
+  readonly mode: 'light' | 'dark';
+}[];
+
+/** The sampled rows grouped into one page per width x scheme, each walking its looks on that live page. */
+const pages = (): readonly { width: number; mode: 'light' | 'dark'; looks: (typeof STYLES)[number][] }[] => {
+  const out: { width: number; mode: 'light' | 'dark'; looks: (typeof STYLES)[number][] }[] = [];
+  for (const row of cells(LOOK_ROWS)) {
+    const found = out.find(group => group.width === row.width && group.mode === row.mode);
+    if (found === undefined) out.push({ width: row.width, mode: row.mode, looks: [row.entry] });
+    else if (!found.looks.includes(row.entry)) found.looks.push(row.entry);
+  }
+  return out;
+};
+
 describe('O6a: the closing page lists the defaults, in every style, light and dark, at four widths', () => {
-  for (const width of WIDTHS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`${width}-${mode}: ${STYLES.length} styles`, async () => {
-        const { context, tab } = await session(width, mode);
+  for (const { width, mode, looks } of pages())
+    it(`${width}-${mode}: ${looks.length} style(s)`, () =>
+      scene.open({ width, scheme: mode }, async (tab, run) => {
+        await run.goto(`/?case=defaults&mode=${mode}&motion=reduced`);
+        await tab.waitForSelector('[data-defaults-row]');
         const failed: string[] = [];
-        try {
-          for (const entry of STYLES) {
-            const keep =
-              shotsDir !== '' &&
-              ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio');
-            const row = await measureLook(
-              tab,
-              width,
-              entry.id,
-              entry.defaultPalette,
-              mode,
-              entry.loud === true,
-              keep ? join(shotsDir, `defaults-${entry.id}-${width}-${mode}.png`) : undefined,
-            );
-            rows.push(row);
-            if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
-          }
-        } finally {
-          await context.close();
+        for (const entry of looks) {
+          const keep =
+            (width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio';
+          const row = await measureLook(
+            tab,
+            width,
+            entry.id,
+            entry.defaultPalette,
+            mode,
+            entry.loud === true,
+            keep ? async () => run.shot(tab, `defaults-${entry.id}-${width}-${mode}`) : undefined,
+          );
+          rows.push(row);
+          if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
         }
         expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
-      });
+      }));
 });
 
 describe('O6a: every palette on one style', () => {
-  for (const width of [390, 1_440] as const)
-    for (const mode of ['light', 'dark'] as const)
-      it(`${width}-${mode}: ${PALETTES.length} palettes of studio`, async () => {
-        const { context, tab } = await session(width, mode);
+  // Studio first for the sample; palettes are the looks here, so a cell is one width x scheme and walks every palette (a palette is
+  // cheap on a live page, and the palette sweep is the point of the case).
+  for (const { width, mode } of cells(([390, 1_440] as const).flatMap(width => MODES.map(mode => ({ width, mode })))))
+    it(`${width}-${mode}: ${PALETTES.length} palettes of studio`, () =>
+      scene.open({ width, scheme: mode }, async (tab, run) => {
+        await run.goto(`/?case=defaults&mode=${mode}&motion=reduced`);
+        await tab.waitForSelector('[data-defaults-row]');
         const failed: string[] = [];
-        try {
-          for (const palette of PALETTES) {
-            const row = await measureLook(tab, width, 'studio', palette.id, mode, false);
-            rows.push(row);
-            if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
-          }
-        } finally {
-          await context.close();
+        for (const palette of PALETTES) {
+          const row = await measureLook(tab, width, 'studio', palette.id, mode, false);
+          rows.push(row);
+          if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
         }
         expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
-      });
+      }));
 });
