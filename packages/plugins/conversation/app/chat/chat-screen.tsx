@@ -357,7 +357,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     (!log.available
       ? 'Transcript: conversation sync is unavailable.'
       : log.status === 'gone'
-        ? 'Transcript: this conversation log is unavailable.'
+        ? 'Transcript: this machine cannot read the replies right now. It is trying again by itself; the Console tab still shows them.'
         : null);
   const issue =
     error === null && logError === null ? null : `Conversation issue: ${[logError, error].filter(Boolean).join(' · ')}`;

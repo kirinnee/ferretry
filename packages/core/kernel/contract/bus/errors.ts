@@ -21,7 +21,7 @@ export const BUS_ERROR_SENTENCES = {
   /** The peer ended (crash, drain, park) before it answered: send the SAME id again; a ledgered method never runs twice. */
   closed: 'The process ended before it answered; send the same request again.',
   /** The host spent this process's crash budget and will not start it again until the owner does. */
-  parked: 'The process crashed too often and is stopped until it is started again.',
+  parked: 'The process crashed too often and rests now; it is tried again by itself in a few minutes.',
   refused: 'The process refused the request.',
   failed: 'The process failed to answer the request.',
 } as const;

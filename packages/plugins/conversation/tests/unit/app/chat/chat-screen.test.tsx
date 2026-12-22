@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import {
   ensureDom,
@@ -14,6 +14,7 @@ import { useContext } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
+import { GONE_RETRY_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
@@ -49,6 +50,7 @@ const withEvents = (client: FakeClient) => {
   };
 };
 
+const follows: string[] = [];
 const synced = new WeakMap<FakeClient, { readonly sync: DeviceSync; readonly publish: () => void }>();
 const daemon = (log: () => string, gone = false) => {
   const client = fakeClient(
@@ -95,7 +97,10 @@ const daemon = (log: () => string, gone = false) => {
     acquire: () => () => {},
     store: {
       get: () => value,
-      follow: () => () => {},
+      follow: (id: string) => {
+        follows.push(id);
+        return () => {};
+      },
       subscribe: (listener: () => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -184,7 +189,33 @@ describe('the chat screen', () => {
     );
     expect(client.callsTo('GET /v1/ferrets/:ferretId/conversation-rows')).toHaveLength(1);
     expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
-    expect(view.container.textContent).not.toContain('this conversation log is unavailable');
+    expect(view.container.textContent).not.toContain('cannot read the replies');
+  });
+
+  test('a running ferret whose log cannot be read says so instead of an empty conversation, and asks again', async () => {
+    const real = globalThis.setInterval;
+    const asks: (() => void)[] = [];
+    const spy = spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, ms?: number) => {
+      if (ms === GONE_RETRY_MS) asks.push(tick);
+      return real(tick, ms);
+    }) as typeof setInterval);
+    try {
+      const view = await open(
+        daemon(() => '', true),
+        'shared',
+      );
+      await waitFor(
+        () => view.container.textContent?.includes('cannot read the replies right now') === true,
+        'the notice',
+        () => view.container.textContent ?? '',
+      );
+      expect(view.container.textContent).not.toContain('Beginning of the conversation');
+      const before = follows.length;
+      asks.at(-1)?.();
+      expect(follows.slice(before)).toEqual(['conversation:shared']);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('says the link names no ferret when it has none, and reads nothing', async () => {
