@@ -49,7 +49,6 @@ const FLAGS: readonly Flag[] = [
   text('urgency', 'urgency'),
   text('willBlock', 'will-block'),
   text('by', 'by'),
-  text('confirms', 'confirms'),
   text('stage', 'stage'),
   text('detail', 'detail'),
   text('bodyFile', 'body-file'),

@@ -17,14 +17,16 @@ const base: PricedCall = {
 describe('what one request cost', () => {
   test('multiplies each part by its own price: uncached, cached, written and output', () => {
     // 1M×3 + 1M×0.3 + 0.1M×15 = 3 + 0.3 + 1.5 = 4.8 USD; writes 0.2M×3.75 + 0.1M×6 = 0.75 + 0.6
-    expect(priceCall(base, CATALOG)).toEqual({ micros: 4_800_000 });
-    expect(priceCall({ ...base, cacheWrite: 300_000, cacheWrite5m: 200_000, cacheWrite1h: 100_000 }, CATALOG)).toEqual({
+    expect(priceCall(base, CATALOG)).toMatchObject({ micros: 4_800_000 });
+    expect(
+      priceCall({ ...base, cacheWrite: 300_000, cacheWrite5m: 200_000, cacheWrite1h: 100_000 }, CATALOG),
+    ).toMatchObject({
       micros: 4_800_000 + 750_000 + 600_000,
     });
   });
 
   test('reads the model through its aliases and picks the price in force at that time', () => {
-    expect(priceCall({ ...base, model: 'old-x', at: Date.parse('2025-06-01T00:00:00Z') }, CATALOG)).toEqual({
+    expect(priceCall({ ...base, model: 'old-x', at: Date.parse('2025-06-01T00:00:00Z') }, CATALOG)).toMatchObject({
       micros: 4_800_000,
     });
     expect(priceCall({ ...base, model: 'old-x', at: T0 }, CATALOG)).toEqual({
@@ -59,13 +61,13 @@ describe('what one request cost', () => {
   });
 
   test('prices another vendor’s cache write at its single write price', () => {
-    expect(priceCall({ ...base, model: 'gpt-x', cacheWrite: 1_000_000 }, CATALOG)).toEqual({
+    expect(priceCall({ ...base, model: 'gpt-x', cacheWrite: 1_000_000 }, CATALOG)).toMatchObject({
       micros: 1_000_000 + 100_000 + 800_000 + 1_250_000,
     });
   });
 
   test('splits reasoning out of the output only where the catalog prices it', () => {
-    expect(priceCall({ ...base, model: 'gpt-x', output: 100_000, reasoning: 40_000 }, CATALOG)).toEqual({
+    expect(priceCall({ ...base, model: 'gpt-x', output: 100_000, reasoning: 40_000 }, CATALOG)).toMatchObject({
       micros: 1_000_000 + 100_000 + 60_000 * 8 + 40_000 * 8,
     });
     expect(priceCall({ ...base, model: 'gpt-noreason', reasoning: 10 }, CATALOG)).toEqual({
@@ -115,22 +117,41 @@ describe('a model with a long-context price', () => {
   const long = 100_000 * 16 + 100_000 * 0.8 + 72_000 * 20 + 10_000 * 60;
 
   test('stays at the short rates up to 272 000 input tokens, cache included', () => {
-    expect(priceCall(call, tiered)).toEqual({ micros: short });
+    expect(priceCall(call, tiered)).toMatchObject({ micros: short });
   });
 
   test('takes the long rates for the whole request one token above it', () => {
-    expect(priceCall({ ...call, input: 100_001 }, tiered)).toEqual({
+    expect(priceCall({ ...call, input: 100_001 }, tiered)).toMatchObject({
       micros: long + 1 * 16 - 0, // the extra uncached token, at the long input rate
     });
   });
 
   test('counts a big cache read toward the size, not only the new input', () => {
     const cached = { ...call, input: 10, cacheRead: 300_000, cacheWrite: 0, output: 1_000 };
-    expect(priceCall(cached, tiered)).toEqual({ micros: 10 * 16 + 300_000 * 0.8 + 1_000 * 60 });
+    expect(priceCall(cached, tiered)).toMatchObject({ micros: 10 * 16 + 300_000 * 0.8 + 1_000 * 60 });
   });
 
   test('a model with no long-context price keeps one price at every size', () => {
     const huge = { ...call, model: 'gpt-noreason', input: 900_000, cacheRead: 0, cacheWrite: 0, output: 0 };
-    expect(priceCall(huge, tiered)).toEqual({ micros: 900_000 * 3 });
+    expect(priceCall(huge, tiered)).toMatchObject({ micros: 900_000 * 3 });
+  });
+});
+
+describe('what one request cost, apart by what it was spent on', () => {
+  test('the four parts add up to the price to the micro, whatever the rounding', () => {
+    for (const request of [
+      base,
+      { ...base, cacheWrite: 301, cacheWrite5m: 200, cacheWrite1h: 101 },
+      { ...base, input: 7, cacheRead: 11, output: 13 },
+      { ...base, model: 'gpt-x', input: 3, cacheRead: 5, output: 9, reasoning: 4, cacheWrite: 7 },
+    ]) {
+      const price = priceCall(request, CATALOG);
+      if (!('parts' in price)) throw new Error('priced');
+      expect(price.parts.cached + price.parts.written + price.parts.fresh + price.parts.output).toBe(price.micros);
+    }
+    const price = priceCall({ ...base, cacheWrite: 300_000, cacheWrite5m: 200_000, cacheWrite1h: 100_000 }, CATALOG);
+    expect(price).toMatchObject({
+      parts: { cached: 300_000, written: 1_350_000, fresh: 3_000_000, output: 1_500_000 },
+    });
   });
 });

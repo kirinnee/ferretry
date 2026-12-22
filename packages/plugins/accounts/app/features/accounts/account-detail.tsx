@@ -48,6 +48,7 @@ import { AutomaticCodesPanel } from '../two-factor/automatic-codes.tsx';
 import { type AccountOps, INPUT, Refusal, SelectField, Tabs, useSubmitAction } from './accounts-parts.tsx';
 import { AccountLivesIn } from './account-lives-in.tsx';
 import { AccountHistory, AccountPassword } from './account-password.tsx';
+import { AccountPendingChange } from './account-pending-change.tsx';
 import { AccountSwitchPanel, OneFactorLine } from './account-switch.tsx';
 import { AccountKeepPanel } from './account-keep-panel.tsx';
 import { AccountKindPanel } from './account-kind-panel.tsx';
@@ -256,6 +257,7 @@ function DetailsTab({
         </div>
       </form>
       <AccountPassword account={account} busy={busy} client={client} onSaved={onSaved} signIns={signIns} />
+      <AccountPendingChange account={account} busy={busy} client={client} key={account.updatedAt} onSaved={onSaved} />
       <AccountHistory account={account} client={client} key={account.updatedAt} />
       <AccountKindPanel account={account} busy={busy} ops={ops} />
       {account.kind === 'ssh-key' && account.archived !== true ? (

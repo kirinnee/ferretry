@@ -101,7 +101,12 @@ async function world(
     await host.clock.advance(2000);
     for (let i = 0; i < 20; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
   };
-  return { host, store, asks, overrides, ferrets, acc, turnEnded };
+  /** Logins' reminder slot, as Logins calls it: the hook Agenda hands the kernel under `logins.request-reminders:agenda`. */
+  const remind = async (reminder: unknown): Promise<unknown> =>
+    await (built.half?.hooks as Record<string, { remind(value: unknown): Promise<unknown> }> | undefined)?.[
+      'logins.request-reminders:agenda'
+    ]?.remind(reminder);
+  return { host, store, asks, overrides, ferrets, acc, turnEnded, remind };
 }
 
 describe('POST /v1/push/seen', () => {
@@ -175,6 +180,48 @@ describe('POST /v1/push/seen', () => {
 });
 
 describe('buzzes', () => {
+  test('a renewal reminder delivers one generic Request push through Access and opens that Request', async () => {
+    const { host, acc } = await world();
+    const port = host.provided(AgendaPort);
+    const message = { title: 'private login name', body: 'private timing', request: 'A42' };
+    await port.buzz('renewal:A42', 'deadline', message);
+    await port.buzz('renewal:A42', 'deadline', message);
+    expect(acc?.buzzed).toHaveLength(1);
+    expect(acc?.buzzed[0]).toMatchObject({
+      title: 'A ferret needs your approval',
+      body: 'Tap to open it in Ferretry.',
+      kind: 'request',
+      url: '/agenda?ask=A42',
+    });
+  });
+
+  test('Logins’ reminder slot sends one generic Request push per key, answers whether it sent, with the generic words only', async () => {
+    const { acc, remind } = await world();
+    expect(await remind({ key: 'signin:renewals:A42', request: 'A42' })).toBe(true);
+    expect(await remind({ key: 'signin:renewals:A42', request: 'A42' })).toBe(false);
+    expect(acc?.buzzed).toHaveLength(1);
+    expect(acc?.buzzed[0]).toMatchObject({
+      title: 'A ferret needs your approval',
+      body: 'Tap to open it in Ferretry.',
+      kind: 'request',
+      url: '/agenda?ask=A42',
+    });
+  });
+
+  test('Logins’ reminder slot refuses what is not a key and a Request reference, sending nothing', async () => {
+    const { acc, remind } = await world();
+    for (const bad of [
+      null,
+      {},
+      { key: 'k' },
+      { key: 'k', request: 'A42', title: 'private login name' },
+      { key: '', request: 'A42' },
+    ])
+      await expect(remind(bad)).rejects.toThrow();
+    await expect(remind({ key: 'k', request: 'not a request' })).rejects.toThrow();
+    expect(acc?.buzzed).toEqual([]);
+  });
+
   test('Agenda sends no buzz for a card’s ask, however often its answer is announced: that buzz is Access’s, so the phone hears it once', async () => {
     const { host, store, acc } = await world();
     const ref = await raiseCard(store, 'f1', 'e1', 'Badge colour');

@@ -208,7 +208,8 @@ describe('through the real writer', () => {
       ferret,
     );
     expect(answer.summary).toContain('a launch flag sets the permission mode (--dangerously-skip-permissions)');
-    expect(answer.summary).toContain(`--confirms ${PATH}`);
+    expect(answer.summary).toContain(`fy config confirm ${PATH}`);
+    expect(answer.summary).not.toContain('--confirms');
     expect(inEffect()?.flags).toBeUndefined();
     expect(files.status().held.map(held => held.path)).toEqual([PATH]);
   });

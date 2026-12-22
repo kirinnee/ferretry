@@ -13,7 +13,17 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
+import { commandKindOf } from './command-kind.ts';
 import { isReadOnlyCommand, isStableAbsolute, namesPlaceOutright } from './read-only-command.ts';
+import {
+  endedBy,
+  endReport,
+  leftRunning,
+  messageFrom,
+  polledHandles,
+  shellCommandOf,
+  scriptOutcome,
+} from './time-facts.ts';
 import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor, TranscriptReadScrub } from './reads.ts';
@@ -420,6 +430,72 @@ export class ContextEventReads {
             },
           };
         }
+        // What the timeline needs: what a shell call is for, the command it polls, how a command was left running or ended,
+        // and who wrote a user message. Each is a fixed word or an opaque handle; none carries text.
+        const handle = (raw: string): string => this.#opaque(namespace, 'task', raw);
+        if (kept.event.kind === 'tool-call' && item.kind === 'tool-call') {
+          const raw = shellCommandOf(item.call.name, item.call.input);
+          const command = raw === undefined ? undefined : commandKindOf(await scrub.text(raw.slice(0, 20_000)));
+          const [polled, ...alsoPolled] = polledHandles(item.call.name, item.call.input);
+          kept = {
+            ...kept,
+            event: {
+              ...kept.event,
+              ...(command === undefined ? {} : { command }),
+              ...(polled === undefined ? {} : { polls: handle(polled) }),
+              ...(alsoPolled.length === 0 ? {} : { alsoPolls: alsoPolled.map(handle) }),
+              // A script that polls one command may start others in the same breath.
+              ...(polled !== undefined && raw !== undefined ? { starts: true as const } : {}),
+            },
+          };
+        } else if (kept.event.kind === 'tool-result' && item.kind === 'tool-result') {
+          const body = item.result.text ?? '';
+          // A Codex script's result carries its commands' own JSON: which sessions still run and which ended. Where that says
+          // nothing (plain text, an older shape) the headline words decide, as before.
+          const outcome = scriptOutcome(item.result.content, item.result.text);
+          const left = outcome === undefined ? leftRunning(body) : undefined;
+          const ended = outcome === undefined ? endedBy(body) : outcome.ended;
+          kept = {
+            ...kept,
+            event: {
+              ...kept.event,
+              ...(left?.kind === 'background' ? { background: handle(left.handle) } : {}),
+              ...(left?.kind === 'running' ? { running: handle(left.handle) } : {}),
+              ...(outcome === undefined || outcome.running.length === 0
+                ? {}
+                : { running: handle(outcome.running[0] as string) }),
+              ...(outcome === undefined || outcome.running.length < 2
+                ? {}
+                : { alsoRunning: outcome.running.slice(1).map(handle) }),
+              ...(outcome?.exitFailed === true ? { exitFailed: true as const } : {}),
+              ...(outcome?.cut === true ? { endUnrecorded: true as const } : {}),
+              ...(ended === undefined ? {} : { ended }),
+            },
+          };
+        } else if (kept.event.kind === 'message' && item.kind === 'message') {
+          const report = item.role === 'user' ? endReport(item.text) : undefined;
+          kept = {
+            ...kept,
+            event: {
+              ...kept.event,
+              ...(item.role === 'user'
+                ? {
+                    from:
+                      report === undefined ? messageFrom({ text: item.text, harness: kept.event.harness }) : 'harness',
+                  }
+                : {}),
+              ...(report === undefined
+                ? {}
+                : {
+                    ended: {
+                      task: handle(report.handle),
+                      failed: report.failed,
+                      ...(item.inputSource === 'native-queue' ? { queued: true as const } : {}),
+                    },
+                  }),
+            },
+          };
+        }
         if (kept.target === undefined || kept.event.kind !== 'tool-call') {
           out.push(
             raw.kind === 'usage' &&
@@ -433,6 +509,8 @@ export class ContextEventReads {
         }
         out.push({ ...kept.event, target: kept.target });
       }
+      // The scans above ran over UNMASKED text: reset the engine's `RegExp` statics so none keeps a piece of it.
+      /(?:)/u.exec('');
       return out;
     });
     await this.yieldToLoop();

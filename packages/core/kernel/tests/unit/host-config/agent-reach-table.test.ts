@@ -339,7 +339,8 @@ for (const row of HOLD_EVERY)
       const answer = await agentWrites(agent, row.base);
       expect(answer.summary).toStartWith(`Wrote ${row.path}, but it loosens what this machine allows (`);
       expect(answer.summary).toContain(row.addSentence);
-      expect(answer.summary).toContain(`--confirms ${row.path}`);
+      expect(answer.summary).toContain(`fy config confirm ${row.path} at the machine`);
+      expect(answer.summary).not.toContain('--confirms');
       expect(inEffect(files, row.path)).toBeUndefined();
       expect(files.status().held.map(held => held.path)).toEqual([row.path]);
     });
@@ -403,7 +404,8 @@ for (const row of ROWS)
         const answer = await agent.run(call({ tool: 'config.write', path: row.path, text: loosening.text }), ferret);
         expect(answer.summary).toStartWith(`Wrote ${row.path}, but it loosens what this machine allows (`);
         expect(answer.summary).toContain(loosening.sentence);
-        expect(answer.summary).toContain(`--confirms ${row.path}`);
+        expect(answer.summary).toContain(`fy config confirm ${row.path} at the machine`);
+        expect(answer.summary).not.toContain('--confirms');
         expect(inEffect(files, row.path)).toEqual(before);
         expect(files.status().held.map(held => held.path)).toEqual([row.path]);
       });
@@ -1078,7 +1080,8 @@ for (const { path, program } of HARNESS_FILES)
           const answer = await agentWrites(agent, held.text);
           expect(answer.summary).toStartWith(`Wrote ${path}, but it loosens what this machine allows (`);
           expect(answer.summary).toContain(held.said);
-          expect(answer.summary).toContain(`--confirms ${path}`);
+          expect(answer.summary).toContain(`fy config confirm ${path} at the machine`);
+          expect(answer.summary).not.toContain('--confirms');
           expect(inEffect(files, path)).toEqual(before);
           expect(files.held().map(edit => edit.path)).toEqual([path]);
           const id = files.held()[0]?.id as string;

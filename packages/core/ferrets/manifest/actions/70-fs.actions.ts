@@ -1,6 +1,7 @@
 /** A ferret's file browser: the `fs` routes and `fy fs`. */
 import { CAPABILITIES } from '@ferretry/core-gate/contract';
 import { route, verb } from '@ferretry/kernel/manifest';
+import { FILE_SAVED_AUDIT } from '../../contract/file-save.ts';
 import { fragment } from '../kit.ts';
 
 export default fragment({
@@ -12,6 +13,18 @@ export default fragment({
       noStore: true,
       capability: { capability: CAPABILITIES.filesystem, axis: 'use' },
       audit: { skip: 'a file read records nothing, as today' },
+      guard: 'secrets',
+    }),
+    // A person's SAVE of one existing text file (docs/grants.md § "Saving a file"): `filesystem` configure, so it sits behind the
+    // passkey unlock like every other write to a ferret's folder. An agent is refused (it has its own tools).
+    route('PUT /v1/ferrets/:ferretId/fs/file', {
+      naturallyIdempotent:
+        'a save made from a version the file no longer has is refused (409 changed); one whose text is already on disk answers 200 and writes nothing',
+      minimum: 'operator',
+      caller: 'person',
+      noStore: true,
+      capability: { capability: CAPABILITIES.filesystem, axis: 'configure' },
+      audit: { record: FILE_SAVED_AUDIT },
       guard: 'secrets',
     }),
     // A ferret's MEDIA file as raw bytes, in ranges (docs/fy-render.md rule 11): the same `filesystem` use grant as the

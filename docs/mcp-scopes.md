@@ -334,7 +334,7 @@ orgs:
 
 It is a file of its own, not `config/mcp/trusted-orgs.yaml`, because every file under `config/mcp/` is parsed as one MCP server.
 **Adding an organization is a loosening**: it widens where an approval is good, so it is HELD until the owner confirms it
-(`fy config confirm mcp-trust.yaml`, or the agenda item), and the tighter list stays in effect — an organization grant counts for
+(`fy config confirm mcp-trust.yaml`, or in the app with a passkey), and the tighter list stays in effect — an organization grant counts for
 nothing until its organization is in the list in effect. **Removing one is immediate.** A raw secret in the file is refused like
 anywhere else, and a name that is not a GitHub organization name is refused by the schema. An organization listed by hand covers
 its repositories but approves no server by itself: the first server approved in it makes the approval.

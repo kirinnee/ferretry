@@ -199,6 +199,24 @@ describe('remote browser transport', () => {
     expect(slot.current()).toBeUndefined();
   });
 
+  it('hands on the word that a picture stopped, and no other text', () => {
+    const sockets = socketClient();
+    const daemon = browserDaemon(sockets.client);
+    const slot = browserViewerSlot();
+    const socket = remoteBrowserSocketFactory(daemon, daemonSessionScope(daemon, 's1', slot));
+    const heard: unknown[] = [];
+    socket.addEventListener('message', event => heard.push((event as MessageEvent).data));
+    sockets.daemon.open();
+    for (const text of ['{"viewer":"first"}', '{"pictureStopped":""}', '{"pictureStopped":"p1","x":1}', 'not json'])
+      sockets.daemon.frame(text);
+    expect(heard).toEqual([]);
+
+    sockets.daemon.frame('{"pictureStopped":"p1"}');
+
+    expect(heard).toEqual(['{"pictureStopped":"p1"}']);
+    expect(slot.current()).toBe('first');
+  });
+
   it('B1 ignores a hello that is not the daemon’s shape, and an ended stream never clears a newer stream’s id', () => {
     // Arrange
     const sockets = socketClient();

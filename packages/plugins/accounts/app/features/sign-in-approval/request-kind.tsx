@@ -51,6 +51,7 @@ import { CopySaveHost } from './copy-save-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
+import { passwordChangeKind } from './password-change-kind.tsx';
 import { signInStopKind } from './sign-in-stop-kind.tsx';
 import { sshGrantKind } from './ssh-grant-kind.tsx';
 import { RecipeProposalHost } from './recipe-proposal-host.tsx';
@@ -192,6 +193,14 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
   // A sign-in the machine stopped (W1-17): its own kind, listed by the daemon with the machine's masked picture of the window.
   const stops = useMemo(() => signInStopKind(client), [client]);
   useRegisterRequestKind(daemon, 'accounts.sign-in-stop', stops);
+  // A password change (W4-1b): a ferret's ask, or the owner's, for ONE yes; the daemon lists the open requests.
+  const askChange = useMemo(
+    () => (ask === undefined ? undefined : bindPasskeys(ask, daemon).passwordChange),
+    [ask, daemon],
+  );
+  const changes = useMemo(() => passwordChangeKind(client, askChange), [client, askChange]);
+  useRegisterRequestKind(daemon, 'accounts.password-change', changes);
+
   // A ferret's request to use an SSH key (W3-3b, Ask first): one yes for one server.
   const sshGrants = useMemo(() => sshGrantKind(client), [client]);
   useRegisterRequestKind(daemon, 'accounts.ssh-grant', sshGrants);

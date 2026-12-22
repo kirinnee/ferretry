@@ -52,6 +52,8 @@ export class Tabs {
   readonly casts = new Map<string, Set<(frame: BrowserScreencastFrame) => void>>();
   pages: Page[] = [{ id: 'p0', url: 'about:blank', title: '' }];
   castFailure: Error | undefined;
+  /** What each stream of a page is told when its picture stops (`emitStopped`). */
+  private readonly stopped = new Map<(frame: BrowserScreencastFrame) => void, (() => void) | undefined>();
   /** A dialog the worker reports on the page of every result, as a worker with a dialog open does. */
   dialog: { type: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; message: string } | undefined;
   /** Pages whose navigation evidence the browser does not give (an older or broken worker). */
@@ -144,6 +146,11 @@ export class Tabs {
   /** Streams one frame from a page to whoever watches that page. */
   emit(pageId: string): void {
     for (const listener of this.casts.get(pageId) ?? []) listener({ dataBase64: 'AAAA', width: 1, height: 1, pageId });
+  }
+
+  /** The page’s live picture stopped, for whoever streams it. */
+  emitStopped(pageId: string): void {
+    for (const listener of this.casts.get(pageId) ?? []) this.stopped.get(listener)?.();
   }
 
   private state(pageId?: string): BrowserPageSnapshot {
@@ -282,10 +289,11 @@ export class Tabs {
       ...(this.dialog === undefined ? {} : { dialog: this.dialog }),
       lifecycle: { text: `did ${request.op}`, ...(request.op === 'wait' ? { matched: true } : {}) },
     }),
-    startScreencast: async (pageId, _viewport, listener) => {
+    startScreencast: async (pageId, _viewport, listener, stopped) => {
       if (this.castFailure !== undefined) throw this.castFailure;
       const set = this.casts.get(pageId) ?? new Set();
       set.add(listener);
+      this.stopped.set(listener, stopped);
       this.casts.set(pageId, set);
     },
     stopScreencast: async (pageId, listener) => {

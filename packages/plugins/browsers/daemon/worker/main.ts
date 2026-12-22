@@ -1,3 +1,4 @@
+import { PasswordWindows } from './password-windows.ts';
 import { cdpOf, pageSession } from './adapters/page-cdp.ts';
 import { ThrowawayContexts } from './throwaway-contexts.ts';
 import { inputLocatorOf } from './adapters/input-locator.ts';
@@ -1071,8 +1072,12 @@ async function run(request: Request): Promise<Record<string, unknown>> {
   return await act(request);
 }
 
+const passwordWindows = new PasswordWindows(pageSession);
+
 async function act(request: Request): Promise<Record<string, unknown>> {
   const params = request.params;
+  if (typeof params.pageId === 'string' && request.method !== 'closePage')
+    passwordWindows.check(targetPage(params.pageId));
   // The page input seam is one copy (`../target/lib/worker-serve.ts`): it parses every parameter and answers a word.
   if (isInputMethod(request.method)) {
     const page = targetPage(params.pageId);
@@ -1311,10 +1316,16 @@ async function act(request: Request): Promise<Record<string, unknown>> {
         params.incognito === true,
         typeof params.secureContext === 'string' && params.secureContext !== '' ? params.secureContext : undefined,
       );
-      await applyViewport(page, DEFAULT_VIEWPORT);
-      if (typeof params.url === 'string' && params.url)
-        await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-      return await acted(page);
+      return await passwordWindows.open(
+        page,
+        params,
+        async () => {
+          await applyViewport(page, DEFAULT_VIEWPORT);
+          if (typeof params.url === 'string' && params.url)
+            await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        },
+        async () => await acted(page),
+      );
     }
     case 'closePage': {
       const page = targetPage(params.pageId);
