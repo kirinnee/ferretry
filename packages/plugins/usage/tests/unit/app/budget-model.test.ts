@@ -80,7 +80,7 @@ describe('budgetScopeNote', () => {
 });
 
 describe('budgetMeterRows', () => {
-  const period = {
+  const period: NonNullable<LoginBudget['daily']> = {
     hard: 60,
     spentUsd: 12.4,
     level: 'ok' as const,

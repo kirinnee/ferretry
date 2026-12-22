@@ -151,6 +151,8 @@ interface Spec {
   readonly state: 'working' | 'stopped';
   /** The login it runs on now (default `work`, the budgeted one). */
   readonly login?: string;
+  /** A transcript made on demand (a conversation too big for one bite of the reader), in place of `records`. */
+  readonly big?: { readonly size: number; readonly read: (offset: number, length: number) => Promise<Uint8Array> };
 }
 
 /** The daemon as wired, with the ferrets of `specs` on the login `work`, budgeted at $10 soft and $20 hard a day. */
@@ -159,6 +161,19 @@ async function boot(specs: readonly Spec[]) {
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
   /** The transcript a ferret's harness hands out: `records` as one JSON object per line. */
   const transcriptOf = (spec: Spec, records: readonly object[], mtimeMs: number): HarnessTranscriptBytes => {
+    if (spec.big !== undefined) {
+      const { size, read } = spec.big;
+      return {
+        format: spec.format,
+        file: `invented-file-${spec.id}`,
+        size,
+        mtimeMs,
+        ownerCreatedAt: stamp(0),
+        read,
+        stat: async () => ({ size, mtimeMs }),
+        close: async () => undefined,
+      };
+    }
     const bytes = new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`);
     return {
       format: spec.format,
@@ -326,9 +341,12 @@ test('a request with no price is SAID: the amount is at least, and the owner and
     expect(standing?.budget.requests).toBe(4);
     expect(standing?.budget.level).toBe('over_hard');
     expect(w.fake.stops).toHaveLength(1);
-    expect(w.fake.stops[0]?.reason).toContain('at least');
-    expect(w.fake.stops[0]?.reason).toContain('no price');
-    expect(w.reached()[0]?.body).toContain('no price');
+    // The lead reads the login and its limit, never the amount (other ferrets can read the cause record); the owner reads the
+    // amount, as a floor.
+    expect(w.fake.stops[0]?.reason).toContain('hard limit of $20.00');
+    expect(w.fake.stops[0]?.reason).not.toContain('27.');
+    expect(w.reached()[0]?.body).toContain('spent at least $');
+    expect(w.reached()[0]?.body).toContain('hard limit may have acted late');
   } finally {
     await w.h.stop();
   }
@@ -352,23 +370,80 @@ test('when MOST requests have no price the budget view says so, with the count, 
   }
 });
 
-test('a ferret the reader has not read yet makes the login PARTIAL, so the first answer after a boot is never calm', async () => {
-  // Arrange: one request ($9.15) the reader has not read when the first tick looks.
-  const w = await boot([{ id: 'running', format: 'claude', records: claudeFile(1), state: 'working' }]);
-  try {
-    // Act
-    await w.h.runJob('usage-budget');
-    const first = await w.standing();
-    const whole = await w.settle();
+/** Bytes of one line of the big conversation (real lines carry the text of a reply; the cap on request ids is by their number, so few). */
+const BIG_LINE = 32 * 1_024;
 
-    // Assert: the first answer says it is a floor; once read it is whole and counts the request.
-    expect(first?.budget.partial).toBe(true);
+/** One line of a Claude conversation with tiny usage: two lines per request (so a request is written twice). */
+const cheapLine = (n: number): string => {
+  const make = (pad: string): string =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: `b-${String(n).padStart(8, '0')}`,
+      sessionId: 'invented-claude',
+      timestamp: stamp(1 + Math.floor(n / 1000)),
+      message: {
+        id: `r-${String(Math.floor(n / 2)).padStart(8, '0')}`,
+        model: 'claude-sonnet-5-5',
+        role: 'assistant',
+        type: 'message',
+        content: [{ type: 'text', text: pad }],
+        usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    });
+  return `${make('x'.repeat(Math.max(0, BIG_LINE - 1 - make('').length)))}\n`;
+};
+
+test('a ferret too big for one bite of the reader reads PARTIAL until it is read whole, and the first bite already counts', async () => {
+  // Arrange: 34 MiB of 32 KiB lines, past the 32 MiB the reader takes at once; what lies past the first bite waits at a gate.
+  const lines = (34 * 1_024 * 1_024) / BIG_LINE;
+  let open: () => void = () => undefined;
+  const gate = new Promise<void>(resolve => {
+    open = resolve;
+  });
+  const w = await boot([
+    {
+      id: 'big',
+      format: 'claude',
+      records: [],
+      state: 'working',
+      big: {
+        size: lines * BIG_LINE,
+        read: async (offset, length) => {
+          if (offset >= 32 * 1_024 * 1_024) await gate;
+          const first = Math.floor(offset / BIG_LINE);
+          const last = Math.min(lines - 1, Math.floor((offset + length - 1) / BIG_LINE));
+          const text = new TextEncoder().encode(
+            Array.from({ length: last - first + 1 }, (_u, i) => cheapLine(first + i)).join(''),
+          );
+          return text.subarray(offset - first * BIG_LINE, offset - first * BIG_LINE + length);
+        },
+      },
+    },
+  ]);
+  try {
+    // Act: tick until the first bite is in.
+    let seen = await w.standing();
+    for (let round = 0; round < 600 && (seen?.budget.requests ?? 0) === 0; round += 1) {
+      await w.h.runJob('usage-budget');
+      seen = await w.standing();
+      await new Promise<void>(resolve => setTimeout(resolve, 10));
+    }
+
+    // Assert: what was read counts, and the login says it is a floor: the reader said PARTIAL, and nothing turns that into whole.
+    expect(seen?.budget.requests ?? 0).toBeGreaterThan(0);
+    expect(seen?.budget.partial).toBe(true);
+    expect(seen?.budget.daily?.spentUsd ?? 0).toBeGreaterThan(0);
+
+    // Once the rest is read it is whole, and every request is counted.
+    open();
+    const whole = await w.settle();
     expect(whole?.budget.partial).not.toBe(true);
-    expect(whole?.budget.daily?.spentUsd).toBeCloseTo(CLAUDE_REQUEST_USD, 2);
+    expect(whole?.budget.requests).toBe(lines / 2);
   } finally {
+    open();
     await w.h.stop();
   }
-});
+}, 120_000);
 
 test('a transcript cut after it was counted lowers nothing, and the pause it earned stays', async () => {
   // Arrange: two requests ($18.30, past the $10 soft limit), counted whole.
@@ -380,6 +455,8 @@ test('a transcript cut after it was counted lowers nothing, and the pause it ear
     // Act: the ferret cuts its own transcript down to one request, then the reader reads it again.
     w.rewrite('running', claudeFile(1));
     for (let round = 0; round < 5; round += 1) {
+      // A running ferret is looked at again every 10 s: move the clock past that, then let the reader read.
+      await w.h.clock.advance(30_000);
       await w.h.runJob('usage-budget');
       await new Promise<void>(resolve => setTimeout(resolve, 20));
     }

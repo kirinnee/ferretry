@@ -391,6 +391,22 @@ describe('SpendMeter', () => {
       should(spentOn(world).usdMicros).equal(5);
     });
 
+    it('should ask the reader about a bounded number of archived ferrets at a time, and finish them on the next looks', async () => {
+      const world = new World();
+      world.archive = Array.from({ length: 70 }, (_unused, index) => `gone-${String(index)}`);
+      for (const id of world.archive) {
+        world.histories.set(id, ['liftoff']);
+        world.holds(id, cells({ [cell('2026-10-30T03:00:00Z')]: figure(1) }));
+      }
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(world.asked.flat()).have.length(64);
+      should(spentOn(world).partial).be.true();
+
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world)).eql({ usdMicros: 70, unpriced: 0, requests: 70, partial: false });
+    });
+
     it('should not read an archived ferret that never ran on a budgeted login', async () => {
       const world = new World();
       world.archive = ['elsewhere'];
