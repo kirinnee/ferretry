@@ -1,12 +1,17 @@
 /**
  * "Could not read this machine's setup": the one quiet line the steps opener says when it could not find out what is left to set up
  * (an error, an answer of the wrong shape, or no answer in time). It claims nothing about the machine: it does not know whether it
- * is set up. It blocks nothing (a status line, not a dialog), offers Try again, and can be let go of. While a Try again is reading it
- * says so ("Trying again…", the button busy and pressed once), and when the machine cannot be reached now (offline, locked) it says
- * that, instead of doing nothing.
+ * is set up. It blocks nothing (a status line, not a dialog), offers Try again, and can be let go of (Dismiss ends a Try again that
+ * is still reading). While a Try again is reading it says so ("Trying again…", the button `busy`, so the focus stays on it, pressed
+ * once), and when the machine cannot be reached now (offline, locked) it says that, instead of doing nothing.
+ *
+ * The other notice (`waiting`): a Try again answered after the person had gone to another page and setup is not finished, so setup did
+ * not open by itself over what they were doing; the line says so and offers "Open setup".
+ *
+ * When the notice goes while the focus is inside it, the focus goes to the page's main area, never to the body.
  */
 import { Button } from '@ferretry/app/ui';
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import './unread-notice.css';
 
 /** Why a Try again could not even start: the machine is offline, or locked to this device. */
@@ -17,25 +22,51 @@ const BLOCKED_WORDS: Readonly<Record<UnreadBlock, string>> = {
   locked: 'is locked to this device right now, so it cannot be read. Unlock it, then try again.',
 };
 
+/** The page's main area takes the focus a notice had when it goes (the shell marks it `.fy-main`); nothing else is moved. */
+const focusMain = (): void => {
+  const main = document.querySelector<HTMLElement>('.fy-main');
+  if (main === null) return;
+  if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+  main.focus({ preventScroll: true });
+};
+
 export function UnreadNotice({
   machine,
+  kind = 'unread',
   trying = false,
   blocked,
   onRetry,
+  onOpen,
   onDismiss,
 }: {
   readonly machine: string;
+  /** `unread`: the setup could not be read. `waiting`: it was read, late, and is not finished. */
+  readonly kind?: 'unread' | 'waiting';
   /** A Try again is reading now. */
   readonly trying?: boolean;
   /** The last Try again found the machine unreachable. */
   readonly blocked?: UnreadBlock;
   readonly onRetry: () => void;
+  /** `waiting` only: open the machine's setup. */
+  readonly onOpen?: () => void;
   readonly onDismiss: () => void;
 }): ReactNode {
+  const root = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(
+    () => () => {
+      const here = root.current;
+      if (here?.contains(document.activeElement)) focusMain();
+    },
+    [],
+  );
   return (
-    <div className="fy-ob-unread" role="status" data-setup-unread="" aria-busy={trying || undefined}>
+    <div className="fy-ob-unread" role="status" data-setup-unread={kind} ref={root}>
       <p className="fy-ob-unread__text">
-        {trying ? (
+        {kind === 'waiting' ? (
+          <>
+            Setup is not finished on <strong>{machine}</strong>.
+          </>
+        ) : trying ? (
           <span data-setup-unread-trying="">Trying again…</span>
         ) : (
           <>
@@ -50,9 +81,15 @@ export function UnreadNotice({
         )}
       </p>
       <div className="fy-ob-unread__actions">
-        <Button size="sm" disabled={trying} onClick={onRetry} data-setup-unread-retry="">
-          {trying ? 'Trying again…' : 'Try again'}
-        </Button>
+        {kind === 'waiting' ? (
+          <Button size="sm" onClick={onOpen} data-setup-unread-open="">
+            Open setup
+          </Button>
+        ) : (
+          <Button size="sm" busy={trying} onClick={onRetry} data-setup-unread-retry="">
+            {trying ? 'Trying again…' : 'Try again'}
+          </Button>
+        )}
         <Button size="sm" variant="quiet" onClick={onDismiss} data-setup-unread-dismiss="">
           Dismiss
         </Button>
