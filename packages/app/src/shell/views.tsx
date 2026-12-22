@@ -342,7 +342,11 @@ export function PanelSlot({
   const panels = include === undefined ? placed : placed.filter(include);
   if (panels.length === 0) return null;
   return (
-    <div className="fy-slot" data-slot={slot} data-phone-active={phone?.active}>
+    <div
+      className={slot === 'ferret.side' ? 'fy-slot fy-outer-room' : 'fy-slot'}
+      data-slot={slot}
+      data-phone-active={phone?.active}
+    >
       {/* ONE readiness gate for the whole slot: a panel whose view is still arriving holds the others back, so the slot
           draws once, together, under the one bar — never panel by panel. */}
       <Suspense fallback={<Loading kind="bar" />}>

@@ -9,3 +9,4 @@
 2026-12-22	88	281	506	permissions-step: the one browser test is deleted (what it proved is in permissions-page.test.tsx, permissions-frame.test.tsx and the onboarding e2e walk); the e2e walks the new Permissions page (no test added)
 2026-12-22	88	281	507	sign-in-step: the one browser test is deleted (the onboarding e2e walks the same sign-in for both tools to Ready, now also asserting no way to sign in, Next open, no sideways scroll)
 2026-12-22	87	280	499	two onboarding browser tests removed (permissions-step, sign-in-step): proved by happy-dom page tests and the e2e walk
+2026-12-22	88	282	438	outer-room.visual.test.ts: a style's shadow and focus ring being cut by the box around a control is a layout fact only a real browser measures; the unit test holds the declared tokens, this holds that the shared class gives them back inside the real list and drawer
