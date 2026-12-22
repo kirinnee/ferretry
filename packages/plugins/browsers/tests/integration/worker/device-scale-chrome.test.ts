@@ -338,6 +338,22 @@ describe('a screen that watches the page sharply', () => {
     throw new Error(`the viewer was not left on ${what}; last frames as [ms, scale]: ${JSON.stringify(sent)}`);
   }
 
+  /**
+   * Waits until the viewer is on the right picture AND the product has looked at it once more: a step on the way, where the full quiet of an
+   * end proves nothing more. A machine so slow that the second look came before this waits the full quiet instead.
+   */
+  async function confirmed(
+    seen: ReturnType<typeof timed>,
+    what: string,
+    right: (last: BrowserScreencastFrame) => Promise<boolean>,
+  ): Promise<void> {
+    await ends(seen, what, right, 100);
+    const shots = wire.state.shots;
+    const until = performance.now() + QUIET_MS;
+    while (wire.state.shots === shots && performance.now() < until) await Bun.sleep(20);
+    await ends(seen, what, right, 100);
+  }
+
   it('draws a page two or three times as sharp, tells it its ratio, and lands a click and an agent screenshot as at 1x', async () => {
     await watched('/scale', PHONE, async seen => {
       const inks: number[] = [];
@@ -438,7 +454,7 @@ describe('a screen that watches the page sharply', () => {
       await Bun.sleep(60);
       await place(a);
       // The viewer must be ON A before the later B: a machine too slow to draw A in between would have nothing new to show.
-      await ends(seen, 'A again, sharp', sharp(boxAt(a, b)));
+      await confirmed(seen, 'A again, sharp', sharp(boxAt(a, b)));
       mark = seen.base.mark();
       await place(b);
       await seen.base.next(each => scaleOf(each) === 1, 'the 1x frame of the later real B', mark);
