@@ -559,7 +559,7 @@ describe('the "+6 waiting" node', () => {
     expect(more.querySelector('[data-more-info]')?.getAttribute('data-more-info')).toBe('6 waiting');
     expect(more.querySelector('.fy-pk-fold')).toBeNull();
     // mara counts the six: +N is 4 + 6.
-    expect(parts(view).card('f-tobi').querySelector('[data-more-info]')?.getAttribute('data-more-info')).toBeNull();
+    expect(parts(view).card('f-tobi').querySelector('[data-more-info]')).toBeNull();
   });
   it('unfolds on a press, on Enter and on Space, and not after a drag; a plain card press still selects nothing', async () => {
     const calls: Calls = { selected: [], toggled: [] };
