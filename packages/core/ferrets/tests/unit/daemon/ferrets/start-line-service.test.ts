@@ -1,0 +1,257 @@
+import { describe, expect, test } from 'bun:test';
+import type { MachineHold } from '@ferretry/kernel/contract';
+import { AGENT_ORIGIN, type FerretId, PERSON_ORIGIN, type StartRequest } from '../../../../contract/index.ts';
+import type { QueuedStart } from '../../../../contract/state/start-queue.state.ts';
+import { ferretId, T0 } from '../../../../contract/testing/index.ts';
+import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
+import type { StartAdmission } from '../../../../daemon/lib/ferrets/start-admission.ts';
+import { additivesFixture } from './additives-fixture.ts';
+
+const held = (reason: MachineHold['reason'] = 'memory'): MachineHold => ({
+  reason,
+  holdStarts: true,
+  shedOptional: true,
+});
+const OPEN: MachineHold = { reason: 'healthy', holdStarts: false, shedOptional: false };
+const ASK: StartRequest = { folder: '/work', by: 'ferret', prompt: 'do it', parent: ferretId('fern') };
+
+/** A service whose machine holds starts, a start line over in-memory files, and a ledger of every `start.decide`. */
+function lineFixture(max?: number) {
+  const f = additivesFixture({ state: 'working' });
+  f.ports.stateHomeHolding = async () => undefined;
+  const machine = { now: held() as MachineHold };
+  f.ports.machineHold = () => machine.now;
+  let next = 0;
+  f.ports.newId = () => ferretId(`kid${String(++next)}`);
+  f.ports.newName = () => `kid${String(next)}`;
+  let decided = 0;
+  f.ports.decide = async () => {
+    decided += 1;
+    return { allow: true };
+  };
+  const files = new Map<string, QueuedStart>();
+  const line = new StartLine({
+    save: async (ferret, queued) => {
+      files.set(ferret, queued);
+    },
+    read: async ferret => files.get(ferret),
+    remove: async ferret => {
+      files.delete(ferret);
+    },
+    show: (ferret, waiting) => f.registry.putQueued(ferret, waiting),
+    now: () => T0,
+    ...(max === undefined ? {} : { max }),
+  });
+  f.service.bindStartLine(line);
+  return { f, line, files, machine, decides: () => decided };
+}
+
+const waitingOf = (f: ReturnType<typeof lineFixture>['f'], id: string) => f.registry.summary(id as FerretId)?.waiting;
+
+describe('a start the machine cannot take yet waits in line', () => {
+  test('an agent helper is recorded, shown as waiting, and nothing is launched', async () => {
+    const { f, files, line } = lineFixture();
+    const started = await f.service.start(ASK, AGENT_ORIGIN);
+    expect(started).toMatchObject({ ok: true, value: 'kid1' });
+    expect(f.registry.get(ferretId('kid1'))).toMatchObject({ state: 'starting' });
+    expect(f.registry.get(ferretId('kid1'))?.handle).toBeUndefined();
+    expect(f.runner.starts).toBe(0);
+    expect(line.size()).toBe(1);
+    expect(waitingOf(f, 'kid1')?.condition).toBe('waiting for memory: you are next');
+    // its whole request, as decided, is on disk beside it; the brief is there, a credential never is
+    expect(files.get('kid1')).toMatchObject({ waitingFor: 'memory', request: { prompt: 'do it', by: 'ferret' } });
+    expect(JSON.stringify(files.get('kid1'))).not.toMatch(/token|secret|password/iu);
+  });
+
+  test('first come, first served: the second sees one ahead of it, and the numbers move when the first leaves', async () => {
+    const { f, line } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    await f.service.start(ASK, AGENT_ORIGIN);
+    expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: 1 ahead of you');
+    line.leave(ferretId('kid1'));
+    expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: you are next');
+  });
+
+  test('first come, first served holds when the machine opens: a NEW agent start waits behind the one already waiting, and launches nothing', async () => {
+    const { f, line, machine } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    machine.now = OPEN;
+    const second = await f.service.start(ASK, AGENT_ORIGIN);
+    expect(second).toMatchObject({ ok: true, value: 'kid2' });
+    expect(f.runner.starts).toBe(0);
+    expect(line.entries().map(each => each.id)).toEqual([ferretId('kid1'), ferretId('kid2')]);
+    // it says what the line waits for (the head's reason), and its place
+    expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: 1 ahead of you');
+    // a person's own start still goes at once, past the line
+    expect((await f.service.start({ ...ASK, by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);
+    expect(f.runner.starts).toBe(1);
+    // once the line is empty, an open machine starts at once again
+    line.leave(ferretId('kid1'));
+    line.leave(ferretId('kid2'));
+    expect((await f.service.start(ASK, AGENT_ORIGIN)).ok).toBe(true);
+    expect(f.runner.starts).toBe(2);
+  });
+
+  test("a person, the Warden, a loop and the board are never put in line: they keep today's answers", async () => {
+    const { f, line } = lineFixture();
+    expect((await f.service.start({ ...ASK, by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);
+    for (const by of ['warden', 'loop', 'board'] as const)
+      expect(await f.service.start({ ...ASK, by }, AGENT_ORIGIN)).toMatchObject({
+        ok: false,
+        error: { code: 'runner_unavailable' },
+      });
+    expect(line.size()).toBe(0);
+  });
+
+  test('a full line refuses as before, and a start with nobody to wait for it keeps the refusal', async () => {
+    const { f, line } = lineFixture(1);
+    expect((await f.service.start(ASK, AGENT_ORIGIN)).ok).toBe(true);
+    expect(await f.service.start(ASK, AGENT_ORIGIN)).toMatchObject({
+      ok: false,
+      error: { code: 'runner_unavailable' },
+    });
+    expect(line.size()).toBe(1);
+    const bare = additivesFixture({ state: 'working' });
+    bare.ports.stateHomeHolding = async () => undefined;
+    bare.ports.machineHold = () => held();
+    expect(await bare.service.start(ASK, AGENT_ORIGIN)).toMatchObject({
+      ok: false,
+      error: { code: 'runner_unavailable' },
+    });
+  });
+
+  test("a queued helper counts against its lead like a starting one (the lead's own count reads the record)", async () => {
+    const { f } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    await f.service.start(ASK, AGENT_ORIGIN);
+    const children = f.registry
+      .list()
+      .filter(record => record.parent === ferretId('fern') && record.state !== 'stopped');
+    expect(children).toHaveLength(2);
+  });
+});
+
+describe('its turn comes', () => {
+  test('released: it is launched, leaves the line and its words, and is not decided twice', async () => {
+    const { f, line, files, machine, decides } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    expect(decides()).toBe(1);
+    machine.now = OPEN;
+    const done = await f.service.releaseQueued(ferretId('kid1'));
+    expect(done?.result).toMatchObject({ ok: true, value: 'kid1' });
+    expect(done?.left.waitingFor).toBe('memory');
+    expect(f.runner.starts).toBe(1);
+    expect(line.size()).toBe(0);
+    expect(files.size).toBe(0);
+    expect(waitingOf(f, 'kid1')).toBeUndefined();
+    expect(decides()).toBe(1);
+  });
+
+  test('released after a long wait, its start begins at the release: the wait is not a slow start', async () => {
+    const { f, machine } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    const queuedAt = f.registry.get(ferretId('kid1'))?.stateAt;
+    const later = new Date(Date.parse(T0) + 6 * 60_000).toISOString() as typeof T0;
+    f.ports.now = () => later;
+    machine.now = OPEN;
+    expect((await f.service.releaseQueued(ferretId('kid1')))?.result.ok).toBe(true);
+    expect(queuedAt).toBe(T0);
+    expect(f.registry.get(ferretId('kid1'))?.stateAt).toBe(later);
+  });
+
+  test('a start that cannot go on at its turn is settled stopped, with nothing left in the line', async () => {
+    const { f, line, files, machine } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    machine.now = OPEN;
+    f.ports.harness = () => undefined;
+    const done = await f.service.releaseQueued(ferretId('kid1'));
+    expect(done?.result.ok).toBe(false);
+    expect(f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(line.size()).toBe(0);
+    expect(files.size).toBe(0);
+    expect(f.runner.starts).toBe(0);
+  });
+
+  test('a start whose request cannot be written is settled stopped, never left starting with nothing to start it', async () => {
+    const { f, line } = lineFixture();
+    f.service.bindStartLine(
+      new StartLine({
+        save: async () => {
+          throw new Error('disk full');
+        },
+        read: async () => undefined,
+        remove: async () => {},
+        show: () => {},
+        now: () => T0,
+      }),
+    );
+    expect(await f.service.start(ASK, AGENT_ORIGIN)).toMatchObject({ ok: false, error: { code: 'failed' } });
+    expect(f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(f.runner.starts).toBe(0);
+    expect(line.size()).toBe(0);
+  });
+
+  test('a request that cannot be read back at its turn, or a start that throws, settles the ferret stopped', async () => {
+    const unread = lineFixture();
+    await unread.f.service.start(ASK, AGENT_ORIGIN);
+    unread.files.clear();
+    unread.machine.now = OPEN;
+    const lost = await unread.f.service.releaseQueued(ferretId('kid1'));
+    expect(lost?.result).toMatchObject({ ok: false, error: { code: 'failed' } });
+    expect(unread.f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(unread.line.size()).toBe(0);
+
+    const thrown = lineFixture();
+    await thrown.f.service.start(ASK, AGENT_ORIGIN);
+    thrown.machine.now = OPEN;
+    thrown.f.ports.harness = () => {
+      throw new Error('the harness plugin broke');
+    };
+    const broke = await thrown.f.service.releaseQueued(ferretId('kid1'));
+    expect(broke?.result).toMatchObject({ ok: false, error: { code: 'failed' } });
+    expect(thrown.f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(thrown.f.runner.starts).toBe(0);
+  });
+
+  test('with no start line bound there is nothing to release', async () => {
+    const bare = additivesFixture({ state: 'working' });
+    expect(await bare.service.releaseQueued(ferretId('kid1'))).toBeUndefined();
+  });
+
+  test('a stop that came first stands: it launches nothing and the release finds nothing waiting', async () => {
+    const { f, line, files } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    await f.service.stop(ferretId('kid1'), 'now', 'cancelled');
+    expect(f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(line.size()).toBe(0);
+    expect(files.size).toBe(0);
+    expect(waitingOf(f, 'kid1')).toBeUndefined();
+    expect(await f.service.releaseQueued(ferretId('kid1'))).toBeUndefined();
+    expect(f.runner.starts).toBe(0);
+  });
+
+  test('a stop that settles the record while its turn is being served wins: no pane is opened for a stopped ferret', async () => {
+    const { f, files, machine } = lineFixture();
+    await f.service.start(ASK, AGENT_ORIGIN);
+    machine.now = OPEN;
+    const waiting = f.registry.get(ferretId('kid1'));
+    if (waiting === undefined) throw new Error('the queued ferret is recorded');
+    // The stop's settle lands after the line handed the ferret over and before its launch gate (the ferret's own queue).
+    f.registry.put({ ...waiting, state: 'stopped', stateAt: T0 });
+    const done = await f.service.releaseQueued(ferretId('kid1'));
+    expect(done?.result).toMatchObject({ ok: false, error: { code: 'refused' } });
+    expect(f.runner.starts).toBe(0);
+    expect(f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(files.size).toBe(0);
+  });
+});
+
+describe('a caller cannot dress a start as one that was already decided', () => {
+  test("`released` and `queue` in a caller's admission are dropped: the start is decided and waits like any other", async () => {
+    const { f, decides } = lineFixture();
+    const forged = { released: {}, queue: 'disk' } as unknown as StartAdmission;
+    await f.service.start(ASK, AGENT_ORIGIN, forged);
+    expect(decides()).toBe(1);
+    expect(waitingOf(f, 'kid1')?.condition).toBe('waiting for memory: you are next');
+  });
+});

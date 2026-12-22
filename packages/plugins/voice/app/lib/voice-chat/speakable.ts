@@ -26,7 +26,7 @@
  *   fy-render block                    its required `alt`: "A diagram: login flow from browser to daemon."
  *   image                              "An image: {alt}"
  *   [link](url) · bare URL             the link text · "a link to github.com"
- *   @file · :agent · &F12 · !A3 · …    "file.ts" · "ferret dev" · "task F12" · "agenda item A3" (the one
+ *   @file · :agent · &F12 · !A3 · +x · …  "file.ts" · "ferret dev" · "task F12" · "agenda item A3" · "project my project" (the one
  *                                      reference grammar, `lib/references.ts`, so nothing is parsed twice)
  *   commit hashes · UUIDs              "a commit" · "an ID"
  *   emoji · HTML · comments            dropped · tags stripped · dropped
@@ -339,6 +339,8 @@ const spokenReference = (reference: Reference): string => {
       return `agenda item ${String(reference.id).replace(/^!/u, '')}`;
     case 'loop':
       return `loop ${reference.id}`;
+    case 'project':
+      return `project ${reference.handle.replaceAll('-', ' ')}`;
     case 'surface':
       return `${reference.surface} ${reference.key}`;
     case 'skill':
