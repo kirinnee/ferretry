@@ -19,6 +19,7 @@ const wanted = (process.env.FY_PAINTSHEET_VARIANTS ?? ['today', ...trials].join(
 const SCREENS = [
   { name: 'list', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
   { name: 'empty', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
+  { name: 'picture', widths: [390], path: '/d/ws/ferrets/piper/chat', ready: '.fy-main' },
   { name: 'idea', widths: [390], path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
   { name: 'chat', widths: [390, 1280], path: '/d/ws/ferrets/mika/chat', ready: '[data-composer-send]' },
   { name: 'settings', widths: [390, 1280], path: '/d/ws/settings/device', ready: '.fy-page' },
@@ -67,10 +68,10 @@ const draw = async (
   }
   if (s.name === 'idea') {
     // AN IDEA, not built: the list today shows a status dot per ferret. Here the app's own painted peeking ferrets (landing art) stand in a small size.
-    const art = ['cinnamon', 'plum', 'silver', 'night', 'cinnamon'];
+    const art = ['plum', 'silver', 'moss', 'plum', 'silver'];
     const files = await Promise.all(
       art.map(async a =>
-        (await readFile(new URL(`../../public/landing/f-peek-${a}.svg`, import.meta.url).pathname)).toString('base64'),
+        (await readFile(new URL(`../../public/landing/f-sit-${a}.svg`, import.meta.url).pathname)).toString('base64'),
       ),
     );
     await page.evaluate((svgs: string[]) => {
@@ -79,7 +80,7 @@ const draw = async (
         if (mark === null) return;
         const img = document.createElement('img');
         img.src = `data:image/svg+xml;base64,${svgs[i % svgs.length]}`;
-        img.style.cssText = 'width:30px;height:30px;object-fit:contain;flex:none;margin-right:2px';
+        img.style.cssText = 'width:40px;height:40px;object-fit:contain;flex:none;margin:-4px 0';
         mark.replaceWith(img);
       });
     }, files);
