@@ -64,6 +64,13 @@ describe('GET /v1/ferrets/:ferretId/snapshot', () => {
     expect(pane.asked).toEqual([]);
   });
 
+  it.each(['', '%zz', '..%2Fother'])('refuses the ferret id %j before touching the pane', async ferretId => {
+    const pane = source('x');
+    const refused = await refusal(snapshotRoute(call({ params: { ferretId } }), ferretDirectory(), pane));
+    expect([refused.status, refused.code]).toEqual([400, 'invalid_session_id']);
+    expect(pane.asked).toEqual([]);
+  });
+
   it('answers 404 for a ferret this daemon does not hold', async () => {
     const pane = source('x');
     expect((await refusal(snapshotRoute(call({ params: { ferretId: 'nope' } }), ferretDirectory(), pane))).status).toBe(

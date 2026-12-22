@@ -1,20 +1,15 @@
 import path from 'node:path';
-import {
-  type CallContext,
-  decodeParameter,
-  jsonResponse,
-  NoEffectError,
-  type RouteHandler,
-} from '@ferretry/kernel/contract';
+import { type CallContext, NoEffectError } from '@ferretry/kernel/contract';
+import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectInfo, ProjectsApi } from '@ferretry/plugin-projects/contract';
 import {
-  FerretChoicesAnswerSchema,
   type FerretRef,
   MAX_FERRET_CHOICES,
   PULLS_CAPS,
   PULLS_CODES,
+  type PostEndpoints,
   type RepoRef,
 } from '../../../contract/index.ts';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
@@ -28,8 +23,6 @@ export interface FerretChoiceServices {
   /** Ferrets, or nothing when it is not there: then no ferret is offered and the quote can still go to the comment. */
   readonly ferrets: () => Pick<FerretsApi, 'list' | 'repoWorktrees' | 'workFolder'> | undefined;
 }
-
-const param = (call: CallContext, name: string): string => decodeParameter(call.params.get(name) ?? '') ?? '';
 
 /** What a pull request's `head` says: its branch and the repository that branch lives in (absent when a fork was deleted). */
 interface PullHead {
@@ -80,15 +73,15 @@ function commonDirectoryOf(project: ProjectInfo, repo: RepoRef): string | undefi
  * request's own branch come first; `preferred` names one only when it is the only one. Every other live ferret of the
  * project follows, so the person can still pick. Ids and callsigns only; nothing a ferret said.
  */
-export function ferretChoicesRoute(services: FerretChoiceServices): RouteHandler {
-  return async call => {
-    const named = parseRepoSegment(param(call, 'repo'));
-    const number = Number(param(call, 'number'));
+export function ferretChoicesHandler(services: FerretChoiceServices): EndpointHandler<typeof PostEndpoints.ferrets> {
+  return async ({ call, params }) => {
+    const named = parseRepoSegment(params.repo);
+    const number = Number(params.number);
     if (named === undefined || !Number.isSafeInteger(number) || number < 1 || number > 2_147_483_647)
       throw new NoEffectError(400, 'that is not a repository and pull request number', PULLS_CODES.refused);
     mayReadPrivateCode(call);
     const repo = { provider: 'github', ...named } as const;
-    const target = await resolveTarget(services, param(call, 'project'), repo);
+    const target = await resolveTarget(services, params.project, repo);
     if (!target.ok) throw new NoEffectError(target.status, target.message, target.code);
 
     const pull = await services.github.get({
@@ -103,8 +96,7 @@ export function ferretChoicesRoute(services: FerretChoiceServices): RouteHandler
 
     const ferrets = services.ferrets();
     const project = await services.projects.find(target.project as never);
-    if (ferrets === undefined || project === undefined)
-      return jsonResponse(FerretChoicesAnswerSchema.parse({ branch, ferrets: [] }));
+    if (ferrets === undefined || project === undefined) return { branch, ferrets: [] };
 
     const commonDirectory = commonDirectoryOf(project, repo);
     const [live, listing] = await Promise.all([
@@ -148,12 +140,10 @@ export function ferretChoicesRoute(services: FerretChoiceServices): RouteHandler
       .sort((a, b) => Number(b.onBranch) - Number(a.onBranch) || a.name.localeCompare(b.name))
       .slice(0, MAX_FERRET_CHOICES);
     const onBranch = choices.filter(choice => choice.onBranch);
-    return jsonResponse(
-      FerretChoicesAnswerSchema.parse({
-        branch,
-        ...(onBranch.length === 1 ? { preferred: (onBranch[0] as FerretRef).id } : {}),
-        ferrets: choices,
-      }),
-    );
+    return {
+      branch,
+      ...(onBranch.length === 1 ? { preferred: (onBranch[0] as FerretRef).id } : {}),
+      ferrets: choices,
+    };
   };
 }

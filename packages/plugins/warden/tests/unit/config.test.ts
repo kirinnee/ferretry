@@ -14,7 +14,6 @@ import {
   sweepIntervalMs,
   unattendedWindowMs,
   type WardenConfig,
-  unreadKeyWarnings,
   wardenConfigWarnings,
   wardenDetectOptions,
 } from '../../daemon/lib/index.ts';
@@ -152,6 +151,7 @@ describe('applying an operator patch', () => {
   it('should refuse a patch naming a field that does not exist', () => {
     // Arrange / Act / Assert
     should(() => parseWardenConfigPatch({ intervalMinuts: 5 })).throw();
+    should(() => parseWardenConfigPatch({ revive: { cooldownMinutes: 30 } })).throw();
   });
 
   it('should accept a patch an operator actually stated', () => {
@@ -242,16 +242,6 @@ describe('which login an investigation runs on', () => {
     // Assert
     should(actual.login.unknown).be.empty();
     should(actual.usable).be.true();
-  });
-});
-
-describe('the settings no longer read', () => {
-  it('should word each key no longer read once, and say nothing of a key nobody stopped reading', () => {
-    // Act / Assert
-    should(unreadKeyWarnings(['revive.cooldownMinutes'])).have.length(1);
-    should(unreadKeyWarnings(['revive.cooldownMinutes'])[0]).containEql('a third death in a row moves the ferret');
-    should(unreadKeyWarnings(['revive.windowMinutes'])).deepEqual([]);
-    should(unreadKeyWarnings([])).deepEqual([]);
   });
 });
 

@@ -5,14 +5,15 @@
  * person does not have to type it twice).
  */
 import { ExternalLink } from '@ferretry/app/ui';
-import { useState } from 'react';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { useMemo, useState } from 'react';
 import {
   GIT_ACCOUNT_CODES,
+  GitAccountEndpoints,
   GITHUB_NEW_TOKEN_URL,
   GITHUB_TOKEN_SCOPES,
   TOKEN_SAML_WORDS,
 } from '../../../contract/index.ts';
-import { connectWithToken } from '../../lib/accounts-api.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 
@@ -39,15 +40,16 @@ const codeOf = (cause: unknown): string | undefined =>
     : undefined;
 
 export function TokenForm({ client, onConnected, expectedLogin, replace = false, onClose }: TokenFormProps) {
+  const api = useMemo(() => endpointsClient(GitAccountEndpoints, client), [client]);
   const [typed, setTyped] = useState('');
   const [state, setState] = useState<Step>({ step: 'typing' });
 
   const send = async (replacing: boolean): Promise<void> => {
     setState({ step: 'sending' });
     try {
-      const connected = await connectWithToken(client, typed, {
-        replace: replacing,
-        ...(expectedLogin === undefined ? {} : { expectedLogin }),
+      const connected = await api.connectToken({
+        params: { provider: 'github' },
+        body: { token: typed, replace: replacing, ...(expectedLogin === undefined ? {} : { expectedLogin }) },
       });
       setTyped('');
       onConnected(connected.accountId);

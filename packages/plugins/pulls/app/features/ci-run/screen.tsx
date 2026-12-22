@@ -1,11 +1,11 @@
 import { useRouter } from '@ferretry/app';
 import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
-import type { CiClient } from './ci-api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { CiRunPage } from './ci-run-page.tsx';
 
 /** The `ci-run` screen: `/pulls/:project/:repo/runs/:runId`, one workflow run's jobs, steps and timing. */
-export const createCiRunScreen = (client: CiClient): AppComponent<ScreenProps> =>
+export const createCiRunScreen = (client: PullsClient): AppComponent<ScreenProps> =>
   function CiRunScreen({ params }) {
     const { route } = useRouter();
     const repo = parseRepoSegment(params.repo ?? '');

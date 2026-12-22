@@ -108,7 +108,7 @@ describe('theme items', () => {
   const item = ThemeItemSchema.parse({
     id: 'dusk',
     label: 'Dusk',
-    base: 'studio',
+    style: 'studio',
     dark: { accent: '#ff8800', 'card-radius': '12px', 'font-body': "'Inter', sans-serif" },
   });
 
@@ -123,10 +123,10 @@ describe('theme items', () => {
 
   test('an unknown token or an unsafe value is refused', () => {
     expect(
-      ThemeItemSchema.safeParse({ id: 'x', label: 'X', base: 'studio', dark: { position: 'fixed' } }).success,
+      ThemeItemSchema.safeParse({ id: 'x', label: 'X', style: 'studio', dark: { position: 'fixed' } }).success,
     ).toBe(false);
     for (const value of ['red; } body { display: none', 'url(https://example.com/x.png)', 'expression(alert(1))']) {
-      expect(ThemeItemSchema.safeParse({ id: 'x', label: 'X', base: 'studio', dark: { accent: value } }).success).toBe(
+      expect(ThemeItemSchema.safeParse({ id: 'x', label: 'X', style: 'studio', dark: { accent: value } }).success).toBe(
         false,
       );
     }

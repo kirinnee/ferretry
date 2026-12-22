@@ -21,13 +21,6 @@ describe('which ferret runs each conversation, and its title', () => {
     });
   });
 
-  test('a title stored before its source existed is the owner’s', () => {
-    expect(ferretConversationNames([ferret({ title: 'Mine' })]).get('claude-code:c1')).toMatchObject({
-      title: 'Mine',
-      titleSource: 'owner',
-    });
-  });
-
   test('a ferret with no title, a blank one, or only the start placeholder has none', () => {
     for (const title of [undefined, '', '   ', 'interactive', ' Interactive ']) {
       const found = ferretConversationNames([
@@ -70,9 +63,8 @@ describe('which ferrets the title sweep still watches (r11 S11 round 3)', () => 
     }
   });
 
-  test('an owner title ends the watch, stored before the source existed or not', () => {
+  test('an owner title ends the watch', () => {
     expect(titleWatch([ferret({ state: 'idle', title: 'Mine', titleSource: 'owner' })]).size).toBe(0);
-    expect(titleWatch([ferret({ state: 'idle', title: 'Mine' })]).size).toBe(0);
     expect(titleWatch([ferret({ state: 'idle', title: 'interactive', titleSource: 'owner' })]).size).toBe(0);
   });
 

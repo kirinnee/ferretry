@@ -484,7 +484,7 @@ and could otherwise have rewritten notes it is not allowed to see. It is `use`, 
 behaviour, and `configure` would put the passkey step-up on the app's ordinary pin button. Admission is unchanged for a
 ferret's own credential and for the owner over loopback. The owner's sidebar pin (`…/pin`, `…/unpin`, below) asks `fleet.use` too.
 This list is what that change touched and no more: it says nothing about any other route that names a ferret (the
-asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`, `/v1/links/history`, `/v1/renders`), which are
+asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`, `/v1/renders`), which are
 neither opened nor closed by it.
 **Declared GAP — what an agent reads of ANOTHER ferret is 4.x's and is not fenced here.** A ferret calling these routes
 gets the full record, archive, pin board, journal, transcript, question and result of an unrelated ferret, as 4.x gave it: `fy ps -a`, `fy status <id>`,

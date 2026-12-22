@@ -1,4 +1,3 @@
-import { PERSON_ORIGIN } from '../../../../../contract/index.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { parseSessionId, type SessionId } from '../../../../../daemon/lib/session-id.ts';
@@ -6,7 +5,6 @@ import type { SerialExecutor } from '../../../../../daemon/lib/ports.ts';
 import { claimsRunningAgent, exitedSessionTransition } from '../../../../../daemon/lib/session/health/exit.ts';
 import type { RegisteredTerminalPane } from '../../../../../daemon/lib/session/reap.ts';
 import {
-  defaultSessionResumeSettings,
   INTERRUPTED_LAUNCH_REASON,
   InterruptedLaunchReconciler,
   LAUNCH_IN_FLIGHT_STATUSES,
@@ -17,7 +15,6 @@ import {
   type ResumeRepository,
   type ResumeTarget,
   type ResumeTransition,
-  SessionResumeService,
 } from '../../../../../daemon/lib/session/resume/index.ts';
 
 /** Today's packs-plugin `runningChildCount` (`lib/pack/admission.ts`), restated: how many of a parent's children are not finished. */
@@ -347,63 +344,15 @@ describe('InterruptedLaunchReconciler', () => {
     should(unwired.failed).deepEqual([STARTING]);
     should(without.leases.released).be.empty();
   });
+});
 
-  it('should free the Pack slot and let an operator resume the session into a real relaunch', async () => {
-    // Arrange
-    const { repository, gate, reconciler } = build([target(STARTING, 'starting', 1), target(RESUMING, 'starting', 3)]);
-    const calls: string[] = [];
-    const launcher: ResumeLauncher = {
-      observe: async () => NO_PANE,
-      snapshot: async () => {
-        calls.push('snapshot');
-      },
-      kill: async () => {
-        calls.push('kill');
-      },
-      relaunch: async () => {
-        calls.push('relaunch');
-        return undefined;
-      },
-      deliver: async () => {
-        calls.push('deliver');
-      },
-      confirmExit: async () => ({ confirmed: true, pane: NO_PANE }),
-    };
-    const resume = new SessionResumeService(
-      {
-        repository,
-        launcher,
-        turns: { writeTurn: async (_id, turn) => `/state/turns/turn-${String(turn)}.md`, clearMarkers: async () => {} },
-        monitors: { stop: async () => {}, start: async () => {} },
-        gate,
-        serial: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
-        answerAgenda: { acknowledge: async () => {} },
-        clock: { now: () => '2026-12-16T10:00:00.000Z' },
-      },
-      defaultSessionResumeSettings,
-    );
-    const children = () =>
-      [...repository.records.values()].map(record => ({ parent: PARENT, status: record.status as string }));
-    const before = runningChildCount(PARENT, children());
-
-    // Act
-    await reconciler.reconcile();
-    const after = runningChildCount(PARENT, children());
-    const revived = await resume.resume({ origin: PERSON_ORIGIN, id: RESUMING, actor: 'admin-cli' });
-
-    // Assert
-    should(before).equal(2);
-    should(after).equal(0);
-    should(revived.disposition).equal('revived');
-    should(revived.target.status).equal('running');
-    should(revived.target.turn).equal(4);
-    should(calls).deepEqual(['relaunch', 'deliver']);
-    should(repository.transitions.map(each => each.change.event)).deepEqual([
-      'session.failed',
-      'session.failed',
-      'session.resuming',
-      'session.resumed',
-    ]);
-    should(gate.inFlight.size).equal(0);
-  });
+it('frees the Pack slots held by launches a daemon restart interrupted', async () => {
+  const { repository, gate, reconciler } = build([target(STARTING, 'starting', 1), target(RESUMING, 'starting', 3)]);
+  const children = () =>
+    [...repository.records.values()].map(record => ({ parent: PARENT, status: record.status as string }));
+  should(runningChildCount(PARENT, children())).equal(2);
+  await reconciler.reconcile();
+  should(runningChildCount(PARENT, children())).equal(0);
+  should(repository.transitions.map(each => each.change.event)).deepEqual(['session.failed', 'session.failed']);
+  should(gate.inFlight.size).equal(0);
 });

@@ -102,9 +102,8 @@ export interface SendRecord {
   readonly matchText?: string | undefined;
   /**
    * The earliest instant a transcript input may count as proof this send was delivered, with NO clock-skew slack. Written
-   * by a person's Retry of an update-unconfirmed send, at the moment that Retry was accepted (an input from before it is
-   * the history that left the send unconfirmed), and by each repair of a send the harness took back, at that Enter (the
-   * user records before it are the ones the harness rewound). Absent for every other send, whose evidence window opens
+   * by each repair of a send the harness took back, at that Enter (the user records before it are the ones the harness
+   * rewound). Absent for every other send, whose evidence window opens
    * `matchSlackMs` before its acceptance. The daemon's own bookkeeping: it never leaves the daemon.
    */
   readonly evidenceNotBefore?: string | undefined;

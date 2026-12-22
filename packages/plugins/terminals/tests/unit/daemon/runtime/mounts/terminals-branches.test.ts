@@ -11,7 +11,7 @@ describe('the terminal mount, when ownership cannot be recorded', () => {
     const half = await mountHalf();
 
     // Act
-    const created = await half.call('POST', `/v1/ferrets/${FERRET}/terminals`, undefined, 'odd-device');
+    const created = await half.call('POST', `/v1/ferrets/${FERRET}/terminals`, {}, 'odd-device');
 
     // Assert
     should(created.status).equal(201);

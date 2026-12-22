@@ -34,7 +34,6 @@ const MachineIdSchema = z.string().trim().min(1).max(MAX_MACHINE_ID_LENGTH);
  */
 const UNFILED_PROJECT_ID = 'unfiled';
 export const BoardProjectIdSchema = z.union([z.uuid(), z.literal(UNFILED_PROJECT_ID)]);
-export type BoardProjectId = z.infer<typeof BoardProjectIdSchema>;
 
 /** A card, named. Without `machineId` it means "on this machine". */
 export const TaskRefSchema = z.strictObject({

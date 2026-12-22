@@ -28,3 +28,4 @@ export const PULLS_WORDS: readonly Word[] = [
   { word: 'CI', means: 'the checks and workflow runs GitHub shows for a commit' },
 ];
 export * from './webhook.ts';
+export * from './endpoints.ts';

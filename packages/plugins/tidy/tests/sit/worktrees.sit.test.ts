@@ -116,7 +116,7 @@ beforeAll(async () => {
     preload,
     `import { mock } from 'bun:test';
 mock.module(${JSON.stringify(branchModule)}, () => ({
-  branchesRoutes: () => ({ 'GET /v1/pulls/:project/:repo/branches': async () => ({ status: 503, headers: new Map(), body: '{}' }) }),
+  branchesHandler: () => async () => { throw new Error('this route is not part of the test'); },
   branchPullsPort: () => ({ branchPulls: async (_project, _repo, branches) => {
     const answers = JSON.parse(await Bun.file(${JSON.stringify(pullFile)}).text());
     return branches.flatMap(branch => answers[branch] ?? []);
@@ -221,7 +221,7 @@ async function verdict(target: string) {
 async function apply(target: string, reviewed = undefined as Awaited<ReturnType<typeof verdict>>) {
   const identity = (reviewed ?? (await verdict(target)))?.verdict.reviewedIdentity;
   expect(identity).toBeDefined();
-  const response = await call('POST', `/v1/tidy/worktrees/${projectId}/remove`, {
+  const response = await call('POST', `/v1/tidy/worktrees/${projectId}/clean-merged`, {
     worktrees: [{ path: target, identity }],
   });
   expect(response.status).toBe(200);
@@ -232,7 +232,6 @@ describe('Tidy worktrees through the real daemon', () => {
   test('requires authentication before reading a verdict or an apply body', async () => {
     for (const [method, suffix] of [
       ['GET', ''],
-      ['POST', '/remove'],
       ['POST', '/clean-merged'],
     ]) {
       const response = await fetch(`${url}/v1/tidy/worktrees/${projectId}${suffix}`, { method });
@@ -246,7 +245,6 @@ describe('Tidy worktrees through the real daemon', () => {
     try {
       for (const [method, suffix] of [
         ['GET', ''],
-        ['POST', '/remove'],
         ['POST', '/clean-merged'],
       ]) {
         const response = await device.request(method!, `/v1/tidy/worktrees/${projectId}${suffix}`, { paths: [target] });

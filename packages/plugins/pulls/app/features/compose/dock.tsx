@@ -1,7 +1,9 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import type { PendingComment, PosterAnswer } from '../../../contract/index.ts';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import type { PendingComment } from '../../../contract/index.ts';
 import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
-import { type PostPayload, type PullAddress, type PullsClient, readPoster } from './api.ts';
+import type { PostPayload } from './api.ts';
+import type { PullAddress, PullsClient } from '../../lib/client.ts';
+import { usePoster } from './use-poster.ts';
 import { Composer } from './composer.tsx';
 import { ComposeFrame, type ComposeValue } from './context.tsx';
 import { FerretComposer } from './ferret-composer.tsx';
@@ -19,31 +21,6 @@ type Draft =
 /** What a line comment says when the PR moved under it. */
 const STALE_LINES_SENTENCE =
   'This pull request has new commits since you picked these lines, so they may have moved. Close this and select the lines again.';
-
-/**
- * The account a post goes out as (id and login), read once per PR and again when the daemon says it changed. `null`: the
- * project has no account to post as.
- */
-function usePoster(client: PullsClient, address: PullAddress) {
-  const [held, setHeld] = useState<{ readonly key: string; readonly poster: PosterAnswer | null } | undefined>(
-    undefined,
-  );
-  const [again, setAgain] = useState(0);
-  const key = JSON.stringify([address.project, address.owner, address.name, address.number]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is read nowhere inside, on purpose: it asks for another read.
-  useEffect(() => {
-    let live = true;
-    readPoster(client, address).then(
-      answer => live && setHeld({ key, poster: answer }),
-      () => live && setHeld({ key, poster: null }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [client, key, address, again]);
-  const recheck = useCallback(() => setAgain(count => count + 1), []);
-  return { poster: held?.key === key ? held.poster : undefined, recheck };
-}
 
 /**
  * Everything composing hangs off the PR page through this: it reads who a post goes out as, keeps the ONE open comment
