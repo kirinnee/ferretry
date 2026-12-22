@@ -24,5 +24,12 @@
       ]
     }
   ],
-  "spread": ["packages/core/ferrets/tests/integration/daemon/", "packages/core/ferrets/"]
+  "spread": ["packages/core/ferrets/tests/integration/daemon/", "packages/core/ferrets/"],
+  "apart": [
+    {
+      "file": "packages/app/tests/integration/real-registry/device-refused-page.test.tsx",
+      "from": "packages/app/tests/integration/",
+      "why": "passes alone (2 of 2, 6 s) and fails with a 30 s wait when the other non-visual app integration files run in the same bun process (110 pass, 1 fail; the same on tree/18/root b257ffe634): another file disturbs it, not yet found. Reported by visual-app, 2026-12-22."
+    }
+  ]
 }

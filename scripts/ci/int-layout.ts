@@ -37,6 +37,8 @@ export interface LayoutConfig {
   readonly heavySeconds: number;
   readonly wholeFolders: readonly string[];
   readonly together: readonly Together[];
+  /** A file that must NEVER share a group (one bun process) with any other file under `from`: it passes alone and fails beside them. */
+  readonly apart?: readonly { readonly file: string; readonly from: string; readonly why: string }[];
   /** Bundles (a `wholeFolders` entry or a plugin folder with a trailing `/`) that must land in different parts. */
   readonly spread: readonly string[];
 }
@@ -76,7 +78,20 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
     load[g] = (load[g] ?? 0) + sum(fs);
     own[g]!.push(...fs);
   };
-  const lightest = (): number => load.reduce((best, l, i) => (l < (load[best] ?? 0) ? i : best), 0);
+  const rules = config.apart ?? [];
+  /** Would putting `fs` into group `g` put an `apart` file beside the files it must stay away from? */
+  const clash = (g: number, fs: readonly string[]): boolean =>
+    rules.some(
+      r =>
+        (fs.includes(r.file) && own[g]!.some(o => o !== r.file && o.startsWith(r.from))) ||
+        (fs.some(f => f !== r.file && f.startsWith(r.from)) && own[g]!.includes(r.file)),
+    );
+  const lightest = (fs: readonly string[] = []): number => {
+    let best = -1;
+    for (let i = 0; i < N; i++) if (!clash(i, fs) && (best < 0 || (load[i] ?? 0) < (load[best] ?? 0))) best = i;
+    if (best < 0) throw new Error(`no group can take ${fs[0]} without breaking an apart rule`);
+    return best;
+  };
 
   // 1. together sets: one item each, removed from everything else. Two sets that share a file are ONE set (a fixed-port file that
   // is also a browser file ties both to one group).
@@ -133,7 +148,7 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
     pieces.set(key, m);
   };
   for (const item of items) {
-    const g = lightest();
+    const g = lightest(item.files);
     if (item.bundle) {
       home.set(item.key, g);
       assign(g, item.files);
@@ -143,18 +158,18 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
   for (const [atom, fs] of [...light].sort((a, b) => sum(b[1]) - sum(a[1]))) {
     const s = sum(fs);
     const h = home.get(atom);
-    if (h !== undefined && (load[h] ?? 0) + s <= cap) {
+    if (h !== undefined && (load[h] ?? 0) + s <= cap && !clash(h, fs)) {
       place(atom, h, fs);
       continue;
     }
-    const l = lightest();
+    const l = lightest(fs);
     if (h === undefined && (load[l] ?? 0) + s <= cap) {
       place(atom, l, fs);
       continue;
     }
     for (const f of [...fs].sort((a, b) => seconds(b) - seconds(a))) {
-      let g = h !== undefined && (load[h] ?? 0) + seconds(f) <= cap ? h : lightest();
-      if ((load[g] ?? 0) + seconds(f) > cap) g = lightest();
+      let g = h !== undefined && (load[h] ?? 0) + seconds(f) <= cap && !clash(h, [f]) ? h : lightest([f]);
+      if ((load[g] ?? 0) + seconds(f) > cap) g = lightest([f]);
       place(atom, g, [f]);
     }
   }

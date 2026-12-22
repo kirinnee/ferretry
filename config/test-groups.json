@@ -434,6 +434,7 @@
       "name": "shard-19",
       "job": "d",
       "prefixes": [
+        "packages/app/tests/integration/real-registry/device-refused-page.test.tsx",
         "packages/plugins/antigravity",
         "packages/plugins/connections/",
         "packages/plugins/conversation/",

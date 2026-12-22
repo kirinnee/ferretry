@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
 import { type LayoutConfig, layout, verify } from './int-layout.ts';
 import { ownersOf } from './test-group-owners.ts';
@@ -80,4 +81,36 @@ test('two together sets that share a file become one group, so a file is never d
   const groups = laid.map(g => ({ name: g.name, prefixes: g.prefixes }));
   const owner = (file: string) => ownersOf('int', file, groups).join(',');
   expect(owner(f('alpha', 'v1', 'tests/integration/app'))).toBe(owner(f('delta', 'port-two')));
+});
+
+test('an apart file never shares a group with the files it must stay away from', () => {
+  const fragile = 'packages/app/tests/integration/real-registry/fragile.test.tsx';
+  const more = { ...world, [fragile]: 10 };
+  for (const n of ['p', 'q', 'r', 's', 't', 'u', 'v', 'w']) more[`packages/app/tests/integration/${n}.test.ts`] = 40;
+  const all = Object.keys(more);
+  const laid = layout(all, f => more[f] ?? 0, {
+    ...config,
+    apart: [{ file: fragile, from: 'packages/app/tests/integration/', why: 'order-dependent' }],
+  });
+  expect(verify(laid, all)).toEqual([]);
+  const groups = laid.map(g => ({ name: g.name, prefixes: g.prefixes }));
+  const mine = ownersOf('int', fragile, groups)[0];
+  for (const file of all.filter(x => x !== fragile && x.startsWith('packages/app/tests/integration/')))
+    expect(ownersOf('int', file, groups)[0], file).not.toBe(mine);
+});
+
+test('the committed groups keep every apart file out of the group of the files it must stay away from', () => {
+  const real = JSON.parse(readFileSync('config/int-layout.json', 'utf8')) as LayoutConfig;
+  const groups = (
+    JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as { int: { name: string; prefixes: string[] }[] }
+  ).int;
+  const tracked = Bun.spawnSync(['git', 'ls-files', 'packages']).stdout.toString().split('\n');
+  for (const rule of real.apart ?? []) {
+    if (!tracked.includes(rule.file)) continue;
+    const mine = ownersOf('int', rule.file, groups)[0];
+    for (const other of tracked.filter(f => f !== rule.file && f.startsWith(rule.from) && /\.test\.tsx?$/.test(f)))
+      expect(ownersOf('int', other, groups)[0], `${other} shares ${mine} with ${rule.file}: ${rule.why}`).not.toBe(
+        mine,
+      );
+  }
 });
