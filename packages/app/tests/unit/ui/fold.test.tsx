@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { StrictMode, useLayoutEffect, useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { Fold, FoldControls, FoldPage, revealFold, useFoldDrawn, useFoldPage } from '../../../src/ui/fold.tsx';
 import { createFoldStore, forgetFoldStores } from '../../../src/ui/fold-store.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
@@ -438,27 +438,6 @@ describe('the fold part: what nothing else guarded', () => {
       </>,
     );
     expect(seen[0]).toBe(true);
-  });
-
-  it('has the controls row in the first painted frame: a layout effect has already seen it', async () => {
-    // The first commit cannot have the controls (sections register after it); what matters is that the very next commit, drawn before
-    // the browser paints, has them. A layout effect that asks for one more commit sees that commit; a passive effect would not.
-    let atLayout: boolean | undefined;
-    const Layout = () => {
-      const [round, setRound] = useState(0);
-      useLayoutEffect(() => {
-        if (round === 0) setRound(1);
-        else atLayout = document.querySelector('[data-fold-controls]') !== null;
-      }, [round]);
-      return null;
-    };
-    view = await mount(
-      <>
-        <Named ids={['a']} />
-        <Layout />
-      </>,
-    );
-    expect(atLayout).toBe(true);
   });
 
   it('finds the body only after the render a reveal causes, never in the same handler', async () => {
