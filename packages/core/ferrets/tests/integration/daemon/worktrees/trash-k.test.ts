@@ -3,8 +3,11 @@ import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
+import { answering } from '../../../support/daemon/trash-authorization.ts';
 import { cleanupTempDirectories } from '../support/repository.ts';
 import { fixture } from '../support/trash-world.ts';
+
+const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
@@ -50,7 +53,7 @@ test('full metadata proof is sampled between ordinary unlinks and repeated at .g
     }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.kept).toEqual([]);
   expect(f.row().removedAt).toBeString();
 });
@@ -71,7 +74,7 @@ test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner tok
       }
       return await remove(...args);
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.kept.at(-1)).toContain(changed === 'locked' ? 'locked' : 'recorded trash identity');
     expect(await f.io.fileSystem.type(held)).toBe('directory');
   }
@@ -109,7 +112,7 @@ test.each(['entries', 'elapsed'] as const)(
         walking = false;
       }
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     await other;
     expect(ran).toBe(true);
     expect(f.kept).toEqual([]);
@@ -144,7 +147,7 @@ test('after a purge queue handoff the registry is rechecked before the next unli
     }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   await other;
   expect(f.kept.at(-1)).toContain('registry row changed');
   expect(await f.io.fileSystem.type(held)).toBe('directory');
@@ -163,19 +166,26 @@ test('a subtree moved outside during a handoff is never reached by the reopened 
   const outside = path.join(f.parent, 'moved-out-cache');
   let moved: Promise<unknown> | undefined,
     walks = 0;
-  f.io.fileSystem.removeTree = async (target, identity, veto) => {
+  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit, receipt) => {
     if (target === held) walks += 1;
-    return await remove(target, identity, async relative => {
-      await veto?.(relative);
-      if (target === held && relative === path.join('node_modules', 'cache', 'a') && moved === undefined) {
-        moved = f.built.service.runExclusive(
-          async () => await rename(path.join(held, 'node_modules', 'cache'), outside),
-        );
-        elapsed = 250;
-      }
-    });
+    return await remove(
+      target,
+      identity,
+      async relative => {
+        await veto?.(relative);
+        if (target === held && relative === path.join('node_modules', 'cache', 'a') && moved === undefined) {
+          moved = f.built.service.runExclusive(
+            async () => await rename(path.join(held, 'node_modules', 'cache'), outside),
+          );
+          elapsed = 250;
+        }
+      },
+      resumed,
+      permit,
+      receipt,
+    );
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   await moved;
   expect(walks).toBeGreaterThan(1);
   expect(await readFile(path.join(outside, 'b'), 'utf8')).toBe('must remain outside');

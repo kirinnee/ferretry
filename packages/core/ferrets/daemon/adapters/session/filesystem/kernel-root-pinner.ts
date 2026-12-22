@@ -19,7 +19,7 @@ import type { PinnedRoot, SessionRootPinner } from '../../../lib/session/filesys
 export type PinnableRoot = Pick<RootHandle, 'resolve' | 'pin'>;
 
 /** The kernel's refusal, read structurally: this plugin may not import the kernel's host. */
-function refusalOf(error: unknown): string | undefined {
+export function refusalOf(error: unknown): string | undefined {
   if (!(error instanceof Error) || error.name !== 'RootError') return undefined;
   const refusal = (error as { readonly refusal?: unknown }).refusal;
   return typeof refusal === 'string' ? refusal : undefined;
@@ -70,12 +70,12 @@ function walkRefusal(error: unknown): unknown {
     case 'fenced':
       return new FsError(
         'denied',
-        "that path is inside this daemon's state home, which holds this machine's credentials, so it is not read",
+        "that path is inside this daemon's state home, which holds this machine's credentials, so it is not opened",
       );
     case 'hard_link':
       return new FsError(
         'denied',
-        "that file has more than one name, and another of its names could be inside this daemon's state home, so it is not read",
+        "that file has more than one name, and another of its names could be inside this daemon's state home, so it is not opened",
       );
     default:
       return error;

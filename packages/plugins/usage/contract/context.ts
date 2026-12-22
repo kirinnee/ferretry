@@ -15,6 +15,7 @@
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import { InstantSchema } from './common.ts';
+import { CommandCostSchema } from './command-cost.ts';
 
 /** How many bytes of text or JSON stand for one token in an estimate: the usual rule of thumb for code and prose. */
 export const ESTIMATE_BYTES_PER_TOKEN = 4;
@@ -376,6 +377,8 @@ export const ContextAnalysisSchema = z.strictObject({
   compare: ContextCompareSchema,
   /** Where the billed input went, by source; the shares add to 100. */
   inputSources: z.array(InputSourceSchema).readonly(),
+  /** What each kind of command's output cost (this ferret, or the whole pack): see command-cost.ts. */
+  commands: CommandCostSchema,
   /** The paths in this document that are estimated. Everything else is measured. */
   estimatedFields: z.array(z.string()).readonly(),
 });
@@ -414,4 +417,8 @@ export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
   'unreferenced[].tokens',
   'subFerrets[].brief',
   'subFerrets[].result',
+  'commands.rows[].outputTokens',
+  'commands.rows[].usdFirst',
+  'commands.rows[].usdCarried',
+  'commands.otherInputUsdMicros',
 ];

@@ -20,12 +20,14 @@ import {
   WardenGuardConfigSchema,
   WardenJevActsSchema,
   WardenLadderStepSchema,
+  WardenSelfWatchSchema,
   WardenLayerStatusSchema,
   WardenLayersSchema,
   WardenLeaveDurationSchema,
   WardenMayActAloneSchema,
   WardenRecommendationSchema,
   WardenReviveConfigSchema,
+  WardenStatusViewSchema as WireWardenStatusViewSchema,
   WardenTriageReasonSchema,
   WardenVerdictKindSchema,
   type WardenConfig,
@@ -482,6 +484,7 @@ export type WardenBlessingView = z.infer<typeof WardenBlessingViewSchema>;
 export const WardenStatusViewSchema = z.object({
   mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
+  network: WireWardenStatusViewSchema.shape.network,
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
   anomalies: z.array(WardenAnomalySchema),
@@ -502,6 +505,7 @@ export const WardenStatusViewSchema = z.object({
   reviveTotals: WardenReviveResultsSchema.optional(),
   ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
+  selfWatch: WardenSelfWatchSchema.optional(),
 });
 export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;
 const WardenRunViewSchema = z.object({

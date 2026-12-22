@@ -37,7 +37,7 @@ export const previousCall = (fold: FerretFold, id: string | undefined): CallCont
 
 type Figures = Pick<
   TurnDraft,
-  'calls' | 'inCache' | 'inNew' | 'out' | 'costMicros' | 'unpricedCalls' | 'costWhy' | 'priceReasons'
+  'calls' | 'inCache' | 'inNew' | 'out' | 'costMicros' | 'parts' | 'unpricedCalls' | 'costWhy' | 'priceReasons'
 >;
 
 function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
@@ -47,6 +47,12 @@ function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
   figures.inNew += sign * (call.input + call.cacheWrite);
   figures.out += sign * call.output;
   figures.costMicros += sign * (call.costMicros ?? 0);
+  if (call.parts !== undefined) {
+    figures.parts.cached += sign * call.parts.cached;
+    figures.parts.rebuilt += sign * (call.rebuilt === true ? call.parts.written : 0);
+    figures.parts.fresh += sign * (call.parts.fresh + (call.rebuilt === true ? 0 : call.parts.written));
+    figures.parts.output += sign * call.parts.output;
+  }
   if (call.costMicros === undefined) {
     figures.unpricedCalls += sign;
     const key = `reason:${call.costWhy ?? 'unknown'}`;

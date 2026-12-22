@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { PAIRING_REDIRECT_PAGE_MAX_CHARS } from '../../../../contract/pairing-redirect.ts';
 import { renderPairingRedirectPage } from '../../../../cli/lib/pair/redirect-page.ts';
 import { CODE, PAIR_URL } from './fixtures';
 
@@ -30,6 +31,17 @@ describe('pairing redirect page', () => {
     should(page).not.containEql(PS);
     const script = scriptOf(page);
     should(JSON.parse(script.slice('location.replace('.length, script.lastIndexOf(')')))).equal(hostile);
+  });
+
+  it('should show the ferret mark from the page itself, and load nothing', () => {
+    const page = renderPairingRedirectPage(PAIR_URL);
+    should(page).containEql('<svg aria-hidden="true"');
+    should(page).not.match(/<img|<link|src=|url\(/iu);
+  });
+
+  it('should leave a very long link room under the size the daemon takes, or `fy pair --open` is refused', () => {
+    const link = `https://ferretry.example.invalid/pair#${'x'.repeat(1_000)}`;
+    should(renderPairingRedirectPage(link).length).be.below(PAIRING_REDIRECT_PAGE_MAX_CHARS);
   });
 
   it('should refuse a link that would run as code or is not a URL at all', () => {

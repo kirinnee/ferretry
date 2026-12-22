@@ -1,3 +1,6 @@
+import { Connectivity } from '../../daemon/lib/connectivity.ts';
+import { TEST_FRESH_MS } from '../../daemon/lib/outage.ts';
+import { NETWORKS, offlineGate } from '../support/offline.ts';
 import { expect, test } from 'bun:test';
 import { MechanicalPrompts, mechanicalKeys } from '../../daemon/lib/mechanical-prompts.ts';
 import type { MechanicalPromptPorts } from '../../daemon/lib/mechanical-prompts.ts';
@@ -106,7 +109,7 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
     screenState: async () => state,
     key: async (_id, key, matches, only) => {
       expect(only?.required).toBe(true);
-      expect(memory.f1).toEqual(['%1', 'trust-1']);
+      expect(memory.f1).toEqual(key === 'Down' ? ['%1', 'trust-1', 'Down'] : ['%1', 'trust-1']);
       before?.();
       if (only?.launch !== launch || !(await only!.confirm()) || !matches(frame(visible))) return false;
       keys.push(key);
@@ -286,4 +289,146 @@ test('a roster that cannot be read presses nothing and hands every dialog back, 
   const items = [watched(), watched({ sessionId: 'f2' })];
   expect(await f.run.clear(items)).toEqual({ toTell: items, cleared: 0 });
   expect(f.keys).toEqual([]);
+});
+
+for (const network of NETWORKS)
+  test('offline mechanical prompt: ' + network, async () => {
+    const f = rig();
+    Object.assign(f.ports, { offlineNow: offlineGate(network) });
+    await f.run.clear([watched()]);
+    expect(f.keys).toEqual(network === 'refused' ? [] : ['Down', 'Enter']);
+    if (network === 'refused') expect(f.memory()).toEqual({});
+  });
+
+test('an outage in the conditional key returns an unused mechanical claim', async () => {
+  const f = rig();
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down, offlineKnown: () => down });
+  f.before(() => {
+    down = true;
+  });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual([]);
+  expect(f.memory()).toEqual({});
+});
+test('an outage between cursor movement and Enter presses no Enter', async () => {
+  const f = rig();
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down, offlineKnown: () => down });
+  f.before(() => {
+    if (f.keys.length > 0) down = true;
+  });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual(['Down']);
+  expect(f.memory().f1).toEqual(['%1', 'trust-1', 'Down']);
+});
+
+test('an unused mechanical claim restores the earlier receipt exactly', async () => {
+  const f = rig();
+  await f.ports.memory.write({ f1: ['old-launch', 'old-dialog'] });
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down, offlineKnown: () => down });
+  f.before(() => {
+    down = true;
+  });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual([]);
+  expect(f.memory()).toEqual({ f1: ['old-launch', 'old-dialog'] });
+});
+
+test('r1-3 warms the provider verdict outside the mechanical key budget', async () => {
+  const f = rig();
+  let inKey = false;
+  let probes = 0;
+  Object.assign(f.ports, {
+    offlineNow: async () => {
+      if (inKey) probes++;
+      return false;
+    },
+  });
+  const key = f.ports.key;
+  const guardedKey: MechanicalPromptPorts['key'] = async (...args) => {
+    inKey = true;
+    try {
+      return await key(...args);
+    } finally {
+      inKey = false;
+    }
+  };
+  Object.assign(f.ports, { key: guardedKey });
+  await f.run.clear([watched()]);
+  expect(probes).toBe(0);
+  expect(f.keys).toEqual(['Down', 'Enter']);
+});
+test('r1-6 resumes Enter after Down completed and an outage held Enter on the same prompt', async () => {
+  const f = rig();
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down, offlineKnown: () => down });
+  const key = f.ports.key;
+  const guardedKey: MechanicalPromptPorts['key'] = async (...args) => {
+    const sent = await key(...args);
+    if (args[1] === 'Down') down = true;
+    return sent;
+  };
+  Object.assign(f.ports, { key: guardedKey });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual(['Down']);
+  down = false;
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual(['Down', 'Enter']);
+});
+
+test('r1-3 a six-second unknown probe cannot spend the two-second conditional key budget', async () => {
+  const f = rig();
+  let clock = 0;
+  Object.assign(f.ports, {
+    offlineNow: async () => {
+      clock += 6000;
+      return false;
+    },
+  });
+  const key = f.ports.key;
+  const guardedKey: MechanicalPromptPorts['key'] = async (id, pressed, matches, only) => {
+    const started = clock;
+    return await key(id, pressed, matches, {
+      ...only!,
+      confirm: async () => {
+        const confirmed = await only!.confirm();
+        return confirmed && clock - started < 2000;
+      },
+    });
+  };
+  Object.assign(f.ports, { key: guardedKey });
+  const result = await f.run.clear([watched()]);
+  expect(result.cleared).toBe(1);
+  expect(f.keys).toEqual(['Down', 'Enter']);
+});
+
+test('holds a key when another Warden caller established the outage after the last warm-up, with the verdict kept at its true age', async () => {
+  let clock = 0;
+  let reachable = true;
+  const connectivity = new Connectivity({
+    probe: async () => (reachable ? 'answered' : 'failed'),
+    hosts: ['provider1.example', 'provider2.example'],
+    nowMs: () => clock,
+    after: () => () => undefined,
+    store: { read: async () => [], update: async update => update([]) },
+    journal: () => undefined,
+    armed: () => true,
+  });
+  expect(await connectivity.offlineNow()).toBe(false);
+  clock = TEST_FRESH_MS - 1;
+  const f = rig({ offlineNow: () => connectivity.offlineNow(), offlineKnown: () => connectivity.offlineKnown() });
+  const key = f.ports.key;
+  Object.assign(f.ports, {
+    key: async (...args: Parameters<typeof key>) => {
+      clock++;
+      reachable = false;
+      expect(await connectivity.offlineNow()).toBe(true);
+      return await key(...args);
+    },
+  });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual([]);
+  expect(f.memory()).toEqual({});
 });

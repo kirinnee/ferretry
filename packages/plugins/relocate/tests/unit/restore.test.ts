@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { NEW_FERRET, targetWorld } from '../support/target.ts';
 import { world } from '../support/world.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 /**
  * U16: the turns, queued messages and attachments a ferret had arrive in its NEW session folder (through Ferrets, which judges

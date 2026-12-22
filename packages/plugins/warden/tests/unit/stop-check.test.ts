@@ -1,3 +1,4 @@
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { LeadRequest } from '../../daemon/lib/index.ts';
@@ -33,6 +34,8 @@ interface World {
   onStop?: (ferret: string) => void;
   /** Called while a ferret's hold is read: the world moves on during the check's awaits. */
   onHold?: (ferret: string) => void;
+  /** The conditional stop is refused at the call because the internet went; runs first, so a test can move the world on meanwhile. */
+  offlineRefuse?: () => void;
   /** Ferrets answers this without asking `confirm`. */
   answers?: StopCheckStopped;
   /** Ferrets' deadline on `confirm`: `stalled` passes while it still reads, `dropped` passes just after its yes. */
@@ -104,6 +107,10 @@ function subject(ferrets: readonly string[] = ['a']) {
     // launch, then the caller's own check; only then is anything stopped.
     stopIf: async (ferret, wanted, reason, confirm) => {
       world.asked.push(ferret);
+      if (world.offlineRefuse !== undefined) {
+        world.offlineRefuse();
+        throw new OfflineRefusedError();
+      }
       world.beforeQueue?.(ferret);
       if (world.answers !== undefined) return world.answers;
       if (world.states.get(ferret) === 'ended') {
@@ -217,6 +224,52 @@ describe('the stop check after a stop', () => {
     // Assert
     should(world.stops).deepEqual([]);
     should(world.told).deepEqual([]);
+  });
+});
+
+describe('the stop check when the second stop is refused at the call because the internet went', () => {
+  it('should keep the watch, name nothing, and stop the survivor once online', async () => {
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.offlineRefuse = () => undefined;
+    pass(afterGrace);
+    await check.check();
+    should(world.told).deepEqual([]);
+    should(world.journal).deepEqual([]);
+    should(check.watching).equal(1);
+    world.offlineRefuse = undefined;
+    pass(1_000);
+    await check.check();
+    should(world.stops).have.length(1);
+  });
+
+  it('should not bring the watch back for a ferret launched again while the stop was refused', async () => {
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.offlineRefuse = () => {
+      check.launched('a');
+    };
+    pass(afterGrace);
+    await check.check();
+    should(check.watching).equal(0);
+    world.offlineRefuse = undefined;
+    pass(afterGrace);
+    await check.check();
+    should(world.stops).deepEqual([]);
+  });
+
+  it('should not overwrite a newer watch of the same ferret', async () => {
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.offlineRefuse = () => {
+      stop('a');
+    };
+    pass(afterGrace);
+    await check.check();
+    should(check.watching).equal(1);
+    world.offlineRefuse = undefined;
+    await check.check();
+    should(world.stops).deepEqual([]);
   });
 });
 
@@ -1042,5 +1095,28 @@ describe('a stop that only looks finished', () => {
     should(world.told).have.length(1);
     should(world.told[0]?.causeKey).equal(`stop_unfinished:${START}:survived`);
     should(world.told[0]?.cause).deepEqual(survived(false, 'a command is still running under its pane'));
+  });
+
+  it('should name nobody when a launch is heard while the survivor is read after the second stop', async () => {
+    // Arrange — the registry says ended and the pane runs; the SECOND read of what runs (after the stop port answered) is when a new life starts.
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    let reads = 0;
+    world.survivors = new (class extends Map<string, string> {
+      override get(ferret: string): string | undefined {
+        reads += 1;
+        if (reads === 2) world.launches.set(ferret, world.now + 1);
+        return super.get(ferret);
+      }
+    })([['a', alive]]);
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert — a newer launch is a new life, not a survivor: nothing is said about the old one.
+    should(reads).equal(2);
+    should(world.told).deepEqual([]);
   });
 });

@@ -1,10 +1,8 @@
 import { describe, it } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import should from 'should';
 import { redactedDiff, redactedDiffText } from '../../../../../daemon/lib/session/filesystem/index.ts';
+import { recordedGitDiff } from '../../../../support/daemon/redacted-diff-git-output.ts';
 
 /** FAKE fixture values only. Assertions are booleans so a failure never prints them. */
 const ONE_LINE = 'fixture-one-line-secret-0002';
@@ -311,17 +309,13 @@ describe('a hunk header section heading is part of the old and the new side (R-0
     should(out.includes(ONE_LINE)).be.false();
   });
 
-  it('R-0150 the shape real `git diff --no-index` prints is masked', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fdr-heading-'));
-    try {
+  it('R-0150 the shape real `git diff --no-index` prints (recorded) is masked', async () => {
+    {
       for (const eol of ['\n', '\r\n']) {
         const base = ['a=1', `KEY=${HEAD_LINES[0]}`, HEAD_LINES[1], HEAD_LINES[2], 'b=2']
           .map(l => `${l}${eol}`)
           .join('');
-        writeFileSync(join(dir, 'a'), base);
-        writeFileSync(join(dir, 'b'), `${base}c=3${eol}`);
-        const run = Bun.spawnSync(['git', 'diff', '--no-index', 'a', 'b'], { cwd: dir });
-        const raw = run.stdout.toString();
+        const raw = recordedGitDiff(base, `${base}c=3${eol}`);
         should(raw.includes(`@@ KEY=${HEAD_LINES[0]}\n`)).be.true();
         for (const joiner of ['\n', '\r\n']) {
           const { text, covered } = await new FakeRedaction(new Map([['V' as never, HEAD_LINES.join(joiner)]])).read(
@@ -331,8 +325,6 @@ describe('a hunk header section heading is part of the old and the new side (R-0
           should(covered).be.true();
         }
       }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
@@ -362,16 +354,8 @@ function twoHunkFile(eol: string, hidden: readonly string[]): { readonly before:
   return { before, after: before.replace(`a=1${eol}`, `a=9${eol}`).replace(`b=2${eol}`, `b=9${eol}`) };
 }
 
-function gitDiff(before: string, after: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'fdr-join-'));
-  try {
-    writeFileSync(join(dir, 'a'), before);
-    writeFileSync(join(dir, 'b'), after);
-    return Bun.spawnSync(['git', 'diff', '--no-index', 'a', 'b'], { cwd: dir }).stdout.toString();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+/** The diff real git printed for this pair, recorded (see the record's header): no process is started here. */
+const gitDiff = recordedGitDiff;
 
 describe('a value over one hunk, the next hunk heading and its leading context is masked whole (R-0150)', () => {
   for (const eol of ['\n', '\r\n']) {

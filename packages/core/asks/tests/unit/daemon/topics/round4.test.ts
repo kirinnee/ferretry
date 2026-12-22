@@ -80,7 +80,7 @@ const later = (id: string, etag: string, requestId?: string) =>
 const rewrite = (id: string, etag: string, topic: string, rounds: unknown[]) =>
   send('PUT', `/v1/agendas/${id}`, agentIn(LEAD), { etag, agenda: body(topic, rounds) });
 const until = async (done: () => Promise<boolean>): Promise<void> => {
-  for (let tries = 0; tries < 200 && !(await done()); tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
+  for (let tries = 0; tries < 5000 && !(await done()); tries += 1) await new Promise(resolve => setImmediate(resolve));
 };
 const SENTENCE = 'an answer is being applied; read it again shortly';
 

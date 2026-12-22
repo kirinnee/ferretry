@@ -222,6 +222,8 @@ export const REQUEST_RAISERS: ReadonlySet<string> = new Set([
   'logins',
   'runtimes',
   'terminals',
+  // The kernel: it asks the owner about an edit it holds (a configuration change that loosens what the machine allows).
+  'kernel',
 ]);
 
 /** Why a ferret, the owner or an unknown plugin may not raise a Request, or `undefined`. A ferret's raise lands in the Inbox. */

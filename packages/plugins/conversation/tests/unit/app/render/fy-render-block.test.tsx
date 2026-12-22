@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, test } from 'bun:test';
 import type { ElementType, ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import should from 'should';
-import { interact, mount, must, pressKey, render as mountTree, run, runAsync } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, pressKey, render as mountTree, run } from '@ferretry/app/testing';
 import { FyRenderBlock } from '../../../../app/render/fy-render-block.tsx';
 import { FyRenderChart } from '../../../../app/render/fy-render-chart.tsx';
 import { FyRenderFragment } from '../../../../app/render/fy-render-fragment.tsx';
@@ -20,6 +20,7 @@ import {
 } from '../../../../app/render/fy-render.ts';
 import { forgetFyRenderHeights } from '../../../../app/render/fy-render-height-memory.ts';
 
+import { pageClock } from '../../../support/app/page-clock.ts';
 /**
  * Rendered, not grepped. Every assertion below inspects the tree the component
  * actually produced, because the load-bearing properties — that no primitive
@@ -183,11 +184,7 @@ const fragmentProps = (tree: ReactTestRenderer) =>
     readonly readWorkspaceMedia?: FyRenderWorkspaceReader;
   };
 
-const wait = async (ms = 10): Promise<void> => {
-  await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
-  });
-};
+const wait = (ms = 10): Promise<void> => clock.wait(ms);
 
 /**
  * A CONTROLLABLE VIEWPORT. `happy-dom`'s observer never reports anything, so a
@@ -235,6 +232,7 @@ const hostNode = () => ({
   removeEventListener: (): void => {},
 });
 
+ensureDom();
 const OWNED_THEME = 'studio-dark';
 let ambientTheme: string | null = null;
 const realFetch = globalThis.fetch;
@@ -285,6 +283,8 @@ const renderObserved = (element: ReactElement): ReactTestRenderer => {
   mounted.push(tree);
   return tree;
 };
+
+const clock = pageClock();
 
 describe('FyRenderBlock execution surface', () => {
   test('should mount no executing sink for a static type, only an img', () => {

@@ -402,6 +402,19 @@ describe('the boot recovery rows on the state file', () => {
     expect(await rows.owed()).toEqual([one!, { ...two!, phase: 'starting' }]);
   });
 
+  test('a start refused at the call because the internet went puts only that row back from starting to owed', async () => {
+    const { kernel } = fakeKernel({ config: wardenConfig(), start: new Date(NOW).toISOString() });
+    const rows = new StateBootRecovery(kernel.state, kernel.clock);
+    expect((await rows.take(ask('one'), true, at, 'boot-2')).allow).toBe(false);
+    expect((await rows.take(ask('two'), true, at, 'boot-2')).allow).toBe(false);
+    const [one, two] = await rows.owed();
+    expect(await rows.reopen(two!)).toBe(false);
+    expect(await rows.change(two!, 'starting')).toBe(true);
+    expect(await rows.change(one!, 'starting')).toBe(true);
+    expect(await rows.reopen(two!)).toBe(true);
+    expect(await rows.owed()).toEqual([{ ...one!, phase: 'starting' }, two!]);
+  });
+
   test('a machine that cannot name its boot leaves the ferret to core and writes no row', async () => {
     const { kernel } = fakeKernel({ config: wardenConfig(), start: new Date(NOW).toISOString() });
     for (const bootId of [undefined, 'unknown']) {

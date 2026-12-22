@@ -7,6 +7,7 @@ import { hasOpenQuestion } from './fleet.ts';
 import { leftAloneUnproved, type NudgeReceipt, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
 import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
 import { nudgeStatusOf } from './lib/fix-ladder-nudge.ts';
+import { type ActGate, gated, OfflineRefusedError } from './lib/offline-guard.ts';
 
 /** What the remedies act through: Ferrets and Conversation, never around them; Asks to know a pending question. */
 export interface WardenRemedyHost {
@@ -36,6 +37,12 @@ export interface WardenRemedyHost {
   readonly noticeUndelivered?: (ferret: string, reason: string) => void;
   /** A lead's owner-held surface, checked before a courtesy send. Unknown is held. */
   readonly leadHeld?: (ferret: string) => boolean;
+  /**
+   * The outage gate, read when an act is made (the verdict is bound after the remedies are built). Every outward call below — a
+   * send, a resume, a stop, a key, a leftover close — goes through `gated`, so no caller can reach a ferret while the internet is
+   * down, whoever it is and whatever it asked once before. Absent or unreadable: nothing is refused.
+   */
+  readonly gate?: () => ActGate | undefined;
 }
 
 /** Ferrets ANSWERED that it would not start the ferret, before it committed a relaunch: nothing was started. */
@@ -75,13 +82,16 @@ export interface WardenRemedies {
 
 export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   const { ferrets, conversation, asks, acted } = host;
+  /** An outward call, made only while the internet is not definitely down (`lib/offline-guard.ts`). */
+  const outward = async <R>(call: () => Promise<R>): Promise<R> => await gated(host.gate?.(), call);
 
   const act = async (ferret: string, action: string, work: () => Promise<void>): Promise<void> => {
     try {
       await work();
       acted(ferret, action, 'done');
     } catch (error) {
-      acted(ferret, action, 'failed');
+      // A refused act is not a failed one: nothing was attempted, so nothing is said to have failed.
+      if (!(error instanceof OfflineRefusedError)) acted(ferret, action, 'failed');
       throw error;
     }
   };
@@ -97,10 +107,13 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   ): Promise<NudgeReceipt> => {
     if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
       throw new Error('lead surface held or hold check unavailable');
-    const sent = await conversation.send(
-      ferret as FerretId,
-      { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
-      { message, label: 'action', ...(sendId === undefined ? {} : { sendId }) },
+    const sent = await outward(
+      async () =>
+        await conversation.send(
+          ferret as FerretId,
+          { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
+          { message, label: 'action', ...(sendId === undefined ? {} : { sendId }) },
+        ),
     );
     if (!sent.ok) throw new Error(`the message was refused: ${JSON.stringify(sent.error)}`);
     return {
@@ -135,17 +148,20 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     // Every resume the Warden makes is automated recovery, not a person asking: Ferrets records it as such, and the
     // turn it writes is from the Warden.
     let relaunched: boolean | undefined;
-    const resumed = await ferrets.resume(ferret as FerretId, message, {
-      // Who asked for this resume is the caller's to say: Ferrets fences an agent's launch out of the state home.
-      origin,
-      automatic: true,
-      actor: 'warden',
-      // A restart: the live pane is replaced by this one resume, Ferrets judging the start gate first.
-      ...(replaceLiveTerminal ? { replaceLiveTerminal: true } : {}),
-      decided: disposition => {
-        relaunched = disposition === 'relaunching';
-      },
-    });
+    const resumed = await outward(
+      async () =>
+        await ferrets.resume(ferret as FerretId, message, {
+          // Who asked for this resume is the caller's to say: Ferrets fences an agent's launch out of the state home.
+          origin,
+          automatic: true,
+          actor: 'warden',
+          // A restart: the live pane is replaced by this one resume, Ferrets judging the start gate first.
+          ...(replaceLiveTerminal ? { replaceLiveTerminal: true } : {}),
+          decided: disposition => {
+            relaunched = disposition === 'relaunching';
+          },
+        }),
+    );
     if (!resumed.ok) {
       // Ferrets said `relaunching` only once the record was `starting`: a no AFTER that (the launch, or the pointer to
       // its turn, did not land) is not "nothing started", so it is a plain error the auto-revive counts as a revive
@@ -199,39 +215,46 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         await resumeOrThrow(ferret, message, 'restart', origin, true);
       }),
     stop: async (ferret, reason) =>
-      await act(ferret, 'stop', async () => await ferrets.stop(ferret as FerretId, 'polite', reason)),
+      await act(ferret, 'stop', async () => {
+        await outward(async () => await ferrets.stop(ferret as FerretId, 'polite', reason));
+      }),
     // The automatic Escape is bound to the judged runner and confirmed inside its lifecycle queue.
     interrupt: async (ferret, only) => {
       try {
         const harness = await ferrets.harness?.(ferret as FerretId);
         const form = harness?.form;
-        if (form?.keyOnly === undefined) return { pressed: false };
-        const pressed = await form.keyOnly('Escape', {
-          launch: only.launch,
-          refuseOverPrompt: true,
-          confirm: async () => {
-            if (!(await only.confirm()) || (await hasOpenQuestion(asks, ferret as FerretId))) return false;
-            // The runner's immediate refuseOverPrompt/question reading, AFTER the slower evidence checks.
-            // observe includes permission dialogs, structured questions and startup waits from the live pane.
-            const seen = await harness?.observe?.().catch(() => undefined);
-            return (
-              seen?.ok === true &&
-              seen.value.alive &&
-              !seen.value.dead &&
-              seen.value.activeWork &&
-              seen.value.blockingPrompt === undefined &&
-              seen.value.startupParked !== true &&
-              seen.value.compacting !== true &&
-              seen.value.typing !== true &&
-              seen.value.draft === undefined
-            );
-          },
-        });
+        // Bound once, so the call below keeps the form as its `this` and needs no narrowing inside the gated closure.
+        const keyOnly = form?.keyOnly?.bind(form);
+        if (keyOnly === undefined) return { pressed: false };
+        const pressed = await outward(
+          async () =>
+            await keyOnly('Escape', {
+              launch: only.launch,
+              refuseOverPrompt: true,
+              confirm: async () => {
+                if (!(await only.confirm()) || (await hasOpenQuestion(asks, ferret as FerretId))) return false;
+                // The runner's immediate refuseOverPrompt/question reading, AFTER the slower evidence checks.
+                // observe includes permission dialogs, structured questions and startup waits from the live pane.
+                const seen = await harness?.observe?.().catch(() => undefined);
+                return (
+                  seen?.ok === true &&
+                  seen.value.alive &&
+                  !seen.value.dead &&
+                  seen.value.activeWork &&
+                  seen.value.blockingPrompt === undefined &&
+                  seen.value.startupParked !== true &&
+                  seen.value.compacting !== true &&
+                  seen.value.typing !== true &&
+                  seen.value.draft === undefined
+                );
+              },
+            }),
+        );
         if (!pressed.ok) return { pressed: false };
         acted(ferret, 'interrupt', 'done');
         return { pressed: true };
       } catch (error) {
-        acted(ferret, 'interrupt', 'failed');
+        if (!(error instanceof OfflineRefusedError)) acted(ferret, 'interrupt', 'failed');
         throw error;
       }
     },
@@ -247,14 +270,14 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       const browsers = host.browsers?.();
       if (browsers === undefined) return { closed: 0, leftAlone: [] };
       try {
-        const result = await browsers.closeLeftoverBrowsers(ferret as FerretId);
+        const result = await outward(async () => await browsers.closeLeftoverBrowsers(ferret as FerretId));
         const refused = result.leftAlone.some(browser => browser.why === 'signal-refused');
         if (result.closed > 0) acted(ferret, 'close_leftover', 'done', result.leftAlone);
         else if (refused) acted(ferret, 'close_leftover', 'failed', result.leftAlone);
         else if (leftAloneUnproved(result.leftAlone)) acted(ferret, 'close_leftover', 'held', result.leftAlone);
         return result;
       } catch (error) {
-        acted(ferret, 'close_leftover', 'failed');
+        if (!(error instanceof OfflineRefusedError)) acted(ferret, 'close_leftover', 'failed');
         throw error;
       }
     },
@@ -266,14 +289,17 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       try {
         await authorize(ferret);
         let decision: 'running' | 'relaunching' | undefined;
-        const result = await ferrets.resume(ferret as FerretId, message, {
-          origin,
-          automatic: true,
-          actor: 'warden',
-          decided: value => {
-            decision = value;
-          },
-        });
+        const result = await outward(
+          async () =>
+            await ferrets.resume(ferret as FerretId, message, {
+              origin,
+              automatic: true,
+              actor: 'warden',
+              decided: value => {
+                decision = value;
+              },
+            }),
+        );
         if (!result.ok)
           return { kind: result.error.code === 'failed' ? 'failed' : 'refused', reason: result.error.reason };
         if (decision === 'running') return { kind: 'running' };
@@ -282,17 +308,23 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         return { kind: 'started' };
       } catch (error) {
         return {
-          kind: error instanceof WardenResumeRefused || nothingStarted(error) ? 'refused' : 'unknown',
+          kind:
+            error instanceof WardenResumeRefused || error instanceof OfflineRefusedError || nothingStarted(error)
+              ? 'refused'
+              : 'unknown',
           reason: error instanceof Error ? error.message : String(error),
         };
       }
     },
     stopIf: async (ferret, launch, reason, confirm) => {
       try {
-        await ferrets.stop(ferret as FerretId, 'polite', reason, {
-          launch,
-          confirm,
-        });
+        await outward(
+          async () =>
+            await ferrets.stop(ferret as FerretId, 'polite', reason, {
+              launch,
+              confirm,
+            }),
+        );
         return 'stopped';
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
@@ -316,6 +348,8 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         return unsent === undefined ? { ok: true } : { ok: true, caveat: `It could not be told why: ${unsent}.` };
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
+        // The internet was down: nothing was asked of Ferrets, so nothing is counted as a revive and nothing is marked used.
+        if (error instanceof OfflineRefusedError) return { ok: false, reason, offline: true };
         if (asked && !(error instanceof ResumeRefused) && !nothingStarted(error))
           return { ok: true, caveat: `Whether it started is not known (${reason}), so this counts as a revive.` };
         return { ok: false, reason };

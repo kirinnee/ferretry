@@ -32,6 +32,15 @@ export interface AcceptedConfig {
 /** The etag a file that does not exist has. */
 export const ABSENT_CONFIG_ETAG = 'absent';
 
+/**
+ * The etag a held REMOVAL is confirmed or discarded by. The disk has nothing to digest (its etag, the one `ifMatch` is
+ * compared with, stays {@link ABSENT_CONFIG_ETAG}), and one fixed word for every removal let a "yes" given to one shown
+ * sentence confirm a later removal of a file that said something else by then. So it is made of what the removal would
+ * end: the text in effect, and the very sentences a person is shown.
+ */
+const heldRemovalEtag = (digest: (text: string) => string, text: string, sentences: readonly string[]): string =>
+  `${ABSENT_CONFIG_ETAG}:${digest(JSON.stringify([text, sentences]))}`;
+
 export type DiskState =
   | {
       readonly kind: 'text';
@@ -52,8 +61,8 @@ export interface EvaluatedConfig {
   /** The text and etag in effect. */
   readonly inEffect: AcceptedConfig | undefined;
   readonly issues: readonly ConfigIssue[];
-  /** Set when an edit is held: its etag (`absent` for a removal) and what it would loosen. */
-  readonly held?: { readonly etag: string; readonly sentences: readonly string[] };
+  /** Set when an edit is held: its etag ({@link heldRemovalEtag} for a removal) and what it would loosen. */
+  readonly held?: { readonly etag: string; readonly sentences: readonly string[]; readonly removal?: true };
   /** The record to store for the next evaluation; `undefined` removes it. */
   readonly accepted: AcceptedConfig | undefined;
 }
@@ -133,7 +142,12 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     const defaults = defaultsOf(def);
     // judged even with no defaults: `after` is `undefined`, so a deletion can be a loosening (K5)
     const sentences = judgeLoosening(def, previous.value, defaults);
-    if (sentences.length > 0) return kept('pending', previous, [], { etag: ABSENT_CONFIG_ETAG, sentences });
+    if (sentences.length > 0)
+      return kept('pending', previous, [], {
+        etag: heldRemovalEtag(text => input.digest(text), previous.text, sentences),
+        sentences,
+        removal: true,
+      });
     return { state: 'absent', value: undefined, inEffect: undefined, issues: [], accepted: undefined };
   }
 

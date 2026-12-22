@@ -48,6 +48,7 @@
  * Memory only. A daemon restart forgets the watches, which is safe: nothing is acted on that was not seen this life.
  */
 
+import { OfflineRefusedError } from './offline-guard.ts';
 import type { LeadRequest, LeadOutcome } from './lead-teller.ts';
 
 /** How long a ferret has to end after its stop was attempted. A normal stop settles within a few seconds. */
@@ -193,6 +194,15 @@ export class WardenStopCheck {
     try {
       outcome = await this.ports.stopIf(ferret, watch.launch, STOP_CHECK_REASON, confirm);
     } catch (error) {
+      // Refused at the call because the internet went: nothing was stopped, so the launch is not spent and nothing is named; it is checked again.
+      if (error instanceof OfflineRefusedError) {
+        // The watch comes back for the next check, unless a launch or a newer stop of this ferret replaced it meanwhile.
+        const replaced = flight.superseded;
+        flight.superseded = true;
+        this.spent.delete(ferret);
+        if (!replaced && !this.watches.has(ferret)) this.watches.set(ferret, watch);
+        return;
+      }
       failure = reasonOf(error);
     }
     // Ferrets has answered: a `confirm` still reading (it ran past Ferrets' deadline) can no longer spend this launch, and one whose yes
@@ -214,6 +224,8 @@ export class WardenStopCheck {
     }
     if (failure === undefined && (await this.ports.look(ferret).catch(() => 'unknown')) === 'ended') {
       const running = await this.seen(ferret);
+      // The read above awaited: a launch heard meanwhile is a new life, not a survivor, and nothing is said of the old one.
+      if (this.ports.launchedSince(ferret, watch.at)) return;
       if (first === 'live' && running === undefined) {
         this.ports.journal.record('fleet.warden_stop_checked', { sessionId: ferret });
         return;

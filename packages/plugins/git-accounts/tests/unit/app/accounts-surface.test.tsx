@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { AccountsSurface } from '../../../app/features/accounts/accounts-surface.tsx';
-import { buttonNamed, click, interact, mount, q, settle, settleUntil } from '../../support/app-dom.ts';
+import { buttonNamed, click, interact, mount, q, settle, settleUntil, useManualClock } from '../../support/app-dom.ts';
 import {
   EXPIRES,
   FAKE_USER_CODE,
@@ -478,6 +478,7 @@ describe('a daemon that wants the passkey for every step (per-action confirmatio
   });
 
   it('drops the code at its own expiry while the page waits for the press', async () => {
+    useManualClock();
     let clock = NOW;
     const script = scriptedGithub({ pollNeedsPress: true });
     const mounted = await mount(<AccountsSurface client={script.client} pollDelay={() => 5} now={() => clock} />);

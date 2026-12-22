@@ -85,6 +85,8 @@ export const OWNER_ONLY_SUMMARY_KEYS: readonly string[] = [
   'note',
   'ssh',
   'history',
+  'pendingChange',
+  'changeUrl',
   'tags',
   'favourite',
   'archived',

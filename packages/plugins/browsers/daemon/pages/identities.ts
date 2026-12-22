@@ -100,12 +100,28 @@ export class IdentityBrowsers implements BrowserSubsystem {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
+    onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment> {
     const identity = this.homeOf(sessionId);
-    const attached = await this.serviceOf(identity).attachViewer(sessionId, onFrame, onTerminal, caller);
+    const attached = await this.serviceOf(identity).attachViewer(
+      sessionId,
+      onFrame,
+      onTerminal,
+      caller,
+      onPictureStopped,
+    );
     // The id the stream tells its client is the first attachment's, and stays this screen's for life, wherever it moves.
     const id = attached.viewerId;
-    const screen: Screen = { sessionId, identity, attached, onFrame, onTerminal, caller, moving: Promise.resolve() };
+    const screen: Screen = {
+      sessionId,
+      identity,
+      attached,
+      onFrame,
+      onTerminal,
+      onPictureStopped,
+      caller,
+      moving: Promise.resolve(),
+    };
     this.screens.set(id, screen);
     return {
       viewerId: id,
@@ -419,6 +435,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
         screen.onFrame,
         screen.onTerminal,
         screen.caller,
+        screen.onPictureStopped,
       );
       const previous = screen.attached;
       screen.attached = next;
@@ -468,6 +485,7 @@ interface Screen {
   attached: ViewerAttachment;
   readonly onFrame: (frame: BrowserScreencastFrame) => void;
   readonly onTerminal: (signal: ViewerTerminalSignal) => void;
+  readonly onPictureStopped: ((pageId: string) => void) | undefined;
   readonly caller: string;
   moving: Promise<void>;
 }

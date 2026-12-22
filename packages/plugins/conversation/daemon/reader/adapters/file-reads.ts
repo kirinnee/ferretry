@@ -428,11 +428,12 @@ export class FileTranscriptReads
         return read;
       },
     };
-    const source = new BytesTranscriptSource(
-      this.#state().parsers.get(where.format) as TranscriptParser,
-      runtime,
-      this.clock,
-    );
+    // The timeline also wants the end of a background command that Claude queued as an attachment; the chat never does.
+    const parser =
+      where.format === 'claude'
+        ? new ClaudeTranscriptParser({ endReports: true })
+        : (this.#state().parsers.get(where.format) as TranscriptParser);
+    const source = new BytesTranscriptSource(parser, runtime, this.clock);
     const read = await readTranscriptEventsFrom(source, where.token, ferret, query.from, query.maxBytes).catch(
       () => 'unreadable' as const,
     );

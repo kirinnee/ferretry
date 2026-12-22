@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { hiddenFocusStops, sceneBuilder, sharedChromium, pageSettled } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -100,19 +100,24 @@ describe('create a project', () => {
       expect(await tab.locator('[data-create-sheet]').getAttribute('data-create-sheet')).toBe('page');
       await tab.locator('[data-explorer-entry="work"]').click();
       await tab.waitForSelector('[data-explorer-crumb="/home/sam/work"]');
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Next' }).click();
       await tab.waitForSelector('[data-create-step="name"]');
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Create project' }).click();
       await tab.waitForSelector('[data-repos="ready"]');
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Next' }).click();
       await tab.waitForSelector('[data-create-step="github"]');
       // The person picks the account by hand: two connected accounts, none chosen for them.
       await tab.waitForSelector('[data-github-accounts]');
       expect(await tab.locator('[data-choice]').count()).toBe(2);
       await tab.locator('[data-choice="github-202"]').click();
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Use this account' }).click();
       await tab.waitForSelector('[data-github-linked]');
       expect(await tab.innerText('[data-github-saved]')).toContain('Ferrets here push as @sam-at-work.');
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Next' }).click();
       await tab.waitForSelector('[data-create-step="defaults"]');
       await tab.waitForSelector('[data-defaults-adopt]');
@@ -121,6 +126,8 @@ describe('create a project', () => {
         '/home/sam/.ferretry-worktrees/11111111-1111-4111-8111-111111111111/',
       );
       expect(await tab.locator('[data-stray]').count()).toBe(3);
+      // Tabbing through Defaults never lands a control fully under the stuck footer (the dialog's body keeps room for it).
+      expect(await hiddenFocusStops(tab), 'no focused control is hidden under the footer').toEqual([]);
       // The runtime dropdown: the machine's default first, what cannot start greyed with the daemon's reason.
       await tab.locator('[data-defaults-runtime] button').first().click();
       await tab.waitForSelector('[role="option"]');
@@ -129,6 +136,7 @@ describe('create a project', () => {
       await tab.locator('[role="option"]', { hasText: 'claude-zai-glm' }).first().click();
       await tab.getByRole('button', { name: 'Adopt 2 worktrees' }).click();
       await tab.waitForSelector('[data-stray="done"]');
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Next' }).click();
       await tab.waitForSelector('[data-create-step="done"]');
       expect(await tab.innerText('[data-done-runtime]')).toContain('claude-zai-glm');

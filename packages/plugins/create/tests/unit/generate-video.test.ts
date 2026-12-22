@@ -8,6 +8,11 @@ import { SPEND_LEDGER, VIDEO_JOBS } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { dayOf } from '../../daemon/lib/spend.ts';
 
+/** Turns of the event loop: queued work runs, nothing waits on a clock. */
+const turns = async (count = 100): Promise<void> => {
+  for (let at = 0; at < count; at += 1) await new Promise<void>(resolve => setImmediate(resolve));
+};
+
 const FAL_KEY = 'fal-test-key-0123456789';
 const MP4 = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 1, 2, 3, 4]);
 const CDN = 'https://v3b.fal.media/files/b/lion/output.mp4';
@@ -497,11 +502,11 @@ describe('generation_status: checking is free; the clip is fetched once it is ma
     w.fake.cdnGate = new Promise<void>(resolve => (open = resolve));
     w.fake.finish('req-1');
     const downloading = status(w, first);
-    await Bun.sleep(50);
+    await turns();
     // Another job is checked while the first clip is still coming down.
-    const other = await Promise.race([status(w, second), Bun.sleep(500).then(() => 'blocked' as const)]);
+    const other = await Promise.race([status(w, second), turns(300).then(() => 'blocked' as const)]);
     // The same job asked meanwhile is told it is being fetched, and fetches nothing.
-    const again = await Promise.race([status(w, first), Bun.sleep(500).then(() => 'blocked' as const)]);
+    const again = await Promise.race([status(w, first), turns(300).then(() => 'blocked' as const)]);
     open();
     const done = await downloading;
     expect(other).not.toBe('blocked');
@@ -538,7 +543,7 @@ describe('generation_status: checking is free; the clip is fetched once it is ma
     let open!: () => void;
     w.fake.cdnGate = new Promise<void>(resolve => (open = resolve));
     const asked = jobs.map(job => status(w, job));
-    await Bun.sleep(200);
+    await turns();
     // Two are coming down; two more wait for a place; two were turned away at once.
     expect(w.fake.to('v3b.fal.media')).toHaveLength(2);
     open();

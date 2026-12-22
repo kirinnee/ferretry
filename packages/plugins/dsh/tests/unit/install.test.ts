@@ -510,8 +510,14 @@ describe('a pointer publish that fails AFTER the rename (review round 2, finding
 });
 
 describe('two installs on the same root (review round 2, finding 2)', () => {
-  const settle = async (promise: Promise<unknown>, ms: number) =>
-    await Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))]);
+  /** Lets `promise` finish if it can within `turns` turns of the event loop (queued work runs; no clock). */
+  const settle = async (promise: Promise<unknown>, turns: number) =>
+    await Promise.race([
+      promise,
+      (async () => {
+        for (let at = 0; at < turns; at += 1) await new Promise<void>(resolve => setImmediate(resolve));
+      })(),
+    ]);
 
   test('B publishes and sweeps while A is paused at its sweep: nothing of the one in use is removed, and both report honestly', async () => {
     let release = () => {};
@@ -529,7 +535,7 @@ describe('two installs on the same root (review round 2, finding 2)', () => {
     await atSweep;
     const b = install(w);
     // Serialised, B cannot finish until A is released; unserialised, it finishes (publish and sweep) right now.
-    await settle(b, 100);
+    await settle(b, 200);
     release();
     const [first, second] = await Promise.all([a, b]);
     expect(first.installed).toBe(true);
@@ -557,7 +563,7 @@ describe('two installs on the same root (review round 2, finding 2)', () => {
     const originalFirst = first.kernel.fetch.request;
     first.kernel.fetch.request = async (url: string) => {
       events.push('first:start');
-      await new Promise(resolve => setTimeout(resolve, 30));
+      await new Promise(resolve => setImmediate(resolve));
       events.push('first:end');
       return await originalFirst(url);
     };

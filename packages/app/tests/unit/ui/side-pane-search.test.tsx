@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createRef } from 'react';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { SidePaneSearch } from '../../../src/ui/side-pane-search.tsx';
 import { interact, mount, pressKey } from '../../support/dom.ts';
 
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Moves the page clock: a debounce runs out with no real wait. */
+const sleep = async (ms: number): Promise<void> => clock.advance(ms);
 
 /** Short enough to keep the suite quick, long enough to observe coalescing. */
 const DEBOUNCE = 20;

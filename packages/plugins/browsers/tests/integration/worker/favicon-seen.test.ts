@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { BUFFER_LIMITS, READS_MAX, SEEN_ICONS_MAX, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
-import { FAVICON_MAX_BYTES } from '../../../daemon/worker/favicon.ts';
+import { FAVICON_MAX_BYTES, FAVICON_SVG_MAX_BYTES } from '../../../daemon/worker/favicon.ts';
 
 type Handler = (params: never) => void;
 
@@ -80,7 +80,9 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     const { seen, sent } = await attached({ loader: 'L9' });
     expect(sent.map(call => call.method)).toEqual(['Page.enable', 'Network.enable', 'Page.getFrameTree']);
     expect(sent[1]?.params).toEqual(BUFFER_LIMITS);
-    expect(BUFFER_LIMITS.maxResourceBufferSize).toBeLessThanOrEqual(16 * 1024);
+    // Room for the biggest SVG that is ever drawn, and not much more.
+    expect(BUFFER_LIMITS.maxResourceBufferSize).toBeGreaterThanOrEqual(FAVICON_SVG_MAX_BYTES);
+    expect(BUFFER_LIMITS.maxResourceBufferSize).toBeLessThanOrEqual(2 * FAVICON_SVG_MAX_BYTES);
     expect(seen.loaderId()).toBe('L9');
   });
 
@@ -88,7 +90,7 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     const { seen, fire, bodiesAsked } = await attached();
     icon(fire, 'r1', 'https://site.test/a.png');
     const found = await seen.read('https://site.test/a.png#frag', 'L1');
-    expect(found).toEqual({ bytes: Uint8Array.from([1, 2, 3]), tooLarge: false });
+    expect(found).toEqual({ bytes: Uint8Array.from([1, 2, 3]), tooLarge: false, mime: 'image/png' });
     expect(bodiesAsked()).toEqual(['r1']);
     // Kept: asking again does not ask Chrome again.
     await seen.read('https://site.test/a.png', 'L1');
@@ -142,26 +144,27 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     expect(bodiesAsked()).toEqual([]);
   });
 
-  it('refuses a response over 8 KiB decoded without ever asking for its body, however small it was on the wire', async () => {
+  it('refuses a response over 32 KiB decoded without ever asking for its body, however small it was on the wire', async () => {
     const { seen, fire, bodiesAsked } = await attached();
-    icon(fire, 'big', 'https://site.test/big.png', { chunks: [4000, 4000, 400] });
+    icon(fire, 'big', 'https://site.test/big.png', { chunks: [16_000, 16_000, 800] });
     expect(await seen.read('https://site.test/big.png', 'L1')).toEqual({ bytes: new Uint8Array(), tooLarge: true });
     expect(FAVICON_MAX_BYTES).toBe(8 * 1024);
+    expect(FAVICON_SVG_MAX_BYTES).toBe(32 * 1024);
     // Even before it finished: the count alone refuses it.
-    icon(fire, 'huge', 'https://site.test/huge.png', { chunks: [FAVICON_MAX_BYTES + 1], finish: false });
+    icon(fire, 'huge', 'https://site.test/huge.png', { chunks: [FAVICON_SVG_MAX_BYTES + 1], finish: false });
     expect(await seen.read('https://site.test/huge.png', 'L1')).toEqual({ bytes: new Uint8Array(), tooLarge: true });
     expect(bodiesAsked()).toEqual([]);
   });
 
   it('refuses a body that is over the cap although little was counted for it, before decoding it', async () => {
-    const big = Buffer.alloc(FAVICON_MAX_BYTES + 1, 1);
+    const big = Buffer.alloc(FAVICON_SVG_MAX_BYTES + 1, 1);
     const { seen, fire } = await attached({
       body: async () => ({ body: big.toString('base64'), base64Encoded: true }),
     });
     icon(fire, 'r1', 'https://site.test/a.png', { chunks: [3] });
     expect(await seen.read('https://site.test/a.png', 'L1')).toEqual({ bytes: new Uint8Array(), tooLarge: true });
     const text = await attached({
-      body: async () => ({ body: 'x'.repeat(FAVICON_MAX_BYTES + 1), base64Encoded: false }),
+      body: async () => ({ body: 'x'.repeat(FAVICON_SVG_MAX_BYTES + 1), base64Encoded: false }),
     });
     icon(text.fire, 'r2', 'https://site.test/b.svg', { chunks: [3] });
     expect(await text.seen.read('https://site.test/b.svg', 'L1')).toEqual({ bytes: new Uint8Array(), tooLarge: true });
@@ -190,13 +193,27 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     expect(bodiesAsked()).toEqual([]);
   });
 
-  it('reads a text body too (an SVG is handed to the byte checks, which refuse it)', async () => {
+  it('reads a text body too, with the type Chrome reported (an SVG is told apart by that and its bytes, never drawn here)', async () => {
     const { seen, fire } = await attached({ body: async () => ({ body: '<svg/>', base64Encoded: false }) });
     icon(fire, 'r1', 'https://site.test/a.svg', { mime: 'image/svg+xml' });
     expect(await seen.read('https://site.test/a.svg', 'L1')).toEqual({
       bytes: new TextEncoder().encode('<svg/>'),
       tooLarge: false,
+      mime: 'image/svg+xml',
     });
+  });
+
+  it('keeps an SVG between 8 and 32 KiB (a raster over 8 KiB is refused later, by the byte checks)', async () => {
+    const body = `<svg>${' '.repeat(FAVICON_MAX_BYTES + 100)}</svg>`;
+    const { seen, fire } = await attached({ body: async () => ({ body, base64Encoded: false }) });
+    icon(fire, 'r1', 'https://site.test/a.svg', {
+      mime: 'image/svg+xml; charset=utf-8',
+      chunks: [FAVICON_MAX_BYTES + 100],
+    });
+    const read = await seen.read('https://site.test/a.svg', 'L1');
+    expect(read?.tooLarge).toBe(false);
+    expect(read?.bytes.length).toBe(body.length);
+    expect(read?.mime).toBe('image/svg+xml');
   });
 
   it('discards a read that a navigation interrupted, and keeps nothing of it', async () => {

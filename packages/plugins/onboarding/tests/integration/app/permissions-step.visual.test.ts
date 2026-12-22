@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium, pageSettled } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -82,6 +82,7 @@ it('Next writes only permissionMode: choosing "Ask me" sets Auto mode in both fi
     expect(await writes(tab), 'nothing is written before Next').toEqual([]);
     await tab.locator('[data-permissions-defaults] label', { hasText: 'Ask me before risky actions' }).click();
     expect(await writes(tab), 'choosing writes nothing either').toEqual([]);
+    await pageSettled(tab);
     await tab.locator('[data-step-next]').click();
     await tab.waitForFunction(() => (window as unknown as { __writes: unknown[] }).__writes.length === 2);
     expect(await writes(tab)).toEqual([

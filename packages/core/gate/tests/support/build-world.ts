@@ -46,6 +46,8 @@ export interface FakeKernelOptions {
   readonly rawConfig?: string;
   /** The kernel's REAL config writer, over a real config service; replaces the `rawConfig` stand-in. */
   readonly writer?: ConfigFilesWriter;
+  /** The kernel's REAL config service: Gate reads, watches and writes `gate.yaml` through it; replaces `config` and `writer`. */
+  readonly realFiles?: kernelConfig.ConfigFiles;
   /** What the kernel's config writer answers a write; left out, `written`. */
   readonly writeOutcome?: ConfigWriteOutcome;
   /** Secret files present before boot (path → text). */
@@ -111,26 +113,27 @@ export function boot(options: FakeKernelOptions = {}) {
     const read = text === undefined ? undefined : readConfigText(text);
     return read?.ok === true ? read.read.value : undefined;
   };
-  const configFiles = options.writer ?? {
-    declarations: () => [{ plugin: 'gate', def: manifest.data?.config?.[0] }],
-    read: async () => ({
-      path: 'gate.yaml',
-      exists: options.rawConfig !== undefined,
-      text: options.rawConfig,
-      etag: 'e1',
-      status: options.fileState ?? absent,
-      ...(options.rawConfig === undefined ? {} : { written: writtenOf(options.rawConfig) }),
-    }),
-    write: async (target: ConfigTarget, edit: ConfigEdit, writeOptions: unknown): Promise<ConfigWriteOutcome> => {
-      configWrites.push({ target, edit, options: writeOptions });
-      if (options.applyWrites === true && typeof edit !== 'string' && live !== undefined && live !== 'throws') {
-        live = { ...live, ...(edit.patch as Partial<GateConfig>) };
-        for (const listener of watchers) listener();
-      }
-      return options.writeOutcome ?? { kind: 'written', etag: 'e2', loosened: [] };
-    },
-  };
-  const config = {
+  const configFiles = options.realFiles?.writer() ??
+    options.writer ?? {
+      declarations: () => [{ plugin: 'gate', def: manifest.data?.config?.[0] }],
+      read: async () => ({
+        path: 'gate.yaml',
+        exists: options.rawConfig !== undefined,
+        text: options.rawConfig,
+        etag: 'e1',
+        status: options.fileState ?? absent,
+        ...(options.rawConfig === undefined ? {} : { written: writtenOf(options.rawConfig) }),
+      }),
+      write: async (target: ConfigTarget, edit: ConfigEdit, writeOptions: unknown): Promise<ConfigWriteOutcome> => {
+        configWrites.push({ target, edit, options: writeOptions });
+        if (options.applyWrites === true && typeof edit !== 'string' && live !== undefined && live !== 'throws') {
+          live = { ...live, ...(edit.patch as Partial<GateConfig>) };
+          for (const listener of watchers) listener();
+        }
+        return options.writeOutcome ?? { kind: 'written', etag: 'e2', loosened: [] };
+      },
+    };
+  const config = options.realFiles?.port('gate') ?? {
     file: () => {
       if (live === 'throws') throw new Error('gate.yaml cannot be read');
       return live;
@@ -224,10 +227,13 @@ const routeOf = (key: string): ScopedRoute => {
 export async function dispatch(
   built: ReturnType<typeof boot>,
   key: string,
-  init: { bearer?: string; body?: unknown; arrival?: ApiRequest['arrival'] },
+  init: { bearer?: string; body?: unknown; arrival?: ApiRequest['arrival']; from?: ApiRequest },
 ): Promise<ApiResponse> {
   const route = routeOf(key);
-  const request = call(route.method, route.path, init);
+  const request: ApiRequest =
+    init.from === undefined
+      ? call(route.method, route.path, init)
+      : { ...init.from, method: route.method, path: route.path, text: async () => JSON.stringify(init.body) };
   const decision = built.half.provides.admission.admit({
     table: 'route',
     descriptor: route,

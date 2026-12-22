@@ -33,7 +33,7 @@ export async function formKeyOnly(
   written: (write: () => Promise<void>) => Promise<Result<void, HarnessKeyOnlyFailure>>,
 ): Promise<Result<void, HarnessKeyOnlyFailure>> {
   // The caller may retain and mutate its object while this request waits for the lane.
-  const { launch, confirm, refuseOverPrompt } = only;
+  const { launch, confirm, refuseOverPrompt, last } = only;
   return await guard.exclusive(ferret, async () => {
     if (!FORM_KEYS.includes(key) || typeof confirm !== 'function')
       return err({
@@ -61,9 +61,14 @@ export async function formKeyOnly(
     if (!answer || !Number.isFinite(began) || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 2_000)
       return err({ refused: 'confirmation_declined', reason: 'the key was called off when it was checked again' });
     if (!live()) return err({ refused: 'launch_changed', reason: 'this ferret is no longer in that live launch' });
+    // The runner is handed the caller's synchronous last look, to run right before it sends (after its own reads).
+    const options = {
+      ...(refuseOverPrompt === true ? { refuseOverPrompt } : {}),
+      ...(typeof last === 'function' ? { last } : {}),
+    };
     return await written(() =>
-      refuseOverPrompt === true
-        ? press(launch as RunnerHandle, key, ferret, { refuseOverPrompt })
+      refuseOverPrompt === true || typeof last === 'function'
+        ? press(launch as RunnerHandle, key, ferret, options)
         : press(launch as RunnerHandle, key, ferret),
     );
   });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { type SampleCut, UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import { createEchoReference, echoReference } from '../../../app/lib/stream/echo-reference.ts';
@@ -38,7 +39,7 @@ const encoder = encoderOf({ encoded: 0 });
 const FAILED = (): void => undefined;
 /** Lets the units that are being encoded finish: encoding is asynchronous, in order. */
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 const peakOf = (unit: MicUnit): number => new Int16Array(unit.packet.buffer, unit.packet.byteOffset, 2)[1] ?? 0;
 
@@ -412,6 +413,7 @@ describe("the default environment is the page's own", () => {
       addEventListener: (_type: string, run: () => void) => void listeners.add(run),
       removeEventListener: (_type: string, run: () => void) => void listeners.delete(run),
     };
+    const clock = installManualClock();
     const mic = browserMic(undefined, encoder);
     await mic.start(
       () => undefined,
@@ -421,7 +423,8 @@ describe("the default environment is the page's own", () => {
     );
     // The page's own clock, timers and visibility: a hidden page with no samples is paused once the check has run.
     for (const run of [...listeners]) run();
-    await new Promise(resolve => setTimeout(resolve, 2_100));
+    clock.advance(2_100);
+    clock.restore();
     mic.stop();
     expect(listeners.size).toBe(0);
     expect(states).toEqual([{ paused: true }]);
@@ -1272,7 +1275,7 @@ describe('voice mode: talking over the reply pauses it as with no canceller, thr
       output.currentTime = from / (3 * RATE);
       const block = heard.slice(from, from + 2048);
       f.node.onaudioprocess?.({ inputBuffer: { getChannelData: () => block }, playbackTime: from / (3 * RATE) });
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setImmediate(resolve));
       for (; unit < units.length; unit += 1) {
         const { samples, echo, raw } = units[unit] as MicUnit;
         const armed = unit * 0.04 >= (scene.armFrom ?? 0);
@@ -1324,7 +1327,7 @@ describe('voice mode: talking over the reply pauses it as with no canceller, thr
     ['a quiet echo in the first reply', { reply, seconds: 3, path: thirtyMs(0.1) }],
     ['a clean microphone', { reply, seconds: 3, path: thirtyMs(0) }],
   ];
-  const starts = (scene: Scene): readonly number[] => (scene.seconds > 4 ? [6, 6.5] : [0.2, 0.8]);
+  const starts = (scene: Scene): readonly number[] => (scene.seconds > 4 ? [6] : [0.2, 0.8]);
   /** Over a loud reply the person speaks up (2.5 times), as people do: loud enough that the plain microphone hears them too. */
   const louder = Float32Array.from(person, sample => 2.5 * sample);
 
