@@ -38,13 +38,15 @@ export const previousCall = (fold: FerretFold, id: string | undefined): CallCont
 type Figures = Pick<
   TurnDraft,
   'calls' | 'inCache' | 'inNew' | 'out' | 'costMicros' | 'parts' | 'unpricedCalls' | 'costWhy' | 'priceReasons'
->;
+> & { inWrite?: number };
 
 function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
   if (call.history || call.uncertain) return;
   figures.calls += sign;
   figures.inCache += sign * call.cacheRead;
   figures.inNew += sign * (call.input + call.cacheWrite);
+  // Only a fold that has counted the writes from its start keeps counting them; one kept before the field stays unknown.
+  if (figures.inWrite !== undefined) figures.inWrite += sign * call.cacheWrite;
   figures.out += sign * call.output;
   figures.costMicros += sign * (call.costMicros ?? 0);
   if (call.parts !== undefined) {
