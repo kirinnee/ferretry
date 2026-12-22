@@ -26,7 +26,7 @@ export interface RunRecord {
 }
 
 /** What one tool's runs add up to. */
-export interface ToolStat {
+interface ToolStat {
   calls: number;
   failed: number;
   endUnknown: number;
@@ -55,7 +55,7 @@ export interface RunsFold {
 export const emptyRuns = (): RunsFold => ({ slow: [], long: [], floor: 0, tools: new Map(), other: 0, waited: 0 });
 
 export const MAX_TOOLS = 120;
-export const LONG_SHELL = 1_000;
+const LONG_SHELL = 1_000;
 const BUCKET_RATIO = 1.2;
 const LOG_RATIO = Math.log(BUCKET_RATIO);
 const HEAVIEST_EACH = 25;

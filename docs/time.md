@@ -103,8 +103,8 @@ of them.
 ferret were slow or heavy. The row, the reach (a ferret reads its own lineage only) and the read limits are Time's. **The
 caller's reach is checked before the call meter is asked**: the meter's port does not check who asks.
 
-- **A call is a run**, by the ONE rule Command cost and Time both call (`daemon/lib/run-rule.ts`; `command-agree.test.ts` holds the two
-  folds to it, and it is a guarantee of the rule, not of a replay: the one run rule is what keeps the two counting alike, and a story for each of its cases is a test): a command left running is
+- **A call is a run**, by the ONE rule Command cost and Time both call (`daemon/lib/run-rule.ts`; `command-agree.test.ts` runs the same
+  stories through both folds and wants the same runs, failures and times, so they cannot drift apart without a test going red): a command left running is
   ONE run however many handles it holds, from its call to the first report that it ended (its whole run, never only the call that
   started it); asking it for more output is no run; a call that only asks a person is none. A run whose end nobody recorded is
   counted (`endUnknown`) and never timed. A tool's group word is Command cost's.

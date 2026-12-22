@@ -13,9 +13,11 @@ import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { fakeClient, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import type { CallRow } from '../../../contract/index.ts';
+import { pageClock } from './support/page-clock.ts';
 import { RUNS, timeCalls } from './support/time-calls.ts';
 
-const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const clock = pageClock();
+const pause = (ms: number) => clock.wait(ms);
 const choose = async (container: HTMLElement, word: string) =>
   interact(() =>
     (

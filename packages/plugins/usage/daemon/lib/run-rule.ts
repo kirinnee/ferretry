@@ -10,7 +10,7 @@
  *  - handles left over (and no error) start the call's run, which goes on beside (`opens`);
  *  - otherwise the run ended with this result (`ends`).
  */
-export type OwnRun = 'ends' | 'opens' | 'goes-on';
+type OwnRun = 'ends' | 'opens' | 'goes-on';
 
 export interface OwnRunOutcome {
   readonly run: OwnRun;
