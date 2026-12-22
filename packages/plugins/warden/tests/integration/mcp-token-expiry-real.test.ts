@@ -1,11 +1,12 @@
 import { expect } from 'bun:test';
 import { fetch } from 'bun';
 import { mcpWrapperUrl } from '@ferretry/plugin-mcp/contract';
-import { ProofWrapperLauncher, proofUpstream } from '../../../support/mcp-wrapper.ts';
-import { wardenAsks } from '../../../support/asks.ts';
-import { expectOwnerHeard, none, OwnerSink } from '../owner-sink.ts';
-import { proofScenario, proofTest } from '../proof-kit.ts';
+import { ProofWrapperLauncher, proofUpstream } from '../support/mcp-wrapper.ts';
+import { wardenAsks } from '../support/asks.ts';
+import { expectOwnerHeard, none, OwnerSink } from '../unit/proof/owner-sink.ts';
+import { proofScenario, proofTest } from '../unit/proof/proof-kit.ts';
 
+/** Case limits-11 of the Warden proof registry, run against a real wrapper child and real servers: the unit tier starts neither. */
 proofScenario('limits-11', 'MCP token expires', () => {
   proofTest(
     'should keep calling through the same real wrapper after the provider expires its token, with no owner ask',

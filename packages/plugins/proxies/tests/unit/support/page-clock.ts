@@ -6,7 +6,7 @@ const STEP_MS = 50;
 const TURNS = 2;
 
 /** A turn of the event loop: every promise already queued runs before it resolves, and it costs next to nothing. */
-export const nextTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+const nextTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 /**
  * A suite's page clock: the page's timers, `Date.now` and `performance.now` are a manual clock for every test in the
