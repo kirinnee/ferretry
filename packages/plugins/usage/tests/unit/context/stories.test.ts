@@ -394,6 +394,7 @@ test('the old code and the new give the same answers over random stories, and a 
 
 test('folding spans gives the same spans as before, over random timelines', () => {
   const rand = random(7);
+  const golden = createHash('sha256');
   const kinds = ['model', 'command', 'build', 'idle', 'you', 'ci'] as const;
   for (let round = 0; round < 400; round += 1) {
     let at = 0;
@@ -414,8 +415,10 @@ test('folding spans gives the same spans as before, over random timelines', () =
     const cap = 1 + Math.floor(rand() * 400);
     const keepLast = rand() < 0.5;
     const strict = rand() < 0.5;
+    if (round < 40) golden.update(JSON.stringify(oldFoldSpans(spans, minWidth, cap, keepLast, strict)));
     expect(JSON.stringify(foldSpans(spans, minWidth, cap, keepLast, strict))).toBe(
       JSON.stringify(oldFoldSpans(spans, minWidth, cap, keepLast, strict)),
     );
   }
+  console.log(`spans digest ${golden.digest('hex').slice(0, 16)}`);
 });
