@@ -14,6 +14,7 @@
  */
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
 import { terminalLine } from '../contract/terminal-line.ts';
+import { outputIsTerminal, visibleControls, visibleJson } from '../contract/visible-controls.ts';
 import type { CliContext, VerbHandler, VerbInvocation } from './implement.ts';
 import type { Manifest, VerbOptionDecl } from './types.ts';
 
@@ -253,15 +254,20 @@ export function configItemVerbs(spec: ConfigItemSpec): ConfigItemVerbs {
       const view = await read(name);
       if (!view.exists)
         return refuse(`There is no ${spec.noun} ${name}. See them all with \`${bin} ${spec.verbPrefix} ls\`.`);
-      if (on(invocation, 'json')) say(JSON.stringify(view, null, 2));
-      else
+      // At a TERMINAL a control character in the file is shown, not obeyed (the same function as `fy config show`); a pipe gets the bytes.
+      const atTerminal = outputIsTerminal(io);
+      const words = atTerminal ? visibleControls : (text: string): string => text;
+      if (on(invocation, 'json')) {
+        const json = JSON.stringify(view, null, 2);
+        say(atTerminal ? visibleJson(json) : json);
+      } else
         say(
           [
-            `${view.path} (${view.state ?? 'ok'})`,
-            `etag: ${view.etag}`,
-            ...(view.issues ?? []).map(issueLine),
+            `${words(view.path)} (${view.state ?? 'ok'})`,
+            `etag: ${words(view.etag)}`,
+            ...(view.issues ?? []).map(issue => words(issueLine(issue))),
             '',
-            view.text,
+            words(view.text),
           ].join('\n'),
         );
       return OK;

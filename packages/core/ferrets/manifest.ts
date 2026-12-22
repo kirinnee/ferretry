@@ -151,7 +151,7 @@ export default definePlugin({
   // `git`: the file browser's status, listing and diff, and the managed worktrees (today's Git runner).
   // `imports` (read-only): the repository worktree list of a REGISTERED project reads the folders that project's own record names.
   permissions: {
-    roots: ['worktrees', 'work', 'harness-history', 'sessions', 'imports'],
+    roots: ['worktrees', 'scratch', 'work', 'harness-history', 'sessions', 'imports'],
     spawn: ['git', 'ps', 'sysctl'],
     readOnlySpawn: WORKTREE_GIT_READS,
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).

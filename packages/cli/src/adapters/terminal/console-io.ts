@@ -35,6 +35,10 @@ export class ConsoleIo implements TerminalIo {
     return Boolean(process.stdin.isTTY);
   }
 
+  get stdoutIsTty(): boolean {
+    return Boolean(process.stdout.isTTY);
+  }
+
   get isTty(): boolean {
     return Boolean(process.stdin.isTTY && process.stdout.isTTY);
   }
