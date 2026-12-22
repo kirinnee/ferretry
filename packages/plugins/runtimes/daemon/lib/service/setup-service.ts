@@ -143,7 +143,12 @@ import {
 } from './catalog-service.ts';
 import { harnessFactsOf } from './harness-facts.ts';
 import { assertMayFileSecrets, reusableSecrets, secretSentences, uniqueByName } from './setup-secrets.ts';
-import { type ToolInstallOutcome, type ToolInstallPreview, ToolInstallRefusal } from './tool-install.ts';
+import {
+  type ToolInstallOutcome,
+  type ToolInstallPreview,
+  type ToolInstallProgress,
+  ToolInstallRefusal,
+} from './tool-install.ts';
 import { toolOutcomeOnWire } from './tool-install-wire.ts';
 import { importLoginEnvs, type LoginEnvPlan, loginEnvPlanOf, tickedEnvOf } from './setup-login-env.ts';
 
@@ -255,7 +260,10 @@ export interface FleetSetupServiceDeps {
     install(
       request: ToolInstallRequest,
       governance: CallerGovernance | undefined,
+      onProgress?: (step: ToolInstallProgress) => void,
     ): Promise<readonly ToolInstallOutcome[]>;
+    /** Runs work holding the one install lock. */
+    exclusive<T>(work: () => Promise<T>): Promise<T>;
   };
   /** The secret store's management side: names in, values in, never a value out. */
   readonly secrets: {
@@ -438,10 +446,21 @@ export class FleetSetupService {
   async installTools(
     request: ToolInstallRequest,
     governance: CallerGovernance | undefined,
+    onProgress?: (step: ToolInstallProgress) => void,
   ): Promise<ToolInstallResult> {
-    let outcomes: readonly ToolInstallOutcome[];
+    const outcomes = await this.#asSetupRefusal(() => this.deps.tools.install(request, governance, onProgress));
+    return { outcomes: outcomes.map(toolOutcomeOnWire) };
+  }
+
+  /** Runs `work` holding the one install lock (the one `installTools` takes), refused as `fleet_setup_busy` while an install runs. */
+  async exclusively<T>(work: () => Promise<T>): Promise<T> {
+    return await this.#asSetupRefusal(() => this.deps.tools.exclusive(work));
+  }
+
+  /** The installer's own refusals, in this surface's codes. */
+  async #asSetupRefusal<T>(run: () => Promise<T>): Promise<T> {
     try {
-      outcomes = await this.deps.tools.install(request, governance);
+      return await run();
     } catch (error) {
       if (!(error instanceof ToolInstallRefusal)) throw error;
       const code: SetupRefusalCode =
@@ -452,7 +471,6 @@ export class FleetSetupService {
             : 'fleet_setup_refused';
       throw new FleetSetupRefusal(code, error.message);
     }
-    return { outcomes: outcomes.map(toolOutcomeOnWire) };
   }
 
   // ── Export ─────────────────────────────────────────────────────────────────────────────────────
