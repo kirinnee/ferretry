@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { type LaunchSpec, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor, state } from '@ferretry/kernel/host';
-import { harnessTranscriptRoots } from '../../../../core/kernel/host/hosted/adapters/real.ts';
+import { ownTranscriptRoots } from '../../../../core/kernel/host/hosted/adapters/real.ts';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import { CODEX_AGENT_HOMES, CODEX_HISTORY_ENTRIES, CODEX_HISTORY_POOL, CODEX_ROLLOUTS } from '../../contract/index.ts';
@@ -168,7 +168,7 @@ describe('Codex rollouts through the shared pool', () => {
     // The Tail host (the chat and voice read from it) may open the very file the roster names, and nothing else of the pool.
     const stamp = await w.rollouts.stamp('f1' as FerretId);
     const readable = (file: string): boolean =>
-      harnessTranscriptRoots(join(w.owner, '..'), w.home).some(root => file.startsWith(`${root}/`));
+      ownTranscriptRoots(join(w.owner, '..'), w.home).some(root => file.startsWith(`${root}/`));
     expect(readable(stamp?.file ?? '')).toBe(true);
     expect(readable(w.pool('history.jsonl'))).toBe(false);
   });

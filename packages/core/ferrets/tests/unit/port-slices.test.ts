@@ -150,6 +150,7 @@ interface FerretsApiAtBase {
   readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
   readonly tailProcess?: TailApi['tailProcess'];
+  readonly tailHost?: TailApi['tailHost'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }
 
