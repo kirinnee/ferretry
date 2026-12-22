@@ -193,10 +193,16 @@ export function FlameChart(props: FlameChartProps) {
 
   const zoomTo = useCallback(
     (next: ZoomTarget | undefined): void => {
-      if (next === undefined) return onZoom(undefined);
+      if (next === undefined) {
+        onZoom(undefined);
+        return;
+      }
       // never thinner than the finest view a read can answer
       const span = next.view.hi - next.view.lo;
-      if (span >= minSpan) return onZoom(next);
+      if (span >= minSpan) {
+        onZoom(next);
+        return;
+      }
       const middle = (next.view.lo + next.view.hi) / 2;
       onZoom({ ...next, view: { lo: middle - minSpan / 2, hi: middle + minSpan / 2 } });
     },
@@ -376,6 +382,7 @@ export function FlameChart(props: FlameChartProps) {
         {down ? 'Left to right' : 'Top to bottom'}: {tree.levels.join(', ')}.
       </p>
       <div className="fy-fl-box">
+        {/* biome-ignore lint/a11y/useSemanticElements: the chart is an <svg>; a fieldset cannot hold one's bars, so the group role names it */}
         <svg
           aria-label={title}
           height={chartH}
@@ -411,6 +418,7 @@ export function FlameChart(props: FlameChartProps) {
               : labelFor(frame, down ? columnW : place.w, failed);
             const room = down ? place.h >= 14 : place.h >= 14;
             return (
+              // biome-ignore lint/a11y/useSemanticElements: a bar is a <g> inside the chart's <svg>; SVG has no <button>, so it takes the role, a tab stop, and Enter and Space (onKeyDown)
               <g
                 aria-label={
                   folded
@@ -488,6 +496,7 @@ export function FlameChart(props: FlameChartProps) {
                 dominantBaseline="central"
                 key={`n-${rect.id}`}
                 pointerEvents="none"
+                tabIndex={-1}
                 x={place.x + 5}
                 y={place.y + Math.min(place.h / 2, 13)}
               >

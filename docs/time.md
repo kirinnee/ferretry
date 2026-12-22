@@ -93,12 +93,18 @@ already sends reach the screen: no command line, no path, no message text.
   figure say "at least", and a command left out says "Short or unnamed stretches may still hold some of it." A kind frame is a sum of everything in it and
   is never "at least".
 - **Thin neighbours** (under 3 px, 12 px on a phone) are folded into one frame with a count, never dropped; a search that matches inside one lights
-  it. A tap or Enter zooms; **the zoom is held as what was tapped** (a frame's id, or the first and last id of a group, "N short bars"), with its way
+  it. A tap or Enter zooms; **the zoom is held as what was tapped** (a frame's id, or ALL the ids of a group, "N short bars"), with its way
   back made of the frames above it, so a child as wide as its parent is no step back and Escape goes to the nearest step that shows more. In order the
   zoom is also the Time window (the finer read keeps working); its ids are made of a span's true start and its way back from the whole read, so a
-  bar tapped in the whole picture is the same bar in the finer one, and a frame the window cut is told "in view", not "total". A zoom whose frame
-  has gone (its kind ticked off, its name poured into `other`) is no zoom: all of it is shown and said. The arrow keys walk the bars that are drawn
-  (a group is one stop). A jump from Calls or Longest waits switches to In order, lights the bar and takes the focus once.
+  bar tapped in the whole picture is the same bar in the finer one, and a frame the window cut is told "in view", not "total". A group is the bars
+  tapped while they all still sit together; when a live read puts another bar between them, or one has gone, the zoom is its parent's, never a blank
+  and never bars nobody tapped. A zoom whose frame has gone (its kind ticked off, its name poured into `other`) is no zoom: all of it is shown and
+  said. **"All" is always there while the view is a part of the whole** (also on an empty chart, which says "Everything in this part is left out."),
+  and Escape always goes one step back. A call's id is made of its turn and its own start, not of its run, so a call in the middle of a run keeps
+  its bar and its "in view / total" across a zoom. The arrow keys walk the bars that are drawn
+  (a group is one stop). A jump from Calls or Longest waits shows In order for that visit only (the remembered choice is not changed), lights the bar and takes
+  the focus once (the page keeps that, so a chart drawn again never takes it); a wait whose command is ticked off says "This one is left out by the
+  filter." and goes nowhere.
 - **Colours and words.** Neighbours along a level alternate shade; a small key names the colours present; a kind of work that does not fit its bar
   says its short word ("CI", "Sleep", "You"); something under half a second is "under 1 s", never "0 s". Failures are counted in In order only.
 - **Asking.** `breakdown` is requested only while Added up is chosen and its section is open (`useFoldDrawn`), never while the page is hidden.
