@@ -3,7 +3,7 @@ import type { TranslatorInput } from '../../../../contract/index.ts';
 import { createTailRuntime } from '../../../../daemon/lib/tail/runtime.ts';
 import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
 import { createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
-import { clock, ferret, sqliteDouble } from '../tail-log/support.ts';
+import { clock, ferret, logRows, sqliteDouble } from '../tail-log/support.ts';
 import { literalMasker } from './masking.ts';
 
 const subject = () => {
@@ -134,9 +134,9 @@ test('a protocol source that cannot be read is one gap row, and its cursor and o
   expect(said.ok && said.value.offset).toBe(0);
 });
 
-test('two incidents of the same source are two gap rows, and one incident said twice is one', async () => {
+test('two incidents of the same source are two gap rows, each anchored on the log’s head; a repeat whose row was never stored is stored once', async () => {
   const rig = subject();
-  const lost = (incident: number | undefined) =>
+  const lost = (incident: true | undefined) =>
     rig.runtime.ingest({
       input: {
         source: 'protocol',
@@ -145,14 +145,72 @@ test('two incidents of the same source are two gap rows, and one incident said t
         ...(incident === undefined ? {} : { incident }),
       },
     });
-  const first = await lost(1);
+  const first = await lost(true);
   expect(first.ok && first.value.stored).toBe(1);
-  const again = await lost(1);
-  expect(again.ok && again.value.stored).toBe(0);
-  const second = await lost(2);
+  // The first row moved the head up, so the next incident is a row of its own: nothing is refused and nothing is a duplicate.
+  const second = await lost(true);
   expect(second.ok && second.value.stored).toBe(1);
-  const third = await lost(3);
+  const third = await lost(true);
   expect(third.ok && third.value.stored).toBe(1);
+  expect(logRows(rig.db).filter(row => row.record_id.startsWith('gap:'))).toHaveLength(3);
+});
+
+test('a gap whose ingest failed was never stored, so the next incident takes the same head and stores it once', async () => {
+  const rig = subject();
+  const lost = () =>
+    rig.runtime.ingest({
+      input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' }, incident: true },
+    });
+  rig.db.fail.push({ kind: 'failed', message: 'invented disk refusal' });
+  expect((await lost()).ok).toBe(false);
+  const retried = await lost();
+  expect(retried.ok && retried.value.stored).toBe(1);
+  const again = await lost();
+  expect(again.ok && again.value.stored).toBe(1);
+  expect(logRows(rig.db).filter(row => row.record_id.startsWith('gap:'))).toHaveLength(2);
+});
+
+test('the log’s head, not a checkpoint entry, anchors the gap: with the whole protocol entry lost and the clock still, a restart’s incident is a new row', async () => {
+  const rig = subject();
+  const lost = (runtime: ReturnType<typeof createTailRuntime>) =>
+    runtime.ingest({
+      input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' }, incident: true, reader: '{"v":1}' },
+    });
+  expect((await lost(rig.runtime)).ok).toBe(true);
+  const head = await rig.reader.head(ferret('oak'));
+  if (!head.ok || head.value === undefined) throw new Error('missing checkpoint');
+  const restored = createTailRuntime({
+    ...rig.deps,
+    boot: 'next',
+    cursor: '{"version":1,"sources":{},"transcriptOffset":0}',
+    head: head.value.version,
+  });
+  expect(restored.reader('protocol')).toBeUndefined();
+  const second = await lost(restored);
+  expect(second.ok && second.value.stored).toBe(1);
+  expect(logRows(rig.db).filter(row => row.record_id.startsWith('gap:'))).toHaveLength(2);
+});
+
+test('a runtime with no head given still takes it from every append, and never reuses an id after a restart without it', async () => {
+  const rig = subject();
+  const lost = (runtime: ReturnType<typeof createTailRuntime>) =>
+    runtime.ingest({ input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' }, incident: true } });
+  expect((await lost(rig.runtime)).ok).toBe(true);
+  expect((await lost(rig.runtime)).ok).toBe(true);
+  expect(logRows(rig.db).filter(row => row.record_id.startsWith('gap:'))).toHaveLength(2);
+});
+
+test('the checkpoint keeps no incident mark: the runtime offers none, and an old checkpoint that holds one is read without it', async () => {
+  const rig = subject();
+  expect((rig.runtime as unknown as { incidents?: unknown }).incidents).toBeUndefined();
+  const old = JSON.stringify({
+    version: 1,
+    sources: { protocol: { offset: 0, cursor: 'c', reader: '{"v":1}', incidents: { epoch: 1, incident: 4 } } },
+    transcriptOffset: 0,
+  });
+  const restored = createTailRuntime({ ...rig.deps, cursor: old });
+  expect(restored.cursor('protocol')).toBe('c');
+  expect(restored.reader('protocol')).toBe('{"v":1}');
 });
 
 test('what the tap keeps beside a protocol cursor is saved with it, never given to the translator, kept when an input names none, and restored after a restart', async () => {
@@ -234,4 +292,30 @@ test('an input that does not ask for it keeps waiting for company: one checkpoin
       true,
     );
   expect(rig.db.posted.length).toBe(before);
+});
+
+test('a translator whose tool ids are already opaque keeps them as they are; any other translator’s are correlated', async () => {
+  for (const toolIds of ['opaque', undefined] as const) {
+    const rig = subject();
+    const translator = {
+      ...rig.deps.translator,
+      ...(toolIds === undefined ? {} : { toolIds }),
+      translate: () => ({
+        records: [{ recordId: 'call', kind: 'tool-call' as const, tool: { name: 'show', id: 'tool-7' } }],
+        registers: [],
+        proofs: [],
+        gaps: [],
+        cursor: 'position',
+        consumed: 0,
+      }),
+    };
+    const runtime = createTailRuntime({ ...rig.deps, translator });
+    expect((await runtime.ingest({ input: { source: 'protocol', events: [] } })).ok).toBe(true);
+    const body = rig.db.raw.query("SELECT CAST(body AS TEXT) AS body FROM tail_log WHERE record_id = 'call'").get() as {
+      body: string;
+    };
+    const id = (JSON.parse(body.body) as { tool: { id: string } }).tool.id;
+    if (toolIds === 'opaque') expect(id).toBe('tool-7');
+    else expect(id).not.toBe('tool-7');
+  }
 });

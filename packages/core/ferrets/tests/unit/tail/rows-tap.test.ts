@@ -22,8 +22,8 @@ import { decodeReader, encodeReader, opaque } from '../../../tail/lib/rows-state
 const LOST_ONE = {
   events: [],
   lost: { why: 'source-unreadable' },
-  incident: 1,
-  reader: encodeReader({ scan: {}, incident: 1, open: opaque(rowsTarget('db', 'ses_a')) }),
+  incident: true as const,
+  reader: encodeReader({ scan: {}, open: opaque(rowsTarget('db', 'ses_a')) }),
 };
 type Polled = Extract<PollRead, { ok: true }>;
 const row = (id: string): RawRow => ({ table: 'message', columns: { id } });
@@ -37,6 +37,8 @@ function source(name: string, log: string[]) {
     /** The position the next poll answers (what the forward read took last). */
     scan: {} as Scan,
     failure: undefined as RowsFailure | undefined,
+    /** What the poll answers when it had to step over rows (see `PollRead.skipped`). */
+    skipped: false,
     closed: 0,
     /** What a close answers: whether the thread that held the connection said it was let go. */
     released: true,
@@ -59,6 +61,7 @@ function source(name: string, log: string[]) {
         rows: state.rows,
         truncated: state.truncated.shift() ?? false,
         scan: state.scan,
+        ...(state.skipped ? { skipped: true as const } : {}),
         identity: state.identity,
       } satisfies Polled & { identity: string });
     },
@@ -96,7 +99,7 @@ function rig(
     cursor?: string;
     lost?: unknown;
     reader?: string;
-    incident?: number;
+    incident?: true;
     durable?: true;
   }[] = [];
   let held: string | undefined = 'held-cursor';
@@ -127,9 +130,7 @@ function rig(
         ingests.push({
           events: (input.input as { events: readonly unknown[] }).events,
           ...(reader === undefined ? {} : { reader }),
-          ...((input.input as { incident?: number }).incident === undefined
-            ? {}
-            : { incident: (input.input as { incident?: number }).incident }),
+          ...((input.input as { incident?: true }).incident === undefined ? {} : { incident: true as const }),
           ...((input.input as { lost?: unknown }).lost === undefined
             ? {}
             : { lost: (input.input as { lost?: unknown }).lost }),
@@ -209,7 +210,7 @@ describe('the rows tap', () => {
     expect(r.ingests).toEqual([
       {
         events: ['m1', 'm2'],
-        reader: encodeReader({ scan: {}, incident: 0, db: 'obj:1', session: 'ses_a' }),
+        reader: encodeReader({ scan: {}, db: 'obj:1', session: 'ses_a' }),
       },
     ]);
     expect(r.ingested()).toBe(1);
@@ -337,7 +338,6 @@ describe('the position belongs to ONE database and ONE session', () => {
   const saved = (extra: object = {}) =>
     encodeReader({
       scan: { messages: [9000, 'm9'] },
-      incident: 0,
       db: 'obj:1',
       session: 'ses_a',
       ...extra,
@@ -364,8 +364,8 @@ describe('the position belongs to ONE database and ONE session', () => {
     r.tap.poke();
     await r.tap.settled();
     const lost = r.ingests.find(ingest => ingest.lost !== undefined);
-    expect(lost).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident: 1 });
-    expect(decodeReader(lost?.reader)).toEqual({ scan: {}, incident: 1, session: 'ses_a' });
+    expect(lost).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident: true });
+    expect(decodeReader(lost?.reader)).toEqual({ scan: {}, session: 'ses_a' });
     // The old position is never used on the new database.
     expect(r.first().polls.map(poll => poll.scan)).toEqual([{ messages: [9000, 'm9'] }, {}]);
     expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ db: 'obj:2', session: 'ses_a' });
@@ -377,13 +377,13 @@ describe('the position belongs to ONE database and ONE session', () => {
     r.tap.poke();
     await r.tap.settled();
     const lost = r.ingests.find(ingest => ingest.lost !== undefined);
-    expect(lost).toMatchObject({ cursor: '', incident: 1 });
+    expect(lost).toMatchObject({ cursor: '', incident: true });
     expect(r.first().polls.map(poll => poll.scan)).toEqual([{}]);
     expect(r.first().polls[0]?.session).toBe('ses_a');
     expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ db: 'obj:1', session: 'ses_a' });
   });
 
-  test('a second rotation is a second gap row (its incident is the next number)', async () => {
+  test('a second rotation is a second gap row (each says it is a new incident; the log gives each its own id)', async () => {
     const r = rig({ saved: saved() });
     r.first().state.identity = 'obj:2';
     r.tap.poke();
@@ -391,7 +391,7 @@ describe('the position belongs to ONE database and ONE session', () => {
     r.first().state.identity = 'obj:3';
     r.first().state.version = 2;
     await r.advance(LOOK_MS);
-    expect(r.ingests.filter(ingest => ingest.lost !== undefined).map(ingest => ingest.incident)).toEqual([1, 2]);
+    expect(r.ingests.filter(ingest => ingest.lost !== undefined).map(ingest => ingest.incident)).toEqual([true, true]);
   });
 
   test('a log that does not take the rotation marker keeps the old position unused: the next look says it again, and never reads on', async () => {
@@ -415,16 +415,16 @@ describe('the position belongs to ONE database and ONE session', () => {
   });
 });
 
-describe('every incident has a number of its own', () => {
+describe('every incident is a new incident of its own', () => {
   const incidents = (r: ReturnType<typeof rig>) =>
     r.ingests.filter(ingest => ingest.lost !== undefined).map(ingest => ingest.incident);
 
-  test('fail, recover with an empty poll, fail again: two incidents, numbered 1 and 2', async () => {
+  test('fail, recover with an empty poll, fail again: two incidents, each asking for a row of its own', async () => {
     const r = rig();
     r.first().state.failure = 'unreadable';
     r.tap.poke();
     await r.tap.settled();
-    expect(incidents(r)).toEqual([1]);
+    expect(incidents(r)).toEqual([true]);
     // It recovers with a poll that finds no row at all.
     r.first().state.failure = undefined;
     await r.advance(LOOK_MS);
@@ -432,14 +432,14 @@ describe('every incident has a number of its own', () => {
     r.first().state.failure = 'unreadable';
     r.first().state.version = 2;
     await r.advance(LOOK_MS);
-    expect(incidents(r)).toEqual([1, 2]);
+    expect(incidents(r)).toEqual([true, true]);
     expect(r.ingests.at(-1)?.reader).toBe(
-      encodeReader({ scan: {}, incident: 2, open: opaque(rowsTarget('db', 'ses_a')), db: 'obj:1', session: 'ses_a' }),
+      encodeReader({ scan: {}, open: opaque(rowsTarget('db', 'ses_a')), db: 'obj:1', session: 'ses_a' }),
     );
   });
 
-  test('the same incident is said once, and the number is kept in the saved state, not in memory', async () => {
-    const r = rig({ saved: encodeReader({ scan: {}, incident: 7, open: opaque(rowsTarget('db', 'ses_a')) }) });
+  test('the same incident is said once, and that is kept in the saved state (the open marker), not in memory', async () => {
+    const r = rig({ saved: encodeReader({ scan: {}, open: opaque(rowsTarget('db', 'ses_a')) }) });
     r.first().state.failure = 'unreadable';
     r.tap.poke();
     await r.tap.settled();
@@ -448,22 +448,34 @@ describe('every incident has a number of its own', () => {
     expect(incidents(r)).toEqual([]);
     r.first().state.failure = undefined;
     await r.advance(LOOK_MS);
-    expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ incident: 7 });
+    expect(decodeReader(r.ingests.at(-1)?.reader).open).toBeUndefined();
     r.first().state.failure = 'unreadable';
     r.first().state.version = 3;
     await r.advance(LOOK_MS);
-    expect(incidents(r)).toEqual([8]);
+    expect(incidents(r)).toEqual([true]);
   });
 
-  test('a rotation is an incident too, and the number never goes back', async () => {
-    const r = rig({ saved: encodeReader({ scan: { messages: [1, 'a'] }, incident: 4 }) });
+  test('a rotation is an incident too', async () => {
+    const r = rig({ saved: encodeReader({ scan: { messages: [1, 'a'] } }) });
     r.tap.poke();
     await r.tap.settled();
     r.first().state.failure = 'replaced';
     await r.advance(LOOK_MS);
     r.first().state.failure = 'unreadable';
     await r.advance(LOOK_MS);
-    expect(incidents(r)).toEqual([5, 6]);
+    expect(incidents(r)).toEqual([true, true]);
+  });
+
+  test('no incident number, epoch or mark is ever sent, saved or asked of the runtime', async () => {
+    const r = rig({ saved: encodeReader({ scan: { messages: [1, 'a'] } }) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    for (const ingest of r.ingests) {
+      expect(ingest.incident === undefined || ingest.incident === true).toBe(true);
+      expect(ingest).not.toHaveProperty('epoch');
+      if (ingest.reader !== undefined) expect(ingest.reader).not.toMatch(/"[ie]":/);
+    }
   });
 });
 
@@ -643,14 +655,14 @@ describe('following another session, draining, stopping', () => {
     expect(r.ingests.at(-1)).toEqual({
       events: [],
       cursor: '',
-      reader: encodeReader({ scan: {}, incident: 0, db: 'obj:1', session: 'ses_b' }),
+      reader: encodeReader({ scan: {}, db: 'obj:1', session: 'ses_b' }),
     });
     next.state.rows = [row('new')];
     next.state.version = 9;
     await r.advance(LOOK_MS);
     expect(r.ingests.at(-1)).toEqual({
       events: ['new'],
-      reader: encodeReader({ scan: {}, incident: 0, db: 'obj:1', session: 'ses_b' }),
+      reader: encodeReader({ scan: {}, db: 'obj:1', session: 'ses_b' }),
     });
   });
 
@@ -788,7 +800,7 @@ describe('switching to another session never abandons the old one without a word
     expect(lost).toBeGreaterThan(-1);
     expect(lost).toBeLessThan(at(r.log, 'close'));
     expect(at(r.log, 'close')).toBeLessThan(r.log.lastIndexOf('open ses_b\ndb'));
-    expect(r.ingests.find(ingest => ingest.lost !== undefined)).toMatchObject({ events: [], incident: 1 });
+    expect(r.ingests.find(ingest => ingest.lost !== undefined)).toMatchObject({ events: [], incident: true });
     // The gap row is one incident of its own: the new source's first read is not part of it.
     expect(decodeReader(r.ingests.find(ingest => ingest.lost !== undefined)?.reader).open).toBeUndefined();
   });
@@ -889,8 +901,8 @@ describe('an open incident belongs to its own target (N4)', () => {
     expect(await r.tap.follow(at('ses_c'))).toBe(true);
     expect(lostOf(r)).toHaveLength(2);
     expect(b?.state.closed).toBe(1);
-    // The row of an abandoned drain is its own incident: the number went up, and C starts with none open.
-    expect(lostOf(r)[1]).toMatchObject({ incident: 2 });
+    // The row of an abandoned drain is its own incident, and C starts with none open.
+    expect(lostOf(r)[1]).toMatchObject({ incident: true });
     expect(decodeReader(lostOf(r)[1]?.reader).open).toBeUndefined();
   });
 
@@ -966,7 +978,7 @@ describe('a checkpoint the reader does not recognise is a rotation, never an emp
   test.each([
     ['not json', 'not json'],
     ['an earlier shape', JSON.stringify({ v: 1, o: 'ses_a\ndb', i: 2, m: [1, 'm1'] })],
-    ['a field too long', JSON.stringify({ v: 1, i: 1, s: 'x'.repeat(5_000) })],
+    ['a field too long', JSON.stringify({ v: 1, s: 'x'.repeat(5_000) })],
   ])(
     '%s: one gap row (source-rotated), the cursor cleared, and the source read from its first row',
     async (_name, saved) => {
@@ -975,7 +987,12 @@ describe('a checkpoint the reader does not recognise is a rotation, never an emp
       r.tap.poke();
       await r.tap.settled();
       expect(lostOf(r)).toHaveLength(1);
-      expect(lostOf(r)[0]).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident: 1 });
+      expect(lostOf(r)[0]).toMatchObject({
+        events: [],
+        lost: { why: 'source-unreadable' },
+        cursor: '',
+        incident: true,
+      });
       expect(r.first().polls.map(poll => poll.scan)).toEqual([{}]);
       // What it saved after is a state it reads back: no second rotation at the next change.
       expect(decodeReader(r.ingests.at(-1)?.reader).unrecognised).toBeUndefined();
@@ -998,6 +1015,41 @@ describe('a checkpoint the reader does not recognise is a rotation, never an emp
     expect(r.first().polls).toHaveLength(1);
   });
 
+  test('R4-1b (train 17): an unrecognised checkpoint, whatever numbers it names, is one new incident; no number is read from it or built on', async () => {
+    const r = rig({ saved: JSON.stringify({ v: 1, i: 7, e: 3, x: 'unknown key' }) });
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r).map(ingest => ingest.incident)).toEqual([true]);
+    expect(lostOf(r)[0]).not.toHaveProperty('epoch');
+    expect(r.ingests.at(-1)?.reader).not.toMatch(/"[ie]":/);
+  });
+
+  test('R4-2: the first look on an unrecognised checkpoint that fails unreadable rotates: cursor cleared, a clean state with the incident open', async () => {
+    const r = rig({ saved: JSON.stringify({ v: 1, i: 3, x: 'unknown key' }) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    expect(lostOf(r)[0]).toMatchObject({ lost: { why: 'source-unreadable' }, cursor: '', incident: true });
+    const saved = decodeReader(r.ingests.at(-1)?.reader);
+    expect(saved.unrecognised).toBeUndefined();
+    expect(saved.open).toBe(opaque(rowsTarget('db', 'ses_a')));
+    expect(saved.session).toBe('ses_a');
+    // The incident is open, so the looks after say nothing more.
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(lostOf(r)).toHaveLength(1);
+  });
+
+  test('R4-2: a recognised checkpoint that fails unreadable is not rotated: the cursor stays', async () => {
+    const r = rig({ saved: encodeReader({ scan: {}, session: 'ses_a' }) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    expect(lostOf(r)[0]?.cursor).toBeUndefined();
+  });
+
   test('no checkpoint at all is a first read and says nothing', async () => {
     const r = rig();
     r.tap.poke();
@@ -1012,7 +1064,7 @@ describe('the incident marker is an opaque, bounded id of its target (N4/N9, rou
   test('the saved state holds the sha256 of the target, never the database path, even when the proof was refused', async () => {
     const file = '/home/someone/.local/state/opencode/agent-homes/x/opencode.db';
     for (const failure of ['unreadable', 'replaced'] as const) {
-      const r = rig({ file, saved: encodeReader({ scan: {}, incident: 0, db: 'obj:0', session: 'ses_a' }) });
+      const r = rig({ file, saved: encodeReader({ scan: {}, db: 'obj:0', session: 'ses_a' }) });
       r.first().state.failure = failure;
       r.tap.poke();
       await r.tap.settled();
@@ -1027,10 +1079,10 @@ describe('the incident marker is an opaque, bounded id of its target (N4/N9, rou
     }
   });
 
-  test('a long accepted target (> 1,024 chars) keeps its scan and its incident, and its incident is said once', async () => {
+  test('a long accepted target (> 1,024 chars) keeps its scan, and its incident is said once', async () => {
     const file = `/${'long-folder/'.repeat(120)}opencode.db`;
     expect(rowsTarget(file, 'ses_a').length).toBeGreaterThan(1_024);
-    const saved = encodeReader({ scan: { messages: [9000, 'm9'] }, incident: 4, db: 'obj:1', session: 'ses_a' });
+    const saved = encodeReader({ scan: { messages: [9000, 'm9'] }, db: 'obj:1', session: 'ses_a' });
     const r = rig({ file, saved });
     r.first().state.failure = 'unreadable';
     for (let look = 0; look < 3; look += 1) await r.advance(LOOK_MS);
@@ -1039,7 +1091,7 @@ describe('the incident marker is an opaque, bounded id of its target (N4/N9, rou
     expect(lostOf(r)).toHaveLength(1);
     const state = decodeReader(lostOf(r)[0]?.reader);
     expect(state.unrecognised).toBeUndefined();
-    expect(state).toMatchObject({ scan: { messages: [9000, 'm9'] }, incident: 5, db: 'obj:1', session: 'ses_a' });
+    expect(state).toMatchObject({ scan: { messages: [9000, 'm9'] }, db: 'obj:1', session: 'ses_a' });
     // It recovers: the read goes on from the same position.
     r.first().state.failure = undefined;
     await r.advance(LOOK_MS);
@@ -1078,5 +1130,117 @@ describe('the marker is cleared durably whenever the saved state held one (N6/N1
     const reads = r.ingests.filter(ingest => ingest.lost === undefined);
     expect(reads.at(-1)?.durable).toBe(true);
     expect(decodeReader(reads.at(-1)?.reader).open).toBeUndefined();
+  });
+});
+
+describe('rows the poll had to skip are said first (round 5)', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+
+  test('a poll that skipped rows: ONE gap row is committed BEFORE the position that skips them is saved, and that position is the one the poll answered', async () => {
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.rows = [row('m6')];
+    r.first().state.scan = { messages: [101, -Number.MAX_VALUE] };
+    r.first().state.skipped = true;
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.log.filter(line => line.startsWith('ingest'))).toEqual(['ingest lost', 'ingest']);
+    expect(lostOf(r)).toHaveLength(1);
+    expect(lostOf(r)[0]).toMatchObject({ incident: true });
+    const saved = decodeReader(r.ingests.at(-1)?.reader);
+    expect(saved).toMatchObject({ scan: { messages: [101, -Number.MAX_VALUE] } });
+    expect(saved.unrecognised).toBeUndefined();
+  });
+
+  test('a gap row the tail does not take leaves the position where it was: the rows are read again and the skip is said again', async () => {
+    let attempts = 0;
+    const r = rig({
+      ingest: () => (attempts++ === 0 ? err({ kind: 'masks-unavailable' } as IngestFailure) : ok({})),
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.scan = { messages: [101, -Number.MAX_VALUE] };
+    r.first().state.skipped = true;
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.ingests.filter(ingest => ingest.lost === undefined)).toHaveLength(0);
+    expect(r.tap.state()).toBe('waiting');
+  });
+
+  test('a poll that skipped nothing says nothing extra', async () => {
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.rows = [row('m6')];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(0);
+  });
+
+  test('a checkpoint that lost its reader string says every later incident as a new one, whatever the clock does (the log anchors the id)', async () => {
+    const r = rig({ saved: 'garbage' });
+    r.first().state.rows = [row('m1')];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r).map(ingest => ingest.incident)).toEqual([true]);
+    // The reader string is lost again, and the tap meets another unreadable target at the SAME clock: it asks for a second row.
+    const second = rig({ file: 'db2' });
+    second.first().state.failure = 'unreadable';
+    second.tap.poke();
+    await second.tap.settled();
+    expect(lostOf(second).map(ingest => ingest.incident)).toEqual([true]);
+  });
+});
+
+describe('round 6: the serialized state is bounded', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+  // 400 characters each, every one JSON-escaped to six: two positions that each pass the per-key rules and weigh 4,833 together.
+  const heavy = '\u0001'.repeat(400);
+
+  test('BLOCKER 2: two positions that pass the per-key rules but weigh too much together are saved as a state the runtime accepts, with ONE gap row, and the next poll is not stalled', async () => {
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.rows = [row('m6')];
+    r.first().state.scan = { messages: [10, heavy], parts: [10, heavy, 0] };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    const saved = r.ingests.at(-1)?.reader ?? '';
+    // The runtime refuses a reader string past 4,096 characters: nothing it is given is longer, so it is never refused.
+    for (const ingest of r.ingests) expect((ingest.reader ?? '').length).toBeLessThanOrEqual(4096);
+    // The larger position went to its time alone; the other one fits and is kept.
+    const scan = decodeReader(saved).scan;
+    expect([scan.messages?.length, scan.parts?.length].filter(length => length === 1)).toHaveLength(1);
+    expect(decodeReader(saved).unrecognised).toBeUndefined();
+    expect(r.tap.state()).toBe('idle');
+  });
+});
+
+describe('round 7: a refused batch never adds the same gap twice', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+  const heavy = '\u0001'.repeat(400);
+
+  test('BLOCKER 2: a batch the runtime refused is retried without a second gap row for the same skip, and the rows go in on the retry', async () => {
+    let calls = 0;
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, db: 'obj:1', session: 'ses_a' }),
+      // The first ingest (the gap row) is taken; the rows' ingest is refused once; then everything is taken.
+      ingest: () => (++calls === 2 ? err({ kind: 'translator', message: 'the translator cursor is unsafe' }) : ok({})),
+    });
+    r.first().state.rows = [row('m6')];
+    r.first().state.scan = { messages: [10, heavy], parts: [10, heavy, 0] };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.tap.state()).toBe('stuck');
+    expect(lostOf(r)).toHaveLength(1);
+    await r.advance(LOOK_MS);
+    // The retry took the rows and did not say the skip again.
+    expect(lostOf(r)).toHaveLength(1);
+    expect(
+      r.ingests.filter(ingest => ingest.lost === undefined && (ingest.events as unknown[]).length === 1),
+    ).toHaveLength(2);
+    expect(r.tap.state()).toBe('idle');
+    expect(decodeReader(r.ingests.at(-1)?.reader).unrecognised).toBeUndefined();
   });
 });
