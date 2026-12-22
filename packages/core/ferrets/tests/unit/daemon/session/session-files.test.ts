@@ -1008,3 +1008,24 @@ test('a stop whose confirmation cannot be written still settles the ferret', asy
     await world.close();
   }
 });
+
+test('a fenced ferret with no pane to stop through keeps its fence and says why', async () => {
+  const world = await liveSession();
+  try {
+    await world.start();
+    const id = parseSessionId(world.id);
+    world.ports.stopUnconfirmed = async () => stopUnconfirmedIn(await world.storage.readState(id));
+    const handle = world.registry.get(world.id)?.handle as RunnerHandle | undefined;
+    if (handle === undefined) throw new Error('the started ferret has no handle');
+    // A fence from before the handle was kept with it, then a watcher that settled the pane it lost.
+    await world.storage.updateState(id, current => ({ ...(current as object), status: 'kill_failed', reason: 'old' }));
+    await world.runner.stop(handle, 'now', world.id);
+    expect(
+      await world.service.settleGone(world.id, handle, { from: 'watcher', reason: 'terminal gone' }, async () => true),
+    ).toBe(true);
+    await expect(world.service.stop(world.id, 'now')).rejects.toMatchObject({ status: 409, code: 'stop_unconfirmed' });
+    expect(await world.storage.readState(id)).toMatchObject({ status: 'kill_failed' });
+  } finally {
+    await world.close();
+  }
+});
