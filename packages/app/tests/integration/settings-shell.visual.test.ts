@@ -10,62 +10,18 @@
  *
  * Set `FY_SETTINGS_SHELL_SHOTS_DIR` to keep `<viewport>-<case>.png` (desktop 1440 and phone 390, light and dark).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
+import { cells, settled } from '../support/browser/index.ts';
+import { livePages, sweepScene } from './fixtures/live-settings-pages.ts';
 
 setDefaultTimeout(30_000);
 
-const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_SETTINGS_SHELL_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-settings-shell-'));
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      sceneBuilder,
-      '--out',
-      directory,
-      '--entry',
-      resolve(packageRoot, 'fixtures/settings-shell-scene.tsx'),
-    ],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the settings shell scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      return new Response(page, { headers: { 'content-type': 'text/html' } });
-    },
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
+const scene = sweepScene(shotsDir, { sweep: false });
+/** One page per size for the tests that only LOOK (the list, the frame rules, the picker): the first load is real, the rest are live switches. */
+const pages = livePages(scene);
 
 const VARIANTS = [
   { name: '1440-light', width: 1_440, height: 800, phone: false, scheme: 'light' },
@@ -77,14 +33,14 @@ const VARIANTS = [
 type Variant = { name: string; width: number; height: number; phone: boolean; scheme: 'light' | 'dark' };
 
 const open = async (variant: Variant, path: string, ready: string) => {
-  const context = await browser.newContext({
+  const context = await scene.browser().newContext({
     viewport: { width: variant.width, height: variant.height },
     deviceScaleFactor: variant.phone ? 2 : 1,
     hasTouch: variant.phone,
     isMobile: variant.phone,
     colorScheme: variant.scheme,
   });
-  const origin = server?.url.origin ?? '';
+  const origin = scene.origin();
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
@@ -108,6 +64,33 @@ const open = async (variant: Variant, path: string, ready: string) => {
   return { tab, close: async () => await context.close() };
 };
 
+/**
+ * The same as `open` on the size's live page: for a test that only looks at what the route draws. A test that is ABOUT a real load
+ * (an old bookmark, the browser's Back, a deep link) or that leaves state behind keeps `open`. Closing puts the window back.
+ */
+const live = async (variant: Variant, path: string, ready: string) => {
+  const { page: tab, problems } = await pages.show(variant, path);
+  tab.setDefaultTimeout(8_000);
+  try {
+    await tab.waitForSelector(ready, { timeout: 8_000 });
+  } catch (error) {
+    const seen = (
+      await tab
+        .locator('body')
+        .innerText()
+        .catch(() => '')
+    ).slice(0, 600);
+    throw new Error(`the scene did not draw ${ready}: ${String(error)}\n${problems.join('\n')}\nON SCREEN: ${seen}`);
+  }
+  await settled(tab);
+  return {
+    tab,
+    close: async () => {
+      await tab.setViewportSize({ width: variant.width, height: variant.height });
+    },
+  };
+};
+
 const shotOf = async (tab: Page, variant: Variant, name: string): Promise<void> => {
   if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.png`) });
 };
@@ -118,9 +101,9 @@ const tall = async (tab: Page, variant: Variant, height: number): Promise<void> 
 };
 
 describe('Settings shell', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: Settings lists its tabs under titled groups, with This device one click away`, async () => {
-      const { tab, close } = await open(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
+      const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
       try {
         // The list has two blocks: the device block first, then the machine's. The machine block keeps the group order;
         // Agenda (this browser's notification filter) sits in the device block, so it is asserted there on its own.
@@ -242,9 +225,9 @@ const pick = async (tab: Page, label: string): Promise<void> => {
 };
 
 describe('Settings shell: a picked tab is on screen', () => {
-  for (const variant of PICKED) {
+  for (const variant of cells(PICKED)) {
     it(`${variant.name}: clicking Budgets scrolls its page into sight and focuses it; reading it is not blocked`, async () => {
-      const { tab, close } = await open(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
+      const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
       try {
         const page = tab.locator('.fy-settings-page');
         await shotOf(tab, variant, 'picked-0-before');
@@ -293,9 +276,9 @@ describe('Settings shell: a picked tab is on screen', () => {
  * colour and only the current item carries the accent bar; the content is at most 1,100px wide; the list has its two blocks.
  */
 describe('Settings shell: the frame rules (S1)', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: labels, nav colour, content width and the two list blocks`, async () => {
-      const { tab, close } = await open(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
+      const { tab, close } = await live(variant, '/d/ws/settings', 'nav[aria-label="Plugin settings"] .fy-tab-group');
       try {
         const facts = await tab.evaluate(() => {
           const page = document.querySelector('.fy-page') as HTMLElement;
@@ -364,15 +347,19 @@ describe('Settings shell: the frame rules (S1)', () => {
  * Settings panel is much narrower than the window (212px wide at 768, 264 at 820, 724 at 1280), so the five tiles pick
  * their columns from the PANEL; every name and hint wraps inside its tile, none is clipped, and nothing scrolls sideways.
  */
-const AGENDA_VARIANTS: readonly Variant[] = [
-  { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
-  { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
-  { name: '768-light', width: 768, height: 900, phone: false, scheme: 'light' },
+/** The tile columns follow the PANEL: one column up to 820, two at 1280 (panel 724px): two states, so two lists. */
+const AGENDA_NARROW: readonly Variant[] = [
   { name: '768-dark', width: 768, height: 900, phone: false, scheme: 'dark' },
+  { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
+  { name: '768-light', width: 768, height: 900, phone: false, scheme: 'light' },
+  { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
   { name: '820-light', width: 820, height: 900, phone: false, scheme: 'light' },
-  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
-  { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
 ];
+const AGENDA_WIDE: readonly Variant[] = [
+  { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
+  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
+];
+const AGENDA_VARIANTS: readonly Variant[] = [...cells(AGENDA_NARROW), ...cells(AGENDA_WIDE)];
 
 describe('Settings shell: the Agenda tab (S8)', () => {
   for (const variant of AGENDA_VARIANTS) {

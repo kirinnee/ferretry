@@ -12,7 +12,8 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
+import { livePages } from './fixtures/live-settings-pages.ts';
 import type { BrowserContext, Page } from 'playwright-core';
 
 setDefaultTimeout(90_000);
@@ -74,12 +75,32 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
+/** The scene's own origin and the shared browser, for the live pages of the layout matrix. */
+const scene = {
+  origin: () => server?.url.origin ?? '',
+  browser: () => {
+    if (browser === undefined) throw new Error('the browser has not started');
+    return browser;
+  },
+};
+/** The layout matrix loads the app once per size; each tab and scheme after the first is a live switch (the fake machine in its default state). */
+const pages = livePages(scene, {}, 'state=default');
+
 const VIEWPORTS = [
   { name: '768', width: 768, height: 1_000, phone: false },
   { name: '1280', width: 1_280, height: 1_000, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+/** Width x scheme, riskiest first: 768 is where the list stands above a panel of 480px. The default run keeps a phone-light and a 768-dark row. */
+const LAYOUT_MATRIX = [768, 1_280, 390].flatMap(width => {
+  const viewport = VIEWPORTS.find(candidate => candidate.width === width) as (typeof VIEWPORTS)[number];
+  return THEMES.map(theme => ({
+    ...viewport,
+    theme,
+    scheme: theme.endsWith('dark') ? ('dark' as const) : ('light' as const),
+  }));
+});
 const TABS = ['devices', 'grants', 'security', 'audit'] as const;
 type Tab = (typeof TABS)[number];
 const READY: Record<Tab, string> = {
@@ -259,33 +280,33 @@ const measure = async (page: Page) =>
   });
 
 describe('Access settings, in the real Settings shell, over a fake machine', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
-      for (const tab of TABS) {
-        it(`lays out ${tab} (${viewport.name}, ${theme})`, async () => {
-          const { page, context, problems } = await open(viewport, theme, tab);
-          try {
-            await page.setViewportSize({ width: viewport.width, height: viewport.phone ? 2_400 : 1_800 });
-            if (shotsDir !== '')
-              await page.screenshot({ path: join(shotsDir, `${tab}-${viewport.name}-${theme}.png`) });
-            const m = await measure(page);
-            expect(problems).toEqual([]);
-            expect(m.wide).toEqual([]);
-            expect(m.container).toBe('inline-size');
-            expect(m.pageScroll).toBeLessThanOrEqual(0);
-            expect(m.tabScroll).toBeLessThanOrEqual(0);
-            expect(m.panels).toBe(0);
-            expect(m.nested).toEqual([]);
-            expect(m.clipped).toEqual([]);
-            expect(m.small).toEqual([]);
-            // At 768 the settings list stands above the panel (not beside it), which is at least 480px; at 1280 it is wider still.
-            if (viewport.name === '768') expect(m.panel).toBeGreaterThanOrEqual(480);
-            if (viewport.name === '1280') expect(m.panel).toBeGreaterThan(480);
-          } finally {
-            await context.close();
-          }
-        });
-      }
+  for (const cell of cells(LAYOUT_MATRIX)) {
+    const viewport = cell;
+    const theme = cell.theme;
+    for (const tab of TABS) {
+      it(`lays out ${tab} (${viewport.name}, ${theme})`, async () => {
+        const { page, problems } = await pages.show(cell, `/d/ws/settings/access/${tab}`);
+        // A phone opens the list first; a tab link opens the page.
+        await page.waitForSelector(`${READY[tab]}, .fy-settings-page`, { timeout: 15_000 });
+        await page.waitForSelector(READY[tab], { timeout: 15_000 });
+        await settled(page);
+        await page.setViewportSize({ width: viewport.width, height: viewport.phone ? 2_400 : 1_800 });
+        if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${tab}-${viewport.name}-${theme}.png`) });
+        const m = await measure(page);
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        expect(problems).toEqual([]);
+        expect(m.wide).toEqual([]);
+        expect(m.container).toBe('inline-size');
+        expect(m.pageScroll).toBeLessThanOrEqual(0);
+        expect(m.tabScroll).toBeLessThanOrEqual(0);
+        expect(m.panels).toBe(0);
+        expect(m.nested).toEqual([]);
+        expect(m.clipped).toEqual([]);
+        expect(m.small).toEqual([]);
+        // At 768 the settings list stands above the panel (not beside it), which is at least 480px; at 1280 it is wider still.
+        if (viewport.name === '768') expect(m.panel).toBeGreaterThanOrEqual(480);
+        if (viewport.name === '1280') expect(m.panel).toBeGreaterThan(480);
+      });
     }
   }
 
@@ -354,8 +375,9 @@ describe('Access settings, in the real Settings shell, over a fake machine', () 
         expect(await leaks.inPage()).toEqual([]);
         await page.locator('[data-pair-discard]').click();
         await page.locator('[data-pair-invite]').waitFor({ state: 'detached' });
-        // Let anything the dismissal schedules (a timer, a late render, a deferred log) run.
-        await page.waitForTimeout(500);
+        // Let anything the dismissal schedules (a timer, a late render, a deferred log) run: `settled` waits until the page has been quiet
+        // (no DOM change, request or running transition) and then two frames, so what a timer would write has been written.
+        await settled(page);
         expect(await leaks.leaked()).toEqual([]);
         expect(await leaks.inPage()).toEqual([]);
         expect(holdsCode(await page.locator('body').innerText())).toBe(false);
@@ -393,7 +415,7 @@ describe('Access settings, in the real Settings shell, over a fake machine', () 
         document.body.setAttribute('data-probe', '7F3K-Q2ND');
         sessionStorage.setItem('probe', 'Q2ND');
       }, origin);
-      await page.waitForTimeout(300);
+      await settled(page);
       const said = (await leaks.leaked()).join('\n');
       for (const channel of ['console plain', 'console-arg', 'pageerror', 'request', 'frame-sent', 'frame-received'])
         expect(said).toContain(channel);

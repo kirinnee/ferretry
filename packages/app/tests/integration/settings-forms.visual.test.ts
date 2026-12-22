@@ -11,16 +11,14 @@
  *  - a control that cannot be changed from here stays disabled and says why next to it.
  * Set `FY_SETTINGS_FORMS_SHOTS_DIR` to keep `<viewport>-<scheme>-<plugin>-<tab>.png`; `FY_SETTINGS_FORMS_SCHEME=light` for light.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
+import { cells, settled } from '../support/browser/index.ts';
+import { livePages, sweepScene } from './fixtures/live-settings-pages.ts';
 
 setDefaultTimeout(90_000);
 
-const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_SETTINGS_FORMS_SHOTS_DIR ?? '';
 const scheme = process.env.FY_SETTINGS_FORMS_SCHEME === 'light' ? 'light' : 'dark';
 /** The pages this unit puts on the model (`FY_SETTINGS_FORMS_PAGES` narrows or widens them). */
@@ -34,52 +32,14 @@ const PAGES = (
 /** Pages with no value field: choices, read-outs and actions only. */
 const CHOICES_ONLY = ['claude-code/claude-code'];
 const VIEWPORTS = [
-  { name: '1280', width: 1_280, height: 1_000 },
-  { name: '390', width: 390, height: 844 },
+  { name: '1280', width: 1_280, height: 1_000, phone: false },
+  { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The save-model matrix: width x scheme, riskiest first (a phone first: the Save bar is judged where space is tight). */
+const MATRIX = VIEWPORTS.flatMap(viewport => (['dark', 'light'] as const).map(mode => ({ ...viewport, scheme: mode })));
 
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  browser = await sharedChromium();
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-settings-forms-'));
-  const entry = join(directory, 'entry.tsx');
-  await Bun.write(
-    entry,
-    `import { registerSettingsSweep } from ${JSON.stringify(resolve(packageRoot, 'fixtures/settings-sweep-register.ts'))};\nregisterSettingsSweep();\nawait import(${JSON.stringify(resolve(packageRoot, 'fixtures/settings-shell-scene.tsx'))});\n`,
-  );
-  const child = Bun.spawn([process.execPath, sceneBuilder, '--out', directory, '--entry', entry], {
-    cwd: packageRoot,
-    stderr: 'pipe',
-    stdout: 'pipe',
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the forms scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 300_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
+const scene = sweepScene(shotsDir);
+const pages = livePages(scene);
 
 /** What the page's forms look like, measured in the page and returned as plain data. */
 const measure = () => {
@@ -164,11 +124,11 @@ const open = async (
   tab: string,
   seed: Readonly<Record<string, string>> = {},
 ) => {
-  const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+  const context = await scene.browser().newContext({ viewport: { width, height }, colorScheme: scheme });
   await context.addInitScript(entries => {
     for (const [key, value] of entries) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
   }, Object.entries(seed));
-  const origin = server?.url.origin ?? '';
+  const origin = scene.origin();
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
@@ -177,7 +137,8 @@ const open = async (
   page.on('pageerror', error => problems.push(error.message));
   await page.goto(`${origin}/d/ws/settings/${plugin}/${tab}?theme=studio-${scheme}`);
   await page.waitForSelector('.fy-settings-page', { timeout: 20_000 });
-  await page.waitForTimeout(1_200);
+  // The page draws and its reads settle (no loading mark, no DOM change for 100 ms, fonts, finished animations).
+  await settled(page);
   return { page, problems, close: async () => await context.close() };
 };
 
@@ -194,20 +155,24 @@ const writes = async (page: Page, prefix: string): Promise<number> =>
   );
 
 describe('Settings forms: one save model, said out loud', () => {
-  for (const viewport of VIEWPORTS) {
+  for (const cell of cells(MATRIX)) {
     for (const [plugin, tab] of PAGES) {
-      it(`${viewport.name}-${scheme}: ${plugin}/${tab} keeps the save model`, async () => {
-        const { page, problems, close } = await open(viewport.width, viewport.height, plugin, tab);
-        try {
+      it(`${cell.name}-${cell.scheme}: ${plugin}/${tab} keeps the save model`, async () => {
+        // One page per width: the first load is real, every page and scheme after it is a live switch.
+        const { page, problems } = await pages.show(cell, `/d/ws/settings/${plugin}/${tab}`);
+        {
+          await page.waitForSelector('.fy-settings-page', { timeout: 20_000 });
+          await settled(page);
           const measured = await page.evaluate(measure);
           // The shell scrolls inside itself, so the picture is taken in a window tall enough to hold the whole page (its Save bar included).
           if (shotsDir !== '') {
-            await page.setViewportSize({ width: viewport.width, height: 3_000 });
-            await page.waitForTimeout(400);
+            await page.setViewportSize({ width: cell.width, height: 3_000 });
+            await settled(page);
             await page.screenshot({
-              path: join(shotsDir, `${viewport.name}-${scheme}-${plugin}-${tab}.png`),
+              path: join(shotsDir, `${cell.name}-${cell.scheme}-${plugin}-${tab}.png`),
               fullPage: true,
             });
+            await page.setViewportSize({ width: cell.width, height: cell.height });
           }
           // A page with value fields has a form; a page of choices and actions only (Claude Code) has none to have.
           if (!CHOICES_ONLY.includes(`${plugin}/${tab}`))
@@ -229,8 +194,6 @@ describe('Settings forms: one save model, said out loud', () => {
           expect(measured.switchesOutsideNow, 'a switch in a group that does not say it saves at once').toEqual([]);
           expect(measured.savesWithoutWords, 'a group that does not say when it saves').toEqual([]);
           expect(problems, 'page errors').toEqual([]);
-        } finally {
-          await close();
         }
       });
     }
@@ -246,7 +209,8 @@ describe('Settings forms: one save model, said out loud', () => {
       await input.fill('14');
       expect(await bar.getAttribute('data-state'), 'a typed value is unsaved').toBe('dirty');
       await input.blur();
-      await page.waitForTimeout(300);
+      // Proves something does NOT happen: a write would follow the blur within a frame or two, so wait for the page to be still, then look.
+      await settled(page);
       expect(await writes(page, 'PATCH '), 'leaving the field saved nothing').toBe(0);
       await bar.getByRole('button', { name: /^Save/ }).click();
       // The fake machine answers with a VALID write: the proof is the saved state, not that a request left.
@@ -256,7 +220,7 @@ describe('Settings forms: one save model, said out loud', () => {
       // The persisted value: a reload reads what the machine kept, and nothing is left unsaved.
       await page.reload();
       await page.waitForSelector('[data-security-input="deviceKeyRotationDays"]', { timeout: 20_000 });
-      await page.waitForTimeout(600);
+      await settled(page);
       expect(await page.locator('[data-security-input="deviceKeyRotationDays"]').inputValue(), 'it persisted').toBe(
         '14',
       );
@@ -445,12 +409,20 @@ describe('Settings forms: one save model, said out loud', () => {
       expect(await dialog.innerText(), 'the dialog says what the update does').toContain('could break');
       expect(await writes(page, 'POST /v1/claude-code/update'), 'opening the dialog writes nothing').toBe(0);
       await page.locator('[data-unverified-cancel]').click();
-      await page.waitForTimeout(200);
+      await dialog.waitFor({ state: 'detached', timeout: 3_000 });
       expect(await page.getByRole('dialog').count(), 'Cancel closes it').toBe(0);
       expect(await writes(page, 'POST /v1/claude-code/update'), 'Cancel sends nothing').toBe(0);
       await risky.click();
       await page.locator('[data-unverified-confirm]').click();
-      await page.waitForTimeout(400);
+      await page.waitForFunction(
+        () =>
+          ((globalThis as { __fyRequests?: string[] }).__fyRequests ?? []).some(line =>
+            line.startsWith('POST /v1/claude-code/update'),
+          ),
+        null,
+        { timeout: 5_000 },
+      );
+      await settled(page);
       expect(await writes(page, 'POST /v1/claude-code/update'), 'Confirm sends exactly one write').toBe(1);
       const body = await page.evaluate(
         () => (globalThis as { __fyBodies?: { route: string; body: unknown }[] }).__fyBodies?.at(-1)?.body,
@@ -468,7 +440,15 @@ describe('Settings forms: one save model, said out loud', () => {
     const { page, close } = await open(1_280, 1_000, 'claude-code', 'claude-code');
     try {
       await page.getByRole('button', { name: 'Update Claude Code' }).click();
-      await page.waitForTimeout(400);
+      await page.waitForFunction(
+        () =>
+          ((globalThis as { __fyRequests?: string[] }).__fyRequests ?? []).some(line =>
+            line.startsWith('POST /v1/claude-code/update'),
+          ),
+        null,
+        { timeout: 5_000 },
+      );
+      await settled(page);
       expect(await writes(page, 'POST /v1/claude-code/update')).toBe(1);
       const body = await page.evaluate(
         () => (globalThis as { __fyBodies?: { route: string; body: unknown }[] }).__fyBodies?.at(-1)?.body,
@@ -534,7 +514,7 @@ describe('Settings forms: one save model, said out loud', () => {
         expect(await save.isEnabled(), 'a valid address can be saved').toBe(true);
         // The bar and the choice cards fade between states: look at them once they have settled.
         await page.locator('[data-browser-proxy-url]').evaluate(el => el.scrollIntoView({ block: 'center' }));
-        await page.waitForTimeout(600);
+        await settled(page);
         await shot(page, `${viewport.name}-browser-proxy-dirty`);
       } finally {
         await close();
@@ -558,7 +538,7 @@ describe('Settings forms: one save model, said out loud', () => {
           'Save browser mode',
         ]);
         expect(await bar.evaluate(el => getComputedStyle(el).position), 'sticky while dirty').toBe('sticky');
-        await page.waitForTimeout(600);
+        await settled(page);
         await shot(page, `${viewport.name}-browser-mode-dirty`);
       } finally {
         await close();
@@ -586,7 +566,7 @@ describe('Settings forms: one save model, said out loud', () => {
       // (it would be PROXY_PASSWORD_2) is refused before anything is filed, tested or saved.
       const problem = page.locator('[data-browser-proxy-credential-problem="password"]');
       await problem.waitFor({ timeout: 5_000 });
-      await page.waitForTimeout(300);
+      await settled(page);
       expect(await problem.innerText(), 'the password box says how to replace it').toContain(
         'fy secret set PROXY_PASSWORD',
       );
@@ -700,8 +680,8 @@ describe('Settings forms: one save model, said out loud', () => {
         await page.locator('[data-unverified-update]').click();
         const dialog = page.getByRole('dialog');
         await dialog.waitFor();
-        // The dialog fades in: look at it once it has settled.
-        await page.waitForTimeout(600);
+        // The dialog fades in: `settled` finishes the fade, so it is looked at once drawn.
+        await settled(page);
         await shot(page, `${viewport.name}-claude-confirm`);
         for (const mark of ['[data-unverified-cancel]', '[data-unverified-confirm]']) {
           const box = await page.locator(mark).boundingBox();

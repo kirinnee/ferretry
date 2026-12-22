@@ -5,68 +5,34 @@
  *
  * Set `FY_SETTINGS_SHELL_SHOTS_DIR` to keep `<viewport>-<tab>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { join } from 'node:path';
+import { cells, settled } from '../support/browser/index.ts';
+import { livePages, sweepScene } from './fixtures/live-settings-pages.ts';
 
 setDefaultTimeout(40_000);
 
 const shotsDir = process.env.FY_SETTINGS_SHELL_SHOTS_DIR ?? '';
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
+const scene = sweepScene(shotsDir, { sweep: false });
+// ONE page per size, loaded once: every tab, page and scheme after the first load is a live switch (the real Runtimes bodies).
+const pages = livePages(scene, {}, 'real=runtimes');
 
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-settings-runtimes-'));
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      sceneBuilder,
-      '--out',
-      directory,
-      '--entry',
-      resolve(import.meta.dir, 'fixtures/settings-shell-scene.tsx'),
-    ],
-    { cwd: import.meta.dir, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the settings shell scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const built = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(built.css, 'utf8');
-  const js = await readFile(built.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
-
-const VARIANTS = [
+/**
+ * Width x scheme, riskiest first: 768 is where the panel is only 212px. The panel is a different STATE below and above 640px
+ * (the profile editor's two columns), so the narrow sizes and the wide one are sampled as two lists: the default run draws
+ * a phone-light and a 768-dark of the narrow list, and the 1280 pair of the wide one.
+ */
+const NARROW = [
+  { name: '768-dark', width: 768, height: 900, phone: false, scheme: 'dark' },
+  { name: '768-light', width: 768, height: 900, phone: false, scheme: 'light' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
-  { name: '768-light', width: 768, height: 900, phone: false, scheme: 'light' },
-  { name: '768-dark', width: 768, height: 900, phone: false, scheme: 'dark' },
-  { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
-  { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
 ] as const;
+const WIDE = [
+  { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
+  { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
+] as const;
+const VARIANTS = [...cells(NARROW), ...cells(WIDE)];
 
 /** The five tabs: the path under /d/ws/settings and one thing each must draw. */
 const TABS = [
@@ -81,23 +47,9 @@ describe('Settings shell: the Runtimes tabs (S11)', () => {
   for (const variant of VARIANTS)
     for (const tabInfo of TABS)
       it(`${variant.name}: ${tabInfo.id} draws in the panel and does not scroll sideways`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: variant.width, height: variant.height },
-          deviceScaleFactor: variant.phone ? 2 : 1,
-          hasTouch: variant.phone,
-          isMobile: variant.phone,
-          colorScheme: variant.scheme,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
+        const { page: tab, problems } = await pages.show(variant, `/d/ws/settings/${tabInfo.path}`);
         tab.setDefaultTimeout(8_000);
-        const problems: string[] = [];
-        tab.on('pageerror', error => problems.push(error.message));
-        try {
-          await tab.goto(`${origin}/d/ws/settings/${tabInfo.path}?real=runtimes&theme=studio-${variant.scheme}`);
+        {
           await tab.waitForSelector(tabInfo.ready, { timeout: 8_000 }).catch(async () => {
             const seen = (
               await tab
@@ -107,7 +59,7 @@ describe('Settings shell: the Runtimes tabs (S11)', () => {
             ).slice(0, 800);
             throw new Error(`${tabInfo.id} did not draw ${tabInfo.ready}\n${problems.join('\n')}\nON SCREEN: ${seen}`);
           });
-          await tab.waitForTimeout(400);
+          await settled(tab);
           const offenders = await tab.evaluate(() => {
             const root = document.querySelector('[data-machine-settings]') as HTMLElement;
             const edge = root.getBoundingClientRect().right;
@@ -128,10 +80,9 @@ describe('Settings shell: the Runtimes tabs (S11)', () => {
           if (shotsDir !== '') {
             if (variant.phone) await tab.setViewportSize({ width: variant.width, height: 2400 });
             await tab.screenshot({ path: join(shotsDir, `${variant.name}-${tabInfo.id}.png`) });
+            if (variant.phone) await tab.setViewportSize({ width: variant.width, height: variant.height });
           }
           expect(problems).toEqual([]);
-        } finally {
-          await context.close();
         }
       });
 });
@@ -156,28 +107,17 @@ describe('Settings shell: the Runtimes pages a row opens (S11)', () => {
   for (const variant of VARIANTS)
     for (const detail of DETAILS)
       it(`${variant.name}: ${detail.id} fits the panel`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: variant.width, height: variant.height },
-          deviceScaleFactor: variant.phone ? 2 : 1,
-          hasTouch: variant.phone,
-          isMobile: variant.phone,
-          colorScheme: variant.scheme,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
+        const { page: tab } = await pages.show(variant, `/d/ws/settings/${detail.path}`);
         tab.setDefaultTimeout(8_000);
-        try {
-          await tab.goto(`${origin}/d/ws/settings/${detail.path}?real=runtimes&theme=studio-${variant.scheme}`);
+        {
           await tab.waitForSelector(detail.row);
           await tab.locator(detail.row).first().click();
           await tab.waitForSelector(detail.ready);
-          await tab.waitForTimeout(400);
+          await settled(tab);
           if (shotsDir !== '') {
             if (variant.phone) await tab.setViewportSize({ width: variant.width, height: 2600 });
             await tab.screenshot({ path: join(shotsDir, `${variant.name}-${detail.id}.png`) });
+            if (variant.phone) await tab.setViewportSize({ width: variant.width, height: variant.height });
           }
           const offenders = await tab.evaluate(() => {
             const root = document.querySelector('[data-machine-settings]') as HTMLElement;
@@ -248,8 +188,6 @@ describe('Settings shell: the Runtimes pages a row opens (S11)', () => {
               expect(row.boxed, `${row.name} draws a box of its own`).toBe(false);
             }
           }
-        } finally {
-          await context.close();
         }
       });
 });

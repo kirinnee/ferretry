@@ -6,66 +6,20 @@
  *
  * Set `FY_SIMPLE_MODE_SHOTS_DIR` to keep `<viewport>-<mode>.png` (laptop 1280 and phone 390, light and dark, simple and not).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
+import { cells } from '../support/browser/index.ts';
+import { sweepScene } from './fixtures/live-settings-pages.ts';
 
 setDefaultTimeout(30_000);
 
-const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_SIMPLE_MODE_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-simple-mode-'));
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      sceneBuilder,
-      '--out',
-      directory,
-      '--entry',
-      resolve(packageRoot, 'fixtures/settings-shell-scene.tsx'),
-    ],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the settings shell scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      return new Response(page, { headers: { 'content-type': 'text/html' } });
-    },
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
+const scene = sweepScene(shotsDir, { sweep: false });
 
 const VARIANTS = [
-  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
   { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
+  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
@@ -73,14 +27,14 @@ const VARIANTS = [
 type Variant = (typeof VARIANTS)[number];
 
 const open = async (variant: Variant, path: string) => {
-  const context = await browser.newContext({
+  const context = await scene.browser().newContext({
     viewport: { width: variant.width, height: variant.height },
     deviceScaleFactor: variant.phone ? 2 : 1,
     hasTouch: variant.phone,
     isMobile: variant.phone,
     colorScheme: variant.scheme,
   });
-  const origin = server?.url.origin ?? '';
+  const origin = scene.origin();
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
@@ -115,7 +69,8 @@ const labels = async (tab: Page): Promise<readonly string[]> => {
 };
 
 describe('Settings in simple mode', () => {
-  for (const variant of VARIANTS) {
+  // Simple mode is read once at load (`?simple=on`), so each case keeps its real load; the sample is the cells.
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: no Terminals, Ferret limits or Connection tab; the chat set's own tabs stay`, async () => {
       const { tab, problems, close } = await open(variant, '/d/ws/settings?simple=on');
       try {

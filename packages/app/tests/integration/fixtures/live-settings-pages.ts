@@ -28,7 +28,8 @@ export interface SweepScene {
  * Builds the sweep scene and serves it from this process. Call it where `beforeAll` is legal (the top of a file). `shots` is the
  * directory a file keeps its pictures in (created when set).
  */
-export function sweepScene(shots = ''): SweepScene {
+export function sweepScene(shots = '', options: { readonly sweep?: boolean } = {}): SweepScene {
+  const sweep = options.sweep ?? true;
   let browser: Browser | undefined;
   let directory = '';
   let server: ReturnType<typeof Bun.serve> | undefined;
@@ -38,7 +39,7 @@ export function sweepScene(shots = ''): SweepScene {
     const entry = join(directory, 'entry.tsx');
     await Bun.write(
       entry,
-      `import { registerSettingsSweep } from ${JSON.stringify(resolve(here, 'settings-sweep-register.ts'))};\nregisterSettingsSweep();\nawait import(${JSON.stringify(resolve(here, 'settings-shell-scene.tsx'))});\n`,
+      `${sweep ? `import { registerSettingsSweep } from ${JSON.stringify(resolve(here, 'settings-sweep-register.ts'))};\nregisterSettingsSweep();\n` : ''}await import(${JSON.stringify(resolve(here, 'settings-shell-scene.tsx'))});\n`,
     );
     const child = Bun.spawn([process.execPath, sceneBuilder, '--out', directory, '--entry', entry], {
       cwd: resolve(here, '..'),
@@ -78,9 +79,11 @@ export function sweepScene(shots = ''): SweepScene {
   };
 }
 
+const keyOf = (cell: { readonly width: number; readonly height: number }): string => `${cell.width}x${cell.height}`;
+
 /** A cell of a visual matrix: how wide and tall the window is, and which scheme it draws. */
 export interface LiveCell {
-  /** The page's key: cells with the same name share one page, so give each size its own. */
+  /** Cells of one width and height share one page, whatever their name or scheme. */
   readonly name: string;
   readonly width: number;
   readonly height: number;
@@ -105,7 +108,12 @@ export interface LivePages {
 }
 
 /** Pages for a file's cells, closed after the file. `context` is added to every page's context (a timezone, a locale). */
-export function livePages(scene: SweepScene, context: BrowserContextOptions = {}): LivePages {
+export function livePages(
+  scene: SweepScene,
+  context: BrowserContextOptions = {},
+  /** Query parameters the scene reads once at load (`real=runtimes`). */
+  query = '',
+): LivePages {
   const open = new Map<
     string,
     { readonly context: BrowserContext; readonly live: LivePage; path: string | undefined }
@@ -134,18 +142,21 @@ export function livePages(scene: SweepScene, context: BrowserContextOptions = {}
       if (message.type() === 'error') live.logged.push(message.text().slice(0, 300));
     });
     const made = { context: browserContext, live, path: undefined as string | undefined };
-    open.set(cell.name, made);
+    open.set(keyOf(cell), made);
     return made;
   };
   return {
     show: async (cell, path) => {
-      const entry = open.get(cell.name) ?? (await create(cell));
+      const entry = open.get(keyOf(cell)) ?? (await create(cell));
       const { page, problems, logged } = entry.live;
       if (entry.path === undefined) {
         // The app loads ONCE for this size: its first paint is the one real load.
-        await page.goto(`${scene.origin()}${path}?theme=studio-${cell.scheme}`);
+        await page.goto(`${scene.origin()}${path}?${query === '' ? '' : `${query}&`}theme=studio-${cell.scheme}`);
       } else {
-        const before = await page.evaluate(() => document.getElementById('root')?.innerText ?? '');
+        const before = await page.evaluate(() => ({
+          text: document.getElementById('root')?.innerText ?? '',
+          path: window.location.pathname,
+        }));
         await page.emulateMedia({ colorScheme: cell.scheme });
         await page.evaluate(
           ({ next, theme }) => {
@@ -163,8 +174,9 @@ export function livePages(scene: SweepScene, context: BrowserContextOptions = {}
           },
           { next: path, theme: `studio-${cell.scheme}` },
         );
-        if (entry.path !== path)
-          await page.waitForFunction(was => (document.getElementById('root')?.innerText ?? '') !== was, before, {
+        // The app may sit elsewhere than the last `show` left it (a click moved it): judge the move by where it WAS.
+        if (before.path !== path)
+          await page.waitForFunction(was => (document.getElementById('root')?.innerText ?? '') !== was, before.text, {
             timeout: 30_000,
           });
         problems.splice(0);
