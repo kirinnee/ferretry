@@ -158,7 +158,8 @@ export function SideTabRow({
   useEffect(() => {
     if (!refocus.current || menuTrigger.current?.isConnected !== false) return;
     refocus.current = false;
-    chips.current.get(active)?.focus();
+    // Only when focus fell to the page: a person typing elsewhere (the chat) keeps it.
+    if (document.activeElement === null || document.activeElement === document.body) chips.current.get(active)?.focus();
   }, [keysSignature, active]);
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
     // A rail runs up and down, so its arrows are the row's left and right.
@@ -216,6 +217,10 @@ export function SideTabRow({
       );
     } finally {
       setClosing(current => new Set([...current].filter(key => !keys.includes(key))));
+      // The close has settled: a tab that is still here needs no refocus later, so a much later removal cannot move focus.
+      setTimeout(() => {
+        refocus.current = false;
+      }, 100);
     }
   };
   /** One question for the whole act: the tabs still in use are named once; the answer decides which are closed. */
@@ -231,7 +236,10 @@ export function SideTabRow({
   const answerAsk = (answer: 'all' | 'quiet' | 'cancel'): void => {
     const pending = ask;
     setAsk(null);
-    if (pending === null || answer === 'cancel') return;
+    if (pending === null || answer === 'cancel') {
+      refocus.current = false;
+      return;
+    }
     const quiet = pending.quiet.map(tab => tab.key);
     if (answer === 'quiet') void closeKeys(quiet, new Set());
     else
@@ -263,6 +271,48 @@ export function SideTabRow({
       })),
     ];
   };
+  /**
+   * An edge of the overflowing row: a slot BESIDE the tabs (never over them), so no tab text is ever under an arrow; the tabs are
+   * cut cleanly at its edge, softened by a short fade. Both slots exist while the row overflows (so the row's width does not change as
+   * an end is reached); the arrow itself shows only on the side that still has tabs, and never on touch, where only the fade shows.
+   */
+  const arrowSlot = (side: 'start' | 'end') => {
+    const overflowing = edges.start || edges.end;
+    if (!overflowing) return null;
+    return (
+      <>
+        {touchAffected ? null : (
+          <div className="flex w-[var(--target-min)] shrink-0 items-center justify-center" data-tab-slot={side}>
+            {edges[side] ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-hidden="true"
+                className="kt-tab w-full justify-center !px-0"
+                data-tab-scroll={side}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => scrollBy(side === 'start' ? -1 : 1)}
+              >
+                {side === 'start' ? (
+                  <ChevronLeft size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={14} aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
+          </div>
+        )}
+        {edges[side] ? (
+          <span
+            aria-hidden="true"
+            data-tab-fade={side}
+            className={`pointer-events-none absolute inset-y-0 ${touchAffected ? 'w-8' : 'w-3'} ${side === 'start' ? 'bg-gradient-to-r' : 'bg-gradient-to-l'} from-surface to-transparent`}
+            style={{ [side === 'start' ? 'left' : 'right']: touchAffected ? 0 : 'var(--target-min)' }}
+          />
+        ) : null}
+      </>
+    );
+  };
   return (
     <div
       className={`min-w-0 bg-surface ${vertical ? 'flex min-h-0 shrink-0 flex-col border-r border-border-soft' : 'shrink-0 border-b border-border-soft'}`}
@@ -272,6 +322,7 @@ export function SideTabRow({
     >
       <div className={vertical ? 'relative flex min-h-0 flex-1 flex-col' : 'relative flex min-w-0 items-center px-1'}>
         <div className={vertical ? 'contents' : 'relative flex min-w-0 flex-1'}>
+          {vertical ? null : arrowSlot('start')}
           <div
             role="tablist"
             aria-label={label}
@@ -279,7 +330,7 @@ export function SideTabRow({
             className={
               vertical
                 ? 'flex min-h-0 flex-col items-stretch overflow-y-auto overflow-x-hidden [scrollbar-width:none]'
-                : 'flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] [scroll-padding-inline:var(--target-min)]'
+                : 'flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] [scroll-padding-inline:1.5rem]'
             }
             data-tab-list=""
             ref={row}
@@ -353,38 +404,7 @@ export function SideTabRow({
               );
             })}
           </div>
-          {vertical
-            ? null
-            : (['start', 'end'] as const).map(side =>
-                edges[side] ? (
-                  <div
-                    key={side}
-                    className={`pointer-events-none absolute inset-y-0 flex items-stretch ${side === 'start' ? 'left-0' : 'right-0 flex-row-reverse'}`}
-                    data-tab-fade={side}
-                  >
-                    {touchAffected ? null : (
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        className="kt-tab pointer-events-auto w-[var(--target-min)] shrink-0 justify-center !rounded-none bg-surface !px-0"
-                        data-tab-scroll={side}
-                        onMouseDown={event => event.preventDefault()}
-                        onClick={() => scrollBy(side === 'start' ? -1 : 1)}
-                      >
-                        {side === 'start' ? (
-                          <ChevronLeft size={14} aria-hidden="true" />
-                        ) : (
-                          <ChevronRight size={14} aria-hidden="true" />
-                        )}
-                      </button>
-                    )}
-                    <span
-                      className={`${touchAffected ? 'w-8' : 'w-3'} ${side === 'start' ? 'bg-gradient-to-r' : 'bg-gradient-to-l'} from-surface to-transparent`}
-                    />
-                  </div>
-                ) : null,
-              )}
+          {vertical ? null : arrowSlot('end')}
         </div>
         {grid ? (
           <button

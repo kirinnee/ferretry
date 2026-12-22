@@ -71,6 +71,32 @@ describe('the tab close menu', () => {
       await view.unmount();
     }
   });
+  it('leaves focus alone when that tab goes away long after a cancelled bulk close', async () => {
+    const view = await mount(row([]));
+    const box = document.createElement('textarea');
+    document.body.appendChild(box);
+    try {
+      await interact(() => rightClick(chip(view.container, 'x:b')));
+      await interact(() => rowNamed('Close all').click());
+      await interact(() => must(document.querySelector<HTMLElement>('[data-close-many="cancel"]'), 'cancel').click());
+      box.focus();
+      await view.render(
+        <SideTabRow
+          rowId="r"
+          tabs={TABS.filter(tab => tab.key !== 'x:b')}
+          active="chat"
+          onSelect={() => {}}
+          onClose={async () => {}}
+          choices={[]}
+          onChoose={() => {}}
+        />,
+      );
+      expect(document.activeElement).toBe(box);
+    } finally {
+      box.remove();
+      await view.unmount();
+    }
+  });
   it('does not press the row under a finger that lifts from the press that opened the menu', async () => {
     const calls: unknown[] = [];
     const view = await mount(row(calls));
