@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 
@@ -20,6 +20,10 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The sampled cells: one phone-light and one desktop-dark by default, all of them under FY_VISUAL_GRID=full. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(mode => ({ viewport, mode, width: viewport.width }))),
+);
 
 let browser: Browser;
 let directory = '';
@@ -64,47 +68,46 @@ afterAll(async () => {
 });
 
 describe('the steps screen’s closing summary', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const) {
-      it(`says what was set up and links what was left for later (${viewport.name}, ${mode})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: mode,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          ...(viewport.phone ? { isMobile: true, hasTouch: true } : {}),
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+  for (const { viewport, mode } of CELLS) {
+    it(`says what was set up and links what was left for later (${viewport.name}, ${mode})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: mode,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        ...(viewport.phone ? { isMobile: true, hasTouch: true } : {}),
+      });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      await tab.goto(`${origin}/?view=finished&theme=studio-${mode}`);
+      await tab.waitForSelector('[data-onboarding-summary]');
+      // It names plugins, never the pages inside them: one row per segment, set-up ones checked, the rest quiet with a link.
+      const rows = await tab
+        .locator('[data-end-row]')
+        .evaluateAll(nodes =>
+          nodes.map(node => [node.getAttribute('data-end-state'), (node.textContent ?? '').trim()]),
         );
-        const tab = await context.newPage();
-        await tab.goto(`${origin}/?view=finished&theme=studio-${mode}`);
-        await tab.waitForSelector('[data-onboarding-summary]');
-        // It names plugins, never the pages inside them: one row per segment, set-up ones checked, the rest quiet with a link.
-        const rows = await tab
-          .locator('[data-end-row]')
-          .evaluateAll(nodes =>
-            nodes.map(node => [node.getAttribute('data-end-state'), (node.textContent ?? '').trim()]),
-          );
-        expect(rows).toEqual([
-          ['done', 'Runtimes'],
-          ['done', 'Logins'],
-          ['later', 'VoiceFinish laterSet up'],
-          ['later', 'WardenFinish laterSet up'],
-          ['later', 'LessonsFinish laterSet up'],
-        ]);
-        expect(await tab.locator('[data-onboarding-later-link]').count()).toBe(3);
-        expect(await tab.locator('[data-onboarding-later-link="voice"]').getAttribute('href')).toBe(
-          '/d/studio-mac/settings/voice',
-        );
-        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        for (const link of await tab.locator('[data-onboarding-later-link]').all())
-          expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(43);
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `setup-finished-${viewport.name}-${mode}.png`) });
-        await context.close();
-      }, 60_000);
-    }
+      expect(rows).toEqual([
+        ['done', 'Runtimes'],
+        ['done', 'Logins'],
+        ['later', 'VoiceFinish laterSet up'],
+        ['later', 'WardenFinish laterSet up'],
+        ['later', 'LessonsFinish laterSet up'],
+      ]);
+      expect(await tab.locator('[data-onboarding-later-link]').count()).toBe(3);
+      expect(await tab.locator('[data-onboarding-later-link="voice"]').getAttribute('href')).toBe(
+        '/d/studio-mac/settings/voice',
+      );
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      for (const link of await tab.locator('[data-onboarding-later-link]').all())
+        expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(43);
+      if (shotsDir !== '')
+        await tab.screenshot({ path: join(shotsDir, `setup-finished-${viewport.name}-${mode}.png`) });
+      await context.close();
+    }, 60_000);
+  }
 
   it('shows no summary while a step still waits', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });

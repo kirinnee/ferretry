@@ -21,7 +21,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -107,6 +107,9 @@ const VARIANTS = [
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
 type Variant = (typeof VARIANTS)[number];
+/** The sampled cells: one phone-light and one desktop-dark by default, all four under FY_VISUAL_GRID=full. */
+const SAMPLED = cells(VARIANTS);
+const PHONE_SCHEMES = SAMPLED.filter(variant => variant.phone).map(variant => variant.scheme);
 
 const open = async (
   scene: Scene,
@@ -197,7 +200,7 @@ const over = (
 
 describe('The living background', () => {
   for (const scene of SCENES)
-    for (const variant of VARIANTS) {
+    for (const variant of SAMPLED) {
       it(`${scene.name} ${variant.name}: one scenery layer, a breathing grid and a drifting glow, only transform and opacity`, async () => {
         const { tab, problems, close } = await open(scene, variant);
         try {
@@ -415,7 +418,7 @@ describe('The living background', () => {
       }
     });
 
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of PHONE_SCHEMES)
     it(`${scheme}: text keeps its contrast over the glow and the brightest dot`, async () => {
       const variant = VARIANTS.find(candidate => candidate.scheme === scheme && candidate.phone) as Variant;
       const { tab, close } = await open(SCENES[0] as Scene, variant);
@@ -482,7 +485,7 @@ describe('The living background', () => {
    * breathing peak, and each streak at its brightest (a delay + 1.5 % of its 28 s loop). The shot with the sky hidden is only for
    * the failure message, to say whether the sky or something else pushed the ratio down.
    */
-  for (const variant of VARIANTS)
+  for (const variant of SAMPLED)
     it(`${variant.name}: every line of text keeps 4.5:1 over the real scene, stars and a streak at its peak included`, async () => {
       const { tab, close } = await open(SCENES[0] as Scene, variant);
       try {

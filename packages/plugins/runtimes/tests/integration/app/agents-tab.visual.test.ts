@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_AGENTS_SHOTS_DIR ?? '';
@@ -55,63 +55,66 @@ const VIEWPORTS = [
   { name: 'desktop-1280', width: 1_280, height: 900, phone: false },
   { name: 'phone-390', width: 390, height: 844, phone: true },
 ] as const;
+/** The sampled cells: one phone-light and one desktop-dark by default, all of them under FY_VISUAL_GRID=full. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
+  ),
+);
 
 describe('the Agents tab in a browser', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`draws and does not scroll sideways: ${viewport.name}, ${scheme}`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        const tab = await context.newPage();
-        const problems: string[] = [];
-        tab.on('pageerror', (error: Error) => problems.push(error.message));
-        await tab.goto(`${origin}/?theme=studio-${scheme}`);
-        await tab.waitForSelector('[data-agents-tab]', { timeout: 6_000 });
-        const overflow = async (): Promise<number> =>
-          await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-        const keep = async (state: string): Promise<void> => {
-          expect(await overflow()).toBeLessThanOrEqual(0);
-          if (shotsDir !== '')
-            await tab.screenshot({
-              path: join(shotsDir, `agents-${viewport.name}-${scheme}-${state}.png`),
-              fullPage: true,
-            });
-        };
-        await keep('rest');
-        await tab.click('[role="radiogroup"] label:has(input[value="skip"])');
-        await tab.click('[data-setting-row="Page scripts"] [role="switch"]');
-        await tab.click('[data-setting-row="Agenda mode for new ferrets"] [data-setting-info]');
-        await tab.waitForSelector('[data-change-submit]');
-        await keep('changes-picked');
-
-        // The edits wait for Save, so the page says so beside Save, asks before a reload, and asks before leaving.
-        expect(await tab.locator('[data-unsaved-hint]').count(), 'one hint for the one switch waiting for Save').toBe(
-          1,
-        );
-        expect(await tab.locator('[data-unsaved-hint]').first().textContent()).toBe('Unsaved changes');
-        const reloadAsks = async (): Promise<boolean> =>
-          await tab.evaluate(() => {
-            const event = new Event('beforeunload', { cancelable: true });
-            window.dispatchEvent(event);
-            return event.defaultPrevented;
-          });
-        expect(await reloadAsks(), 'a reload asks while edits are unsaved').toBe(true);
-        await tab.click('[data-scene-back]');
-        const dialog = tab.getByRole('dialog', { name: 'Leave without saving?' });
-        await dialog.waitFor();
-        await keep('leave-dialog');
-        await dialog.getByRole('button', { name: 'Stay' }).click();
-        expect(await tab.title(), 'Stay does not leave').not.toBe('left');
-        await tab.click('[data-scene-back]');
-        await dialog.getByRole('button', { name: 'Leave' }).click();
-        expect(await tab.title(), 'Leave leaves').toBe('left');
-        expect(problems).toEqual([]);
-        await context.close();
+  for (const { viewport, scheme } of CELLS)
+    it(`draws and does not scroll sideways: ${viewport.name}, ${scheme}`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      const tab = await context.newPage();
+      const problems: string[] = [];
+      tab.on('pageerror', (error: Error) => problems.push(error.message));
+      await tab.goto(`${origin}/?theme=studio-${scheme}`);
+      await tab.waitForSelector('[data-agents-tab]', { timeout: 6_000 });
+      const overflow = async (): Promise<number> =>
+        await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      const keep = async (state: string): Promise<void> => {
+        expect(await overflow()).toBeLessThanOrEqual(0);
+        if (shotsDir !== '')
+          await tab.screenshot({
+            path: join(shotsDir, `agents-${viewport.name}-${scheme}-${state}.png`),
+            fullPage: true,
+          });
+      };
+      await keep('rest');
+      await tab.click('[role="radiogroup"] label:has(input[value="skip"])');
+      await tab.click('[data-setting-row="Page scripts"] [role="switch"]');
+      await tab.click('[data-setting-row="Agenda mode for new ferrets"] [data-setting-info]');
+      await tab.waitForSelector('[data-change-submit]');
+      await keep('changes-picked');
+
+      // The edits wait for Save, so the page says so beside Save, asks before a reload, and asks before leaving.
+      expect(await tab.locator('[data-unsaved-hint]').count(), 'one hint for the one switch waiting for Save').toBe(1);
+      expect(await tab.locator('[data-unsaved-hint]').first().textContent()).toBe('Unsaved changes');
+      const reloadAsks = async (): Promise<boolean> =>
+        await tab.evaluate(() => {
+          const event = new Event('beforeunload', { cancelable: true });
+          window.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+      expect(await reloadAsks(), 'a reload asks while edits are unsaved').toBe(true);
+      await tab.click('[data-scene-back]');
+      const dialog = tab.getByRole('dialog', { name: 'Leave without saving?' });
+      await dialog.waitFor();
+      await keep('leave-dialog');
+      await dialog.getByRole('button', { name: 'Stay' }).click();
+      expect(await tab.title(), 'Stay does not leave').not.toBe('left');
+      await tab.click('[data-scene-back]');
+      await dialog.getByRole('button', { name: 'Leave' }).click();
+      expect(await tab.title(), 'Leave leaves').toBe('left');
+      expect(problems).toEqual([]);
+      await context.close();
+    });
 });

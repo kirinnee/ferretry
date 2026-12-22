@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -67,45 +67,61 @@ const LOOKS = [
   { name: 'neumorphism', style: 'neumorphism', palette: 'afterglow' },
 ] as const;
 
-for (const look of LOOKS)
-  for (const mode of ['light', 'dark'] as const)
-    describe(`an owner-named runtime keeps its name (${look.name}, ${mode})`, () => {
-      for (const size of WINDOWS) {
-        it(`at ${size.name}: claude-work stays as typed beside a runtime an import named`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: size.width, height: size.height },
-            colorScheme: mode,
-            deviceScaleFactor: size.phone ? 2 : 1,
-            ...(size.phone ? { isMobile: true, hasTouch: true } : {}),
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          tab.setDefaultTimeout(8_000);
-          try {
-            await tab.goto(`${origin}/?style=${look.style}&palette=${look.palette}&mode=${mode}`);
-            await tab.waitForSelector('[data-runtime-row="claude-work"]');
-            await tab.waitForTimeout(400);
-            // The look really is the one asked for: nothing on the page swapped it back to the default.
-            expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe(look.style);
-            const owned = (await tab.locator('[data-runtime-card="claude-work"]').textContent()) ?? '';
-            const made = (await tab.locator('[data-runtime-card="claude-default"]').textContent()) ?? '';
-            expect(owned).toContain('claude-work');
-            expect(owned).not.toContain('Claude · signed in on this machine');
-            expect(made).toContain('Claude · signed in on this machine');
-            expect(made).not.toContain('claude-default');
-            const widths = await tab.evaluate(() => ({
-              scroll: document.documentElement.scrollWidth,
-              window: window.innerWidth,
-            }));
-            expect(widths.scroll, 'nothing wider than the window').toBeLessThanOrEqual(widths.window);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${size.name}-${look.name}-${mode}.png`), fullPage: true });
-          } finally {
-            await context.close();
-          }
+/**
+ * One row per look x window x scheme. The sample (`cells`) takes the FIRST phone-light and the FIRST desktop-dark row: the two roundest
+ * looks lead (Gen Z on the phone, Neumorphism on the desktop); `FY_VISUAL_GRID=full` (nightly) runs every look.
+ */
+const lookNamed = (name: string) => LOOKS.find(look => look.name === name) as (typeof LOOKS)[number];
+const phone = WINDOWS.find(size => size.phone) as (typeof WINDOWS)[number];
+const desktop = WINDOWS.find(size => !size.phone) as (typeof WINDOWS)[number];
+const GRID = [
+  { look: lookNamed('genz'), size: phone, mode: 'light' as const },
+  { look: lookNamed('neumorphism'), size: desktop, mode: 'dark' as const },
+  ...LOOKS.flatMap(look => WINDOWS.flatMap(size => (['light', 'dark'] as const).map(mode => ({ look, size, mode })))),
+]
+  .filter(
+    (row, at, all) => all.findIndex(o => o.look === row.look && o.size === row.size && o.mode === row.mode) === at,
+  )
+  .map(row => ({ ...row, width: row.size.width }));
+
+for (const { look, size, mode } of cells(GRID, { sample: ['look'] }))
+  describe(`an owner-named runtime keeps its name (${look.name}, ${mode})`, () => {
+    {
+      it(`at ${size.name}: claude-work stays as typed beside a runtime an import named`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: size.width, height: size.height },
+          colorScheme: mode,
+          deviceScaleFactor: size.phone ? 2 : 1,
+          ...(size.phone ? { isMobile: true, hasTouch: true } : {}),
         });
-      }
-    });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        try {
+          await tab.goto(`${origin}/?style=${look.style}&palette=${look.palette}&mode=${mode}`);
+          await tab.waitForSelector('[data-runtime-row="claude-work"]');
+          await settled(tab);
+          // The look really is the one asked for: nothing on the page swapped it back to the default.
+          expect(await tab.evaluate(() => document.documentElement.dataset.style)).toBe(look.style);
+          const owned = (await tab.locator('[data-runtime-card="claude-work"]').textContent()) ?? '';
+          const made = (await tab.locator('[data-runtime-card="claude-default"]').textContent()) ?? '';
+          expect(owned).toContain('claude-work');
+          expect(owned).not.toContain('Claude · signed in on this machine');
+          expect(made).toContain('Claude · signed in on this machine');
+          expect(made).not.toContain('claude-default');
+          const widths = await tab.evaluate(() => ({
+            scroll: document.documentElement.scrollWidth,
+            window: window.innerWidth,
+          }));
+          expect(widths.scroll, 'nothing wider than the window').toBeLessThanOrEqual(widths.window);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${size.name}-${look.name}-${mode}.png`), fullPage: true });
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  });

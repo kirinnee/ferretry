@@ -9,7 +9,13 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 import { machineSignInWorld } from './fixtures/machine-sign-in-world.ts';
 
 setDefaultTimeout(60_000);
@@ -86,66 +92,78 @@ const looks = [
   { style: 'studio', palette: 'studio' },
   { style: 'neumorphism', palette: 'afterglow' },
 ] as const;
-for (const look of looks)
-  for (const width of [390, 1440])
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`Add runtime, machine sign-in: ${look.style} ${width} ${scheme}`, () => {
-        it('offers Antigravity with no login on the machine, makes one runtime with no login, and offers none again', async () => {
-          const context = await browser.newContext({
-            viewport: { width, height: width === 390 ? 844 : 900 },
-            colorScheme: scheme,
-            reducedMotion: 'reduce',
-            ...(width === 390 ? { isMobile: true, hasTouch: true } : {}),
-          });
-          const origin = server.url.origin;
-          const query = new URLSearchParams({ theme: `${look.palette}-${scheme}`, case: crypto.randomUUID() });
-          try {
-            await context.route('**/*', route =>
-              new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-            );
-            const page = await context.newPage();
-            page.on('pageerror', error => console.error('machine sign-in scene:', error.message));
-            page.setDefaultTimeout(10_000);
-            await page.goto(`${origin}/?${query}`);
-            await page.evaluate(style => (document.documentElement.dataset.style = style), look.style);
-            await page.waitForSelector('[data-add-runtime-login-sub]');
-            // No login exists, yet the page does not say so: the machine's own sign-in is what is picked.
-            expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
-            expect(await page.locator('[data-add-runtime-login-sub]').textContent()).toContain(
-              'Signs in on this machine through agy',
-            );
-            expect(await page.locator('[data-add-runtime-intro]').textContent()).toContain('signs in once');
-            expect(await page.locator('#add-runtime-login').textContent()).toContain('Antigravity');
-            await page.waitForSelector('[data-create-plain-profile]');
-            await page.evaluate(async () => await document.fonts.ready);
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            const misses = await roundSafeMisses(page);
-            expect(misses, describeRoundMisses(misses)).toEqual([]);
-            if (shots !== undefined)
-              await page.screenshot({
-                path: join(shots, `${look.style}-${width}-${scheme}-picker.png`),
-                fullPage: true,
-              });
-            const state = async () => await (await context.request.get(`${origin}/state?${query}`)).json();
-            expect((await state()).runtimes).toEqual([]);
-            await page.check('[data-create-plain-profile]');
-            await page.click('[data-change-submit]');
-            await page.waitForSelector('[data-native-runtime-review]');
-            await page.click('[data-change-submit]');
-            await page.waitForSelector('[data-add-runtime-done]');
-            const after = await state();
-            expect(after.runtimes).toHaveLength(1);
-            if (shots !== undefined)
-              await page.screenshot({
-                path: join(shots, `${look.style}-${width}-${scheme}-made.png`),
-                fullPage: true,
-              });
-            // One per machine: the same page offers it no more.
-            await page.reload();
-            await page.waitForSelector('[data-add-runtime-no-logins]');
-            expect(await page.locator('[data-add-runtime-login-sub]').count()).toBe(0);
-          } finally {
-            await context.close();
-          }
-        });
+/**
+ * One row per look x width x scheme. The sample (`cells`) takes the FIRST phone-light and the FIRST desktop-dark row: the two roundest
+ * looks lead, one each; `FY_VISUAL_GRID=full` (nightly) runs all twelve. The three modes (new, add, pin) are states: all run in each cell.
+ */
+const roundest = (style: string) => looks.find(look => look.style === style) as (typeof looks)[number];
+const GRID = [
+  { look: roundest('neumorphism'), width: 390, scheme: 'light' as const },
+  { look: roundest('neumorphism'), width: 1440, scheme: 'dark' as const },
+  ...looks.flatMap(look =>
+    [390, 1440].flatMap(width => (['light', 'dark'] as const).map(scheme => ({ look, width, scheme }))),
+  ),
+].filter(
+  (row, at, all) => all.findIndex(o => o.look === row.look && o.width === row.width && o.scheme === row.scheme) === at,
+);
+for (const { look, width, scheme } of cells(GRID, { sample: ['look'] }))
+  describe(`Add runtime, machine sign-in: ${look.style} ${width} ${scheme}`, () => {
+    it('offers Antigravity with no login on the machine, makes one runtime with no login, and offers none again', async () => {
+      const context = await browser.newContext({
+        viewport: { width, height: width === 390 ? 844 : 900 },
+        colorScheme: scheme,
+        reducedMotion: 'reduce',
+        ...(width === 390 ? { isMobile: true, hasTouch: true } : {}),
       });
+      const origin = server.url.origin;
+      const query = new URLSearchParams({ theme: `${look.palette}-${scheme}`, case: crypto.randomUUID() });
+      try {
+        await context.route('**/*', route =>
+          new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+        );
+        const page = await context.newPage();
+        page.on('pageerror', error => console.error('machine sign-in scene:', error.message));
+        page.setDefaultTimeout(10_000);
+        await page.goto(`${origin}/?${query}`);
+        await page.evaluate(style => (document.documentElement.dataset.style = style), look.style);
+        await page.waitForSelector('[data-add-runtime-login-sub]');
+        // No login exists, yet the page does not say so: the machine's own sign-in is what is picked.
+        expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
+        expect(await page.locator('[data-add-runtime-login-sub]').textContent()).toContain(
+          'Signs in on this machine through agy',
+        );
+        expect(await page.locator('[data-add-runtime-intro]').textContent()).toContain('signs in once');
+        expect(await page.locator('#add-runtime-login').textContent()).toContain('Antigravity');
+        await page.waitForSelector('[data-create-plain-profile]');
+        await page.evaluate(async () => await document.fonts.ready);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        const misses = await roundSafeMisses(page);
+        expect(misses, describeRoundMisses(misses)).toEqual([]);
+        if (shots !== undefined)
+          await page.screenshot({
+            path: join(shots, `${look.style}-${width}-${scheme}-picker.png`),
+            fullPage: true,
+          });
+        const state = async () => await (await context.request.get(`${origin}/state?${query}`)).json();
+        expect((await state()).runtimes).toEqual([]);
+        await page.check('[data-create-plain-profile]');
+        await page.click('[data-change-submit]');
+        await page.waitForSelector('[data-native-runtime-review]');
+        await page.click('[data-change-submit]');
+        await page.waitForSelector('[data-add-runtime-done]');
+        const after = await state();
+        expect(after.runtimes).toHaveLength(1);
+        if (shots !== undefined)
+          await page.screenshot({
+            path: join(shots, `${look.style}-${width}-${scheme}-made.png`),
+            fullPage: true,
+          });
+        // One per machine: the same page offers it no more.
+        await page.reload();
+        await page.waitForSelector('[data-add-runtime-no-logins]');
+        expect(await page.locator('[data-add-runtime-login-sub]').count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+  });

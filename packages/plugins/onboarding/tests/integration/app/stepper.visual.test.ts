@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -56,43 +56,48 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The sampled cells: one phone-light and one desktop-dark by default, all of them under FY_VISUAL_GRID=full. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
+  ),
+);
 
 describe('the first-run stepper', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`shows done, current and next without sideways scroll, with one highlight (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        try {
-          for (const scene of ['none', 'fresh', 'skipped', 'setup', 'project', 'paused', 'resumed', 'done'] as const) {
-            await tab.goto(`${origin}/?theme=studio-${scheme}&case=${scene}`);
-            await tab.waitForSelector('[data-scene-ready]');
-            const stepper = await tab.$$('[data-first-run-stepper]');
-            expect(stepper.length, `${scene}: the stepper is drawn once, or not at all`).toBe(scene === 'none' ? 0 : 1);
-            if (scene !== 'none' && scene !== 'done') {
-              expect(await tab.$$('[aria-current="step"]'), `${scene}: one current step`).toHaveLength(1);
-              expect(await tab.$$('[data-first-run-stepper-action]'), `${scene}: one button`).toHaveLength(1);
-              expect(await tab.$$('button[data-variant="primary"]'), `${scene}: one highlight`).toHaveLength(1);
-            }
-            const overflow = await tab.evaluate(
-              () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            );
-            expect(overflow, `${scene}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${scene}.png`), fullPage: true });
-          }
-        } finally {
-          await context.close();
-        }
+  for (const { viewport, scheme } of CELLS)
+    it(`shows done, current and next without sideways scroll, with one highlight (${viewport.name}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: scheme,
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
       });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const tab = await context.newPage();
+      try {
+        for (const scene of ['none', 'fresh', 'skipped', 'setup', 'project', 'paused', 'resumed', 'done'] as const) {
+          await tab.goto(`${origin}/?theme=studio-${scheme}&case=${scene}`);
+          await tab.waitForSelector('[data-scene-ready]');
+          const stepper = await tab.$$('[data-first-run-stepper]');
+          expect(stepper.length, `${scene}: the stepper is drawn once, or not at all`).toBe(scene === 'none' ? 0 : 1);
+          if (scene !== 'none' && scene !== 'done') {
+            expect(await tab.$$('[aria-current="step"]'), `${scene}: one current step`).toHaveLength(1);
+            expect(await tab.$$('[data-first-run-stepper-action]'), `${scene}: one button`).toHaveLength(1);
+            expect(await tab.$$('button[data-variant="primary"]'), `${scene}: one highlight`).toHaveLength(1);
+          }
+          const overflow = await tab.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, `${scene}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${scene}.png`), fullPage: true });
+        }
+      } finally {
+        await context.close();
+      }
+    });
 });
