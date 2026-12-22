@@ -65,7 +65,7 @@ function world(options: { held?: boolean } = {}) {
     stop: () => disarm(),
     debug: async () =>
       JSON.stringify({
-        logged: fake.logged.slice(-15),
+        logged: [...new Set(fake.logged)],
         boss: (await conversation.sends(ferretId('boss'))).sends.map(send => send.message.slice(0, 80)),
       }),
     notices: async () =>
