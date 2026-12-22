@@ -24,7 +24,11 @@ describe('paste card into a project (phone)', () => {
         await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
       ).toBeLessThanOrEqual(0);
       await page.locator('[data-input-allow]').click();
-      await page.waitForFunction(() => document.body.innerText.includes('Pasted into'));
+      await page.waitForFunction(() => (window as unknown as { __calls: unknown[] }).__calls.length > 0);
+      expect(
+        await page.evaluate(() => (window as unknown as { __calls: unknown[] }).__calls.length),
+        'one answer was sent',
+      ).toBe(1);
       expect(run.errors).toEqual([]);
     }));
 });
