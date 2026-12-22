@@ -105,7 +105,6 @@ server	packages/plugins/connections/tests/unit/runtime/compose-b.test.ts
 server	packages/plugins/connections/tests/unit/runtime/tunnel-door.test.ts
 server,wait	packages/plugins/connections/tests/unit/tunnel/kernel-boundary.test.ts
 wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts
-wait	packages/plugins/connector/tests/unit/app/connector-settings.test.tsx
 wait	packages/plugins/conversation/tests/unit/app/chat/chat-fleet.test.tsx
 wait	packages/plugins/conversation/tests/unit/app/chat/chat-screen.test.tsx
 wait	packages/plugins/conversation/tests/unit/app/chat/follow-ferret.test.ts
@@ -140,7 +139,6 @@ wait	packages/plugins/create/tests/unit/heygen.test.ts
 wait	packages/plugins/dsh/tests/unit/install.test.ts
 wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/bash.test.ts
 wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/mask.test.ts
-wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/truncate.test.ts
 wait	packages/plugins/ferretry-harness/tests/unit/bench-harness.test.ts
 wait	packages/plugins/git-accounts/tests/unit/app/accounts-surface.test.tsx
 wait	packages/plugins/git-accounts/tests/unit/app/connect-hook.test.tsx
@@ -251,9 +249,6 @@ process	packages/plugins/remotes/tests/unit/apple-driver.test.ts
 wait	packages/plugins/runtimes/tests/unit/app/async-actions.test.tsx
 process	packages/plugins/runtimes/tests/unit/daemon/import-fresh-home.test.ts
 process	packages/plugins/runtimes/tests/unit/lib/account-materialise-missing-kit.test.ts
-wait	packages/plugins/terminals/tests/unit/app/features/workspace/console-surface.test.tsx
-wait	packages/plugins/terminals/tests/unit/app/features/workspace/processes-surface.test.tsx
-wait	packages/plugins/terminals/tests/unit/app/terminal-snapshot.test.tsx
 process	packages/plugins/terminals/tests/unit/daemon/runtime/mounts/jobs.test.ts
 wait	packages/plugins/updates/tests/unit/app/install-offer.test.tsx
 process	packages/plugins/usage/tests/unit/rows-secrets.test.ts
