@@ -1325,7 +1325,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       // Today's `instructions`: answered for the ferret the session credential names, from what ITS launch told it.
       instructions: async call =>
         await instructionsAnswer(callerFerret(call), id => launchEnvironment.read(id), kernel.identity.binaries.client),
-      // A ferret changing its own model, effort or fast mode: the ferret-settings feature owns it (it queues one mid-turn).
+      // A ferret changing its own model or effort: the ferret-settings feature owns it (it waits for an idle prompt).
       ferret_settings: async (call, input) =>
         (await late.settingsTool?.(call, input)) ?? {
           text: 'Ferret settings are not offered by this Ferrets.',

@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { type FerretId, RuntimeControlError, type RuntimeControlRequest } from '../../../../contract/index.ts';
-import { changeFromTool } from '../../../../daemon/lib/ferret-settings/surface.ts';
 import {
   BACKOFF_CAP_MS,
   BACKSTOP_MS,
