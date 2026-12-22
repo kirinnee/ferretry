@@ -286,7 +286,7 @@ describe('MCP launch renewal through the daemon half', () => {
         hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
-        config: { collection: () => ITEMS },
+        config: { collection: () => ITEMS, file: () => undefined },
         clock: { nowMs: () => w.clock.at + 60_000 },
         lifecycle: { onStop: () => undefined },
         state,

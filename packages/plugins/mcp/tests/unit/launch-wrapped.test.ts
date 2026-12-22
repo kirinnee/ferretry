@@ -8,6 +8,11 @@ import { claudeServers, codexServers } from '../../daemon/lib/inventory/declarat
 import { McpLaunchParts, type McpLaunchWrappers } from '../../daemon/lib/launch-parts.ts';
 import type { LiveCatalog } from '../../daemon/lib/catalog/service.ts';
 import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
+import { wrappersFeature } from '../../daemon/features/wrappers/index.ts';
+import { TokenLaunchBindings, tokenBindingSubject } from '../../daemon/lib/token-bindings.ts';
+import type { McpTokenBindingsFile } from '../../contract/index.ts';
+import type { WrapperLaunch } from '../../daemon/lib/wrapper/launch.ts';
+import { FakeClock, FakeLauncher } from '../support/wrapper-fakes.ts';
 
 /**
  * A signed-in server goes to every harness as the plain address of ITS WRAPPER under the server's own name: no header, no
@@ -46,20 +51,33 @@ interface Ask {
 }
 
 function rig(
-  options: { held?: readonly SecretName[]; parked?: boolean; format?: 'json' | 'toml' | undefined; acp?: boolean } = {},
+  options: {
+    held?: readonly SecretName[];
+    parked?: boolean;
+    format?: 'json' | 'toml' | undefined;
+    acp?: boolean;
+    enabled?: boolean;
+    retryable?: boolean;
+  } = {},
 ) {
   const asked: Ask[] = [];
+  const launched: Array<{ ferret: string; servers: string[] }> = [];
+  const leftOut: string[] = [];
+  const committed = new Map<string, SecretName>([[SSE_NAMES.variable, SSE_NAMES.access]]);
+  if (options.enabled === false) committed.set(NAMES.variable, NAMES.access);
   const wrappers: McpLaunchWrappers = {
     endpoint: async request => {
       asked.push(request);
       return options.parked === true ? undefined : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
     },
+    launched: (ferret, servers) => void launched.push({ ferret, servers: [...servers] }),
   };
   const launch = new McpLaunchParts({
+    tokenBindings: { preparing: async () => async () => undefined, committed: async () => committed },
     client: 'fy',
     items: () => ITEMS,
     held: async () => new Set(options.held ?? [NAMES.access, SSE_NAMES.access]),
-    renewal: { refreshForLaunch: async () => {} },
+    renewal: { refreshForLaunch: async () => (options.retryable ? new Set([NAMES.access]) : undefined) },
     mcpFormat: harness =>
       'format' in options
         ? options.format
@@ -71,8 +89,10 @@ function rig(
     mcpAcp: () => options.acp === true,
     layered: async () => new Set(ITEMS.keys()),
     wrappers,
+    ...(options.enabled === undefined ? {} : { wrappersEnabled: () => options.enabled === true }),
+    signIn: { leftOut: server => void leftOut.push(server) },
   });
-  return { launch, asked };
+  return { launch, asked, launched, leftOut, wrappers };
 }
 
 const configOf = (parts: readonly LaunchPart[], name: string): unknown =>
@@ -81,6 +101,11 @@ const configOf = (parts: readonly LaunchPart[], name: string): unknown =>
 const WRAPPER = mcpWrapperUrl('127.0.0.1', 41_000, credentialOf('f1'));
 
 describe('a signed-in server reaches the harness through its wrapper', () => {
+  test('a missing access token during retryable recovery leaves the server out without asking for sign-in', async () => {
+    const { launch, leftOut } = rig({ held: [SSE_NAMES.access], retryable: true });
+    expect(configOf(await launch.parts(specFor('claude-code')), 'linear')).toBeUndefined();
+    expect(leftOut).toEqual([]);
+  });
   test('Claude gets a plain http entry at the wrapper: no header, no helper, no variable', async () => {
     const { launch, asked } = rig();
     const parts = await launch.parts(specFor('claude-code'));
@@ -166,7 +191,256 @@ describe('a signed-in server reaches the harness through its wrapper', () => {
   });
 });
 
+describe('which wrappers a launch was given', () => {
+  test('a preparation carries one attempt through its grants and completion; read-only binding checks prepare nothing', async () => {
+    const t = rig();
+    const prepared: string[] = [];
+    t.wrappers.preparing = async subject => {
+      prepared.push(subject.ferret);
+      return 'pending-launch';
+    };
+    const finished: string[] = [];
+    t.wrappers.launched = (_ferret, _servers, attempt) => {
+      if (attempt !== undefined) finished.push(attempt);
+    };
+    await t.launch.parts(specFor('claude-code'));
+    expect(t.asked[0]).toMatchObject({ server: 'linear', attempt: 'pending-launch' });
+    expect(prepared).toEqual(['f1']);
+    expect(finished).toEqual(['pending-launch']);
+    await t.launch.wrappedServers(specFor('claude-code'));
+    expect(prepared).toEqual(['f1']);
+  });
+  test('a launch says which servers it was given an address for, so the ferret’s grant on any other ends', async () => {
+    const { launch, launched } = rig();
+    await launch.parts(specFor('claude-code'));
+    expect(launched).toEqual([{ ferret: 'f1', servers: ['linear'] }]);
+  });
+
+  test('a server left out (no token held, or its wrapper parked) is not among them', async () => {
+    for (const options of [{ held: [] as SecretName[] }, { parked: true }]) {
+      const { launch, launched } = rig(options);
+      await launch.parts(specFor('claude-code'));
+      expect(launched).toEqual([{ ferret: 'f1', servers: [] }]);
+    }
+  });
+
+  test('a wrapperless setup says nothing', async () => {
+    const { launch } = rig();
+    const bare = new McpLaunchParts({
+      client: 'fy',
+      items: () => ITEMS,
+      held: async () => new Set([NAMES.access]),
+      renewal: { refreshForLaunch: async () => {} },
+      mcpFormat: () => 'json',
+      layered: async () => new Set(ITEMS.keys()),
+    });
+    await bare.parts(specFor('claude-code'));
+    expect(await bare.wrappedServers(specFor('claude-code'))).toEqual(new Set());
+    expect(launch).toBeDefined();
+  });
+
+  test('what a launch WOULD carry now is read without starting or asking for anything', async () => {
+    const { launch, asked, launched } = rig();
+    expect(await launch.wrappedServers(specFor('claude-code'))).toEqual(new Set(['linear']));
+    expect(asked).toEqual([]);
+    expect(launched).toEqual([]);
+  });
+
+  test('a server nobody signed in to is not carried now', async () => {
+    const { launch } = rig({ held: [] });
+    expect(await launch.wrappedServers(specFor('claude-code'))).toEqual(new Set());
+  });
+});
+
+describe('a server left out for no token is reported once per launch, to the sign-in request', () => {
+  test('a launch that leaves a server out says so, and still starts', async () => {
+    const { launch, leftOut } = rig({ held: [] });
+    const parts = await launch.parts(specFor('claude-code'));
+    expect(configOf(parts, 'linear')).toBeUndefined();
+    expect(leftOut).toEqual(['legacy', 'linear']);
+    // Every other server is there: the ferret starts.
+    expect(configOf(parts, 'lint')).toEqual({ command: 'npx', args: ['lint-mcp'] });
+  });
+
+  test('a read of what a launch would carry (the token route, the sweep) reports nothing', async () => {
+    const { launch, leftOut } = rig({ held: [] });
+    await launch.bindings({
+      ferret: ferretId('f1'),
+      harness: 'claude-code' as KnownHarnessKey,
+      runtime: 'rt' as RuntimeId,
+      folder: '/work/app' as never,
+    });
+    await launch.wrappedServers(specFor('claude-code') as never);
+    expect(leftOut).toEqual([]);
+  });
+
+  test('a server that holds a token is not reported', async () => {
+    const { launch, leftOut } = rig();
+    await launch.parts(specFor('claude-code'));
+    expect(leftOut).toEqual([]);
+  });
+});
+
+describe('the gateway switched off', () => {
+  test('Claude is given the old way: the variable, the Authorization header and the helper; no wrapper is asked for', async () => {
+    const { launch, asked } = rig({ enabled: false });
+    const parts = await launch.parts(specFor('claude-code'));
+    expect(asked).toEqual([]);
+    expect(configOf(parts, 'linear')).toMatchObject({
+      type: 'http',
+      url: SERVER,
+      headers: { Authorization: `Bearer \${${NAMES.variable}}` },
+    });
+    expect(JSON.stringify(configOf(parts, 'linear'))).toContain('headersHelper');
+    expect(parts.some(part => part.kind === 'env')).toBe(true);
+  });
+
+  test('Codex is given launch-time bearer_token_env_var', async () => {
+    const { launch, asked } = rig({ enabled: false });
+    const parts = await launch.parts(specFor('codex'));
+    expect(asked).toEqual([]);
+    expect(configOf(parts, 'linear')).toMatchObject({ url: SERVER, bearer_token_env_var: NAMES.variable });
+  });
+
+  test('an ACP harness, which cannot read a token, has the server left out: never written with one it cannot read', async () => {
+    const { launch, asked } = rig({ enabled: false, format: undefined, acp: true });
+    const parts = await launch.parts(specFor('dsh'));
+    expect(configOf(parts, 'linear')).toBeUndefined();
+    expect(asked).toEqual([]);
+    expect(JSON.stringify(parts)).not.toContain(NAMES.variable);
+  });
+
+  test('with the gateway on, an ACP harness still gets the wrapper address', async () => {
+    const { launch } = rig({ enabled: true, format: undefined, acp: true });
+    expect(configOf(await launch.parts(specFor('dsh')), 'linear')).toMatchObject({ url: WRAPPER });
+  });
+
+  test('the sweep is told nothing about what a launch carries (the grants already handed out keep working)', async () => {
+    const { launch } = rig({ enabled: false });
+    expect(await launch.wrappedServers(specFor('claude-code') as never)).toBeUndefined();
+  });
+
+  test('off-mode preparation preserves old grants and bindings; only A’s real durable commit replaces them', async () => {
+    const clock = new FakeClock();
+    const launcher = new FakeLauncher();
+    let enabled = true;
+    let issued = 0;
+    let sweep = async (): Promise<void> => {};
+    let file: McpTokenBindingsFile = { format: 2, evidence: [] };
+    const bindings = new TokenLaunchBindings({
+      read: async () => file,
+      write: async next => {
+        file = next;
+      },
+    });
+    const spec = specFor('claude-code');
+    let receipt: WrapperLaunch = { id: 'f1', subject: spec, launchId: 'a'.repeat(64), launchedAt: clock.nowMs() - 1 };
+    const wrapping = wrappersFeature({
+      kernel: {
+        clock: { nowMs: () => clock.nowMs(), after: (delay: number, run: () => void) => clock.after(delay, run) },
+        hosted: {},
+        log: { warn: () => undefined },
+        spawn: {},
+        config: { file: () => undefined },
+        lifecycle: { onStop: () => undefined },
+        events: { publish: () => undefined },
+        jobs: {
+          add: (job: { run: () => Promise<void> }) => {
+            sweep = () => job.run();
+          },
+        },
+        state: { read: async () => ({ ok: true }), write: async () => undefined },
+      } as never,
+      oauth: {
+        renewAhead: async () => undefined,
+        signInRequired: async () => undefined,
+        accessExpiry: async () => undefined,
+      },
+      vault: { mintedValue: async () => 'fake-wrapper-token' } as never,
+      launcher,
+      execPath: '/bin/fyd',
+      credential: () => String(++issued).padStart(43, 'k'),
+      enabled: () => enabled,
+    });
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map([['linear', { url: SERVER, auth: 'oauth' }]]),
+      held: async () => new Set([NAMES.access]),
+      renewal: { refreshForLaunch: async () => undefined },
+      layered: async () => new Set(['linear']),
+      mcpFormat: () => 'json',
+      wrappers: wrapping.launch,
+      wrappersEnabled: () => enabled,
+      tokenBindings: {
+        preparing: async subject => {
+          const at = clock.nowMs();
+          const previous = receipt.launchId;
+          return async (received, attempt) =>
+            bindings.prepared(
+              {
+                ferret: subject.ferret,
+                at,
+                previous,
+                subject: tokenBindingSubject(subject),
+                attempt: attempt!,
+                bindings: Object.fromEntries(received),
+              },
+              [receipt],
+            );
+        },
+        committed: () => bindings.committed(receipt),
+      },
+    });
+    wrapping.keep({
+      running: async () => [receipt],
+      wrappedBy: subject => launch.wrappedServers(subject),
+      resolve: async () => ({ url: SERVER, access: NAMES.access }),
+    });
+    await launch.parts(spec);
+    expect(wrapping.wrappers.snapshot().grants).toHaveLength(0);
+    receipt = { ...receipt, launchId: 'b'.repeat(64), launchedAt: clock.nowMs() + 1 };
+    await wrapping.committed('f1');
+    expect(wrapping.wrappers.snapshot().grants).toHaveLength(1);
+
+    enabled = false;
+    await clock.advance(2);
+    await launch.parts(spec);
+    await wrapping.committed('f1'); // Another source can still refuse: Ferrets has not committed a replacement.
+    expect(wrapping.wrappers.snapshot().grants).toHaveLength(1);
+    expect((await launch.bindings(spec)).has(NAMES.variable)).toBe(false);
+    expect(launcher.processes).toHaveLength(1);
+
+    receipt = { ...receipt, launchId: 'c'.repeat(64), launchedAt: clock.nowMs() + 2 };
+    await wrapping.committed('f1');
+    expect(wrapping.wrappers.snapshot().grants).toHaveLength(0);
+    expect((await launch.bindings(spec)).get(NAMES.variable)).toBe(NAMES.access);
+    enabled = true;
+    expect((await launch.bindings(spec)).get(NAMES.variable)).toBe(NAMES.access);
+    await clock.advance(3);
+    await launch.parts(spec);
+    expect((await launch.bindings(spec)).get(NAMES.variable)).toBe(NAMES.access);
+    receipt = { ...receipt, launchId: 'd'.repeat(64), launchedAt: clock.nowMs() + 3 };
+    await sweep(); // The durable receipt also commits bindings when the hook was missed.
+    expect((await launch.bindings(spec)).has(NAMES.variable)).toBe(false);
+  });
+});
+
 describe('the token route’s read of a ferret’s launch', () => {
+  test('switching off does not give a wrapper-only launch a direct-token binding', async () => {
+    const options = { enabled: true };
+    const { launch } = rig(options);
+    await launch.parts(specFor('claude-code'));
+    options.enabled = false;
+    expect((await launch.bindings(specFor('claude-code'))).has(NAMES.variable)).toBe(false);
+  });
+
+  test('switching on preserves the helper binding of a committed direct-token launch', async () => {
+    const options = { enabled: false };
+    const { launch } = rig(options);
+    await launch.parts(specFor('claude-code'));
+    options.enabled = true;
+    expect((await launch.bindings(specFor('claude-code'))).get(NAMES.variable)).toBe(NAMES.access);
+  });
   test('starts no wrapper and binds no variable for a wrapped server', async () => {
     const { launch, asked } = rig();
     const bound = await launch.bindings({
@@ -216,9 +490,15 @@ describe('a repository server the person signed in to goes through its wrapper t
     ],
   } as unknown as LiveCatalog;
 
-  function repoRig(options: { held?: readonly SecretName[]; parked?: boolean; renew?: boolean } = {}) {
+  function repoRig(
+    options: { held?: readonly SecretName[]; parked?: boolean; renew?: boolean; attempt?: string } = {},
+  ) {
     const asked: Ask[] = [];
     const launch = new McpLaunchParts({
+      tokenBindings: {
+        preparing: async () => async () => undefined,
+        committed: async () => new Map([[REPO_SSE_NAMES.variable, REPO_SSE_NAMES.access]]),
+      },
       client: 'fy',
       items: () => new Map(),
       held: async () => new Set(options.held ?? [REPO_NAMES.access, REPO_SSE_NAMES.access]),
@@ -227,6 +507,7 @@ describe('a repository server the person signed in to goes through its wrapper t
       layered: async () => new Set(),
       catalog: { live: async () => live },
       wrappers: {
+        ...(options.attempt === undefined ? {} : { preparing: async () => options.attempt ?? '' }),
         endpoint: async request => {
           asked.push(request);
           return options.parked === true ? undefined : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
@@ -245,6 +526,12 @@ describe('a repository server the person signed in to goes through its wrapper t
     expect(written).not.toContain(REPO_NAMES.variable);
     expect(written).not.toContain('TEAM_TOKEN');
     expect(parts.some(part => part.kind === 'env' && REPO_NAMES.variable in part.env)).toBe(false);
+  });
+
+  test('a repository wrapper grant belongs to the same preparation attempt as the launch', async () => {
+    const t = repoRig({ attempt: 'pending-repository-launch' });
+    await t.launch.parts(specFor('claude-code'));
+    expect(t.asked[0]).toMatchObject({ server: SUBJECT, attempt: 'pending-repository-launch' });
   });
 
   test('Codex gets only the address, pinned as the rest of a Codex launch is', async () => {
@@ -277,5 +564,11 @@ describe('a repository server the person signed in to goes through its wrapper t
     });
     expect(asked).toEqual([]);
     expect([...bound.keys()]).toEqual([REPO_SSE_NAMES.variable]);
+  });
+
+  test('the sweep reads a repository wrapper binding without starting its wrapper or renewing', async () => {
+    const { launch, asked } = repoRig();
+    expect([...((await launch.wrappedServers(specFor('claude-code'))) ?? [])]).toEqual([SUBJECT]);
+    expect(asked).toEqual([]);
   });
 });

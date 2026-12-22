@@ -90,8 +90,8 @@ describe('the wrapper as a child process', () => {
     const fake = fakeChild();
     const { launcher } = launcherOver(fake.child);
     const process = launcher.start(() => undefined);
-    process.send({ type: 'grant', credential: 'k'.repeat(43) });
-    expect(fake.written).toEqual([`${JSON.stringify({ type: 'grant', credential: 'k'.repeat(43) })}\n`]);
+    process.send({ type: 'grant', digest: 'd'.repeat(64) });
+    expect(fake.written).toEqual([`${JSON.stringify({ type: 'grant', digest: 'd'.repeat(64) })}\n`]);
     process.kill();
     expect(fake.killed).toEqual(['SIGTERM']);
     const broken = fakeChild();
