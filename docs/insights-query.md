@@ -232,15 +232,23 @@ index and never cached. The same query language filters and groups them; the `st
   (a revive the next pass has not dropped yet): the index row is dropped and the running row stands. Ended and in the index: the
   index row, whatever the cache holds. Ended and **not** in the index yet (the index follows an end by about 30 s): one row,
   `state: ended`, its figures **unknown** (what the cache read while it ran can lack the end of its transcript and must not
-  stand as the final total) until the index has it. Not in the registry's list (archived): the index row.
+  stand as the final total) until the index has it. A stop starts a pass owed within about 30 seconds (`ferrets.changed`), so
+  that is how long it stays unknown, not the 15 minute backstop. Not in the registry's list (archived): the index row.
 - **A running row carries what the cache can state.** Tokens (total, cache read, cache write, uncached input, output), turns and
-  the cost, priced at today's list prices, so `cost_usd` and `cost_now_usd` are one number for it; reasoning and the 5-minute and
+  the cost, priced at the list price in force at each call's time (the way Context prices it), and `cost_now_usd` is stated as the same number,
+  which is wrong only if a price changed during the run; reasoning and the 5-minute and
   1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. A call with no
   price makes the cost null with the gap `unknown_pricing_model`, as for an ended session.
 - **Not read yet is said, never 0.** The answer carries `running`: `running` (ferrets running now, within the caller's reach),
   `counted` (read to the end: figures are in the rows), `partlyRead` (a row with its figures unknown: a floor is not a total)
   and `notCounted` (no row: not read yet, or unreadable), plus `ending` (ended, not indexed yet). A reader says "2 running
   ferrets not counted yet" from `notCounted`. `scope.indexed` is then the rows the query ran over.
+- **A running row and the index count a Claude session differently until the index is corrected.** A running row has one usage
+  per request, the way Context counts. The index still adds every usage LINE of a finished Claude session (Claude writes one per
+  content block and repeats the request's usage on each), and carries no 5-minute/1-hour cache-write split, so a finished Claude
+  session that wrote cache shows about 1.8 times the tokens, no price and prompts counted as usage records. The same ferret
+  therefore changes figures when it ends. That is a declared gap with its own fix, ahead of any page that asks for
+  `running=true`.
 - **A poll reads no transcript.** The figures are those of the last read by Context, Packs or the cost route; asking Insights
   queues nothing. A running ferret nothing has read yet is `notCounted`.
 - **Same reach.** A ferret caller sees its own lineage only, in the rows and in every count of `running`.

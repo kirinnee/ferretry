@@ -2,6 +2,7 @@ import {
   ACTIONS_ROW_SLOT,
   COMPACTION_HISTORY_KEY,
   CompactionHistoryHook,
+  FerretsChanged,
   FerretsPort,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
@@ -332,7 +333,8 @@ export default definePlugin({
     readModels: USAGE_READ_MODELS,
     publishes: [LoginPaused, LoginResumed, InsightsChanged, BudgetReached],
     // A login added, removed, signed in or out, or switched: the feed's next read probes again rather than serving the old accounts (J-0028).
-    subscribes: [LoginChanged],
+    // `ferrets.changed`: a ferret that stopped is owed an index pass within the settle time, whatever it was doing when it stopped.
+    subscribes: [LoginChanged, FerretsChanged],
   },
 
   // `ferrets.compaction-history` is the one taker: Usage keeps how long compactions take (F-0130) and fills the hook.

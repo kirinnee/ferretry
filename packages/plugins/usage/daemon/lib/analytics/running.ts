@@ -79,7 +79,8 @@ function figuresOf(read: Read): Partial<AnalyticsRawSession> {
   const write = read.cacheWriteInputTokens;
   const priced = read.cost.unpricedCalls === 0;
   return {
-    // `inputTokens` here is the gross billed input (cache reads and writes included); the index's total is the same sum.
+    // `inputTokens` here is the gross billed input (cache reads and writes included), one figure per REQUEST. The index counts a
+    // finished Claude session once per usage LINE, so until the index is corrected (P6) the same session's total changes when it ends.
     tokens: read.inputTokens + read.outputTokens,
     inputTokens: write === undefined ? null : read.inputTokens - read.cachedInputTokens - write,
     outputTokens: read.outputTokens,
@@ -88,7 +89,8 @@ function figuresOf(read: Read): Partial<AnalyticsRawSession> {
     cacheWrite5mInputTokens: null,
     cacheWrite1hInputTokens: null,
     reasoningTokens: null,
-    // The fold priced every call at today's list, so the cost and "the same tokens at today's rates" are one number.
+    // The fold priced each call at the list price in force at that call's time, so the cost and "the same tokens at today's rates"
+    // differ only if a price changed during the run; this row states them as one number.
     equivalentApiCostUsdMicros: priced ? read.cost.usdMicros : null,
     equivalentApiCostCurrentUsdMicros: priced ? read.cost.usdMicros : null,
     ...(priced ? { costGap: null } : { costGap: GAP_UNPRICED }),

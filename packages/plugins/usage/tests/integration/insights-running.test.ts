@@ -4,7 +4,9 @@
  * as it ends, is indexed and is revived. Conversation is a fake whose transcript is one invented page.
  */
 import { describe, expect, test } from 'bun:test';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
@@ -152,6 +154,90 @@ describe('GET /v1/usage/insights?running=true over the real index', () => {
     await once('running', 0);
     await w.h.runJob('usage-ingest');
     await once('running', 0);
+    await w.h.stop();
+  });
+});
+
+describe('the lineage rule on the real route', () => {
+  test('shows a ferret caller its own lineage only: its rows, and every count of the running ferrets', async () => {
+    // Arrange: a lead with a helper, a stranger running, a stranger that ended and is indexed.
+    const ferrets = new FakeFerrets();
+    const add = (id: string, state: string, parent?: string): void => {
+      ferrets.add({
+        id: ferretId(id),
+        state: state as never,
+        login: 'work',
+        ...(parent === undefined ? {} : { parent: ferretId(parent) }),
+      });
+    };
+    add('lead', 'working');
+    add('helper', 'working', 'lead');
+    add('stranger', 'working');
+    add('stranger-ended', 'stopped');
+    const conversation = {
+      ...fakeConversation(),
+      events: async (_ferret: string, options?: { from?: number }) =>
+        ok(options?.from === undefined || options.from === 0 ? PAGE : { ...PAGE, from: options.from, events: [] }),
+    };
+    const h = await testHost({
+      plugins: [usage],
+      gate: new StandInAdmission(request => {
+        const caller = request.headers.get('x-test-caller');
+        return caller === null ? ownerStanding() : ferretStanding(caller as never);
+      }),
+      fakes: {
+        gate: new FakeGate(),
+        ferrets,
+        conversation,
+        logins: fakeLogins([sampleLogin('work')]),
+        vault: new FakeVault(),
+      },
+    });
+    await h.runJob('usage-ingest');
+    for (let tries = 0; tries < 400; tries += 1) {
+      const cost = (await h.request('GET', '/v1/usage/cost')).json<{ coverage: { pending: number } }>();
+      if (cost.coverage.pending === 0) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const ask = async (caller?: string): Promise<AnalyticsResponse> =>
+      (
+        await h.request('GET', '/v1/usage/insights', {
+          query: { q: 'tokens', running: 'true' },
+          ...(caller === undefined ? {} : { headers: { 'x-test-caller': caller } }),
+        })
+      ).json<AnalyticsResponse>();
+
+    // Act
+    const asLead = await ask('lead');
+    const asOwner = await ask();
+
+    // Assert
+    const idsOf = (answer: AnalyticsResponse): string[] =>
+      answer.kind === 'raw' ? answer.results.map(row => row.id).sort() : [];
+    expect(idsOf(asLead)).toEqual(['helper', 'lead']);
+    expect(asLead.running).toEqual({ running: 2, counted: 2, partlyRead: 0, notCounted: 0, ending: 0 });
+    expect(asLead.scope).toMatchObject({ indexed: 2, matched: 2 });
+    expect(idsOf(asOwner)).toEqual(['helper', 'lead', 'stranger', 'stranger-ended']);
+    expect(asOwner.running).toEqual({ running: 3, counted: 3, partlyRead: 0, notCounted: 0, ending: 0 });
+    await h.stop();
+  });
+});
+
+describe('a ferret that stops while idle', () => {
+  test('is taken into the index by its own stop, within the settle time, not at the 15 minute backstop', async () => {
+    const w = await boot(1, 0);
+    await costRead(w);
+    w.ferrets.setState(ferretId('run-0'), 'stopped');
+    expect((await insights(w, 'sum(tokens)')).running?.ending).toBe(1);
+
+    // The stop is announced the way Ferrets announces it, and 30 s pass: no turn ended, no job was run by hand.
+    w.h.emit(FerretsChanged, { ferret: 'run-0', generation: 2, state: 'stopped' });
+    await w.h.clock.advance(30_000);
+    await w.h.settle();
+
+    const answer = await insights(w, 'sum(tokens)');
+    expect(answer.running?.ending).toBe(0);
+    expect(answer.index.sessions).toBe(1);
     await w.h.stop();
   });
 });
