@@ -60,7 +60,7 @@ const BEFORE_MS = 300;
 const AFTER_MS = 2_000;
 /** Claude's command began from this far before to {@link START_W_MS} after its `call-started`. */
 const START_BEFORE_MS = 50;
-export const START_W_MS = 150;
+const START_W_MS = 150;
 /** A foreground command must still have been there at a look this far before its call's end. */
 const CLEAR_MS = 500;
 /** A process younger than this at a look still shows its parent's memory (between fork and exec): no memory is taken from it. */
