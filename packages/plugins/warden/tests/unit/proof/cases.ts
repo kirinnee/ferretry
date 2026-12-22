@@ -365,8 +365,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Silent after a nudge',
     test: 'a ferret that ignores nudges. Restarted, then the lead is told once.',
-    status: 'pending',
-    slice: 'slice 9 (fix ladder)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-13',
