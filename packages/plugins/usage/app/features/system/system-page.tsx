@@ -18,18 +18,12 @@ import {
   type UsageClient,
 } from '../../shell.ts';
 import { clockText } from '../time/format.ts';
+import { Section } from '../time/time-section.tsx';
 import { LastHour } from './last-hour.tsx';
 import { bytesText, ferretsUnknown, HOLD_WHY, RESTART_WHY, tilesOf } from './system-model.ts';
 import { useSystem } from './use-system.ts';
 
 const FIRST = 10;
-
-const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
-  <section className="sy-sec">
-    <h2>{title}</h2>
-    {children}
-  </section>
-);
 
 type Ferrets = Extract<SystemView['ferrets'], { known: true }>['rows'];
 
@@ -38,7 +32,7 @@ function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (i
   const shown = all ? rows : rows.slice(0, FIRST);
   return (
     <>
-      <table className="sy-pt" data-system-ferrets="">
+      <table className="tm-pt" data-system-ferrets="">
         <thead>
           <tr>
             {['Ferret', 'Memory now', 'Its cap', 'State'].map(head => (
@@ -66,7 +60,7 @@ function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (i
         </tbody>
       </table>
       {rows.length > FIRST && !all ? (
-        <Button className="sy-all" onClick={() => setAll(true)} size="sm" type="button">
+        <Button className="tm-all" onClick={() => setAll(true)} size="sm" type="button">
           Show all {rows.length}
         </Button>
       ) : null}
@@ -81,7 +75,7 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
   const nothing = !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
   return (
     <Section title="What is waiting">
-      {nothing ? <p className="sy-note">Nothing is waiting.</p> : null}
+      {nothing ? <p className="tm-cap">Nothing is waiting.</p> : null}
       <ul className="sy-list" data-system-waiting="">
         {held && hold !== null ? (
           <li>
@@ -100,7 +94,7 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
               {entry.name} waits to restart
               <small>{RESTART_WHY[entry.reason]}</small>
             </span>
-            <span className="sy-mut">since {at(entry.since)}</span>
+            <span className="tm-mut">since {at(entry.since)}</span>
           </li>
         ))}
         {(waiting.stopped ?? []).map(entry => (
@@ -109,11 +103,11 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
               {entry.name} was stopped for too much memory
               <small>since Ferretry last started, newest first</small>
             </span>
-            <span className="sy-mut">at {at(entry.at)}</span>
+            <span className="tm-mut">at {at(entry.at)}</span>
           </li>
         ))}
       </ul>
-      {waiting.restarts === null ? <p className="sy-note">Waiting restarts: not known.</p> : null}
+      {waiting.restarts === null ? <p className="tm-cap">Waiting restarts: not known.</p> : null}
     </Section>
   );
 }
@@ -137,7 +131,7 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
   };
   if (read.kind === 'refused')
     return (
-      <div className="sy sy-refused" role="alert">
+      <div className="sy tm-refused" role="alert">
         <p>{read.why}</p>
         {read.tooOld ? null : (
           <Button onClick={reload} size="sm" type="button">
@@ -148,19 +142,19 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
     );
   if (read.kind === 'loading')
     return (
-      <p className="sy sy-note" role="status">
+      <p className="sy tm-cap" role="status">
         Reading the machine…
       </p>
     );
   const { view } = read;
   return (
     <div className="sy" data-system="">
-      <p className="sy-say" data-tone={view.headline.tone} data-system-headline={view.headline.kind}>
+      <p className="tm-say" data-tone={view.headline.tone} data-system-headline={view.headline.kind}>
         {view.headline.text}
       </p>
-      {view.headline.also === undefined ? null : <p className="sy-also">{view.headline.also}</p>}
+      {view.headline.also === undefined ? null : <p className="tm-sub">{view.headline.also}</p>}
       {read.since === undefined ? null : (
-        <p className="sy-note" data-system-stale="">
+        <p className="tm-cap" data-system-stale="">
           Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
         </p>
       )}
@@ -172,7 +166,7 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
               <span className="sy-big">{tile.value}</span>
               {tile.flag === undefined ? null : <span className="sy-flag">{tile.flag}</span>}
             </span>
-            <span className="sy-mut">{tile.detail}</span>
+            <span className="tm-mut">{tile.detail}</span>
           </div>
         ))}
       </div>
@@ -181,18 +175,18 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
       </Section>
       <Section title="Each ferret now">
         {!view.ferrets.known ? (
-          <p className="sy-note" data-system-ferrets-unknown="">
+          <p className="tm-cap" data-system-ferrets-unknown="">
             {ferretsUnknown(view.ferrets.why)}
           </p>
         ) : view.ferrets.rows.length === 0 ? (
-          <p className="sy-note">No ferret is running.</p>
+          <p className="tm-cap">No ferret is running.</p>
         ) : (
           <FerretTable open={openTime} rows={view.ferrets.rows} />
         )}
-        <p className="sy-note">Memory is read every 30 seconds. Memory includes files kept in memory for the ferret.</p>
-        <p className="sy-note">CPU per ferret is not known yet; Time, Calls shows it per command.</p>
+        <p className="tm-cap">Memory is read every 30 seconds. Memory includes files kept in memory for the ferret.</p>
+        <p className="tm-cap">CPU per ferret is not known yet; Time, Calls shows it per command.</p>
         {view.ferrets.known ? (
-          <p className="sy-note">
+          <p className="tm-cap">
             The daemon last looked at {clockText(Date.parse(view.ferrets.readAt), zone, { seconds: false, day: false })}
             .
           </p>

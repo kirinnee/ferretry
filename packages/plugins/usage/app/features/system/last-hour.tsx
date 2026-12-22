@@ -31,7 +31,7 @@ const CHARTS = [
 export function LastHour({ rows, zone }: { readonly rows: Rows; readonly zone: string }) {
   const first = rows[0];
   if (first === undefined)
-    return <p className="sy-note">The last hour fills in as the daemon reads: one point every 30 seconds.</p>;
+    return <p className="tm-cap">The last hour fills in as the daemon reads: one point every 30 seconds.</p>;
   return (
     <div className="sy-charts" data-system-history="">
       {CHARTS.map(chart => (
@@ -47,7 +47,7 @@ export function LastHour({ rows, zone }: { readonly rows: Rows; readonly zone: s
           title={chart.title}
         />
       ))}
-      <p className="sy-note">
+      <p className="tm-cap">
         {rows.length >= 120
           ? 'The last hour, one point every 30 seconds.'
           : `Since ${clockText(Date.parse(first.at), zone, { seconds: false, day: false })}: the daemon keeps the last hour in memory, so a restart starts it again.`}
