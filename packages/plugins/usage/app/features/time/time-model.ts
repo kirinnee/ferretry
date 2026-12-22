@@ -92,12 +92,32 @@ const withShares = (rows: readonly Omit<BreakdownRow, 'share'>[]): readonly Brea
   return rows.map((row, index) => ({ ...row, share: shares[index] ?? 0 }));
 };
 
+/**
+ * How many commands failed, per kind, each once: a failed command left running is marked on its row BESIDE the ferret only (its
+ * polls are not), and any other failed command on its span in the main lane.
+ */
+const failuresOf = (analysis: TimeAnalysis): ReadonlyMap<TimeKind, number> => {
+  const failures = new Map<TimeKind, number>();
+  for (const span of [...analysis.main, ...analysis.beside])
+    if (span.failed === true) failures.set(span.kind, (failures.get(span.kind) ?? 0) + 1);
+  return failures;
+};
+
+/** Kinds that failed only in the background and have no time of their own in the totals, so no row to say it on. */
+export function backgroundFailures(
+  analysis: TimeAnalysis,
+  rows: readonly BreakdownRow[],
+): readonly { readonly word: string; readonly failed: number }[] {
+  const shown = new Set(rows.map(row => row.key));
+  return [...failuresOf(analysis)]
+    .filter(([kind]) => !shown.has(kind))
+    .map(([kind, failed]) => ({ word: KIND_WORD[kind], failed }));
+}
+
 /** Where the time went: one row per kind (waiting and working of a kind together), largest first. A row is striped when all of it was waiting. */
 export function timeRows(analysis: TimeAnalysis): readonly BreakdownRow[] {
   const kinds = new Map<TimeKind, { ms: number; working: number }>();
-  const failures = new Map<TimeKind, number>();
-  for (const span of analysis.main)
-    if (span.failed === true) failures.set(span.kind, (failures.get(span.kind) ?? 0) + 1);
+  const failures = failuresOf(analysis);
   for (const total of analysis.totals) {
     const row = kinds.get(total.kind) ?? { ms: 0, working: 0 };
     row.ms += total.ms;

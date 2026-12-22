@@ -9,6 +9,7 @@ import {
   spanLabel,
   timeLanes,
   timeRows,
+  backgroundFailures,
 } from '../../../app/features/time/time-model.ts';
 import { timeAnalysis } from './support/time-analysis.ts';
 
@@ -82,6 +83,37 @@ describe('usage#0 Time page words and numbers', () => {
     expect(costHeadline(reasonOnly).say).toBe('Cost not known.');
     const noWaits = { ...base, cost: { ...base.cost, parts: { ...base.cost.parts, rebuilt: 0 } } };
     expect(costHeadline(noWaits).say).toBe('$3.35 in 4 turns.');
+  });
+
+  it('counts a failed command once, wherever it is marked: its main span, or its row beside the ferret', () => {
+    const base = timeAnalysis();
+    const unmarked = { ...base, main: base.main.map(({ failed: _failed, ...span }) => span) };
+    const beside = (kind: 'build' | 'sleep', failed: boolean) => ({
+      kind,
+      waiting: kind === 'sleep',
+      from: 60_000,
+      to: 900_000,
+      turn: 2,
+      tool: 'Bash',
+      target: 'bun',
+      offset: 10,
+      endKnown: true,
+      ...(failed ? { failed: true as const } : {}),
+    });
+    const failedOf = (analysis: typeof base, key: string): number | undefined =>
+      timeRows(analysis).find(row => row.key === key)?.failed;
+    // A plain failed command: marked on its main span.
+    expect(failedOf(base, 'build')).toBe(1);
+    // A failed command left running (Claude's background one, or Codex's): marked on its row beside, and its polls are not.
+    expect(failedOf({ ...unmarked, beside: [beside('build', true)], besideTotal: 1 }, 'build')).toBe(1);
+    // One that did not fail marks nothing, and each failed one is counted once.
+    expect(failedOf({ ...unmarked, beside: [beside('build', false)], besideTotal: 1 }, 'build')).toBe(0);
+    expect(failedOf({ ...base, beside: [beside('build', true)], besideTotal: 1 }, 'build')).toBe(2);
+    // A kind that failed only in the background and has no time in the totals has no row: it is said apart, not lost.
+    const only = { ...unmarked, beside: [beside('sleep', true)], besideTotal: 1 };
+    expect(timeRows(only).some(row => row.key === 'sleep')).toBe(false);
+    expect(backgroundFailures(only, timeRows(only))).toEqual([{ word: 'Waiting in a sleep', failed: 1 }]);
+    expect(backgroundFailures(base, timeRows(base))).toEqual([]);
   });
 
   it('lists where it went largest first with shares that add up, waiting rows striped', () => {
