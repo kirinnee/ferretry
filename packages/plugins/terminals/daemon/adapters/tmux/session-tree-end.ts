@@ -148,9 +148,11 @@ async function send(
   host: PaneProcessHost,
   targets: readonly DoomedProcess[],
   signal: 'SIGTERM' | 'SIGKILL',
+  guard?: { valid(): boolean },
 ): Promise<void> {
   for (const target of targets) {
     if (!(await eligible(host, target, true))) continue;
+    if (guard !== undefined && !guard.valid()) throw new Error('the pane stop claim expired');
     try {
       host.signal(target.pid, signal);
     } catch (error) {
@@ -171,14 +173,15 @@ export async function endDoomed(
   session: string,
   sleep: (ms: number) => Promise<void>,
   times: TreeEndTimes = DEFAULT_TREE_END_TIMES,
+  guard?: { valid(): boolean },
 ): Promise<void> {
   let left = await untilGone(host, doomed, sleep, times);
   if (left.length > 0) {
-    await send(host, left, 'SIGTERM');
+    await send(host, left, 'SIGTERM', guard);
     left = await untilGone(host, left, sleep, times);
   }
   if (left.length > 0) {
-    await send(host, left, 'SIGKILL');
+    await send(host, left, 'SIGKILL', guard);
     left = await untilGone(host, left, sleep, times);
   }
   if (left.length > 0)

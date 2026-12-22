@@ -95,3 +95,36 @@ test('concurrent Console acquisitions keep the stop fenced until the last reader
   expect(claim).toBeDefined();
   claim!.release();
 });
+
+test('the fixed deadline invalidates before Console entry and an old token cannot release a newer claim', async () => {
+  let now = 0;
+  const watch = new ConsoleWatch(() => now);
+  const first = watch.claimForStop('fern')!;
+  expect(first.valid()).toBe(true);
+  now = 5_000;
+  await watch.use('fern', async () => {
+    expect(first.valid()).toBe(false);
+  });
+  now += CONSOLE_WATCH_MS;
+  const second = watch.claimForStop('fern')!;
+  expect(second.valid()).toBe(true);
+  first.release();
+  expect(watch.claimForStop('fern')).toBeUndefined();
+  second.release();
+  expect(second.valid()).toBe(false);
+});
+
+test('a claim is never renewed by another try, and a backwards clock invalidates it', () => {
+  let now = 10_000;
+  const watch = new ConsoleWatch(() => now);
+  const first = watch.claimForStop('fern')!;
+  now += 4_999;
+  expect(watch.claimForStop('fern')).toBeUndefined();
+  now += 1;
+  const second = watch.claimForStop('fern')!;
+  expect(first.valid()).toBe(false);
+  expect(second.valid()).toBe(true);
+  now = 0;
+  expect(second.valid()).toBe(false);
+  expect(watch.claimForStop('fern')).toBeDefined();
+});

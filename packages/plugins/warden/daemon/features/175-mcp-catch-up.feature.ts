@@ -36,6 +36,7 @@ function register({
     held: async id => await boundedHold(ladderHeld(id)),
     holdActs: async () => {
       const config = await currentConfig();
+      if (!config.mcpCatchUp) return 'automatic MCP catch-up restarts are off';
       if (!config.enabled || !config.mayActAlone.restart) return 'the Warden may not restart a ferret';
       if (kernel.loop?.machineHold?.().holdStarts === true) return 'the machine holds new starts';
       return undefined;
@@ -85,7 +86,7 @@ function register({
   host.launchListeners?.push(ferret => void catchUp.launched(ferret).catch(failed));
 
   return {
-    bindings: {},
+    bindings: { mcpOutdated: () => catchUp.outdated() },
     arm: (stopped: () => boolean) => {
       const stopTick = kernel.clock.every(milliseconds(MCP_CATCH_UP_TICK_SECONDS * 1000), () => {
         if (!stopped()) void catchUp.look().catch(failed);

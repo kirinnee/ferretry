@@ -568,6 +568,8 @@ export interface BoundLaunchFolder {
 }
 
 interface LaunchExtras {
+  readonly paneClaim?: { valid(): boolean; release(): void } | undefined;
+  readonly paneCommitted?: () => void;
   readonly prepared?: PreparedLaunch;
   readonly bound?: BoundLaunchFolder | undefined;
   readonly attached?: readonly OpeningFile[] | undefined;
@@ -1654,7 +1656,7 @@ export class FerretsService
     // Bind and judge the folder now: later verification alone cannot catch an earlier swap into the state home.
     const bound = await this.bindLaunchFolder(found.folder, options.origin, found.birth);
     if (!bound.ok) return bound;
-    let stopClaim: { release(): void } | undefined;
+    let stopClaim: { valid(): boolean; release(): void } | undefined;
     try {
       return await this.worktreeFolders.launch(
         bound.value?.realPath ?? found.folder,
@@ -1694,6 +1696,7 @@ export class FerretsService
                 stopClaim = options.require.claimForStop();
                 return stopClaim !== undefined;
               },
+              token: () => stopClaim,
             };
             const refusal = relaunchGuardRefusal(guard, await guard.check());
             if (refusal !== undefined) return failed('refused', refusal);
@@ -1733,6 +1736,13 @@ export class FerretsService
             if (refusal !== undefined) return failed('refused', refusal);
           }
           const settled = replacing ? await this.releaseLive(found, guard) : found;
+          if (stopClaim !== undefined && !stopClaim.valid())
+            return await this.abandon(
+              settled,
+              'refused',
+              'the pane stop claim expired before replacement',
+              'the pane stop claim expired before replacement',
+            );
           // The target is written with the record's `starting` state, then launched: one owner of the runtime, login and harness.
           const record =
             target === undefined
@@ -1760,8 +1770,20 @@ export class FerretsService
                   mode: launchMode(starting.mode),
                   ...(author === undefined ? {} : { by: author }),
                 },
-            { carried: options.onCarried, bound: bound.value, fast: { value: fast }, prepared },
+            {
+              carried: options.onCarried,
+              bound: bound.value,
+              fast: { value: fast },
+              prepared,
+              paneClaim: stopClaim,
+              paneCommitted: () => {
+                stopClaim?.release();
+                stopClaim = undefined;
+              },
+            },
           );
+          stopClaim?.release();
+          stopClaim = undefined;
           if (resumed.ok && options.noTurn !== true) {
             const text = message?.trim();
             await this.ports.history?.(ferret, 'session.resumed', {
@@ -2058,8 +2080,30 @@ export class FerretsService
       this.ports.stopping?.(record.id);
       this.stopListeners.tell(record.id, 'replace', record.handle);
     }
-    if (!gone && record.handle !== undefined && harness !== undefined && runner !== undefined)
-      await harness.stop(record.id, record.handle as RunnerHandle, runner, 'now');
+    if (!gone && record.handle !== undefined && harness !== undefined && runner !== undefined) {
+      const token = guard?.token?.();
+      if (token !== undefined && runner.supportsPaneGuard !== true)
+        throw new ResumeRefusal({ code: 'refused', reason: 'the runner cannot guard pane effects' });
+      const guarded =
+        token === undefined
+          ? runner
+          : new Proxy(runner, {
+              get(target, property) {
+                if (property === 'stop')
+                  return (handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId) =>
+                    target.stop(handle, how, ferret, token);
+                const value = Reflect.get(target, property);
+                return typeof value === 'function' ? value.bind(target) : value;
+              },
+            });
+      try {
+        await harness.stop(record.id, record.handle as RunnerHandle, guarded, 'now');
+      } catch (error) {
+        if (token !== undefined && !token.valid())
+          throw new ResumeRefusal({ code: 'refused', reason: 'the pane stop claim expired before stopping' });
+        throw error;
+      }
+    }
     // The conversation's lease is HANDED to the ferret, never freed: between this pane's death and the relaunch's claim a
     // terminal's `claude --resume` could otherwise take the conversation and leave two writers (a failed relaunch
     // releases it, as a stop does).
@@ -2272,15 +2316,32 @@ export class FerretsService
         get(target, property) {
           if (property === 'start' || property === 'resume')
             return async (...args: Parameters<Runner['resume']>) => {
+              if (extras.paneClaim !== undefined) {
+                if (!extras.paneClaim.valid() || target.supportsPaneGuard !== true) return err('failed' as const);
+                args[0] = { ...args[0], paneGuard: extras.paneClaim };
+              }
               const result = property === 'start' ? await target.start(args[0]) : await target.resume(...args);
-              if (result.ok) created.add(result.value.handle);
+              if (result.ok) {
+                created.add(result.value.handle);
+                extras.paneCommitted?.();
+              }
               return result;
             };
           const value = Reflect.get(target, property);
           return typeof value === 'function' ? value.bind(target) : value;
         },
       });
-      const result = await this.launchAttempt(record, prompt, conversation, tracked, bound, said, fast, prepared);
+      const result = await this.launchAttempt(
+        record,
+        prompt,
+        conversation,
+        tracked,
+        bound,
+        said,
+        fast,
+        prepared,
+        extras.paneClaim,
+      );
       // A RESUME with no conversation to resume starts a new one just as a missing one does, and is said the same way: a
       // ferret that silently forgot everything (proof run 8, a converted Codex ferret) is the defect this names.
       if (kind === 'resume' && conversation === undefined) said.conversationUnknown = true;
@@ -2293,8 +2354,11 @@ export class FerretsService
         await this.ports
           .history?.(record.id, 'session.conversation_not_found', { unknown: true })
           .catch(() => undefined);
-      if (!result.ok) failure = result.error;
-      else if (turn === undefined) return result;
+      if (!result.ok) {
+        failure = result.error;
+        if (extras.paneClaim !== undefined && created.size === 0 && !extras.paneClaim.valid())
+          said.explained = 'the pane stop claim expired before replacement';
+      } else if (turn === undefined) return result;
       else if (turn.kind === 'revive')
         return await this.deliverTurn(
           record.id,
@@ -2331,7 +2395,8 @@ export class FerretsService
       try {
         // A handle is only ever tracked through a runner, so one is always here; none is a cleanup that cannot run.
         if (runner === undefined) throw new Error('no runner to stop the failed launch with');
-        await runner.stop(handle, 'now', record.id);
+        if (extras.paneClaim === undefined) await runner.stop(handle, 'now', record.id);
+        else await runner.stop(handle, 'now', record.id, extras.paneClaim);
       } catch {
         // Keep the handle recoverable by stop; a failed cleanup never claims the process stopped.
         await this.write({ ...record, handle }, record.state, 'state');
@@ -2486,6 +2551,7 @@ export class FerretsService
     said: LaunchSaid = {},
     decidedFast?: DecidedFast,
     prepared?: PreparedLaunch,
+    paneClaim?: { valid(): boolean },
   ): Promise<Result<FerretId, StartFailure>> {
     const ready =
       prepared === undefined ? await this.prepareLaunch(record, prompt, conversation, decidedFast) : ok(prepared);
@@ -2544,6 +2610,8 @@ export class FerretsService
     // the Context view counts only calls at or after this instant as this launch's. Stamped after the start, it would
     // place such a call in the previous launch and report a tool this launch used as "never used".
     const launchedAt = this.ports.now();
+    if (paneClaim !== undefined && !paneClaim.valid())
+      return failed('refused', 'the pane stop claim expired before replacement');
     let started: Awaited<ReturnType<Harness['start']>>;
     try {
       started =

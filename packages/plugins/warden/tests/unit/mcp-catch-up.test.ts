@@ -659,3 +659,22 @@ describe('McpCatchUp', () => {
     should(state.restarts).have.length(1);
   });
 });
+
+describe('MCP catch-up advice while restarts are held', () => {
+  it('should list only proved live outdated ferrets without making any claim or restart', async () => {
+    const w = world({ holdActs: async () => 'off' });
+    w.state.ferrets.set('busy', busy);
+    w.state.ferrets.set('stopped', stopped);
+    w.state.ferrets.set('gone', 'gone');
+    await behind(w.catchUp, 'linear', ['a', 'busy', 'stopped', 'gone', 'unreadable']);
+    const before = structuredClone(w.state.rows);
+    should(await w.catchUp.outdated()).eql([
+      { ferret: 'a', servers: ['linear'] },
+      { ferret: 'busy', servers: ['linear'] },
+    ]);
+    should(w.state.rows).eql(before);
+    should(w.state.restarts).eql([]);
+    await w.catchUp.launched('a');
+    should(await w.catchUp.outdated()).eql([{ ferret: 'busy', servers: ['linear'] }]);
+  });
+});

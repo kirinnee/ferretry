@@ -96,10 +96,11 @@ export interface TerminalsApi {
   paneHoldRevision?(ferret: FerretId): number;
   /**
    * Synchronously claim the ferret's pane for stopping/replacement. Refused while a Console holds or is acquiring it.
-   * While claimed, Console acquisition answers "restarting, try again". Release after replacement (or any failure).
+   * While valid, Console acquisition answers "restarting, try again". A fixed deadline invalidates before letting
+   * Consoles in; callers check valid() synchronously at pane effects and release at replacement commit (or failure).
    * External raw tmux clients cannot be fenced by this daemon-local claim.
    */
-  claimForStop?(ferret: FerretId): { release(): void } | undefined;
+  claimForStop?(ferret: FerretId): { valid(): boolean; release(): void } | undefined;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

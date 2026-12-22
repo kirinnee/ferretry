@@ -72,6 +72,7 @@ for (const outcome of ['success', 'stop-error', 'launch-refusal', 'launch-error'
       claimForStop: () => {
         claimed = true;
         return {
+          valid: () => claimed,
           release: () => {
             releases++;
             claimed = false;

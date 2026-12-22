@@ -21,11 +21,14 @@ import { proofScenario, proofTest } from '../proof-kit.ts';
 
 proofScenario('limits-12', 'Older ferrets miss sign-in', () => {
   proofTest(
-    'should call the newly signed-in server after one quiet moment through the daemon subscriber, asking nobody',
+    'with mcpCatchUp enabled, should call the newly signed-in server after one quiet moment through the daemon subscriber, asking nobody',
     async () => {
       const sink = new OwnerSink();
       const { asks } = wardenAsks();
-      const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-20T20:00:00.000Z' });
+      const fake = fakeKernel({
+        config: wardenConfig({ enabled: true, mcpCatchUp: true }),
+        start: '2026-12-20T20:00:00.000Z',
+      });
       const ferrets = new FakeFerrets();
       const id = ferretId('f1');
       ferrets.add({

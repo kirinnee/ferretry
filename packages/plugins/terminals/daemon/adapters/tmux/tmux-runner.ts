@@ -363,6 +363,7 @@ function blockingOf(frame: string): 'permission' | 'dialog' | undefined {
 }
 
 export class TmuxRunner implements Runner {
+  readonly supportsPaneGuard = true;
   readonly key = 'tmux' as RunnerKey;
   /** One launch at a time: `update-environment` is a server-wide option, set and put back inside one launch. */
   #launching: Promise<unknown> = Promise.resolve();
@@ -1216,12 +1217,17 @@ export class TmuxRunner implements Runner {
     return ferret === undefined || facts.session === ferretTmuxSession(ferret);
   }
 
-  async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void> {
+  async stop(
+    handle: RunnerHandle,
+    how: 'polite' | 'now',
+    ferret?: FerretId,
+    guard?: RunSpec['paneGuard'],
+  ): Promise<void> {
     if (!PANE_ID.test(handle)) return;
     this.#frames.delete(handle);
     this.#launches.delete(handle);
     try {
-      await this.#stopper.stop(handle, how, ferret);
+      await this.#stopper.stop(handle, how, ferret, guard);
       if (ferret !== undefined) await this.#forgetEnded(ferret);
     } finally {
       this.#stopEpoch += 1;
@@ -1302,6 +1308,7 @@ export class TmuxRunner implements Runner {
         .map(line => line.trim())
         .filter(line => line !== '');
       if (panes.code !== 0 || flags.length === 0 || !flags.every(flag => flag === '1')) return err('failed');
+      if (spec.paneGuard !== undefined && !spec.paneGuard.valid()) return err('failed');
       await this.options.tmux.execute(['kill-session', '-t', exact]);
     }
     // Started without the handle, so the server never holds a ferret's values in its own environment. ONE client does
@@ -1358,6 +1365,7 @@ export class TmuxRunner implements Runner {
       scriptLine(['set-option', '-g', 'update-environment', kept.join(' ')]),
       scriptLine(['set-option', '-s', 'exit-empty', exitEmpty]),
     ].join('');
+    if (spec.paneGuard !== undefined && !spec.paneGuard.valid()) return err('failed');
     const created = await this.options.spawn.run(
       TMUX_PROGRAM,
       ['-u', '-S', this.options.socketPath, 'source-file', '-'],

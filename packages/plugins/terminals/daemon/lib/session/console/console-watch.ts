@@ -3,6 +3,9 @@ import { ApiError } from '@ferretry/kernel/contract';
 /** How long after its last live read a Console still counts as open: three of its 3 s polls, so one slow or dropped poll never reads as "closed". */
 export const CONSOLE_WATCH_MS = 10_000;
 
+/** Fixed pre-commit budget. Expiry invalidates a stop BEFORE another Console can acquire its pane. */
+export const PANE_STOP_CLAIM_MS = 5_000;
+
 /**
  * WHETHER A PERSON HAS A FERRET'S OWN SCREEN OPEN IN THE APP'S CONSOLE.
  *
@@ -18,7 +21,7 @@ export class ConsoleWatch {
   readonly #lastReadAt = new Map<string, number>();
   readonly #revisions = new Map<string, number>();
   readonly #using = new Map<string, number>();
-  readonly #stopping = new Set<string>();
+  readonly #stopping = new Map<string, { valid(): boolean }>();
 
   constructor(private readonly nowMs: () => number) {}
 
@@ -38,22 +41,32 @@ export class ConsoleWatch {
   }
 
   /** Synchronous general stop fence. Keep it through discovery, kill and replacement; release however they end. */
-  claimForStop(ferret: string): { release(): void } | undefined {
-    if (this.#stopping.has(ferret) || this.#using.has(ferret) || this.open(ferret)) return undefined;
-    this.#stopping.add(ferret);
+  claimForStop(ferret: string): { valid(): boolean; release(): void } | undefined {
+    if (this.#stopping.get(ferret)?.valid() || this.#using.has(ferret) || this.open(ferret)) return undefined;
+    const started = this.nowMs();
+    const deadline = started + PANE_STOP_CLAIM_MS;
     let released = false;
-    return {
-      release: () => {
-        if (released) return;
-        released = true;
-        this.#stopping.delete(ferret);
-      },
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      this.#stopping.delete(ferret);
     };
+    const claim = {
+      valid: (): boolean => {
+        const now = this.nowMs();
+        if (!released && (now < started || now >= deadline)) release();
+        return !released;
+      },
+      release,
+    };
+    this.#stopping.set(ferret, claim);
+    return claim;
   }
 
   /** A person's Console just read this ferret's live pane. */
   read(ferret: string): void {
-    if (this.#stopping.has(ferret)) throw new ApiError(409, 'the ferret is restarting; try again', 'pane_restarting');
+    if (this.#stopping.get(ferret)?.valid())
+      throw new ApiError(409, 'the ferret is restarting; try again', 'pane_restarting');
     const now = this.nowMs();
     this.#lastReadAt.set(ferret, now);
     this.#changed(ferret);

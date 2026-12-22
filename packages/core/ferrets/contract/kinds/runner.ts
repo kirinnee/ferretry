@@ -37,6 +37,8 @@ export interface HarnessScreenReader {
 
 /** What a runner starts: the harness's command, in the work folder, with the Vault-resolved environment. */
 export interface RunSpec {
+  /** Daemon-local deadline token: a supporting runner checks synchronously before each pane mutation. */
+  readonly paneGuard?: { valid(): boolean };
   readonly ferret: FerretId;
   readonly command: readonly string[];
   readonly cwd: FencedPath;
@@ -267,6 +269,8 @@ export interface RunnerPaneIdentity {
  * handle alone is trusted (a launch that has just made the pane). Every caller that holds a ferret passes it.
  */
 export interface Runner {
+  /** Supports RunSpec.paneGuard and the stop token at the actual irreversible pane effect. */
+  readonly supportsPaneGuard?: true;
   readonly key: RunnerKey;
   start(spec: RunSpec): Promise<Result<RunningFerret, StartRefusal>>;
   /**
@@ -275,7 +279,7 @@ export interface Runner {
    * pane. With `ferret` the runner stops the pane ONLY when it is that ferret's own and otherwise stops nothing; without
    * it the handle alone is trusted (a launch cleanup that has just made the pane). Every caller that holds a ferret passes it.
    */
-  stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void>;
+  stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId, guard?: RunSpec['paneGuard']): Promise<void>;
   resume(spec: RunSpec, harnessConversationId: string): Promise<Result<RunningFerret, StartRefusal>>;
   /** The harness owner supplies the reader. A persisted binding must also prove the pane belongs to `ferret`. */
   attach(

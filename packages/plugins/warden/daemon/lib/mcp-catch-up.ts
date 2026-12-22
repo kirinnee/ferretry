@@ -193,6 +193,18 @@ export class McpCatchUp {
 
   constructor(private readonly ports: McpCatchUpPorts) {}
 
+  /** Advice only, including while automatic restarts are off: no claim, move or restart is made by this read. */
+  async outdated(): Promise<readonly { ferret: string; servers: string[] }[]> {
+    await this.#load();
+    const rows: { ferret: string; servers: string[] }[] = [];
+    for (const [ferret, entry] of this.#pending) {
+      const live = await this.#read(ferret);
+      if (live !== undefined && live !== 'gone' && live.state !== 'stopped')
+        rows.push({ ferret, servers: [...entry.servers] });
+    }
+    return rows;
+  }
+
   /** MCP says these ferrets cannot call this server until they restart. */
   async behind(event: CatchUpEvent): Promise<void> {
     if (this.ports.restart === undefined) {

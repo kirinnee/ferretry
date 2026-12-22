@@ -29,7 +29,10 @@ interface Options {
 }
 
 function world(options: Options = {}) {
-  const fake = fakeKernel({ config: wardenConfig(options.config ?? { enabled: true }), start: START });
+  const fake = fakeKernel({
+    config: wardenConfig(options.config ?? { enabled: true, mcpCatchUp: true }),
+    start: START,
+  });
   const ferrets = new FakeFerrets();
   const moves: { readonly ferret: string; readonly runtime: string; readonly options: MoveOptions }[] = [];
   if (options.noMove !== true)
@@ -53,8 +56,10 @@ function world(options: Options = {}) {
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
   const console = { revision: 0 };
+  let claims = 0;
   let disarm: (() => void) | undefined;
   let behindListeners: ((event: CatchUpEvent) => Promise<void>)[] = [];
+  let status!: ReturnType<typeof createWardenSubsystem>['status'];
   const boot = () => {
     behindListeners = [];
     const subsystem = createWardenSubsystem({
@@ -67,10 +72,18 @@ function world(options: Options = {}) {
       usage: () => undefined,
       board: () => undefined,
       runtimes: () => fakeRuntimes(),
-      terminals: () => ({ ...fakeTerminals([], {}), paneHoldRevision: () => console.revision }),
+      terminals: () => ({
+        ...fakeTerminals([], {}),
+        paneHoldRevision: () => console.revision,
+        claimForStop: () => {
+          claims++;
+          return { valid: () => true, release: () => {} };
+        },
+      }),
       monotonicMs: () => fake.kernel.clock.nowMs(),
     });
     disarm = subsystem.arm();
+    status = subsystem.status;
   };
   boot();
   const settle = async (): Promise<void> => {
@@ -82,6 +95,9 @@ function world(options: Options = {}) {
     hold,
     console,
     moves,
+    claims: () => claims,
+    status: () => status(),
+    scopedStatus: () => status({ mayRead: () => false }),
     asks,
     conversation,
     behind: async (): Promise<void> => {
@@ -101,6 +117,17 @@ function world(options: Options = {}) {
 }
 
 describe('MCP catch-up in the Warden', () => {
+  it('should claim and move nothing with the default config, even after events and a reboot', async () => {
+    const w = world({ config: {} });
+    await w.behind();
+    await w.tick();
+    w.restart();
+    await w.tick();
+    should(w.moves).eql([]);
+    should(w.claims()).eql(0);
+    should((await w.status()).mcpOutdated).eql([{ ferret: 'f1', servers: ['linear'] }]);
+    should((await w.scopedStatus()).mcpOutdated).be.undefined();
+  });
   it('should restart a quiet autonomous ferret on its own runtime, keeping model and effort', async () => {
     const w = world();
     await w.behind();

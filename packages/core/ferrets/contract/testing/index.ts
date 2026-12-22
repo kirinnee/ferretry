@@ -114,6 +114,7 @@ export class FakeRunnerFailure extends Error {
 
 /** An in-memory runner: handles `%1`, `%2`, …; `attach` adopts a live handle without starting anything. */
 export class FakeRunner implements Runner {
+  readonly supportsPaneGuard = true;
   readonly key = 'tmux' as const;
   starts = 0;
   /** Every delivery made, with the handle it went to. */
@@ -140,6 +141,7 @@ export class FakeRunner implements Runner {
     return handle;
   }
   async start(spec: RunSpec): Promise<Result<RunningFerret, StartRefusal>> {
+    if (spec.paneGuard !== undefined && !spec.paneGuard.valid()) return err('failed');
     this.starts += 1;
     this.#next += 1;
     const handle = `%${this.#next}` as RunnerHandle;
@@ -147,7 +149,13 @@ export class FakeRunner implements Runner {
     this.#live.set(handle, { ...running, ferret: spec.ferret });
     return ok(running);
   }
-  async stop(handle: RunnerHandle, _how?: 'polite' | 'now', ferret?: FerretId): Promise<void> {
+  async stop(
+    handle: RunnerHandle,
+    _how?: 'polite' | 'now',
+    ferret?: FerretId,
+    guard?: RunSpec['paneGuard'],
+  ): Promise<void> {
+    if (guard !== undefined && !guard.valid()) throw new Error('the pane stop claim expired');
     // As the tmux runner does: a handle that names ANOTHER ferret's pane stops nothing.
     const live = this.#live.get(handle);
     if (ferret !== undefined && live !== undefined && live.ferret !== ferret) return;
