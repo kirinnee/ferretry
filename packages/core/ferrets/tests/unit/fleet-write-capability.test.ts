@@ -55,8 +55,6 @@ const RULING: Readonly<Record<string, 'use' | 'configure'>> = {
   'POST /v1/ferrets/:ferretId/fork': 'configure',
   'POST /v1/ferrets/:ferretId/move': 'configure',
   'POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs': 'configure',
-  'POST /v1/ferrets/:ferretId/handover': 'configure',
-  'POST /v1/ferrets/:ferretId/handover/cancel': 'configure',
   'POST /v1/ferrets/:ferretId/conversion-preview': 'configure',
   'POST /v1/ferrets/:ferretId/revoke-credential': 'configure',
   'POST /v1/restarts': 'configure',

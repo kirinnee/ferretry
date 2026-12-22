@@ -43,3 +43,6 @@ route	POST /v1/sessions/:sessionId/task-plans/:planId/revoke	removed	task plans 
 tool	task_plan	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
 route	GET /v1/board/projects/:projectId/lanes	removed	lane sets are retired: the board has the nine Work lanes and no lane set to read; E18, owner rule !A702 (no backward compatibility)
 route	POST /v1/board/projects/:projectId/lanes	removed	lane sets are retired: nothing proposes, edits or confirms a project lane set any more; E18, owner rule !A702 (no backward compatibility)
+route	POST /v1/sessions/:sessionId/handover	removed	Handover deleted (tonight row 3a)
+route	GET /v1/sessions/:sessionId/handover	removed	Handover deleted (tonight row 3a)
+route	POST /v1/sessions/:sessionId/handover/cancel	removed	Handover deleted (tonight row 3a)

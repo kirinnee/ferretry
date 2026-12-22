@@ -1384,62 +1384,6 @@
   "routes": [
     {
       "audit": {
-        "skip": "drives an existing session; its journal records it"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "configure",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "POST /v1/ferrets/:ferretId/handover",
-      "method": "POST",
-      "minimum": "operator",
-      "naturallyIdempotent": "the handler requires x-fy-request-id and keys the handover plan on (ferret, request id): a repeat follows the same handover",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover"
-    },
-    {
-      "audit": {
-        "skip": "a read of the handover receipt records nothing"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "use",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "GET /v1/ferrets/:ferretId/handover",
-      "method": "GET",
-      "minimum": "authenticated",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover"
-    },
-    {
-      "audit": {
-        "skip": "drives an existing session; its journal records it"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "configure",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "POST /v1/ferrets/:ferretId/handover/cancel",
-      "method": "POST",
-      "minimum": "operator",
-      "naturallyIdempotent": "the cancel is keyed on its request id: a repeat drives the same handover receipt, never a second cancel",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover/cancel"
-    },
-    {
-      "audit": {
         "skip": "a read records nothing"
       },
       "caller": "any",

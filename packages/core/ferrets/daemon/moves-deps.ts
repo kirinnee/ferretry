@@ -18,12 +18,11 @@ import type { SessionMoveNeeds } from './modules/session-move.ts';
  * transcript reader and attachment store, the harness plugins' quirks and catalogues, Runtimes' accounts, Terminals'
  * pane identity). Core imports no plugin (§2.1), so each is a FAIL-CLOSED SKELETON: building it touches nothing, and
  * calling it answers the spine's 503 `plugin_unavailable` instead of a route that is missing — the same answer
- * `index.ts` gives signal, restart and the archive list. A move or handover that reaches one refuses before it
+ * `index.ts` gives signal, restart and the archive list. A move that reaches one refuses before it
  * writes anything: every skeleton is read before the first side effect of the flow that uses it, or is itself the
  * first thing the flow calls.
  *
  * GAPS, each to be bound by its owner (name — owner):
- *   handover: sessions, startAccount, planner — Ferrets' session services / Runtimes.
  *   move:     askAgent — Ferrets' queue; transcripts — Conversation; signals — the kernel has no signal capability for a pid
  *             (the Terminals runner's `signalDescendant`); host.procWorkingDirectory — no cwd read.
  *             Nothing binds `signals` yet. Whoever does must reach a pid only through
@@ -81,7 +80,6 @@ export interface MovesOwn {
 export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): MovesDeps {
   const { kernel } = ctx;
   const { storage } = own;
-  const clock = { now: () => kernel.clock.now() as string };
   const hostFacts = kernel.hostFacts;
   const host: ProcessHostFacts = {
     platform: hostFacts.platform,
@@ -97,14 +95,6 @@ export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): M
     },
   };
   return {
-    handover: {
-      state: kernel.state,
-      storage,
-      sessions: unbound('The session directory'),
-      startAccount: unboundFn('The start account resolution'),
-      planner: unbound('The session planner'),
-      clock,
-    },
     move: {
       state: kernel.state,
       spawn: kernel.spawn,

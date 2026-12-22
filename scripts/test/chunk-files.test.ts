@@ -152,12 +152,6 @@ const shard3 = [
   'packages/core/ferrets/tests/integration/daemon/listed-session-index.test.ts',
   'packages/core/ferrets/tests/integration/daemon/live-events-history.test.ts',
   'packages/core/ferrets/tests/integration/daemon/machine-start-hold.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/moves/handover/board-capability-replay.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/moves/handover/durable-intent-writes.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/moves/handover/file-handover-stores.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/moves/handover/handover-journal-once.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/moves/handover/handover-session-read.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/moves/handover/mounted-handover-surface.test.ts',
   'packages/core/ferrets/tests/integration/daemon/moves/job-move-integration.test.ts',
   'packages/core/ferrets/tests/integration/daemon/moves/process-inventory.test.ts',
   'packages/core/ferrets/tests/integration/daemon/moves/real-ps-inventory.test.ts',
@@ -190,13 +184,10 @@ const shard3 = [
   'packages/core/ferrets/tests/integration/daemon/session/effects/file-session-effect-ledger.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/filesystem/attachments-private-chain.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/filesystem/confinement.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/session/filesystem/directory-syscalls.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/session/filesystem/file-probe.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/filesystem/files-mask-live.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/filesystem/global-excludes.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/filesystem/kernel-root-pinner.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/filesystem/runner-session-git.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/session/filesystem/session-root-pinner-faults.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/health/health-job-runner.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/health/health-job.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/health/state-health-adapters.test.ts',
@@ -325,7 +316,7 @@ describe('chunk-files: the real shard-3 list at the CI default of 40', () => {
   it('puts ferrets files only in chunks of ferrets files, with every one of them placed', () => {
     for (const files of ferretsChunks)
       expect(files.every(file => packageOf(file) === 'packages/core/ferrets')).toBe(true);
-    expect(ferretsChunks.flat()).toHaveLength(167);
+    expect(ferretsChunks.flat()).toHaveLength(158);
     expect(ferretsChunks).toHaveLength(5);
   });
 
@@ -335,7 +326,7 @@ describe('chunk-files: the real shard-3 list at the CI default of 40', () => {
       shard3.filter(file => file.startsWith('packages/core/ferrets/')),
     ).chunks;
     expect(ferretsChunks).toEqual(alone);
-    expect(alone.map(files => files.length)).toEqual([31, 40, 80, 8, 8]);
+    expect(alone.map(files => files.length)).toEqual([31, 34, 77, 8, 8]);
   });
 
   it('packs the other packages as before: the plugins stay in their two chunks, each package whole', () => {
