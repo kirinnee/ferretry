@@ -15,6 +15,11 @@ const ALIASES: ReadonlyMap<string, CallWord> = new Map<string, CallWord>([
   ['MainThread', 'node'],
   ['next-server (v1', 'next'],
   ['next-server', 'next'],
+  // programs that call themselves by the name of their front door
+  ['nix-build', 'nix'],
+  ['nix-shell', 'nix'],
+  ['nix-store', 'nix'],
+  ['python3', 'python'],
 ]);
 
 /** The word of a process name (15 letters at most, may hold spaces and brackets): the closed list, `.name-wrapped` (a Nix wrapper) read as `name`, else `other`. */

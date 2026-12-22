@@ -51,6 +51,29 @@ describe('what the meter keeps', () => {
     expect(store.write([])).toBe(true);
   });
 
+  it('keeps the rows under a limit of bytes as well: the oldest go first, a step at a time', () => {
+    const store = new RowsStore(sqlite(), { days: 30, rows: 1_000_000, step: 50, bytes: 150_000 });
+    const tree = Array.from({ length: 10 }, (_, i) => ({
+      words: ['direnv', 'bash', 'bun'] as const,
+      cpuMs: 1_000 + i,
+      seenMs: 2_000,
+      selfMs: 1_000,
+      peakBytes: 5_000_000,
+    }));
+    store.write(Array.from({ length: 1_000 }, (_, i) => ({ ...row(i, 'f', 1_000 + i), tree, away: false })));
+    expect(store.usedBytes()).toBeGreaterThan(150_000);
+    let steps = 0;
+    while (store.trim(2_000)) steps++;
+    expect(steps).toBeGreaterThan(0);
+    expect(store.usedBytes()).toBeLessThanOrEqual(150_000);
+    const left = store.rows('f', 'x');
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.length).toBeLessThan(1_000);
+    expect(left.at(-1)?.offset).toBe(999); // the newest stay
+    expect(left[0]?.offset).toBeGreaterThan(0); // the oldest went
+    expect(store.trim(2_000)).toBe(false); // under the limit: nothing more to do
+  });
+
   it('keeps the tree and the away mark with a row, and null for a row that was not measured', () => {
     const store = new RowsStore(sqlite());
     const tree = [
