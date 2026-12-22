@@ -157,6 +157,10 @@ export function BackupControls({
   const onSwitch = useAction(async (target: BackupTargetView, enabled: boolean) => {
     const answer = await api.setEnabled({ params: { id: account.id, owner: target.owner }, body: { enabled } });
     setSaid({ owner: target.owner, text: answer.said });
+    // The switch shows what the press answered, also when the read after it fails.
+    statusRead.set(
+      now => now && { ...now, targets: now.targets.map(each => (each.owner === target.owner ? answer.target : each)) },
+    );
     await statusRead.refresh();
   });
   const busy = onSwitch.busy;

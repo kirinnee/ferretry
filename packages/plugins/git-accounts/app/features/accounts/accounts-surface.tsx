@@ -77,7 +77,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
         <div className="mt-2">
           <ConfirmToSee
             line="This machine wants your passkey before it shows its GitHub accounts."
-            onConfirm={() => void accountsRead.reload()}
+            onConfirm={() => void accountsRead.reload().then(keysRead.refresh)}
           />
         </div>
       </section>

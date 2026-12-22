@@ -174,9 +174,11 @@ describe('what the route refuses, with a sentence and nothing stored', () => {
       { token: 5 },
       { token: CLASSIC, extra: 1 },
       { token: CLASSIC, replace: 'yes' },
+      { [CLASSIC]: true },
     ]) {
       const answer = await world.connect(body);
       expect([answer.status, answer.json<{ code: string }>().code]).toEqual([400, 'invalid_request']);
+      expect(JSON.stringify(answer.json())).not.toContain(CLASSIC);
     }
     const huge = await world.connect({ token: 'x'.repeat(5000) });
     expect(huge.status).toBeGreaterThanOrEqual(400);
