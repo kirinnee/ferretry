@@ -119,6 +119,20 @@ const kept = (
   ...(held === undefined ? {} : { held }),
 });
 
+/** The "not active yet" sentences a def says about a file that checks, as warnings: the file stays in effect as written. */
+function notesOf(def: ConfigDef, path: string, written: unknown): readonly ConfigIssue[] {
+  try {
+    return (def.notes?.(written) ?? []).map(message => ({
+      path,
+      severity: 'warning' as const,
+      message,
+      fix: 'nothing needs doing; remove the key if you do not want the reminder',
+    }));
+  } catch {
+    return [];
+  }
+}
+
 /** Evaluate one file. Total: every problem is an issue, never a throw. */
 export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
   const previous = acceptedCandidate(input);
@@ -167,7 +181,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     state: 'ok',
     value: checked.value,
     inEffect: { etag, text: disk.text },
-    issues: [],
+    issues: notesOf(def, path, checked.written),
     accepted: { etag, text: disk.text },
   };
 }

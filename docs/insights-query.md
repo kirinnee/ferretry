@@ -208,16 +208,53 @@ matches a matcher.
 | `session`        | the session id; alias of `id`                                                                                                                                                                                                                                    |
 | `day`            | creation day, `YYYY-MM-DD`; UTC unless the request names a `tz` (see Time zone)                                                                                                                                                                                  |
 | `week`           | the Monday starting the creation week, `YYYY-MM-DD`; UTC unless the request names a `tz`                                                                                                                                                                         |
-| `status`         | terminal status: `completed`, `failed`, `stalled`, `stopped`                                                                                                                                                                                                     |
+| `status`         | terminal status: `completed`, `failed`, `stalled`, `stopped`; `running` on a running ferret's row                                                                                                                                                                |
 | `mode`, `label`  | the session's mode and its label                                                                                                                                                                                                                                 |
 | `parent`, `tree` | the parent session id; the root session id of the session's tree (`tree` is exact-only)                                                                                                                                                                          |
 | `context_window` | the context window, in tokens                                                                                                                                                                                                                                    |
+| `state`          | `running` for a ferret still going, `ended` for every other row. A running ferret is in an answer only when the question asks for it (see [Running ferrets](#running-ferrets))                                                                                   |
 | `token_data`     | `known` when the session has a proven token total, else `unknown`                                                                                                                                                                                                |
 | `purpose`        | what the ferret was started for (`fy new --purpose`): `comms`, `review`, `planning`, `implementation`, `other`. A ferret that named none has no purpose: it matches no matcher and groups as `null` (the app says Unlabelled), never a guess from its transcript |
 
 `machine` is stamped when the query runs, not stored. The index belongs to one daemon, and a renamed
 machine's history follows the new name. A daemon that names no machine answers `machine: null`. The
 app may still show its own local label for a connection.
+
+## Running ferrets
+
+The index holds ended sessions only, and a running ferret's totals are never frozen as final. A question that adds
+`&running=true` (`GET /v1/usage/insights`; absent means off, any other value is 400, so an old reader, a saved query and the
+port see exactly the numbers they always did) gets the index's rows **plus one row per running ferret**, made when the question
+is asked from the figures Context already keeps in memory for it (`SessionSpendReader.peek`). They are never written to the
+index and never cached. The same query language filters and groups them; the `state` label tells `running` from `ended`.
+
+- **Running or ended, never both, never neither.** The registry's own state decides, per ferret. Running with a stale index row
+  (a revive the next pass has not dropped yet): the index row is dropped and the running row stands. Ended and in the index: the
+  index row, whatever the cache holds. Ended and **not** in the index yet (the index follows an end by about 30 s): one row,
+  `state: ended`, its figures **unknown** (what the cache read while it ran can lack the end of its transcript and must not
+  stand as the final total) until the index has it. A stop starts a pass owed within about 30 seconds (`ferrets.changed`), so
+  that is how long it stays unknown, not the 15 minute backstop. Not in the registry's list (archived): the index row.
+- **A running row carries what the cache can state.** Tokens (total, cache read, cache write, uncached input, output), turns and
+  the cost, priced at the list price in force at each call's time (the way Context prices it), and `cost_now_usd` is stated as the same number,
+  which is wrong only if a price changed during the run; reasoning and the 5-minute and
+  1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. A call with no
+  price makes the cost null with the gap `unknown_pricing_model`, as for an ended session.
+- **Not read yet is said, never 0.** The answer carries `running`: `running` (ferrets running now, within the caller's reach),
+  `counted` (read to the end: figures are in the rows), `partlyRead` (a row with its figures unknown: a floor is not a total)
+  and `notCounted` (no row: not read yet, or unreadable), plus `ending` (ended, not indexed yet). A reader says "2 running
+  ferrets not counted yet" from `notCounted`. `scope.indexed` is then the rows the query ran over.
+- **A running row and the index count a Claude session differently until the index is corrected.** A running row has one usage
+  per request, the way Context counts. The index still adds every usage LINE of a finished Claude session (Claude writes one per
+  content block and repeats the request's usage on each), and carries no 5-minute/1-hour cache-write split, so a finished Claude
+  session that wrote cache shows about 1.8 times the tokens, no price and prompts counted as usage records. The same ferret
+  therefore changes figures when it ends. That is a declared gap with its own fix, ahead of any page that asks for
+  `running=true`.
+- **A poll reads no transcript.** The figures are those of the last read by Context, Packs or the cost route; asking Insights
+  queues nothing. A running ferret nothing has read yet is `notCounted`.
+- **Same reach.** A ferret caller sees its own lineage only, in the rows and in every count of `running`.
+- **A fleet merge adds the counts** of the machines that sent them.
+- **The commands view does not take part.** `/insights/commands` counts ended ferrets only: a running ferret's command costs are
+  not in the cached figures this uses.
 
 ## Aggregations
 
@@ -441,7 +478,10 @@ page's `commands` figure added up over a period; the contract's comments own wha
   pages go to the machine each row came from.
 
 - **Only finished sessions are indexed.** A session is ingested at a durable terminal state, so a
-  running session is in no query. A revived session leaves the index until it ends again.
+  running session is in no stored row, and is in an answer only when `running=true` asks for it (see
+  [Running ferrets](#running-ferrets)). A revived session leaves the index until it ends again; an answer that asked for
+  running ferrets shows it as running meanwhile. A running ferret's figures are as of the last read, and one nothing has read is
+  said to be not counted, never zero.
 - **Ranges filter on creation**, not on when the tokens were spent. A session that ran across midnight
   counts wholly on the day it was created.
 - **Active time trusts the transcript's clock.** Records written with a skewed clock skew the turn. A

@@ -23,13 +23,13 @@ const ferret = (overrides: Omit<Partial<FerretSummary>, 'id'> & { readonly id: s
   }) as FerretSummary;
 
 class FakeFerrets implements Pick<FerretsApi, 'list' | 'stop'> {
-  stopped: [string, string][] = [];
+  stopped: [string, string, string | undefined][] = [];
   constructor(public all: readonly FerretSummary[]) {}
   async list(): Promise<readonly FerretSummary[]> {
     return this.all;
   }
-  async stop(id: FerretId, how: 'polite' | 'now'): Promise<void> {
-    this.stopped.push([id, how]);
+  async stop(id: FerretId, how: 'polite' | 'now', reason?: string): Promise<void> {
+    this.stopped.push([id, how, reason]);
   }
 }
 
@@ -73,12 +73,16 @@ describe('FerretBudgetSessions', () => {
     should(await sessions.recent(new Set(['nobody']))).be.undefined();
   });
 
-  it('should stop a ferret politely, through Ferrets, so its turn is saved', async () => {
+  it('should stop a ferret politely, through Ferrets, with the spend cap as its reason', async () => {
     const ferrets = new FakeFerrets(fleet);
 
-    await new FerretBudgetSessions(ferrets).stop({ id: 'a', name: 'hadi', agent: 'liftoff' });
+    await new FerretBudgetSessions(ferrets).stop(
+      { id: 'a', name: 'hadi', agent: 'liftoff' },
+      'login spend limit: "liftoff"',
+    );
 
-    should(ferrets.stopped).eql([['a', 'polite']]);
+    // The reason reaches Ferrets, so the cause record reads the cap and not "stopped by client".
+    should(ferrets.stopped).eql([['a', 'polite', 'login spend limit: "liftoff"']]);
   });
 });
 

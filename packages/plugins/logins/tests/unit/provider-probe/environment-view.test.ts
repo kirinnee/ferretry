@@ -205,3 +205,134 @@ describe('credentialEnvironmentView of a login that drives both CLIs', () => {
     should(actual.variables).deepEqual([{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'hidden', harness: 'claude-code' }]);
   });
 });
+
+// masking-walk: one planted fake value through this place (the same walk as the runtimes plugin's masking-walk test).
+describe('credentialEnvironmentView applies the settings masking rule', () => {
+  it('hides a key-like run and a sealed field value, and shows a plain value', () => {
+    // Act
+    const actual = credentialEnvironmentView(
+      login({
+        harness: 'claude',
+        env: { LABEL: 'Zq8Xv3Lm9Pw2Rt7Yb4Nc6Hd1Jf5Kg0Sa', IV: 'QUJDREVGR0hJSktMTU5P', MODEL: 'claude-opus-5-5' },
+      }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('Zq8Xv3Lm9Pw2Rt7Yb4Nc6Hd1Jf5Kg0Sa');
+    should(JSON.stringify(actual)).not.containEql('QUJDREVGR0hJSktMTU5P');
+    should(JSON.stringify(actual)).containEql('claude-opus-5-5');
+  });
+});
+
+// masking-walk: the names a display hides by their END (the wider name rule the old logins view had) and a private key header.
+describe('credentialEnvironmentView hides what the old logins rule hid', () => {
+  it('hides a value under a name that ends in a credential word, and a private key header under a plain name', () => {
+    // Act
+    const actual = credentialEnvironmentView(
+      CredentialSchema.parseOnDisk({
+        store: 'environment',
+        harness: 'claude',
+        env: {
+          DBPASSWORD: '84719302',
+          SIGNING_KEY: '84719302',
+          AZURE_OPENAI_KEY: '/made-up-pass',
+          NOTE: '-----BEGIN PRIVATE KEY-----',
+          MODE: 'plan',
+        },
+      }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    const text = JSON.stringify(actual);
+    for (const raw of ['84719302', '/made-up-pass', 'BEGIN PRIVATE KEY']) should(text).not.containEql(raw);
+    should(text).containEql('plan');
+  });
+});
+
+// masking-walk: a credential word glued in ANY part of a name hides a short value; PORTKEY is a stated false alarm.
+describe('credentialEnvironmentView reads a credential word glued in any part of a name', () => {
+  it('hides DBPASSWORD_OLD, MYTOKEN_2, GATEWAYTOKEN_VALUE and PORTKEY, and shows a plain name', () => {
+    // Act
+    const actual = credentialEnvironmentView(
+      login({
+        harness: 'claude',
+        env: {
+          DBPASSWORD_OLD: '84719302',
+          MYTOKEN_2: '84719302',
+          GATEWAYTOKEN_VALUE: '84719302',
+          PORTKEY: '84719302',
+          MODE: 'plan',
+        },
+      }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('84719302');
+    should(JSON.stringify(actual)).containEql('plan');
+  });
+});
+
+// masking-walk: the names the old logins rule hid by a glued credential word in ANY part, and a short token behind a dollar sign.
+describe('credentialEnvironmentView keeps every name the old logins rule hid hidden', () => {
+  it('hides each of them', () => {
+    // Arrange
+    const names = [
+      'DBPASSWORD_PROD',
+      'GATEWAYTOKEN_PROD',
+      'MYAPIKEY_2',
+      'PGPASSWORD_FILE',
+      'APITOKENS_LIST',
+      'DBSECRET_V2',
+      'OPENAI_APIKEYS_ALL',
+    ];
+
+    // Act
+    const actual = credentialEnvironmentView(
+      login({
+        harness: 'claude',
+        env: { ...Object.fromEntries(names.map(name => [name, '84719302'])), SHORT: '$sk_live_ab', MODE: 'plan' },
+      }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('84719302');
+    should(JSON.stringify(actual)).not.containEql('sk_live_ab');
+    should(JSON.stringify(actual)).containEql('plan');
+  });
+});
+
+// masking-walk: a name that ends in a separator is read by its last non-empty part; a token glued behind a dollar sign and letters.
+describe('credentialEnvironmentView reads a trailing separator and a glued token form', () => {
+  it('hides OPENAI_KEY_ and a dollar sign followed by letters and a token', () => {
+    // Arrange
+    const env = {
+      OPENAI_KEY_: '84719302',
+      ANTHROPIC_KEYS__: '84719302',
+      GLUED: '$abcghp_0123456789',
+      GLUED_TWO: '$Bearerghp_0123456789abcd',
+      GLUED_THREE: '$abc_ghp_0123456789',
+      GLUED_FOUR: '$a1ghp_0123456789',
+      MODE: 'plan',
+    };
+
+    // Act
+    const actual = credentialEnvironmentView(
+      CredentialSchema.parseOnDisk({ store: 'environment', harness: 'claude', env }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('84719302');
+    should(JSON.stringify(actual)).not.containEql('ghp_0123');
+    should(JSON.stringify(actual)).containEql('plan');
+  });
+});
