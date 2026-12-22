@@ -7047,7 +7047,7 @@ int	7.4	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.se
 int	2.9	packages/plugins/conversation/tests/integration/app/handoff-via-icon.visual.test.ts
 int	3.6	packages/plugins/conversation/tests/integration/app/held-copy.visual.test.ts
 int	3.4	packages/plugins/conversation/tests/integration/app/hypermedia-3d-edges.visual.test.ts
-int	65.4	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	29.7	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	20.2	packages/plugins/conversation/tests/integration/app/hypermedia-engines.visual.test.ts
 int	4	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	17.7	packages/plugins/conversation/tests/integration/app/hypermedia-prose.visual.test.ts
