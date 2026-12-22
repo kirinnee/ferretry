@@ -744,6 +744,34 @@ sandbox can enforce it.
 
 A `git` or `gh` child the daemon starts gets a short allow-list of non-secret names (`XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `GH_CONFIG_DIR`, `SSH_AUTH_SOCK` and the proxy variables) and never `GH_TOKEN` or `GITHUB_TOKEN`. A `systemctl`, `systemd-run` or `tmux` child gets only `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, the two names a user manager is found by (a ferret pane's limits wrapper is `systemd-run --user`, and a pane sees what its tmux server holds). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in both cases) pass through unchanged, and a proxy address may carry credentials (`user:pass@host`), so a credential written there reaches those children.
 
+### The helper channel: a one-shot socket the kernel checks the peer of
+
+A secret that a child's own helper program must fetch (docker's credential helper is the first) is not put in an
+environment variable a same-user process can read. `kernel.helperChannel` opens a `0600` Unix socket inside a kernel
+scratch folder and answers one program, and **only for a manifest with `permissions.helperChannel`, which only Accounts
+may declare** (the boot refuses any other plugin). Bun's own listener hands a handler no descriptor, so the socket is
+opened through `bun:ffi`, and every fact below is read by the **kernel** about the connecting process, never claimed by it
+(`SO_PEERCRED` / `LOCAL_PEERPID` for the pid, `/proc` or `ps` for the rest). Bytes go to a peer only when **all** of these hold:
+
+1. its uid is the daemon's uid;
+2. the pid is the socket's own, and the facts read are about that pid;
+3. it is a **direct child of the process the caller named with `parent()`**, that process has the start time recorded at
+   spawn (a **reused pid** is refused), and the peer did not start before it or change between the two looks;
+4. the file it runs is the **bound helper program** (device and inode; a swapped link or a shell wrapper is refused);
+5. its environment carries no loader variable (`LD_*`, `DYLD_*`, `GLIBC_TUNABLES`);
+6. its request is one line, exactly `get <server>` for the **approved server**; `list`, `store` and `erase` get an empty answer;
+7. the channel is open and under its **delivery cap** (1 to 4), and the caller's own answer — where Accounts rechecks its
+   approval — runs immediately before the write; a channel closed meanwhile writes nothing.
+
+A check that fails, **or cannot be made**, refuses: nothing falls back, the peer gets nothing, and the refusal is told by
+**reason code only** (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `loader`, `request`, `server`,
+`deliveries`, `closed`) to the caller and to the kernel log with the plugin's name. The channel closes itself at its
+deadline (10 minutes at most) and on `close()`, and the socket file goes with it. **Declared gap:** the refusal reaches the
+kernel log and the caller's own callback, not yet a Gate audit kind of its own (`helper.refused`); a same-user process that
+can ptrace the helper or its parent reads the token from memory (Linux Yama `ptrace_scope=1` stops an unrelated one; macOS
+does not for a non-hardened binary), which user space cannot prevent. The macOS half (`libSystem`, the option numbers, the
+real `ps`) is proved by the `kernel-darwin` step on a Mac, not on Linux.
+
 ## References in configuration
 
 One grammar, everywhere: `${secret:NAME}`.

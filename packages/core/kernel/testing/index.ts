@@ -87,3 +87,4 @@ export {
   diskSessionsRoot,
   diskSessionsRoots,
 } from './disk-root.ts';
+export { type FakeChannel, type FakeHelperChannel, fakeHelperChannel } from './helper-channel.ts';

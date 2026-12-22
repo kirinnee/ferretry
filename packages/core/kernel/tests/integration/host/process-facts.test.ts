@@ -15,7 +15,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-describe('Linux: /proc', () => {
+describe.skipIf(process.platform !== 'linux')('Linux: /proc', () => {
   const facts = hostProcessFacts({ platform: 'linux' });
 
   test('this process: its parent, a start time, the file it runs and a clean environment', async () => {
