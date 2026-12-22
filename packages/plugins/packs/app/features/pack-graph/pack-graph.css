@@ -429,6 +429,22 @@
   background: transparent;
   border-style: dashed;
 }
+/* The press area of "Details of <name>": the whole card; the name's link stands above it. */
+.fy-tc-details {
+  all: unset;
+  border-radius: inherit;
+  cursor: pointer;
+  inset: 0;
+  position: absolute;
+}
+.fy-tc-details:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fy-tc .fy-tc-name {
+  position: relative;
+  z-index: 1;
+}
 .fy-tc-l1,
 .fy-tc-l2,
 .fy-tc-l3,

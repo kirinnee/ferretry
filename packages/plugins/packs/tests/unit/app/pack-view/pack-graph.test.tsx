@@ -351,7 +351,7 @@ describe('the tree and the List', () => {
     expect(drawn).toEqual(expect.arrayContaining(['f-ada', 'f-bea', 'f-mara', 'f-tobi', 'f-odo']));
     expect(drawn).not.toContain('f-ines');
     expect(drawn).not.toContain('f-wren');
-    expect(view?.container.querySelectorAll('[data-here]')).toHaveLength(1);
+    expect(view?.container.querySelectorAll('[data-pack-card][data-here]')).toHaveLength(1);
   });
   it('a card has the name as a link, the state, the last words, the model, the cost and the figures on one line', async () => {
     await page({ tree: true });
@@ -363,6 +363,18 @@ describe('the tree and the List', () => {
     expect(card.querySelector('[data-pack-figures]')?.textContent).toMatch(
       /9 turns · [\d.]+[kM] tokens · 84% context/u,
     );
+  });
+  it('is a plain box with two real controls side by side: the name link and "Details of <name>", never a link inside a button', async () => {
+    await page({ tree: true });
+    const card = view?.container.querySelector('[data-pack-card="f-tobi"]') as HTMLElement;
+    const link = card.querySelector('a[data-pack-open="f-tobi"]');
+    const details = card.querySelector('button[aria-label="Details of tobi"]');
+    expect(link).not.toBeNull();
+    expect(details).not.toBeNull();
+    expect(card.querySelector('button a, a button, a a')).toBeNull();
+    expect(details?.contains(link)).toBe(false);
+    await click(details);
+    expect(view?.container.querySelector('[data-pack-sheet="f-tobi"]')).not.toBeNull();
   });
   it('leaves out a figure that is not known, never writing "not measured" on the card', async () => {
     state.table = usageOffPack();

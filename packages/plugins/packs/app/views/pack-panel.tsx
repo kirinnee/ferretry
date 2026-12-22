@@ -159,6 +159,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
         open: id => latest.current.openChat(id),
         toggle: id => setChosenOpen(current => withToggled(current ?? openRef.current, id)),
         report: setReport,
+        select: setReport,
       }),
       [],
     );

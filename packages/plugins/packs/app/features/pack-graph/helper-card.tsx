@@ -28,9 +28,11 @@ export interface CardActions {
   readonly toggle: (id: string) => void;
   /** The full last report of a ferret (the one-line quote is a button for it). */
   readonly report: (id: string) => void;
+  /** The ferret whose details are shown: what the "Details of …" button on a tree card asks for. */
+  readonly select: (id: string) => void;
 }
 export const CardActionsContext = createContext<CardActions | undefined>(undefined);
-const useActions = (): CardActions => {
+export const useActions = (): CardActions => {
   const actions = useContext(CardActionsContext);
   if (actions === undefined) throw new Error('A pack box is drawn outside its page');
   return actions;

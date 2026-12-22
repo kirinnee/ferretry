@@ -4,6 +4,8 @@
  *   2  what it last said, one line;
  *   3  the model, what it cost;
  *   4  `9 turns · 3.8M tokens · 81% context`.
+ * The card is a plain box with TWO real controls side by side: the name, a link to the chat, and "Details of <name>", a button whose
+ * press area covers the rest of the card. There is no link inside a button and no click handler on the box itself.
  * A figure that is not known is left out of the card, never "not measured": the reason stands in the details.
  * It draws only what stands ON the card. The canvas draws the box, the lines, the "+4" button on its right edge, the drag and
  * the focus, and a press on the card (not on the name) selects it: the details are `pack-details.tsx`.
@@ -14,7 +16,7 @@ import { memo } from 'react';
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
 import { factsOf, stampOf } from '../../lib/card-facts.ts';
 import { shortModel, toneOf } from '../../lib/pack-model.ts';
-import { MemberName, StateLabel } from './helper-card.tsx';
+import { MemberName, StateLabel, useActions } from './helper-card.tsx';
 
 type Member = PackRow | PackSelfRow;
 
@@ -40,8 +42,16 @@ export const PackCard = memo(
       context?.missing === false ? `${context.value} context` : undefined,
     ].filter((part): part is string => part !== undefined);
     const said = member.last?.text;
+    const actions = useActions();
     return (
       <div className="fy-tc" data-here={here ? '' : undefined} data-pack-card={member.id} data-tone={toneOf(member)}>
+        <button
+          aria-label={`Details of ${member.name}`}
+          className="fy-tc-details"
+          data-pack-details-of={member.id}
+          onClick={() => actions.select(member.id)}
+          type="button"
+        />
         <div className="fy-tc-l1">
           <MemberName className="fy-tc-name" member={member} />
           <StateLabel member={member} />
