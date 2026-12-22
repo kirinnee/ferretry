@@ -68,7 +68,7 @@ export const readingIsOld = (
 ): boolean => option.available && !usageIsFresh(usageAt, now) && readingReason(option, now, timeOf) !== null;
 
 /** The earliest known moment one of these (all blocked) runtimes is back, or `null` when none of them names one. */
-export const firstBackAt = (blocked: readonly AccountPickerOption[], now: number): number | null => {
+const firstBackAt = (blocked: readonly AccountPickerOption[], now: number): number | null => {
   const times = blocked.flatMap(option => {
     const lifts = option.quota?.atLimit === true ? limitLiftsAt(option.quota) : null;
     return lifts !== null && lifts > now ? [lifts] : [];

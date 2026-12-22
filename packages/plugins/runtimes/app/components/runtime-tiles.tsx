@@ -18,7 +18,7 @@ import { cn } from '../ui.ts';
 const FACT_TONE = { muted: 'text-muted', warn: 'text-warn', err: 'text-err' } as const;
 const HEALTH_TONE = { ok: 'text-ok', bad: 'text-err', warn: 'text-warn', muted: 'text-muted' } as const;
 
-export interface RuntimeTile {
+interface RuntimeTile {
   readonly option: AccountPickerOption;
   /** Why it cannot be chosen now; `null` when it can. */
   readonly blocked: string | null;
