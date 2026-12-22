@@ -101,28 +101,38 @@ async function measure(): Promise<void> {
     await nextFrame();
     frame.push(performance.now() - begin);
   };
-  // Pan a tenth of the length across the whole ferret, then zoom in and out about its middle.
+  const phase = async (
+    count: number,
+    at: (step: number) => [number, number],
+  ): Promise<{ commit: number[]; frame: number[] }> => {
+    commit.length = 0;
+    frame.length = 0;
+    for (let step = 0; step < count; step += 1) await run(...at(step));
+    return { commit: [...commit], frame: [...frame] };
+  };
+  // Pan a tenth of the length across the whole ferret (about 180 bars on screen), then zoom out and in again between a tenth and all of it.
   const span = length / 10;
-  for (let step = 0; step < 40; step += 1)
-    await run((length - span) * (step / 39), (length - span) * (step / 39) + span);
-  for (let step = 0; step < 20; step += 1)
-    await run(length / 2 - (length / 2) * 0.9 ** step, length / 2 + (length / 2) * 0.9 ** step);
-  for (let step = 20; step > 0; step -= 1)
-    await run(length / 2 - (length / 2) * 0.9 ** step, length / 2 + (length / 2) * 0.9 ** step);
+  const pan = await phase(40, step => [(length - span) * (step / 39), (length - span) * (step / 39) + span]);
+  const half = length / 2;
+  const zoom = await phase(40, step => {
+    const width = half * (0.1 + 0.9 * Math.abs(Math.sin((step / 39) * Math.PI)));
+    return [half - width, half + width];
+  });
+  // A wide window (six tenths of the length, about 1,000 bars on screen) moved across the rest.
+  const wide = await phase(20, step => [length * 0.4 * (step / 19), length * 0.4 * (step / 19) + length * 0.6]);
   const hover: number[] = [];
-  const lane = document.querySelector('[data-tl-lane="main"] [role="listbox"]') as HTMLElement;
   const targets = [...document.querySelectorAll('[data-tl-bar]')].slice(0, 40);
   for (const target of targets) {
     const begin = performance.now();
     flushSync(() => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
     hover.push(performance.now() - begin);
   }
-  void lane;
   const out = {
     bars,
     firstCommitMs: Number(firstCommit.toFixed(1)),
-    windowChangeCommit: stats(commit),
-    windowChangeToNextFrame: stats(frame),
+    pan: { commit: stats(pan.commit), toNextFrame: stats(pan.frame) },
+    zoom: { commit: stats(zoom.commit), toNextFrame: stats(zoom.frame) },
+    widePan: { commit: stats(wide.commit), toNextFrame: stats(wide.frame) },
     readoutChange: stats(hover),
   };
   const pre = document.createElement('pre');

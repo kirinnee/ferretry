@@ -124,4 +124,22 @@ describe('TimelineChart', () => {
     expect(dimmed).toEqual(['a', 'c', 'x']);
     await view.unmount();
   });
+
+  it('draws only the bars near the window, so a long ferret does not lay out what is far off screen', async () => {
+    const far = [bar('near', 0, 10), bar('next', 150, 160), bar('far', 500, 510), bar('end', 990, 1000)];
+    const view = await mount(
+      <TimelineChart
+        formatAxis={String}
+        formatSpan={String}
+        lanes={[{ key: 'main', label: 'Main', bars: far }]}
+        length={1000}
+        onWindow={() => undefined}
+        title="Far"
+        window={{ from: 0, to: 100 }}
+      />,
+    );
+    const drawn = [...view.container.querySelectorAll('[data-tl-bar]')].map(node => node.getAttribute('data-tl-bar'));
+    expect(drawn).toEqual(['near', 'next']);
+    await view.unmount();
+  });
 });

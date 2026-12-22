@@ -61,9 +61,15 @@ function LaneView(props: TimelineLaneViewProps) {
   // `--t` and the lane's `--from` and `--span` (timeline-chart.css), so a pan or a zoom is two style writes on the lane and the browser
   // moves every bar, with no work in React. The words on a bar depend on how wide it is, so they are worked out again when the span
   // changes (a zoom), never on a pan, when the window's `from` alone moves.
+  // Only the bars near the window are drawn: the window and one window's width either side of it, in steps of one window, so a pan
+  // inside that stretch draws nothing new and a long ferret never lays out thousands of bars far off screen.
+  const step = spanKey > 0 ? spanKey : 1;
+  const first = Math.floor(window.from / step) * step - step;
+  const last = first + step * 4;
   const drawn = useMemo(
     () =>
       bars.map((bar, index) => {
+        if (bar.to <= first || bar.from >= last) return null;
         const text = barText(bar, ((bar.to - bar.from) / spanKey) * lanePx);
         return (
           <div
@@ -91,7 +97,7 @@ function LaneView(props: TimelineLaneViewProps) {
           </div>
         );
       }),
-    [bars, rows, spanKey, lanePx, activeKey, shownKey, dimGroup, chartId],
+    [bars, rows, spanKey, first, last, lanePx, activeKey, shownKey, dimGroup, chartId],
   );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
