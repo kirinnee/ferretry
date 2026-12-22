@@ -116,7 +116,7 @@ describe("the reply voice source offers the phone's own voice", () => {
   });
 });
 
-/** The cost sentence the owner decided on 2026-12-21, word for word: shown before the first paid use. */
+/** The cost sentence decided by lizzette and shown to the owner on 2026-12-21, word for word: shown before the first paid use. */
 const COST =
   'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.';
 
