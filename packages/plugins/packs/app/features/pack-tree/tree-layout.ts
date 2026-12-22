@@ -7,8 +7,8 @@
  */
 import { type PackNode, toneOf } from '../../lib/pack-model.ts';
 
-export const CARD_W = 240;
-export const CARD_H = 84;
+export const CARD_W = 256;
+export const CARD_H = 100;
 /** The gap between two columns holds the line and the fold button that sits on the card's right edge. */
 export const COL_GAP = 64;
 const ROW_GAP = 12;
@@ -19,12 +19,22 @@ export interface LaidNode {
   readonly x: number;
   readonly y: number;
   readonly depth: number;
+  /** A ferret above "you are here": a small chip, with no fold button. */
+  readonly chip: boolean;
+  readonly w: number;
+  readonly h: number;
 }
 
 interface LaidLink {
   readonly from: string;
   readonly to: string;
-  /** An SVG cubic path from the parent's right edge to the child's left edge. */
+  /** The tick from the parent's rail into the child's left edge: the arrowhead sits at its end. */
+  readonly d: string;
+}
+
+/** From a parent's right edge, then down ONE rail that runs past every child it drew. */
+interface LaidRail {
+  readonly from: string;
   readonly d: string;
 }
 
@@ -32,11 +42,14 @@ export interface TreeLayout {
   /** In tree order (a card, then everything under it, then its next brother): the order Tab walks them in. */
   readonly nodes: readonly LaidNode[];
   readonly links: readonly LaidLink[];
+  readonly rails: readonly LaidRail[];
   readonly width: number;
   readonly height: number;
+  /** How many cards the limit left out. */
+  readonly cut: number;
 }
 
-const EMPTY: TreeLayout = { nodes: [], links: [], width: 0, height: 0 };
+const EMPTY: TreeLayout = { nodes: [], links: [], rails: [], width: 0, height: 0, cut: 0 };
 
 /** What a folded card says: how many ferrets are under it at any depth, and whether one of them needs the reader. */
 export interface Below {
@@ -77,28 +90,64 @@ export function belowOf(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<strin
   return out;
 }
 
+/** The ferrets ABOVE "you are here" are small chips, not cards: a name and a dot, nothing more. */
+export const CHIP_W = 130;
+export const CHIP_H = 36;
+const CHIP_GAP = 36;
+
+/** The ids from `root` down to `here` (both included), following the children in `nodes`; empty when `here` is not below `root`. */
+export function pathTo(
+  root: string | undefined,
+  here: string | undefined,
+  nodes: ReadonlyMap<string, PackNode>,
+): readonly string[] {
+  if (root === undefined || here === undefined || !nodes.has(root)) return [];
+  const parentOf = new Map<string, string>();
+  const queue = [root];
+  for (let index = 0; index < queue.length; index += 1) {
+    const id = queue[index] as string;
+    for (const child of nodes.get(id)?.children ?? []) {
+      if (child === root || parentOf.has(child) || !nodes.has(child)) continue;
+      parentOf.set(child, id);
+      queue.push(child);
+    }
+  }
+  if (here !== root && !parentOf.has(here)) return [];
+  const path = [here];
+  for (let id = parentOf.get(here); id !== undefined; id = parentOf.get(id)) path.unshift(id);
+  return path;
+}
+
 /**
- * Lays out the tree under `root`: the children of a card are drawn only when its id is in `open`, and at most `limit` cards are
- * drawn (breadth-first, so the shallow ones win and a cut never leaves a card without the one it hangs from).
+ * Lays out the tree under `root`, TOP-ALIGNED: a parent stands level with its FIRST child and the others go down from there, so
+ * opening a branch only pushes cards DOWN and nothing above the pressed card moves. The children of a card are drawn only when
+ * its id is in `open` ("you are here" and the chain above it are always open), and at most `limit` cards are drawn
+ * (breadth-first, so the shallow ones win and a cut never leaves a card without the one it hangs from); `cut` says how many the
+ * limit left out. The ferrets above `here` are chips, narrower and shorter, centred on the row of the card beside them.
  */
 export function layoutTree(
   root: string | undefined,
   nodes: ReadonlyMap<string, PackNode>,
   open: ReadonlySet<string>,
   limit = Number.POSITIVE_INFINITY,
+  here?: string,
 ): TreeLayout {
   if (root === undefined || !nodes.has(root)) return EMPTY;
-  const shownKids = (id: string): readonly string[] => (open.has(id) ? (nodes.get(id)?.children ?? []) : []);
-  const drawn = new Set<string>([root]);
+  const chain = pathTo(root, here, nodes);
+  const chips = new Set(chain.slice(0, -1));
+  const forced = new Set(chain);
+  const shownKids = (id: string): readonly string[] =>
+    open.has(id) || forced.has(id) ? (nodes.get(id)?.children ?? []) : [];
+  const wanted = new Set<string>([root]);
   const queue: string[] = [root];
-  for (let index = 0; index < queue.length && drawn.size < limit; index += 1) {
+  for (let index = 0; index < queue.length; index += 1) {
     for (const child of shownKids(queue[index] as string)) {
-      if (drawn.size >= limit) break;
-      if (drawn.has(child) || !nodes.has(child)) continue;
-      drawn.add(child);
+      if (wanted.has(child) || !nodes.has(child)) continue;
+      wanted.add(child);
       queue.push(child);
     }
   }
+  const drawn = new Set(queue.slice(0, limit));
   const kids = (id: string): readonly string[] => shownKids(id).filter(child => drawn.has(child));
   const slot = new Map<string, number>();
   const depthOf = new Map<string, number>([[root, 0]]);
@@ -122,39 +171,57 @@ export function layoutTree(
     if (children.length === 0) {
       slot.set(top.id, nextSlot);
       nextSlot += 1;
-    } else {
-      const first = slot.get(children[0] as string) as number;
-      const last = slot.get(children[children.length - 1] as string) as number;
-      slot.set(top.id, (first + last) / 2);
-    }
+    } else slot.set(top.id, slot.get(children[0] as string) as number);
   }
-  const laid = order.map(
-    (id): LaidNode => ({
+  // A column is as wide as what stands in it: the chain above is chips, the rest cards.
+  const columns = Math.max(...order.map(id => depthOf.get(id) ?? 0)) + 1;
+  const colX: number[] = [];
+  const colW = (depth: number): number => (depth < chips.size ? CHIP_W : CARD_W);
+  for (let depth = 0, x = PAD; depth < columns; depth += 1) {
+    colX.push(x);
+    x += colW(depth) + (depth < chips.size ? CHIP_GAP : COL_GAP);
+  }
+  const laid = order.map((id): LaidNode => {
+    const depth = depthOf.get(id) ?? 0;
+    const chip = chips.has(id);
+    const row = PAD + (slot.get(id) ?? 0) * (CARD_H + ROW_GAP);
+    return {
       id,
-      depth: depthOf.get(id) ?? 0,
-      x: PAD + (depthOf.get(id) ?? 0) * (CARD_W + COL_GAP),
-      y: PAD + (slot.get(id) ?? 0) * (CARD_H + ROW_GAP),
-    }),
-  );
+      depth,
+      chip,
+      w: chip ? CHIP_W : CARD_W,
+      h: chip ? CHIP_H : CARD_H,
+      x: colX[depth] as number,
+      y: chip ? row + (CARD_H - CHIP_H) / 2 : row,
+    };
+  });
   const at = new Map(laid.map(node => [node.id, node] as const));
-  const links = laid.flatMap((parent): LaidLink[] =>
-    kids(parent.id).flatMap(child => {
-      const to = at.get(child);
-      if (to === undefined) return [];
-      const x1 = parent.x + CARD_W;
-      const y1 = parent.y + CARD_H / 2;
-      const y2 = to.y + CARD_H / 2;
-      const mid = (x1 + to.x) / 2;
-      // The line stops at the child's edge, where its arrowhead points: the direction is parent → child.
-      return [{ from: parent.id, to: child, d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${to.x - 1} ${y2}` }];
-    }),
-  );
-  const maxDepth = Math.max(...laid.map(node => node.depth));
+  const links: LaidLink[] = [];
+  const rails: LaidRail[] = [];
+  for (const parent of laid) {
+    const children = kids(parent.id)
+      .map(child => at.get(child))
+      .filter((child): child is LaidNode => child !== undefined);
+    const first = children[0];
+    const last = children[children.length - 1];
+    if (first === undefined || last === undefined) continue;
+    const x1 = parent.x + parent.w;
+    const y1 = parent.y + parent.h / 2;
+    const railX = Math.round((x1 + first.x) / 2);
+    const yLast = last.y + last.h / 2;
+    // Out of the parent's right edge, down ONE common rail, a short tick into each child (its arrowhead points at the child).
+    rails.push({ from: parent.id, d: `M${x1} ${y1}H${railX}${yLast === y1 ? '' : `V${yLast}`}` });
+    for (const child of children)
+      links.push({ from: parent.id, to: child.id, d: `M${railX} ${child.y + child.h / 2}H${child.x - 1}` });
+  }
+  const right = Math.max(...laid.map(node => node.x + node.w));
   return {
     nodes: laid,
     links,
-    width: PAD * 2 + (maxDepth + 1) * CARD_W + maxDepth * COL_GAP,
+    rails,
+    width: right + PAD,
     height: PAD * 2 + Math.max(0, nextSlot - 1) * (CARD_H + ROW_GAP) + CARD_H,
+    cut: wanted.size - drawn.size,
   };
 }
 
@@ -205,7 +272,8 @@ export function openView(layout: TreeLayout, viewport: Size, hereId: string | un
   return {
     scale,
     x: Math.round(openX(layout, viewport.width, lead, scale)),
-    y: Math.round(lead === undefined ? 0 : viewport.height / 2 - (lead.y + CARD_H / 2) * scale),
+    // TOP-ALIGNED: the row of "you are here" is the first row in view, and the ferret that needs you stands beside it.
+    y: Math.round(lead === undefined ? 0 : -(lead.y - PAD) * scale),
   };
 }
 
@@ -215,7 +283,7 @@ function openX(layout: TreeLayout, width: number, lead: LaidNode | undefined, sc
   const from = layout.links.find(link => link.to === lead.id)?.from;
   const starter = layout.nodes.find(node => node.id === from);
   const left = (starter ?? lead).x;
-  const right = lead.x + CARD_W;
+  const right = lead.x + lead.w;
   return (right - left) * scale + 2 * MARGIN <= width ? MARGIN - left * scale : width - MARGIN - right * scale;
 }
 
@@ -232,9 +300,9 @@ export const panBy = (view: View, dx: number, dy: number): View => ({ ...view, x
 export function cardInView(layout: TreeLayout, view: View, viewport: Size): boolean {
   return layout.nodes.some(
     node =>
-      view.x + (node.x + CARD_W) * view.scale > 0 &&
+      view.x + (node.x + node.w) * view.scale > 0 &&
       view.x + node.x * view.scale < viewport.width &&
-      view.y + (node.y + CARD_H) * view.scale > 0 &&
+      view.y + (node.y + node.h) * view.scale > 0 &&
       view.y + node.y * view.scale < viewport.height,
   );
 }
@@ -270,9 +338,22 @@ export function viewFollowing(layout: TreeLayout, view: View, viewport: Size, id
     if (high > room - MARGIN) return offset - (high - (room - MARGIN));
     return offset;
   };
-  return {
-    ...view,
-    x: fit(node.x, CARD_W, view.x, viewport.width),
-    y: fit(node.y, CARD_H, view.y, viewport.height),
-  };
+  return { ...view, x: fit(node.x, node.w, view.x, viewport.width), y: fit(node.y, node.h, view.y, viewport.height) };
+}
+
+/**
+ * After a branch opens: the view moves just far enough that its FIRST child is wholly on screen, and no farther. The card that
+ * was pressed (`keepId`) stays on screen too when both fit side by side; when they do not (a phone), the child wins.
+ */
+export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id: string, keepId: string): View {
+  const child = layout.nodes.find(candidate => candidate.id === id);
+  const keep = layout.nodes.find(candidate => candidate.id === keepId);
+  const followed = viewFollowing(layout, view, viewport, id);
+  if (child === undefined || keep === undefined) return followed;
+  const span = (child.x + child.w - keep.x) * view.scale + 2 * MARGIN;
+  if (span > viewport.width) return followed;
+  // The farthest it may move left keeps the child's right edge in; the farthest right keeps the pressed card's left edge in.
+  const lowest = viewport.width - MARGIN - (child.x + child.w) * view.scale;
+  const highest = MARGIN - keep.x * view.scale;
+  return { ...followed, x: Math.min(highest, Math.max(lowest, view.x)) };
 }

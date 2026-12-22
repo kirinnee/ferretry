@@ -335,14 +335,7 @@
   margin-top: 8px;
 }
 .fy-pk-canvas {
-  height: var(--fy-pk-h);
   position: relative;
-}
-/* A phone's canvas is at most 60 % of the window, so a strip of page is always left above and below it to hold. */
-@media (max-width: 600px), (pointer: coarse) {
-  .fy-pk-canvas {
-    height: min(var(--fy-pk-h), 60svh);
-  }
 }
 .fy-pk-surface {
   background-image: radial-gradient(var(--border) 1px, transparent 1px);
@@ -509,18 +502,23 @@
   opacity: 0.55;
   position: absolute;
 }
-/* The zoom buttons sit on the canvas, bottom right, on their own ground. */
+/* The zoom buttons stand in a strip UNDER the canvas, right, never on a card; the legend is on the left, one short line. */
+.fy-pk-bar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.fy-pk-legend {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin: 0;
+}
 .fy-pk-controls {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  bottom: 8px;
   display: flex;
   gap: 2px;
-  padding: 2px;
-  position: absolute;
-  right: 8px;
-  z-index: 3;
 }
 
 /* ── the ledger: one dense table, hairlines only ── */
@@ -653,4 +651,25 @@
 
 .fy-pk-above-note {
   color: var(--muted);
+}
+/* A ferret above "you are here" is a chip: a dot and a name, nothing else. */
+.fy-pk-chip {
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-sizing: border-box;
+  display: flex;
+  font-size: var(--text-xs);
+  gap: 6px;
+  height: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  width: 100%;
+}
+.fy-pk-chip b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

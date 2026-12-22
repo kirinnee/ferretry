@@ -281,6 +281,7 @@ describe('the last-report sheet', () => {
   });
 });
 
+/** A client answering the table and the log, counting every call. */
 const client = (table: PackTable | Error, events: PackEvents | Error = mockupEvents()) => {
   const calls: string[] = [];
   return {
@@ -481,8 +482,8 @@ describe('the Pack panel', () => {
     });
     await settle();
     expect(view.container.querySelector('[role="status"]')?.textContent).toContain('Showing the last reading');
-    expect(view.container.querySelectorAll('.fy-pg-card')).toHaveLength(2);
-    expect(view.container.querySelectorAll('[data-pack-here]')).toHaveLength(1);
+    // "You are here" and the ferrets it started are open; the ones below those are folded.
+    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(3);
     await view.unmount();
     const LogDown = draw(createPanel(client(mockupPack(), new Error('no log')) as never));
     view = await mount(<LogDown subject="f-mara" />);
