@@ -3,10 +3,10 @@ import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import type { FrameClock, FrameTimer } from '../../../daemon/stream/contracts.ts';
 import { allOf, scopeDelivery } from '../../../daemon/stream/delivery.ts';
 import { heldViewerHost } from '../../../daemon/stream/held-host.ts';
-import type {
-  BrowserViewerHost,
-  ViewerDownstream,
-  ViewerTerminalSignal,
+import {
+  type BrowserViewerHost,
+  type ViewerDownstream,
+  type ViewerTerminalSignal,
 } from '../../../daemon/stream/viewer-contracts.ts';
 import { VIEWER_RECHECK_MS, VIEWER_SCOPE_REFUSAL, ViewerScope } from '../../../daemon/stream/viewer-scope.ts';
 import { BrowserViewerStream } from '../../../daemon/stream/viewer-stream.ts';
