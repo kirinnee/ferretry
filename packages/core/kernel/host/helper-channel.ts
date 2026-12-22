@@ -256,6 +256,8 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         const again = await look(peer, [first]);
         if ('refusal' in again) return again.refusal;
         const second = again.facts;
+        // A connection that ended during that look (its time ran out, or the channel closed) reserves no delivery and asks for no answer.
+        if (connection.ended) return undefined;
         const request = judgeRequest(line === undefined ? undefined : parseRequest(line), {
           server: spec.server,
           delivered,
