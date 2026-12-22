@@ -63,6 +63,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
     symlink: async (rel, target) => {
       links[rel] = target;
     },
+    readFile: async () => new Uint8Array(),
     close: async () => {
       closed += 1;
     },

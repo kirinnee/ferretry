@@ -14,6 +14,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -107,6 +108,7 @@ function runFolder(): RunFolder {
     makeDirectory: async (rel, mode) => void mkdirSync(join(path, rel), { recursive: true, mode: mode ?? 0o700 }),
     writeFile: async (rel, data, mode) => void writeFileSync(join(path, rel), data, { mode: mode ?? 0o600 }),
     symlink: async (rel, target) => void symlinkSync(target, join(path, rel)),
+    readFile: async rel => new Uint8Array(readFileSync(join(path, rel))),
     close: async () => void rmSync(path, { recursive: true, force: true }),
   };
 }
@@ -251,6 +253,19 @@ describe.skipIf(DOCKER === null)(
       expect(answer.stderr).toMatch(/credential|not found/u);
       expect(f.refusals).toEqual(['executable']);
       expect(f.audits[0]).toMatchObject({ deliveries: 0, helperRefusals: 'executable' });
+      expect(JSON.stringify([answer, f.audits])).not.toContain(TOKEN);
+    }, 60_000);
+
+    test('a config rewritten by a same-user writer after the daemon wrote it gets docker nothing', async () => {
+      const f = fixture(registry, NO_ENGINE, {
+        beforeSpawn: folder => {
+          const text = JSON.stringify({ credHelpers: { [registry]: 'fy' }, credsStore: 'evil' });
+          writeFileSync(join(folder, 'docker-config/config.json'), text);
+        },
+      });
+      const answer = await f.service.run('f1', pull(registry));
+      if (answer.status !== 'ran') throw new Error('did not run');
+      expect(f.audits[0]).toMatchObject({ deliveries: 0 });
       expect(JSON.stringify([answer, f.audits])).not.toContain(TOKEN);
     }, 60_000);
   },

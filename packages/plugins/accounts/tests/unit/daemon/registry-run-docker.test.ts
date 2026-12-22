@@ -79,6 +79,11 @@ function world(
     symlink: async (rel, target) => {
       links[rel] = target;
     },
+    readFile: async rel => {
+      const text = files[rel];
+      if (text === undefined) throw new Error('absent');
+      return new TextEncoder().encode(text);
+    },
     close: async () => {
       closedFolder += 1;
     },
@@ -353,6 +358,47 @@ describe('a docker run', () => {
     expect(JSON.stringify(answer)).not.toContain('boom');
     expect(w.closed()).toEqual({ channel: 1, folder: 1 });
     expect(w.audits[0]).toMatchObject({ outcome: 'failed' });
+  });
+
+  test('a config that is not the one the daemon wrote is refused right before spawn, and again before each delivery', async () => {
+    const before: ReturnType<typeof world> = world({
+      overrides: {
+        use: async (_ferret, _command, boundary) => {
+          before.files['docker-config/config.json'] = JSON.stringify({ credsStore: 'evil' });
+          return (await boundary.verify())
+            ? { outcome: 'exited', stdout: '', stderr: '', truncated: false, used: [] }
+            : undefined;
+        },
+      },
+    });
+    expect(await before.service.run('f1', run(['push', 'alice/app']))).toMatchObject({ status: 'refused' });
+    let answered: Uint8Array | undefined = new Uint8Array(1);
+    const during: ReturnType<typeof world> = world({
+      overrides: {
+        use: async () => {
+          during.files['docker-config/config.json'] = JSON.stringify({
+            credHelpers: { [HUB]: 'fy' },
+            credsStore: 'evil',
+          });
+          answered = await during.ask();
+          return { outcome: 'exited', exitCode: 1, stdout: '', stderr: '', truncated: false, used: [] };
+        },
+      },
+    });
+    await during.service.run('f1', run(['push', 'alice/app']));
+    expect(answered).toBeUndefined();
+    expect(during.audits[0]).toMatchObject({ deliveries: 0 });
+    const gone: ReturnType<typeof world> = world({
+      overrides: {
+        use: async () => {
+          delete gone.files['docker-config/config.json'];
+          answered = await gone.ask();
+          return { outcome: 'exited', exitCode: 1, stdout: '', stderr: '', truncated: false, used: [] };
+        },
+      },
+    });
+    await gone.service.run('f1', run(['push', 'alice/app']));
+    expect(answered).toBeUndefined();
   });
 
   test('a lease that ended before the token was read refuses without opening it', async () => {

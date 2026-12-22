@@ -27,6 +27,7 @@ export interface RunFolder {
   makeDirectory(rel: string, mode?: number): Promise<void>;
   writeFile(rel: string, data: string | Uint8Array, mode?: number): Promise<void>;
   symlink(rel: string, target: string): Promise<void>;
+  readFile(rel: string): Promise<Uint8Array>;
   close(): Promise<void>;
 }
 export interface DockerDeps {
@@ -220,7 +221,16 @@ export class RegistryRunService {
     try {
       for (const directory of ['home', 'bin', 'docker-config']) await folder.makeDirectory(directory, 0o700);
       await folder.symlink(`bin/docker-credential-${docker.client}`, helper.program);
-      await folder.writeFile('docker-config/config.json', dockerConfigText(registry, docker.client), 0o600);
+      const config = dockerConfigText(registry, docker.client);
+      await folder.writeFile('docker-config/config.json', config, 0o600);
+      // A same-user writer could turn on a second helper or a credential store in the config before docker reads it: the file is
+      // read back right before spawn and again before each delivery, and a different one is a refusal. (A write between that
+      // read and docker's own is the declared race.)
+      const configIntact = async (): Promise<boolean> =>
+        await folder.readFile('docker-config/config.json').then(
+          bytes => new TextDecoder().decode(bytes) === config,
+          () => false,
+        );
       if (lease.registry !== registry || !(await lease.check()))
         return refused('The registry approval changed or ended, so nothing ran.');
       const token = await this.deps.token(signIn.account).catch(() => undefined);
@@ -240,7 +250,8 @@ export class RegistryRunService {
       channel = opened;
       opened.serve(async () => {
         // The approval is read again right before each delivery; a revoke or a ferret stop is "not found" to docker.
-        if (lease.registry !== registry || !(await lease.check()) || !lease.holds()) return undefined;
+        if (lease.registry !== registry || !(await lease.check()) || !lease.holds() || !(await configIntact()))
+          return undefined;
         deliveries += 1;
         return new TextEncoder().encode(dockerCredential(registry, username, token));
       });
@@ -254,6 +265,7 @@ export class RegistryRunService {
           lease.registry === registry &&
           (await program.verify()) &&
           (await helper.verify()) &&
+          (await configIntact()) &&
           (await lease.check()) &&
           lease.holds(),
         holds: () => lease.registry === registry && lease.claim(),
