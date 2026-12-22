@@ -37,7 +37,8 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   'a-deadcode-production':
     'knip --config knip.production.ts: the READY job runs it beside the preflight (CI runs it after the pool, the `full` list)',
   typecheck: 'tsc peaks at 10-11 GB and runs alone: the READY job runs it beside the preflight (the `alone` list)',
-  treefmt: 'the formatter rewrites files; CI runs it as its own part (`quick-part.sh format`, on a copy of the tree)',
+  treefmt:
+    'the formatter rewrites files, so CI runs it as its own part (`quick-part.sh format`, on a copy of the tree); the preflight runs that same part beside the pool (12 s measured on a test server)',
   'a-commit-msg': 'judges one commit message, at commit time: there is no tree to check',
   'a-pre-push-fresh': 'judges a push, at push time: it needs the refs being pushed',
 };
