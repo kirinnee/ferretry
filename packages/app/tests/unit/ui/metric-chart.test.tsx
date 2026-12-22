@@ -29,6 +29,19 @@ const readout = (container: HTMLElement): string =>
   must(container.querySelector('[data-chart-readout]'), 'the readout').textContent ?? '';
 
 describe('AnalyticsMetricChart', () => {
+  it('keeps its reading table in a box that clips to 1 px, so many rows never make the page taller, and a screen reader still reads every row', async () => {
+    const view = await mount(<AnalyticsMetricChart {...COST} points={POINTS} />);
+    const table = must(view.container.querySelector('table'), 'the table');
+    // A table ignores the 1 px of the clip class and stands as tall as its rows, so the class sits on a box around it.
+    expect(table.classList.contains('sr-only')).toBe(false);
+    expect(table.parentElement?.classList.contains('sr-only')).toBe(true);
+    // The clipped box is placed (absolute), so it must hang on the chart: a figure that is not positioned lets it hang on the page's own scroller and make that taller.
+    expect(must(view.container.querySelector('figure'), 'the figure').classList.contains('relative')).toBe(true);
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(POINTS.length);
+    expect(table.querySelector('caption')?.textContent).toBe(COST.title);
+    await view.unmount();
+  });
+
   it('labels its axis, draws a known zero as a hairline and flags a lower bound', async () => {
     const view = await mount(<AnalyticsMetricChart {...COST} points={POINTS} />);
     const output = view.container.textContent ?? '';

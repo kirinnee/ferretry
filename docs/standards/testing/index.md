@@ -733,7 +733,7 @@ an overlay with split devices and `xino` off (a container, some CI runners) the 
 ### The leak guard cleans up; it does not fail (`leakGuard`)
 
 Every unit test is cleaned up after: roots that `mount` / `render` made are unmounted and `document.body` is swept
-(`packages/app/tests/support/dom-leak-guard.ts`, preloaded by `bunfig.unit.toml`), and the network globals happy-dom replaces (`fetch`, `Request`, `Response`, `Headers`, `WebSocket`, `AbortController`, `AbortSignal`) are put back, because the whole tier runs in ONE process and a
+(`packages/app/tests/support/dom-leak-guard.ts`, preloaded by `bunfig.unit.toml` and `bunfig.perf.toml`), and the network globals happy-dom replaces (`fetch`, `Request`, `Response`, `Headers`, `WebSocket`, `AbortController`, `AbortSignal`) are put back, because the whole tier runs in ONE process and a
 leftover screen fails some later file. The same guard stops every `DaemonClient` an earlier file left running the moment the next file's first test begins (a client that is never stopped redials its event feed for as long as the process lives, and its wait fires inside whatever file runs then), and prints one line naming the file that left it; that is a notice, never a failure.
 **Cleaning up and a notice about clients are all it does: it never fails a test.** There is no failing mode.
 `"leakGuard"` in `config/test-groups.json` is a reserved key that nothing reads (no group sets it), and

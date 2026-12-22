@@ -132,6 +132,7 @@ describe('a deleted project leaves a tombstone', () => {
       {
         id,
         name: 'alpha',
+        handle: 'alpha',
         folder: '/work/alpha',
         repos: ['https://github.com/AtomiCloud/zinc'],
         deletedAt: NOW,
