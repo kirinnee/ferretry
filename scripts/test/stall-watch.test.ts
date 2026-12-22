@@ -60,3 +60,33 @@ describe('stall-watch: one file may not run forever', () => {
     expect(result.stderr).toContain('FY_TEST_FILE_SECONDS');
   });
 });
+
+describe('stall-watch: a finished run must exit, and a group has a wall cap', () => {
+  it.concurrent('kills a run that printed its closing line and then stays alive, and names the group', async () => {
+    const result = await run({ FY_TEST_EXIT_SECONDS: '1', FY_TEST_GROUP: 'shard-1', FY_TEST_GROUP_SECONDS: '0' }, [
+      'bash',
+      '-c',
+      "echo 'Ran 2 tests across 1 files. [1.00s]'; sleep 30",
+    ]);
+    expect(result.code).toBe(124);
+    expect(result.stderr).toContain('❌ DID NOT EXIT: group shard-1');
+  });
+
+  it.concurrent('kills a run past the group wall cap, printing or not, and names the group', async () => {
+    const result = await run(
+      { FY_TEST_GROUP_SECONDS: '1', FY_TEST_GROUP: 'shard-9', FY_TEST_FILE_SECONDS: '0' },
+      busyFile('packages/x/a.test.ts:', 15),
+    );
+    expect(result.code).toBe(124);
+    expect(result.stderr).toContain('❌ GROUP TIMEOUT: group shard-9 ran for 1 s');
+  });
+
+  it.concurrent('lets a run that exits at once after its closing line finish with its own status', async () => {
+    const result = await run({ FY_TEST_EXIT_SECONDS: '1' }, [
+      'bash',
+      '-c',
+      "echo 'Ran 2 tests across 1 files. [1.00s]'",
+    ]);
+    expect(result.code).toBe(0);
+  });
+});
