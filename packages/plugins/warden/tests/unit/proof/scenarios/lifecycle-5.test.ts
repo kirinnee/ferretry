@@ -1,7 +1,7 @@
 import should from 'should';
 import { DONE_ASK_MESSAGE } from '../../../../daemon/lib/index.ts';
 import { enabled, harness } from '../../sweep-harness.ts';
-import { doneWorld, IDLE_AT, idleFerret, MIN } from '../done-world.ts';
+import { doneWorld, idleFerret, MIN, START } from '../done-world.ts';
 import { expectOwnerHeard, none } from '../owner-sink.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
 
@@ -30,7 +30,7 @@ proofScenario('lifecycle-5', 'a merged PR and an idle ferret', () => {
     should(world.asked).eql([`f1:${DONE_ASK_MESSAGE}`]);
     should(world.stopped).have.length(1);
     should(world.stopped[0]?.reason).containEql('its PR #12 is merged');
-    should((world.stopped[0]?.at ?? Infinity) - IDLE_AT).belowOrEqual(15 * MIN);
+    should((world.stopped[0]?.at ?? Infinity) - START).belowOrEqual(15 * MIN);
     should((world.stopped[0]?.at ?? 0) - (world.askedAt[0] ?? Infinity)).aboveOrEqual(10 * MIN);
     should(world.told).have.length(1);
     should(world.told[0]).containDeep({ sessionId: 'f1', cause: { kind: 'finished' } });

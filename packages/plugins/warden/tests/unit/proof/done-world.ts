@@ -16,7 +16,6 @@ import { session } from '../sweep-harness.ts';
 
 export const START = Date.parse('2026-12-20T20:00:00.000Z');
 export const MIN = 60_000;
-export const IDLE_AT = START;
 const HEAD = 'a'.repeat(40);
 
 /** A ferret that goes idle at the start of the run, with a verdict for PR 40 and a task whose PR 12 is merged. */
@@ -31,10 +30,10 @@ export const idleFerret = (overrides: Partial<DoneFerret> = {}): DoneFerret => (
   waiting: false,
   finished: false,
   work: 'pushed',
-  reports: [{ text: '40 r1: READY @aaaaaaaaaa', originatedAtMs: IDLE_AT - 2 * MIN - 1000 }],
-  launchStartMs: IDLE_AT - 60 * MIN,
+  reports: [{ text: '40 r1: READY @aaaaaaaaaa', originatedAtMs: START - 2 * MIN - 1000 }],
+  launchStartMs: START - 60 * MIN,
   pull: { number: 40, state: 'open', headSha: HEAD },
-  idleSince: isoFromMs(IDLE_AT),
+  idleSince: isoFromMs(START),
   liveHelpers: 0,
   pending: 'none',
   held: undefined,
