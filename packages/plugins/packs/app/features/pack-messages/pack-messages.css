@@ -133,9 +133,14 @@
   font-size: var(--text-xs);
   font-weight: 600;
 }
+/* A halo in the page colour keeps a time readable where its text crosses a lifeline. */
 .fy-pm-time {
   fill: var(--muted);
   font-size: 10px;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-linejoin: round;
+  stroke-width: 4px;
 }
 .fy-pm-list {
   display: grid;

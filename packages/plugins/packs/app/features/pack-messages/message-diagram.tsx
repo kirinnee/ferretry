@@ -179,15 +179,11 @@ function Sequence({
           const back = x2 < x1;
           const label = `${clockWords(message.at, nowMs)}${message.outcome === 'delivered' ? '' : ` · ${outcomeWord(message.outcome)}`}`;
           return (
-            <g
-              data-outcome={message.outcome}
-              data-pack-message=""
-              key={message.id}
-              opacity={message.outcome === 'waiting' ? 0.6 : 1}
-            >
+            <g data-outcome={message.outcome} data-pack-message="" key={message.id}>
               <title>{`${lineWords(message, nowMs)} — ${outcomeWord(message.outcome)}`}</title>
               <line
                 markerEnd={`url(#fy-pm-arrow-${from.index})`}
+                opacity={message.outcome === 'waiting' ? 0.55 : 1}
                 stroke={from.colour}
                 strokeDasharray={dashed ? '5 4' : undefined}
                 strokeWidth="2"
