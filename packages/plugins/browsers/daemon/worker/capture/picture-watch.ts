@@ -4,35 +4,60 @@ import { InsertedBlocks, type InsertedNode, secretAttribute } from './inserted-b
 /** One session's events: from the first picture on they are heard, and only judged while a picture is taken. */
 interface Heard {
   readonly blocks: InsertedBlocks;
-  /** Elements came that Chrome has not yet been asked about: a change inside them would not be told. */
-  stale: boolean;
+  /** Chrome tells every change of the document once this is done. None: elements came whose own changes it would not tell yet. */
+  told: Promise<void> | undefined;
 }
+
+/** How much text may come into a page during one picture and still be judged. */
+const MAX_TEXT = 4_194_304;
 
 /** Tells whether a sensitive field, or text that holds a known value, came into a page while its picture was taken. Other changes are nothing to it. */
 export class PictureWatch {
   private readonly heard = new Map<CDPSession, Heard>();
   private readonly reads = new Set<Promise<void>>();
+  /** The picture being taken. One that ran out of time may still end, long after the next one began. */
+  private latest = 0;
   private taking = false;
   private refused = false;
+  /** What came and held no known value then: a value typed meanwhile is only known once the pages are read again. */
+  private readonly came = new Set<string>();
+  private size = 0;
 
   constructor(private readonly known: (text: string) => boolean) {}
 
-  /** From here on the changes of these documents are judged. */
-  async begin(sessions: readonly CDPSession[]): Promise<void> {
+  /** From here on the changes of these documents are judged. Answers the picture's number. */
+  async begin(sessions: readonly CDPSession[]): Promise<number> {
+    const picture = ++this.latest;
     this.taking = true;
-    for (const session of sessions) await this.listen(session);
-    this.refused = false;
+    try {
+      for (const session of sessions) await this.listen(session);
+    } catch (error) {
+      this.end(picture);
+      throw error;
+    }
+    if (picture === this.latest) {
+      this.refused = false;
+      this.forget();
+    }
+    return picture;
   }
 
   /** Chrome sends the changes of a document before its answer to a later command: after these answers, all of them were judged. */
-  async clean(): Promise<boolean> {
+  async clean(picture: number): Promise<boolean> {
     await Promise.all([...this.heard.keys()].map(async session => await session.send('Page.getFrameTree')));
     await Promise.all(this.reads);
-    return !this.refused;
+    return picture === this.latest && !this.refused && ![...this.came].some(this.known);
   }
 
-  end(): void {
+  end(picture: number): void {
+    if (picture !== this.latest) return;
     this.taking = false;
+    this.forget();
+  }
+
+  private forget(): void {
+    this.came.clear();
+    this.size = 0;
   }
 
   private readonly refuse = (): void => {
@@ -40,7 +65,10 @@ export class PictureWatch {
   };
 
   private readonly text = (value: string | undefined): void => {
-    if (this.taking && value !== undefined && value !== '' && this.known(value)) this.refuse();
+    if (!this.taking || this.refused || value === undefined || value === '' || this.came.has(value)) return;
+    this.size += value.length;
+    if (this.size > MAX_TEXT || this.known(value)) this.refuse();
+    else this.came.add(value);
   };
 
   private readonly texts = (node: InsertedNode): void => {
@@ -59,16 +87,16 @@ export class PictureWatch {
         reads: this.reads,
         read: this.texts,
       });
-      const own: Heard = { blocks, stale: true };
+      const own: Heard = { blocks, told: undefined };
       heard = own;
       this.heard.set(session, own);
       const came = (node: InsertedNode): void => {
-        own.stale = own.stale || (node.nodeType !== 3 && node.nodeType !== 8);
+        if (node.nodeType !== 3 && node.nodeType !== 8) own.told = undefined;
         this.texts(node);
         blocks.added(node);
       };
       session.on('DOM.documentUpdated', () => {
-        own.stale = true;
+        own.told = undefined;
         blocks.forget();
       });
       session.on('DOM.childNodeInserted', ({ node }) => came(node));
@@ -77,7 +105,7 @@ export class PictureWatch {
         for (const node of nodes) blocks.added(node);
       });
       session.on('DOM.childNodeCountUpdated', ({ nodeId, childNodeCount }) => {
-        own.stale = true;
+        own.told = undefined;
         blocks.grew(nodeId, childNodeCount);
       });
       session.on('DOM.childNodeRemoved', ({ nodeId }) => blocks.removed(nodeId));
@@ -87,10 +115,20 @@ export class PictureWatch {
       });
       session.on('close', () => this.heard.delete(session));
     }
-    if (!heard.stale) return;
-    heard.stale = false;
+    const asked = heard;
+    const told = asked.told ?? this.ask(session, asked.blocks);
+    asked.told = told;
+    try {
+      await told;
+    } catch (error) {
+      if (asked.told === told) asked.told = undefined;
+      throw error;
+    }
+  }
+
+  private async ask(session: CDPSession, blocks: InsertedBlocks): Promise<void> {
     await session.send('DOM.enable');
     await session.send('DOM.getDocument', { depth: -1, pierce: true });
-    heard.blocks.forget();
+    blocks.forget();
   }
 }

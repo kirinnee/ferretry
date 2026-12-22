@@ -4,6 +4,8 @@ import type { CDPSession } from 'playwright-core';
 export const COVER_MS = 5_000;
 const WORLD = 'ferretry-capture-cover';
 const CLIP = 'inset(50%)';
+const UNCOVERED =
+  'no picture: a password or code field on this page could not be covered, so it is withheld; try again, or read the page as text';
 
 /**
  * Runs in a world of its own, whose built-ins the page cannot replace. The cover is an animation of the element itself, so it goes wherever
@@ -34,6 +36,8 @@ const PLACE = `function (ms, ...nodes) {
     if (getComputedStyle(element).opacity !== '0') hide({ clipPath: ['${CLIP}', '${CLIP}'] });
     return cover;
   });
+  // The animations end by themselves, but not on a page that paused them.
+  setTimeout(() => { for (const { animations } of covers) for (const each of animations) each.cancel(); }, ms);
   return covers;
 }`;
 const HOLDS = `function () {
@@ -54,6 +58,15 @@ export class PictureCover {
 
   static async place(session: CDPSession, nodes: readonly number[]): Promise<PictureCover> {
     if (nodes.length === 0) return new PictureCover(session, undefined);
+    const covers = await PictureCover.put(session, nodes).catch(() => undefined);
+    if (covers === undefined) throw new Error(UNCOVERED);
+    const cover = new PictureCover(session, covers);
+    if (await cover.holds()) return cover;
+    await cover.lift();
+    throw new Error(UNCOVERED);
+  }
+
+  private static async put(session: CDPSession, nodes: readonly number[]): Promise<string | undefined> {
     const { frameTree } = await session.send('Page.getFrameTree');
     const { executionContextId } = await session.send('Page.createIsolatedWorld', {
       frameId: frameTree.frame.id,
@@ -70,12 +83,7 @@ export class PictureCover {
       functionDeclaration: PLACE,
       arguments: [{ value: COVER_MS }, ...resolved],
     });
-    if (placed.exceptionDetails !== undefined || placed.result.objectId === undefined)
-      throw new Error('a sensitive field could not be covered, so its pixels are withheld');
-    const cover = new PictureCover(session, placed.result.objectId);
-    if (await cover.holds()) return cover;
-    await cover.lift();
-    throw new Error('a sensitive field could not be covered, so its pixels are withheld');
+    return placed.exceptionDetails === undefined ? placed.result.objectId : undefined;
   }
 
   /** Resolves once a frame with the cover was drawn. A page that draws none never answers, and the capture ends at its deadline. */

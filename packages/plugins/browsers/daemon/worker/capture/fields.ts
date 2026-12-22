@@ -204,7 +204,9 @@ export class CaptureFields {
             childSensitive = true;
             continue;
           }
-          const model = await session.send('DOM.getBoxModel', { backendNodeId: nodeId });
+          const model = await session.send('DOM.getBoxModel', { backendNodeId: nodeId }).catch(() => {
+            throw new Error('a password or code field left the page while it was measured; try again');
+          });
           rects.push(rectOf(model.model.border));
         }
       }

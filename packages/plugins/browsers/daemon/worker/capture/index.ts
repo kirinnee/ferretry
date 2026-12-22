@@ -294,13 +294,13 @@ export class BrowserCapture {
     const values = this.masks(page);
     const watch = this.pictureWatches.get(page) ?? new PictureWatch(text => values.text(text) !== text);
     this.pictureWatches.set(page, watch);
+    const picture = await watch.begin(await this.of(page).captureSessions());
     try {
-      await watch.begin(await this.of(page).captureSessions());
       const result = await work();
-      if (!(await watch.clean())) throw new Error(FIELD_CHANGED);
+      if (!(await watch.clean(picture))) throw new Error(FIELD_CHANGED);
       return result;
     } finally {
-      watch.end();
+      watch.end(picture);
     }
   }
 

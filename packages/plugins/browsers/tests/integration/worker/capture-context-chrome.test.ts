@@ -141,7 +141,7 @@ it('first screenshot discovers another tab before painting an echoed value', asy
   }, result.screenshotBase64);
   expect(magenta).toBe(0);
 
-  // The worker dies in the middle of a picture: what it put on the page ends by itself.
+  // The worker dies in the middle of a picture: what it put on the page ends by itself, even where the page paused it.
   const covers = () => source.evaluate(() => document.getAnimations().length);
   const covered = source.evaluate(
     () =>
@@ -154,7 +154,13 @@ it('first screenshot discovers another tab before painting an echoed value', asy
   const cut = client.screenshot(sourceId).catch(() => 'cut');
   await covered;
   workers.crash(0);
-  expect(await covers()).toBe(1);
+  expect(
+    await source.evaluate(() => {
+      const all = document.getAnimations();
+      for (const each of all) each.pause();
+      return all.length;
+    }),
+  ).toBe(1);
   expect(await cut).toBe('cut');
   await waitFor(async () => (await covers()) === 0, 'the end of the cover');
   expect(await source.evaluate(() => getComputedStyle(document.querySelector('#secret') as Element).opacity)).toBe('1');
