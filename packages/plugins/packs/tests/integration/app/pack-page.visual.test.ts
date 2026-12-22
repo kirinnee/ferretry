@@ -22,7 +22,13 @@ const nothingCut = (page: Page) =>
       const rest = el.clientHeight % line;
       return rest > 1 && line - rest > 1;
     }).length;
-    return { wide, clipped, partial };
+    // No text on the page is under 12 px (viewer's rule), at any width.
+    const small = [...document.querySelectorAll<HTMLElement>('.fy-pg *')].filter(
+      el =>
+        [...el.childNodes].some(n => n.nodeType === 3 && (n.textContent ?? '').trim() !== '') &&
+        Number.parseFloat(getComputedStyle(el).fontSize) < 12,
+    ).length;
+    return { wide, clipped, partial, small };
   });
 /** No connector line crosses a word of the band's title. */
 const lineClearOfTitle = (page: Page) =>
@@ -72,7 +78,7 @@ describe('the Pack page, built', () => {
           await page.waitForTimeout(200);
           await run.shot(page, `${shot.name}-open`, { fullPage: true });
         }
-        expect(await nothingCut(page)).toEqual({ wide: 0, clipped: 0, partial: 0 });
+        expect(await nothingCut(page)).toEqual({ wide: 0, clipped: 0, partial: 0, small: 0 });
         expect(await lineClearOfTitle(page)).toBe(true);
         expect(run.errors).toEqual([]);
       }),

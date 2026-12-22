@@ -8,6 +8,7 @@
  */
 import { type DaemonReach, ScreenHrefProvider } from '@ferretry/app';
 import { Profiler } from 'react';
+import type { Instant } from '@ferretry/std';
 import { createRoot } from 'react-dom/client';
 import type { PackAncestorRow, PackEvents, PackRow, PackSelfRow, PackTable } from '../../../../contract/index.ts';
 import { createPanel } from '../../../../app/views/pack-panel.tsx';
@@ -19,8 +20,13 @@ html.dataset.palette = params.get('palette') ?? 'watercolour';
 html.dataset.mode = params.get('mode') ?? 'light';
 html.dataset.theme = `${html.dataset.palette}-${html.dataset.mode}`;
 document.body.style.margin = '0';
+// The app stylesheet fixes html and body to the window and clips what overflows: a picture of the whole page needs it to grow.
+const grow = document.createElement('style');
+grow.textContent =
+  'html, body, #root { height: auto !important; overflow: visible !important; min-height: 0 !important; }';
+document.head.append(grow);
 
-const minutes = (m: number): string => new Date(Date.now() - m * 60_000).toISOString();
+const minutes = (m: number): Instant => new Date(Date.now() - m * 60_000).toISOString() as Instant;
 const NAMES =
   'tomi nadia ines odo wren pia kai lou abe ula rex bo cy dee eli fay gus hal ivy jo kit lea moe nell oz pru quin ross sia tess uma vic wes xan yara zed'.split(
     ' ',
@@ -124,7 +130,7 @@ function makePack(): PackTable {
     });
   return {
     root: { id: 'f-mara', name: 'mara' },
-    at: minutes(0) as PackTable['at'],
+    at: minutes(0),
     endedWindowMs: 7_200_000,
     self: { ...ME, parent: aboveCount >= 1 ? 'f-rhea' : undefined } as PackSelfRow,
     rows,
