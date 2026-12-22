@@ -179,7 +179,7 @@ const digestOf = (value: unknown): string => sha256Hex(canonical(value));
  * the settings masking rule hides ({@link hiddenValue}, judged under its key) is replaced, never shown in part.
  */
 function display(key: string, value: unknown): string {
-  if (hiddenValue(key, value)) return HIDDEN_VALUE_TEXT;
+  if (hiddenValue(key, value, 'settings')) return HIDDEN_VALUE_TEXT;
   const text = typeof value === 'string' ? value : canonical(value);
   return text.length > 300 ? `${text.slice(0, 299)}…` : text;
 }

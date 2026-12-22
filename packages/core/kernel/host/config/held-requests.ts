@@ -128,7 +128,7 @@ export const HIDDEN_SENTENCE = 'a change that involves a credential (its value i
 export function heldSentence(sentence: string): string {
   const line = sentence.replaceAll(/[\p{C}\s]+/gu, ' ').trim();
   if (line === '') return 'a change this machine did not describe';
-  if (rawTextHoldsSecret(line) || hiddenValue('', line)) return HIDDEN_SENTENCE;
+  if (rawTextHoldsSecret(line) || hiddenValue('', line, 'settings')) return HIDDEN_SENTENCE;
   return line.length > MAX_SENTENCE ? `${line.slice(0, MAX_SENTENCE - 1)}…` : line;
 }
 

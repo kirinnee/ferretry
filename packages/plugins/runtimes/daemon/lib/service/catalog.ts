@@ -260,7 +260,7 @@ const KIND_GROUPS: readonly { readonly kind: ComponentKind; readonly label: stri
 const envEntries = (env: Readonly<Record<string, string>> | undefined): EnvEntry[] =>
   Object.entries(env ?? {})
     .toSorted(([left], [right]) => byName(left, right))
-    .map(([name, value]) => (hiddenValue(name, value) ? { name, hidden: true as const } : { name, value }));
+    .map(([name, value]) => (hiddenValue(name, value, 'settings') ? { name, hidden: true as const } : { name, value }));
 
 /**
  * A component's launch flags or MCP arguments as they may travel (rulings #39, #40): each word through the one
@@ -973,7 +973,7 @@ const settingsValueText = (value: unknown): string => (typeof value === 'string'
 function settingsEntries(settings: SettingsObject): SettingsEntry[] {
   return flattenSettings(settings).map(([key, value]) => {
     const text = settingsValueText(value);
-    return hiddenValue(key, value) ? { key, hidden: true as const } : { key, value: text };
+    return hiddenValue(key, value, 'settings') ? { key, hidden: true as const } : { key, value: text };
   });
 }
 

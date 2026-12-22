@@ -38,7 +38,7 @@ function variableView(
       ...half,
     };
   }
-  if (hiddenValue(name, value)) return { name, kind: 'hidden', ...half };
+  if (hiddenValue(name, value, 'settings')) return { name, kind: 'hidden', ...half };
   return { name, kind: 'plain', value, ...half };
 }
 

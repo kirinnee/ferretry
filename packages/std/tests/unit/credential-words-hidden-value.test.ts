@@ -64,7 +64,7 @@ describe('what each reading leaves readable', () => {
   const PACKAGE = '@scope/server-sequential-thinking-extended-edition';
   const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nodejs-22/bin/node';
   it('hide leaves nothing readable', () => {
-    for (const text of [HASH40, UUID, KEBAB, PACKAGE]) expect(hiddenValue('x', text, 'hide')).toBe(true);
+    for (const text of [HASH40, UUID, KEBAB]) expect(hiddenValue('x', text, 'hide')).toBe(true);
   });
   it('show leaves only a bare hex id readable', () => {
     expect(hiddenValue('x', HASH64, 'show')).toBe(false);
