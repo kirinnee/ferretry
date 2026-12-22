@@ -166,6 +166,8 @@ interface DockerOptions {
   /** Run the helper this many times, one after another (default 1), or this many at once. */
   times?: number;
   parallel?: boolean;
+  /** After all of them ended, the same docker runs the helper once more as an ordinary `send` (the parent can be named only once). */
+  thenOne?: boolean;
 }
 
 /** A stand-in for docker (a `sh`) whose child runs the helper against the channel; its stdout is what the helper got. */
@@ -175,7 +177,8 @@ function dockerWith(rig: Rig, options: DockerOptions = {}): { readonly docker: n
   const body = options.parallel
     ? `for i in ${Array.from({ length: times }, (_, i) => i).join(' ')}; do ${run} & done; wait`
     : Array.from({ length: times }, () => run).join('; ');
-  const child = Bun.spawn(['/bin/sh', '-c', `${body}; exit 0`, 'sh', client], {
+  const tail = options.thenOne ? `; HELPER_MODE=send ${run}` : '';
+  const child = Bun.spawn(['/bin/sh', '-c', `${body}${tail}; exit 0`, 'sh', client], {
     env: {
       PATH: rig.folder.anchored('bin'),
       HELPER_SOCKET: rig.channel.path,
@@ -217,6 +220,13 @@ async function sibling(rig: Rig, line: string): Promise<string> {
   });
   return await new Response(child.stdout).text();
 }
+
+/**
+ * What a helper printed once its connection ENDED, or 'still open' if it did not within 5 s: the proof that the channel closed the
+ * descriptor, not only that it told a refusal (a peer that is still connected prints nothing and keeps waiting).
+ */
+const endedWithin5s = async (docker: { readonly got: Promise<string> }): Promise<string> =>
+  await Promise.race([docker.got, Bun.sleep(5000).then(() => 'still open')]);
 
 const eventually = async (done: () => boolean, ms = 5000): Promise<void> => {
   for (let waited = 0; !done() && waited < ms; waited += 20) await Bun.sleep(20);
@@ -399,7 +409,7 @@ describe('connections: judged before a byte is read, one time limit, a few at on
     expect(r.refused).toContain('busy');
     await r.channel.close();
     // Every silent helper saw its connection end and exited: docker's output is complete, within the 5 s this test waits for it.
-    expect(await Promise.race([docker.got, Bun.sleep(5000).then(() => 'still open')])).toBe('');
+    expect(await endedWithin5s(docker)).toBe('');
   });
 
   test('repeated refusals of one code are counted, not told one by one', async () => {
@@ -432,21 +442,28 @@ describe('ITEM 4: the one time limit ENDS the connection, with the channel still
     test(`a ${mode} peer is ended by a 400 ms limit while the channel stays open (the elapsed time is in realworld)`, async () => {
       // The deadline is 2 min: only the 400 ms connection limit can explain the end the test waits 8 s for.
       const r = await rig({ connectionMs: 400, deadlineMs: 120_000 }, big);
-      dockerWith(r, { mode });
+      const docker = dockerWith(r, { mode });
       await eventually(() => r.refused.length > 0, 8000);
       expect(r.refused).toEqual(['timeout']);
       expect(r.refused).not.toContain('busy');
       expect(existsSync(r.channel.path)).toBe(true);
+      // The 'deaf' client leaves by itself after 4 s and so proves nothing about the descriptor: only the other two are asked.
+      if (mode !== 'deaf') expect(await endedWithin5s(docker)).toBe('');
     });
   }
 
   test('eight silent peers hold eight slots only until the limit: all eight are timed out, none refused as busy', async () => {
     const r = await rig({ connectionMs: 400, deadlineMs: 120_000 });
-    dockerWith(r, { mode: 'silent', times: 8, parallel: true });
+    const docker = dockerWith(r, { mode: 'silent', times: 8, parallel: true, thenOne: true });
     await eventually(() => r.calls.some(call => call.reason === 'timeout' && call.count === 8), 8000);
     expect(r.calls.some(call => call.reason === 'timeout' && call.count === 8)).toBe(true);
-    expect(r.refused).not.toContain('busy');
     expect(existsSync(r.channel.path)).toBe(true);
+    // The same docker waits for all eight silent helpers to see their descriptor close (they only do when the channel ended
+    // the connection), and only then runs a ninth: so it answers at all only if the eight ended, and it is judged and answered on
+    // its own, never refused as busy, only if their slots are FREE.
+    expect(await endedWithin5s(docker)).not.toBe('still open');
+    expect(r.answered).toEqual([SERVER]);
+    expect(r.refused).not.toContain('busy');
   });
 
   test('a fact read that never settles is ended by the limit too, and the refusal is a timeout', async () => {
@@ -465,6 +482,7 @@ describe('ITEM 4: the one time limit ENDS the connection, with the channel still
     await eventually(() => r.refused.length > 0, 8000);
     expect(r.refused).toEqual(['timeout']);
     expect(existsSync(r.channel.path)).toBe(true);
+    expect(await endedWithin5s(run)).toBe('');
   });
 
   test('STAGES: a peer of another uid is never read at all; a peer that is not the parent\u2019s child is never asked for its file, arguments or environment', async () => {
@@ -976,15 +994,17 @@ describe('protections that no other test held (each fails without its line in he
   test('the one total limit ends a connection near itself: a slow sender and an answer that never settles, 0.4 s each', async () => {
     // The deadline is 2 min, so only the 400 ms limit can explain a refusal inside the 8 s each part waits.
     const slow = await rig({ connectionMs: 400, deadlineMs: 120_000 });
-    dockerWith(slow, { mode: 'slow' });
+    const slowRun = dockerWith(slow, { mode: 'slow' });
     await eventually(() => slow.refused.length > 0, 8000);
     expect(slow.refused).toEqual(['timeout']);
     expect(slow.answered).toEqual([]);
+    expect(await endedWithin5s(slowRun)).toBe('');
 
     const waiting = await rig({ connectionMs: 400, deadlineMs: 120_000 }, () => new Promise<never>(() => undefined));
-    dockerWith(waiting);
+    const waitingRun = dockerWith(waiting);
     await eventually(() => waiting.refused.length > 0, 8000);
     expect(waiting.refused).toEqual(['timeout']);
+    expect(await endedWithin5s(waitingRun)).toBe('');
   });
 });
 
