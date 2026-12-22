@@ -642,6 +642,7 @@ describe('keeping a zoomed name when the daemon pours it into "other"', () => {
     const before = lanes([bun], [bun]);
     const after = lanes([otherOf(100, 2)], [otherOf(100, 2)]);
     const kept = keepLaneNames(after, before, 'f:a/k:command/w:c:test') as unknown as {
+      ferret?: string;
       breakdown?: { target?: string }[];
     }[];
     expect(kept[0]?.breakdown?.some(each => each.target === 'bun')).toBe(true);
