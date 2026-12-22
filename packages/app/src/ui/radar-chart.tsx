@@ -105,7 +105,7 @@ export function RadarChart({ title, axes, items, ring, note, hideTitle, hideName
   const shape = (item: Omit<RadarItem, 'key' | 'tone'>) =>
     outline(axes.map((axis, index) => reachOf(axis, item.values[index] ?? null)));
   return (
-    <figure className="m-0 grid min-w-0 gap-sm" data-radar="">
+    <figure className="m-0 grid min-w-0 gap-sm [container-type:inline-size]" data-radar="">
       <figcaption className={hideTitle === true ? 'sr-only' : 'text-cell font-semibold text-fg'}>{title}</figcaption>
       {hideNames === true && ring === undefined ? null : (
         <ul className="m-0 flex list-none flex-wrap items-center gap-sm p-0">
