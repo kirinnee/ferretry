@@ -222,7 +222,7 @@ describe('what the person does while the machine is slow to answer', () => {
     const client = fsClient(() => fixture);
     noteClientDrafts(client, door);
     const call = client.call.bind(client);
-    const state = { mode: 'ok' as Mode, answered: 0, release: () => undefined as void };
+    const state = { mode: 'ok' as Mode, answered: 0, release: (): void => undefined };
     const gate = new Promise<void>(resolve => {
       state.release = resolve;
     });
@@ -231,8 +231,14 @@ describe('what the person does while the machine is slow to answer', () => {
       if (ofA && state.mode === 'fail') throw new TypeError('Failed to fetch');
       if (ofA && state.mode === 'hang') await new Promise(() => undefined);
       if (ofA && state.mode === 'gate') await gate;
-      const out = await call(route, init);
-      if (ofA) state.answered += 1;
+      const out = call(route, init);
+      if (ofA)
+        void out.then(
+          () => {
+            state.answered += 1;
+          },
+          () => undefined,
+        );
       return out;
     };
     const scope = scopeOf(client, 'work');
