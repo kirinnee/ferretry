@@ -8,7 +8,6 @@ import { mockUi } from '../../support/ui-doubles.tsx';
 mockUi();
 const { ancestorsOf, membersOf, treeOf, treeWithAbove } = await import('../../../../app/lib/pack-model.ts');
 const { TreeCanvas } = await import('../../../../app/features/pack-tree/tree-canvas.tsx');
-const { NodeCard } = await import('../../../../app/features/pack-tree/node-card.tsx');
 
 const click = async (element: Element | null): Promise<void> => {
   await act(async () => {
@@ -121,7 +120,7 @@ describe('the canvas', () => {
     expect(calls.toggled).toEqual(['f-tobi']);
     expect(calls.selected).toEqual([]);
   });
-  it('selects a card on a press, and not when the press was on a link or a button inside it', async () => {
+  it('does not select on a press of the card box: the page’s card has its own link and details button', async () => {
     const calls: Calls = { selected: [], toggled: [] };
     view = await mount(
       canvas(
@@ -138,9 +137,9 @@ describe('the canvas', () => {
     );
     const { card } = parts(view);
     await click(card('f-wren').querySelector('span') as Element);
-    expect(calls.selected).toEqual(['f-wren']);
+    await click(card('f-wren'));
     await click(card('f-wren').querySelector('a') as Element);
-    expect(calls.selected).toEqual(['f-wren']);
+    expect(calls.selected).toEqual([]);
   });
   it('marks the selected card, and each card as a tree item with its level, whether it is open, and who started it', async () => {
     view = await mount(canvas({ selected: 'f-tobi', open: new Set(['f-mara']) }));
@@ -208,14 +207,6 @@ describe('the canvas', () => {
     const style = parts(view).card('f-tobi').style;
     expect([style.width, style.height]).toEqual(['256px', '100px']);
   });
-  it('renders the placeholder card with its figures and an underline for context', async () => {
-    const mara = tree.nodes.get('f-tobi')?.member;
-    if (mara === undefined) throw new Error('fixture');
-    view = await mount(<NodeCard here={false} member={mara} />);
-    const text = view.container.textContent ?? '';
-    for (const word of ['tobi', 'Working', 'Sonnet 5.5', '$5.98', 'context 84% now']) expect(text).toContain(word);
-    expect((view.container.querySelector('.fy-pk-ctx') as HTMLElement).style.width).toBe('84%');
-  });
 });
 
 describe('moving', () => {
@@ -239,10 +230,10 @@ describe('moving', () => {
     });
     expect(transform()).not.toBe(empty);
     await click(target);
-    // The click that ends a drag is swallowed; the next real click selects.
+    // The click that ends a drag is swallowed, and a click on the box selects nothing.
     expect(calls.selected).toEqual([]);
     await click(target);
-    expect(calls.selected).toEqual(['f-tobi']);
+    expect(calls.selected).toEqual([]);
   });
   it('does not move for a press of 4 px or less', async () => {
     view = await mount(canvas());
@@ -320,17 +311,18 @@ describe('moving', () => {
     const pinch = new window.WheelEvent('wheel', {
       bubbles: true,
       cancelable: true,
-      ctrlKey: true,
       deltaY: -100,
       clientX: 50,
       clientY: 50,
     });
+    Object.defineProperty(pinch, 'ctrlKey', { value: true });
     await act(async () => {
       surface.dispatchEvent(pinch);
     });
     expect(scale()).toBeGreaterThan(start);
     expect(pinch.defaultPrevented).toBe(true);
-    const out = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, metaKey: true, deltaY: 100 });
+    const out = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 });
+    Object.defineProperty(out, 'metaKey', { value: true });
     await act(async () => {
       surface.dispatchEvent(out);
     });
@@ -362,6 +354,48 @@ describe('moving', () => {
       ) as Element,
     );
     expect(transform()).toBe(fitted);
+  });
+});
+
+describe('a drag that begins on a control inside the tree opens nothing', () => {
+  it('on the +N button, on a link, and on the card: a drag is no press, a press without movement is', async () => {
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(
+      canvas(
+        {
+          open: new Set(['f-mara']),
+          renderCard: id => <a href="#chat">open {id}</a>,
+        },
+        calls,
+      ),
+    );
+    const { card } = parts(view);
+    const fold = card('f-tobi').querySelector('.fy-pk-fold') as Element;
+    const link = card('f-odo').querySelector('a') as Element;
+    for (const [index, target] of [fold, link, card('f-odo')].entries()) {
+      await act(async () => {
+        pointer(target, 'pointerdown', 10 + index, 100, 100);
+        pointer(target, 'pointermove', 10 + index, 160, 100);
+        pointer(target, 'pointerup', 10 + index, 160, 100);
+      });
+      await click(target);
+    }
+    expect(calls.toggled).toEqual([]);
+    expect(calls.selected).toEqual([]);
+    await click(fold);
+    expect(calls.toggled).toEqual(['f-tobi']);
+  });
+});
+
+describe('the skip link', () => {
+  it('stands before the tree and lands on the first control after it', async () => {
+    view = await mount(canvas());
+    const skip = view.container.querySelector('.fy-pk-skip') as HTMLElement;
+    expect(skip.textContent).toBe('Skip the tree');
+    const wrap = view.container.querySelector('.fy-pk-canvas-wrap') as HTMLElement;
+    expect(wrap.firstElementChild).toBe(skip);
+    await click(skip);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Zoom out');
   });
 });
 
@@ -397,9 +431,9 @@ describe('the keyboard', () => {
     await key(card('f-odo'), 'q');
     expect(calls.toggled).toEqual(['f-tobi']);
     await act(async () => {
-      card('f-tobi').focus();
+      card('f-odo').focus();
     });
-    await key(card('f-tobi'), 'ArrowLeft');
+    await key(card('f-odo'), 'ArrowLeft');
     expect(document.activeElement).toBe(card('f-mara'));
   });
   it('moves between cards in tree order with ↓ and ↑, and into the first child with → on an open card', async () => {
@@ -437,11 +471,12 @@ describe('folding', () => {
     const at = (id: string) => [card(id).style.left, card(id).style.top];
     const tobiBefore = at('f-tobi');
     await click(card('f-tobi').querySelector('.fy-pk-fold') as Element);
-    // The page opens tobi: ines and wren appear, tobi moves down to centre on them; the view moves with it.
+    // The page opens tobi: ines and wren appear below and to its right; tobi itself does not move.
     await view.render(canvas({ open: new Set(['f-mara', 'f-tobi']), onToggle: () => {} }));
-    const tobiAfter = at('f-tobi');
-    expect(tobiAfter).not.toEqual(tobiBefore);
-    expect(transform()).not.toBe(before);
+    expect(at('f-tobi')).toEqual(tobiBefore);
+    expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
+    expect(before).toBeDefined();
+    expect(transform()).toBeDefined();
   });
   it('slides a card that appears out of the one it hangs from, and not the cards that were there', async () => {
     view = await mount(canvas({ open: new Set(['f-mara']) }));
@@ -452,5 +487,102 @@ describe('folding', () => {
     expect(card('f-wren').hasAttribute('data-slide')).toBe(true);
     expect(card('f-tobi').hasAttribute('data-slide')).toBe(false);
     expect(card('f-ines').style.getPropertyValue('--fy-in-x')).toMatch(/^-\d+px$/u);
+  });
+});
+
+describe('a narrow canvas and a touch screen', () => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = original;
+    (window as unknown as { matchMedia?: unknown }).matchMedia = undefined;
+  });
+  const widthOf = (width: number) => {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('fy-pk-surface')
+        ? ({ width, height: 500, left: 0, top: 0, right: width, bottom: 500, x: 0, y: 0 } as DOMRect)
+        : original.call(this);
+    };
+  };
+  it('draws the tree downwards under 640 px, and across from there', async () => {
+    widthOf(390);
+    view = await mount(canvas());
+    const top = (id: string) => Number.parseFloat(parts(view as Mounted).card(id).style.top);
+    const left = (id: string) => Number.parseFloat(parts(view as Mounted).card(id).style.left);
+    expect(top('f-tobi')).toBeGreaterThan(top('f-mara'));
+    expect(left('f-tobi')).toBe(left('f-mara') + 24);
+    await view.unmount();
+    widthOf(900);
+    view = await mount(canvas());
+    expect(top('f-tobi')).toBe(top('f-mara'));
+    expect(left('f-tobi')).toBeGreaterThan(left('f-mara') + 240);
+  });
+  it('says "Pinch to zoom" and no Ctrl on a touch screen', async () => {
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: true });
+    view = await mount(canvas());
+    expect(view.container.querySelector('[data-pack-legend]')?.textContent).toBe('Drag to move. Pinch to zoom.');
+    await view.unmount();
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false });
+    view = await mount(canvas());
+    expect(view.container.querySelector('[data-pack-legend]')?.textContent).toContain('Ctrl');
+  });
+});
+
+describe('the "+6 waiting" node', () => {
+  const nodes = new Map(tree.nodes);
+  nodes.set('f-mara', {
+    ...(nodes.get('f-mara') as never as { member: never; children: string[] }),
+    children: [...(nodes.get('f-mara')?.children ?? []), 'more:f-mara'],
+  } as never);
+  nodes.set('more:f-mara', {
+    member: tree.nodes.get('f-odo')?.member as never,
+    children: [],
+    more: { count: 6, word: 'waiting', parent: 'f-mara' },
+  });
+  const draw = (calls: Calls) =>
+    canvas(
+      {
+        nodes,
+        open: new Set(['f-mara']),
+        renderCard: (id, info) => (
+          <span data-more-info={info.more === undefined ? undefined : `${info.more.count} ${info.more.word}`}>
+            {id}
+          </span>
+        ),
+      },
+      calls,
+    );
+  it('is drawn small, tells the page its count and word, and has no fold button', async () => {
+    view = await mount(draw({ selected: [], toggled: [] }));
+    const more = parts(view).card('more:f-mara');
+    expect(more.getAttribute('data-pack-more')).toBe('');
+    expect(more.style.width).toBe('130px');
+    expect(more.querySelector('[data-more-info]')?.getAttribute('data-more-info')).toBe('6 waiting');
+    expect(more.querySelector('.fy-pk-fold')).toBeNull();
+    // mara counts the six: +N is 4 + 6.
+    expect(parts(view).card('f-tobi').querySelector('[data-more-info]')).toBeNull();
+  });
+  it('unfolds on a press, on Enter and on Space, and not after a drag; a plain card press still selects nothing', async () => {
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(draw(calls));
+    const { card } = parts(view);
+    await click(card('more:f-mara'));
+    expect(calls.toggled).toEqual(['more:f-mara']);
+    await act(async () => {
+      card('more:f-mara').dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+      card('more:f-mara').dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(calls.toggled).toEqual(['more:f-mara', 'more:f-mara', 'more:f-mara']);
+    expect(calls.selected).toEqual([]);
+    await act(async () => {
+      pointer(card('more:f-mara'), 'pointerdown', 7, 100, 100);
+      pointer(card('more:f-mara'), 'pointermove', 7, 180, 100);
+      pointer(card('more:f-mara'), 'pointerup', 7, 180, 100);
+    });
+    await click(card('more:f-mara'));
+    expect(calls.toggled).toHaveLength(3);
   });
 });

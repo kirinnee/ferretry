@@ -31,6 +31,8 @@ import { isDrag, type Pair, type Point, twoFingerStep } from '../../lib/touch-ge
 import { Button } from '../../ui.ts';
 import {
   belowOf,
+  DOWN_BELOW,
+  type Direction,
   fitView,
   holdCard,
   keepInView,
@@ -54,6 +56,8 @@ export interface CardInfo {
   readonly isOpen: boolean;
   /** A ferret ABOVE "you are here": drawn as a small chip (name, dot, a link), no figures, no fold button. */
   readonly chip: boolean;
+  /** This node folds a long row of waiting ferrets into one chip ('+6 waiting'): the whole node is the control; a press calls `onToggle`. */
+  readonly more: { readonly count: number; readonly word: string } | undefined;
 }
 
 export function TreeCanvas({
@@ -81,9 +85,15 @@ export function TreeCanvas({
   readonly onSelect: (id: string) => void;
   readonly limit: number;
 }) {
-  const layout = useMemo(() => layoutTree(root, nodes, open, limit, here), [root, nodes, open, limit, here]);
+  const [direction, setDirection] = useState<Direction>('across');
+  const [touch, setTouch] = useState(false);
+  const layout = useMemo(
+    () => layoutTree(root, nodes, open, limit, here, direction),
+    [root, nodes, open, limit, here, direction],
+  );
   const counts = useMemo(() => belowOf(nodes), [nodes]);
   const frame = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(420);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const layoutRef = useRef(layout);
@@ -100,6 +110,9 @@ export function TreeCanvas({
       const top = (frame.current?.getBoundingClientRect().top ?? 0) + window.scrollY;
       const window_ = window.innerHeight;
       const phone = window.innerWidth < 600;
+      const width = frame.current?.getBoundingClientRect().width ?? 0;
+      setDirection(width > 0 && width < DOWN_BELOW ? 'down' : 'across');
+      setTouch(window.matchMedia?.('(pointer: coarse)').matches === true);
       setHeight(
         Math.round(
           phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, Math.max(420, window_ - top - 56)),
@@ -121,9 +134,19 @@ export function TreeCanvas({
   useEffect(() => {
     if (opened.current || layout.nodes.length === 0) return;
     opened.current = true;
-    setView(openView(layout, size(), here));
-  }, [layout, size, here]);
-  const back = useCallback(() => setView(openView(layoutRef.current, size(), here)), [size, here]);
+    setView(openView(layout, size(), here, direction));
+  }, [layout, size, here, direction]);
+  // A canvas that turns from across to down (or back) opens again: the old view means nothing in the new drawing.
+  const drawnDirection = useRef(direction);
+  useEffect(() => {
+    if (drawnDirection.current === direction) return;
+    drawnDirection.current = direction;
+    opened.current = false;
+  }, [direction]);
+  const back = useCallback(
+    () => setView(openView(layoutRef.current, size(), here, direction)),
+    [size, here, direction],
+  );
   const fit = useCallback(() => setView(fitView(layoutRef.current, size())), [size]);
   const middle = (): Point => {
     const box = size();
@@ -134,11 +157,13 @@ export function TreeCanvas({
   const hold = useRef<{ id: string; x: number; y: number } | undefined>(undefined);
   const toggle = useCallback(
     (id: string): void => {
-      const node = layoutRef.current.nodes.find(candidate => candidate.id === id);
-      if (node !== undefined) hold.current = { id, x: node.x, y: node.y };
+      // Unfolding the waiting ones holds the parent they hang from, not the chip that is about to go.
+      const holding = nodes.get(id)?.more?.parent ?? id;
+      const node = layoutRef.current.nodes.find(candidate => candidate.id === holding);
+      if (node !== undefined) hold.current = { id: holding, x: node.x, y: node.y };
       onToggle(id);
     },
-    [onToggle],
+    [onToggle, nodes],
   );
   useLayoutEffect(() => {
     const held = hold.current;
@@ -153,10 +178,17 @@ export function TreeCanvas({
     });
   }, [layout, size]);
 
-  // Cards that were not there on the last drawing slide out of the one they hang from.
+  // Cards that were not there on the last drawing slide out of the one they hang from. The set is fixed until the layout changes again,
+  // so a later render (a new height, a selection) does not take the attribute away and cut the slide short.
   const seen = useRef<ReadonlySet<string>>(new Set());
   const born = useRef(false);
-  const fresh = born.current ? layout.nodes.filter(node => !seen.current.has(node.id)) : [];
+  const fresh = useMemo(
+    () =>
+      born.current
+        ? new Set(layout.nodes.filter(node => !seen.current.has(node.id)).map(node => node.id))
+        : new Set<string>(),
+    [layout],
+  );
   useEffect(() => {
     seen.current = new Set(layout.nodes.map(node => node.id));
     born.current = layout.nodes.length > 0;
@@ -222,7 +254,8 @@ export function TreeCanvas({
   const onPointerEnd = (event: PointerEvent): void => {
     pointers.current.delete(event.pointerId);
   };
-  // A drag is never a click, on a card or on a link inside it; a click on the card itself selects it.
+  // A drag is never a click, on a card, a link or a button inside it, or on the +N. The card BOX has no press of its own: the page's card
+  // carries its own name link and details button; Enter on a focused card is the one select the canvas makes.
   const onClickCapture = (event: React.MouseEvent): void => {
     if (dragged.current) {
       event.stopPropagation();
@@ -230,10 +263,9 @@ export function TreeCanvas({
       dragged.current = false;
       return;
     }
-    const target = event.target as HTMLElement;
-    if (target.closest('a,button,input,select,textarea,[data-pack-fold]') !== null) return;
-    const id = target.closest('[data-pack-node]')?.getAttribute('data-pack-node');
-    if (id !== null && id !== undefined) onSelect(id);
+    // The '+6 waiting' node has no controls inside it: a press anywhere on it unfolds them.
+    const more = (event.target as HTMLElement).closest('[data-pack-more]')?.getAttribute('data-pack-node');
+    if (more !== null && more !== undefined) toggle(more);
   };
 
   // KEYBOARD. The view follows a focus that came from the keyboard, not one a press gave.
@@ -260,8 +292,10 @@ export function TreeCanvas({
     else if (event.key === '-') move(current => zoomAt(current, middle(), 1 / 1.2));
     else if (event.key === '0') fit();
     else if (!onCard || id === undefined) return;
-    else if (event.key === 'Enter' || event.key === ' ') onSelect(id);
-    else if (event.key === 'ArrowRight') {
+    else if (event.key === 'Enter' || event.key === ' ') {
+      if (nodes.get(id)?.more === undefined) onSelect(id);
+      else toggle(id);
+    } else if (event.key === 'ArrowRight') {
       if ((info?.below ?? 0) === 0) return;
       if (foldable && !open.has(id)) toggle(id);
       else focusCard(layoutRef.current.nodes[at + 1]?.id);
@@ -277,15 +311,109 @@ export function TreeCanvas({
   const note =
     layout.cut === 0 ? undefined : heldBack(layout.nodes.length, layout.nodes.length + layout.cut, 'ferrets');
   const fits = layout.height * view.scale <= size().height;
-  const startedBy = (id: string): string | undefined => {
-    const parent = (nodes.get(id)?.member as Member | undefined)?.parent;
-    return parent === undefined ? undefined : (nodes.get(parent)?.member as Member | undefined)?.name;
-  };
   const tipId = useId();
   const arrowId = `fy-pk-arrow-${tipId.replace(/[^a-zA-Z0-9]/gu, '')}`;
-  const at = new Map(layout.nodes.map(node => [node.id, node] as const));
+  // The cards and the lines are drawn once per layout: a move of the view changes one transform and no card is rendered again.
+  const drawn = useMemo(() => {
+    const startedBy = (id: string): string | undefined => {
+      const parent = (nodes.get(id)?.member as Member | undefined)?.parent;
+      return parent === undefined ? undefined : (nodes.get(parent)?.member as Member | undefined)?.name;
+    };
+    const at = new Map(layout.nodes.map(node => [node.id, node] as const));
+    return (
+      <>
+        <svg aria-hidden="true" className="fy-pk-links" height={layout.height} width={layout.width}>
+          <defs>
+            <marker
+              id={arrowId}
+              markerHeight="8"
+              markerUnits="userSpaceOnUse"
+              markerWidth="10"
+              orient="auto"
+              refX="9"
+              refY="4"
+            >
+              <path className="fy-pk-arrow" d="M0 0L10 4L0 8z" />
+            </marker>
+          </defs>
+          {layout.rails.map(rail => (
+            <path d={rail.d} key={`rail-${rail.from}`} />
+          ))}
+          {layout.links.map(link => (
+            <path d={link.d} key={`${link.from}-${link.to}`} markerEnd={`url(#${arrowId})`} />
+          ))}
+        </svg>
+        {layout.nodes.map(node => {
+          const info = counts.get(node.id) ?? { below: 0, needsYou: false };
+          const isOpen = (open.has(node.id) || node.id === here || node.chip) && info.below > 0;
+          const more = nodes.get(node.id)?.more;
+          const foldable = info.below > 0 && !node.chip && !node.more && node.id !== here;
+          const from = at.get(parentOf.get(node.id) ?? '');
+          const by = startedBy(node.id);
+          const slides = fresh.has(node.id) && from !== undefined;
+          return (
+            <div
+              aria-expanded={info.below > 0 ? isOpen : undefined}
+              aria-level={node.depth + 1}
+              aria-selected={selected === node.id}
+              className="fy-pk-card"
+              data-here={node.id === here ? '' : undefined}
+              data-pack-more={more === undefined ? undefined : ''}
+              data-pack-node={node.id}
+              data-selected={selected === node.id ? '' : undefined}
+              data-slide={slides ? '' : undefined}
+              key={node.id}
+              role="treeitem"
+              style={
+                {
+                  left: node.x,
+                  top: node.y,
+                  width: node.w,
+                  height: node.h,
+                  '--fy-in-x': `${(from?.x ?? node.x) - node.x}px`,
+                  '--fy-in-y': `${(from?.y ?? node.y) - node.y}px`,
+                } as React.CSSProperties
+              }
+              tabIndex={0}
+            >
+              {renderCard(node.id, {
+                below: more === undefined ? info.below : 0,
+                needsYou: more === undefined && info.needsYou,
+                isOpen: more === undefined && isOpen,
+                chip: node.chip,
+                more: more === undefined ? undefined : { count: more.count, word: more.word },
+              })}
+              {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
+              {!foldable ? null : (
+                <button
+                  aria-expanded={isOpen}
+                  aria-label={`${isOpen ? 'Fold' : 'Open'} the ${info.below} below ${(nodes.get(node.id)?.member as Member | undefined)?.name ?? ''}${info.needsYou ? ', one needs you' : ''}`}
+                  className="fy-pk-fold"
+                  data-needs={info.needsYou && !isOpen ? '' : undefined}
+                  data-pack-fold={node.id}
+                  onClick={() => toggle(node.id)}
+                  tabIndex={-1}
+                  type="button"
+                >
+                  {isOpen ? '−' : `+${info.below}`}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </>
+    );
+  }, [layout, counts, open, here, selected, nodes, fresh, parentOf, toggle, renderCard, arrowId]);
   return (
     <div className="fy-pk-canvas-wrap">
+      {/* With 150 cards open Tab would need hundreds of presses: this lands on the first control after the canvas. */}
+      <button
+        className="fy-pk-skip"
+        onClick={() => bar.current?.querySelector<HTMLElement>('button')?.focus()}
+        type="button"
+      >
+        Skip the tree
+      </button>
       <div className="fy-pk-canvas" data-pack-canvas="" style={{ height }}>
         <div
           aria-label="Pack tree. Drag to move it, Ctrl or ⌘ and scroll or pinch to zoom, arrow keys to move between ferrets."
@@ -312,83 +440,13 @@ export function TreeCanvas({
               transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
             }}
           >
-            <svg aria-hidden="true" className="fy-pk-links" height={layout.height} width={layout.width}>
-              <defs>
-                <marker
-                  id={arrowId}
-                  markerHeight="8"
-                  markerUnits="userSpaceOnUse"
-                  markerWidth="10"
-                  orient="auto"
-                  refX="9"
-                  refY="4"
-                >
-                  <path className="fy-pk-arrow" d="M0 0L10 4L0 8z" />
-                </marker>
-              </defs>
-              {layout.rails.map(rail => (
-                <path d={rail.d} key={`rail-${rail.from}`} />
-              ))}
-              {layout.links.map(link => (
-                <path d={link.d} key={`${link.from}-${link.to}`} markerEnd={`url(#${arrowId})`} />
-              ))}
-            </svg>
-            {layout.nodes.map(node => {
-              const info = counts.get(node.id) ?? { below: 0, needsYou: false };
-              const isOpen = (open.has(node.id) || node.id === here || node.chip) && info.below > 0;
-              const foldable = info.below > 0 && !node.chip && node.id !== here;
-              const from = at.get(parentOf.get(node.id) ?? '');
-              const by = startedBy(node.id);
-              const slides = fresh.some(candidate => candidate.id === node.id) && from !== undefined;
-              return (
-                <div
-                  aria-expanded={info.below > 0 ? isOpen : undefined}
-                  aria-level={node.depth + 1}
-                  aria-selected={selected === node.id}
-                  className="fy-pk-card"
-                  data-here={node.id === here ? '' : undefined}
-                  data-pack-node={node.id}
-                  data-selected={selected === node.id ? '' : undefined}
-                  data-slide={slides ? '' : undefined}
-                  key={node.id}
-                  role="treeitem"
-                  style={
-                    {
-                      left: node.x,
-                      top: node.y,
-                      width: node.w,
-                      height: node.h,
-                      '--fy-in-x': `${(from?.x ?? node.x) - node.x}px`,
-                      '--fy-in-y': `${(from?.y ?? node.y) - node.y}px`,
-                    } as React.CSSProperties
-                  }
-                  tabIndex={0}
-                >
-                  {renderCard(node.id, { below: info.below, needsYou: info.needsYou, isOpen, chip: node.chip })}
-                  {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
-                  {!foldable ? null : (
-                    <button
-                      aria-expanded={isOpen}
-                      aria-label={`${isOpen ? 'Fold' : 'Open'} the ${info.below} below ${(nodes.get(node.id)?.member as Member | undefined)?.name ?? ''}${info.needsYou ? ', one needs you' : ''}`}
-                      className="fy-pk-fold"
-                      data-needs={info.needsYou && !isOpen ? '' : undefined}
-                      data-pack-fold={node.id}
-                      onClick={() => toggle(node.id)}
-                      tabIndex={-1}
-                      type="button"
-                    >
-                      {isOpen ? '−' : `+${info.below}`}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {drawn}
           </div>
         </div>
       </div>
-      <div className="fy-pk-bar">
+      <div className="fy-pk-bar" ref={bar}>
         <p className="fy-pk-legend" data-pack-legend="">
-          Drag to move. Ctrl + scroll or pinch to zoom.
+          {touch ? 'Drag to move. Pinch to zoom.' : 'Drag to move. Ctrl + scroll or pinch to zoom.'}
         </p>
         <div className="fy-pk-controls" data-pack-control="">
           <Button

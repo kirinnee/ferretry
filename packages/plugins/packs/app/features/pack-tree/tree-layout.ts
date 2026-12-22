@@ -21,6 +21,8 @@ export interface LaidNode {
   readonly depth: number;
   /** A ferret above "you are here": a small chip, with no fold button. */
   readonly chip: boolean;
+  /** The node that folds a long row of waiting ferrets into one chip ('+6 waiting'): a small node, the last child of its parent. */
+  readonly more: boolean;
   readonly w: number;
   readonly h: number;
 }
@@ -80,7 +82,10 @@ export function belowOf(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<strin
       let needsYou = false;
       for (const child of children) {
         const under = out.get(child);
-        below += 1 + (under?.below ?? 0);
+        const more = nodes.get(child)?.more;
+        // The node that folds the waiting ones stands for `count` ferrets, and never for one that needs you.
+        below += more === undefined ? 1 + (under?.below ?? 0) : more.count;
+        if (more !== undefined) continue;
         const member = nodes.get(child)?.member;
         needsYou ||= (member !== undefined && toneOf(member) === 'needs') || under?.needsYou === true;
       }
@@ -118,6 +123,15 @@ export function pathTo(
   return path;
 }
 
+/** How the tree is drawn: ACROSS (children to the right of their parent) in a wide canvas, DOWN (children below it, indented) in a narrow one. */
+export type Direction = 'across' | 'down';
+
+/** A canvas narrower than this draws the tree downwards, like folders. */
+export const DOWN_BELOW = 640;
+/** What each level steps in by when the tree is drawn downwards. */
+export const INDENT = 24;
+const MAX_INDENT_LEVELS = 6;
+
 /**
  * Lays out the tree under `root`, TOP-ALIGNED: a parent stands level with its FIRST child and the others go down from there, so
  * opening a branch only pushes cards DOWN and nothing above the pressed card moves. The children of a card are drawn only when
@@ -131,6 +145,7 @@ export function layoutTree(
   open: ReadonlySet<string>,
   limit = Number.POSITIVE_INFINITY,
   here?: string,
+  direction: Direction = 'across',
 ): TreeLayout {
   if (root === undefined || !nodes.has(root)) return EMPTY;
   const chain = pathTo(root, here, nodes);
@@ -173,6 +188,8 @@ export function layoutTree(
       nextSlot += 1;
     } else slot.set(top.id, slot.get(children[0] as string) as number);
   }
+  const isMore = (id: string): boolean => nodes.get(id)?.more !== undefined;
+  if (direction === 'down') return downward(order, depthOf, chips, isMore, kids, wanted.size - drawn.size);
   // A column is as wide as what stands in it: the chain above is chips, the rest cards.
   const columns = Math.max(...order.map(id => depthOf.get(id) ?? 0)) + 1;
   const colX: number[] = [];
@@ -184,15 +201,18 @@ export function layoutTree(
   const laid = order.map((id): LaidNode => {
     const depth = depthOf.get(id) ?? 0;
     const chip = chips.has(id);
+    const more = isMore(id);
+    const small = chip || more;
     const row = PAD + (slot.get(id) ?? 0) * (CARD_H + ROW_GAP);
     return {
       id,
       depth,
       chip,
-      w: chip ? CHIP_W : CARD_W,
-      h: chip ? CHIP_H : CARD_H,
+      more,
+      w: small ? CHIP_W : CARD_W,
+      h: small ? CHIP_H : CARD_H,
       x: colX[depth] as number,
-      y: chip ? row + (CARD_H - CHIP_H) / 2 : row,
+      y: small ? row + (CARD_H - CHIP_H) / 2 : row,
     };
   });
   const at = new Map(laid.map(node => [node.id, node] as const));
@@ -225,6 +245,61 @@ export function layoutTree(
   };
 }
 
+/**
+ * THE SAME TREE DRAWN DOWNWARDS, for a narrow canvas: one card under the other in tree order, each level stepped in by `INDENT`, the
+ * rail running down the left of a parent's children and a short tick into each card. The ferrets above are chips in the lines over
+ * "you are here".
+ */
+function downward(
+  order: readonly string[],
+  depthOf: ReadonlyMap<string, number>,
+  chips: ReadonlySet<string>,
+  isMore: (id: string) => boolean,
+  kids: (id: string) => readonly string[],
+  cut: number,
+): TreeLayout {
+  let cursor = PAD;
+  const laid = order.map((id): LaidNode => {
+    const depth = depthOf.get(id) ?? 0;
+    const chip = chips.has(id);
+    const more = isMore(id);
+    const node: LaidNode = {
+      id,
+      depth,
+      chip,
+      more,
+      w: chip || more ? CHIP_W : CARD_W,
+      h: chip || more ? CHIP_H : CARD_H,
+      x: PAD + Math.min(depth, MAX_INDENT_LEVELS) * INDENT,
+      y: cursor,
+    };
+    cursor += node.h + ROW_GAP;
+    return node;
+  });
+  const at = new Map(laid.map(node => [node.id, node] as const));
+  const links: LaidLink[] = [];
+  const rails: LaidRail[] = [];
+  for (const parent of laid) {
+    const children = kids(parent.id)
+      .map(child => at.get(child))
+      .filter((child): child is LaidNode => child !== undefined);
+    const last = children[children.length - 1];
+    if (last === undefined) continue;
+    const railX = parent.x + INDENT / 2;
+    rails.push({ from: parent.id, d: `M${railX} ${parent.y + parent.h}V${last.y + last.h / 2}` });
+    for (const child of children)
+      links.push({ from: parent.id, to: child.id, d: `M${railX} ${child.y + child.h / 2}H${child.x - 1}` });
+  }
+  return {
+    nodes: laid,
+    links,
+    rails,
+    width: Math.max(...laid.map(node => node.x + node.w)) + PAD,
+    height: cursor - ROW_GAP + PAD,
+    cut,
+  };
+}
+
 /** A viewport transform: the canvas layer is drawn at `translate(x, y) scale(scale)`. */
 export interface View {
   readonly x: number;
@@ -238,6 +313,8 @@ export interface Size {
 }
 
 export const MIN_SCALE = 0.15;
+/** "Fit all" never goes below this: a name is 13 px at life size, and 9 px on the screen is the least that reads. Below it Fit all stops and shows the TOP of the tree. */
+export const FIT_MIN_SCALE = 0.7;
 /** A tree opens at life size at least (12 px text is 12 px on the screen), so a card is readable at once. */
 export const READ_SCALE = 1;
 export const MAX_SCALE = 1.6;
@@ -247,11 +324,13 @@ const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_S
 /** The view that shows the whole layout inside `viewport`, centred, never larger than life (1). */
 export function fitView(layout: TreeLayout, viewport: Size): View {
   if (layout.width === 0 || viewport.width <= 0 || viewport.height <= 0) return { x: 0, y: 0, scale: 1 };
-  const scale = clampScale(Math.min(1, viewport.width / layout.width, viewport.height / layout.height));
+  const whole = Math.min(1, viewport.width / layout.width, viewport.height / layout.height);
+  const scale = clampScale(Math.max(whole, FIT_MIN_SCALE));
   return {
     scale,
     x: Math.round(Math.max(0, (viewport.width - layout.width * scale) / 2)),
-    y: Math.round(Math.max(0, (viewport.height - layout.height * scale) / 2)),
+    // Too many to fit at a readable size: the top of the tree, not its middle.
+    y: whole < FIT_MIN_SCALE ? 0 : Math.round(Math.max(0, (viewport.height - layout.height * scale) / 2)),
   };
 }
 
@@ -264,11 +343,26 @@ const MARGIN = 16;
  * view (the starter's left edge at the window's left edge) — or, when both do not fit, the asked ferret's right edge at the
  * window's right edge.
  */
-export function openView(layout: TreeLayout, viewport: Size, hereId: string | undefined): View {
+export function openView(
+  layout: TreeLayout,
+  viewport: Size,
+  hereId: string | undefined,
+  direction: Direction = 'across',
+): View {
   const whole = fitView(layout, viewport);
   if (whole.scale >= READ_SCALE) return whole;
   const lead = layout.nodes.find(node => node.id === hereId);
   const scale = READ_SCALE;
+  if (direction === 'down') {
+    // Downwards: from the top, so the chips over "you are here" show, unless "you are here" and two more would then not fit; then it
+    // stands at the top and the chips are a drag above.
+    const rows = lead === undefined ? 0 : lead.y + 3 * (CARD_H + ROW_GAP);
+    return {
+      scale,
+      x: 0,
+      y: lead === undefined || rows * scale <= viewport.height ? 0 : Math.round(-(lead.y - PAD) * scale),
+    };
+  }
   return {
     scale,
     x: Math.round(openX(layout, viewport.width, lead, scale)),
@@ -352,8 +446,8 @@ export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id
   if (child === undefined || keep === undefined) return followed;
   const span = (child.x + child.w - keep.x) * view.scale + 2 * MARGIN;
   if (span > viewport.width) return followed;
-  // The farthest it may move left keeps the child's right edge in; the farthest right keeps the pressed card's left edge in.
-  const lowest = viewport.width - MARGIN - (child.x + child.w) * view.scale;
-  const highest = MARGIN - keep.x * view.scale;
-  return { ...followed, x: Math.min(highest, Math.max(lowest, view.x)) };
+  // The pressed card's left edge must stay in (x at least this), and the child's right edge must come in (x at most that).
+  const least = MARGIN - keep.x * view.scale;
+  const most = viewport.width - MARGIN - (child.x + child.w) * view.scale;
+  return { ...followed, x: Math.max(least, Math.min(most, view.x)) };
 }
