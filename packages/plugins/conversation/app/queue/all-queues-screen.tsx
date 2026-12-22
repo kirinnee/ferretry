@@ -41,7 +41,7 @@ export function AllQueuesScreen() {
 }
 
 /** The screen's body, for a daemon it is told (the screen reads it from the client; a scene names it). */
-export function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly daemon: string }) {
+function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly daemon: string }) {
   const router = useOptionalRouter();
   const href = useScreenHref();
   const outboxStore = useSendOutbox();

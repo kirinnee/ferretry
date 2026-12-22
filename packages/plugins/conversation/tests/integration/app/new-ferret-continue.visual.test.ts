@@ -104,7 +104,6 @@ const VARIANTS = [
 type Variant = (typeof VARIANTS)[number];
 
 const SWITCH = '[data-new-ferret-switch]';
-const NEW_CHOICE = `${SWITCH} [role="radio"]:nth-child(1)`;
 const CONTINUE_CHOICE = `${SWITCH} [role="radio"]:nth-child(2)`;
 
 interface Recorded {
