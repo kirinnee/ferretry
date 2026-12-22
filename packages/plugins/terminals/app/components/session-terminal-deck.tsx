@@ -763,10 +763,15 @@ export function SessionTerminalDeck({
     });
   }, [connection, onTerminalEnded, scope]);
 
+  const listRef = useRef(list);
+  listRef.current = list;
   const onTerminalOpened = dependencies.onTerminalOpened;
   useEffect(() => {
     if (onTerminalOpened === undefined) return;
-    return onTerminalOpened(connection, scope, () => void refresh());
+    // A shell the deck already lists needs nothing: only an id it has not seen asks the daemon for the listing.
+    return onTerminalOpened(connection, scope, id => {
+      if (!listRef.current?.terminals.some(terminal => terminal.id === id)) void refresh();
+    });
   }, [connection, onTerminalOpened, scope, refresh]);
 
   const live = list?.terminals ?? [];

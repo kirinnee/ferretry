@@ -34,11 +34,7 @@ export const skillProof = (
   const api = endpointsClient(SkillsEndpoints, client);
   const listed = createListedProof<ReadonlySet<string>>({
     read: async (ferret, quiet) =>
-      new Set(
-        (await api.forComposer({ params: { ferretId: ferret }, ...(quiet ? { quiet: true } : {}) })).skills.map(
-          skill => skill.name,
-        ),
-      ),
+      new Set((await api.forComposer({ params: { ferretId: ferret }, quiet })).skills.map(skill => skill.name)),
     judge: (names, _ferret, key) => (names.has(key) ? 'open' : 'unknown'),
     live: whenFeedReturns(client.feed),
   });

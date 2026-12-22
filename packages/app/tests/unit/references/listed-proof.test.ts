@@ -7,12 +7,14 @@ const world = () => {
   const reads: string[] = [];
   const failing = new Set<string>();
   let gate: Promise<void> | undefined;
+  let nextGate: Promise<void> | undefined;
   const changes = new Set<(ferret: string) => void>();
   const lives = new Set<() => void>();
   const proof = createListedProof<Set<string>>({
     read: async ferret => {
       reads.push(ferret);
-      const held = gate;
+      const held = nextGate ?? gate;
+      nextGate = undefined;
       const copy = new Set(lists.get(ferret) ?? []);
       if (held !== undefined) await held;
       if (failing.has(ferret)) throw new Error('refused');
@@ -48,6 +50,14 @@ const world = () => {
         gate = undefined;
         open();
       };
+    },
+    /** Only the NEXT read waits for the returned function. */
+    slowNext: () => {
+      let open!: () => void;
+      nextGate = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      return open;
     },
     listening: () => changes.size + lives.size,
   };
@@ -164,7 +174,7 @@ describe('a list proof that never calls a key closed from a list that could not 
     w.lists.get('f1')?.delete('app');
     w.recovered();
     await settle();
-    expect(w.reads.length).toBe(4);
+    expect(w.reads.length).toBe(3);
     expect(w.proof.state('app', scope)).toBe('closed');
     release();
   });
@@ -192,5 +202,45 @@ describe('a list proof that never calls a key closed from a list that could not 
     open();
     await settle();
     expect(w.proof.state('dev', scope)).toBeUndefined();
+  });
+});
+
+describe('a failed read and a click that crosses a read', () => {
+  test('a read that fails after a change takes the struck-through back to text, and a later good read restores it', async () => {
+    const w = world();
+    const release = w.proof.watch(scope);
+    w.proof.want(['gone'], scope);
+    await settle();
+    expect(w.proof.state('gone', scope)).toBe('closed');
+    w.failing.add('f1');
+    w.changed('f1');
+    await settle();
+    expect(w.proof.state('gone', scope)).toBeUndefined();
+    w.failing.clear();
+    w.changed('f1');
+    await settle();
+    expect(w.proof.state('gone', scope)).toBe('closed');
+    release();
+  });
+
+  test('a click’s read that ends AFTER a newer list read is dropped, and never replaces it', async () => {
+    const w = world();
+    const release = w.proof.watch(scope);
+    w.proof.want(['dev'], scope);
+    await settle();
+    // The click's read starts first and is slow; a change starts a newer read that answers at once.
+    const open = w.slowNext();
+    const clicked = w.proof.reread(scope);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    w.lists.get('f1')?.add('app');
+    w.proof.want(['app'], scope);
+    await settle();
+    expect(w.proof.state('app', scope)).toBe('open');
+    open();
+    await clicked;
+    await settle();
+    // The click's read saw a list WITHOUT `app` and ended last: it must not put that list back.
+    expect(w.proof.state('app', scope)).toBe('open');
+    release();
   });
 });

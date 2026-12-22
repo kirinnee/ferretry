@@ -43,8 +43,7 @@ export const browserProof = (
 ): ReferenceProof => {
   const api = browsersApi(client);
   const listed = createListedProof<BrowserStatus>({
-    read: async (ferret, quiet) =>
-      await api.status({ params: { ferretId: ferret }, ...(quiet ? { quiet: true } : {}) }),
+    read: async (ferret, quiet) => await api.status({ params: { ferretId: ferret }, quiet }),
     judge: (status, ferret, key) => {
       const answer = createSurfaceReferenceResolver(
         { daemonId: daemon, sessionId: ferret },

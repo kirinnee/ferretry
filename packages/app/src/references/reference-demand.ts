@@ -13,7 +13,7 @@
  * for as long as the providers do: nothing is rebuilt, and nothing re-proves, unless the key says so.
  */
 
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { type Reference, findReferences } from './grammar.ts';
 import type { ReferenceProof, ReferenceProofKind, ReferenceProofScope } from './reference-proof.ts';
 
@@ -25,9 +25,9 @@ export interface ReferenceAnswers {
   /** Calls `listener` whenever any answer may have changed. Returns how to stop. */
   readonly subscribe: (listener: () => void) => () => void;
   /** A string that changes only when the answer to a token of `text` changes; `''` for a text with nothing proved here. */
-  readonly keyFor: (text: string) => string;
+  readonly keyFor: (text: string | readonly ProofToken[]) => string;
   /** Starts the reads the kinds in `text` need, kept until the returned release. */
-  readonly demand: (text: string) => () => void;
+  readonly demand: (text: string | readonly ProofToken[]) => () => void;
 }
 
 /** A token as the proofs name it: which proof, and the key as typed. `undefined` for a kind no proof hook carries. */
@@ -51,37 +51,25 @@ export const proofTokenOf = (
   }
 };
 
-interface ProofToken {
+export interface ProofToken {
   readonly kind: ReferenceProofKind;
   readonly key: string;
 }
 
-/** What the token cache may hold, in CHARACTERS of text (a growing draft is a new text at every piece, so a count would let it push the transcript out). */
-const TOKEN_CACHE_CHARS = 200_000;
-/** A text longer than this is read each time rather than remembered: it is still arriving, or too long to be worth a place. */
-const TOKEN_CACHE_LONGEST = 8_000;
-
-/** The proof tokens of a text, remembered: `keyFor` runs once per reader per change, and a transcript is hundreds of texts. */
-const tokenCache = new Map<string, readonly ProofToken[]>();
-let tokenCacheChars = 0;
-
-const tokensOf = (text: string): readonly ProofToken[] => {
-  const known = tokenCache.get(text);
-  if (known !== undefined) return known;
-  const tokens = findReferences(text).flatMap(match => {
+/**
+ * The proof tokens of a text. A reader parses ITS text once (`useReferenceAnswers` keeps the tokens per reader with `useMemo`) and
+ * hands them to `keyFor` and `demand`: no cache is shared between readers, so a chat of any size parses each of its texts once per
+ * change of that text, and a store change never parses the whole transcript again.
+ */
+export const proofTokensOf = (text: string): readonly ProofToken[] =>
+  findReferences(text).flatMap(match => {
     const token = proofTokenOf(match.reference);
     return token === undefined ? [] : [token];
   });
-  if (text.length > TOKEN_CACHE_LONGEST) return tokens;
-  while (tokenCacheChars + text.length > TOKEN_CACHE_CHARS && tokenCache.size > 0) {
-    const oldest = tokenCache.keys().next().value as string;
-    tokenCache.delete(oldest);
-    tokenCacheChars -= oldest.length;
-  }
-  tokenCache.set(text, tokens);
-  tokenCacheChars += text.length;
-  return tokens;
-};
+
+/** A text's tokens, or the text itself (parsed on the spot, for a caller that holds no tokens). */
+const tokensOf = (source: string | readonly ProofToken[]): readonly ProofToken[] =>
+  typeof source === 'string' ? proofTokensOf(source) : source;
 
 /** How long a kind stays watched after the last text holding it left: a reply being written replaces its text at every piece. */
 export const REFERENCE_LINGER_MS = 30_000;
@@ -128,9 +116,9 @@ export function createReferenceAnswers(
     for (const listener of [...listeners]) listener();
   };
 
-  const keyFor = (text: string): string => {
+  const keyFor = (source: string | readonly ProofToken[]): string => {
     let key = '';
-    for (const token of tokensOf(text)) {
+    for (const token of tokensOf(source)) {
       const proof = proofs[token.kind];
       if (proof === undefined) continue;
       const answer = proof.prove(token.key, scope);
@@ -139,9 +127,9 @@ export function createReferenceAnswers(
     return key;
   };
 
-  const demand = (text: string): (() => void) => {
+  const demand = (source: string | readonly ProofToken[]): (() => void) => {
     const wanted = new Map<ReferenceProofKind, Set<string>>();
-    for (const token of tokensOf(text)) {
+    for (const token of tokensOf(source)) {
       if (proofs[token.kind] === undefined) continue;
       const keys = wanted.get(token.kind) ?? new Set<string>();
       keys.add(token.key);
@@ -190,12 +178,18 @@ const noSubscription = (): (() => void) => () => undefined;
  * returned key in whatever it memoizes proof results with: it changes only when one of its own tokens' answers does.
  * `undefined` answers (a surface that proves nothing here) is the constant `''`.
  */
-export function useReferenceAnswers(answers: ReferenceAnswers | undefined, text: string): string {
+export function useReferenceAnswers(
+  answers: ReferenceAnswers | undefined,
+  text: string,
+  parse: (text: string) => readonly ProofToken[] = proofTokensOf,
+): string {
+  // This reader's tokens, parsed once per text it shows: a store change re-reads the key, never re-parses the text.
+  const tokens = useMemo(() => parse(text), [parse, text]);
   const key = useSyncExternalStore(
     answers?.subscribe ?? noSubscription,
-    () => answers?.keyFor(text) ?? '',
+    () => answers?.keyFor(tokens) ?? '',
     () => '',
   );
-  useEffect(() => answers?.demand(text), [answers, text]);
+  useEffect(() => answers?.demand(tokens), [answers, tokens]);
   return key;
 }

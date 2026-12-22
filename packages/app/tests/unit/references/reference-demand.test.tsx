@@ -3,6 +3,7 @@ import { Profiler } from 'react';
 import {
   createReferenceAnswers,
   Markdown,
+  proofTokensOf,
   type ReferenceProof,
   type ReferenceProofAnswer,
   referenceProofProps,
@@ -206,5 +207,36 @@ describe('referenceProofProps: prove again at the click, open by address, never 
     props.onSurfaceOpen?.({ state: 'open', daemonId: 'd1', sessionId: 'f1', surface: 'terminal', key: 'dev' });
     expect(terminals.opened).toEqual(['dev']);
     expect(opened).toEqual([]);
+  });
+});
+
+describe('a chat of any size parses each of its texts once (N9)', () => {
+  test('300 texts of 2,000 characters and ten notices from the proofs: each text is parsed once, by its own reader', async () => {
+    const board = fakeProof({ F1: 'open' });
+    const answers = createReferenceAnswers({ task: board.proof }, 'f1');
+    let parsed = 0;
+    const parse = (text: string) => {
+      parsed += 1;
+      return proofTokensOf(text);
+    };
+    function Reader({ text }: { readonly text: string }) {
+      useReferenceAnswers(answers, text, parse);
+      return null;
+    }
+    const texts = Array.from(
+      { length: 300 },
+      (_, index) => `${`message ${index} `.repeat(200).slice(0, 1_990)} and &F1`,
+    );
+    view = await mount(
+      <div>
+        {texts.map(text => (
+          <Reader key={text} text={text} />
+        ))}
+      </div>,
+    );
+    expect(parsed).toBe(300);
+    for (let notice = 0; notice < 10; notice += 1)
+      await interact(() => board.set({ F1: 'open', [`F${notice + 2}`]: 'open' }));
+    expect(parsed).toBe(300);
   });
 });

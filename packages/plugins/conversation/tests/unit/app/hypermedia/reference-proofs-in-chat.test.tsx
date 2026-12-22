@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   createReferenceAnswers,
+  Markdown,
   type ReferenceProof,
   type ReferenceProofAnswer,
   type ReferenceProofKind,
@@ -106,6 +107,20 @@ describe('a chat message and the owners’ proofs', () => {
     });
     expect(world.navigated).toEqual(['/d/d1/board/F12']);
     await view.unmount();
+  });
+
+  it('gives the item’s own address for an ask in BOTH readers, so a middle click opens the item and not the chat again (N3)', async () => {
+    const world = chat();
+    const durian = await mount(withSurface(world.surface, <HypermediaProse text="see ^A3" />) as never);
+    await interact(() => Promise.resolve());
+    expect(durian.container.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/d1/agenda/f1/A3');
+    await durian.unmount();
+    const markdown = await mount(
+      withSurface(world.surface, <Markdown {...(world.surface as never)} text="see ^A3" />) as never,
+    );
+    await interact(() => Promise.resolve());
+    expect(markdown.container.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/d1/agenda/f1/A3');
+    await markdown.unmount();
   });
 
   it('a card that went away since the paint opens nothing', async () => {

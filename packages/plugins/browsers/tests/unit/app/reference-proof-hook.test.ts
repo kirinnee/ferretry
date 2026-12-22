@@ -237,6 +237,6 @@ describe('a page a text names that was opened after the status was read', () => 
     expect(quiets).toEqual([true]);
     proof.open?.('app', ferret);
     await settle();
-    expect(quiets).toEqual([true, undefined]);
+    expect(quiets).toEqual([true, false]);
   });
 });

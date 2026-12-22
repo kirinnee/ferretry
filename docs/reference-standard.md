@@ -372,7 +372,7 @@ heard is not proof, and a failed read proves nothing: all three stay prose) — 
 browser is `running`, `stopping` or `stopped` (a stopped browser holds no pages: they end with it).
 While it is `starting` or in `error` its list proves nothing either way. A proved-closed surface renders as an inert tombstone (struck through, never a link) rather than
 as prose, because silently reprinting the token would leave the reader and the agent believing they
-still share a shell. No listing at all still proves nothing, and stays prose.
+still share a shell. No listing at all still proves nothing, and stays prose. In short: a shell or page is a tombstone once the read that asks about it is back and lacks it; it is prose while that read runs and when it failed (a failed read also takes back a tombstone it had drawn, until a read comes back); and a skill is never a tombstone: a name no catalog holds is simply prose.
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
 name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.skill` (Skills), `.terminal`

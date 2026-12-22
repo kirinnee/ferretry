@@ -95,7 +95,12 @@ export function createListedProof<List>(options: ListedProofOptions<List>): List
             accept(ferret, entry, list, asked);
           }
         } catch {
-          // A failed read proves nothing: the held list, and every key left unsettled, stay as they were.
+          // A failed read proves nothing, and the lost connection that failed it may be why a shell looks gone: what was struck through
+          // goes back to text until a read comes back (an open key stays open: the held list still holds it).
+          if (entries.get(ferret) === entry && entry.settled.size > 0) {
+            entry.settled.clear();
+            notify();
+          }
         }
       } while (entry.again && entries.get(ferret) === entry);
     } finally {

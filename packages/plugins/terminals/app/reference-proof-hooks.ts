@@ -37,7 +37,7 @@ export const terminalProof = (
 ): ReferenceProof => {
   const api = endpointsClient(TerminalsEndpoints, client);
   const listed = createListedProof<TerminalListView>({
-    read: async (ferret, quiet) => await api.list({ params: { ferretId: ferret }, ...(quiet ? { quiet: true } : {}) }),
+    read: async (ferret, quiet) => await api.list({ params: { ferretId: ferret }, quiet }),
     judge: (list, ferret, key) => {
       const answer = createSurfaceReferenceResolver(
         { daemonId: daemon, sessionId: ferret },
