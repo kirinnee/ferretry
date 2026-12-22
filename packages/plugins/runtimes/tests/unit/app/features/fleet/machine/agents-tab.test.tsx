@@ -31,7 +31,7 @@ const SAVE = 'PATCH /v1/ferrets/agent-control';
 /** The daemon's answer to one switch saved: what is in effect afterwards, and what still waits. */
 const saved = (over: Record<string, unknown> = {}, control: Record<string, boolean> = {}) => ({
   outcome: 'applied',
-  etag: 'e-saved',
+  etag: 'e-limits.yaml',
   agentControl: {
     terminals: true,
     browsers: true,
@@ -97,7 +97,11 @@ const open = async (options: Options = {}) => {
     {
       ...READS(),
       ...(shown === null ? {} : { 'GET /v1/runtimes/machine': shown }),
-      [FILE]: { path: 'conversation.yaml', exists: false, text: '', etag: 'etag-1' },
+      // limits.yaml answers with the etag the daemon's save answers carry (the page keeps its notes while the file reads so).
+      [FILE]: (call: Call) =>
+        call.query?.path === LIMITS
+          ? { path: LIMITS, exists: false, text: '', etag: 'e-limits.yaml' }
+          : { path: 'conversation.yaml', exists: false, text: '', etag: 'etag-1' },
       [WRITE]: { path: 'conversation.yaml', etag: 'etag-2', outcome: 'applied' },
       [SAVE]: saved(),
       [PROPOSE]: stagedFrom,
@@ -692,14 +696,19 @@ describe('the Agents tab', () => {
 
   it('D) "Keep it off" beside a waiting ON sends that one switch as OFF and says what it replaced; a switch that is on has no such button', async () => {
     const calls: Call[] = [];
+    let kept = false;
     const view = await open({
       calls,
       routes: {
+        // The daemon's file follows the save: nothing waits afterwards (the note says what was taken out).
         [FILE]: (call: Call) => ({
-          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
-          state: 'pending',
+          ...(harnessFiles({ [LIMITS]: kept ? '' : 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: kept ? 'ok' : 'pending',
         }),
-        [SAVE]: saved({ replaced: ['agents may now control Ferretry settings'] }),
+        [SAVE]: () => {
+          kept = true;
+          return saved({ replaced: ['agents may now control Ferretry settings'] });
+        },
       },
     });
     expect(view.container.querySelectorAll('[data-agent-control-keep-off]')).toHaveLength(1);
@@ -731,7 +740,13 @@ describe('the Agents tab', () => {
   });
 
   it('says so when the daemon holds the widening for the owner, and shows a refusal as it is', async () => {
-    const held = await open({ routes: { [SAVE]: saved({ outcome: 'pending' }) } });
+    // A held save leaves the file WAITING, with the etag the answer carried.
+    const waitingFile = (call: Call) => ({
+      ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+      etag: 'e-limits.yaml',
+      state: 'pending',
+    });
+    const held = await open({ routes: { [FILE]: waitingFile, [SAVE]: saved({ outcome: 'pending' }) } });
     await flip(held.container, 'Ferretry settings');
     await click(held.container, '[data-change-submit]');
     expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
@@ -739,7 +754,10 @@ describe('the Agents tab', () => {
     );
     // The daemon says WHAT waits: the sentences come before the way out, and the switch stays off in effect.
     const named = await open({
-      routes: { [SAVE]: saved({ outcome: 'pending', waiting: ['agents may now control page scripts'] }) },
+      routes: {
+        [FILE]: waitingFile,
+        [SAVE]: saved({ outcome: 'pending', waiting: ['agents may now control page scripts'] }),
+      },
     });
     await flip(named.container, 'Page scripts');
     await click(named.container, '[data-change-submit]');

@@ -185,7 +185,8 @@ that is not there). Three rules, in order:
    and turned OFF by the person is off at once and the waiting ON is gone (the answer lists it as `replaced`). The route is a
    person's (a ferret and a warden are refused `owner_only`), asks `fleet.configure` and the same judge as `PUT /v1/config/file`,
    and over a `limits.yaml` that does not check it behaves as the writer does (a ferret's text is never repaired into effect: the
-   person's switch is in effect at once and the text stays as it was); it refuses (422, with only a count sentence, never the file's
+   person's switch is in effect at once, a text that is no YAML stays byte for byte, and otherwise the text takes the person's
+   switch too and whatever else loosens stays held); it refuses (422, with only a count sentence, never the file's
    own words) a raise that must wait when there is no text to hold it in. The Agents tab starts from the switches IN EFFECT
    (`GET /v1/runtimes/machine`), shows the waiting value beside them only while the file really waits, follows a change of the file made elsewhere, and sends one call per switch it changed (off first).
    `fy machine set agent-control` sends the same call and says what is in effect from the answer.

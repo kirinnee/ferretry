@@ -18,11 +18,20 @@ import type { RuntimesClient } from './client.ts';
 import { readConfigFile, reasonOf } from './config-files.ts';
 
 /** What the file on disk says, and whether a change of it waits for the owner (its text is then the waiting one). */
-export async function readAgentControl(
-  client: RuntimesClient,
-): Promise<{ readonly onDisk: AgentControl | null; readonly waiting: boolean; readonly invalid: boolean }> {
+export async function readAgentControl(client: RuntimesClient): Promise<{
+  readonly onDisk: AgentControl | null;
+  readonly waiting: boolean;
+  readonly invalid: boolean;
+  /** The etag of the text on disk: what a save's answer is compared with to know the file still says what it said. */
+  readonly etag: string;
+}> {
   const file = await readConfigFile(client, LIMITS_FILE);
-  return { onDisk: agentControlOf(file.text), waiting: file.state === 'pending', invalid: file.state === 'invalid' };
+  return {
+    onDisk: agentControlOf(file.text),
+    waiting: file.state === 'pending',
+    invalid: file.state === 'invalid',
+    etag: file.etag,
+  };
 }
 
 export interface AgentControlSaved {
@@ -36,6 +45,8 @@ export interface AgentControlSaved {
   readonly replaced: readonly string[];
   /** `limits.yaml` has a problem: nothing newer than its last good version is in effect. */
   readonly problem: boolean;
+  /** The etag of the file after the last answered call, `null` when no call got an answer. */
+  readonly etag: string | null;
   /** A call that failed (a `409`, a refusal, no network): the switch it was for and the reason. The calls before it are in effect. */
   readonly failure: { readonly switch: keyof AgentControl; readonly reason: string } | null;
   /** The switches that were NOT saved: the one that failed and every one after it. */
@@ -62,6 +73,7 @@ export async function saveAgentControl(
   let agentControl = inEffect;
   let waiting: readonly string[] = [];
   let problem = false;
+  let etag: string | null = null;
   let failure: AgentControlSaved['failure'] = null;
   const replaced = new Set<string>();
   const notSaved: (keyof AgentControl)[] = [];
@@ -74,6 +86,7 @@ export async function saveAgentControl(
       agentControl = answer.agentControl;
       waiting = answer.waiting;
       problem = answer.problem;
+      etag = answer.etag;
       for (const sentence of answer.replaced) replaced.add(sentence);
     } catch (error) {
       failure = { switch: kind, reason: reasonOf(error) };
@@ -81,5 +94,5 @@ export async function saveAgentControl(
       break;
     }
   }
-  return { held, agentControl, waiting, replaced: [...replaced], problem, failure, notSaved };
+  return { held, agentControl, waiting, replaced: [...replaced], problem, etag, failure, notSaved };
 }

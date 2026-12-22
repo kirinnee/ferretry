@@ -1,9 +1,17 @@
-import { ApiError, type ApiRequest, type ApiResponse, type ConfigPort, jsonResponse } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  type ApiRequest,
+  type ApiResponse,
+  type ConfigPort,
+  countConfigProblems,
+  jsonResponse,
+} from '@ferretry/kernel/contract';
 import {
   type AgentControlSaveAnswer,
   AgentControlSaveSchema,
   effectiveAgentControl,
   LimitsConfigFile,
+  limitsLoosen,
 } from '../../../contract/index.ts';
 import { parseBody } from '../http/body.ts';
 
@@ -26,6 +34,7 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
   return async request => {
     const { etag, ...switches } = await parseBody(request, AgentControlSaveSchema);
     const before = config.fileState(LimitsConfigFile);
+    const inEffectBefore = config.file(LimitsConfigFile);
     const outcome = await config.writeAsOwner(
       LimitsConfigFile,
       undefined,
@@ -40,7 +49,7 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
       );
     if (outcome.kind === 'refused') {
       // The same count sentence as PUT /v1/config/file: the file's own words (a ferret wrote them) never reach a person's screen.
-      const count = outcome.issues.length;
+      const count = countConfigProblems(outcome.issues);
       throw new ApiError(
         422,
         `limits.yaml does not check (${String(count)} ${count === 1 ? 'problem' : 'problems'}); nothing was written`,
@@ -48,6 +57,10 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
       );
     }
     const after = config.fileState(LimitsConfigFile);
+    const inEffectAfter = config.file(LimitsConfigFile);
+    // A waiting sentence that came into effect WITH this save (the person turned that same switch ON, and may loosen) was
+    // not taken out: it is in effect, so it is never said to be "replaced".
+    const cameIn = inEffectAfter === undefined ? [] : limitsLoosen(inEffectBefore, inEffectAfter);
     const waiting = after.state === 'held' ? after.sentences : [];
     const answer: AgentControlSaveAnswer = {
       outcome: outcome.kind === 'held' ? 'pending' : 'applied',
@@ -55,7 +68,10 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
       agentControl: effectiveAgentControl(config.file(LimitsConfigFile)),
       waiting: [...waiting],
       // What the person's word took out of a waiting change: its sentences that no longer wait.
-      replaced: before.state === 'held' ? before.sentences.filter(sentence => !waiting.includes(sentence)) : [],
+      replaced:
+        before.state === 'held'
+          ? before.sentences.filter(sentence => !waiting.includes(sentence) && !cameIn.includes(sentence))
+          : [],
       problem: after.state === 'invalid',
     };
     return jsonResponse(answer);
