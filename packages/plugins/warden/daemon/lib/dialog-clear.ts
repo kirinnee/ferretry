@@ -75,8 +75,8 @@ const blocksAs = (rule: DialogRule, dialog: ClearableDialogWords, frame: ClearFr
 export interface DialogClearPorts {
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
   offlineNow?(): Promise<boolean>;
-  /** The fresh verdict warmed before the key lane; never performs I/O inside its confirmation budget. */
-  offlineCached?(): boolean;
+  /** The shared connectivity verdict read synchronously, at its true age: no probe, no I/O inside the key's confirmation budget. Unknown is false. */
+  offlineKnown?(): boolean;
   /** The rules in effect right now: the built-in ones the harness plugins provide and the ones the owner taught. */
   rules(): Promise<readonly DialogRule[]>;
   /**
@@ -278,7 +278,7 @@ export class WardenDialogClear {
                 // Recheck the feature's armed state inside the conditional key guard.
                 if (!armed()) return false;
                 const allowed =
-                  stateAllows(await this.screenStateOf(sessionId)) === 'press' && this.ports.offlineCached?.() !== true;
+                  stateAllows(await this.screenStateOf(sessionId)) === 'press' && this.ports.offlineKnown?.() !== true;
                 if (!allowed) handedOver = true;
                 return allowed;
               },

@@ -2223,7 +2223,7 @@ it('offline in the conditional key spends no command attempt or owner allowance'
     },
     {
       offlineNow: async () => down,
-      offlineCached: () => down,
+      offlineKnown: () => down,
       overrule: {
         generation: () => 0,
         matching: async () => 'once',
@@ -2286,7 +2286,7 @@ it('r1-2 preserves the owner grant when the durable take discovers an outage', a
     { launch: 'L1' },
     {
       offlineNow: async () => down,
-      offlineCached: () => down,
+      offlineKnown: () => down,
       overrule: {
         generation: () => 0,
         matching: async () => (grant ? 'once' : undefined),
@@ -2320,7 +2320,7 @@ it('r1-2 checks connectivity after the final local-rule hold read', async () => 
     },
     {
       offlineNow: async () => down,
-      offlineCached: () => down,
+      offlineKnown: () => down,
       screenState: async () => {
         if (inKey) down = true;
         return 'idle';
@@ -2386,7 +2386,7 @@ it('an unspent owner grant is released on the next match after one failed outage
     { launch: 'L1', command },
     {
       offlineNow: async () => offline,
-      offlineCached: () => offline,
+      offlineKnown: () => offline,
       key: async (_id, _key, _screen, only) => (await only!.confirm().catch(() => false)) === true,
       overrule: {
         generation: id => grants.generation(id),
