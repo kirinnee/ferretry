@@ -286,10 +286,11 @@ describe('app half: the screen and the Settings tab', () => {
 });
 
 describe('app half: the catalog entries of the Warden settings form', () => {
-  test('S-0453 S-0532 budget_exceeded and rate_limited: the form says both move triggers in its own words (the Warden owns them)', async () => {
+  test('S-0453 S-0532 rate_limited: the form says the move trigger in its own words, and does NOT offer budget_exceeded (not active yet)', async () => {
+    // The key stays readable in a file (never refused), but no surface offers a move nothing makes.
     expect(WARDEN_AUTO_MOVE_TRIGGERS).toEqual(expect.arrayContaining(['budget_exceeded', 'rate_limited']));
     const text = await formText();
-    expect(text).toContain('Its login passes its hard spend budget');
+    expect(text).not.toContain('hard spend budget');
     expect(text).toContain('It hits a usage limit');
   });
 
