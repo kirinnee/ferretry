@@ -558,7 +558,8 @@ describe('what a Codex script’s result says about its commands', () => {
     expect(calls[0]?.kind === 'tool-call' && calls[0].starts).toBeUndefined();
     expect(calls[1]).toMatchObject({ starts: true });
     expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toEqual(expect.any(String));
-    // opaque handles: never the session number itself
-    expect(JSON.stringify(page)).not.toContain('"session:');
+    // the kind word stays (the fold reads it), the session number itself never leaves
+    expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toMatch(/^session:[0-9a-f]+$/u);
+    expect(JSON.stringify(page)).not.toMatch(/session:[0-9]{1,3}\b/u);
   });
 });
