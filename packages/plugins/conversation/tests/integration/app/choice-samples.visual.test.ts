@@ -136,26 +136,29 @@ describe('Settings choice samples', () => {
     });
 
     it.concurrent(`${viewport.name} ${scheme}: choosing a card, and Auto's one movement, move nothing around the samples`, async () => {
-      const { tab, close } = await open(viewport, scheme);
-      try {
-        for (const name of ROWS) {
-          const before = await measure(tab, name);
-          for (const value of name === 'Style' ? ['off', 'rich', 'on'] : ['stacked', 'auto', 'row']) {
-            await rowOf(tab, name).locator(`input[value="${value}"]`).locator('xpath=ancestor::label').click();
-            // Mid-movement for Auto (it is 0.9s), then settled: the geometry is the same at both moments.
-            for (const wait of [300, 1_200]) {
-              await tab.waitForTimeout(wait);
-              const now = await measure(tab, name);
-              expect(now.row, `${name} ${value}: row height`).toBe(before.row);
-              expect(now.page, `${name} ${value}: page height`).toBe(before.page);
-              expect(now.boxes, `${name} ${value}: sample boxes`).toEqual(before.boxes);
-              expect(now.cards, `${name} ${value}: card heights`).toEqual(before.cards);
+      // Each row has its own page, so the rows run at once: the 0.3 s and 1.2 s looks inside a row are unchanged.
+      await Promise.all(
+        ROWS.map(async name => {
+          const { tab, close } = await open(viewport, scheme);
+          try {
+            const before = await measure(tab, name);
+            for (const value of name === 'Style' ? ['off', 'rich', 'on'] : ['stacked', 'auto', 'row']) {
+              await rowOf(tab, name).locator(`input[value="${value}"]`).locator('xpath=ancestor::label').click();
+              // Mid-movement for Auto (it is 0.9s), then settled: the geometry is the same at both moments.
+              for (const wait of [300, 1_200]) {
+                await tab.waitForTimeout(wait);
+                const now = await measure(tab, name);
+                expect(now.row, `${name} ${value}: row height`).toBe(before.row);
+                expect(now.page, `${name} ${value}: page height`).toBe(before.page);
+                expect(now.boxes, `${name} ${value}: sample boxes`).toEqual(before.boxes);
+                expect(now.cards, `${name} ${value}: card heights`).toEqual(before.cards);
+              }
             }
+          } finally {
+            await close();
           }
-        }
-      } finally {
-        await close();
-      }
+        }),
+      );
     });
 
     it.concurrent(`${viewport.name} ${scheme}: the Button layout pictures are laid out by the real composer stylesheet`, async () => {

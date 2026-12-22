@@ -611,7 +611,7 @@ const packFolders = async (packs: string, kind: 'style' | 'palette'): Promise<st
     .sort();
 
 describe('hypermedia across every theme (r12 H5)', () => {
-  it('draws every combination within the audit floors', async () => {
+  it.concurrent('draws every combination within the audit floors', async () => {
     // The grid IS the folders: a new pack folder is one more row or column here, with no edit to this file.
     const packs = join(repoRoot, THEME_PACKS_DIR);
     expect(COMBINATIONS.length).toBe(
@@ -733,7 +733,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
       if (privateDirectory !== '') await rm(privateDirectory, { force: true, recursive: true });
     });
 
-    it('passes a scratch palette that is a valid folder and fails each one that breaks the render contract, under every style', async () => {
+    it.concurrent('passes a scratch palette that is a valid folder and fails each one that breaks the render contract, under every style', async () => {
       const styles = await packFolders(privateRoot, 'style');
       const found = (await packFolders(privateRoot, 'palette')).filter(id => id.startsWith('zz-fixture-'));
       expect(found.sort()).toEqual([OK, ...Object.keys(BREAKS)].sort());
@@ -766,12 +766,12 @@ describe('hypermedia across every theme (r12 H5)', () => {
           }
     });
 
-    it('leaves the checkout alone (no scratch palette and no generated file written there)', async () => {
+    it.concurrent('leaves the checkout alone (no scratch palette and no generated file written there)', async () => {
       expect(await checkoutState()).toBe(before);
       expect(JSON.parse(before)[1]).not.toContain(OK);
     });
 
-    it('reports a name the renderer reads and nothing defines (a rule added to a fresh page, not to the product)', async () => {
+    it.concurrent('reports a name the renderer reads and nothing defines (a rule added to a fresh page, not to the product)', async () => {
       const { tab, close } = await open(VIEWPORTS[1], shipped);
       try {
         await tab.addStyleTag({ content: '.dh-doc .zz-probe { color: var(--zz-defined-nowhere); }' });
@@ -789,7 +789,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
   });
 
   /** THE MARKS ARE PAINTED: a stylesheet that hides, fades or un-borders the tier and alignment marks is reported, whatever colours they hold. */
-  it('reports series marks the browser does not paint (hidden, invisible, transparent or without a border)', async () => {
+  it.concurrent('reports series marks the browser does not paint (hidden, invisible, transparent or without a border)', async () => {
     const SUPPRESS = {
       'display none': 'display: none',
       'visibility hidden': 'visibility: hidden',
@@ -851,7 +851,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
     };
   };
 
-  it('draws every other style differently from Studio, and carries the style shape and header', async () => {
+  it.concurrent('draws every other style differently from Studio, and carries the style shape and header', async () => {
     const { tab, close } = await open(VIEWPORTS[1]);
     try {
       const looks = new Map<string, Awaited<ReturnType<typeof shapeInPage>>>();
@@ -902,7 +902,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
     }
   });
 
-  it('re-themes within one frame when the palette, the style or the mode changes', async () => {
+  it.concurrent('re-themes within one frame when the palette, the style or the mode changes', async () => {
     const { tab, close } = await open(VIEWPORTS[1]);
     try {
       const change = async (
