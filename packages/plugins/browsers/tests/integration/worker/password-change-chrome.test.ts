@@ -273,8 +273,10 @@ it('puts no password in any URL: a stated GET, a method-less form nobody handles
       const set = document.createElement('fieldset');
       set.disabled = true;
       set.id = 'frozen';
-      set.append(...node.childNodes);
-      node.append(set);
+      // Only the button is frozen: a field inside a disabled fieldset could not be typed into at all.
+      const button = node.querySelector('button')!;
+      button.replaceWith(set);
+      set.append(button);
     });
     const frozen = await change(page, '#next');
     expect(['a submit button still disabled after the typing sends nothing', frozen.result]).toEqual([
