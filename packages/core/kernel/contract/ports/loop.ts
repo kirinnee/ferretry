@@ -18,6 +18,20 @@ export interface MachineHold {
   readonly reason: 'healthy' | 'delay' | 'memory' | 'daemon-memory' | 'load' | 'disk' | 'unknown';
 }
 
+/**
+ * WHICH pressures the shared decision stands on right now, and how full each is. The hold names only the winning reason
+ * (memory beats disk); this names every one that is active, so a notice can say all of them. Absent key = not strained.
+ * Numbers only, read from the guard's own last sample, never guessed.
+ */
+export interface MachineStrain {
+  /** Free share (0..1) of the disk while its start hold stands (below 5%, released at 6%). */
+  readonly disk?: number;
+  /** Free share (0..1) of the machine's available memory while it is under its line. */
+  readonly memory?: number;
+  /** The daemon's own resident memory, in bytes, while it is over its line. */
+  readonly daemonMemoryBytes?: number;
+}
+
 /** The event loop's read-only account of its lateness and sampled machine pressure. No write or restart lever. */
 export interface LoopPort extends WorkPort {
   /**
@@ -33,6 +47,8 @@ export interface LoopPort extends WorkPort {
    * pressureMissing true). Warden names the missing CPU/memory reading once as a machine notice.
    */
   machineHold?(): MachineHold;
+  /** What {@link machineHold} stands on, with how full each is ({@link MachineStrain}). Read-only; absent where `machineHold` is. */
+  machineStrain?(): MachineStrain;
   /**
    * The total milliseconds the loop has been unable to run anything since this daemon started, through NOW (a late tick
    * that has not fired yet is counted). Never decreasing, so the blocked time over a window is the difference of two
