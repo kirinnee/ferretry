@@ -11,13 +11,15 @@ import { commandCost, commandRow, KNOWN_GROUPS, SEVEN_KINDS } from '../support/c
 describe('usage#0 what the Commands section says', () => {
   it('names the dearest kind with its share of the input, its runs and its time', () => {
     expect(commandSentence(commandCost(SEVEN_KINDS, { other: 5_000_000 }))).toBe(
-      'Tests cost the most: ~$3.20 of ~$13.03 input, over 41 runs and 1 h 12 min.',
+      'Tests cost the most: ~$3.20 of $13.03 input, over 41 runs and 1h 12m.',
     );
   });
 
   it('says "at least" when a figure is a floor, and names what took longest when nothing is priced', () => {
     const floor = commandRow('test', { unpricedRequests: 2 });
-    expect(commandSentence(commandCost([floor]))).toContain('at least ~$3.00');
+    expect(commandSentence(commandCost([floor]))).toStartWith(
+      'Tests cost the most: at least ~$3.00 of at least $7.00 input,',
+    );
     expect(commandSentence(commandCost([commandRow('git')], { partial: { why: 'a transcript was cut.' } }))).toContain(
       'at least ~$3.00',
     );
@@ -26,19 +28,19 @@ describe('usage#0 what the Commands section says', () => {
       commandRow('test', { usdFirst: null, usdCarried: null, totalMs: 90 * 60_000, runs: 7 }),
     ];
     const sentence = commandSentence(commandCost(nothing, { other: 0 }));
-    expect(sentence).toBe('Nothing could be priced. Tests took the longest: 1 h 30 min over 7 runs.');
+    expect(sentence).toBe('Nothing could be priced. Tests took the longest: 1h 30m over 7 runs.');
   });
 
   it('is true for one row, for ties, and when the time has no end recorded', () => {
     expect(commandSentence(commandCost([commandRow('git', { runs: 1, totalMs: 400 })]))).toBe(
-      'Git costs the most: ~$3.00 of ~$7.00 input, over 1 run and under 1 s.',
+      'Git costs the most: ~$3.00 of $7.00 input, over 1 run and <1s.',
     );
     const tie = commandSentence(
       commandCost([commandRow('build'), commandRow('test'), commandRow('git', { usdCarried: 1 })]),
     );
     expect(tie).toStartWith('Builds and Tests tie for the most: ~$3.00 each');
     const unended = commandSentence(commandCost([commandRow('test', { runs: 2, totalMs: 0, endUnknown: 2 })]));
-    expect(unended).toBe('Tests cost the most: ~$3.00 of ~$7.00 input, over 2 runs (no end recorded for 2).');
+    expect(unended).toBe('Tests cost the most: ~$3.00 of $7.00 input, over 2 runs (no end recorded for 2).');
   });
 
   it('lists the rows dearest first, then Everything else, and the column adds up to the billed input', () => {
@@ -95,5 +97,45 @@ describe('usage#0 donut or bars', () => {
       expect(chart.kind).toBe('bars');
       if (chart.kind === 'bars') expect(chart.why).toStartWith('Bars, not a ring: ');
     }
+  });
+});
+
+describe('usage#0 what the sentence will not claim', () => {
+  const zero = { usdFirst: 0, usdCarried: 0 };
+
+  it('says nothing was billed yet, not "could not be priced", when every price is zero', () => {
+    const cost = commandCost([commandRow('test', { ...zero, runs: 3, totalMs: 90_000 })], { other: 5_000_000 });
+    expect(commandSentence(cost)).toBe(
+      'No command output has been billed yet. Tests took the longest: 1m 30s over 3 runs.',
+    );
+  });
+
+  it('claims "the most" only of what could be priced, when a row is unpriced or a floor', () => {
+    const unpriced = commandRow('test', { usdFirst: null, usdCarried: null, unpricedRequests: 900 });
+    const git = commandRow('git', { usdFirst: 10_000, usdCarried: 0 });
+    expect(commandSentence(commandCost([git, unpriced]))).toStartWith('Of what could be priced, Git costs the most: ');
+    const tied = [commandRow('build'), commandRow('lint'), commandRow('test', { usdFirst: null, usdCarried: null })];
+    expect(commandSentence(commandCost(tied))).toStartWith('Of what could be priced, Builds and Lint and format tie');
+    expect(commandSentence(commandCost([commandRow('git')]))).toStartWith('Git costs the most');
+  });
+
+  it('puts "at least" on the input total when it is cut, and says unpriced rather than $0.00', () => {
+    const cut = { partial: { why: 'A transcript was cut short.' } };
+    expect(commandSentence(commandCost([commandRow('git')], cut))).toContain('of at least $7.00 input');
+    const nothing = commandCost([commandRow('test', { usdFirst: null, usdCarried: null })], {
+      other: 0,
+      inputUsdMicros: 0,
+      ...cut,
+    });
+    expect(commandSentence(nothing)).not.toContain('$0');
+    const sheet = commandSheet(nothing);
+    expect(sheet.inputAtLeast).toBe(true);
+    expect(sheet.inputUnpriced).toBe(true);
+    expect(commandSheet(commandCost([commandRow('git')])).inputUnpriced).toBe(false);
+  });
+
+  it('says "at least" on the time when some runs have no recorded end', () => {
+    const row = commandRow('test', { runs: 41, totalMs: 60_000, endUnknown: 40 });
+    expect(commandSentence(commandCost([row]))).toContain('over 41 runs and at least 1m 0s.');
   });
 });

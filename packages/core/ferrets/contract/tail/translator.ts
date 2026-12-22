@@ -53,10 +53,12 @@ export type SourceInput<E> =
        */
       readonly reader?: string;
       /**
-       * Which incident of this source a `lost` marker reports: the tap raises it for every new incident and the gap row's id carries
-       * it, so a second incident is a second row and not the first one's id again (a log keeps the first content of an id).
+       * This input is a NEW incident of this source (the tap raises it for every source that could not be read or was replaced). The
+       * gap row's id is anchored on the log's own head (its epoch and version when the runtime builds the row), which only goes up and
+       * is committed with the rows, so a second incident is a second row and never the first one's id again (a log keeps the first
+       * content of an id). A repeat of an incident whose row was never stored uses the same head and is stored once.
        */
-      readonly incident?: number;
+      readonly incident?: true;
       /**
        * This input's progress must be in the log's checkpoint before the ingest answers, even when it has no row to carry it (an
        * incident that ends with an empty read: a restart before the coalesced save would bring the old marker back). The ingest
@@ -88,3 +90,10 @@ export interface Translator<E = never> {
   readonly toolIds?: 'opaque';
   translate(input: TranslatorInput<E>): TranslatorOutput;
 }
+
+/**
+ * The most a translator's cursor may weigh, as the string it returns (UTF-16 units): the runtime refuses a longer one, and a refused
+ * ingest never advances, so a translator keeps its OWN cursor within this (dropping detail, never position) instead of leaving the
+ * refusal to a later poll. The one owner of the number: the runtime's checks and every translator read it from here.
+ */
+export const TRANSLATOR_CURSOR_MAX = 16 * 1024;

@@ -179,6 +179,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/accounts/:id/ssh-servers/:server",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/accounts/:id/switch/codes",
       "minimum": "operator",
       "caller": "person",
@@ -1139,6 +1155,38 @@
       "demand": {
         "capability": "secrets",
         "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/accounts/:id/ssh-servers/:server/host-key",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/accounts/git-accounts",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
       }
     },
     {
@@ -2318,6 +2366,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/conversation-search",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/copies",
       "minimum": "operator",
       "caller": "person",
@@ -2591,22 +2655,6 @@
       },
       "noStore": true,
       "guard": "none",
-      "demand": {
-        "capability": "fleet",
-        "axis": "use"
-      }
-    },
-    {
-      "table": "route",
-      "key": "GET /v1/ferrets/:ferretId/log-search",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "use"
-      },
-      "noStore": true,
-      "guard": "secrets",
       "demand": {
         "capability": "fleet",
         "axis": "use"
@@ -5198,6 +5246,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ssh-grants",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/terminals",
       "minimum": "operator",
       "caller": "any",
@@ -6355,6 +6419,38 @@
     {
       "table": "route",
       "key": "POST /v1/accounts/:id/sign-ins",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/accounts/:id/ssh-key",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/accounts/:id/ssh-servers",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -9323,6 +9419,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/proxies/:name/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/proxies/workers/approve",
       "minimum": "operator",
       "caller": "person",
@@ -10781,6 +10893,38 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ssh-grants/:ask/answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ssh-plan",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/step-up",
       "minimum": "operator",
       "caller": "person",
@@ -11420,6 +11564,22 @@
     {
       "table": "route",
       "key": "PUT /v1/accounts/:id",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/accounts/:id/ssh-servers/:server/pin",
       "minimum": "operator",
       "caller": "person",
       "capability": {

@@ -25,7 +25,9 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
 - **Kinds of command** (`test`, `typecheck`, `lint`, `build`, `install`, `git`, `ci`, `sleep`, `ferret`) are worked out by
   Conversation's reader from the **masked** command, looking at the real verb behind `cd`, `nice`, `env`, `direnv exec`,
   `timeout`, `bash -c` and in a chain (the longest wait wins: ci, ferret, test, build, typecheck, lint, install, git,
-  sleep). Quoted text, heredocs and substitutions are data. Only the word leaves the reader.
+  sleep). Quoted text, heredocs and substitutions are data. Only the word leaves the reader. The reader also says `read`
+  (a command that only prints a file) for [Context's command cost](command-cost.md); Time has no such kind, so it counts
+  those as any other command.
 
 ## What is estimated or guessed
 

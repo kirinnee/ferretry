@@ -80,7 +80,7 @@ export function panWindow(window: TimelineWindow, length: number, delta: number)
 }
 
 /** The same width, centred on `point`. */
-export function centreWindow(window: TimelineWindow, length: number, point: number): TimelineWindow {
+function centreWindow(window: TimelineWindow, length: number, point: number): TimelineWindow {
   return panWindow(window, length, point - (window.from + window.to) / 2);
 }
 
@@ -126,10 +126,6 @@ export function grabOffset(window: TimelineWindow, length: number, fraction: num
   if (point < window.from || point > window.to) return undefined;
   return point - (window.from + window.to) / 2;
 }
-
-/** Bars that touch the window, in order. */
-export const barsInWindow = (bars: readonly TimelineBar[], window: TimelineWindow): readonly TimelineBar[] =>
-  bars.filter(bar => bar.to > window.from && bar.from < window.to);
 
 /** A lane's bars in the order of their start (then their end), which is the order the arrow keys walk. */
 export const orderedBars = (bars: readonly TimelineBar[]): readonly TimelineBar[] =>
@@ -197,7 +193,7 @@ export const axisTicks = (window: TimelineWindow, count: number): readonly numbe
   Array.from({ length: count + 1 }, (_, index) => window.from + (windowSpan(window) * index) / count);
 
 /** Below this many pixels a bar carries no words (it keeps its ✕ when it failed and there is room for one). */
-export const MIN_LABEL_PX = 44;
+const MIN_LABEL_PX = 44;
 const MIN_MARK_PX = 14;
 
 /** What a bar of `px` pixels says on itself: its words, a ✕ alone, or nothing. `0` means "not measured yet": the words. */

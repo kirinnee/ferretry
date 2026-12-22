@@ -14,7 +14,7 @@ describe('usage#0 Commands section', () => {
       expect(
         page.container.querySelector('[data-commands]')?.firstElementChild?.getAttribute('data-command-answer'),
       ).toBe('');
-      expect(text).toContain('Tests cost the most: ~$3.20 of ~$13.03 input, over 41 runs and 1 h 12 min.');
+      expect(text).toContain('Tests cost the most: ~$3.20 of $13.03 input, over 41 runs and 1h 12m.');
       expect(rowOrder(page.container)).toEqual([
         'test',
         'build',
@@ -44,7 +44,7 @@ describe('usage#0 Commands section', () => {
           page.container.querySelector(`[data-command-row="test"] [data-cell="${name}"]`)?.className ?? '',
         ).not.toContain('cmd-wide');
       const more = page.container.querySelector('[data-command-more="test"]')?.textContent ?? '';
-      for (const part of ['41 runs', 'output ~10.0k', 'first ~$0.90', 'carried ~$2.30']) expect(more).toContain(part);
+      for (const part of ['41 runs', 'output ~214k', 'first ~$0.90', 'carried ~$2.30']) expect(more).toContain(part);
     });
   });
 
@@ -57,13 +57,16 @@ describe('usage#0 Commands section', () => {
       { partial: { why: 'A transcript was cut short.' } },
     );
     await withView(<CommandsView cost={cost} />, async page => {
-      expect(cell(page.container, 'build', 'cost')).toBe('unpriced');
+      expect(cell(page.container, 'build', 'cost')).toStartWith('unpriced');
       expect(cell(page.container, 'test', 'cost')).toBe('at least ~$3.00');
       expect(cell(page.container, 'test', 'time')).toContain('3 with no end recorded');
       expect(page.container.querySelector('[data-command-partial]')?.textContent).toContain(
         'A transcript was cut short.',
       );
-      expect(page.container.textContent).toContain('No price for this model.');
+      // A row's own reason sits in that row, once; the partial sentence is the one line above the table.
+      expect(cell(page.container, 'build', 'cost')).toContain('No price for this model.');
+      expect(page.container.textContent?.split('No price for this model.').length).toBe(2);
+      expect(cell(page.container, 'billed-input', 'cost')).toStartWith('at least');
     });
   });
 
@@ -74,12 +77,16 @@ describe('usage#0 Commands section', () => {
       const ring = page.container.querySelector('[data-donut]')?.textContent ?? '';
       expect(ring).toContain('Other kinds (2)');
       expect(ring).toContain('Everything else');
+      // The ring shows the shares, so the table under it has no bars.
+      expect(page.container.querySelector('[data-cell="bar"]')).toBeNull();
     });
     const unpriced = commandCost([commandRow('test'), commandRow('git', { usdFirst: null, usdCarried: null })]);
     await withView(<CommandsView cost={unpriced} />, async page => {
       await page.cool();
       expect(page.container.querySelector('[data-donut]')).toBeNull();
-      expect(page.container.querySelector('[data-command-bars]')).not.toBeNull();
+      // No second bar list: the one table carries the bars.
+      expect(page.container.querySelector('[data-command-bars]')).toBeNull();
+      expect(page.container.querySelector('[data-cell="bar"]')).not.toBeNull();
       expect(page.container.querySelector('[data-command-why]')?.textContent).toContain('Bars, not a ring');
     });
   });
@@ -101,6 +108,26 @@ describe('usage#0 Commands on the Context page', () => {
       const at = sections.findIndex(section => section.querySelector('[data-commands]') !== null);
       expect(sections[at]?.querySelector('h2')?.textContent).toBe('Commands');
       expect(sections[at + 1]?.querySelector('h2')?.textContent).toBe('Tools');
+    });
+  });
+});
+
+describe('usage#0 Commands when the input cannot be priced', () => {
+  it("says unpriced in both last rows, never $0.00, and gives a cut transcript's reason even with no commands", async () => {
+    const cut = { partial: { why: 'A transcript was cut short.' } };
+    const nothing = commandCost([commandRow('test', { usdFirst: null, usdCarried: null })], {
+      other: 0,
+      inputUsdMicros: 0,
+      ...cut,
+    });
+    await withView(<CommandsView cost={nothing} />, async page => {
+      expect(cell(page.container, 'everything-else', 'cost')).toBe('unpriced');
+      expect(cell(page.container, 'billed-input', 'cost')).toBe('unpriced');
+      expect(page.container.textContent).not.toContain('$0.00');
+    });
+    await withView(<CommandsView cost={commandCost([], cut)} />, async page => {
+      expect(page.container.textContent).toContain('No command was run in the transcripts read.');
+      expect(page.container.textContent).toContain('A transcript was cut short.');
     });
   });
 });

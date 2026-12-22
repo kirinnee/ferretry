@@ -1,5 +1,5 @@
 /**
- * WHAT A SHELL COMMAND IS FOR, as one fixed word: test, typecheck, lint, build, install, git, ci, sleep or ferret.
+ * WHAT A SHELL COMMAND IS FOR, as one fixed word: test, typecheck, lint, build, install, git, ci, sleep, ferret, search or read.
  * Pure: it reads a MASKED command line and returns the word, or nothing when the command is none of these. The command
  * itself never leaves the reader.
  *
@@ -22,6 +22,7 @@ const ORDER: readonly ContextCommandKind[] = [
   'install',
   'git',
   'search',
+  'read',
 ];
 
 /** The most characters read of one command line, and how deep `bash -c '…'` is followed. */
@@ -235,6 +236,42 @@ const BUILD_PROGRAMS = new Set([
 ]);
 /** Programs that only look for something: the lowest rank, so any other word in a chain wins. */
 const SEARCH_PROGRAMS = new Set(['rg', 'grep', 'egrep', 'fgrep', 'find', 'fd', 'fdfind', 'ag', 'ack']);
+/**
+ * Programs that only print a file, and the options of each that take a value (so the value is never taken for the file).
+ * `sed` is one only as `sed -n` and never in place.
+ */
+const PRINT_PROGRAMS: Readonly<Record<string, ReadonlySet<string>>> = {
+  cat: new Set(),
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '--lines', '--bytes', '--pid', '-s', '--sleep-interval']),
+  less: new Set(['-p', '-P', '-b', '-h', '-j', '-t', '-T', '-x', '-y', '-z', '-#']),
+  more: new Set(['-n', '-p']),
+  bat: new Set(['-l', '--language', '-r', '--line-range', '--theme', '--style', '--tabs', '--terminal-width']),
+  nl: new Set(['-b', '-d', '-f', '-h', '-i', '-l', '-n', '-s', '-v', '-w']),
+  sed: new Set(['-e', '-f', '--expression', '--file']),
+};
+/** A word that sends output into a file (`>x`, `>>x`, `1>x`); a stderr redirect (`2>/dev/null`) prints the file all the same. */
+const WRITES = /^1?>/u;
+
+/** Whether a command only prints a file: one of {@link PRINT_PROGRAMS} with a file to print, and nothing written. */
+function printsFile(program: string, rest: readonly string[]): boolean {
+  const valued = PRINT_PROGRAMS[program];
+  if (valued === undefined || rest.some(word => WRITES.test(word))) return false;
+  let operands = 0;
+  let script = false;
+  let quiet = false;
+  for (let at = 0; at < rest.length; at += 1) {
+    const word = rest[at] as string;
+    if (program === 'sed' && (word === '--in-place' || /^-[A-Za-z]*i/u.test(word))) return false;
+    if (program === 'sed' && /^-[A-Za-z]*n[A-Za-z]*$/u.test(word)) quiet = true;
+    if (program === 'sed' && (word === '-e' || word === '-f' || word.startsWith('--expression'))) script = true;
+    if (valued.has(word)) at += 1;
+    else if (!word.startsWith('-') && !word.startsWith('<')) operands += 1;
+  }
+  // `sed -n 5p` alone reads a pipe: its first operand is the script, unless an option gave one.
+  return program === 'sed' ? quiet && operands > (script ? 0 : 1) : operands > 0;
+}
+
 const INSTALL_VERBS = new Set(['install', 'i', 'add', 'ci', 'update', 'upgrade', 'fetch']);
 
 /** The kind of ONE simple command, or none. */
@@ -244,6 +281,7 @@ function kindOfSimple(argv: readonly string[]): ContextCommandKind | undefined {
   if (program === 'sleep') return 'sleep';
   if (program === 'git') return sub === 'grep' ? 'search' : 'git';
   if (SEARCH_PROGRAMS.has(program)) return 'search';
+  if (printsFile(program, argv.slice(1))) return 'read';
   if (/^fy\d*$/u.test(program)) return sub === 'wait' ? 'ferret' : undefined;
   if (program === 'gh')
     return (sub === 'run' && third === 'watch') || (sub === 'pr' && third === 'checks') ? 'ci' : undefined;
