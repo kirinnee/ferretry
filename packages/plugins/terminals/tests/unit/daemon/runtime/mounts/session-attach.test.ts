@@ -1,10 +1,17 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import manifest from '../../../../../manifest.ts';
-import { SessionAttachTargetSchema } from '../../../../../daemon/lib/protocol/session-processes.ts';
-import { attachHandler, type SessionAttachSubsystem } from '../../../../../daemon/lib/runtime/mounts/session-attach.ts';
+import { SessionAttachTargetSchema } from '../../../../../contract/index.ts';
+import type { SessionAttachSubsystem } from '../../../../../daemon/lib/runtime/mounts/session-attach.ts';
 import { SessionAttachError, type SessionAttachFailure } from '../../../../../daemon/lib/session/attach/index.ts';
-import { ATTACH_PANE, ATTACH_SOCKET_PATH, answer, attachSubsystem, ferretDirectory } from './processes-support.ts';
+import {
+  ATTACH_PANE,
+  ATTACH_SOCKET_PATH,
+  answer,
+  attachHandler,
+  attachSubsystem,
+  ferretDirectory,
+} from './processes-support.ts';
 
 /**
  * The HTTP shape of the attach proof.
@@ -76,7 +83,7 @@ describe('the ferret attach route', () => {
     const response = await attach(attachSubsystem(), '%2f');
 
     // Assert
-    should([response.status, response.code]).deepEqual([400, 'invalid_session_id']);
+    should([response.status, response.code]).deepEqual([400, 'invalid_ferret_id']);
   });
 
   it('should restate a transient pane refusal as a conflict the human can resolve', async () => {

@@ -51,6 +51,7 @@ const SessionProcessOutputAvailabilitySchema = z.strictObject({
   /** Set when `source` is `none`: why there is nothing to read, e.g. "Writes to the terminal — see Console". */
   reason: z.string().min(1).max(200).optional(),
 });
+export type SessionProcessOutputAvailability = z.infer<typeof SessionProcessOutputAvailabilitySchema>;
 
 /**
  * A process's identity: its pid and its start time (`ProcessIncarnation`: Linux start ticks, macOS epoch
@@ -60,7 +61,7 @@ const SessionProcessOutputAvailabilitySchema = z.strictObject({
 export const SessionProcessIdSchema = z.string().regex(/^[1-9][0-9]{0,9}\.[0-9]{1,20}$/u);
 
 /** The longest command line a list carries, in UTF-16 code units; a longer one is cut and says so. */
-const SESSION_PROCESS_COMMAND_MAX = 2_000;
+export const SESSION_PROCESS_COMMAND_MAX = 2_000;
 
 /** How an exited process ended, when anything recorded it. */
 const SessionProcessExitSchema = z.strictObject({
@@ -69,6 +70,7 @@ const SessionProcessExitSchema = z.strictObject({
   /** `true` when it failed (a non-zero code, or the harness marked the result an error). */
   failed: z.boolean(),
 });
+export type SessionProcessExit = z.infer<typeof SessionProcessExitSchema>;
 
 const SessionProcessSchema = z.strictObject({
   id: SessionProcessIdSchema,
@@ -117,7 +119,7 @@ export const SessionProcessListSchema = z.strictObject({
 export type SessionProcessList = z.infer<typeof SessionProcessListSchema>;
 
 /** The most text one output read returns, in bytes: the tail of a larger file. */
-const SESSION_PROCESS_OUTPUT_READ_MAX = 256 * 1024;
+export const SESSION_PROCESS_OUTPUT_READ_MAX = 256 * 1024;
 
 /**
  * One read of a process's output.
@@ -159,6 +161,19 @@ export const SessionProcessStopResultSchema = z.strictObject({
 });
 export type SessionProcessStopResult = z.infer<typeof SessionProcessStopResultSchema>;
 
+// ─── the attach proof and the Console (today's `protocol/src/lib/session.ts`) ──────────────────────────────────────
+
+export const SessionAttachTargetSchema = z.strictObject({
+  /** The private tmux server owned by the daemon that answered the request. */
+  socketPath: z.string().min(1).regex(/^\//u, 'the tmux socket path must be absolute'),
+  tmuxSession: z.string().min(1),
+  paneId: z.string().regex(/^%(?:0|[1-9][0-9]*)$/u),
+  pid: PositiveIntegerSchema.refine(value => value > 1, 'the pane pid must be greater than one'),
+  /** The pane process's start identity (`ProcessIncarnation`: Linux start ticks, macOS epoch seconds), which distinguishes a reused PID. */
+  processStartTicks: PositiveIntegerSchema,
+});
+export type SessionAttachTarget = z.infer<typeof SessionAttachTargetSchema>;
+
 /**
  * The most a single Console write may carry, in UTF-16 code units. A keystroke is one to a handful; a
  * paste is the large case, and a client splits anything longer into ordered writes rather than the
@@ -175,3 +190,4 @@ export const SessionConsoleInputRequestSchema = z.strictObject({
 export const SessionConsoleInputResultSchema = z.strictObject({
   written: PositiveIntegerSchema,
 });
+export type SessionConsoleInputResult = z.infer<typeof SessionConsoleInputResultSchema>;

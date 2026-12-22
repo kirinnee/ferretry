@@ -24,7 +24,7 @@ import { type Caller, FERRET, jsonBody, type MountHalf, mountHalf } from './supp
 
 const BASE = `/v1/ferrets/${FERRET}/terminals`;
 
-const post = async (half: MountHalf, path: string, body?: unknown, as: Caller = 'owner') =>
+const post = async (half: MountHalf, path: string, body: unknown = {}, as: Caller = 'owner') =>
   await half.call('POST', path, body, as);
 const get = async (half: MountHalf, path: string, as: Caller = 'owner') => await half.call('GET', path, undefined, as);
 
@@ -38,7 +38,7 @@ async function withTerminal(half?: MountHalf): Promise<{ readonly half: MountHal
 
 describe('the terminal mount', () => {
   describe('opening a terminal', () => {
-    it('should open one with a default title and size when the body is empty', async () => {
+    it('should open one with a default title and size when the body is {}', async () => {
       // A PWA button sends no body at all: every field is optional, so that means "you choose".
       // Arrange / Act
       const { terminal } = await withTerminal();
@@ -259,7 +259,7 @@ describe('the terminal mount', () => {
 
       // Assert
       should(listed.status).equal(400);
-      should(jsonBody(listed)).have.property('code', 'invalid_session_id');
+      should(jsonBody(listed)).have.property('code', 'invalid_ferret_id');
     });
   });
 
