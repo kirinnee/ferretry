@@ -15,7 +15,6 @@ import {
   parseMcpProjectSubject,
   type McpOAuthConnection,
   McpHarnessTrust,
-  McpLaunchNames,
   McpServerAdded,
   McpScreensChanged,
   type McpApi,
@@ -40,7 +39,7 @@ import { harnessFacts } from './features/harness-facts/index.ts';
 import { neutralMachine } from './features/neutral-launch/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
-import { withLaunchOmissions } from './lib/catalog/launch-omissions.ts';
+import { launchNames } from './features/launch-names/index.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
 import { McpCheckService, mcpCheckBaseEnvironment } from './lib/inventory/check.ts';
 import {
@@ -324,6 +323,7 @@ export default implementDaemon(manifest, {
           { ferret },
         ),
     });
+    const names = launchNames(ctx.hooks, screenBindings);
     const launch = new McpLaunchParts({
       tokenBindings,
       bindScreens: (ferret, bindings) => screenBindings.record(ferret, bindings),
@@ -340,14 +340,7 @@ export default implementDaemon(manifest, {
       mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
       mcpEnvVariables: harness => ferrets.harnessFacts(harness)?.mcp.envVariables === true,
       mcpAcp: harness => ferrets.harnessFacts(harness)?.mcp.acp === true,
-      reservedNames: async (harness, runtime) =>
-        new Set(
-          (
-            await Promise.all(
-              ctx.hooks.contributions(McpLaunchNames).map(({ item }) => item.reservedNames(harness, runtime)),
-            )
-          ).flatMap(names => [...names]),
-        ),
+      reservedNames: names.reserved,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
@@ -377,25 +370,7 @@ export default implementDaemon(manifest, {
         claudeCode,
         harnessTrust: () => ctx.hooks.contributions(McpHarnessTrust).map(contribution => contribution.item),
       }),
-      catalog: {
-        servers: async (ferret, harness) => {
-          const result = await catalog.servers(ferret, harness);
-          const reports = await Promise.all(
-            ctx.hooks
-              .contributions(McpLaunchNames)
-              .map(({ item }) =>
-                item.omittedNames === undefined ? new Set<string>() : item.omittedNames(ferret.harness, ferret.id),
-              ),
-          );
-          const names = reports.some(report => report === undefined)
-            ? undefined
-            : new Set(reports.flatMap(report => [...(report ?? [])]));
-          return {
-            ...result,
-            servers: await withLaunchOmissions(result.servers, names, name => screenBindings.identity(ferret.id, name)),
-          };
-        },
-      },
+      catalog: names.inventoryOver(catalog),
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),
       folders,

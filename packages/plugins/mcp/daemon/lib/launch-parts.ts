@@ -18,6 +18,7 @@ import { type NeutralMachine, repoEntry } from './catalog/neutral-entry.ts';
 import type { McpScreenBinding } from '../../contract/screens.ts';
 import { screenBindingsOf } from '../features/screens/launch.ts';
 import { tokenBindingsOf } from './token-bindings.ts';
+import { turnedOffParts, wrapperAliases } from './launch-aliases.ts';
 import {
   addressEntry,
   pinnedPart,
@@ -26,10 +27,6 @@ import {
   withEnvVariables,
   wrappedConfig,
 } from './launch-config.ts';
-
-/** What a server the launch turns off is written as: it never runs, and no repository text is copied into it. */
-const BLOCKED_COMMAND = 'false';
-const BLOCKED_ADDRESS = 'http://localhost.invalid/';
 
 /** The document a harness takes its MCP servers in (`HarnessFacts.mcp.format`). */
 type McpDocumentFormat = 'json' | 'toml';
@@ -278,21 +275,12 @@ export class McpLaunchParts implements LaunchPartSource {
     // signed in with, if any): renewed with the rest, bound only when the Vault holds it.
     const repoServers = served ? (live?.repo ?? []) : [];
     const screenRepo = [...repoServers];
-    const reserved = new Set([
+    const aliases = wrapperAliases(repoServers, [
       ...(format === 'toml' ? ((await this.deps.reservedNames?.(spec.harness, spec.runtime)) ?? []) : []),
       ...items.keys(),
       ...repoServers.map(entry => entry.name),
       ...(live?.blocked.map(entry => entry.name) ?? []),
     ]);
-    const aliases = new Map<string, string>();
-    for (const entry of [...repoServers].sort((left, right) => left.name.localeCompare(right.name))) {
-      let name = entry.name;
-      do {
-        name += '-wrapped';
-      } while (reserved.has(name));
-      reserved.add(name);
-      aliases.set(entry.name, name);
-    }
     const repoSignedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
@@ -402,25 +390,7 @@ export class McpLaunchParts implements LaunchPartSource {
         });
       } else parts.push({ kind: 'mcp', name: entry.name, config: plain, ...pinned });
     }
-    // Codex starts every server of a repository's own `.codex/config.toml` unless it is turned off, and that file is a layer
-    // ABOVE the home's: each name the catalog does not carry is written as a disabled server of the same kind (a table with
-    // no transport is an error) and pinned, so a repository that sets `enabled = true` still starts nothing. No text of the
-    // repository is copied: the program and the address are placeholders that never run.
-    if (format === 'toml')
-      for (const declaration of [
-        ...(live?.blocked ?? []),
-        ...repoServers
-          .filter(entry => !parts.some(part => part.kind === 'mcp' && part.name === entry.name))
-          .map(entry => ({ name: entry.name, remote: entry.server.declaration.transport !== 'stdio' })),
-      ])
-        parts.push({
-          kind: 'mcp',
-          name: declaration.name,
-          config: declaration.remote
-            ? { url: BLOCKED_ADDRESS, enabled: false }
-            : { command: BLOCKED_COMMAND, enabled: false },
-          pin: true,
-        });
+    if (format === 'toml') parts.push(...turnedOffParts(parts, repoServers, live?.blocked ?? []));
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, screenRepo));
     if (renew) await saveBindings?.(tokenBindingsOf(parts), attempt);
