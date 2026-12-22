@@ -47,11 +47,11 @@ const newDevice = async (): Promise<BrowserContext> => {
     deviceScaleFactor: 2,
     hasTouch: true,
     isMobile: true,
+    // No network: only the scene's own origin answers. Loopback goes straight to the scene; every other address runs into a proxy
+    // that nobody listens on (port 9). The old `context.route('**/*')` sent each of the page's ~2,800 module requests up to this
+    // process and back, which cost 0.4-1.5 s a page load. The first test proves both halves with a real fetch.
+    proxy: { server: 'http://127.0.0.1:9', bypass: '127.0.0.1,localhost' },
   });
-  // No network: only the scene's own origin answers.
-  await context.route('**/*', async route =>
-    new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-  );
   return context;
 };
 
@@ -133,6 +133,19 @@ describe('project setup, one device walked from a fresh open to the first ferret
     await opened(fresh);
     expect(pathOf(fresh), '(c) a device never shown project setup opens its machine').toBe(`/d/${MACHINE}`);
     expect(await fresh.locator('[data-flow-page], [data-flow-end]').count(), '(c) and is not in the flow').toBe(0);
+    // The no-network rule holds: the scene's own origin answers, any other address is refused.
+    const reach_ = async (url: string): Promise<boolean> =>
+      await fresh.evaluate(
+        async target =>
+          await fetch(target, { mode: 'no-cors', cache: 'no-store' }).then(
+            () => true,
+            () => false,
+          ),
+        url,
+      );
+    expect(await reach_(`${origin}/`), "the scene's own origin answers").toBe(true);
+    expect(await reach_('http://example.com/'), 'a foreign address by name is refused').toBe(false);
+    expect(await reach_('http://93.184.216.34/'), 'a foreign address by number is refused').toBe(false);
 
     await intoProjectSetup(fresh);
     expect(await fresh.locator('[data-first-ferret-prompt]').inputValue(), '(d) the first job is prefilled').toContain(
