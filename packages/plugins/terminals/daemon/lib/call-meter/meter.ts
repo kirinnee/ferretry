@@ -30,8 +30,6 @@ export interface MeterReads {
   look(root: Root): Promise<Look | undefined>;
   /** Epoch ms now, from the same clock that stamps a look. */
   clock(): number;
-  /** The main thread's wall time, told with every tick. */
-  sync(wall: number): void;
 }
 
 export interface MeterRow extends CallMeterRow {
@@ -46,6 +44,7 @@ interface Call {
   readonly start: number;
   readonly mode: Mode;
   end?: number;
+  startedAt?: number;
   done: boolean;
 }
 
@@ -82,20 +81,24 @@ export class Meter {
     const f = this.state(ferret);
     if (f?.calls.some(c => c.id === id) === true) return; // the same call heard twice
     const call: Call = { id, file, offset, start: at, mode, done: false };
-    const full = f !== undefined && f.calls.filter(c => !c.done).length >= LIMITS.openCalls;
-    if (f === undefined || f.root === undefined || full) {
-      this.dropped += full ? 1 : 0;
-      return this.finish(ferret, call, NOT_READ);
+    if (f === undefined || f.root === undefined) return this.finish(ferret, call, NOT_READ);
+    const open = f.calls.filter(c => !c.done);
+    const oldest = open.length >= LIMITS.openCalls ? open[0] : undefined;
+    if (oldest !== undefined) {
+      this.dropped++; // the oldest open call goes (counted): a call that never ended must not shut out the new ones
+      this.finish(ferret, oldest, NOT_READ);
     }
     f.calls.push(call);
     f.lastStart = this.reads.clock();
     await this.look(f);
   }
-  async end(ferret: string, id: string, at: number): Promise<void> {
+  /** `startedAt`: when Claude wrote that the command really began, if it did. */
+  async end(ferret: string, id: string, at: number, startedAt?: number): Promise<void> {
     const f = this.ferrets.get(ferret);
     const call = f?.calls.find(c => c.id === id);
     if (f === undefined || call === undefined || call.end !== undefined) return;
     call.end = at;
+    if (startedAt !== undefined) call.startedAt = startedAt;
     await this.look(f);
     this.settle(f);
   }
@@ -115,6 +118,11 @@ export class Meter {
   forget(ferret: string): void {
     for (const c of this.ferrets.get(ferret)?.calls ?? []) if (!c.done) this.finish(ferret, c, NOT_READ);
     this.ferrets.delete(ferret);
+  }
+  /** The ferret was removed: what it had open and what of it waits to be written are thrown away. */
+  discard(ferret: string): void {
+    this.ferrets.delete(ferret);
+    this.waiting = this.waiting.filter(r => r.ferret !== ferret);
   }
   drain(): MeterRow[] {
     return this.waiting.splice(0);

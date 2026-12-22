@@ -46,16 +46,36 @@ an edge can be about a second late. The pane's root process is the agent (`proce
    largest resident size of ONE process of that tree at one look: never a sum, because forked workers share pages and a
    sum would claim more than was used. Shared pages are inside that one process's number (an honest lower bound of what
    the command held), and no `smaps` is read.
-4. **A leader is a call's** when ALL hold, else the call is `shared` (or not measured): it began from 0.3 s before to 2 s
-   after the call's start, and **never after the call ended**; it is the only leader that began between the call's start
-   and its end (`other`); only one shell call of the ferret started within 2.3 s of it (`together`); and, for a plain
-   call, it was gone at the first look after the call ended (`running`) and **not clearly gone before the call ended** (a
-   leader last seen alive over half a second before the end was another command's: `other`). A call that asked for
-   the background (`run_in_background`, found by one fixed test of its text) is followed until gone. **Codex**
-   (`exec_command`, `shell`, `shell_command`, `local_shell`): its answer comes after the yield time (about 10 s) while the
-   command goes on, so the one leader of its window still alive at the call's end is **followed until gone**, as if
-   background; no answer text is read. **Codex's `exec`** (a script that runs commands): exactly one leader began
-   between its start and its end is that one (the window ends at the call's end); more than one is `shared`, `together`.
+4. **Claude: the record `call-started`.** Claude writes a line `call-started` (the tool call's id and a time) when a command really
+   begins: after hooks, permission and queueing, 5 to 30 ms before the command's own process. The Claude tail translator
+   keeps only that id and time (at most 64 open ones, the oldest goes; it is kept in the cursor, which still loads when
+   written before) and puts the time on the call's **tool-result** record as the optional field `startedAt`: **no new
+   record kind**, the stored tail log reads a row with and without it (an older reader ignores the field), and the
+   call's input never leaves the translator. The command's own leader is **the only leader that began from 50 ms before
+   to 150 ms after `startedAt`** (`START_W_MS`, measured: real starts sit within 0 to 100 ms, nothing at 100 to 150 ms).
+   Nothing else matters: not the call's end, not what ran beside it, not a subagent's build, not another shell call. Its total
+   is taken until it is gone, also when Claude moved the command to the background. Two leaders in the window: `shared`,
+   `other`. A leader inside the window of TWO started calls belongs to neither: `shared`, `together` (a call waits for a
+   neighbour that has not said yet). **No record: `none`, why null**: Claude does not document the record, so without it
+   there are no numbers, never wrong ones. Judged when the result comes.
+   **Codex** `exec_command`, `shell`, `shell_command`, `local_shell`: the leader that began from 0.3 s before to 2 s after the call's start;
+   its answer comes after the yield time (about 10 s) while the command goes on, so it is **followed until gone**. A stranger
+   that begins in that window can be taken for it (Codex ferrets normally have none). **Codex `exec`** (a script that
+   runs commands): exactly one leader began between its start and its end, was gone at the end AND was alive at the last
+   look 0.5 s before it; still alive is `shared`, `running`; more than one, `shared`, `together`. Not proven live.
+   No memory is taken from a process younger than 100 ms at a look (between fork and exec it shows its parent's pages):
+   a command seen only that young has `peakBytes` null.
+   **Why 150 ms (measured 2026-12-22, 10 minutes, 64 live Claude ferrets, numbers only).** Every leader that began from 1 s
+   before to 3 s after a `call-started`, by its start minus the record's time:
+
+   | delta (ms) | under -50 | -50 to 0 | 0 to 50 | 50 to 100 | 100 to 150 | 150 to 200 | 200 to 300 | 300 to 500 | 500 to 1,000 | 1,000 to 3,000 |
+   | ---------- | --------- | -------- | ------- | --------- | ---------- | ---------- | ---------- | ---------- | ------------ | -------------- |
+   | leaders    | 62        | 11       | 219     | 7         | 0          | 1          | 40         | 44         | 14           | 58             |
+
+   The command's own start is the cluster at 0 to 100 ms; nothing lies in 100 to 150 ms, and what lies behind it is strangers and
+   hooks. For calls with no other heard call within 2 s and exactly one leader near, the delta was p50 10 ms, p90 57 ms (the
+   tail beyond is a stranger taken for a command too short to be seen). The clock for this was the reader's own `Date.now()`.
+
 5. **A row is written only when the looks cover at least 80% of the command's run**; else `none`, `short`. No look
    between the start and the end, or no leader found for a call that ran over 3 s, is `none` with `why` null (not
    measured), not `short`. Short calls have no number, and say why.
@@ -65,7 +85,7 @@ an edge can be about a second late. The pane's root process is the agent (`proce
 ## Never read
 
 A command line, a path, a process name, an environment, a file descriptor or the call's text. The look opens `stat`,
-`statm`, `task/*/children` and `/proc/uptime` and nothing else, and skips the name in `stat` by position. The main thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one word: how its command is found (`plain`, `background`, `codex`, `script`), chosen from the tool's name, which is compared with a closed list and dropped, and, for the background, one fixed test of the call's text that is never kept). A row is numbers and one word; the file is owner-only (`0600`).
+`statm`, `task/*/children` and `/proc/uptime` and nothing else, and skips the name in `stat` by position. The main thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one word: how its command is found (`stamped`, `codex`, `script`), chosen from the tool's name, which is compared with a closed list and dropped, and, from Claude, the one time `startedAt`. The call's text is never read. A row is numbers and one word; the file is owner-only (`0600`).
 
 ## Limits
 
@@ -80,7 +100,7 @@ A command line, a path, a process name, an environment, a file descriptor or the
 | Removed ferrets                             | their rows go in steps of 5,000 when one is removed while the worker runs. If the worker was down, the numbers of a removed ferret may stay up to the 30 days. Archived ferrets keep their rows |
 | A relaunch                                  | a new pane process closes the old one's open calls as `none`                                                                                                                                    |
 | A call with no result                       | leaves the main thread's table after 6 hours or at a relaunch; when 64 are open the OLDEST goes (counted, one log line an hour: never silent)                                                   |
-| Clock                                       | the main thread sends its wall time with every tick; between ticks the worker adds the monotonic difference, and the next tick corrects it after a suspend                                      |
+| Clock                                       | the reader stamps each look with `Date.now()` beside the uptime read: the same clock that stamps Claude's own records, corrected by itself after a suspend                                      |
 | A start heard late                          | a call heard over 3 s after its own time is a replay and is dropped; a call is one row (`ferret`, `file`, `offset` are unique, a second insert is ignored)                                      |
 | The file                                    | a change of its format (`CallMeterStore.format`) wipes the rows: it is a cache                                                                                                                  |
 
@@ -93,6 +113,7 @@ A command line, a path, a process name, an environment, a file descriptor or the
   is inside its number; one in the agent's own session is not a leader and is not counted.
 - **A call beside another is `shared`**, never split by guess: a subagent's command beginning in its window or a
   parallel call within 2 s is `other` or `together`.
+- **A command no look ever saw** (too short, or refused) while a stranger began in the same 150 ms window (a PostToolUse hook, a subagent's command, a Monitor) can be taken for it: its call gets the stranger's number. The property test counts these as `gap` and never hides them (10 to 16 in 1,000 seeded machines; 0 wrong numbers for a command a look saw).
 - **Codex's `exec` is not proven live**: its rule is tested on made-up machines only.
 - **ACP ferrets are not measured.**
 - The port does **not check who asks**: the caller must apply the ferret-access rule (`mayTouch`) first.

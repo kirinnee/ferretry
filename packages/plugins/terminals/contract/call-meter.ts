@@ -29,7 +29,7 @@ export interface CallMeterRow {
 
 export interface CallMeterApi {
   /**
-   * The rows of the calls in transcript file `file` of `ferret`, oldest offset first. Total: it never throws. It does NOT
+   * The rows of the calls in transcript file `file` of `ferret`, oldest offset first. `file` is the tail record's `source.identity` (the 16-character id the tail feed gives a transcript file), NOT the conversation reader's token for it. Total: it never throws. It does NOT
    * check who asks: the caller must apply the ferret-access rule (`mayTouch`) before it answers anyone.
    */
   rows(ferret: string, file: string): Promise<readonly CallMeterRow[]>;

@@ -335,7 +335,7 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       pkg: 'terminals',
       folder: 'daemon/adapters/call-meter/proc-reads.ts',
       reason:
-        "the call meter's own worker thread reads a few dozen tiny /proc files per look (stat, statm, task children, uptime) with blocking reads, never the daemon's loop: a ferret's process tree is not a declared root or a state file, no kernel port reads it for a worker, and blocking reads measured 4x cheaper in CPU than the async API; it opens no other /proc file (no cmdline, environ, exe, cwd or fd) and keeps no name",
+        "the call meter's own worker thread reads a few dozen tiny /proc files per look (stat, statm, task children, uptime) with blocking reads, never the daemon's loop: a ferret's process tree is not a declared root or a state file, no kernel port reads it for a worker, and blocking reads measured 4x cheaper in CPU than the async API; it stamps each look with Date.now() beside the uptime read, the same clock as the transcript's own times; it opens no other /proc file (no cmdline, environ, exe, cwd or fd) and keeps no name",
     },
     {
       pkg: 'terminals',

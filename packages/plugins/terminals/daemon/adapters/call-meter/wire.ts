@@ -14,9 +14,15 @@ export type ToMeter =
       readonly at: number;
       readonly mode: Mode;
     }
-  | { readonly t: 'end'; readonly ferret: string; readonly id: string; readonly at: number }
-  /** `now`: the main thread's wall time; the worker's clock is set from it. */
-  | { readonly t: 'tick'; readonly shed: boolean; readonly now: number }
+  /** `startedAt`: when Claude wrote that the command really began (Claude only). */
+  | {
+      readonly t: 'end';
+      readonly ferret: string;
+      readonly id: string;
+      readonly at: number;
+      readonly startedAt?: number;
+    }
+  | { readonly t: 'tick'; readonly shed: boolean }
   /** The ferret stopped (its open calls are written as not measured); `gone`: it was removed, so its rows go too. */
   | { readonly t: 'ended'; readonly ferret: string; readonly gone: boolean }
   | { readonly t: 'rows'; readonly req: number; readonly ferret: string; readonly file: string };

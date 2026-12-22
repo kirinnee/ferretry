@@ -16,14 +16,15 @@ async function call(script: string) {
   const meter = new Meter(reads);
   meter.setRoot('f', root);
   const at = reads.clock();
-  await meter.start('f', 'c', 'd'.repeat(16), 1, at, 'plain');
+  await meter.start('f', 'c', 'd'.repeat(16), 1, at, 'stamped');
   const child = Bun.spawn([process.execPath, '-e', script], { detached: true, stdout: 'pipe', stderr: 'ignore' });
+  const startedAt = reads.clock(); // what Claude's call-started would say: the moment the command began
   const out = new Response(child.stdout).text();
   while (child.exitCode === null) {
     await Bun.sleep(250);
     await meter.tick(false);
   }
-  await meter.end('f', 'c', reads.clock());
+  await meter.end('f', 'c', reads.clock(), startedAt);
   await Bun.sleep(1200);
   await meter.tick(false);
   const [row] = meter.drain();

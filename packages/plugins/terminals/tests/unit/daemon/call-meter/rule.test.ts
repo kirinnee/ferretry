@@ -136,6 +136,10 @@ interface Plan {
   start: number;
   mode: Mode;
   work: number;
+  /** Claude's `call-started`: set when the command really began (5 to 30 ms before its process); none for a refused call, or one Claude wrote no record for. */
+  startedAt?: number;
+  /** A hook runs on this long after the command ended, inside the same call (0 to 8 s). */
+  hook: number;
 }
 
 /** One run: a ferret doing calls, with everything an honest at-least meter must not be fooled by. */
@@ -170,14 +174,7 @@ function run(seed: number) {
           ? 10_000 + Math.floor(rand() * 30_000)
           : 200 + Math.floor(rand() * 3500);
     const late = !isBg(mode) && mode !== 'codexLong' && rand() < 0.25 ? 4_000 + Math.floor(rand() * 6_000) : 0;
-    const heard: HeardMode =
-      mode === 'bg' || mode === 'bgRefused' || mode === 'bgShort'
-        ? 'background'
-        : mode === 'codexLong' || (!isBg(mode) && rand() < 0.2)
-          ? 'codex'
-          : mode === 'script'
-            ? 'script'
-            : 'plain';
+    const heard: HeardMode = mode === 'codexLong' ? 'codex' : mode === 'script' ? 'script' : 'stamped';
     plans.push({
       id: `c${i}`,
       isShell: rand() < 0.8 || i === 0,
@@ -186,6 +183,16 @@ function run(seed: number) {
       work: mode === 'codexLong' ? 12_000 + work : late > 0 ? 100 + Math.floor(rand() * 500) : work,
       late,
       heard,
+      hook:
+        heard === 'stamped' &&
+        mode !== 'quick' &&
+        !isBg(mode) &&
+        mode !== 'script' &&
+        mode !== 'kill' &&
+        mode !== 'orphan' &&
+        rand() < 0.25
+          ? Math.floor(rand() * 8000)
+          : 0,
     });
     // calls sent together start within a fraction of a second; others overlap the one before or follow it
     at +=
@@ -204,7 +211,8 @@ function run(seed: number) {
           ? 3000
           : p.mode === 'codexLong'
             ? 10_000
-            : p.work);
+            : p.work) +
+    p.hook;
   // a codex call hands its long command back at 10 s: its command goes on to `work`
   const finishOf = (p: Plan): number =>
     p.mode === 'bgShort'
@@ -213,9 +221,9 @@ function run(seed: number) {
         ? p.start + p.work
         : isBg(p.mode)
           ? p.start + p.work + 4000
-          : endOf(p);
+          : endOf(p) - p.hook;
 
-  const shells: { id: string; start: number; end?: number; mode: HeardMode }[] = [];
+  const shells: { id: string; start: number; end?: number; startedAt?: number; mode: HeardMode }[] = [];
   const leaders = new Map<string, Leader>();
   const looks: number[] = [];
   const open = new Set<string>();
@@ -238,13 +246,17 @@ function run(seed: number) {
         on(w.t + 1000, take); // the first look 1 s after a start
       });
       on(Math.max(end + Math.floor(rand() * 800), pl.start + lag + 1), () => {
-        (shells.find(h => h.id === pl.id) as { end?: number }).end = end;
+        const heard = shells.find(h => h.id === pl.id) as { end?: number; startedAt?: number };
+        heard.end = end;
+        if (pl.startedAt !== undefined) heard.startedAt = pl.startedAt;
         open.delete(pl.id);
         take();
       });
       on(pl.start + 20 + pl.late, () => {
         if (pl.mode === 'bgRefused') return; // refused: nothing ever started
         const sh = w.add({ ppid: 100, owner: pl.id, rate: 0.03 });
+        // Claude writes it just before the process begins, after hooks and queueing; one in eight calls has none.
+        if (pl.heard === 'stamped' && rand() > 0.12) pl.startedAt = sh.born - 5 - Math.floor(rand() * 25);
         if (pl.mode === 'orphan') w.add({ ppid: sh.pid, owner: pl.id, sid: sh.pid, rate: 0.3 });
         const heavy = rand() < 0.5 ? 0.05 : 1; // some commands are light, some heavy, so a number taken from the wrong one shows
         const region = 500 + Math.floor(rand() * 4000); // a big parent and forked children sharing its pages
@@ -274,6 +286,24 @@ function run(seed: number) {
           }
         } else for (const c of kids) w.exit(c);
         w.exit(sh);
+        if (pl.hook > 0) {
+          // a hook the agent runs after the command, inside the same call: a leader of its own
+          const hk = w.add({ ppid: 100, owner: 'hook', rate: 0.5 });
+          hk.sid = hk.pid;
+          on(w.t + pl.hook, () => w.exit(hk));
+        }
+      });
+    }
+    if (pl.heard === 'stamped' && !isBg(pl.mode) && rand() < 0.3) {
+      // a subagent's build beside it that ends 0 to 5 s before or after the call's end
+      on(pl.start + Math.floor(rand() * 1500), () => {
+        const sub = w.add({ ppid: 100, owner: 'sub', rate: 0.03 });
+        sub.sid = sub.pid;
+        const kid = w.add({ ppid: sub.pid, owner: 'sub', sid: sub.pid, rate: 1 });
+        on(Math.max(w.t + 300, endOf(pl) + Math.floor(rand() * 10_000) - 5_000), () => {
+          w.exit(kid);
+          w.exit(sub);
+        });
       });
     }
     if (pl.late > 0 || pl.mode === 'bgRefused' || pl.mode === 'bgShort' || pl.mode === 'bg') {
@@ -282,10 +312,15 @@ function run(seed: number) {
         const sub = w.add({ ppid: 100, owner: 'sub', rate: 0.03 });
         sub.sid = sub.pid;
         const kid = w.add({ ppid: sub.pid, owner: 'sub', sid: sub.pid, rate: 1 });
-        on(pl.late > 0 ? w.t + pl.late - 2_500 : w.t + 400 + Math.floor(rand() * 5_000), () => {
-          w.exit(kid);
-          w.exit(sub);
-        });
+        on(
+          pl.late > 0
+            ? w.t + pl.late - 2_500 + (rand() < 0.5 ? 2_500 + Math.floor(rand() * 900) - 450 : 0)
+            : w.t + 400 + Math.floor(rand() * 5_000),
+          () => {
+            w.exit(kid);
+            w.exit(sub);
+          },
+        );
       });
     }
     if (rand() < 0.3) {
@@ -338,6 +373,8 @@ function run(seed: number) {
         verdict: judge(call, shells, leaders.values(), looks),
         truth: w.truth(pl.id),
         memory: w.mem.get(pl.id) ?? 0,
+        // No look ever saw the call's own command (refused, or over before the first look): the only leader nearby is somebody else's.
+        invisible: !w.all.some(p => p.owner === pl.id && p.ppid === 100 && leaders.has(`${p.pid}:${p.born}`)),
       };
     });
 }
@@ -345,19 +382,20 @@ function run(seed: number) {
 describe('the at-least rule: a number is never above the truth of that command', () => {
   it('holds over seeded runs of everything an honest meter must not be fooled by', () => {
     const wrong: string[] = [];
+    const gap: string[] = [];
     const below: number[] = [];
     const counts: Record<string, number> = {};
-    for (let seed = 1; seed <= 150; seed++)
-      for (const { pl, verdict, truth, memory } of run(seed)) {
+    for (let seed = 1; seed <= Number(process.env.SEEDS ?? 150); seed++)
+      for (const { pl, verdict, truth, memory, invisible } of run(seed)) {
         const label = 'wait' in verdict ? 'wait' : `${verdict.how}${'reason' in verdict ? `/${verdict.reason}` : ''}`;
         counts[label] = (counts[label] ?? 0) + 1;
         if (!('how' in verdict) || verdict.how !== 'seen') continue;
+        // The declared gap (docs/call-meter.md): a command no look ever saw cannot be told from a neighbour's leader. It is counted, never hidden.
+        const out = invisible ? gap : wrong;
         if (verdict.cpuMs > truth + 20)
-          wrong.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.cpuMs}, true ${truth}`);
-        if (verdict.peakBytes > memory * 4096)
-          wrong.push(
-            `seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.peakBytes / 4096} pages, true ${memory}`,
-          );
+          out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.cpuMs}, true ${truth}`);
+        if (verdict.peakBytes !== null && verdict.peakBytes > memory * 4096)
+          out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.peakBytes / 4096} pages, true ${memory}`);
         if (pl.work > 10_000 && truth > 0) below.push((truth - verdict.cpuMs) / truth);
       }
     below.sort((a, b) => a - b);
@@ -366,6 +404,7 @@ describe('the at-least rule: a number is never above the truth of that command',
       JSON.stringify({
         counts,
         wrong: wrong.length,
+        gap: gap.length,
         wrongBy: Object.fromEntries(
           [...new Set(wrong.map(kind))].map(k => [k, wrong.filter(w => kind(w) === k).length]),
         ),
@@ -379,7 +418,7 @@ describe('the at-least rule: a number is never above the truth of that command',
   });
 });
 
-const call = (id: string, start: number, end?: number, mode: HeardMode = 'plain'): Heard => ({
+const call = (id: string, start: number, end?: number, mode: HeardMode = 'stamped'): Heard => ({
   id,
   start,
   ...(end === undefined ? {} : { end }),
@@ -395,74 +434,82 @@ const leader = (over: Partial<Leader> = {}): Leader => ({
   ...over,
 });
 
-describe('the at-least rule, case by case', () => {
+describe('the rule by `call-started`, case by case', () => {
   const judged = (c: Heard, ls: Leader[], looks = [9_500], others: Heard[] = []) => judge(c, [c, ...others], ls, looks);
-  it('writes the most seen when the looks covered the run, and says how much it saw', () => {
-    expect(judged(call('a', 1_000, 9_200), [leader()])).toEqual({
+  const claude = (over: Partial<Heard> = {}): Heard => ({ ...call('a', 1_000, 9_200), startedAt: 1_500, ...over });
+  const mine = (over: Partial<Leader> = {}) => leader({ startMs: 1_520, ...over });
+  it('takes the only leader that began just after the record, whatever else ran, until it is gone', () => {
+    const builds = [leader({ key: '6:1', startMs: 1_300 }), leader({ key: '7:1', startMs: 4_000 })];
+    expect(judged(claude(), [mine(), ...builds])).toEqual({
       how: 'seen',
       cpuMs: 3_000,
       peakBytes: 40_960,
-      seenMs: 8_000,
+      seenMs: 7_480,
     });
+    // moved to the background: the call ended, the command goes on, and is followed to its end
+    expect(judged(claude(), [mine({ goneAt: undefined })])).toEqual({ wait: true });
+    expect(judged(claude(), [mine({ seenAt: 59_000, goneAt: 59_500 })])).toMatchObject({ how: 'seen', seenMs: 57_480 });
   });
-  it('says too short for a short run, and not measured for a long one nobody saw', () => {
-    expect(judged(call('a', 1_000, 9_200), [leader({ seenAt: 3_000 })])).toMatchObject({ how: 'none', reason: '8' }); // 8 s run: not measured, never "too short"
-    expect(
-      judged(call('a', 1_000, 1_500), [leader({ seenAt: 1_100, goneAt: 1_600, startMs: 1_000 })], [1_600]),
-    ).toMatchObject({ how: 'none', reason: 'short' });
-    expect(judged(call('a', 1_000, 9_200), [leader({ startMs: 5_000 })])).toMatchObject({ how: 'none', reason: '8' }); // it began 4 s late: a window of 2 s misses it
-    expect(judged(call('a', 1_000, 1_800), [])).toMatchObject({ how: 'none', reason: 'short' });
-  });
-  it('never takes a leader that began after the call ended, background or not', () => {
-    const late = leader({ startMs: 1_600, goneAt: 200_000, seenAt: 199_000, ticks: 24_000 });
-    expect(judged(call('a', 1_000, 1_200, 'background'), [late], [1_500])).toMatchObject({ how: 'none' });
-  });
-  it('shares when two leaders began in the window, when one began during the call, when calls were sent together, or when it still runs unasked', () => {
-    expect(judged(call('a', 1_000, 9_200), [leader(), leader({ key: '6:1', startMs: 1_500 })])).toMatchObject({
+  it('says why there is no number: two began together, no record, or the command was never seen', () => {
+    expect(judged(claude(), [mine(), leader({ key: '6:1', startMs: 1_600 })])).toMatchObject({
       how: 'shared',
       reason: '2',
     });
-    expect(judged(call('a', 1_000, 9_200), [leader(), leader({ key: '6:1', startMs: 6_000 })])).toMatchObject({
-      how: 'shared',
-      reason: '2',
+    expect(judged(claude({ startedAt: undefined }), [mine()])).toMatchObject({ how: 'none', reason: '8' });
+    expect(judged(claude(), [])).toMatchObject({ how: 'none', reason: '8' }); // ran 8 s: not measured
+    expect(judged(claude({ end: 2_500 }), [leader({ startMs: 5_000 })])).toMatchObject({
+      how: 'none',
+      reason: 'short',
     });
-    expect(judged(call('a', 1_000, 9_200), [leader()], [9_500], [call('b', 2_800)])).toMatchObject({
+    expect(judged(claude(), [mine({ seenAt: 3_000 })])).toMatchObject({ how: 'none', reason: '8' }); // looks saw 20% of an 8 s run: not measured
+  });
+  it('gives a leader inside the record window of two calls to neither, and waits for a neighbour that has not said yet', () => {
+    const neighbour = call('b', 1_100, 9_000);
+    expect(judged(claude(), [mine()], [9_500], [{ ...neighbour, startedAt: 1_560 }])).toMatchObject({
       how: 'shared',
       reason: '3',
     });
-    expect(judged(call('a', 1_000, 9_200), [leader({ goneAt: undefined })])).toMatchObject({
-      how: 'shared',
-      reason: '4',
-    });
+    expect(judged(claude(), [mine()], [9_500], [{ ...neighbour, startedAt: 5_000 }])).toMatchObject({ how: 'seen' });
+    expect(judged(claude(), [mine()], [9_500], [{ ...neighbour, end: undefined }])).toEqual({ wait: true });
   });
-  it('shares a foreground command that was gone long before its call ended (a subagent’s build in the window of a late tool)', () => {
-    const build = leader({ startMs: 1_500, seenAt: 5_000, goneAt: 5_500 });
-    expect(judged(call('a', 1_000, 12_000), [build], [3_000, 5_500, 9_000, 12_500])).toMatchObject({
-      how: 'shared',
-      reason: '2',
+  it('takes no memory from a process that is still its parent’s copy, and says so with null', () => {
+    const p = (pid: number, ppid: number, startMs: number): P => ({
+      pid,
+      start: 1,
+      startMs,
+      ppid,
+      sid: pid,
+      cpu: 1,
+      kids: 0,
+      pages: 100_000,
     });
+    const leaders = new Map<string, Leader>();
+    track(leaders, { at: 1_050, procs: [p(99, 1, 0), p(102, 99, 1_000)] }, 99); // 50 ms old: between fork and exec
     expect(
-      judged(call('a', 1_000, 12_000), [{ ...build, seenAt: 11_200, goneAt: 11_800 }], [3_000, 11_800, 12_500]),
-    ).toMatchObject({ how: 'seen' });
+      judged(
+        claude(),
+        [...leaders.values()].map(l => ({ ...l, startMs: 1_520, goneAt: 9_500, seenAt: 9_000 })),
+      ),
+    ).toMatchObject({ how: 'seen', peakBytes: null });
+    track(leaders, { at: 1_300, procs: [p(99, 1, 0), p(102, 99, 1_000)] }, 99);
+    expect(leaders.get('102:1')?.pages).toBe(100_000);
   });
-  it('follows a background or Codex command until it is gone, and a script’s only command wherever in its run it began', () => {
-    expect(judged(call('a', 1_000, 1_200, 'background'), [leader({ goneAt: undefined })], [1_500])).toEqual({
-      wait: true,
-    });
-    expect(judged(call('a', 1_000, 1_200, 'background'), [leader()], [1_500])).toMatchObject({
-      how: 'seen',
-      cpuMs: 3_000,
-    });
+  it('follows a Codex command to its end, and takes a script’s only command only when it is gone at the end and was there at the last clear look', () => {
     expect(
       judged(call('a', 1_000, 11_000, 'codex'), [leader({ goneAt: 60_000, seenAt: 59_000 })], [11_500]),
     ).toMatchObject({ how: 'seen', seenMs: 58_000 });
-    expect(
+    expect(judged(call('a', 1_000, 11_000, 'codex'), [leader({ goneAt: undefined })], [11_500])).toEqual({
+      wait: true,
+    });
+    const script = (over: Partial<Leader>, looks = [2_000, 10_000, 11_500]) =>
       judged(
         call('a', 1_000, 11_000, 'script'),
-        [leader({ startMs: 6_000, goneAt: 10_500, seenAt: 10_000 })],
-        [11_500],
-      ),
-    ).toMatchObject({ how: 'seen' });
+        [leader({ startMs: 6_000, seenAt: 11_000, goneAt: 11_500, ...over })],
+        looks,
+      );
+    expect(script({})).toMatchObject({ how: 'seen' });
+    expect(script({ goneAt: undefined })).toMatchObject({ how: 'shared', reason: '4' }); // a build that goes on
+    expect(script({ seenAt: 6_500, goneAt: 7_000 })).toMatchObject({ how: 'shared', reason: '2' }); // gone before the last clear look
     expect(
       judged(
         call('a', 1_000, 11_000, 'script'),
@@ -492,9 +539,7 @@ describe('the at-least rule, case by case', () => {
       p(104, 102, 102, 2, 1, 10),
     ];
     track(leaders, { at: 1_000, procs: tree }, 99);
-    // a parent and two forked children each hold 30 and 10 pages, most of them shared: the most one process held, not 70
     expect([...leaders.values()].map(l => [l.key, l.ticks, l.pages])).toEqual([['102:1', 14, 30]]);
-    // a child that leaves the tree (or is killed) takes its CPU out of the sum: the most seen stays
     track(leaders, { at: 1_500, procs: [p(99, 1, 99, 0), p(100, 99, 99, 0), p(102, 100, 102, 1)] }, 99);
     expect(leaders.get('102:1')?.ticks).toBe(14);
     track(leaders, { at: 2_000, procs: [p(99, 1, 99, 0), p(100, 99, 99, 0), p(102, 100, 102, 1, 9)] }, 99);

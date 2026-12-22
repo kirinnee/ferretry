@@ -35,24 +35,36 @@ export interface Leader {
   /** The first look that did not see it. */
   goneAt?: number;
 }
-/** How a call's command is found: `plain` and `background` (Claude's Bash, the flag says which) and `codex` (hands a long command back: followed if still alive at the end) have a window of 2 s; a `script` (Codex's `exec`) runs several commands: its window is its whole run. */
-export type Mode = 'plain' | 'background' | 'codex' | 'script';
+/**
+ * How a call's command is found. `stamped`: Claude wrote when the command really began (`startedAt`, after hooks, permission and
+ * queueing), so its own leader is the only one that began just after it; `codex` (Codex's shell tools, which hand a long command
+ * back): a window of 2 s from the call's start, followed until gone; `script` (Codex's `exec`): a script of commands, its
+ * window is its whole run.
+ */
+export type Mode = 'stamped' | 'codex' | 'script';
 export interface Heard {
   readonly id: string;
   readonly start: number;
   readonly end?: number;
+  /** Claude only: when the command really began (its `call-started`), as Claude wrote it. No time: no number. */
+  readonly startedAt?: number;
   readonly mode: Mode;
 }
 export type Verdict =
   | { readonly wait: true }
-  | { readonly how: 'seen'; readonly cpuMs: number; readonly peakBytes: number; readonly seenMs: number }
+  | { readonly how: 'seen'; readonly cpuMs: number; readonly peakBytes: number | null; readonly seenMs: number }
   | { readonly how: 'shared'; readonly reason: '2' | '3' | '4' }
   | { readonly how: 'none'; readonly reason: 'short' | '8' };
 
 const BEFORE_MS = 300;
 const AFTER_MS = 2_000;
+/** Claude's command began from this far before to {@link START_W_MS} after its `call-started`. */
+const START_BEFORE_MS = 50;
+const START_W_MS = 150;
 /** A foreground command must still have been there at a look this far before its call's end. */
 const CLEAR_MS = 500;
+/** A process younger than this at a look still shows its parent's memory (between fork and exec): no memory is taken from it. */
+const YOUNG_MS = 100;
 /** A command that ran longer than this and was not seen is not measured (never "too short"). */
 const SHORT_MS = 3_000;
 const COVER = 0.8;
@@ -80,7 +92,7 @@ export function track(leaders: Map<string, Leader>, look: Look, root: number): v
     while (queue.length > 0) {
       const p = queue.shift() as P;
       ticks += p.cpu + p.kids;
-      pages = Math.max(pages, p.pages);
+      if (look.at - p.startMs >= YOUNG_MS) pages = Math.max(pages, p.pages);
       queue.push(...(kids.get(p.pid) ?? []));
     }
     const rec = leaders.get(key(top)) ?? { key: key(top), startMs: top.startMs, seenAt: look.at, ticks: 0, pages: 0 };
@@ -102,12 +114,12 @@ export function judge(
 ): Verdict {
   const { end, mode } = call;
   if (end === undefined) return { how: 'none', reason: '8' };
-  // Never a leader that began after the call ended; a script's window is its whole run, any other call's is 2 s.
-  const to = mode === 'script' ? end : Math.min(call.start + AFTER_MS, end);
   const all = [...leaders];
+  if (mode === 'stamped') return judgeClaude(call, end, shells, all);
+  // Codex: the leaders that began in the window; a script's window is its whole run.
+  const to = mode === 'script' ? end : Math.min(call.start + AFTER_MS, end);
   const mine = all.filter(l => l.startMs >= call.start - BEFORE_MS && l.startMs <= to);
   if (mine.length === 0) return unseen(end - call.start);
-  // Another leader that began while the call ran is somebody else's work beside it.
   if (mine.length > 1 || all.some(l => l.startMs > to && l.startMs <= end))
     return shared(mode === 'script' ? '3' : '2');
   if (shells.some(o => o.id !== call.id && Math.abs(o.start - call.start) <= AFTER_MS + BEFORE_MS)) return shared('3');
@@ -115,15 +127,49 @@ export function judge(
   const after = looks.find(at => at >= end);
   if (after === undefined) return { wait: true };
   const gone = leader.goneAt !== undefined && leader.goneAt <= after;
-  if (!gone && mode === 'plain') return shared('4'); // still there: somebody else's
-  if (leader.goneAt === undefined) return { wait: true }; // followed until it is gone
-  if (gone && mode !== 'background') {
-    // A foreground command was still there at the last look clearly before the call's end: one gone by then is not its.
+  if (mode === 'script') {
+    // A script's only command must be gone at the end and have been there at the last clear look: a neighbour's long build is neither.
+    if (!gone) return shared('4');
     const clear = looks.filter(at => at <= end - CLEAR_MS).at(-1);
-    if (clear !== undefined && leader.goneAt <= clear) return shared('2');
+    if (clear === undefined || leader.startMs > clear || (leader.goneAt as number) <= clear) return shared('2');
+    return counted(leader, end);
   }
-  const until = gone && mode !== 'background' ? end : leader.goneAt;
+  if (leader.goneAt === undefined) return { wait: true }; // Codex's command goes on past its call: followed until gone
+  return counted(leader, gone ? end : leader.goneAt);
+}
+
+/**
+ * Claude wrote when the command began: its own leader is the only one that began from 50 ms before to {@link START_W_MS} after.
+ * Nothing else matters (not the call's end, not what ran beside it); its total is taken until it is gone, also when Claude
+ * moved it to the background. No record: no number.
+ */
+function judgeClaude(call: Heard, end: number, shells: readonly Heard[], all: readonly Leader[]): Verdict {
+  const at = call.startedAt;
+  if (at === undefined) return { how: 'none', reason: '8' };
+  const inW = (l: Leader, from: number): boolean =>
+    l.startMs >= from - START_BEFORE_MS && l.startMs <= from + START_W_MS;
+  const mine = all.filter(l => inW(l, at));
+  if (mine.length === 0) return unseen(end - call.start);
+  if (mine.length > 1) return shared('2');
+  const leader = mine[0] as Leader;
+  // A call heard beside this one that has not said when it began yet may own the same leader: wait for it.
+  const beside = shells.filter(
+    o => o.id !== call.id && o.mode === 'stamped' && Math.abs(o.start - call.start) <= AFTER_MS + BEFORE_MS,
+  );
+  if (beside.some(o => o.startedAt === undefined && o.end === undefined)) return { wait: true };
+  if (beside.some(o => o.startedAt !== undefined && inW(leader, o.startedAt))) return shared('3');
+  if (leader.goneAt === undefined) return { wait: true }; // followed until it is gone, never judged by the call's end
+  return counted(leader, leader.goneAt);
+}
+
+/** The numbers of a leader the looks covered at least 80% of until `until`, else too short. */
+function counted(leader: Leader, until: number): Verdict {
   const seenMs = leader.seenAt - leader.startMs;
   if (seenMs < COVER * (until - leader.startMs)) return unseen(until - leader.startMs);
-  return { how: 'seen', cpuMs: leader.ticks * TICK_MS, peakBytes: leader.pages * PAGE_BYTES, seenMs };
+  return {
+    how: 'seen',
+    cpuMs: leader.ticks * TICK_MS,
+    peakBytes: leader.pages === 0 ? null : leader.pages * PAGE_BYTES,
+    seenMs,
+  };
 }
