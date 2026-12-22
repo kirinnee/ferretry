@@ -17,7 +17,13 @@ const document = {
   },
 };
 async function world(
-  options: { refuseSave?: boolean; refuseDelete?: boolean; listFailure?: boolean; pending?: boolean } = {},
+  options: {
+    refuseSave?: boolean;
+    refuseDelete?: boolean;
+    listFailure?: boolean;
+    pending?: boolean;
+    recipes?: readonly { name: string; origin: string }[];
+  } = {},
 ) {
   const order: string[] = [];
   const recorded = recordingClient((route, init) => {
@@ -34,7 +40,9 @@ async function world(
             everyTerminal: true,
           },
         ],
-        references: [{ name: PASS, origin: 'vault.yaml secretEnvironment.PROXY_PASSWORD', resolved: true }],
+        references: (options.recipes ?? [{ name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_PASSWORD' }]).map(
+          one => ({ ...one, resolved: true }),
+        ),
       };
     }
     if (route === 'DELETE /v1/secrets/:name') {
@@ -76,7 +84,6 @@ test('removal offers an unchecked owner delete with exact names and owner-list u
     expect(words).toContain(USER);
     expect(words).toContain(PASS);
     expect(words).toContain('In every terminal');
-    expect(words).toContain('secretEnvironment.PROXY_PASSWORD');
     await click(w.view.container.ownerDocument.querySelector('[data-proxy-remove-confirm]'), 'confirm removal');
     expect(w.order).toEqual(['remove-proxy']);
   } finally {
@@ -151,6 +158,55 @@ test('a held pool removal does not delete the sign-in', async () => {
     await click(w.view.container.ownerDocument.querySelector('[data-proxy-remove-sign-in]'), 'also delete');
     await click(w.view.container.ownerDocument.querySelector('[data-proxy-remove-confirm]'), 'remove');
     expect(w.order).toEqual(['remove-proxy']);
+  } finally {
+    await w.view.unmount();
+  }
+});
+
+test('each recipe that uses the sign-in is named and told it will stop working if the tick is on', async () => {
+  const w = await world();
+  try {
+    const one = w.view.container.ownerDocument.body.textContent!;
+    expect(one).toContain('The recipe “PROXY_PASSWORD” will stop working if the tick is on.');
+  } finally {
+    await w.view.unmount();
+  }
+  const many = await world({
+    recipes: [
+      { name: USER, origin: 'vault.yaml → secretEnvironment.PROXY_USER' },
+      { name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_PASSWORD' },
+      { name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_USER' },
+    ],
+  });
+  try {
+    const items = [...many.view.container.ownerDocument.querySelectorAll('[role="dialog"] li, dialog li')].map(
+      li => li.textContent,
+    );
+    expect(items).toEqual([
+      'The recipe “PROXY_USER” will stop working if the tick is on.',
+      'The recipe “PROXY_PASSWORD” will stop working if the tick is on.',
+    ]);
+  } finally {
+    await many.view.unmount();
+  }
+});
+
+test('the whole tick label is the tap target: tapping its words toggles it, and the label is at least 44 px high', async () => {
+  const w = await world();
+  try {
+    const doc = w.view.container.ownerDocument;
+    const tick = doc.querySelector<HTMLInputElement>('[data-proxy-remove-sign-in]')!;
+    const label = tick.closest('label')!;
+    // 44 px is the label's min-h-[44px] class; the size is a class, not measured here (no browser test by design).
+    expect(label.classList.contains('min-h-[44px]')).toBe(true);
+    const words = [...label.querySelectorAll('span')].find(one =>
+      one.textContent!.includes('Also delete its sign-in'),
+    )!;
+    expect(tick.checked).toBe(false);
+    await click(words, 'the tick text');
+    expect(tick.checked).toBe(true);
+    await click(words, 'the tick text again');
+    expect(tick.checked).toBe(false);
   } finally {
     await w.view.unmount();
   }

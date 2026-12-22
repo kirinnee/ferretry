@@ -5,6 +5,11 @@ import type { PoolEntry } from '../../contract/index.ts';
 import { type CallClient, reasonOf } from '../lib/proxies-config.ts';
 import type { Outcome } from './outcome.tsx';
 
+/** The recipe's own name: the part after `secretEnvironment.` in its origin, else the origin as listed. */
+const recipeNameOf = (origin: string): string => /secretEnvironment\.(.+)$/u.exec(origin)?.[1] ?? origin;
+/** What the person must know before ticking: this recipe stops working. */
+const stopsWorking = (recipe: string): string => `The recipe “${recipe}” will stop working if the tick is on.`;
+
 /** A person's explicit optional deletion, through the existing owner Secrets routes; no plugin cleanup authority. */
 export function ProxyRemove({
   client,
@@ -49,6 +54,17 @@ export function ProxyRemove({
       live = false;
     };
   }, [client, names.length]);
+
+  // One entry per recipe, however many of this proxy's sign-in names it uses.
+  const recipes = [
+    ...new Set(
+      listing === null
+        ? []
+        : listing.references
+            .filter(reference => names.includes(reference.name))
+            .map(reference => recipeNameOf(reference.origin)),
+    ),
+  ];
 
   const confirm = async (): Promise<void> => {
     setBusy(true);
@@ -140,15 +156,17 @@ export function ProxyRemove({
                   {listing.secrets.some(row => row.name === secret && row.scope === undefined && row.everyTerminal) ? (
                     <p className="m-0">{secret} is marked “In every terminal”. Deleting it also removes that mark.</p>
                   ) : null}
-                  {listing.references
-                    .filter(reference => reference.name === secret)
-                    .map(reference => (
-                      <p key={reference.origin} className="m-0">
-                        {secret} is referenced by {reference.origin}.
-                      </p>
-                    ))}
                 </div>
               ))
+            )}
+            {recipes.length === 0 ? null : recipes.length === 1 ? (
+              <p className="m-0 text-cell text-muted [overflow-wrap:anywhere]">{stopsWorking(recipes[0]!)}</p>
+            ) : (
+              <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-cell text-muted [overflow-wrap:anywhere]">
+                {recipes.map(recipe => (
+                  <li key={recipe}>{stopsWorking(recipe)}</li>
+                ))}
+              </ul>
             )}
           </>
         )}
