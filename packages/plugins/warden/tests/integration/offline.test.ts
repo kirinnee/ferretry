@@ -6,7 +6,7 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import type { LivenessSample } from '@ferretry/plugin-terminals/contract';
-import { WARDEN_OUTAGES, WARDEN_STATE } from '../../contract/index.ts';
+import { WARDEN_OUTAGES, WARDEN_PICKUPS, WARDEN_STATE, type Outage } from '../../contract/index.ts';
 import { REFLEX_NUDGE_MESSAGE, STOP_CHECK_GRACE_MS } from '../../daemon/lib/index.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
@@ -128,6 +128,8 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     ((await fake.kernel.state.read(WARDEN_STATE)) as { value?: Record<string, unknown> }).value ?? {};
   const outages = async (): Promise<readonly { since: number; until?: number }[]> =>
     ((await fake.kernel.state.read(WARDEN_OUTAGES)) as { value?: { outages: never[] } }).value?.outages ?? [];
+  const pickups = async (): Promise<readonly Outage[]> =>
+    ((await fake.kernel.state.read(WARDEN_PICKUPS)) as { value?: { outages: Outage[] } }).value?.outages ?? [];
   return {
     ...fake,
     ferrets: harnessFerrets,
@@ -147,6 +149,7 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     typedTo,
     state,
     outages,
+    pickups,
     subsystem: () => subsystem,
     /** Lets `seconds` pass in whole ticks, each one settled before the next. */
     pass: async (seconds: number, step: number = TICK): Promise<void> => {
@@ -384,7 +387,7 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     await w.pass(12 * 60);
     should(w.sent).eql([]);
     should((await w.outages())[0]?.until).be.a.Number();
-    should((await w.outages())[0]).not.have.property('pickedUp');
+    should((await w.pickups())[0]).not.have.property('pickedUp');
     w.disarm();
   });
 
@@ -434,7 +437,7 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
         file,
         async current => {
           const next = await change(current);
-          if (file === WARDEN_OUTAGES && failMark && JSON.stringify(next).includes('pickedUp'))
+          if (file === WARDEN_PICKUPS && failMark && JSON.stringify(next).includes('pickedUp'))
             throw new Error('daemon stopped after mailbox accepted');
           return next;
         },
@@ -443,15 +446,72 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     w.restore();
     await w.pass(30);
     should(await w.typedTo('f1')).eql(['continue']);
-    should((await w.outages())[0]).not.have.property('pickedUp');
+    should((await w.pickups())[0]).not.have.property('pickedUp');
     failMark = false;
     w.restart();
     await w.pass(60);
     should(await w.typedTo('f1')).eql(['continue']);
     should(w.sent).eql(['f1']);
-    should((await w.outages())[0])
+    should((await w.pickups())[0])
       .have.property('pickedUp')
       .eql(['f1']);
     w.disarm();
+  });
+});
+
+describe('pickup reads the verdict, not the network history', () => {
+  it('picks up a closed memory cut even when every network history read and write is lost', async () => {
+    const w = world();
+    const read = w.kernel.state.read;
+    const update = w.kernel.state.update;
+    w.kernel.state.read = async (file, name) => {
+      if (file === WARDEN_OUTAGES) throw new Error('history unavailable');
+      return await read(file, name);
+    };
+    w.kernel.state.update = async (file, change, name) => {
+      if (file === WARDEN_OUTAGES) throw new Error('history write lost');
+      return await update(file, change, name);
+    };
+    w.cut();
+    await w.pass(30);
+    w.ferrets.setState(ferretId('f1'), 'idle');
+    w.ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
+    w.idle.add('f1');
+    await w.pass(10 * 60);
+    should(w.sent).eql([]);
+    w.restore();
+    await w.pass(60);
+    w.disarm();
+    should(await w.typedTo('f1')).eql(['continue']);
+    should((await w.pickups())[0]?.pickedUp).eql(['f1']);
+  });
+
+  it('never starts from a closed history row when the verdict has seen no outage', async () => {
+    const w = world();
+    const now = w.kernel.clock.nowMs();
+    await w.kernel.state.write(WARDEN_OUTAGES, { format: 1, outages: [{ since: now - 600_000, until: now }] });
+    w.ferrets.setState(ferretId('f1'), 'idle');
+    w.ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
+    w.idle.add('f1');
+    await w.pass(60);
+    w.disarm();
+    should(await w.typedTo('f1')).eql([]);
+    should(await w.pickups()).eql([]);
+  });
+
+  it('loses an uncopied cut on a restart during the outage and leaves that old ended turn to ordinary recovery', async () => {
+    const w = world();
+    w.cut();
+    await w.pass(30);
+    w.ferrets.setState(ferretId('f1'), 'idle');
+    w.ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
+    w.idle.add('f1');
+    await w.pass(180);
+    w.restart();
+    await w.pass(120);
+    w.restore();
+    await w.pass(90);
+    w.disarm();
+    should(await w.typedTo('f1')).eql([]);
   });
 });

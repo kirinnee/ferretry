@@ -6,7 +6,7 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import type { LivenessSample } from '@ferretry/plugin-terminals/contract';
-import { WARDEN_OUTAGES, WARDEN_STATE } from '../../contract/index.ts';
+import { WARDEN_OUTAGES, WARDEN_PICKUPS, WARDEN_STATE, type Outage } from '../../contract/index.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
@@ -127,6 +127,8 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     ((await fake.kernel.state.read(WARDEN_STATE)) as { value?: Record<string, unknown> }).value ?? {};
   const outages = async (): Promise<readonly { since: number; until?: number }[]> =>
     ((await fake.kernel.state.read(WARDEN_OUTAGES)) as { value?: { outages: never[] } }).value?.outages ?? [];
+  const pickups = async (): Promise<readonly Outage[]> =>
+    ((await fake.kernel.state.read(WARDEN_PICKUPS)) as { value?: { outages: Outage[] } }).value?.outages ?? [];
   return {
     ...fake,
     ferrets: harnessFerrets,
@@ -146,6 +148,7 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     typedTo,
     state,
     outages,
+    pickups,
     subsystem: () => subsystem,
     /** Lets `seconds` pass in whole ticks, each one settled before the next. */
     pass: async (seconds: number, step: number = TICK): Promise<void> => {
@@ -253,7 +256,7 @@ describe('review probe', () => {
     w.restore();
     await w.pass(30);
     expect(await w.typedTo('f1')).toEqual(['continue']);
-    expect((await w.outages())[0]).not.toHaveProperty('pickedUp');
+    expect((await w.pickups())[0]).not.toHaveProperty('pickedUp');
   });
 });
 
@@ -317,7 +320,7 @@ it('review probe: restart before the mark retains the configured gap if the firs
       file,
       async current => {
         const next = await change(current);
-        if (file === WARDEN_OUTAGES && fail && JSON.stringify(next).includes('pickedUp')) throw new Error('crash');
+        if (file === WARDEN_PICKUPS && fail && JSON.stringify(next).includes('pickedUp')) throw new Error('crash');
         return next;
       },
       name,
@@ -415,7 +418,7 @@ it('checks the stable Mailbox receipt before a ladder nudge after the pickup win
       file,
       async current => {
         const next = await change(current);
-        if (file === WARDEN_OUTAGES && JSON.stringify(next).includes('pickedUp')) throw new Error('mark unavailable');
+        if (file === WARDEN_PICKUPS && JSON.stringify(next).includes('pickedUp')) throw new Error('mark unavailable');
         return next;
       },
       name,
@@ -506,7 +509,7 @@ it('retries a refused pickup through the planner under the same stable id withou
   w.restore();
   await w.pass(30);
   expect(await w.typedTo('f1')).toEqual([]);
-  expect((await w.outages())[0]).not.toHaveProperty('pickedUp');
+  expect((await w.pickups())[0]).not.toHaveProperty('pickedUp');
   await w.pass(90);
   w.disarm();
   expect(attempts).toHaveLength(2);

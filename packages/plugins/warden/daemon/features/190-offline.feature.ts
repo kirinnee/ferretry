@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { PROVIDER_HOSTS } from '../../contract/outages.ts';
+import { PROVIDER_HOSTS, WARDEN_PICKUPS } from '../../contract/outages.ts';
 import { ProviderProbe, StateOutageStore } from '../adapters/index.ts';
 import { Connectivity, type OutageGate, type OutageStore } from '../lib/connectivity.ts';
 import { hasOpenQuestion } from '../fleet.ts';
@@ -50,7 +50,7 @@ function register({
       cancel();
     }
   };
-  const rawStore = new StateOutageStore(kernel.state);
+  const rawStore = new StateOutageStore(kernel.state, WARDEN_PICKUPS);
   const store: OutageStore = {
     read: async () => await bounded(() => rawStore.read()),
     update: async change => {
@@ -64,11 +64,14 @@ function register({
     hosts: PROVIDER_HOSTS,
     nowMs,
     after: (ms, action) => kernel.clock.after(milliseconds(ms), action),
-    store,
+    store: new StateOutageStore(kernel.state),
     journal: (type, data) => kernel.log.info(type, scalars(data)),
     armed: () => !stopped(),
   });
+  // Every outward act reads this shared verdict; its network ledger is history only.
   const outage: OutageGate & PickupGate = {
+    offlineKnown: () => connectivity.offlineKnown(),
+    recentCut: () => connectivity.recentCut(),
     offlineNow: async () => await connectivity.offlineNow(),
     silenceFloor: async () => await connectivity.silenceFloor(),
     pickupOwns: async ferret => {
@@ -133,6 +136,7 @@ function register({
       };
     });
   const pickup = new OutagePickup({
+    recentCut: () => late.outage.recentCut(),
     outages: store,
     fleet: async () =>
       await bounded(async () =>
@@ -157,7 +161,7 @@ function register({
         return record !== undefined && record.withdrawn !== true;
       }),
     deliver: async (reading, sendId, confirm) => {
-      const state = parseWardenRuntimeState(await late.stuckPorts.state.read());
+      const state = parseWardenRuntimeState(await bounded(() => late.stuckPorts.state.read()));
       const launch = await bounded(() => launchKey(reading.id));
       if (launch === undefined || !(await confirm())) throw new Error('pick-up admission refused');
       // Exactly the ordinary reflex nudge path: its gates, bookkeeping, remedy and Mailbox delivery semantics.
@@ -177,12 +181,9 @@ function register({
         if (receipt === undefined) throw new Error('nudge receipt unavailable');
       }
     },
-    // A closed outage proves a host answered. Admissions read the same gate as ordinary nudges; unknown is fail-open.
+    // A closed memory cut proves a host answered. Admissions read the ordinary gate; unknown remains fail-open.
     onlineNow: async () => !(await late.outage.offlineNow()),
-    exclusive: async work =>
-      await late.loop.exclusive(async () => {
-        return await work(() => !stopped());
-      }),
+    exclusive: async work => await late.loop.exclusive(async () => await work(() => !stopped())),
     armed: () => !stopped(),
     nowMs,
   });
@@ -192,7 +193,7 @@ function register({
     if (ticking || stopped()) return;
     ticking = true;
     try {
-      if (await connectivity.hasOpenOutage()) await connectivity.retest();
+      if (connectivity.inOutage()) await connectivity.retest();
       // Bulk fleet/surface reads and probes never hold the sweep lane. Each individual delivery takes it briefly.
       await pickup.batch();
     } catch {

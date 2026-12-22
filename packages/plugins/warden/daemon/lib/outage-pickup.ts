@@ -1,4 +1,4 @@
-/** One bounded pick-up after a proved outage closes. Unknown state is never permission to type. */
+/** One bounded pick-up after a proved outage closes. Unknown target facts never authorize admission. */
 import type { Outage } from '../../contract/outages.ts';
 import type { OutageStore } from './connectivity.ts';
 import { fleetWaves } from './fleet-waves.ts';
@@ -73,6 +73,9 @@ export const pickupOwnsTurn = (
   );
 
 export interface PickupPorts {
+  /** The shared verdict's latest cut: memory only, never read back from network history. */
+  recentCut(): { readonly since: number; readonly until?: number } | undefined;
+  /** Pickup's own durable closed-cut copies and receipts, separate from the outage history. */
   readonly outages: OutageStore;
   fleet(): Promise<readonly string[]>;
   read(id: string): Promise<PickupReading | undefined>;
@@ -84,7 +87,7 @@ export interface PickupPorts {
   /** No typing: reconcile a prior acceptance using its stable mailbox id. */
   accepted(id: string, sendId: string): Promise<boolean>;
   sendId(): string;
-  /** Planning and network probes stay outside this lane; only bounded guarded delivery takes it. */
+  /** Bulk planning stays outside the sweep lane; admission and delivery use the ordinary ladder's lane. */
   exclusive<T>(work: (current: () => boolean) => Promise<T>): Promise<T>;
   armed(): boolean;
   nowMs(): number;
@@ -107,8 +110,20 @@ export class OutagePickup {
     const live = (): boolean => generation === this.generation && this.ports.armed();
     let sent = 0;
     try {
-      const rows = await this.ports.outages.read();
-      const outage = rows.at(-1);
+      const observed = this.ports.recentCut();
+      let rows = await this.ports.outages.read();
+      if (observed !== undefined) {
+        if (!inWindow(observed, this.ports.nowMs()) || !live()) return 0;
+        if (!rows.some(row => row.since === observed.since)) {
+          rows = await this.ports.outages.update(all =>
+            !live() || !inWindow(observed, this.ports.nowMs()) || all.some(row => row.since >= observed.since)
+              ? all
+              : [...all, { ...observed, pickups: [] }],
+          );
+        }
+      }
+      // A restart may resume a cut already copied by pickup; an uncopied network history row grants nothing.
+      const outage = observed === undefined ? rows.at(-1) : rows.find(row => row.since === observed.since);
       if (outage === undefined || !inWindow(outage, this.ports.nowMs()) || !live()) return 0;
       const settings = await this.ports.settings();
       const waveAt = Math.max(...rows.map(row => row.waveAt ?? row.pickupAt ?? 0));
@@ -208,7 +223,7 @@ export class OutagePickup {
         };
         try {
           await this.ports.exclusive(async current => {
-            // A sweep may have held the lane since planning. Prove connectivity again once it is ours.
+            // A sweep may have held the lane since planning. Read the shared outage gate again once it is ours.
             if (!current() || !(await this.ports.onlineNow())) {
               waveStopped = true;
               return;

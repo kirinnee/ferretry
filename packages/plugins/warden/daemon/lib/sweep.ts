@@ -91,7 +91,7 @@ import {
   wardenInvestigatorSequence,
 } from './protocol.ts';
 import { displayAgentName } from './foreign.ts';
-import type { JevJudgement, TriageGuardPort } from './jev.ts';
+import type { JevJudgement, JevQuestionSet, TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
 import { moveTriggers, subjectOf } from './auto-move.ts';
@@ -352,6 +352,9 @@ export interface WardenSpawnRequest {
 
 /** Every one of the 16,777,215 investigator names is held — a fleet no machine will hold, refused rather than looped. */
 const NO_INVESTIGATOR_NAME = new Error('every warden-xxxxxx name is in use');
+
+/** What a sweep says when an act's own chokepoint refused it because the internet is down. */
+const OFFLINE_MESSAGE = 'the internet is down; nothing is started';
 
 /** The spawner's answer when the callsign it was asked to claim is already held. */
 export class WardenCallsignTakenError extends Error {
@@ -1729,13 +1732,8 @@ export class WardenSweepService {
       const anomaly = anomalyById.get(targetId);
       let target = byId.get(targetId);
       if (anomaly === undefined || target === undefined) continue;
-      // Asked again before EACH start (a start can take long, and the network can go meanwhile): the target is queued, never charged or cooled.
-      if (await this.down()) {
-        deferred.push(targetId);
-        continue;
-      }
       const reportPath = this.ports.artifacts.reportPath(input.at, targetId);
-      const targetLaunch = await this.ports.remedies.handle?.(targetId).catch(() => undefined);
+      const targetLaunch = await this.capturedLaunch(targetId);
       // Capture the launch BEFORE reading the facts handed to this investigator.
       if (targetLaunch !== undefined) {
         target = (await this.ports.fleet.fleet()).find(session => session.config.id === targetId);
@@ -1758,7 +1756,8 @@ export class WardenSweepService {
       );
       state = result.state;
       if (result.started === undefined) {
-        if (result.exhausted || result.held === true) {
+        // The internet is down (the start chokepoint refused): the target is queued, never charged or cooled.
+        if (result.exhausted || result.held === true || result.offline === true) {
           deferred.push(targetId);
           continue;
         }
@@ -1871,11 +1870,17 @@ export class WardenSweepService {
     state: WardenRuntimeState,
     byId: ReadonlyMap<string, WardenFleetSession>,
     investigating: boolean,
-  ): Promise<{ readonly state: WardenRuntimeState; readonly passed: readonly WardenAnomaly[] }> {
-    if (this.ports.investigationsHeld?.() === true) return { state, passed: [] };
+  ): Promise<{
+    readonly state: WardenRuntimeState;
+    readonly passed: readonly WardenAnomaly[];
+    /** Jev was refused at its chokepoint (the internet is down): what it was to judge is neither settled nor handed on. */
+    readonly offline: boolean;
+  }> {
+    if (this.ports.investigationsHeld?.() === true) return { state, passed: [], offline: false };
     let next = state;
     const passed: WardenAnomaly[] = [];
     let capped = false;
+    let offline = false;
     const nowMs = this.ports.nowMs();
     for (const anomaly of anomalies) {
       if (this.ports.investigationsHeld?.() === true) break;
@@ -1920,6 +1925,10 @@ export class WardenSweepService {
       }
       const guarded = await this.askGuard(anomaly, target, config, next, investigating);
       next = guarded.state;
+      if (guarded.offline === true) {
+        offline = true;
+        continue;
+      }
       if (guarded.outcome === undefined) {
         capped = true;
         passed.push(anomaly);
@@ -1942,7 +1951,7 @@ export class WardenSweepService {
           nowMs,
         );
     }
-    return { state: next, passed };
+    return { state: next, passed, offline };
   }
 
   /**
@@ -1990,13 +1999,15 @@ export class WardenSweepService {
   ): Promise<{
     readonly state: WardenRuntimeState;
     readonly outcome?: WardenGuardOutcome;
+    /** The internet is down: Jev was not called and nothing was recorded. */
+    readonly offline?: true;
     readonly decided?: boolean;
     readonly settled?: boolean;
     readonly path?: readonly WardenJevPathStep[];
     readonly node?: string;
   }> {
     const nowMs = this.ports.nowMs();
-    const targetLaunch = await this.ports.remedies.handle?.(anomaly.sessionId).catch(() => undefined);
+    const targetLaunch = await this.capturedLaunch(anomaly.sessionId);
     if (targetLaunch !== undefined) {
       const current = (await this.ports.fleet.fleet()).find(session => session.config.id === anomaly.sessionId);
       if (current === undefined || isTerminalStatus(current.state.status)) return { state };
@@ -2041,24 +2052,14 @@ export class WardenSweepService {
       };
     }
     // ONE call per flag: every judgement still open after the facts, each its own yes/no question.
-    const judgement: JevJudgement = await this.ports
-      .guard(config.guard)
-      .judge({
-        snapshot,
-        questions: plan.judgements.map(id => ({ id, ...JEV_JUDGEMENT_QUESTIONS[id] })),
-        ...(plan.nudgeMessages === undefined || !offered.includes('nudge')
-          ? {}
-          : { nudgeMessages: plan.nudgeMessages }),
-      })
-      .catch(
-        (): JevJudgement => ({
-          answers: {},
-          model: config.guard.model,
-          inputTokens: 0,
-          latencyMs: 0,
-          failure: { code: 'provider_error' },
-        }),
-      );
+    const asked = await this.judge(config, {
+      snapshot,
+      questions: plan.judgements.map(id => ({ id, ...JEV_JUDGEMENT_QUESTIONS[id] })),
+      ...(plan.nudgeMessages === undefined || !offered.includes('nudge') ? {} : { nudgeMessages: plan.nudgeMessages }),
+    });
+    // The provider was never called: nothing is recorded (no failure, no backoff, no spend) and the flag is asked again later.
+    if (asked === undefined) return { state, offline: true };
+    const judgement: JevJudgement = asked;
     const tree = treeResponse(facts, judgement, {
       leaveThreshold: config.guard.threshold,
       offered,
@@ -2618,6 +2619,8 @@ export class WardenSweepService {
       readonly targetLaunch?: string;
     },
   ): Promise<{ readonly state: WardenRuntimeState; readonly done: boolean }> {
+    // THE chokepoint of every verdict act (nudge, resume, restart, stop, failover): nothing is done while the internet is down.
+    if (await this.down()) return { state, done: false };
     // Read the fleet afresh: a gone or finished ferret receives no recovery.
     const target = (await this.ports.fleet.fleet()).find(session => session.config.id === targetId);
     if (target === undefined || isTerminalStatus(target.state.status)) return { state, done: false };
@@ -3385,6 +3388,7 @@ export class WardenSweepService {
       state = jev.state;
       if (this.ports.investigationsHeld?.() === true)
         return { state, outcome: { message: 'machine pressure holds investigations' } };
+      if (jev.offline) return { state, outcome: { message: OFFLINE_MESSAGE } };
       anomalies = [...unblessed.filter(anomaly => investigated.has(anomaly.sessionId)), ...jev.passed];
       if (anomalies.length === 0)
         return { state, outcome: { message: 'Jev settled every flag; nothing to investigate' } };
@@ -3403,8 +3407,6 @@ export class WardenSweepService {
     if (!force && key === state.lastSpawnFingerprint)
       return { state, outcome: { message: 'anomaly set unchanged since the last escalation' } };
 
-    // A FRESH question right before the start (never the one the pass opened with): a start charged while the internet is down is wasted.
-    if (await this.down()) return { state, outcome: { message: 'the internet is down; nothing is started' } };
     const reportPath = this.ports.artifacts.reportPath(input.at);
     const result = await this.spawnOnAnyAccount(
       input.login.accounts,
@@ -3426,6 +3428,8 @@ export class WardenSweepService {
     );
     state = result.state;
     if (result.started === undefined) {
+      // The start chokepoint refused (the internet is down): nothing was started, charged or recorded.
+      if (result.offline === true) return { state, outcome: { message: OFFLINE_MESSAGE } };
       if (result.held === true) return { state, outcome: { message: 'machine pressure holds investigations' } };
       if (result.exhausted)
         return { state, outcome: { message: 'every configured warden account is currently ineligible (exhausted)' } };
@@ -3739,6 +3743,8 @@ export class WardenSweepService {
     };
     readonly exhausted: boolean;
     readonly held?: true;
+    /** The start chokepoint refused: the internet is down. Nothing was started, struck, charged or named. */
+    readonly offline?: true;
     readonly error?: unknown;
   }> {
     const tried = new Set<string>();
@@ -3757,7 +3763,9 @@ export class WardenSweepService {
       next = picked.state;
       if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
       if (picked.account === undefined) return { state: next, exhausted: attempt === 0, error };
-      const start = (teammate: string): Promise<{ readonly facts?: WardenSpawnFacts; readonly error?: unknown }> =>
+      const start = (
+        teammate: string,
+      ): Promise<{ readonly facts?: WardenSpawnFacts; readonly error?: unknown; readonly offline?: true }> =>
         this.spawn({
           ...request,
           teammate,
@@ -3767,6 +3775,7 @@ export class WardenSweepService {
             : { model: (picked.account as WardenAccount).model }),
         });
       let result = await start(investigator);
+      if (result.offline === true) return this.refusedOffline(state, next);
       // A name another session took since the ledger was read is no fault of the account: take the next
       // free one and try once more, without a strike.
       if (result.error instanceof WardenCallsignTakenError) {
@@ -3781,6 +3790,7 @@ export class WardenSweepService {
         if (again.name !== undefined) {
           investigator = again.name;
           result = await start(investigator);
+          if (result.offline === true) return this.refusedOffline(state, next);
         }
       }
       if (result.facts !== undefined)
@@ -3790,6 +3800,8 @@ export class WardenSweepService {
           exhausted: false,
         };
       error = result.error;
+      // A start that failed while the network went down says nothing of its login: no strike, no next login tried, nothing charged.
+      if (await this.down()) return this.refusedOffline(state, next);
       next = this.recordSpawnFailure(next, config, picked.account.agent, error);
       tried.add(picked.account.agent);
       this.ports.journal.record('fleet.warden_spawn_failed', {
@@ -3938,9 +3950,57 @@ export class WardenSweepService {
     return { ...state, failover: result.state };
   }
 
+  /**
+   * THE chokepoint of every call to Jev's provider: refused (`undefined`) while the internet is down, before anything is sent. A
+   * provider that FAILS answers a failure judgement, as always.
+   */
+  private async judge(config: WardenConfig, request: JevQuestionSet): Promise<JevJudgement | undefined> {
+    if (await this.down()) return undefined;
+    return await this.ports
+      .guard(config.guard)
+      .judge(request)
+      .catch(
+        (): JevJudgement => ({
+          answers: {},
+          model: config.guard.model,
+          inputTokens: 0,
+          latencyMs: 0,
+          failure: { code: 'provider_error' },
+        }),
+      );
+  }
+
+  /** The launch the remedy port captures for a target before facts are read; nothing is captured while the internet is down. */
+  private async capturedLaunch(targetId: string): Promise<string | undefined> {
+    if (await this.down()) return undefined;
+    return await this.ports.remedies.handle?.(targetId).catch(() => undefined);
+  }
+
+  /** The spawn answer for a start the internet refused: the strikes earned before it stay, the investigator names it took are given back. */
+  private refusedOffline(
+    before: WardenRuntimeState,
+    now: WardenRuntimeState,
+  ): { readonly state: WardenRuntimeState; readonly exhausted: false; readonly offline: true } {
+    const { investigatorSequence: _taken, ...rest } = now;
+    return {
+      state:
+        before.investigatorSequence === undefined
+          ? rest
+          : { ...rest, investigatorSequence: before.investigatorSequence },
+      exhausted: false,
+      offline: true,
+    };
+  }
+
+  /**
+   * THE chokepoint of every Warden ferret start (the first start, the next login's, the callsign-collision retry): it asks the
+   * network FRESH, right before the launch, and refuses while the internet is down. No caller checks; a new caller is gated by
+   * construction.
+   */
   private async spawn(
     request: WardenSpawnRequest,
-  ): Promise<{ readonly facts?: WardenSpawnFacts; readonly error?: unknown }> {
+  ): Promise<{ readonly facts?: WardenSpawnFacts; readonly error?: unknown; readonly offline?: true }> {
+    if (await this.down()) return { offline: true };
     try {
       return { facts: await this.ports.spawner.spawn(request) };
     } catch (error) {

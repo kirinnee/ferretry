@@ -1,5 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from '../contract/boot-recovery.ts';
-import { PROVIDER_HOSTS, WARDEN_OUTAGES } from '../contract/outages.ts';
+import { PROVIDER_HOSTS, WARDEN_OUTAGES, WARDEN_PICKUPS } from '../contract/outages.ts';
 import {
   WARDEN_STATE,
   WARDEN_REPORTS,
@@ -54,6 +54,7 @@ export const state = [
   WARDEN_STATE,
   WARDEN_BOOT_RECOVERY,
   WARDEN_OUTAGES,
+  WARDEN_PICKUPS,
   WARDEN_REPORTS,
   WARDEN_JEV_CHECKS,
   WARDEN_REMEMBERED,

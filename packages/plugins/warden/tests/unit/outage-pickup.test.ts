@@ -38,6 +38,7 @@ function world() {
   const calls: string[] = [];
   let serial = 0;
   const ports: PickupPorts = {
+    recentCut: () => undefined,
     outages: {
       read: async () => rows,
       update: async change => {
@@ -493,7 +494,7 @@ it('rotates retries through every refused independent wave instead of repeatedly
   should(w.calls).eql(['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6']);
 });
 
-it('requires a positive fresh probe after waiting for the sweep lane, and stops the wave on unknown', async () => {
+it('rechecks the shared gate after waiting for the sweep lane, and stops the wave when offline', async () => {
   const w = world();
   w.reads.set('f2', ready('f2'));
   let probes = 0;
@@ -601,4 +602,75 @@ it('r2 #5: advances a full wave of final idle refusals, preserving the durable g
   w.time(UNTIL + 20_000);
   should(await pickup.batch()).equal(1);
   should(w.calls).eql(['later']);
+});
+
+describe('memory verdict cut, independently durable pickup records', () => {
+  it('copies a proved closed memory cut before planning, without an outage history row', async () => {
+    const w = world();
+    w.setRows([]);
+    w.ports.recentCut = () => outage;
+    should(await w.run().batch()).equal(1);
+    should(w.rows()[0]).containEql({ since: SINCE, until: UNTIL, pickedUp: ['f1'] });
+  });
+  it('refuses an open memory cut even when an older durable pickup window remains open', async () => {
+    const w = world();
+    w.ports.recentCut = () => ({ since: UNTIL + 1 });
+    should(await w.run().batch()).equal(0);
+    should(w.calls).eql([]);
+    should(w.rows()).eql([outage]);
+  });
+  it('retains the copied cut and configured gap across a restart after its first wave', async () => {
+    const w = world();
+    w.setRows([]);
+    w.reads.set('f2', ready('f2'));
+    w.ports.recentCut = () => outage;
+    w.ports.settings = async () => ({ enabled: true, waveSize: 1, waveGapMs: 10_000 });
+    should(await w.run().batch()).equal(1);
+    w.ports.recentCut = () => undefined;
+    should(await w.run().batch()).equal(0);
+    w.time(UNTIL + 10_000);
+    should(await w.run().batch()).equal(1);
+    should(w.calls).eql(['f1', 'f2']);
+  });
+  for (const change of ['retire', 'expire'] as const) {
+    it(`cannot commit a cut copy after ${change} while its durable write was queued`, async () => {
+      const w = world();
+      w.setRows([]);
+      w.ports.recentCut = () => outage;
+      const pickup = w.run();
+      const update = w.ports.outages.update;
+      w.ports.outages.update = async transform => {
+        if (change === 'retire') pickup.retire();
+        else w.time(UNTIL + 600_001);
+        return await update(transform);
+      };
+      should(await pickup.batch()).equal(0);
+      should(w.rows()).eql([]);
+      should(w.calls).eql([]);
+    });
+  }
+  it('preserves a concurrent copied cut and its reservation instead of overwriting it', async () => {
+    for (const newer of [false, true]) {
+      const w = world();
+      w.setRows([]);
+      w.ports.recentCut = () => outage;
+      const concurrent = { since: newer ? UNTIL : SINCE, until: UNTIL, waveAt: UNTIL, pickups: [] };
+      const update = w.ports.outages.update;
+      w.ports.outages.update = async transform => {
+        w.setRows([concurrent]);
+        return await update(transform);
+      };
+      should(await w.run().batch()).equal(0);
+      should(w.rows()).eql([concurrent]);
+      should(w.calls).eql([]);
+    }
+  });
+  it('treats an unreadable memory verdict as no admission, even with a remembered cut', async () => {
+    const w = world();
+    w.ports.recentCut = () => {
+      throw new Error('verdict unavailable');
+    };
+    should(await w.run().batch()).equal(0);
+    should(w.calls).eql([]);
+  });
 });

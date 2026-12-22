@@ -21,6 +21,7 @@ describe('storage parity', () => {
       ['state', 'state.json', 'json', 1],
       ['boot-recovery', 'boot-recovery.json', 'json', 1],
       ['outages', 'outages.json', 'json', 1],
+      ['pickups', 'pickups.json', 'json', 1],
       ['reports', 'reports/*', 'opaque', 1],
       ['jev-checks', 'jev-checks/*.json', 'json', 1],
       ['remembered', 'remembered.json', 'json', 1],
