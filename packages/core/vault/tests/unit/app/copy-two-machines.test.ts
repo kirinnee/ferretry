@@ -101,7 +101,7 @@ class FakeAccounts implements SecretCloneAccounts {
  * THE KERNEL'S OWN SIGNER, as the Vault's daemon half wires it (`kernelCloneIdentity` in `daemon/index.ts`): the offer's fields go
  * to `kernel.signer.signSecretOffer` (the real `createIdentitySigner`, asked as the `vault` plugin), nothing else. `cloneIdentity`
  * in `../daemon/support.ts` is a STAND-IN that re-implements the signed bytes and has no refusals of its own, which is why a rule
- * only the real signer held (an offer must name a secret) was never reached by any test of a copy.
+ * the kernel refused (an offer with no names) was never reached by any test of a copy.
  */
 function kernelSignedIdentity(identity: DaemonIdentity): SecretCloneIdentitySource {
   const signer = signerFor(
