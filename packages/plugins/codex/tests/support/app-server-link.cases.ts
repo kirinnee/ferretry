@@ -789,8 +789,9 @@ describe('the app-server link: a lost connection', () => {
     w.server.frame(0x8, Buffer.from([0x03, 0xe9]));
     await until(() => w.link.state === 'down', 'down');
 
-    // Assert
-    should(w.server.closes).equal(1);
+    // Assert: the link writes its close reply and goes down in the same turn, but the reply travels child -> proxy -> server socket,
+    // so the server counts it a moment AFTER the state flips. Wait for the frame; reading the count at once was a race in the test.
+    await until(() => w.server.closes === 1, 'the answering close frame');
     should(w.log.find(entry => entry.event === 'lost')?.why).equal('the server closed the socket (1001)');
     await w.clock.advance(100);
     await ready(w);
@@ -805,8 +806,8 @@ describe('the app-server link: a lost connection', () => {
     w.server.raw(Buffer.from([0xf1, 0x00]));
     await until(() => w.link.state === 'down', 'down');
 
-    // Assert
-    should(w.server.closes).equal(1);
+    // Assert: the close code frame reaches the server after the state flips (see the test above).
+    await until(() => w.server.closes === 1, 'the protocol-error close frame');
     should(w.log.find(entry => entry.event === 'lost')?.why).equal('the server broke the WebSocket protocol (1002)');
   });
 
