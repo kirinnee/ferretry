@@ -35,7 +35,7 @@ function reservations(): ReservationStore {
 
 describe('a replayed request id and the start line', () => {
   test('a retry of a start that is waiting in line answers its ferret and never launches it past the line', async () => {
-    const f = additivesFixture({ empty: true });
+    const f = additivesFixture({ state: 'working' });
     f.ports.stateHomeHolding = async () => undefined;
     let machine = HELD;
     f.ports.machineHold = () => machine;
@@ -61,7 +61,7 @@ describe('a replayed request id and the start line', () => {
       runnerOf: () => f.runner,
       queued: id => line.has(id),
     });
-    const request: StartRequest = { folder: '/work', by: 'ferret', parent: ferretId('lead') };
+    const request: StartRequest = { folder: '/work', by: 'ferret', parent: ferretId('fern') };
     const call = { principal: 'ferret:lead', requestId: 'one-request' };
     expect(await gate.start(request, AGENT_ORIGIN, call)).toEqual(ok({ ferret: f.id, replayed: false }));
     expect(f.runner.starts).toBe(0);

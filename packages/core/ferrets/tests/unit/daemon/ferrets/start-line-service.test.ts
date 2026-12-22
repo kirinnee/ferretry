@@ -13,11 +13,11 @@ const held = (reason: MachineHold['reason'] = 'memory'): MachineHold => ({
   shedOptional: true,
 });
 const OPEN: MachineHold = { reason: 'healthy', holdStarts: false, shedOptional: false };
-const ASK: StartRequest = { folder: '/work', by: 'ferret', prompt: 'do it', parent: ferretId('lead') };
+const ASK: StartRequest = { folder: '/work', by: 'ferret', prompt: 'do it', parent: ferretId('fern') };
 
 /** A service whose machine holds starts, a start line over in-memory files, and a ledger of every `start.decide`. */
 function lineFixture(max?: number) {
-  const f = additivesFixture({ empty: true });
+  const f = additivesFixture({ state: 'working' });
   f.ports.stateHomeHolding = async () => undefined;
   const machine = { now: held() as MachineHold };
   f.ports.machineHold = () => machine.now;
@@ -91,7 +91,7 @@ describe('a start the machine cannot take yet waits in line', () => {
       error: { code: 'runner_unavailable' },
     });
     expect(line.size()).toBe(1);
-    const bare = additivesFixture({ empty: true });
+    const bare = additivesFixture({ state: 'working' });
     bare.ports.stateHomeHolding = async () => undefined;
     bare.ports.machineHold = () => held();
     expect(await bare.service.start(ASK, AGENT_ORIGIN)).toMatchObject({
@@ -106,7 +106,7 @@ describe('a start the machine cannot take yet waits in line', () => {
     await f.service.start(ASK, AGENT_ORIGIN);
     const children = f.registry
       .list()
-      .filter(record => record.parent === ferretId('lead') && record.state !== 'stopped');
+      .filter(record => record.parent === ferretId('fern') && record.state !== 'stopped');
     expect(children).toHaveLength(2);
   });
 });

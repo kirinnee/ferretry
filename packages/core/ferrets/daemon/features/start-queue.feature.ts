@@ -25,12 +25,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
 
   const tick = new StartQueueTick({
     line,
-    // The ferrets that may be in the line after a restart: recorded `starting` with no pane. Their files decide.
+    // The ferrets that may be in the line after a restart: recorded `starting`. Their queue files decide which are.
     candidates: () =>
       registry
         .list()
-        .filter(record => record.state === 'starting' && record.handle === undefined && record.machine === undefined)
-        .map(record => record.id),
+        .filter(summary => summary.state === 'starting')
+        .map(summary => summary.id),
     hold: () => kernel.loop?.machineHold?.(),
     alive: ferret => registry.get(ferret)?.state !== undefined && registry.get(ferret)?.state !== 'stopped',
     release: async ferret => await service.releaseQueued(ferret),
