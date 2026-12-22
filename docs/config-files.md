@@ -109,7 +109,7 @@ that is not there). Three rules, in order:
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
    one field never puts that held edit into effect; a WHOLE text is the caller's whole text). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
-   a held edit by its etag — at the machine with `fy config confirm <file>` (it shows, asks, then confirms what it showed), in the app with a passkey
+   a held edit by its etag — at the machine with `fy config confirm <file>`, in the app with a passkey
    proved for that act (`loosen-config`), or by answering **Allow** on the agenda item a ferret raised with
    `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
    confirmation can never put into effect an edit nobody saw. The same item's **Discard change** drops a held
