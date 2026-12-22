@@ -6,7 +6,7 @@
 import type { PluginConditionalAnswer, PluginConditionalInit } from '@ferretry/kernel/manifest';
 import { DaemonCallError, type UsageClient } from '../../../../app/shell.ts';
 
-export interface HeldAsk {
+interface HeldAsk {
   readonly route: string;
   readonly params: Readonly<Record<string, string>>;
   readonly init: PluginConditionalInit | undefined;
