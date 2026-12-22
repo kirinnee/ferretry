@@ -416,10 +416,12 @@ describe('fy config confirm (V-0191)', () => {
       transport,
     } = world({
       'GET /v1/config/status': STATUS(HELD),
+      'GET /v1/config/file': FILE(),
       'POST /v1/config/confirm': { status: 200, body: { path: 'warden.yaml', confirmed: true } },
     });
-    should(await runFy(['config', 'confirm', 'warden.yaml'], w)).equal(0);
-    should(io.stdout()).equal('Confirmed warden.yaml: the Warden may act alone. It is in effect now.\n');
+    // No terminal in this fake world: the etag that was read is given, as a script would (docs/config-files.md).
+    should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', 'e1'], w)).equal(0);
+    should(io.stdout()).endWith('Confirmed warden.yaml: the Warden may act alone. It is in effect now.\n');
     const post = transport.sent.find(request => request.method === 'POST');
     should(post?.body).eql({ path: 'warden.yaml', etag: 'e1' });
   });
@@ -430,10 +432,13 @@ describe('fy config confirm (V-0191)', () => {
     should(nothing.io.stderr()).containEql('warden.yaml has no change waiting for your confirmation');
     const moved = world({
       'GET /v1/config/status': STATUS(HELD),
+      'GET /v1/config/file': FILE(),
       'POST /v1/config/confirm': { status: 200, body: { path: 'warden.yaml', confirmed: false } },
     });
-    should(await runFy(['config', 'confirm', 'warden.yaml'], moved.world)).equal(1);
-    should(moved.io.stderr()).containEql('changed again before it could be confirmed; run fy config confirm again');
+    should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', 'e1'], moved.world)).equal(1);
+    should(moved.io.stderr()).containEql(
+      'changed after it was shown, so nothing was confirmed; run fy config confirm warden.yaml and read it again',
+    );
   });
 });
 
