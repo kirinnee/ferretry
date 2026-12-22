@@ -354,7 +354,8 @@ export function buildInOrder(
       const said = spanName(span);
       const leafName =
         said.toLowerCase() === KIND_WORD[span.kind].toLowerCase() && span.target !== undefined ? span.target : said;
-      const leaf = draftOf(`${run.id}/s:${String(trueFrom)}`, run, 'name', leafName, span.kind, from);
+      // the id holds the turn and the call's own start, not the run: the run starts at the first span IN VIEW and changes with every zoom
+      const leaf = draftOf(`${turn.id}/s:${String(trueFrom)}`, run, 'name', leafName, span.kind, from);
       if (span.offset !== undefined) leaf.offset = span.offset;
       if (span.folded !== undefined) leaf.folded = span.folded;
       run.children.push(leaf);
@@ -793,7 +794,10 @@ export const percentOf = (part: number, whole: number): number =>
 
 /** What a frame says when it is hovered or focused: its name, its own time, its total and its share. */
 export function frameReadout(tree: FlameTree, frame: Frame, scope: string): string {
-  const own = frame.self > 0 && frame.self !== frame.ms ? `own ${formatDuration(frame.self)}, ` : '';
+  const own =
+    frame.self > 0 && frame.self !== frame.ms
+      ? `own ${frame.atLeast === true ? 'at least ' : ''}${formatDuration(frame.self)}, `
+      : '';
   const stretches = frame.count > 1 ? `, ${String(frame.count)} stretches` : '';
   const failed = frame.failed > 0 ? `, ${String(frame.failed)} failed` : '';
   const word = frame.kind === undefined || frame.role === 'kind' ? '' : ` · ${KIND_WORD[frame.kind]}`;
@@ -805,9 +809,18 @@ export function frameReadout(tree: FlameTree, frame: Frame, scope: string): stri
   return `${frame.name}${word}${wait}${short} · ${own}${total} ${floor}${formatDuration(frame.ms)}, ${String(percentOf(frame.ms, tree.total))}% of ${scope}${stretches}${failed}`;
 }
 
+/** A group of thin bars holds a floor when one of them is a name whose kind has an "other" cell and that cell is not in the group. */
+export function groupIsFloor(tree: FlameTree, ids: readonly string[]): boolean {
+  const frames = ids.flatMap(id => {
+    const frame = tree.byId.get(id);
+    return frame === undefined ? [] : [frame];
+  });
+  return frames.some(frame => frame.atLeast === true) && !frames.some(frame => frame.role === 'other');
+}
+
 /** The readout of several thin frames folded into one. */
-export const foldedReadout = (tree: FlameTree, ms: number, count: number, scope: string): string =>
-  `${String(count)} short bars together · ${formatDuration(ms)}, ${String(percentOf(ms, tree.total))}% of ${scope} · zoom in to see each one`;
+export const foldedReadout = (tree: FlameTree, ms: number, count: number, scope: string, atLeast = false): string =>
+  `${String(count)} short bars together · ${atLeast ? 'at least ' : ''}${formatDuration(ms)}, ${String(percentOf(ms, tree.total))}% of ${scope} · zoom in to see each one`;
 
 /**
  * Marks the frames of a zoomed picture whose whole is bigger than what is drawn: a zoom cuts the window, so a turn whose other half is out
@@ -816,7 +829,21 @@ export const foldedReadout = (tree: FlameTree, ms: number, count: number, scope:
 export function markClipped(tree: FlameTree, whole: FlameTree | undefined): FlameTree {
   if (whole === undefined) return tree;
   const frames = tree.frames.map(frame => {
-    const all = whole.byId.get(frame.id);
+    // a run of one kind starts at the first span in view, so its id changes with the zoom: the whole picture's bar of the same turn and kind
+    // that covers it is the one to compare with
+    const all =
+      whole.byId.get(frame.id) ??
+      (frame.role === 'kind' && frame.parent !== undefined
+        ? whole.frames.find(
+            each =>
+              each.parent === frame.parent &&
+              each.role === 'kind' &&
+              each.kind === frame.kind &&
+              each.waiting === frame.waiting &&
+              each.from <= frame.from + 1 &&
+              each.to >= frame.to - 1,
+          )
+        : undefined);
     return frame.clipped === true || all === undefined || all.ms <= frame.ms + 1
       ? frame
       : { ...frame, clipped: true as const };
@@ -978,7 +1005,7 @@ export function keepLaneNames(
 export interface ZoomTarget {
   readonly ids: readonly string[];
   readonly view: { readonly lo: number; readonly hi: number };
-  /** How many bars a group stands for. */
+  /** How many bars a group stands for (all their ids are held: a group is the bars tapped, not a range). */
   readonly count?: number;
 }
 
@@ -995,35 +1022,54 @@ const targetOfFrame = (frame: Frame): ZoomTarget => ({ ids: [frame.id], view: vi
 export function targetOfRect(tree: FlameTree, rect: Rect): ZoomTarget | undefined {
   if (rect.folded !== undefined) {
     const ids = rect.folded.ids;
-    return {
-      ids: [ids[0] as string, ids.at(-1) as string],
-      view: { lo: rect.folded.from, hi: rect.folded.to },
-      count: ids.length,
-    };
+    return { ids, view: { lo: rect.folded.from, hi: rect.folded.to }, count: ids.length };
   }
   const frame = tree.byId.get(rect.id);
   return frame === undefined ? undefined : targetOfFrame(frame);
 }
 
-/** The frames the zoom is still made of in `tree` (a frame that went away, as a name poured into "other" or a kind ticked off, has none). */
-function zoomFrames(tree: FlameTree, target: ZoomTarget | undefined): readonly Frame[] | undefined {
+/**
+ * What a zoom is NOW in `tree`. A frame is itself while it is there. A group is the bars that were tapped while ALL of them are there, under
+ * one parent, with no other bar between them; when a live read has gone past that (a name poured into "other", two bars that swapped places
+ * with another one between), the zoom is its parent's, never a blank and never bars nobody tapped.
+ */
+export function effectiveZoom(tree: FlameTree, target: ZoomTarget | undefined): ZoomTarget | undefined {
   if (target === undefined) return undefined;
-  const frames = target.ids.map(id => tree.byId.get(id));
-  return frames.every((frame): frame is Frame => frame !== undefined) ? frames : undefined;
+  const present = target.ids.flatMap(id => {
+    const frame = tree.byId.get(id);
+    return frame === undefined ? [] : [frame];
+  });
+  const first = present[0];
+  if (first === undefined) return undefined;
+  if (target.ids.length === 1) return targetOfFrame(first);
+  const parent = first.parent;
+  const siblings = parent === undefined ? tree.roots : (tree.byId.get(parent)?.children ?? []);
+  const places = target.ids.map(id => siblings.indexOf(id));
+  const together =
+    present.length === target.ids.length &&
+    present.every(frame => frame.parent === parent) &&
+    places.every(place => place >= 0) &&
+    Math.max(...places) - Math.min(...places) + 1 === target.ids.length;
+  if (together)
+    return {
+      ids: target.ids,
+      count: target.count ?? target.ids.length,
+      view: { lo: Math.min(...present.map(frame => frame.from)), hi: Math.max(...present.map(frame => frame.to)) },
+    };
+  const up = parent === undefined ? undefined : tree.byId.get(parent);
+  return up === undefined ? undefined : targetOfFrame(up);
 }
 
 /** The range a zoom shows NOW: its frames' own range, which moves when a live read adds time before it. */
 export function zoomView(tree: FlameTree, target: ZoomTarget | undefined): { lo: number; hi: number } | undefined {
-  const frames = zoomFrames(tree, target);
-  const first = frames?.[0];
-  const last = frames?.at(-1);
-  return first === undefined || last === undefined ? undefined : { lo: first.from, hi: last.to };
+  const now = effectiveZoom(tree, target);
+  return now === undefined ? undefined : { lo: now.view.lo, hi: now.view.hi };
 }
 
 /** The way back from a zoom, top first: the frames above what was tapped, then the tapped frame (or the group, as "N short bars"). */
-export function crumbsOfZoom(tree: FlameTree, target: ZoomTarget | undefined): readonly Crumb[] {
-  const frames = zoomFrames(tree, target);
-  const first = frames?.[0];
+export function crumbsOfZoom(tree: FlameTree, asked: ZoomTarget | undefined): readonly Crumb[] {
+  const target = effectiveZoom(tree, asked);
+  const first = target === undefined ? undefined : tree.byId.get(target.ids[0] as string);
   if (target === undefined || first === undefined) return [];
   const above: Frame[] = [];
   for (let up = first.parent === undefined ? undefined : tree.byId.get(first.parent); up !== undefined; ) {
@@ -1036,7 +1082,7 @@ export function crumbsOfZoom(tree: FlameTree, target: ZoomTarget | undefined): r
     crumbs.push({
       id: `${first.id}+`,
       name: `${String(target.count ?? target.ids.length)} short bars`,
-      target: { ...target, view: zoomView(tree, target) ?? target.view },
+      target,
     });
   return crumbs;
 }

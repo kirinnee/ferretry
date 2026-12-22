@@ -28,7 +28,7 @@ import { useContextPanelVisible } from '../context/use-context.ts';
 import { usdText } from '../context/format.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { CallsView } from './calls-view.tsx';
-import { type Filters, startFilters, withKind } from './flame-model.ts';
+import { type Filters, type FlameMode, isLeftOut, startFilters, withKind } from './flame-model.ts';
 import { PackView } from './pack-view.tsx';
 import { countedMs, NOTHING_LEFT_OUT, notCountedLine } from './left-out.ts';
 import { timeHow } from './time-preferences.ts';
@@ -96,8 +96,18 @@ export function TimePanel({
   const ferret = focus?.ferret ?? subject ?? '';
   const { ref, shown } = useContextPanelVisible(subject ?? '');
   // How the time is drawn (Added up first, remembered on this device) and the filters, one set for every picture on the page.
-  const mode = timeHow.use();
-  const setMode = timeHow.write;
+  // A jump shows its bar In order for this visit only; what the reader chose stays what is remembered.
+  const remembered = timeHow.use();
+  const [visit, setVisit] = useState<FlameMode | undefined>(undefined);
+  const mode = visit ?? remembered;
+  const setMode = (next: FlameMode): void => {
+    setVisit(undefined);
+    timeHow.write(next);
+  };
+  const [jumpNote, setJumpNote] = useState<string | undefined>(undefined);
+  // The last jump the chart has acted on: a jump is made once, and a chart drawn again later (Token cost and back, a closed section
+  // opened) never pulls the focus to it again.
+  const [lit, setLit] = useState(0);
   const [left, setLeft] = useState<Filters>(startFilters);
   // A closed Timeline is not drawn and reads nothing: its finer read, and the exact sum, wait until it is open.
   const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
@@ -170,7 +180,8 @@ export function TimePanel({
   const show = (key: string, from: number, to: number, minimum: number): void => {
     revealFold(TIME_FOLD_PAGE, 'timeline');
     // the bar a jump means is found in In order (Added up has no stretch of its own): the jump switches to it
-    if (unit === 'time') setMode('order');
+    if (unit === 'time') setVisit('order');
+    setJumpNote(undefined);
     onWindow(windowOnBar({ from, to }, length, minimum));
     setReveal(previous => ({ key, n: (previous?.n ?? 0) + 1 }));
   };
@@ -178,7 +189,13 @@ export function TimePanel({
   useEffect(() => {
     if (reveal !== undefined) chart.current?.scrollIntoView?.({ block: 'center' });
   }, [reveal]);
-  const showSpan = (span: TimeSpan): void => show(spanKey(span), span.from, span.to, 1_000);
+  const showSpan = (span: TimeSpan): void => {
+    if (isLeftOut(left, span)) {
+      setJumpNote('This one is left out by the filter.');
+      return;
+    }
+    show(spanKey(span), span.from, span.to, 1_000);
+  };
   // A call tapped in Calls: back to "This ferret", in Duration. It is zoomed to once THAT ferret's own Time has been read afresh
   // (the one on screen before was another view's, another ferret's or an older length).
   const [tapped, setTapped] = useState<{ ferret: string; row: CallRow; seen: string | undefined } | undefined>(
@@ -199,7 +216,8 @@ export function TimePanel({
     const next = windowOnBar({ from: tapped.row.from, to: tapped.row.to }, fresh.wallMs, 1_000);
     setWindows(previous => ({ ...previous, time: isWhole(next, fresh.wallMs) ? null : next }));
     revealFold(TIME_FOLD_PAGE, 'timeline');
-    setMode('order');
+    setVisit('order');
+    setJumpNote(undefined);
     setReveal(previous => ({ key: `call:${String(tapped.row.offset)}`, n: (previous?.n ?? 0) + 1 }));
     setTapped(undefined);
   }, [tapped, read]);
@@ -401,7 +419,8 @@ export function TimePanel({
                 onWindow={onWindow}
                 partial={analysis.cut.includes('time')}
                 picture={picture ?? analysis}
-                reveal={reveal}
+                onRevealed={setLit}
+                reveal={reveal !== undefined && reveal.n > lit ? reveal : undefined}
                 unit={unit}
                 window={window}
                 zone={zone}
@@ -429,6 +448,11 @@ export function TimePanel({
               {leftOutWaits === undefined || allWaitsLeftOut !== undefined ? null : (
                 <p className="tm-cap" data-time-waits-left-out="">
                   {leftOutWaits}
+                </p>
+              )}
+              {jumpNote === undefined ? null : (
+                <p className="tm-cap" data-time-jump-left-out="" role="status">
+                  {jumpNote}
                 </p>
               )}
             </Fold>

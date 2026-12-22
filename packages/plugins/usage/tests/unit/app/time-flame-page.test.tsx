@@ -603,3 +603,162 @@ describe('the flame chart on its page, second look: at least', () => {
     await view.unmount();
   });
 });
+
+describe('the flame chart on its page, second look: smaller things', () => {
+  const typeInto = async (container: HTMLElement, value: string): Promise<void> => {
+    const input = container.querySelector('input[type="search"]') as HTMLInputElement;
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  it('a search lights the drawn bar that holds the match, also when the match is in a thin bar under it', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    await typeInto(container, 'bun');
+    const lit = container.querySelectorAll('[data-frame][data-lit]').length;
+    const dim = container.querySelectorAll('[data-frame][data-dim]').length;
+    expect(lit).toBeGreaterThan(0);
+    expect(dim).toBeGreaterThan(0);
+    await view.unmount();
+  });
+
+  it('Enter on a "+N" keeps the focus on a bar', async () => {
+    const { view, container } = await open(() => {
+      const base = timeAnalysis();
+      return {
+        ...base,
+        breakdown: [...(base.breakdown ?? []), row('AAA', 2_600), row('BBB', 2_400), row('CCC', 2_300)],
+      };
+    });
+    const group = container.querySelector('[data-folded]:not([data-turn])') as HTMLElement;
+    await interact(() => group.focus());
+    await keyOn(group, 'Enter');
+    expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+    await view.unmount();
+  });
+
+  it('a very short bar at the start does not ask the daemon for a window from before the ferret began', async () => {
+    timeHow.write('order');
+    const asked: number[] = [];
+    const base = timeAnalysis();
+    const main = [
+      { kind: 'command', waiting: false, from: 0, to: 200, turn: 1, tool: 'Read', target: 'a.ts' },
+      { kind: 'model', waiting: false, from: 200, to: 20_000, turn: 1 },
+    ];
+    const client = fakeClient({
+      [TIME]: (call: { query?: Record<string, string> }) => {
+        if (call.query?.from !== undefined) asked.push(Number(call.query.from));
+        return { ...base, main, wallMs: 20_000, window: { from: 0, to: 20_000 }, beside: [], longestWaits: [] };
+      },
+    });
+    const view = await mount(<TimePanel client={client} subject={FERRET} />);
+    await clock.wait(50);
+    await openAllSections(view.container);
+    await clock.wait(50);
+    await tap(view.container.querySelector('[data-frame*="/s:"]') as HTMLElement);
+    expect(asked.every(from => from >= 0)).toBe(true);
+    await view.unmount();
+  });
+
+  it('says under the chart, not only in the filter panel, that short stretches may still hold a command left out', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-command="test"]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-chart-note]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('a jump shows In order for this visit only: the next visit starts as the reader left it', async () => {
+    const first = await open(() => timeAnalysis());
+    await tap(first.container.querySelector('[data-time-waits] button') as HTMLElement);
+    expect(first.container.querySelector('[data-segment="order"]')?.getAttribute('aria-checked')).toBe('true');
+    await first.view.unmount();
+    const second = await open(() => timeAnalysis());
+    expect(second.container.querySelector('[data-segment="added"]')?.getAttribute('aria-checked')).toBe('true');
+    await second.view.unmount();
+  });
+
+  it('a jump to a wait whose command is ticked off says so and takes no focus, now or later', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-command="ci"]') as HTMLElement).click());
+    const wait = [...container.querySelectorAll<HTMLElement>('[data-time-waits] button')].find(button =>
+      /CI/.test(button.textContent ?? ''),
+    );
+    if (wait === undefined) {
+      // the page already hides a wait whose kind is left out: nothing to say, nothing to jump to
+      await view.unmount();
+      return;
+    }
+    await tap(wait);
+    expect(container.querySelector('[data-time-jump-left-out]')?.textContent).toBe(
+      'This one is left out by the filter.',
+    );
+    expect(container.querySelector('[data-revealed]')).toBeNull();
+    await view.unmount();
+  });
+});
+
+// Every way INTO a zoom, then a refresh, the filter off, another style: "All" is there, Escape works, the focus is on a bar or where it was,
+// and the chart is never blank without a sentence.
+describe('the flame chart on its page, second look: every way into a zoom', () => {
+  const ways: Record<string, (container: HTMLElement) => Promise<void>> = {
+    'a tap on a bar': async container => {
+      await tap(
+        container.querySelector('[data-frame]:not([data-folded]):not([data-turn])[data-frame*="/k:"]') as HTMLElement,
+      );
+    },
+    'the Enter key on a bar': async container => {
+      const bar = container.querySelector(
+        '[data-frame]:not([data-folded]):not([data-turn])[data-frame*="/k:"]',
+      ) as HTMLElement;
+      await interact(() => bar.focus());
+      await keyOn(bar, 'Enter');
+    },
+    'a tap on a +N': async container => {
+      const group = container.querySelector('[data-folded]:not([data-turn])') as HTMLElement | null;
+      if (group !== null) await tap(group);
+    },
+    'a jump from Longest waits': async container => {
+      await tap(container.querySelector('[data-time-waits] button') as HTMLElement);
+    },
+  };
+  const makeBase = () => {
+    const base = timeAnalysis();
+    return { ...base, breakdown: [...(base.breakdown ?? []), row('AAA', 2_600), row('BBB', 2_400), row('CCC', 2_300)] };
+  };
+  const aftermath: Record<string, (container: HTMLElement) => Promise<void>> = {
+    'nothing more': async () => undefined,
+    'a refresh': async () => {
+      await clock.wait(5_000);
+    },
+    'the filter turned on a kind': async container => {
+      await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+      const kind = container.querySelector('[data-flame-kind]') as HTMLElement | null;
+      if (kind !== null) await interact(() => kind.click());
+    },
+  };
+  for (const [wayName, way] of Object.entries(ways)) {
+    for (const [afterName, after] of Object.entries(aftermath)) {
+      it(`${wayName}, then ${afterName}: a way back is there, Escape works and the chart is never blank without a sentence`, async () => {
+        const { view, container } = await open(() => live(makeBase()));
+        await way(container);
+        await after(container);
+        const state = stateOf(container);
+        const zoomedNow = container.querySelector('[data-flame-axis]')?.textContent?.startsWith('Zoomed in') === true;
+        if (zoomedNow) expect(crumbsOf(container)[0]).toBe('All');
+        expect(state.bars > 0 || (state.empty ?? '') !== '').toBe(true);
+        const bar = container.querySelector('[data-frame]');
+        if (bar !== null && zoomedNow) {
+          await keyOn(bar, 'Escape');
+          const next = stateOf(container);
+          expect(next.bars > 0 || (next.empty ?? '') !== '').toBe(true);
+        }
+        await view.unmount();
+      });
+    }
+  }
+});
