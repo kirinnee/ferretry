@@ -211,7 +211,13 @@ describe('the table of kinds', () => {
     const rows = treeTable(
       TREE,
       'time',
-      open('kind:typecheck', 'typecheck|direnv', 'typecheck|direnv>bash', 'typecheck|direnv>bash>nix'),
+      open(
+        'kind:typecheck',
+        'typecheck|direnv',
+        'typecheck|direnv>bash',
+        'typecheck|direnv>bash>nix',
+        'typecheck|direnv>bash>nix>bun',
+      ),
     );
     expect(ids(rows).filter(id => id.startsWith('typecheck|') && !id.endsWith('#told'))).toEqual([
       'typecheck|direnv',
@@ -241,7 +247,7 @@ describe('the table of kinds', () => {
     }
     const head = rows.find(row => row.id === 'kind:typecheck') as TreeRow;
     expect(head.ownFrac).toBeCloseTo(46 / 48, 1); // typecheck own: 46 of 48 min
-    expect(head.waitFrac).toBeCloseTo(0, 5);
+    expect(head.waitFrac).toBeCloseTo(2 / 48, 3); // 48 min of runs, 46 of them on its own
     const nix = treeTable(TREE, 'time', open('kind:typecheck', 'typecheck|direnv', 'typecheck|direnv>bash')).find(
       row => row.id === 'typecheck|direnv>bash>nix',
     ) as TreeRow;
