@@ -72,6 +72,19 @@ export function shellCommandOf(tool: string, input: TranscriptJsonValue): string
   return undefined;
 }
 
+/**
+ * A Codex script (a string input of a shell tool) that starts no shell command and polls none: a patch, a file tool, any other
+ * tool called from code mode. `command` is absent for it just as for a command nobody could name, so this says which one it is.
+ */
+export function startsNoCommand(tool: string, input: TranscriptJsonValue): boolean {
+  return (
+    typeof input === 'string' &&
+    SHELL_TOOLS.has(tool.toLowerCase()) &&
+    scriptCommands(input).length === 0 &&
+    polledHandles(tool, input).length === 0
+  );
+}
+
 const text = (value: TranscriptJsonValue | undefined): string | undefined =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
 

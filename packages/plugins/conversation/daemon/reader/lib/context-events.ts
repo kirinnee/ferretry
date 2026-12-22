@@ -21,6 +21,7 @@ import {
   leftRunning,
   messageFrom,
   polledHandles,
+  startsNoCommand,
   shellCommandOf,
   scriptOutcome,
 } from './time-facts.ts';
@@ -446,6 +447,7 @@ export class ContextEventReads {
               ...(alsoPolled.length === 0 ? {} : { alsoPolls: alsoPolled.map(handle) }),
               // A script that polls one command may start others in the same breath.
               ...(polled !== undefined && raw !== undefined ? { starts: true as const } : {}),
+              ...(startsNoCommand(item.call.name, item.call.input) ? { noCommand: true as const } : {}),
             },
           };
         } else if (kept.event.kind === 'tool-result' && item.kind === 'tool-result') {

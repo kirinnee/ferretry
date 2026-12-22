@@ -470,6 +470,25 @@ describe('commands that start several commands, and handles used again', () => {
   });
 });
 
+describe('a script that runs no command', () => {
+  test('is an other tool, not an other command; a script with a command stays in its group', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      { ...shell(1, 'p', undefined, 'exec', 0), noCommand: true } as ContextEvent,
+      result(2, 'p', 400),
+      shell(3, 'q', undefined, 'exec', 0),
+      result(4, 'q', 400),
+      usage(5, { messageId: 'a' }),
+    ]);
+    expect(cost.rows.map(r => [r.group, r.runs])).toEqual(
+      expect.arrayContaining([
+        ['tool', 1],
+        ['other-command', 1],
+      ]),
+    );
+  });
+});
+
 describe('calls that only ask a person', () => {
   test('are no command: no run, no time, no row; their answer stays in everything else', () => {
     const cost = costOf([
