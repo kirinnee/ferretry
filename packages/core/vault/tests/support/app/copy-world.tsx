@@ -123,14 +123,11 @@ export async function openPanel(options: WorldOptions = {}) {
   return { world: { here, target, hooks, unlocked, closed } as World, mounted, harness };
 }
 
-/** The timer as it was when this file loaded: a suite that moves the page clock by hand still lets its turns run in real (zero) time. */
-const turnTimer = globalThis.setTimeout;
-
 /** Lets promises and state updates run, a few times over (a hook's read, then the list it set). */
 export async function settle(times = 4): Promise<void> {
   for (let i = 0; i < times; i += 1)
     await interact(async () => {
-      await new Promise<void>(resolve => turnTimer(resolve, 0));
+      await new Promise(resolve => setTimeout(resolve, 0));
     });
 }
 
