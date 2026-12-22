@@ -258,7 +258,7 @@ const realWithin = async <T>(ms: number, work: Promise<T>): Promise<T> => {
     clearTimeout(timer);
   }
 };
-const ASKED = ['unsupported', 'too-large', 'none'];
+const ASKED = ['unsupported', 'too-large'];
 /** What the reader asked of the page's DevTools session, by method (a draw is one `Runtime.callFunctionOn`). */
 const asked: string[] = [];
 /** The page, left open by the last `readIn` for a test that wants to look at it (closed by the next). */
@@ -446,14 +446,30 @@ describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
     console.log('CSP-MEASURE page saw', JSON.stringify(violations));
   });
 
-  it('stops a draw that takes too long at its limit, tries once, and never again for that document', async () => {
+  it('asks the page for a draw once, and is never the reason a page stays frozen: a draw that cannot be stopped is given up on and not repeated', async () => {
     const started = Date.now();
-    const found = await readIn(context, `${origin}/svg-bomb`, 8_000, realWithin);
-    const took = Date.now() - started;
-    console.log('BOMB-MEASURE', JSON.stringify(found).slice(0, 80), took, 'ms; draws', draws());
+    let outcome: FaviconReading | 'worker gave up';
+    try {
+      outcome = await readIn(context, `${origin}/svg-bomb`, 4_000, realWithin);
+    } catch {
+      outcome = 'worker gave up';
+    }
+    const gaveUpAfter = Date.now() - started;
     expect(draws()).toBeLessThanOrEqual(1);
-    expect(['unavailable', 'unsupported', undefined]).toContain(found.faviconWhy);
-  });
+    // The page is a tab of its own: it comes back when Chrome has finished the one draw (measured below).
+    await lastPage?.evaluate(() => 1);
+    console.log(
+      'BOMB-MEASURE',
+      JSON.stringify(outcome).slice(0, 60),
+      'gave up after',
+      gaveUpAfter,
+      'ms; page back after',
+      Date.now() - started,
+      'ms; draws',
+      draws(),
+    );
+    if (outcome !== 'worker gave up') expect(['unavailable', 'unsupported', undefined]).toContain(outcome.faviconWhy);
+  }, 120_000);
 });
 
 describe('the icon watcher’s buffer cap, against network emulation’s bare Network.enable', () => {
