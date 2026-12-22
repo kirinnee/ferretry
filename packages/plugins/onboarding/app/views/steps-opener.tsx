@@ -78,7 +78,7 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
     const launch = router !== null && router.previousPath === undefined;
     useEffect(() => {
       if (resumed.current || !launch) return;
-      if (kind !== 'home' && kind !== 'daemon-home') return;
+      if (kind === undefined) return;
       const daemon = unfinishedProjectSetup(browserLedgerStorage());
       if (daemon === undefined || !paired.some(machine => machine.daemon === daemon)) return;
       // At the home of a machine JUST PAIRED (not any other machine's home) the person is not taken to another machine's setup.
