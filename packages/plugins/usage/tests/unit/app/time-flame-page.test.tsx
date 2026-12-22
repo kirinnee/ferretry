@@ -402,3 +402,204 @@ describe('the flame chart on its page: what the reader is told', () => {
     await view.unmount();
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------- the second look
+
+const keyOn = async (node: Element, key: string): Promise<void> => {
+  await interact(() => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  await clock.wait(600);
+};
+const row = (tool: string, ms: number, extra: Record<string, unknown> = {}) => ({
+  kind: 'command' as const,
+  waiting: false,
+  tool,
+  ms,
+  count: 1,
+  ...extra,
+});
+const stateOf = (container: HTMLElement) => ({
+  axis: axisOf(container),
+  crumbs: crumbsOf(container),
+  bars: container.querySelectorAll('[data-frame]').length,
+  empty: container.querySelector('[data-flame-empty]')?.textContent,
+});
+let tick = 0;
+const live = (base: ReturnType<typeof timeAnalysis>) => {
+  tick += 1;
+  return { ...base, live: true, computedAt: new Date(Date.parse(base.computedAt) + tick * 1000).toISOString() };
+};
+
+describe('the flame chart on its page, second look: a way back is always there', () => {
+  it('after a jump from any of the longest waits, All is there and Escape goes one step back', async () => {
+    for (const at of [0, 1, 2]) {
+      const { view, container } = await open(() => timeAnalysis());
+      const wait = [...container.querySelectorAll('[data-time-waits] button')][at] as HTMLElement;
+      await tap(wait);
+      expect(crumbsOf(container)[0]).toBe('All');
+      const lit = container.querySelector('[data-revealed]') ?? (container.querySelector('[data-frame]') as Element);
+      await keyOn(lit, 'Escape');
+      // one step back: still a way back, or all of it, never nothing at all
+      const after = stateOf(container);
+      expect(after.bars > 0 || (after.empty ?? '') !== '').toBe(true);
+      expect(after.crumbs.length === 0 || after.crumbs[0] === 'All').toBe(true);
+      await view.unmount();
+    }
+  });
+
+  it('in order, ticking off the kind you are zoomed to keeps All, and says only this part is left out', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    await tap(callOf(container, /^gh/));
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-kind="ci"]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-empty]')?.textContent).toBe('Everything in this part is left out.');
+    const all = [...container.querySelectorAll<HTMLElement>('[data-flame-crumbs] button')].find(
+      button => button.textContent === 'All',
+    );
+    expect(all).toBeDefined();
+    await interact(() => all?.click());
+    await clock.wait(600);
+    expect(container.querySelector('[data-flame-empty]')).toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page, second look: a call in the middle of a run', () => {
+  const run = () => {
+    const base = timeAnalysis();
+    const main: Record<string, unknown>[] = [];
+    let at = 0;
+    const add = (kind: string, minutes: number, extra: Record<string, unknown> = {}) => {
+      main.push({ kind, waiting: false, from: at, to: at + minutes * 60_000, turn: 1, ...extra });
+      at += minutes * 60_000;
+    };
+    add('model', 10);
+    add('build', 10, { tool: 'Bash', target: 'bun', command: 'test' });
+    add('build', 10, { tool: 'Bash', target: 'tsc', command: 'typecheck' });
+    add('build', 10, { tool: 'Bash', target: 'bun', command: 'build' });
+    add('model', 10);
+    return { ...base, main, wallMs: at, window: { from: 0, to: at }, beside: [], longestWaits: [] } as never;
+  };
+
+  it('keeps the focus, the words, and tells the run by its whole time, not the part in view', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => run() as ReturnType<typeof timeAnalysis>);
+    const second = [...container.querySelectorAll<HTMLElement>('[data-frame*="/s:"]')][1] as HTMLElement;
+    const name = second.getAttribute('aria-label')?.split(' · ')[0] as string;
+    await interact(() => second.focus());
+    await keyOn(second, 'Enter');
+    expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+    expect(container.querySelector('[data-flame-readout]')?.textContent).toContain(name);
+    const kind = [...container.querySelectorAll<HTMLElement>('[data-frame*="/k:build"]')].find(
+      node => !node.getAttribute('data-frame')?.includes('/s:'),
+    );
+    expect(kind?.getAttribute('aria-label')).toMatch(/in view/);
+    expect(kind?.getAttribute('aria-label')).not.toMatch(/total 10 min/);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page, second look: a group of thin bars that change order', () => {
+  const crowded = (first: () => number) => () => {
+    const base = timeAnalysis();
+    return live({
+      ...base,
+      breakdown: [...(base.breakdown ?? []), row('AAA', first()), row('BBB', 2_400), row('CCC', 2_300)],
+    });
+  };
+
+  it('a refresh that swaps two of its bars leaves the zoom on the same bars, never a blank', async () => {
+    let first = 2_600;
+    const client = fakeClient({ [TIME]: (call: never) => answerOf(crowded(() => first)(), call) });
+    const view = await mount(<TimePanel client={client} pollMs={2000} subject={FERRET} />);
+    const container = view.container;
+    await clock.wait(50);
+    await openAllSections(container);
+    await clock.wait(50);
+    await tap(container.querySelector('[data-folded]:not([data-turn])') as HTMLElement);
+    const before = stateOf(container);
+    expect(before.bars).toBeGreaterThan(0);
+    first = 2_100;
+    await clock.wait(5_000);
+    const after = stateOf(container);
+    expect(after.bars).toBeGreaterThan(0);
+    expect(frames(container, /^AAA/).length + frames(container, /^BBB/).length).toBeGreaterThan(0);
+    await view.unmount();
+  });
+
+  it('when the first bar of the group grows past the others, the zoom goes to the parent, not to bars nobody tapped', async () => {
+    let first = 2_600;
+    const client = fakeClient({ [TIME]: (call: never) => answerOf(crowded(() => first)(), call) });
+    const view = await mount(<TimePanel client={client} pollMs={2000} subject={FERRET} />);
+    const container = view.container;
+    await clock.wait(50);
+    await openAllSections(container);
+    await clock.wait(50);
+    await tap(container.querySelector('[data-folded]:not([data-turn])') as HTMLElement);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(true);
+    first = 600_000;
+    await clock.wait(5_000);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(false);
+    expect(container.querySelectorAll('[data-frame]').length).toBeGreaterThan(0);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page, second look: at least', () => {
+  const rows = [
+    {
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'test' as const,
+      target: 'bun',
+      ms: 600_000,
+      count: 4,
+    },
+    { kind: 'build' as const, waiting: false, other: true as const, ms: 1_200_000, count: 90 },
+    {
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'typecheck' as const,
+      target: 'tsc',
+      ms: 1_000,
+      count: 1,
+    },
+    {
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'lint' as const,
+      target: 'biome',
+      ms: 900,
+      count: 1,
+    },
+    { kind: 'model' as const, waiting: false, ms: 60_000, count: 9 },
+  ];
+
+  it('the table says at least on Own as well as on Total', async () => {
+    const { view, container } = await open(() => ({ ...timeAnalysis(), breakdown: rows }));
+    const details = container.querySelector('details') as HTMLDetailsElement;
+    await interact(() => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    const bun = [...container.querySelectorAll('[data-flame-table] tbody tr')].find(each =>
+      /bun/.test(each.querySelector('th')?.textContent ?? ''),
+    ) as Element;
+    const cells = [...bun.querySelectorAll('td')].map(cell => cell.textContent ?? '');
+    expect(cells[0]).toMatch(/^at least/);
+    expect(cells[1]).toMatch(/^at least/);
+    await view.unmount();
+  });
+
+  it('a group of thin bars that holds a floor says at least', async () => {
+    const { view, container } = await open(() => ({ ...timeAnalysis(), breakdown: rows }));
+    const groups = [...container.querySelectorAll<HTMLElement>('[data-folded]:not([data-turn])')];
+    const mine = groups.filter(group => /short bars together/.test(group.getAttribute('aria-label') ?? ''));
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.some(group => /at least/.test(group.getAttribute('aria-label') ?? ''))).toBe(true);
+    await view.unmount();
+  });
+});
