@@ -3973,6 +3973,8 @@ No token, child environment or internal exception is included.
 
 ## docker: push and pull through the attested credential helper (W3-3a2: `accounts`)
 
+**Off by default.** Docker sign-in does nothing until the owner turns it on: `dockerSignIn: true` in `accounts.yaml`, or the 'Docker sign-in' switch on Settings › Accounts. Off means off everywhere: no helper, no channel, no run folder; the setting is read before anything is made and again right before docker starts, and a missing, broken or unreadable setting is off. Turning it on is a loosening, held for the owner by the same rule as any other (the screen says it waits); turning it off is a tightening, written at once. The screen says the same-user limit in one line ('Another program running as your user could catch the login while docker signs in.') and that it is Linux only for now. On macOS the switch is disabled and the daemon refuses to turn it on: use docker's own login on that machine. A device that may not change secrets settings sees the switch and cannot move it; a change is recorded as a `secrets.changed` audit entry, like the account switch.
+
 **What works.** `fy account run docker -- push <image>` and `fy account run docker -- pull <image>` (with `--quiet`, and
 `--platform os/arch` for a pull). The account is chosen and approved exactly as for npm (an **API key** account whose
 credential-destination domain matches the registry, Docker Hub by default as `index.docker.io`; the image reference
