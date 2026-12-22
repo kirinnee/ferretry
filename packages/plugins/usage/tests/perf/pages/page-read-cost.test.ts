@@ -204,7 +204,8 @@ async function measure(mib: number): Promise<unknown> {
       mailbox: new FakeMailbox(),
     },
   });
-  const pages: Page[] = [
+  const only = process.env.FY_PAGES?.split(',');
+  const all: Page[] = [
     { name: 'time', path: '/v1/ferrets/lead/time' },
     { name: 'pack', path: '/v1/ferrets/lead/time/pack' },
     { name: 'context', path: '/v1/ferrets/lead/context' },
@@ -212,6 +213,9 @@ async function measure(mib: number): Promise<unknown> {
     { name: 'insights', path: '/v1/usage/insights', query: { q: 'sum(cost_usd) by (day)', running: 'true' } },
     { name: 'usage', path: '/v1/usage' },
   ];
+  const pages = only === undefined ? all : all.filter(page => only.includes(page.name));
+  // FY_PAGES_PROFILE=1: a short cold start and many unchanged reads, so a CPU profile shows the steady state.
+  const profiling = process.env.FY_PAGES_PROFILE === '1';
   const read = async (page: Page): Promise<string> => {
     const response = await h.request('GET', page.path, page.query === undefined ? {} : { query: page.query });
     return JSON.stringify(response.json());
@@ -232,7 +236,7 @@ async function measure(mib: number): Promise<unknown> {
       let last = '';
       let steady = 0;
       let rounds = 0;
-      while (steady < 2 && rounds < 120) {
+      while (steady < 2 && rounds < (profiling ? 6 : 120)) {
         const body = await read(page);
         steady = body === last ? steady + 1 : 0;
         last = body;
@@ -242,7 +246,7 @@ async function measure(mib: number): Promise<unknown> {
       const coldWallMs = performance.now() - wall;
       // unchanged: five reads with nothing written.
       const idle: number[] = [];
-      for (let n = 0; n < 5; n += 1) {
+      for (let n = 0; n < (profiling ? 150 : 5); n += 1) {
         const before = process.cpuUsage();
         await read(page);
         idle.push(cpuMs(before));
@@ -283,7 +287,12 @@ async function measure(mib: number): Promise<unknown> {
 test('what one read of each usage page costs the daemon, for a 1 MB and a large conversation', async () => {
   const small = await measure(1);
   console.log(`page-read-cost ${JSON.stringify({ size: 'small', ...(small as object) })}`);
-  const large = await measure(Number(process.env.FY_PAGES_MIB ?? 200));
-  console.log(`page-read-cost ${JSON.stringify({ size: 'large', ...(large as object) })}`);
-  for (const run of [small, large]) expect(Object.keys((run as { pages: object }).pages)).toHaveLength(6);
+  const runs = [small];
+  if (process.env.FY_PAGES_SMALL_ONLY !== '1') {
+    const large = await measure(Number(process.env.FY_PAGES_MIB ?? 200));
+    console.log(`page-read-cost ${JSON.stringify({ size: 'large', ...(large as object) })}`);
+    runs.push(large);
+  }
+  const expected = process.env.FY_PAGES?.split(',').length ?? 6;
+  for (const run of runs) expect(Object.keys((run as { pages: object }).pages)).toHaveLength(expected);
 }, 3_000_000);
