@@ -42,6 +42,8 @@
   --code-bg: #f5f5f7;
   --code-border: #e7e7ec;
   --code-fg: #2b2b31;
+  /* the selected line in a code view: the ground with a little accent in it, so every syntax colour keeps its ratio there */
+  --code-sel-bg: color-mix(in srgb, var(--accent) 10%, var(--code-bg));
   /* ---- status ---- */
   --ok: #3d7b50;
   --ok-bg: #eef4f0;
@@ -71,13 +73,16 @@
   --tool-wait: #696f7d;
   --tool-generic: #6e6e7c;
   /* ---- syntax (consumed by highlight.css) ---- */
-  --syn-comment: #6d6d7c;
-  --syn-keyword: #7c3aed;
-  --syn-string: #0e7490;
-  --syn-type: #0e7490;
-  --syn-number: #b45309;
-  --syn-meta: #b45309;
-  --syn-addition: #15803d;
+  --syn-comment: #61616f;
+  --syn-keyword: #b81466;
+  --syn-string: #0c702e;
+  --syn-function: #1450b8;
+  --syn-type: #0c6c69;
+  --syn-number: #9a4a11;
+  --syn-property: #6114b8;
+  --syn-meta: #735e0d;
+  --syn-punct: #4f4f55;
+  --syn-addition: #19713b;
   --syn-deletion: #b91c1c;
   /* ---- chrome / effects ---- */
   --bar-bg: rgba(251, 251, 252, 0.82);
@@ -142,7 +147,7 @@
   --viz-2: var(--tool-edit);
   --viz-3: var(--tool-bash);
   --viz-4: var(--tool-patch);
-  --viz-5: var(--syn-keyword);
+  --viz-5: var(--syn-property);
   --viz-6: var(--tool-search);
   --viz-7: var(--src-claude);
   --viz-8: var(--err);
