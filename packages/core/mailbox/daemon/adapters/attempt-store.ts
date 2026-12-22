@@ -1,4 +1,4 @@
-import { MAX_STATE_TAIL_BYTES, type StatePort } from '@ferretry/kernel/contract';
+import type { StatePort } from '@ferretry/kernel/contract';
 import type { TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { AttemptsFile, type AttemptLine } from '../../contract/attempts.state.ts';
@@ -27,12 +27,11 @@ const SLACK_LINES = 200;
  * The writer never produces a file the reader refuses. Reading stops at MAX_STATE_TAIL_BYTES (64 MiB), so: past
  * COMPACT_AT the file is rewritten from the live sends; no append may take it past FILE_MAX; and a NEW send is accepted
  * only while the unresolved sends (which keep their prose while a claim is open) leave ACCEPT_LIVE bytes for their own moves.
+ * The order ACCEPT_LIVE < COMPACT_AT < FILE_MAX < MAX_STATE_TAIL_BYTES is held by tests/unit/attempts/attempt-byte-bounds.test.ts.
  */
-const COMPACT_AT = 40 * 1024 * 1024;
-const FILE_MAX = 56 * 1024 * 1024;
-const ACCEPT_LIVE = 24 * 1024 * 1024;
-if (!(ACCEPT_LIVE < COMPACT_AT && COMPACT_AT < FILE_MAX && FILE_MAX < MAX_STATE_TAIL_BYTES))
-  throw new Error('byte bounds');
+export const COMPACT_AT = 40 * 1024 * 1024;
+export const FILE_MAX = 56 * 1024 * 1024;
+export const ACCEPT_LIVE = 24 * 1024 * 1024;
 
 const RECORDS_LIMIT = 1024;
 
