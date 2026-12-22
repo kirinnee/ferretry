@@ -1,11 +1,11 @@
 /**
- * CFG-LEAK (ii) batch 2: the one value rule (`valueWithheld`) and the views built on it stay linear to 256 KiB. What
+ * CFG-LEAK (ii) batch 2: the one value rule (`hiddenValue`) and the views built on it stay linear to 256 KiB. What
  * they withhold is tests/unit/daemon/net-batch2.test.ts; this file holds only the time. Fake values only.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { ratioOf } from '@ferretry/std/testing/linear-time';
-import { valueWithheld } from '../../../daemon/lib/service/command-line.ts';
+import { hiddenValue } from '@ferretry/std/credential-words';
 import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import { resolvedEntries } from '../../../daemon/lib/service/resolved-view.ts';
@@ -15,9 +15,9 @@ const model = (components: Record<string, unknown>, profiles: Record<string, unk
 
 describe('the batch 2 nets stay linear to 256 KiB', () => {
   const shapes: Readonly<Record<string, (size: number) => () => void>> = {
-    'one long settings value': size => () => valueWithheld('x', 'ab1X'.repeat(size / 4)),
+    'one long settings value': size => () => hiddenValue('x', 'ab1X'.repeat(size / 4)),
     'a long list of settings words': size => () =>
-      valueWithheld(
+      hiddenValue(
         'x',
         Array.from({ length: size / 8 }, () => 'ab1X-yz9'),
       ),
