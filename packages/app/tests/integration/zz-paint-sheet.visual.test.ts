@@ -24,7 +24,12 @@ const SCREENS = [
 ] as const;
 
 const css = async (variant: string): Promise<string> =>
-  variant === 'today' ? '' : await readFile(join(here, `zz-paint-trial-${variant}.css`), 'utf8');
+  variant === 'today'
+    ? ''
+    : (await readFile(join(here, `zz-paint-trial-${variant}.css`), 'utf8')).replaceAll(
+        '__GRAIN__',
+        `url("data:image/png;base64,${(await readFile(join(here, `zz-paint-grain-${variant}.png`))).toString('base64')}")`,
+      );
 
 /** Opens one screen in one look; the trial sheet is added after the page drew, then the page settles again. */
 const draw = async (
@@ -38,6 +43,11 @@ const draw = async (
   await run.goto(`${s.path}?style=paint&palette=watercolour&mode=${scheme}${extra}`);
   await page.waitForSelector(s.ready, { timeout: 60_000 });
   await settled(page);
+  // the phone list has no chosen row (the page is the list); mark mika's so the chosen look can be judged
+  if (s.name === 'list')
+    await page.evaluate(() =>
+      document.querySelector('[data-sbar-session="mika"]')?.setAttribute('aria-current', 'page'),
+    );
   const sheet = await css(variant);
   if (sheet !== '') await page.addStyleTag({ content: sheet });
   await settled(page);
