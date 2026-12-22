@@ -1,5 +1,6 @@
 import { type DestinationDecl, destinationCommands, type PluginCommandContext } from '@ferretry/app';
 import { goToFileSource } from './features/file-finder/go-to-file.ts';
+import { projectMarkSource } from './lib/project-mark-command.ts';
 
 /**
  * Projects' place in the command bar (`shell.commands`), in v4's words: the registered workspaces and folders. Two
@@ -17,4 +18,9 @@ const projectsPlaces = destinationCommands('projects', [
 
 const goToFile = goToFileSource();
 
-export const projectsCommands = (context: PluginCommandContext) => [projectsPlaces(context), goToFile(context)];
+export const projectsCommands = (context: PluginCommandContext) => [
+  projectsPlaces(context),
+  goToFile(context),
+  // `+` narrows the bar to the machine's projects, by the handle a message points at them with.
+  projectMarkSource(context),
+];

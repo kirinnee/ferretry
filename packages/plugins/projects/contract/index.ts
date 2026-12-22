@@ -2,6 +2,7 @@
 export * from './app-hooks.ts';
 export * from './files.ts';
 export * from './folders.ts';
+export * from './handle.ts';
 export * from './jobs.ts';
 export * from './membership.ts';
 export * from './policy.ts';
