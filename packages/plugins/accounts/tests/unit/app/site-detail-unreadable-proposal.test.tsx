@@ -97,6 +97,7 @@ describe('the Method tab saves what was picked', () => {
       health: 'ready',
       accounts: [
         {
+          kind: 'login',
           id: 'GITHUB',
           label: 'GitHub',
           username: 'octo-fixture',
@@ -107,6 +108,7 @@ describe('the Method tab saves what was picked', () => {
           updatedAt: AT,
         },
         {
+          kind: 'login',
           id: 'GOOGLE_ME',
           label: 'Google (me)',
           username: 'me@example.test',
@@ -117,6 +119,7 @@ describe('the Method tab saves what was picked', () => {
           updatedAt: AT,
         },
         {
+          kind: 'login',
           id: 'GOOGLE_WORK',
           label: 'Google (work)',
           username: 'me@work.example.test',
