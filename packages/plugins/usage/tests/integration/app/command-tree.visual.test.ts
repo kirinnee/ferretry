@@ -30,7 +30,7 @@ const dir = process.env.FY_CMDTREE_SHOTS_DIR;
 const MAX_PX = 1_900;
 /** The page is as tall as a long section, so no row is clipped by the window (the app scrolls inside it). */
 const TALL = 2_400;
-const SCALE = { 390: 1.5, 1_280: 1.5 } as const;
+const SCALE = { 390: 1, 1_280: 1.5 } as const;
 const picture = async (page: Page, name: string, scale: number) => {
   if (dir === undefined) return;
   const rect = await page.locator(SECTION).evaluate(el => {
