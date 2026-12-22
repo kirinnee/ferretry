@@ -83,6 +83,8 @@ import type { ProcessIncarnation } from './lib/protocol/process-incarnation.ts';
 import { SessionProcessService } from './lib/session/processes/service.ts';
 import { hasSessionArguments, startEmptyServerArguments } from './lib/tmux/commands.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
+import type { FerretMemoryView } from '../contract/ferret-memory.ts';
+import { ferretMemoryView } from './lib/cgroups/memory-view.ts';
 import { TmuxController } from './lib/tmux/controller.ts';
 
 /** The pane the tmux runner recorded for a ferret: its runner handle (the pane id) and the identity proving it. */
@@ -148,6 +150,8 @@ export interface Processes {
   readonly limits: LaunchLimits;
   /** The read-only looks at a ferret's own pane the Warden takes (`liveness`, `paneBrowsers`). */
   readonly look: PaneLook;
+  /** What the limits watcher kept at its last look (`TerminalsApi.ferretMemory`). */
+  readonly memory: () => Promise<FerretMemoryView>;
   /** The doctor's `tmux-scope` row. */
   readonly scopeDoctor: () => Promise<TmuxScopeFinding | undefined>;
 }
@@ -378,8 +382,21 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
   /** The doctor's `tmux-scope` row: the latest look at the terminal server, asked of nothing (a doctor report starts no move). */
   const scopeDoctor = async (): Promise<TmuxScopeFinding | undefined> =>
     tmuxScopeFinding((await serverPlacement)?.latest());
+  const builtAt = nowMs();
+  const memory = async (): Promise<FerretMemoryView> => {
+    const { host, watcher } = await built;
+    return ferretMemoryView({
+      enabled: resolveLimits(await limitsInEffect(), { memoryCeilingBytes: host.memoryCeilingBytes }).enabled,
+      platform: host.platform,
+      unifiedHierarchy: host.unifiedHierarchy,
+      kept: watcher.memoryNow(),
+      watchedMs: nowMs() - builtAt,
+      nowMs: nowMs(),
+    });
+  };
   return {
     scopeDoctor,
+    memory,
     routes: {
       ...processRoutes(processes, deps.ferrets),
       ...consoleInputRoutes(console, deps.ferrets),

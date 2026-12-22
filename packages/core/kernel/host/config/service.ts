@@ -76,7 +76,7 @@ import { assertDistinctSchemaNames, schemaModeline, schemaPublications } from '.
 import { type ConfigTreeEvents, watchConfigFiles } from './watcher.ts';
 import { readConfigDisk } from './disk.ts';
 import { CONFIG_FILE_MAX_BYTES, editConfigText, readConfigTextToEdit, SCHEMA_FOLDER } from '@ferretry/std/yaml';
-import { isWithinList, patchedValue } from './patch.ts';
+import { isMergeRule, isWithinList, type MergeRule, patchedValue } from './patch.ts';
 import {
   ALREADY_HELD_ISSUE,
   BROKEN_UNDER_SET_ISSUE,
@@ -145,7 +145,7 @@ export interface ConfigWriteOptions {
    * is held for the owner and nothing confirms it (NN2). The owner's writer never sets it.
    */
   readonly byAgent?: true;
-  /** A removal only: one that would be held is refused `would_hold`, with the file untouched and nothing held. */
+  /** A removal, or a write of `ConfigFilesWriter`: one that would be held is refused `would_hold`, with the file untouched and nothing held. */
   readonly refuseIfHeld?: true;
 }
 
@@ -174,7 +174,13 @@ export type ConfigWriteResult =
       readonly stillHeld?: { readonly id: string; readonly sentences: readonly string[] };
     }
   | { readonly kind: 'held'; readonly etag: string; readonly id: string; readonly sentences: readonly string[] }
-  | { readonly kind: 'refused'; readonly reason: ConfigWriteRefusal; readonly issues: readonly ConfigIssue[] };
+  | { readonly kind: 'refused'; readonly reason: ConfigWriteRefusal; readonly issues: readonly ConfigIssue[] }
+  | {
+      readonly kind: 'refused';
+      readonly reason: 'would_hold';
+      readonly issues: readonly ConfigIssue[];
+      readonly sentences: readonly string[];
+    };
 
 export type ConfigRemoveResult =
   | { readonly kind: 'applied'; readonly loosened: readonly string[] }
@@ -325,6 +331,8 @@ function writeOutcome(result: ConfigWriteResult): ConfigWriteOutcome {
     };
   if (result.kind === 'held') return { kind: 'held', etag: result.etag, id: result.id, sentences: result.sentences };
   if (result.reason === 'conflict') return { kind: 'conflict' };
+  if (result.reason === 'would_hold')
+    return { kind: 'refused', reason: 'would_hold', issues: [], sentences: result.sentences };
   return { kind: 'refused', reason: contractReason(result.reason), issues: writeIssues(result.issues) };
 }
 
@@ -901,7 +909,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     slot: Slot,
     existing: string | undefined,
     patch: Readonly<Record<string, unknown>>,
-    within?: readonly string[],
+    merge?: MergeRule,
   ): string | undefined => {
     const { def } = slot.declaration;
     // One parse: a file that does not parse is replaced whole, and the edit is told so rather than parsing it again.
@@ -910,7 +918,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (typeof written !== 'object' || written === null || Array.isArray(written)) return undefined;
     const meaning = def.schema.safeParse(written);
     const current = (meaning.success ? meaning.data : written) as Record<string, unknown>;
-    const target = patchedValue(current, patch, within, written as Record<string, unknown>);
+    const target = patchedValue(
+      current,
+      patch,
+      merge?.within,
+      written as Record<string, unknown>,
+      merge?.deep === true,
+    );
     try {
       return editConfigText(existing === undefined ? undefined : base, target, current, schemaModeline(def, slot.path));
     } catch {
@@ -1013,7 +1027,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     def: ConfigDef,
     edit: ConfigEdit,
     writeOptions: ConfigWriteOptions,
-    within?: readonly string[],
+    merge?: MergeRule,
   ): Promise<ConfigWriteResult> => {
     const absolute = `${root}/${slot.path}`;
     const disk = await readDisk(slot.path);
@@ -1023,7 +1037,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const found = existing === undefined ? ABSENT_CONFIG_ETAG : digest(existing);
     const moved = conflictOf(slot, found, writeOptions.ifMatch);
     if (moved !== undefined) return moved;
-    const text = typeof edit === 'string' ? edit : patched(slot, existing, edit.patch, within);
+    const text = typeof edit === 'string' ? edit : patched(slot, existing, edit.patch, merge);
     if (text === undefined) return { kind: 'refused', reason: 'not_a_mapping', issues: [] };
     const checked = judgeWrite(def, slot.path, text, existing);
     if (!checked.ok) return { kind: 'refused', reason: checked.reason, issues: checked.issues };
@@ -1070,6 +1084,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
+    // Asked to refuse rather than hold: decided by this one judgement, before the disk is touched.
+    if (!(loosens.length === 0 || confirmed) && writeOptions.refuseIfHeld === true)
+      return { kind: 'refused', reason: 'would_hold', issues: [], sentences: loosens };
     if (loosens.length === 0 || confirmed) acknowledge(slot.path, text);
     landing = [{ path: slot.path, digest: etag, checked }];
     try {
@@ -1108,19 +1125,34 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     name: string | undefined,
     edit: ConfigEdit,
     writeOptions: ConfigWriteOptions = {},
+    merge?: MergeRule,
   ): Promise<ConfigWriteResult> => {
     const declaration = declared(plugin, def);
     if (declaration === undefined) return { kind: 'refused', reason: 'not_declared', issues: [] };
     const slot = slotFor(declaration, name);
     if (slot === undefined) return { kind: 'refused', reason: 'bad_name', issues: [] };
+    // Never guessed at: a merge rule that is not what the contract says would otherwise replace a section the caller meant to merge.
+    if (merge !== undefined && !isMergeRule(merge))
+      return {
+        kind: 'refused',
+        reason: 'schema',
+        issues: [
+          {
+            path: slot.path,
+            severity: 'error',
+            message: '`within` must be a list of top-level key names, and `deep` is `true` and only with `within`',
+            fix: 'name the sections to merge as a list',
+          },
+        ],
+      };
     // A PATCH of a file something waits in (`waitsIn`) is made to BOTH versions (as `writeAsOwner`), judged as the
     // caller's change alone: a plain write patch applied to that disk text would let a caller who may confirm a loosening
     // confirm the waiting one too. A whole text stays on `writeLocked`, which holds it whole while it still loosens.
     return await serial(async () => {
       const entry = settled.get(slot.path);
       if (typeof edit === 'string' || entry === undefined || !waitsIn(entry))
-        return await writeLocked(slot, def, edit, writeOptions);
-      return await patchBothVersions(slot, def, entry, edit.patch, undefined, writeOptions, false);
+        return await writeLocked(slot, def, edit, writeOptions, merge);
+      return await patchBothVersions(slot, def, entry, edit.patch, merge, writeOptions, false);
     });
   };
 
@@ -1159,8 +1191,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     return await serial(async () => {
       const entry = settled.get(slot.path);
       if (entry === undefined || !waitsIn(entry))
-        return await writeLocked(slot, def, { patch: edit.patch }, writeOptions, within);
-      return await patchBothVersions(slot, def, entry, edit.patch, within, writeOptions, false);
+        return await writeLocked(slot, def, { patch: edit.patch }, writeOptions, { within });
+      return await patchBothVersions(slot, def, entry, edit.patch, { within }, writeOptions, false);
     });
   };
 
@@ -1206,7 +1238,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     def: ConfigDef,
     entry: Settled,
     patch: Readonly<Record<string, unknown>>,
-    within: readonly string[] | undefined,
+    merge: MergeRule | undefined,
     writeOptions: ConfigWriteOptions,
     asCaller: boolean,
   ): Promise<ConfigWriteResult> => {
@@ -1221,7 +1253,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (moved !== undefined) return moved;
     const inEffect = entry.evaluated.inEffect;
     // The version in effect, patched: what the caller's act means today.
-    const effectiveText = patched(slot, inEffect?.text, patch, within);
+    const effectiveText = patched(slot, inEffect?.text, patch, merge);
     if (effectiveText === undefined) return { kind: 'refused', reason: 'not_a_mapping', issues: [] };
     const effective = judgeWrite(def, slot.path, effectiveText, inEffect?.text);
     const broken = entry.evaluated.state === 'invalid';
@@ -1230,7 +1262,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const carried =
       existing === undefined || (broken && !readConfigTextToEdit(existing).read.ok)
         ? undefined
-        : patched(slot, existing, patch, within);
+        : patched(slot, existing, patch, merge);
     if (existing !== undefined && carried === undefined && !broken)
       return { kind: 'refused', reason: 'not_a_mapping', issues: [] };
     const checkedHeld = carried === undefined ? undefined : judgeWrite(def, slot.path, carried, existing);
@@ -1297,6 +1329,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         ? { kind: 'refused', reason: 'not_a_mapping', issues: [] }
         : { kind: 'refused', reason: problem.reason, issues: problem.issues };
     }
+    // Asked to refuse rather than hold: nothing is written, and what already waits stays as it is.
+    if (writeOptions.refuseIfHeld === true)
+      return { kind: 'refused', reason: 'would_hold', issues: [], sentences: loosens };
     // The patch itself waits: the version in effect is untouched, and the patch rides with the held edit
     // (a held removal is superseded by the caller's newer act, said by the answer's sentences).
     return await writeWaiting(slot, heldText ?? effectiveText);
@@ -1696,7 +1731,20 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         };
       },
       write: async (target, edit, writeOptions = {}) =>
-        writeOutcome(await write(target.plugin, target.def as ConfigDef, target.name, edit, writeOptions)),
+        writeOutcome(
+          typeof edit === 'string'
+            ? await write(target.plugin, target.def as ConfigDef, target.name, edit, writeOptions)
+            : await write(
+                target.plugin,
+                target.def as ConfigDef,
+                target.name,
+                { patch: edit.patch },
+                writeOptions,
+                edit.within === undefined && edit.deep === undefined
+                  ? undefined
+                  : { within: edit.within, deep: edit.deep },
+              ),
+        ),
       remove: async (target, writeOptions = {}) =>
         await removeOutcome(target.plugin, target.def as ConfigDef, target.name, writeOptions),
       held: () => heldOf(settled),

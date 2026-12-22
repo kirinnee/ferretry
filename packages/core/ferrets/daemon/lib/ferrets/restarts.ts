@@ -117,6 +117,9 @@ const calledBy = (requestedBy: string | undefined): FerretId | undefined =>
   requestedBy?.startsWith('session:') === true ? (requestedBy.slice('session:'.length) as FerretId) : undefined;
 
 export class FerretRestarts implements SessionRestartSubsystem {
+  /** The restarts that wait, read from the queue in memory (no ferret is read). */
+  waiting = async (): Promise<readonly RestartQueueEntry[]> => await this.service.waiting();
+
   constructor(
     private readonly service: RestartService,
     private readonly authority: FerretRestartAuthority,

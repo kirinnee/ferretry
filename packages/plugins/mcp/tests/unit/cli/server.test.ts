@@ -86,6 +86,7 @@ describe('McpServer — the tools', () => {
       'browser_screenshot',
       'config_read',
       'lessons_suggest',
+      'ferret_settings',
       'search_work',
       'task_progress',
       'instructions',

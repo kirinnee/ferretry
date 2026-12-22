@@ -27,6 +27,8 @@ export interface DialConfig {
   readonly onLinked?: (daemonName: string, notes: readonly string[]) => void;
   /** Serves what the daemon sends on the link's `processes` lane (channels). Returns what to call when the link ends. */
   readonly serve?: (lane: ByteLink) => () => void;
+  /** Serves the `phones` lane (what the daemon asks of this machine's phones), given what the hello offered. Returns what to call when the link ends. */
+  readonly servePhones?: (lane: ByteLink, offers: readonly RemoteCapability[]) => () => void;
 }
 
 /**
@@ -62,7 +64,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
     // The link going away for any reason: from here a lane closing is the link's end, not a fault of the lane.
     let over = false;
     const wire =
-      config.serve === undefined
+      config.serve === undefined && config.servePhones === undefined
         ? undefined
         : linkPipe({
             send: bytes => link.send(bytes),
@@ -73,6 +75,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
     // The link after the welcome is cut into lanes, as the daemon cuts it: a frame no lane can read ends the link.
     const lanes = wire === undefined ? undefined : new LaneMux(wire.pipe, () => link.leave());
     let stop = (): void => undefined;
+    let stopPhones = (): void => undefined;
     const link = openLink({
       transport,
       name: config.name,
@@ -91,6 +94,12 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
             if (!over) link.leave();
           });
           stop = config.serve?.(processes) ?? stop;
+          const phones = lanes.lane('phones');
+          // The same for the phones lane: a lane that ends while the link is up is a fault of the link, never a quiet loss of its phones.
+          phones.onClose(() => {
+            if (!over) link.leave();
+          });
+          stopPhones = config.servePhones?.(phones, advertised.offers) ?? stopPhones;
         }
         config.onLinked?.(identity.daemonName, notes);
       },
@@ -103,6 +112,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
         over = true;
         wire?.end();
         stop();
+        stopPhones();
         transport.close();
       }),
     };

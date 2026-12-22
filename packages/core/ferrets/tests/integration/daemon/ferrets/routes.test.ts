@@ -608,6 +608,11 @@ describe('session routes the archive mount builds', () => {
     }
   });
 
+  test('the waiting restarts are on the port for Usage, read from the queue with no ferret asked whether it is outdated', async () => {
+    const h = await host([record('lead')]);
+    expect(await h.provided(FerretsPort).waitingRestarts?.()).toEqual([]);
+  });
+
   test('the archive list answers 200 with its count and sessions, and a restart answers a 2xx JSON object', async () => {
     const h = await host([record('lead')]);
     const archived = await h.request('GET', '/v1/archived-sessions');

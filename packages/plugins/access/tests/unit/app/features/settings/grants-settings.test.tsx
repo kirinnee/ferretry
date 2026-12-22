@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { CAPABILITY_NAMES } from '@ferretry/core-gate/contract';
+import { CAPABILITY_NAMES, SETTING_MOVED_CODE, SETTING_MOVED_SENTENCE } from '@ferretry/core-gate/contract';
 import type { CapabilityGrantView, GrantsView } from '../../../../../contract/index.ts';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { GrantStepUpPanel, GrantsCard, GrantsSurface } from '../../../../../app/features/settings/grants-settings.tsx';
-import { daemonConnection } from '../../../../../app/shell-grants.ts';
+import { daemonConnection, FyHttpError } from '../../../../../app/shell-grants.ts';
 import { STEP_UP_NOTE } from '../../../../../app/lib/grants.ts';
 import { render, run, runAsync } from '../../../../support/app/react.ts';
 
@@ -485,6 +485,25 @@ describe('GrantsSurface', () => {
       axisSwitch(renderer, 'fleet.configure')?.props.onClick();
     });
     expect(marked(renderer, 'data-grant-change-failure')).toHaveLength(0);
+  });
+
+  it('a save refused because the setting moved says so in one sentence and reads the page again', async () => {
+    const recorder = client({
+      read: reads =>
+        reads === 1
+          ? view()
+          : view({
+              capabilities: [entry({ capability: 'fleet', use: false, granted: { use: false, configure: true } })],
+            }),
+      patch: () => new FyHttpError(SETTING_MOVED_SENTENCE, 409, SETTING_MOVED_CODE),
+    });
+    const renderer = await mountSurface({ create: recorder.create as never });
+    await runAsync(async () => {
+      axisSwitch(renderer, 'fleet.configure')?.props.onClick();
+    });
+    expect(text(renderer)).toContain(SETTING_MOVED_SENTENCE);
+    expect(recorder.reads()).toBe(2);
+    expect(axisSwitch(renderer, 'fleet.use')?.props['aria-checked']).toBe(false);
   });
 
   it('G107 asks for the passkey, then re-reads, because holding a step-up changes what is possible', async () => {

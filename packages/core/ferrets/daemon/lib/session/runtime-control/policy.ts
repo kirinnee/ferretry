@@ -64,12 +64,12 @@ export function paneRefusal(pane: RuntimePaneObservation): SessionRuntimeError |
   // A pane whose harness exited takes keystrokes nowhere.
   if (!pane.alive || pane.dead)
     return new SessionRuntimeError('refused', 'a runtime control requires a live harness pane');
-  // The one the browser already promises: a control is refused rather than queued, because `/model`
-  // typed behind a running turn either vanishes or arrives as conversation, and a switch that
-  // silently applies three minutes later applies to whatever turn is running by then.
+  // `busy`, not `refused`: `/model` typed behind a running turn either vanishes or arrives as conversation, so THIS
+  // service never types it. A person is told to wait (the browser's promise); a ferret changing its own settings queues it
+  // for the end of its turn (`FerretSettingsService`), the one caller that knows the turn will end.
   if (!pane.promptReady)
     return new SessionRuntimeError(
-      'refused',
+      'busy',
       'a runtime control is available only while the harness is waiting at an idle prompt',
     );
   return undefined;
