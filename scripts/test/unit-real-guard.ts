@@ -58,14 +58,14 @@ let waitedMs = 0;
 let testNumber = 0;
 
 /** Whether this file may do `kind`; if not, the refusal is remembered for the test's end and returned. */
-function refusal(kind: Kind, what: string, ms = 0): Error | undefined {
+function refusal(kind: Kind, what: string, ms = 0, where = ''): Error | undefined {
   const file = running();
   if (record !== '') {
     appendFileSync(record, `${kind}\t${file}\t${what}\t${String(Math.round(ms))}\n`);
     return undefined;
   }
   if (listed.get(file)?.includes(kind) === true) return undefined;
-  const sentence = `unit-real-guard: a unit test may not use a real ${kind}: ${what}. ${ADVICE[kind]} (scripts/test/unit-real-guard.ts)`;
+  const sentence = `unit-real-guard: a unit test may not use a real ${kind}: ${what}${where}. ${ADVICE[kind]} (scripts/test/unit-real-guard.ts)`;
   refused.push(sentence);
   return new Error(sentence);
 }
@@ -140,7 +140,7 @@ function waited(ms: number, test: number, what: string, where = ''): void {
   if (faked() || test !== testNumber) return;
   const before = waitedMs;
   waitedMs += ms;
-  if (ms > LONGEST_WAIT_MS) refusal('wait', `${what} of ${String(ms)} ms${where}`, ms);
+  if (ms > LONGEST_WAIT_MS) refusal('wait', `${what} of ${String(ms)} ms`, ms, where);
   else if (before <= LONGEST_TOTAL_MS && waitedMs > LONGEST_TOTAL_MS)
     refusal('wait', `more than ${String(LONGEST_TOTAL_MS)} ms of short waits`, waitedMs);
 }
