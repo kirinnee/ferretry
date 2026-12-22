@@ -33,6 +33,7 @@ export {
   suiteFrame,
 } from './carrier-suite.ts';
 export { type DrivenClock, fixedClock } from './clock.ts';
+export { type SettledPromise, settled } from './settled.ts';
 export { BusEngine, type Admission, type EngineMethod, type RawHandler, type SizedTransport } from '../bus/index.ts';
 export {
   HELLO,
