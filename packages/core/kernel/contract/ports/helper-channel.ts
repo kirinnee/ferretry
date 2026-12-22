@@ -38,7 +38,7 @@ import type { BoundProgram } from './paths.ts';
  * write with a clock not behind this one by more than the tick (a write through a shared writable mapping may not be stamped, which
  * is why `config.json` is a sealed memory file); docker writes no name into a sealed folder; the folder's content changes only
  * through names in it (a same-user process that writes the daemon's memory has the token without this channel: the declared
- * same-user limit). The arguments and environment read from `/proc` are NOT the proof, since a process may rewrite its own memory;
+ * same-user limit); the helper itself takes nothing from `HOME`, which is not watched after the seal; its loader and system libraries are root's; `h.sock` is not compared with the daemon's own socket (a replacement before the seal gets no token but could give docker a false answer); after the helper, docker sends the sign-in to `DOCKER_HOST`, and an exact value does not prove who listens there (rootless docker). The arguments and environment read from `/proc` are NOT the proof, since a process may rewrite its own memory;
  * the argument rests on the program being genuine from its first instruction. If any assumption holds not, the argument does not
  * either, and the doc says so.
  *
