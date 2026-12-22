@@ -2,7 +2,7 @@
  * THE CONFLICT VIEW'S TEXT: the person's text and the file as it is now, side by side (stacked on a phone, in `files.css`),
  * with what differs marked. `@codemirror/merge` is loaded only when a conflict happens (`React.lazy` in `file-edit-panel.tsx`).
  *
- * On a phone (narrower than 768 px) the two columns are one: the person's text with what is on disk now drawn into it, deleted lines in
+ * In a narrow pane (under {@link NARROW_PANE_PX}, measured on the pane itself: a phone, or the side panel beside a chat on a desktop) the two columns are one: the person's text with what is on disk now drawn into it, deleted lines in
  * red (`unifiedMergeView`). Side by side cannot be stacked: its two editors keep their rows aligned by measuring each other, and stacked
  * they chase each other's height without end.
  *
@@ -10,9 +10,9 @@
  * from the other side. The text on the left is reported on every change, and it is the one text a "Save merged" saves.
  */
 import { MergeView, unifiedMergeView } from '@codemirror/merge';
-import { Compartment, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { separatorOf } from './file-edit-model.ts';
 import { editorKit, languageFor } from './file-editor-kit.ts';
 
@@ -41,21 +41,29 @@ const blockButton = (type: 'accept' | 'reject', action: (event: MouseEvent) => v
   return button;
 };
 
-const PHONE = '(max-width: 767px)';
+/** Under this width of the pane two columns of about half each cut the changed part of a line off: one column is drawn instead. */
+export const NARROW_PANE_PX = 640;
+/** Back to two columns only a little above that, so a scrollbar appearing in the pane (the other layout is taller) does not flip it back and forth. */
+const WIDE_AGAIN_PX = NARROW_PANE_PX + 16;
 
-const onPhone = (): boolean => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
+/** Whether a pane `width` px wide is narrow, given whether it was. A width of 0 (hidden, or nothing to measure) changes nothing. */
+export const isNarrowPane = (width: number, was: boolean): boolean =>
+  width <= 0 ? was : width < (was ? WIDE_AGAIN_PX : NARROW_PANE_PX);
 
-/** Whether the screen is a phone's, following a rotation or a resize. */
-const usePhone = (): boolean => {
-  const [phone, setPhone] = useState(onPhone);
-  useEffect(() => {
-    if (typeof matchMedia !== 'function') return;
-    const query = matchMedia(PHONE);
-    const change = (): void => setPhone(query.matches);
-    query.addEventListener('change', change);
-    return () => query.removeEventListener('change', change);
-  }, []);
-  return phone;
+/** Whether the PANE this fills is narrow, following it as it is resized (the Expand button, a rotation, the chat beside it opening). */
+const useNarrowPane = (pane: React.RefObject<HTMLElement | null>): boolean | undefined => {
+  const [narrow, setNarrow] = useState<boolean | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = pane.current;
+    if (element === null) return;
+    const measured = (width: number): void => setNarrow(was => isNarrowPane(width, was ?? false));
+    measured(element.getBoundingClientRect().width);
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(entries => measured(entries[0]?.contentRect.width ?? 0));
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [pane]);
+  return narrow;
 };
 
 export default function FileMerge({ path, mine, theirs, merging, onMine }: FileMergeProps) {
@@ -64,11 +72,13 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
   report.current = onMine;
   // The person's text as of now: a change of layout (a rotation) builds the view again from it, never from the first text.
   const latest = useRef(mine);
-  const phone = usePhone();
+  // Undefined until the pane has been measured: nothing is built twice. `phone` below is the one-column layout, whatever the screen.
+  const narrow = useNarrowPane(host);
+  const phone = narrow === true;
 
   useEffect(() => {
     const element = host.current;
-    if (element === null) return;
+    if (element === null || narrow === undefined) return;
     const file = path;
     const left = latest.current;
     const right = theirs;
@@ -118,7 +128,15 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
     }
     const view = new MergeView({
       parent: element,
-      a: { doc: left, extensions: [mineKit(`Your text of ${file}`), language.of([])] },
+      a: {
+        doc: left,
+        extensions: [
+          mineKit(`Your text of ${file}`),
+          language.of([]),
+          // The library's own words for the arrow between the columns; here it takes the other side's lines, which the one-column view calls this.
+          EditorState.phrases.of({ 'Revert this chunk': 'Use theirs' }),
+        ],
+      },
       b: {
         doc: right,
         extensions: [
@@ -145,7 +163,7 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
       live = false;
       view.destroy();
     };
-  }, [phone, path, theirs, merging]);
+  }, [narrow, phone, path, theirs, merging]);
 
   return (
     <>

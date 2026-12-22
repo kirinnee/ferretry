@@ -76,7 +76,11 @@ export class SeenIcons {
   #chain: Promise<unknown> = Promise.resolve();
   #waiting = 0;
 
-  constructor(private readonly session: IconSession) {}
+  /** `finished` is told when Chrome has fully fetched an icon-shaped response for the current document (one more thing to look at). */
+  constructor(
+    private readonly session: IconSession,
+    private readonly finished?: () => void,
+  ) {}
 
   /** Starts watching (listeners first, then Chrome is told to report). Never throws: a page it cannot watch has no icon read. */
   async attach(): Promise<void> {
@@ -98,8 +102,14 @@ export class SeenIcons {
       const candidate = this.#candidates.get(id);
       if (candidate === undefined) return;
       // Readable only after Chrome reported a qualifying response and counted bytes for it: a body of unknown size is never asked for.
-      if (candidate.answered && candidate.decoded > 0) candidate.phase = 'finished';
-      else this.#candidates.delete(id);
+      if (candidate.answered && candidate.decoded > 0) {
+        candidate.phase = 'finished';
+        try {
+          this.finished?.();
+        } catch {
+          // A wake-up only.
+        }
+      } else this.#candidates.delete(id);
     });
     on('Network.loadingFailed', params => this.#candidates.delete(text(params.requestId) ?? ''));
     try {

@@ -96,6 +96,18 @@ describe('browser worker client — lifecycle', () => {
     should((await client.location()).activePageId).equal('p1');
   });
 
+  it('should tell a watcher that a page changed, with the page and nothing of it, and keep going when one watcher throws', async () => {
+    const client = await connect();
+    const changed: string[] = [];
+    client.onPageChanged(() => {
+      throw new Error('the app left');
+    });
+    client.onPageChanged(pageId => changed.push(pageId));
+    await client.navigate('p1', 'chrome-changes-page');
+    should(changed).deepEqual(['p1']);
+    should((await client.location()).activePageId).equal('p1');
+  });
+
   it('should deliver a Chrome close before the pending act settles, without a snapshot request', async () => {
     const client = await connect();
     const closed: string[] = [];

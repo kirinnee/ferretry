@@ -13,8 +13,12 @@ export interface IconWatchContext<Page> {
  * emulation sends one when it applies or resets) puts Chromium's much larger defaults back. Sharing the worker's page session
  * would let normal operation lift the cap, so the watcher gets its own, and nothing else ever speaks on it.
  */
-export async function openIconWatch<Page>(context: IconWatchContext<Page>, page: Page): Promise<SeenIcons> {
-  const seen = new SeenIcons((await context.newCDPSession(page)) as IconSession);
+export async function openIconWatch<Page>(
+  context: IconWatchContext<Page>,
+  page: Page,
+  finished?: () => void,
+): Promise<SeenIcons> {
+  const seen = new SeenIcons((await context.newCDPSession(page)) as IconSession, finished);
   await seen.attach();
   return seen;
 }
