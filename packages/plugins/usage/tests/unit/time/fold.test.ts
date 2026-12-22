@@ -86,7 +86,7 @@ describe('where one ferret’s time goes, each millisecond once', () => {
     expect(open.besideTotal).toBe(1);
   });
 
-  test('a command Codex keeps running is ONE command from its first call to the poll that ended it', () => {
+  test('a command Codex keeps running is ONE row beside from its first call to the poll that ended it; its polls wait in its kind', () => {
     const state = finish(
       fold(
         new Scenario()
@@ -100,7 +100,18 @@ describe('where one ferret’s time goes, each millisecond once', () => {
           .reply(92).events,
       ),
     );
-    expect(shape(state)).toEqual(['model 0-2', 'build 2-90', 'model 90-92']);
+    expect(shape(state)).toEqual([
+      'model 0-2',
+      'build 2-12',
+      'model 12-13',
+      'build 13-60',
+      'model 60-61',
+      'build 61-90',
+      'model 90-92',
+    ]);
+    expect(state.closedBeside).toEqual([
+      expect.objectContaining({ from: T0 + 2_000, to: T0 + 90_000, endKnown: true }),
+    ]);
   });
 
   test('a failed call is marked, and its record is where the chat opens', () => {
@@ -486,6 +497,213 @@ describe('the main lane, over many made-up orders of events', () => {
           state.spans.some(span => span.from - T0 < at && at < span.to - T0),
           `${where}: a span crosses ${String(at)}`,
         ).toBe(false);
+    }
+  });
+});
+
+describe('a Codex command left running goes beside, followed by all its handles', () => {
+  /** A script that starts a build and hands it back, running under the given handles. */
+  const started = (running: string, alsoRunning?: string[]): Scenario =>
+    new Scenario()
+      .person(0)
+      .call(2, 'c1', 'exec', { command: 'build' })
+      .result(3, 'c1', { running, ...(alsoRunning === undefined ? {} : { alsoRunning }) });
+  const poll = (s: Scenario, at: number, id: string, handle: string, result: object, extra: object = {}): Scenario =>
+    s.call(at, id, 'write_stdin', { polls: handle, ...extra }).result(at + 1, id, result);
+
+  test('A and B. the call ends where it handed the command back; a poll waits in the kind of its command; model time stays model', () => {
+    const state = finish(fold(poll(started('s1'), 10, 'p1', 's1', { ended: { failed: false } }).reply(20).events));
+    expect(shape(state)).toEqual(['model 0-2', 'build 2-3', 'model 3-10', 'build 10-11', 'model 11-20']);
+    expect(state.closedBeside).toEqual([
+      expect.objectContaining({ kind: 'build', from: T0 + 2_000, to: T0 + 11_000, endKnown: true }),
+    ]);
+  });
+
+  test('B. a poll of a command nobody started here is plain command time', () => {
+    const state = finish(fold(poll(new Scenario().person(0), 10, 'p1', 'zz', { ended: { failed: false } }).events));
+    expect(shape(state)).toEqual(['model 0-10', 'command 10-11']);
+  });
+
+  test('1. the row holds a set of handles and closes when its last one ended, once', () => {
+    const first = poll(started('s1', ['s2']), 10, 'p1', 's1', { ended: { failed: false } });
+    expect(finish(fold(first.events)).closedBeside).toEqual([
+      expect.objectContaining({ endKnown: false, to: T0 + 11_000 }),
+    ]);
+    const state = finish(fold(poll(first, 20, 'p2', 's2', { ended: { failed: true } }).events));
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: true, failed: true, to: T0 + 21_000 })]);
+    expect(state.besideTotal).toBe(1);
+  });
+
+  test('2a. a poll that finds its handle still running only ends itself', () => {
+    const state = finish(
+      fold(
+        poll(poll(started('s1'), 10, 'p1', 's1', { running: 's1' }), 20, 'p2', 's1', { ended: { failed: false } })
+          .events,
+      ),
+    );
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: true, to: T0 + 21_000 })]);
+  });
+
+  test('2b and E. an end not recorded is not guessed and not drawn to the end of the file: it ends at the last event that spoke of it', () => {
+    const state = finish(fold(poll(started('s1'), 10, 'p1', 's1', { endUnrecorded: true }).person(500).events));
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: false, to: T0 + 11_000 })]);
+  });
+
+  test('2c. a command that moved (a cell became a session) goes on under its new handle', () => {
+    const moved = poll(started('cell1'), 10, 'p1', 'cell1', { running: 'session7' });
+    expect(finish(fold(moved.events)).closedBeside).toEqual([expect.objectContaining({ endKnown: false })]);
+    const state = finish(fold(poll(moved, 20, 'p2', 'session7', { ended: { failed: false } }).events));
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: true, to: T0 + 21_000 })]);
+    expect(state.besideTotal).toBe(1);
+  });
+
+  test('2d. a poll that also starts commands: the polled handle ended, the new ones are a run of the call’s own', () => {
+    const state = finish(
+      fold(
+        poll(poll(started('s1'), 10, 'p1', 's1', { running: 's9' }, {}), 20, 'p2', 's9', {
+          ended: { failed: false },
+        }).events.map(event =>
+          event.kind === 'tool-call' && event.callId === 'p1'
+            ? ({ ...event, starts: true, command: 'test' } as typeof event)
+            : event,
+        ),
+      ),
+    );
+    expect(state.closedBeside).toHaveLength(2);
+    expect(state.closedBeside).toContainEqual(
+      expect.objectContaining({ kind: 'build', endKnown: true, to: T0 + 11_000 }),
+    );
+    expect(state.closedBeside).toContainEqual(
+      expect.objectContaining({ kind: 'build', from: T0 + 10_000, endKnown: true, to: T0 + 21_000 }),
+    );
+  });
+
+  test('3 and D. a failed exit sticks to the row even while others still run', () => {
+    const state = finish(
+      fold(
+        poll(poll(started('s1', ['s2']), 10, 'p1', 's1', { running: 's2', exitFailed: true }), 20, 'p2', 's2', {
+          ended: { failed: false },
+        }).events,
+      ),
+    );
+    expect(state.closedBeside).toEqual([expect.objectContaining({ failed: true, endKnown: true })]);
+  });
+
+  test('alsoPolls. a poll naming several sessions judges each by the same rule, and waits in the kind of the first it knows', () => {
+    const state = finish(
+      fold(
+        started('s1', ['s2'])
+          .call(10, 'p1', 'write_stdin', { polls: 'zz', alsoPolls: ['s1', 's2'] })
+          .result(11, 'p1', { ended: { failed: false } })
+          .reply(20).events,
+      ),
+    );
+    expect(shape(state)).toEqual(['model 0-2', 'build 2-3', 'model 3-10', 'build 10-11', 'model 11-20']);
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: true, to: T0 + 11_000 })]);
+    expect(state.besideTotal).toBe(1);
+  });
+
+  test('alsoPolls. one result that keeps one of two polled sessions running ends only the other', () => {
+    const state = finish(
+      fold(
+        started('s1', ['s2'])
+          .call(10, 'p1', 'write_stdin', { polls: 's1', alsoPolls: ['s2'] })
+          .result(11, 'p1', { running: 's2' }).events,
+      ),
+    );
+    expect(state.closedBeside).toEqual([expect.objectContaining({ endKnown: false, to: T0 + 11_000 })]);
+    expect(state.besideTotal).toBe(1);
+  });
+
+  test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
+    const many = Array.from({ length: 40 }, (_, n) => `h${String(n)}`);
+    const one = fold(started('h0', many.slice(1)).events);
+    expect(Math.max(...Object.values(one.openBeside).map(row => row.handles?.length ?? 0))).toBeLessThanOrEqual(32);
+    const scenario = new Scenario().person(0);
+    for (let n = 0; n < 700; n += 1)
+      scenario
+        .call(1 + n, `c${String(n)}`, 'exec', { command: 'build' })
+        .result(1 + n, `c${String(n)}`, { running: `x${String(n)}` });
+    const state = fold(scenario.events);
+    expect(Object.keys(state.openBeside).length).toBeLessThanOrEqual(512);
+    expect(totalMs(finish(state))).toBe(wallOf(finish(state)));
+  });
+});
+
+describe('handles that move, multiply and never end', () => {
+  const generator = (seed: number) => {
+    let state = seed;
+    return (n: number): number => {
+      state = (state * 48_271) % 2_147_483_647;
+      return state % n;
+    };
+  };
+
+  test('leave no hole, no overlap, no call open for ever, and sums that equal the wall', () => {
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const pick = generator(seed);
+      const s = new Scenario().person(0);
+      let clock = 0;
+      const handle = (): string => `h${String(pick(7))}`;
+      for (let n = 0; n < 40; n += 1) {
+        clock += pick(20);
+        switch (pick(8)) {
+          case 0:
+            s.person(clock);
+            break;
+          case 1:
+            s.call(clock, `e${String(n)}`, 'exec', { command: ['build', 'ci', 'sleep', undefined][pick(4)] });
+            s.result(clock + pick(3), `e${String(n)}`, {
+              ...(pick(4) === 0 ? {} : { running: handle() }),
+              ...(pick(3) === 0 ? { alsoRunning: [handle(), handle()] } : {}),
+              ...(pick(5) === 0 ? { exitFailed: true } : {}),
+            });
+            break;
+          case 2:
+          case 3: {
+            const polled = handle();
+            s.call(clock, `p${String(n)}`, 'write_stdin', {
+              polls: polled,
+              ...(pick(4) === 0 ? { alsoPolls: [handle()] } : {}),
+              ...(pick(3) === 0 ? { starts: true } : {}),
+            });
+            const outcome = pick(6);
+            s.result(clock + pick(5), `p${String(n)}`, {
+              ...(outcome === 0 ? { running: polled } : {}),
+              ...(outcome === 1 ? { running: handle(), alsoRunning: [handle()] } : {}),
+              ...(outcome === 2 ? { ended: { failed: pick(2) === 0 } } : {}),
+              ...(outcome === 3 ? { endUnrecorded: true } : {}),
+              ...(outcome === 4 ? { running: handle(), exitFailed: true } : {}),
+            });
+            break;
+          }
+          case 4:
+            s.events.push({
+              kind: 'turn',
+              state: 'started',
+              at: new Date(T0 + clock * 1_000).toISOString(),
+              offset: 5_000 + n,
+              length: 1,
+            } as ContextEvent);
+            break;
+          default:
+            s.reply(clock);
+        }
+      }
+      const where = `seed ${String(seed)}`;
+      const state = fold(s.events, 1 + pick(5));
+      expect(Object.keys(state.openBeside).length, where).toBeLessThanOrEqual(512);
+      const done = finish(state);
+      for (const [index, span] of done.spans.slice(1).entries())
+        expect(span.from, where).toBe((done.spans[index] as Span).to);
+      expect(totalMs(done), where).toBe(wallOf(done));
+      for (const row of done.closedBeside) expect(row.to, where).toBeGreaterThanOrEqual(row.from);
+      // the next person closes whatever never ended: nothing stays open for ever
+      const after = fold([
+        ...s.events,
+        ...new Scenario().person(clock + 10_000).events.map(event => ({ ...event, offset: 90_000 })),
+      ]);
+      expect(after.calls, where).toHaveLength(0);
     }
   });
 });
