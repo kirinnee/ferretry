@@ -339,6 +339,37 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     should(tabs.pages.some(page => page.incognito === true)).be.false();
   });
 
+  it('should leave open a page a person holds or a screen watches when its session ends, count what stayed, and close it once they have left', async () => {
+    // Arrange — one session with three pages: the first is the one a screen watches, one is handed to a person, one nobody is on.
+    const { tabs, service } = harness();
+    await service.openPage('s1', 'watched');
+    await service.openPage('s1', 'alone');
+    const handed = await service.openPage('s1', 'handed');
+    await service.openPage('s2', 'other');
+    const screen = await attach(service, 's1');
+    let person = true;
+    const keep = async (pageId: string): Promise<boolean> => pageId === handed.id && person;
+
+    // Act
+    const left = await service.releaseSession('s1', undefined, keep);
+
+    // Assert — only the page nobody is on closed; the other session is untouched.
+    const names = (await service.status('s1')).pages.map(page => page.name).sort();
+    should(names).deepEqual(['handed', 'watched']);
+    should(left).equal(2);
+    should((await service.status('s2')).pages.map(page => page.name)).deepEqual(['other']);
+
+    // Act — the person hands it back and the screen closes: the next release closes what stayed.
+    person = false;
+    screen.detach();
+    const again = await service.releaseSession('s1', undefined, keep);
+
+    // Assert
+    should(again).equal(0);
+    should((await service.status('s1')).pages).deepEqual([]);
+    should(tabs.pages.filter(page => page.id === handed.id)).have.length(0);
+  });
+
   it('should close Chrome itself when a stop leaves no session holding a page (fy browser stop, cli-check #37)', async () => {
     const { tabs, service } = harness();
     await service.openPage('s1', 'app');

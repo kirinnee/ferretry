@@ -16,9 +16,11 @@ import type {
 } from '../../contract/ports.ts';
 import { detachedAsked, detachedHandle, plainEnvironment } from '../detached.ts';
 import { PLUGIN_CHILD_FLAG } from '../plugin-child.ts';
+import { tiedAsked } from '../tied-start.ts';
 import { programName } from '../../manifest/reach.ts';
 import { embeddedWorkerUrl } from './embedded-worker.ts';
 import { ABANDONED, readCapped } from './process-capture.ts';
+import { tieHelper, watchTiedChild } from './tied-watch.ts';
 
 /** What a child gets when its caller names no deadline or byte cap (CORE-1); a long-lived `start` has neither. */
 export interface SpawnLimits {
@@ -365,7 +367,18 @@ export function bunSpawn(
   };
   const start = (program: string, args: readonly string[], options?: SpawnOptions): ChildHandle => {
     if (detachedAsked(options)) return startDetached(program, args, options, env);
-    return spawnChild(program, args, options).handle;
+    if (!tiedAsked(options)) return spawnChild(program, args, options).handle;
+    // The helper is resolved BEFORE anything runs; the child itself is started exactly as an untied one is, and its
+    // watcher right after it. A child that cannot be watched is ended: tied or not at all.
+    const sleep = tieHelper();
+    const { handle } = spawnChild(program, args, options);
+    try {
+      watchTiedChild(handle.pid, sleep);
+    } catch (error) {
+      handle.kill('SIGKILL');
+      throw error;
+    }
+    return handle;
   };
   return {
     start,

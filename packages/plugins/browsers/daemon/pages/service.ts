@@ -357,8 +357,15 @@ export interface BrowserSubsystem {
   pageHosts(sessionId: string, key: string): Promise<readonly (string | undefined)[] | undefined>;
   /** Closes this session's page with this name (or id). An incognito page's whole context goes with it. */
   closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
-  /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
-  releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
+  /**
+   * A session ended: every page it owns closes, and every incognito context it held is discarded. A page `keep` says yes to
+   * (one handed to a person) stays open, and so does one a screen is watching right now. Answers how many stayed.
+   */
+  releaseSession(
+    sessionId: string,
+    guard?: BrowserPageGuard,
+    keep?: (pageId: string) => Promise<boolean>,
+  ): Promise<number>;
   /** Closes the browser. `sentence` is what the pages watching it are told (a short reason); absent, "browser stopped". */
   closeAll(sentence?: string): Promise<void>;
 }
@@ -735,16 +742,28 @@ export class BrowserSessionService implements BrowserSubsystem {
     });
   }
 
-  async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
+  async releaseSession(
+    sessionId: string,
+    guard?: BrowserPageGuard,
+    keep?: (pageId: string) => Promise<boolean>,
+  ): Promise<number> {
     const run = this.run;
-    if (run === undefined) return;
+    if (run === undefined) return 0;
+    let kept = 0;
     for (const page of this.owned(run, sessionId))
       await this.exclusive(page.id, async () => {
+        // A screen on the page is a person looking at it now; a keep that cannot answer keeps the page (it is asked again).
+        const watched = [...run.viewers].some(viewer => viewer.pageId === page.id);
+        if (watched || (keep !== undefined && (await keep(page.id).catch(() => true)))) {
+          kept++;
+          return;
+        }
         // A refusal is the caller's to hear; only a close that failed is let go, as a session's end always did.
         await guard?.(page.id, this.guardPage(run, page.id));
         await this.closeIn(run, sessionId, page.id).catch(() => undefined);
       });
-    run.viewed.delete(sessionId);
+    if (kept === 0) run.viewed.delete(sessionId);
+    return kept;
   }
 
   async attachViewer(
