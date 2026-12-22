@@ -81,7 +81,7 @@ describe('the gesture arithmetic', () => {
     expect(DRAG_SLOP).toBe(4);
     expect(isDrag({ x: 0, y: 0 }, { x: 3, y: 0 })).toBe(false);
     expect(isDrag({ x: 0, y: 0 }, { x: 4, y: 0 })).toBe(false);
-    expect(isDrag({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(false);
+    expect(isDrag({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(true);
     expect(isDrag({ x: 0, y: 0 }, { x: 5, y: 0 })).toBe(true);
   });
 });
@@ -234,9 +234,15 @@ describe('moving', () => {
     const { surface, transform } = parts(view);
     const before = transform();
     await act(async () => {
-      surface.dispatchEvent(
-        new window.PointerEvent('pointerdown', { bubbles: true, clientX: 1, clientY: 1, pointerId: 1, button: 2 }),
-      );
+      const down = new window.PointerEvent('pointerdown', {
+        bubbles: true,
+        clientX: 1,
+        clientY: 1,
+        pointerId: 1,
+        pointerType: 'mouse',
+      });
+      Object.defineProperty(down, 'button', { value: 2 });
+      surface.dispatchEvent(down);
       pointer(surface, 'pointermove', 1, 90, 90);
     });
     expect(transform()).toBe(before);
