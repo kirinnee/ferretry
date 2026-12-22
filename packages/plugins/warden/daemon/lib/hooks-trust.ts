@@ -3,29 +3,28 @@
  * Case 14). Warden never answers that screen with a yes and never writes a trust mark. What it does, from the STATE of the fleet
  * on each look (never from a hook report):
  *
- * - ONE standing notice per Codex login is raised when a ferret on that login first shows the screen. It never closes by itself:
- *   it stays until the owner dismisses it, and a dismissed one is raised again only when the screen is seen again on a Pacific
- *   day LATER than the day it was dismissed (the day of the last raise is remembered per login; the dismissal's own day is read
- *   from the notice, and a notice that cannot be read is not raised again that look);
+ * - ONE notice per Codex login and Pacific day is raised when a ferret on that login shows the screen and the login has no notice
+ *   standing. It never closes by itself: it stays until the owner dismisses it, and a dismissed one is raised again only when the
+ *   screen is seen again on a Pacific day LATER than the day it was dismissed. ASKS decides that, not this module: a notice is raised
+ *   under a key naming its day (`raiseOnce`), so no read and no dismissal can reopen a day's notice; what this module reads (`standing`)
+ *   only decides whether to try. A dismissal whose time cannot be read counts as dismissed today (fail closed), and a notice that cannot
+ *   be read at all is neither raised nor declined that look;
  * - a ferret that works alone is left on the screen until its login's notice has been durably raised, then the screen is declined
  *   (hooks stay off, nothing is trusted); a failed raise declines nothing and the next look tries again;
  * - a ferret whose login is unknown asks nothing and is declined nowhere.
  *
- * Every look goes through ONE serial queue. The feature is checked armed right before each notice write; a write already started
- * is finished (its record is kept) and nothing new starts after.
+ * Every look goes through ONE serial queue. The feature is checked armed by ONE helper (`act`), synchronously, as the very last thing
+ * before the notice write (no await between the check and the write); a write already started is finished and nothing new starts after.
  */
 import type { DialogInventory } from './dialog-watch.ts';
 import { SerialQueue } from './serial-queue.ts';
 import { pacificDayOf } from './time.ts';
-import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './machine-notices.ts';
+import type { MachineEpisodePort, MachineRaise } from './machine-notices.ts';
 
 /** The kind Codex's review screen is read as (`dialog.kind`); no harness is named here, only the screen. */
 export const HOOKS_REVIEW_KIND = 'hooks-review';
 
 const REF_PREFIX = 'warden:hooks-trust:';
-
-/** Where the last raise of each login is kept: one `login|YYYY-MM-DD` (Pacific day) per login (a set, not an agenda item). */
-export const HOOKS_ASKED_REF = 'warden:hooks-trust';
 
 /** The ask's raise key: one per login. A login name outside the key alphabet is spelled with `_`. */
 export const hooksTrustRef = (login: string): string => `${REF_PREFIX}${login.replaceAll(/[^A-Za-z0-9_.-]/gu, '_')}`;
@@ -58,25 +57,11 @@ export interface HooksScreen {
 }
 
 export interface HooksTrustPorts {
-  notices: Pick<MachineAgendaPort, 'raiseOrUpdate' | 'standing'>;
-  /** The last raise of each login. */
-  listed: ListedNoticesStore;
+  notices: MachineEpisodePort;
   journal(type: string, data: Readonly<Record<string, string>>): void;
-  /** Whether the feature is still armed: asked right before every notice write, so nothing new is written once disarming starts. */
+  /** Whether the feature is still armed: asked by `act`, synchronously, right before every notice write. */
   armed(): boolean;
   nowMs(): number;
-}
-
-const SEPARATOR = '|';
-
-/** The day each login was last raised on, from the stored `login|day` entries (an entry that does not read is ignored). */
-function lastRaised(stored: ReadonlySet<string>): Map<string, string> {
-  const days = new Map<string, string>();
-  for (const entry of stored) {
-    const at = entry.lastIndexOf(SEPARATOR);
-    if (at > 0) days.set(entry.slice(0, at), entry.slice(at + 1));
-  }
-  return days;
 }
 
 export class HooksTrust {
@@ -84,58 +69,53 @@ export class HooksTrust {
 
   constructor(private readonly ports: HooksTrustPorts) {}
 
-  /** The Pacific day the cooldown of a login's notice runs from, or `unreadable` when its standing could not be read. */
-  private async cooldownFrom(login: string, raisedDay: string): Promise<string> {
-    try {
-      const standing = await this.ports.notices.standing?.(hooksTrustRef(login));
-      if (standing === undefined || standing.open || standing.closedAtMs === undefined) return raisedDay;
-      const dismissed = pacificDayOf(standing.closedAtMs);
-      return dismissed > raisedDay ? dismissed : raisedDay;
-    } catch {
-      this.ports.journal('warden.hooks_trust_standing_unreadable', { login });
-      return 'unreadable';
-    }
+  /**
+   * THE ONE PLACE a notice is written. The armed check is its first statement and the write starts in the same turn: nothing awaits
+   * between them, so a disarm that lands during any earlier read stops the write. Answers whether the write was made and succeeded.
+   */
+  private act(login: string, write: () => Promise<unknown>): Promise<boolean> {
+    if (!this.ports.armed()) return Promise.resolve(false);
+    return write().then(
+      () => true,
+      () => {
+        this.ports.journal('warden.hooks_trust_ask_failed', { login });
+        return false;
+      },
+    );
   }
 
   /**
-   * One look at the screens standing now (none when Warden is off). Raises the notice of each login whose screen stands and which
-   * was not raised today, and answers the autonomous ferrets whose screen may now be declined: their login was raised before.
+   * One look at the screens standing now (none when Warden is off). Raises the notice of each login whose screen stands, which has none
+   * standing and none dismissed today, and answers the autonomous ferrets whose screen may now be declined: their login's notice stands
+   * or stood. A login whose notice cannot be read is neither raised nor declined this look.
    */
   look(screens: readonly HooksScreen[]): Promise<readonly string[]> {
     return this.queue.run(async () => {
-      const raised = lastRaised(await this.ports.listed.read(HOOKS_ASKED_REF));
       const today = pacificDayOf(this.ports.nowMs());
-      const standing = new Set(
+      const shown = new Set(
         screens.flatMap(screen => (screen.login === undefined || screen.login === '' ? [] : [screen.login])),
       );
-      for (const login of standing) {
-        if (raised.get(login) === today) continue;
-        if (!this.ports.armed()) break;
-        const before = raised.get(login);
-        // The cooldown runs from the later of the last raise and the owner's dismissal: a notice dismissed today is never
-        // reopened today, whatever day it was raised on. A notice that cannot be read is left as it is until the next look.
-        const since = before === undefined ? undefined : await this.cooldownFrom(login, before);
-        if (since === 'unreadable' || (since !== undefined && since >= today)) continue;
+      const asked = new Set<string>();
+      for (const login of shown) {
+        const ref = hooksTrustRef(login);
+        let standing: Awaited<ReturnType<HooksTrustPorts['notices']['standing']>>;
         try {
-          // The member names the login AND the day: Asks re-raises a notice that is not open only when a member JOINED, so a new Pacific
-          // day is a new member and the same day (or the same words while it is open) is nothing.
-          await this.ports.notices.raiseOrUpdate(hooksTrustRef(login), hooksTrustAsk(login), [
-            `${login}${SEPARATOR}${today}`,
-          ]);
-          raised.set(login, today);
-          await this.ports.listed.write(
-            HOOKS_ASKED_REF,
-            [...raised].map(([each, day]) => `${each}${SEPARATOR}${day}`),
-          );
-          this.ports.journal('warden.hooks_trust_asked', { login });
+          standing = await this.ports.notices.standing(ref);
         } catch {
-          if (before === undefined) raised.delete(login);
-          else raised.set(login, before);
-          this.ports.journal('warden.hooks_trust_ask_failed', { login });
+          this.ports.journal('warden.hooks_trust_standing_unreadable', { login });
+          continue;
         }
+        if (standing.raised) asked.add(login);
+        // Standing, or closed TODAY (or closed at a time nobody can read: that counts as just now): nothing to raise.
+        if (standing.open) continue;
+        if (standing.raised && (standing.closedAtMs === undefined || pacificDayOf(standing.closedAtMs) >= today))
+          continue;
+        if (!(await this.act(login, () => this.ports.notices.raiseOnce(ref, hooksTrustAsk(login), today)))) continue;
+        asked.add(login);
+        this.ports.journal('warden.hooks_trust_asked', { login });
       }
       return screens
-        .filter(screen => screen.autonomous && screen.login !== undefined && raised.has(screen.login))
+        .filter(screen => screen.autonomous && screen.login !== undefined && asked.has(screen.login))
         .map(screen => screen.ferret);
     });
   }
