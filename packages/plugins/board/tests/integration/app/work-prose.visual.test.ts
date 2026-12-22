@@ -70,14 +70,14 @@ const GRID = VIEWPORTS.flatMap(({ name, viewport }) =>
   (['light', 'dark'] as const).map(scheme => ({ name, width: viewport.width, scheme })),
 );
 
-/** The height of the Work document at this width has been remembered on the device (it is written after the first draw). */
-const remembered = async (tab: Page, width: number): Promise<void> => {
+/** The Work document's height has been remembered on this device `count` times (one entry per width it was drawn at); it is written after the first draw. */
+const remembered = async (tab: Page, count: number): Promise<void> => {
   await tab.waitForFunction(
-    wide =>
-      Object.keys(JSON.parse(window.localStorage.getItem('fy-work-height-v1') ?? '{}') as Record<string, number>).some(
-        key => key.startsWith('task:F3:brief') && key.endsWith(`\u0000${String(wide)}`),
-      ),
-    width,
+    wanted =>
+      Object.keys(
+        JSON.parse(window.localStorage.getItem('fy-work-height-v1') ?? '{}') as Record<string, number>,
+      ).filter(key => key.includes('task:F3:brief')).length >= wanted,
+    count,
   );
 };
 
@@ -267,7 +267,7 @@ describe('Work text drawn by Durian hypermedia', () => {
           expect(await tab.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
           await tab.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
           await tab.waitForSelector('[data-section="brief"] .dh-doc table');
-          await remembered(tab, VIEWPORTS.find(entry => entry.name === name)?.viewport.width ?? 390);
+          await remembered(tab, 1);
           const stored = await tab.evaluate(() => window.localStorage.getItem('fy-work-height-v1'));
           expect(stored).toContain('task:F3:brief');
           await tab.close();
@@ -374,22 +374,22 @@ describe('Work text drawn by Durian hypermedia', () => {
     const portrait = { width: 390, height: 844 };
     const { tab, revisit, close } = await open('phone', 'light', '&scene=task&brief=wrap', true);
     try {
-      const drawAndLeave = async (page: Page): Promise<void> => {
+      const drawAndLeave = async (page: Page, widths: number): Promise<void> => {
         await page.waitForSelector('[data-section="depends"]');
         await page.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
         await page.waitForSelector('[data-section="brief"] .dh-doc');
-        await remembered(page, page.viewportSize()?.width ?? 0);
+        await remembered(page, widths);
         await page.close();
       };
       // The device is on its side first: that width is remembered.
       await tab.setViewportSize(landscape);
       await tab.reload();
-      await drawAndLeave(tab);
+      await drawAndLeave(tab, 1);
       // Turned upright and the task reopened: this width was never drawn, so nothing is held at the landscape height (a first view).
       const upright = await revisit(portrait);
       await upright.waitForSelector('[data-section="depends"]');
       expect(await upright.locator('[data-section="brief"] [style*="overflow: hidden"]').count()).toBe(0);
-      await drawAndLeave(upright);
+      await drawAndLeave(upright, 2);
       // Each width is a revisit of its own now: held at the height it was drawn at, and nothing below the brief moves.
       for (const size of [portrait, landscape, portrait]) {
         const again = await revisit(size);
