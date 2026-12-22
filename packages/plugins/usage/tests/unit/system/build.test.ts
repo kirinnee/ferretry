@@ -79,6 +79,20 @@ describe('the headline, worst thing first', () => {
   });
 });
 
+describe('what the headline leaves out', () => {
+  it('should write a small memory in megabytes, and leave out a ferret the daemon no longer holds', () => {
+    const small = build({ hold: held('daemon-memory'), pressure: { ...pressure, daemonRssBytes: 500 * 1024 ** 2 } });
+    should(small.headline.text).containEql('Ferretry itself holds 500 MB memory.');
+    const memory = {
+      known: true as const,
+      at: new Date(NOW).toISOString(),
+      rows: [{ ferret: 'gone', bytes: 1, capBytes: null, slowed: false }],
+      stopped: [],
+    };
+    should(build({ memory }).ferrets).containEql({ known: true, rows: [] });
+  });
+});
+
 describe('what is not known is null', () => {
   it('should not invent a free-memory or disk number on a machine that gives none (macOS)', () => {
     const view = build({

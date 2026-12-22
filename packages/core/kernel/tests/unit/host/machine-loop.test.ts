@@ -156,6 +156,12 @@ test('machine health hands out the loop and the state disk as numbers, and a dou
     totalMemoryBytes: 1000,
     disk: { freeBytes: 40, totalBytes: 100 },
   });
+  const bare = loop.port(
+    { pressure: () => ({ loadPerCpu: 0, daemonRssBytes: 1 }) },
+    { observe: () => () => undefined },
+    log,
+  );
+  expect(await bare.machineHealth?.()).toEqual({ p99Ms: 0, stalls: 0 });
   for (const doubtful of [undefined, { freeBytes: 101, totalBytes: 100 }, { freeBytes: 1, totalBytes: 0 }]) {
     space = doubtful;
     expect((await port.machineHealth?.())?.disk).toBeUndefined();
