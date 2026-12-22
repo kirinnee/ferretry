@@ -26,6 +26,7 @@ import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 import { FakeDaemon, type FakeMachine } from './onboarding-e2e-daemon.ts';
 import { extraRoutes } from './onboarding-e2e-routes.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -203,6 +204,7 @@ const runtime: ShellRuntime = new ShellRuntime({
   address: window,
 });
 const storage = memoryStore();
+startOnStudio(storage);
 
 const root = document.getElementById('root');
 if (root !== null)

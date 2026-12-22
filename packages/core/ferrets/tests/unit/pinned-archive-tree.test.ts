@@ -156,6 +156,65 @@ describe('the pinned-archive tree unpack any plugin can use', () => {
   });
 });
 
+describe('the download ends when NOTHING arrives for a while, never after a total time', () => {
+  /** A body that delivers the archive in pieces, `gap` ms apart, then stops (or goes on for ever when `silent`). */
+  const pieces =
+    (gap: number, silent = false): ((signal: AbortSignal) => Response) =>
+    signal =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async start(controller) {
+            signal.addEventListener('abort', () => controller.error(new Error('aborted')));
+            for (let at = 0; at < body.byteLength; at += 6) {
+              await new Promise(resolve => setTimeout(resolve, gap));
+              if (signal.aborted) return;
+              controller.enqueue(body.slice(at, at + 6));
+            }
+            if (!silent) controller.close();
+          },
+        }) as unknown as BodyInit,
+      );
+  const withSignal = async (make: (signal: AbortSignal) => Response, idleMs: number) => {
+    const w = await world(served);
+    let aborted = false;
+    const kernel = {
+      ...w.kernel,
+      clock: {
+        after: (delay: number, fn: () => void) => {
+          const timer = setTimeout(fn, delay);
+          return () => clearTimeout(timer);
+        },
+      },
+      fetch: {
+        request: async (_url: string, init?: RequestInit) => {
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true;
+          });
+          return make(init?.signal as AbortSignal);
+        },
+      },
+    } as unknown as Pick<KernelPorts, 'fetch' | 'spawn' | 'clock'>;
+    return { outcome: await unpackPinnedArchive(kernel, { ...options(w, 1), idleMs }), aborted: () => aborted, w };
+  };
+
+  test('a download that goes quiet is really aborted, with one sentence, and tar is never started', async () => {
+    const run = await withSignal(pieces(5, true), 40);
+    expect(run.outcome).toEqual({
+      installed: false,
+      sentence:
+        'Tool could not be installed because the download stopped: nothing arrived for 0 seconds, so it was ended.',
+    });
+    expect(run.aborted()).toBe(true);
+    expect(run.w.spawned).toEqual([]);
+  });
+
+  test('a slow download that keeps delivering is never cut, whatever its total time', async () => {
+    const run = await withSignal(pieces(15), 40);
+    expect(run.outcome).toEqual({ installed: true });
+    expect(run.aborted()).toBe(false);
+  });
+});
+
 describe('what the tree unpack refuses BEFORE any byte is extracted (review finding 3)', () => {
   const refused: [string, Script][] = [
     ['a symlink', { entries: [file('pkg/lib/a.js'), { type: 'l', name: 'pkg/lib/link' }] }],

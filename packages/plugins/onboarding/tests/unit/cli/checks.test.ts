@@ -135,9 +135,20 @@ describe('the host tools check', () => {
     expect(
       read(
         'onboarding:host-tools',
-        view(tool('cloudflared', 'missing', 'optional', 'No tunnel. Relay works without it.')),
+        view(
+          tool(
+            'cloudflared',
+            'missing',
+            'optional',
+            'No tunnel. Relay works without it.',
+            'Install it with `brew install cloudflared`.',
+          ),
+        ),
       ),
-    ).toEqual({ kind: 'found', line: 'Everything needed is here. No tunnel. Relay works without it.' });
+    ).toEqual({
+      kind: 'found',
+      line: 'Everything needed is here. No tunnel. Relay works without it. Install it with `brew install cloudflared`.',
+    });
   });
 
   test('an answer in another shape is unreadable, not a guess', () => {
