@@ -14,6 +14,7 @@ import {
   secretNamesFor,
 } from '../lib/proxies-config.ts';
 import { type Outcome, OutcomeNotes } from './outcome.tsx';
+import { ProxyRemove } from './proxy-remove.tsx';
 import { ProxyRowSignIn } from './proxy-row-sign-in.tsx';
 
 /** Why the typed proxy cannot be added yet, or `undefined` when it can. Never repeats an address or a value. */
@@ -53,7 +54,10 @@ export function ProxyPoolSection({
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<{
+    readonly name: string;
+    readonly entry: ReturnType<typeof proxyEntry>;
+  } | null>(null);
   /** The proxy a held add is waiting on: its sign-in stays in the boxes (never sent, never kept) until the owner confirms it. */
   const [awaiting, setAwaiting] = useState<({ readonly name: string } & ProxySignInBinding) | null>(null);
   const boxes = useRef({ user, pass });
@@ -174,11 +178,6 @@ export function ProxyPoolSection({
     };
   }, [awaiting, client, reload, confirmPollMs, fileTyped]);
 
-  const removeProxy = async (proxy: string): Promise<void> => {
-    const result = await save({ remove: proxy });
-    setRemoved(result.kind === 'refused' ? result.sentence : null);
-  };
-
   const copyFromBrowser = (): void => {
     setCopyNote(null);
     browserProxyAddress(client).then(
@@ -215,8 +214,7 @@ export function ProxyPoolSection({
                 aria-label={`Remove the proxy ${one.name}`}
                 data-proxy-remove={one.name}
                 onClick={() => {
-                  setRemoved(null);
-                  void removeProxy(one.name);
+                  setRemoving({ name: one.name, entry: proxyEntry(document.text, one.name) });
                 }}
               >
                 Remove
@@ -258,10 +256,15 @@ export function ProxyPoolSection({
           })}
         </ul>
       )}
-      {removed === null ? null : (
-        <SetupNote live tone="warn" name="proxy-remove-refusal">
-          {removed}
-        </SetupNote>
+      {removing === null ? null : (
+        <ProxyRemove
+          key={removing.name}
+          client={client}
+          name={removing.name}
+          entry={removing.entry}
+          remove={() => save({ remove: removing.name })}
+          close={() => setRemoving(null)}
+        />
       )}
       <SettingFieldset saving={busy || awaiting !== null} className="flex max-w-[28rem] flex-col gap-3">
         <SettingField label="New proxy name">

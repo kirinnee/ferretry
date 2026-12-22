@@ -1,5 +1,4 @@
 import { err, ok } from '@ferretry/std';
-import { UnknownSecretError } from './types.ts';
 import type { EveryTerminalDocument, EveryTerminalOutcome, SecretName } from '../../../contract/index.ts';
 
 /** Opens ONE entry by name (the composition root's `vault.openEntry`): this class is handed that and never the vault itself. */
@@ -24,7 +23,6 @@ export interface EveryTerminalStore {
 export class EveryTerminalMarks {
   /** The paused names already reported: a name is said once, and again only after it was last in effect. */
   readonly #said = new Set<string>();
-  #turn: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly store: EveryTerminalStore,
@@ -33,7 +31,6 @@ export class EveryTerminalMarks {
     private readonly limited: (name: SecretName) => boolean,
     /** Told the NAMES (never a value) of marked secrets this open skipped because they have limits, once each. */
     private readonly paused: (names: readonly string[]) => void = () => undefined,
-    private readonly exists?: (name: SecretName) => Promise<boolean>,
   ) {}
 
   /** Whether the secret has limits, so a mark of it is refused (and one already on is paused). */
@@ -48,11 +45,6 @@ export class EveryTerminalMarks {
 
   /** Marks or unmarks one name; answers whether anything changed. The name's existence is the caller's check. */
   async mark(name: SecretName, on: boolean): Promise<boolean> {
-    return await this.withTurn(async () => await this.#mark(name, on));
-  }
-
-  async #mark(name: SecretName, on: boolean): Promise<boolean> {
-    if (on && this.exists !== undefined && !(await this.exists(name))) throw new UnknownSecretError([name]);
     let changed = false;
     await this.store.update(current => {
       const held = current.names.includes(name);
@@ -69,19 +61,17 @@ export class EveryTerminalMarks {
    * A failure with a readable file (a write that did not land) is raised as it was, and nothing is cleared.
    */
   async unmark(name: SecretName): Promise<boolean> {
-    return await this.withTurn(async () => {
+    try {
+      return await this.mark(name, false);
+    } catch (error) {
       try {
-        return await this.#mark(name, false);
-      } catch (error) {
-        try {
-          await this.names();
-        } catch {
-          await this.store.reset();
-          return true;
-        }
-        throw error;
+        await this.names();
+      } catch {
+        await this.store.reset();
+        return true;
       }
-    });
+      throw error;
+    }
   }
 
   /**
@@ -90,29 +80,11 @@ export class EveryTerminalMarks {
    * the open by name, and the owner can turn it off.
    */
   async forget(name: SecretName): Promise<void> {
-    await this.withTurn(async () => await this.#forget(name));
-  }
-
-  async #forget(name: SecretName): Promise<void> {
     try {
-      await this.#mark(name, false);
+      await this.mark(name, false);
     } catch {
       // see above
     }
-  }
-
-  /** Serializes marks with conditional automatic deletion and owner removal. Never re-enter this turn. */
-  async withTurn<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.#turn.then(work, work);
-    this.#turn = run.catch(() => undefined);
-    return await run;
-  }
-
-  async removeWith<T>(name: SecretName, remove: () => Promise<T>): Promise<T> {
-    return await this.withTurn(async () => {
-      await this.#forget(name);
-      return await remove();
-    });
   }
 
   /** `complete`: `skipped` is every paused name of one open, so a name absent from it was in effect and may be said again later. */

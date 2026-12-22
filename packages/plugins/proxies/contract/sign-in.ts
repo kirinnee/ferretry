@@ -19,23 +19,18 @@ export const ProxySignInBodySchema = ProxySignInBindingSchema.extend({
   password: z.string().min(1).max(1024),
 });
 
-/** The secret names THIS plugin filed for a proxy's sign-in, so removing the proxy takes back exactly those. */
-export const PROXIES_FILED = defineState({
-  name: 'filed',
-  path: 'filed.json',
+/** Bounded value-free receipts for completed filings; credentials are removed only by the owner. */
+export const PROXY_FILINGS = defineState({
+  name: 'filings',
+  path: 'filings.json',
   store: 'json',
   format: 1,
   schema: z.strictObject({
-    names: z.array(z.string().regex(/^PROXY_POOL_[A-Z0-9_]{1,53}$/u)).max(256),
     receipts: z
       .array(z.strictObject({ request: z.uuid(), revision: z.string().max(1024), proxy: z.string().max(32) }))
-      .max(32)
-      .default([]),
+      .max(32),
   }),
   maxBytes: 16_384,
   mode: 0o600,
-  onDamaged: {
-    narrower:
-      'a sign-in filed before is no longer taken back when its proxy is removed; remove the leftover secret with `fy secret rm`',
-  },
+  onDamaged: { narrower: 'proxy sign-in filing is refused until its request receipt file is repaired' },
 });

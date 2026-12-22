@@ -176,7 +176,7 @@ test('turning Access off does not disable the existing host proxy forwarder', as
   }
 });
 
-describe('the sign-in of a proxy: filed once the proxy is in effect, taken back when it is removed', () => {
+describe('the sign-in of a proxy: filed once the proxy is in effect, removed only by the owner', () => {
   const US1 = {
     url: 'http://proxy.example:8080',
     username: '${secret:PROXY_POOL_US1_USER}',
@@ -223,20 +223,17 @@ describe('the sign-in of a proxy: filed once the proxy is in effect, taken back 
     expect((await w.post('Not A Name', SIGN_IN)).status).toBe(404);
     const taken = await w.post('us1', SIGN_IN);
     expect(taken.status).toBe(409);
-    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS', 'PROXY_POOL_US1_USER']);
     expect(w.gate.audits).toEqual([]);
     await w.host.stop();
   });
 
-  test('removing the proxy from the file takes back exactly what was filed', async () => {
+  test('removing a proxy alone leaves credentials for the owner to manage', async () => {
     const w = await world({ pool: { us1: US1 } });
     await w.post('us1', SIGN_IN);
-    w.vault.plant('PROXY_POOL_OTHER' as SecretName, 'owner-value');
     w.host.setConfig('proxies.yaml', { pool: {} });
     await w.host.settle();
-    // The sweep runs behind the config change, on its own lane.
-    for (let spin = 0; spin < 100 && (await w.held()).length > 1; spin += 1) await Bun.sleep(10);
-    expect(await w.held()).toEqual(['PROXY_POOL_OTHER']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS', 'PROXY_POOL_US1_USER']);
     await w.host.stop();
   });
 });

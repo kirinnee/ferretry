@@ -155,13 +155,11 @@ The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml`
   the submitted values match anything stored. Only a retry carrying the original filing request id can reuse its success receipt;
   the daemon never asks the Vault to compare supplied and stored values.
 
-**Removing a proxy takes its sign-in back.** Before creating credentials the daemon durably records their cleanup names in
-`state/proxies/filed.json`; successful filings also record bounded request receipts (ids and revisions, never values). A failed tracking
-write is never success. Partial rollback failures keep unresolved names for removal and retry, including after a restart.
-At every start and effective config change, a sweep takes back names no effective config references, including Browser proxy references. The kernel's config activation turn
-holds from that reference check through deletion, so a reference cannot become effective while a delete waits. The Vault checks the
-verified write identity inside its own write turn, preserving an owner's rotated replacement. The reference check is internal to Vault; plugins receive only their own config snapshot and revision. An owner-marked **In every terminal** credential is also kept, with its mark and cleanup record intact. Unmark it and the next sweep may take it back. Mark changes and the delete share one serialized turn. A failed delete stays tracked for another sweep.
-Gate alone records the route's declared `proxy.sign-in-filed` audit; the handler adds no second row.
+**Removing a proxy leaves its sign-in in Secrets.** The app asks before removing a pool entry and offers an **Also delete its sign-in** tick, off by default. The confirmation names the entry's actual `PROXY_POOL_` references and uses the existing owner Secrets listing to warn about an **In every terminal** mark or a recipe that names one. If that listing cannot be checked, remove just the proxy and manage the credentials in Secrets later.
+
+The tick is the owner's explicit act: after the pool removal applies, the app calls the existing person-only secret DELETE route for each named field, with its existing `secrets.configure` and passkey checks. Deletion removes a mark too; it can break another recipe that uses the same name, which the confirmation says before the owner proceeds. A refusal says why; that field stays stored. There is no plugin delete grant, cross-config scan, automatic sweep or retention list. Removing a proxy without the tick leaves its credentials in Secrets until the owner deletes them there.
+
+**A filing can be retried without comparing values.** The Vault records a value-free request UUID together with ownership before committing each value. The same request can acknowledge only its exact current owned write, checked inside the Vault write turn; an owner rotation or a different request is a conflict. A second-field failure leaves the first field stored. Retrying that same filing can complete it without replacing or deleting either field. Bounded successful request receipts contain ids and revisions, never values. A receipt-store failure is a refusal. Gate alone records the route's declared `proxy.sign-in-filed` audit.
 
 ## Seeing it
 
@@ -214,11 +212,10 @@ pair. This is a narrow kernel widening of `kernel.secrets.resolve` and `send` on
 
 The separate `permissions.createSecretPrefixes: ['PROXY_POOL_']` limits the Vault's create-only and take-back calls at their
 own boundary. A route cannot grant another name. Ownership is durably recorded before its value commits in the same Vault
-write turn. If that record fails, no value is committed; if only the value fails, sweep finishes the empty candidate and a
-fresh filing can retry.
+write turn. If that record fails, no value is committed; if only the value fails, the same filing can create it on retry.
 
 [browser-proxy.md](browser-proxy.md) keeps the fixed `PROXY_USER` / `PROXY_PASSWORD` of the one browser proxy; both
-names are outside the pool's `PROXY_POOL_` namespace. Vault enforces that namespace on create and take-back, and cleanup also preserves any reference in another effective config.
+names are outside the pool's `PROXY_POOL_` namespace. Vault enforces that namespace on create and take-back, and the plugin receives neither take-back nor stored-value comparison authority.
 
 ## Worker browsers
 

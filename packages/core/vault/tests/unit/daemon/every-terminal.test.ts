@@ -55,7 +55,6 @@ function world(store = new MemoryEveryTerminalStore()) {
     async name => await secretVault.openEntry(name),
     name => hasAnyLimit(limits, name),
     names => paused.push(names),
-    async name => (await directory.writeIdentity(name)) !== undefined,
   );
   const crypto = new WebCryptoCloneCrypto();
   const identity = { load: async () => undefined };
@@ -441,10 +440,8 @@ describe('the marked environment: one open', () => {
   });
 
   it('refuses, naming the secret, when a marked one is no longer held', async () => {
-    const { marks, directory } = world();
-    await directory.put('GONE_KEY' as SecretName, TOKEN);
+    const { marks } = world();
     await marks.mark('GONE_KEY' as SecretName, true);
-    await directory.remove('GONE_KEY' as SecretName);
 
     const outcome = await marks.environment();
 
@@ -759,32 +756,4 @@ describe('a damaged marks file never blocks the way back', () => {
 
     expect(await marks.environment()).toEqual({ ok: true, value: {} });
   });
-});
-
-test('a mark queued during automatic deletion cannot leave a mark for the deleted value', async () => {
-  const w = world();
-  const name = 'GITHUB_TOKEN' as SecretName;
-  await w.directory.put(name, TOKEN);
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const deleting = w.marks.withTurn(async () => {
-    entered.resolve();
-    await release.promise;
-    return await w.directory.remove(name);
-  });
-  await entered.promise;
-  let settled = false;
-  const marking = refusal(w.handlers['PUT /v1/secrets/:name/every-terminal'](call(ownerStanding(), name))).then(
-    result => {
-      settled = true;
-      return result;
-    },
-  );
-  await new Promise(resolve => setTimeout(resolve, 0));
-  expect(settled).toBe(false);
-  release.resolve();
-  expect(await deleting).toBe(true);
-  expect((await marking).status).toBe(404);
-  expect(await w.marks.names()).toEqual(new Set());
-  expect(await w.directory.list()).toEqual([]);
 });

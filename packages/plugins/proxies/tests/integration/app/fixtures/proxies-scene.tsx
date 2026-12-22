@@ -24,6 +24,27 @@ const status = {
 const client = {
   call: async (route: string) => {
     if (route === 'GET /v1/proxies') return status;
+    if (route === 'GET /v1/secrets')
+      return {
+        v: 1,
+        health: 'ready',
+        secrets: [
+          {
+            name: 'PROXY_POOL_HOME_USER',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+            everyTerminal: true,
+          },
+          {
+            name: 'PROXY_POOL_HOME_PASS',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        references: [
+          { name: 'PROXY_POOL_HOME_PASS', origin: 'vault.yaml secretEnvironment.PROXY_PASSWORD', resolved: true },
+        ],
+      };
     if (route === 'GET /v1/config/file')
       return {
         text: 'pool:\n  home:\n    url: http://proxy.example:8080\n    username: ${secret:PROXY_POOL_HOME_USER}\n    password: ${secret:PROXY_POOL_HOME_PASS}\n',

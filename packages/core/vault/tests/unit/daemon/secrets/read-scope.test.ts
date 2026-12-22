@@ -256,7 +256,6 @@ describe('what the types refuse', () => {
     should(methods.filter(name => !name.startsWith('#')).sort()).deepEqual(
       // `putIdentified` and `writeIdentity` answer a write's random seal nonce (a mint ledger's identity), never a value;
       // `keep` and `dropFerret` change a scoped entry's life without opening it, and `listAll` names scopes, never values.
-      // `removeIf` answers only whether the verified write was removed; it never decrypts or returns a value.
       [
         'document',
         'dropFerret',
@@ -270,7 +269,6 @@ describe('what the types refuse', () => {
         'putMissing',
         'putNewIdentified',
         'remove',
-        'removeIf',
         'write',
         'writeIdentity',
       ].sort(),

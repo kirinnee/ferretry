@@ -173,10 +173,15 @@ export class SecretDirectory {
     name: SecretName,
     value: string,
     record?: (write: string) => Promise<void>,
+    reuse?: (write: string) => Promise<boolean>,
   ): Promise<{ readonly kind: 'stored'; readonly write: string } | { readonly kind: 'exists' }> {
     return await this.inTurn(async () => {
       const document = await this.document();
-      if (document.entries[name] !== undefined) return { kind: 'exists' as const };
+      const existing = document.entries[name];
+      if (existing !== undefined) {
+        if (reuse !== undefined && (await reuse(existing.iv))) return { kind: 'stored' as const, write: existing.iv };
+        return { kind: 'exists' as const };
+      }
       const written = await this.write(document, name, value, record);
       return { kind: 'stored' as const, write: written.write };
     });
@@ -292,18 +297,6 @@ export class SecretDirectory {
     return await this.inTurn(async () => {
       const document = await this.document();
       if (document.entries[name] === undefined) return false;
-      const { [name]: _removed, ...rest } = document.entries;
-      await this.store.write({ ...document, entries: rest });
-      return true;
-    });
-  }
-
-  /** Take back exactly the verified write: an owner's queued rotation wins over a stale identity. */
-  async removeIf(name: SecretName, write: string, before?: () => Promise<boolean>): Promise<boolean | 'kept'> {
-    return await this.inTurn(async () => {
-      const document = await this.document();
-      if (document.entries[name]?.iv !== write) return false;
-      if (before !== undefined && !(await before())) return 'kept';
       const { [name]: _removed, ...rest } = document.entries;
       await this.store.write({ ...document, entries: rest });
       return true;

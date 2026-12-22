@@ -38,14 +38,7 @@ export default implementDaemon(manifest, {
     });
     const forwarder = new ForwarderHost(proxies, kernel.state);
     kernel.lifecycle.onStop(() => forwarder.close());
-    const signIns = new ProxySignIns(kernel.config, needs.vault, kernel.state, kernel.log);
-    // A file that never checked is damage, not an empty pool: nothing is taken back until some version is in effect (or the file is gone).
-    const sweep = (): void => {
-      const standing = kernel.config.fileState(PROXIES_CONFIG);
-      if (standing.inEffect || standing.state === 'absent') void signIns.sweep();
-    };
-    const unwatchSignIns = kernel.config.watch(PROXIES_CONFIG, sweep);
-    kernel.lifecycle.onStop(unwatchSignIns);
+    const signIns = new ProxySignIns(kernel.config, needs.vault, kernel.state);
     return {
       routes: {
         ...proxiesRoutes(
@@ -60,10 +53,6 @@ export default implementDaemon(manifest, {
         'access.devices-changed': async ({ device, change }) => {
           if (change === 'revoked' || change === 'expired') void approvals.removedWorker(String(device));
         },
-      },
-      beforeListen: async () => {
-        const standing = kernel.config.fileState(PROXIES_CONFIG);
-        if (standing.inEffect || standing.state === 'absent') await signIns.sweep();
       },
       provides: {
         proxies: {

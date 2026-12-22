@@ -18,33 +18,34 @@ export interface MintStore {
 export class MintLedger {
   constructor(private readonly store: MintStore) {}
 
-  async record(by: string, name: SecretName, write: string): Promise<void> {
-    await this.store.update(current => ({ ...current, entries: { ...current.entries, [name]: { by, write } } }));
+  async record(by: string, name: SecretName, write: string, receipt?: string): Promise<void> {
+    await this.store.update(current => ({
+      ...current,
+      entries: { ...current.entries, [name]: { by, write, ...(receipt === undefined ? {} : { receipt }) } },
+    }));
   }
 
-  async forget(name: SecretName, write?: string): Promise<void> {
+  /** A filing receipt acknowledges only this caller's exact current write. No submitted value is compared. */
+  async filedBy(by: string, name: SecretName, write: string, receipt: string): Promise<boolean> {
+    const entry = (await this.store.read())?.entries[name];
+    return entry !== undefined && entry.by === by && entry.write === write && entry.receipt === receipt;
+  }
+
+  async forget(name: SecretName): Promise<void> {
     await this.store.update(current => {
       if (current.entries[name] === undefined) return current;
-      if (write !== undefined && current.entries[name]?.write !== write) return current;
       const { [name]: _gone, ...rest } = current.entries;
       return { ...current, entries: rest };
     });
   }
 
   /** Whether `by` wrote the value now held under `name` (`write` is that entry's current write identity, or absent). */
-  async mintedBy(
-    by: string,
-    name: SecretName,
-    write: string | undefined,
-    options: { readonly throwOnDamage?: true } = {},
-  ): Promise<boolean> {
+  async mintedBy(by: string, name: SecretName, write: string | undefined): Promise<boolean> {
     if (write === undefined) return false;
     let document: MintsDocument | undefined;
     try {
       document = await this.store.read();
-    } catch (error) {
-      // A use fails closed to false. Cleanup must distinguish an unreadable ledger from a verified non-owner.
-      if (options.throwOnDamage === true) throw error;
+    } catch {
       return false;
     }
     const entry = document?.entries[name];

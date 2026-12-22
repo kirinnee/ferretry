@@ -2627,25 +2627,6 @@ async function start(world: World): Promise<TestHost> {
       hosted: NO_HOSTED_PORT,
       state: state.port(manifest.data?.state ?? []),
       config: configPort(manifest),
-      ...(manifest.id === 'vault'
-        ? {
-            vaultCleanup: {
-              run: async <T>(name: string, work: (referenced: () => boolean) => Promise<T>): Promise<T> => {
-                let live = true;
-                try {
-                  return await work(() => {
-                    if (!live) throw new Error('the Vault cleanup turn has ended');
-                    const names = new Set<string>();
-                    for (const value of world.config.values()) secretReferencesIn(value, names);
-                    return names.has(name);
-                  });
-                } finally {
-                  live = false;
-                }
-              },
-            },
-          }
-        : {}),
       roots: rootsFor(manifest),
       events: {
         publish(event, payload) {

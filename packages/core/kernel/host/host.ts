@@ -11,7 +11,6 @@ import type {
   Clock,
   ConfigFilesWriter,
   ConfigPort,
-  VaultCleanupTurn,
   FetchPort,
   KernelPorts,
   SpawnPort,
@@ -219,7 +218,6 @@ export interface PluginStateHandle extends StateCheckHandle {
 /** Everything IO the host is given. `fyd` wires the real ones; the test host wires in-memory ones. */
 /** The config service the host drives (`host/config`'s `createConfigFiles`). */
 export interface HostConfig {
-  readonly vaultCleanup?: VaultCleanupTurn;
   port(plugin: string): ConfigPort;
   /** The writer over every declared file; Gate alone receives it. Absent: Gate gets none. */
   writer?(): ConfigFilesWriter;
@@ -1063,7 +1061,6 @@ async function bootLocked(
       hosted: hosted.registry.portFor(manifest.id as PluginId, manifest.tail?.joins),
       state: records.get(manifest.id)?.state?.port as StatePort,
       config: config.port(manifest.id),
-      ...(manifest.id === 'vault' ? { vaultCleanup: config.vaultCleanup } : {}),
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),

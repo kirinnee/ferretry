@@ -372,12 +372,3 @@ export interface ConfigFilesWriter {
   /** Drops ONE held edit: the file goes back to the version in effect. Matched like {@link ConfigFilesWriter.confirm}. */
   discard(id: string): Promise<boolean>;
 }
-
-/** Core-only activation pin. The host supplies this to Vault alone, never on a plugin ConfigPort. */
-export interface VaultCleanupTurn {
-  run<T>(name: string, work: (referenced: () => boolean) => Promise<T>): Promise<T>;
-}
-/** Reads the extra capability installed only in Vault's core context. */
-export function vaultCleanupOf(kernel: object): VaultCleanupTurn | undefined {
-  return (kernel as { readonly vaultCleanup?: VaultCleanupTurn }).vaultCleanup;
-}

@@ -471,6 +471,7 @@ export class FakeVault implements VaultApi {
   #nextInput = 0;
   /** The names a PLUGIN wrote with `put` (what the real Vault's mint ledger records); `plant` writes one that is not. */
   readonly #minted = new Set<SecretName>();
+  readonly #filingReceipts = new Map<string, string>();
   /** What a minted exchange reaches: the server's reply to a request that carries the credential. Unset: unreachable. */
   mintedServer: ((request: MintedExchangeRequest) => Response | Promise<Response>) | undefined;
   /** Every request a minted exchange sent, headers as the server saw them (the credential is in them: a fake's own view). */
@@ -545,14 +546,19 @@ export class FakeVault implements VaultApi {
     );
   }
   async put(name: SecretName, value: string): Promise<void> {
+    this.#filingReceipts.delete(name);
     const at = '2026-11-07T12:00:00.000Z';
     this.#values.set(name, { value, createdAt: this.#values.get(name)?.createdAt ?? at, updatedAt: at });
     this.#minted.add(name);
   }
   /** The real Vault's create-only write in a fake: a held name answers `exists` and is left exactly as it was. */
-  async putNew(name: SecretName, value: string): Promise<PutNewOutcome> {
-    if (this.#values.has(name)) return 'exists';
+  async putNew(name: SecretName, value: string, receipt?: string): Promise<PutNewOutcome> {
+    if (this.#values.has(name))
+      return receipt !== undefined && this.#minted.has(name) && this.#filingReceipts.get(name) === receipt
+        ? 'stored'
+        : 'exists';
     await this.put(name, value);
+    if (receipt !== undefined) this.#filingReceipts.set(name, receipt);
     return 'stored';
   }
   /** The real Vault's "same value, filed by this caller" check in a fake: true only for the plugin's own mint with an equal value. */
@@ -560,11 +566,12 @@ export class FakeVault implements VaultApi {
     return this.#minted.has(name) && this.#values.get(name)?.value === value;
   }
   /** The real Vault's undo of a create in a fake: only a name whose current value the plugin itself put. */
-  async takeBackNew(name: SecretName): Promise<boolean | 'kept'> {
+  async takeBackNew(name: SecretName): Promise<boolean> {
     return this.#minted.has(name) && (await this.remove(name));
   }
   /** A value somebody OTHER than the plugin put (the owner's): held, usable by name, but never the plugin's mint. */
   plant(name: SecretName, value: string): void {
+    this.#filingReceipts.delete(name);
     const at = '2026-11-07T12:00:00.000Z';
     this.#values.set(name, { value, createdAt: at, updatedAt: at });
     this.#minted.delete(name);

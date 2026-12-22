@@ -1,17 +1,5 @@
 import { expect, test } from 'bun:test';
-import { configHarness, loginsDef, updatesDef } from './support.ts';
-
-test('a plugin read turn exposes only its snapshot and revision, with no cross-config oracle', async () => {
-  const h = configHarness();
-  await h.files.write('updates', updatesDef, undefined, 'apiKey: ${secret:OWN_KEY}\n', { confirmedLoosening: true });
-  await h.files.write('logins', loginsDef, 'demo', 'model: ${secret:OTHER_KEY}\n', { confirmedLoosening: true });
-  let leaked: unknown;
-  await h.files.port('updates').withFile!(updatesDef, async (...args) => {
-    leaked = (args as readonly unknown[])[2];
-    expect(args.length).toBe(2);
-  });
-  expect(leaked).toBeUndefined();
-});
+import { configHarness, updatesDef } from './support.ts';
 
 test('a read turn pins the effective revision through its asynchronous work and queues activation', async () => {
   // Arrange
@@ -69,26 +57,4 @@ test('read snapshots cannot change authority; an absent file has no effective re
   await expect(
     port.withFile!(updatesDef, async () => await port.withFile!(updatesDef, async () => undefined)),
   ).rejects.toThrow('config read turn');
-});
-
-test('the Vault-only pin checks one name including own rows and expires at the core callback boundary', async () => {
-  const h = configHarness();
-  await h.files.write('updates', updatesDef, undefined, 'apiKey: \u0024{secret:OWN_KEY}\n', {
-    confirmedLoosening: true,
-  });
-  await h.files.write('logins', loginsDef, 'demo', 'model: \u0024{secret:OTHER_KEY}\n', { confirmedLoosening: true });
-  let escaped: (() => boolean) | undefined;
-  await h.files.port('updates').withFile!(updatesDef, async () => {
-    await h.files.vaultCleanup.run('OWN_KEY', async referenced => {
-      expect(referenced()).toBe(true);
-    });
-    await h.files.vaultCleanup.run('OTHER_KEY', async referenced => {
-      escaped = referenced;
-      expect(referenced()).toBe(true);
-    });
-  });
-  expect(() => escaped!()).toThrow('cleanup turn has ended');
-  await h.files.vaultCleanup.run('ABSENT_KEY', async referenced => {
-    expect(referenced()).toBe(false);
-  });
 });

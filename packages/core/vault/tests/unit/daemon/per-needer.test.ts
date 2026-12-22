@@ -1,4 +1,3 @@
-import { vaultCleanupOf } from '@ferretry/kernel/contract';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
@@ -24,7 +23,6 @@ import {
   type SecretName,
   SecretUseRequestSchema,
   VaultPort,
-  MintsFile,
 } from '../../../contract/index.ts';
 import vault from '../../../daemon/index.ts';
 import { allowedSecretNames, isMintedSecret } from '../../../daemon/lib/secrets/reach.ts';
@@ -105,7 +103,7 @@ const tenantManifest = (id: string, permissions: Permissions) =>
 
 async function world(
   tenants: Readonly<Record<string, Permissions>>,
-  options: { readonly config?: Readonly<Record<string, unknown>>; readonly cleanup?: false } = {},
+  options: { readonly config?: Readonly<Record<string, unknown>> } = {},
 ) {
   let opener: ChildEnvironmentOpener | undefined;
   const programs: string[] = [];
@@ -141,17 +139,16 @@ async function world(
         ...ctx,
         kernel: {
           ...ctx.kernel,
-          ...(options.cleanup === false ? { vaultCleanup: undefined } : {}),
           spawn: restrictSpawn(manifest.id, effectivePermissions(manifest.id, manifest.permissions?.spawn ?? []), base),
         },
       });
     },
   });
-  const seen: Record<string, { vault: unknown; config: unknown; cleanup: unknown }> = {};
+  const seen: Record<string, { vault: unknown; config: unknown }> = {};
   const plugins = Object.entries(tenants).map(([id, permissions]) =>
     implementDaemon(tenantManifest(id, permissions), {
       build: ({ needs, kernel }) => {
-        seen[id] = { vault: needs.vault, config: kernel.config, cleanup: vaultCleanupOf(kernel) };
+        seen[id] = { vault: needs.vault, config: kernel.config };
         return {};
       },
     }),
@@ -741,24 +738,6 @@ test('a create-only prefix is enforced at the Vault boundary, independently of r
   expect(await of('proxies').putNew!('PROXY_POOL_US1_USER' as SecretName, 'synthetic-value')).toBe('stored');
 });
 
-test('take-back refuses a name outside its prefix even with a matching legacy ownership record', async () => {
-  const { host, core, of } = await world({
-    runtimes: IMPORTING,
-    proxies: { ...IMPORTING, createSecretPrefixes: ['PROXY_POOL_'] } as Permissions,
-  });
-  const name = 'PROXY_USER' as SecretName;
-  await of('runtimes').putNew!(name, 'synthetic-value');
-  await host
-    .state('vault')
-    .port([MintsFile])
-    .update(MintsFile, current => ({
-      ...current!,
-      entries: { ...current!.entries, [name]: { ...current!.entries[name]!, by: 'proxies' } },
-    }));
-  expect(await of('proxies').takeBackNew!(name)).toBe(false);
-  expect(await core.has(name)).toBe(true);
-});
-
 describe('a plugin that declares createSecrets may create a secret and never replace one', () => {
   test('creates a name the Vault does not hold, and the owner can see it listed', async () => {
     const { core, of } = await world({ runtimes: IMPORTING });
@@ -977,12 +956,19 @@ describe('a plugin port never takes a stored scoped key as a name', () => {
   });
 });
 
-test('only Vault receives the cleanup pin; a missing core pin keeps an owned exact write', async () => {
-  const { core, of, seen } = await world({ creator: { createSecrets: true } }, { cleanup: false });
-  const name = 'PROXY_POOL_PIN' as SecretName;
-  const api = of('creator');
-  expect(seen.creator!.cleanup).toBeUndefined();
-  expect(await api.putNew!(name, 'synthetic')).toBe('stored');
-  expect(await api.takeBackNew!(name)).toBe('kept');
-  expect((await core.names()).some(entry => entry.name === name)).toBe(true);
+test('restricted filing grants have no delete or equality member, and retry uses only an exact-write request receipt', async () => {
+  const { core, of } = await world({ proxies: { ...IMPORTING, createSecretPrefixes: ['PROXY_POOL_'] } });
+  const api = of('proxies'),
+    name = 'PROXY_POOL_RECEIPT' as SecretName;
+  const receipt = '00000000-0000-4000-8000-000000000001';
+  expect(api.takeBackNew).toBeUndefined();
+  expect(api.filedSame).toBeUndefined();
+  await expect(api.put(name, 'not permitted')).rejects.toThrow();
+  await expect(api.remove(name)).rejects.toThrow();
+  expect(await api.putNew!(name, 'first-value', receipt)).toBe('stored');
+  expect(await api.putNew!(name, 'different-value', receipt)).toBe('stored');
+  expect(await api.putNew!(name, 'first-value', '00000000-0000-4000-8000-000000000002')).toBe('exists');
+  await core.put(name, 'owner-rotation');
+  expect(await api.putNew!(name, 'different-value', receipt)).toBe('exists');
+  await expect(api.putNew!('PROXY_POOL_BAD' as SecretName, 'value', 'not-a-uuid')).rejects.toThrow();
 });

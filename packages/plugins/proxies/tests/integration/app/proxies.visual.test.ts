@@ -112,6 +112,40 @@ describe('Settings › Proxies worker approval', () => {
     });
 
   for (const viewport of VIEWPORTS)
+    it(`offers explicit default-off owner sign-in deletion with normal controls (${viewport.name})`, async () => {
+      const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${server?.url.origin}/`);
+        await tab.getByRole('button', { name: 'Remove the proxy home', exact: true }).click();
+        const dialog = tab.getByRole('dialog');
+        const tick = dialog.locator('[data-proxy-remove-sign-in]');
+        await tab.waitForFunction(
+          () => document.querySelector<HTMLInputElement>('[data-proxy-remove-sign-in]')?.disabled === false,
+        );
+        expect(await tick.isChecked()).toBe(false);
+        expect(await dialog.innerText()).toContain('PROXY_POOL_HOME_USER');
+        expect(await dialog.innerText()).toContain('PROXY_POOL_HOME_PASS');
+        expect(await dialog.innerText()).toContain('In every terminal');
+        expect(await dialog.innerText()).toContain('secretEnvironment.PROXY_PASSWORD');
+        for (const button of await dialog.getByRole('button').all())
+          expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '') {
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-owner-remove.png`), fullPage: true });
+          await tab.screenshot({
+            path: join(shotsDir, `${viewport.name}-owner-remove.jpg`),
+            type: 'jpeg',
+            quality: 30,
+            fullPage: true,
+          });
+        }
+      } finally {
+        await context.close();
+      }
+    });
+
+  for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
       it(`draws approval states without sideways scrolling (${viewport.name}, ${scheme})`, async () => {
         const context = await browser.newContext({
