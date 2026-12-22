@@ -734,6 +734,7 @@
 }
 .fy-sk-tree li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   padding-left: calc(var(--depth, 0) * 14px);
   min-width: 0;
@@ -748,6 +749,7 @@
 }
 .fy-sk-line {
   display: flex;
+  width: 100%;
   justify-content: space-between;
   align-items: baseline;
   gap: var(--gap-sm);
@@ -828,6 +830,8 @@
 /* A row of the list that opens: the whole row is the button (at least 44 px high on a phone), with an arrow that turns. */
 .fy-sk-fold {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-self: stretch;
   align-content: start;
   gap: 5px;
   width: 100%;
