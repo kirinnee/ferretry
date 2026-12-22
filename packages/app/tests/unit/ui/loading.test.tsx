@@ -140,3 +140,148 @@ describe('Spinner wait', () => {
     expect(view.container.lastElementChild?.classList.contains('fy-spinner')).toBe(true);
   });
 });
+
+describe('Loading kind="panel"', () => {
+  test('a first read draws a loader of its own with its words, in the part it loads', async () => {
+    view = await mount(
+      <section aria-label="Helpers">
+        <Loading kind="panel" label="Reading helpers…" />
+        <LoadingBarHost />
+      </section>,
+    );
+    const loader = view.container.querySelector('[data-loading="panel"]');
+    expect(loader?.getAttribute('role')).toBe('status');
+    expect(loader?.classList.contains('fy-loading--panel')).toBe(true);
+    expect(loader?.textContent).toContain('Reading helpers…');
+    // A panel loader is not a background wait: it raises no bar.
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(0);
+  });
+
+  test('it waits the one 300 ms threshold, and a custom delay is honoured', async () => {
+    view = await mount(
+      <>
+        <Loading kind="panel" label="a" />
+        <Loading delayMs={120} kind="panel" label="b" />
+      </>,
+    );
+    const [first, second] = [...view.container.querySelectorAll<HTMLElement>('[data-loading="panel"]')];
+    expect(first?.style.getPropertyValue('--loading-delay')).toBe('300ms');
+    expect(second?.style.getPropertyValue('--loading-delay')).toBe('120ms');
+  });
+
+  test('a panel loader and a refresh bar are two different waits: both stand', async () => {
+    view = await mount(
+      <>
+        <Loading kind="panel" label="Reading the panel…" />
+        <Loading kind="bar" label="Refreshing…" />
+        <LoadingBarHost />
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(1);
+  });
+
+  test('a panel loader never raises or lowers the shell bar, hidden or shown', async () => {
+    view = await mount(
+      <>
+        <div hidden>
+          <Loading kind="panel" label="Reading the hidden panel…" />
+        </div>
+        <Loading kind="bar" label="Refreshing…" />
+        <LoadingBarHost />
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(1);
+  });
+
+  test('a refresh behind content that stands is the bar, never a loader in place', async () => {
+    view = await mount(
+      <>
+        <p>Content that stands</p>
+        <Loading kind="bar" label="Refreshing…" />
+        <LoadingBarHost />
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(1);
+  });
+
+  test('it leaves with its read: nothing of it is left over the content', async () => {
+    let finish: () => void = () => {};
+    function Part() {
+      const [reading, set] = useState(true);
+      finish = () => set(false);
+      return reading ? <Loading kind="panel" label="Reading…" /> : <p>Here it is</p>;
+    }
+    view = await mount(<Part />);
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    await interact(() => finish());
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.textContent).toBe('Here it is');
+  });
+});
+
+describe('a panel loader ends with its read', () => {
+  test('a part that fails or answers nothing ends its loader: its sentence stands where it was', async () => {
+    function Answer({ outcome }: { readonly outcome: 'failed' | 'empty' | 'waiting' }) {
+      if (outcome === 'waiting') return <Loading kind="panel" label="Reading…" />;
+      return outcome === 'failed' ? <p role="alert">This could not be read.</p> : <p>Nothing here yet.</p>;
+    }
+    let answer: (value: 'failed' | 'empty' | 'waiting') => void = () => {};
+    function Host() {
+      const [outcome, set] = useState<'failed' | 'empty' | 'waiting'>('waiting');
+      answer = set;
+      return <Answer outcome={outcome} />;
+    }
+    view = await mount(<Host />);
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    await interact(() => answer('failed'));
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('This could not be read.');
+    await interact(() => answer('waiting'));
+    await interact(() => answer('empty'));
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.textContent).toBe('Nothing here yet.');
+  });
+});
+
+describe('one wait, one wheel: a page loader above in the same column', () => {
+  test('a panel that waits under a page loader of its own column stays quiet, and wakes when the page loader goes', async () => {
+    let finishPage: () => void = () => {};
+    function Column() {
+      const [pageWaits, set] = useState(true);
+      finishPage = () => set(false);
+      return (
+        <main>
+          {pageWaits ? <Loading kind="page" label="Reading the page…" /> : null}
+          <section>
+            <Loading kind="panel" label="Reading the panel…" />
+          </section>
+        </main>
+      );
+    }
+    view = await mount(<Column />);
+    expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.querySelectorAll('[data-loading="queued"]').length).toBe(1);
+    // The page loader leaves: the panel is the wait now, drawn in its place.
+    await interact(() => finishPage());
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="queued"]').length).toBe(0);
+  });
+
+  test('a page loader in ANOTHER column never silences a panel', async () => {
+    view = await mount(
+      <>
+        <div className="fy-panel">
+          <Loading kind="panel" label="Reading the side panel…" />
+        </div>
+        <main>
+          <Loading kind="page" label="Reading the page…" />
+        </main>
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(1);
+  });
+});
