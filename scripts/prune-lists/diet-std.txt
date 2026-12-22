@@ -1,0 +1,7 @@
+packages/std/tests/unit/qr-decode.test.ts	320
+packages/std/tests/unit/fts-query.test.ts	178
+packages/std/tests/unit/harness-command.test.ts	146
+packages/std/tests/unit/yaml-text-depth.test.ts	106
+packages/std/tests/unit/deadline.test.ts	68
+packages/std/tests/unit/drawn-text.test.ts	29
+packages/std/tests/unit/mcp-server-address.test.ts	24

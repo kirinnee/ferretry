@@ -1,0 +1,1 @@
+packages/plugins/registry-mcp/tests/unit/state.test.ts	37

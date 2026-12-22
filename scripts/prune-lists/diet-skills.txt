@@ -1,0 +1,5 @@
+packages/plugins/skills/tests/unit/parity/storage.test.ts	129
+packages/plugins/skills/tests/unit/launch-parts.test.ts	96
+packages/plugins/skills/tests/unit/adapters.test.ts	90
+packages/plugins/skills/tests/unit/slots.test.ts	45
+packages/plugins/skills/tests/unit/profile-component-source.test.ts	33

@@ -1,0 +1,1 @@
+packages/plugins/shells/tests/unit/nix-locations.test.ts	84

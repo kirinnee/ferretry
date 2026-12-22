@@ -1,0 +1,3 @@
+packages/plugins/connector/tests/unit/oauth/authority-trust-change.test.ts	153
+packages/plugins/connector/tests/unit/mcp/names.test.ts	86
+packages/plugins/connector/tests/unit/oauth/discovery.test.ts	57

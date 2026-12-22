@@ -1,0 +1,14 @@
+packages/plugins/mcp/tests/unit/catalog/service.test.ts	599
+packages/plugins/mcp/tests/unit/app/mcp-callback-page.test.ts	378
+packages/plugins/mcp/tests/unit/launch-bearer-render.test.ts	198
+packages/plugins/mcp/tests/unit/app/client.test.ts	193
+packages/plugins/mcp/tests/unit/catalog/trust.test.ts	190
+packages/plugins/mcp/tests/unit/app/machine-servers-store.test.ts	167
+packages/plugins/mcp/tests/unit/tail-link-lane.test.ts	166
+packages/plugins/mcp/tests/unit/launch-acp.test.ts	134
+packages/plugins/mcp/tests/unit/launch-everywhere.test.ts	130
+packages/plugins/mcp/tests/unit/catalog/neutral-launch.test.ts	117
+packages/plugins/mcp/tests/unit/adopt/env-forms.test.ts	102
+packages/plugins/mcp/tests/unit/parse-document.test.ts	46
+packages/plugins/mcp/tests/unit/slots.test.ts	31
+packages/plugins/mcp/tests/unit/app/slots.test.ts	17

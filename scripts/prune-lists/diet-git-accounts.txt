@@ -1,0 +1,6 @@
+packages/plugins/git-accounts/tests/unit/key-agents.test.ts	235
+packages/plugins/git-accounts/tests/unit/gh-locator.test.ts	214
+packages/plugins/git-accounts/tests/unit/account-holder.test.ts	67
+packages/plugins/git-accounts/tests/unit/forges.test.ts	65
+packages/plugins/git-accounts/tests/unit/provides.test.ts	49
+packages/plugins/git-accounts/tests/unit/left-on-provider.test.ts	43

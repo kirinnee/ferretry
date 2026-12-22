@@ -1,0 +1,3 @@
+packages/plugins/create/tests/unit/pricing.test.ts	178
+packages/plugins/create/tests/unit/spend-recovery-archived.test.ts	50
+packages/plugins/create/tests/unit/spend-replay.test.ts	35

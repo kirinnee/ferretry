@@ -1,0 +1,4 @@
+packages/plugins/antigravity/tests/unit/tail/runs.test.ts	181
+packages/plugins/antigravity/tests/unit/screen.test.ts	110
+packages/plugins/antigravity/tests/unit/models.test.ts	51
+packages/plugins/antigravity/tests/unit/tail/pane-status-cut.test.ts	27
