@@ -58,9 +58,6 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   return undefined;
 }
 
-/** The verbs docker's credential helper protocol has. Only `get` ever carries bytes. */
-export type RequestVerb = 'get' | 'list' | 'store' | 'erase';
-
 export type ParsedRequest =
   | { readonly verb: 'get'; readonly server: string }
   | { readonly verb: 'list' | 'store' | 'erase' };

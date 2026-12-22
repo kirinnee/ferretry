@@ -42,7 +42,7 @@ const SO_RCVTIMEO = darwin ? 0x1006 : 20;
 const SO_SNDTIMEO = darwin ? 0x1005 : 21;
 
 /** `sun_path` is 104 bytes on macOS and 108 on Linux; one limit, with room for the NUL, keeps both honest. */
-export const MAX_SOCKET_PATH_BYTES = 103;
+const MAX_SOCKET_PATH_BYTES = 103;
 
 /**
  * Which `getsockopt` answers a peer's pid and uid, and which 32-bit word of its answer holds each. macOS: `LOCAL_PEERPID`,
