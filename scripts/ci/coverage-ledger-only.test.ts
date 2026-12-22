@@ -98,3 +98,19 @@ test('a named file that only declares types is in no ledger: it is left out, and
   expect(both.status).toBe(1);
   expect(both.text).toContain(`${B} reaches 100% in no single test group`);
 });
+
+test('a named file the pattern misses but a report counts (a partial record) is still judged; a named path that does not exist is an error', () => {
+  const root = setup();
+  const odd = 'packages/plugins/x/daemon/adapters/odd.ts';
+  writeFileSync(join(root, odd), 'export abstract class Odd {\n  run(): void {}\n}\n');
+  writeFileSync(
+    join(root, 'coverage/int/groups/g1/lcov.info'),
+    `${record(root, A, 4, 4)}${record(root, B, 5, 3)}${record(root, odd, 5, 2)}`,
+  );
+  const partial = run(root, [odd]);
+  expect(partial.status).toBe(1);
+  expect(partial.text).toContain(`${odd} reaches 100% in no single test group`);
+  const missing = run(root, ['packages/plugins/x/daemon/adapters/not-there.ts']);
+  expect(missing.status).toBe(1);
+  expect(missing.text).toContain('does not exist here');
+});

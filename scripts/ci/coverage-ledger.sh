@@ -79,14 +79,32 @@ if [[ -n ${only_file} ]]; then
   [[ -s ${only_file} ]] || { echo "❌ FY_LEDGER_ONLY (${only_file}) is missing or empty" >&2 && exit 1; }
   only_sorted="$(mktemp)"
   sort -u "${only_file}" >"${only_sorted}"
-  # A named file with no declaration (types only) is in no ledger, exactly as without FY_LEDGER_ONLY: leave it out, and pass when none is left.
+  # A named file with no declaration the ledger counts (types only) is in no ledger, exactly as without FY_LEDGER_ONLY: leave it out, and pass when none is
+  # left. The test is the same as the full run's two ways in: it matches the source pattern, OR some report holds a record for it with executable lines (the
+  # full run judges every such record whatever the pattern says). A named path that does not exist is an error, never "types only".
+  executable="$(mktemp)"
+  awk '
+    /^SF:/ { path = substr($0, 4); gsub(/\\\\/, "/", path); sub(/^.*\/packages\//, "packages/", path) }
+    /^LF:/ { if (substr($0, 4) + 0 > 0) print path }
+  ' "$@" | sort -u >"${executable}"
   declared="$(mktemp)"
+  absent=""
   while IFS= read -r named; do
-    [[ -f ${named} ]] && grep -qE "${source_pattern}" "${named}" && echo "${named}"
-  done <"${only_sorted}" >"${declared}" || true
+    if [[ ! -f ${named} ]]; then
+      absent="${named}"
+      break
+    fi
+    if grep -qE "${source_pattern}" "${named}" || grep -qxF "${named}" "${executable}"; then echo "${named}"; fi
+  done <"${only_sorted}" >"${declared}"
+  rm -f "${executable}"
+  if [[ -n ${absent} ]]; then
+    echo "❌ FY_LEDGER_ONLY names ${absent}, which does not exist here" >&2
+    rm -f "${declared}" "${only_sorted}"
+    exit 1
+  fi
   if [[ ! -s ${declared} ]]; then
-    rm -f "${declared}"
     echo "✅ PREFLIGHT ledger: none of the $(wc -l <"${only_sorted}" | tr -d ' ') named file(s) declares anything the ${mode} ledger counts (types only); nothing to judge. This is NOT the complete ${mode} production ledger."
+    rm -f "${declared}" "${only_sorted}"
     exit 0
   fi
   mv "${declared}" "${only_sorted}"

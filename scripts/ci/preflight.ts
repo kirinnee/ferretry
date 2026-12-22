@@ -46,6 +46,10 @@ export interface Plan {
   readonly testGroups: ReadonlyMap<Tier, ReadonlyMap<string, readonly string[]>>;
   /** What this diff touches that the preflight does not judge, said out loud. */
   readonly notes: readonly string[];
+  /** Changed repository-tooling tests (and the tests beside a changed script): run directly, a red one is a gap. */
+  readonly scriptTests: readonly string[];
+  /** Changed files nothing here runs or judges (config, workflows, scripts without a test): named at the end, never hidden behind READY. */
+  readonly unjudged: readonly string[];
   readonly gaps: readonly string[];
 }
 
@@ -79,6 +83,8 @@ export const isManifest = (file: string): boolean => /^packages\/.*\/manifest\.t
 
 /** Tests of one tier that name a file: `byName` finds them by how an import spells the file (`<folder>/<name>`; `<folder>` for an index). */
 export interface Finder {
+  /** Whether a tracked file exists (a script's own `<name>.test.ts`). */
+  readonly exists: (file: string) => boolean;
   /** Every `*.visual.test.ts` in the repository. */
   readonly visual: () => readonly string[];
   readonly inPackage: (root: string, tier: Tier) => readonly string[];
@@ -136,23 +142,68 @@ export const plan = (
   const checks = touched.some(f =>
     /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
   );
+  const isDoc = (f: string): boolean => f.startsWith('docs/') || f.endsWith('.md');
+  const pickedFiles = new Set(picks.map(pick => pick.file));
+  const testGroups = new Map<Tier, Map<string, string[]>>();
+  const addGroup = (tier: Tier, owner: string, why: string): void => {
+    const forTier = testGroups.get(tier) ?? new Map<string, string[]>();
+    forTier.set(owner, [...(forTier.get(owner) ?? []), why]);
+    testGroups.set(tier, forTier);
+  };
+  // PACKAGE FILES the ledger rule does not name (a deleted source, contract/, features/, app pages, test helpers and fixtures): the package's own groups
+  // run, so a test left importing a deleted file, or a helper that broke its tests, is red here; no ledger is judged for them.
+  for (const file of touched) {
+    if (!file.startsWith('packages/') || isDoc(file) || pickedFiles.has(file) || testTier(file) !== undefined) continue;
+    if (!/\.(?:ts|tsx|mts|cts|css|json)$/u.test(file) || /\.test\.tsx?$/u.test(file)) continue;
+    const root = packageRoot(file);
+    if (root === undefined) continue;
+    for (const tier of ['unit', 'int'] as const) {
+      const probe = `${root}/tests/${tier === 'int' ? 'integration' : 'unit'}/x.test.ts`;
+      const owner = ownersOf(tier, probe, tier === 'int' ? groups.int : groups.unit)[0];
+      if (owner !== undefined) addGroup(tier, owner, `${deleted.includes(file) ? 'deleted' : 'changed'} ${file}`);
+    }
+  }
+  // REPOSITORY TOOLING: a changed scripts test runs, and so does the test beside a changed script. Anything else outside packages/ and the docs is named.
+  const scriptTests: string[] = [];
+  const unjudged: string[] = [];
+  for (const file of changed) {
+    if (file.startsWith('packages/') || isDoc(file)) continue;
+    const sibling = file.replace(/\.[^./]+$/u, '.test.ts');
+    if (file.startsWith('scripts/') && /\.test\.tsx?$/u.test(file)) scriptTests.push(file);
+    else if (file.startsWith('scripts/') && finder.exists(sibling)) scriptTests.push(sibling);
+    else unjudged.push(file);
+  }
+  for (const file of deleted) if (!file.startsWith('packages/') && !isDoc(file)) unjudged.push(`${file} (deleted)`);
   // A changed test runs in its owner group (a red changed test fails there); a deleted one runs its group too (the rest of it must still pass).
   // What those tests covered is the ledger of the package's lib/adapters files: not judged here, and it says so.
-  const testGroups = new Map<Tier, Map<string, string[]>>();
   const notes: string[] = [];
   for (const file of touched.filter(f => testTier(f) !== undefined)) {
     const tier = testTier(file) as Tier;
     const owner = ownersOf(tier, file, tier === 'int' ? groups.int : groups.unit)[0];
-    if (owner === undefined) continue;
-    const forTier = testGroups.get(tier) ?? new Map<string, string[]>();
-    forTier.set(owner, [...(forTier.get(owner) ?? []), file]);
-    testGroups.set(tier, forTier);
+    if (owner === undefined) {
+      gaps.push(
+        `${file}: no ${tier} test group owns this path (config/test-groups.json), so the full check would not run it either`,
+      );
+      continue;
+    }
+    addGroup(tier, owner, file);
     const root = packageRoot(file);
     notes.push(
       `${deleted.includes(file) ? 'deleted' : 'changed'} test ${file}: its group ${owner} runs, but the ${tier} ledger of ${root ?? 'its package'}'s source files is not judged for a test change`,
     );
   }
-  return { checks, manifests, picks, extraUnit, visualGroups, testGroups, notes, gaps };
+  return {
+    checks,
+    manifests,
+    picks,
+    extraUnit,
+    visualGroups,
+    testGroups,
+    notes,
+    scriptTests: [...new Set(scriptTests)].sort(),
+    unjudged: [...new Set(unjudged)].sort(),
+    gaps,
+  };
 };
 
 /** Every group of one tier the plan runs, in one list. */
@@ -174,6 +225,8 @@ export const render = (p: Plan): string => {
       `app kit changed: every visual test, ${String([...p.visualGroups.values()].flat().length)} file(s), int groups ${[...p.visualGroups.keys()].join(', ')}`,
     );
   for (const note of p.notes) lines.push(`note: ${note}`);
+  if (p.scriptTests.length > 0) lines.push(`repository tooling tests: ${p.scriptTests.join(', ')}`);
+  if (p.unjudged.length > 0) lines.push(`NOT JUDGED (nothing here runs them): ${p.unjudged.join(', ')}`);
   if (p.manifests.length > 0)
     lines.push(
       `manifest changed (${p.manifests.join(', ')}): scripts/gen tests + unit groups ${[...p.extraUnit.keys()].join(', ')}`,
@@ -186,16 +239,19 @@ export const render = (p: Plan): string => {
 /** One command run. `out` is stdout ALONE (the data); `text` is stdout then stderr (what a person reads). Never read an error as data: check `ok`. */
 export interface Ran {
   readonly ok: boolean;
+  readonly code: number;
   readonly out: string;
+  readonly err: string;
   readonly text: string;
 }
 
 const sh = (args: readonly string[], env: Record<string, string> = {}, log?: string): Ran => {
   const run = Bun.spawnSync([...args], { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
   const out = run.stdout.toString();
-  const text = `${out}${run.stderr.toString()}`;
+  const err = run.stderr.toString();
+  const text = `${out}${err}`;
   if (log !== undefined) writeFileSync(log, text);
-  return { ok: run.exitCode === 0, out, text };
+  return { ok: run.exitCode === 0, code: run.exitCode ?? 1, out, err, text };
 };
 
 export type Diff =
@@ -237,12 +293,13 @@ const gitFinder = (): Finder => {
     tier === 'int' ? 'packages/**/tests/integration/**' : 'packages/**/tests/unit/**';
   const list = (args: readonly string[]): string[] => {
     const run = sh(['git', ...args]);
-    // `git grep -l` exits 1 when nothing matches: that is an empty answer, not a failure. Any other failure is.
-    if (!run.ok && !(args[0] === 'grep' && run.out === ''))
+    // `git grep -l` exits 1, with nothing on either stream, when nothing matches: that is an empty answer. Every other failure (128 and the rest) is one.
+    if (!run.ok && !(args[0] === 'grep' && run.code === 1 && run.out === '' && run.err === ''))
       throw new Error(`git ${args[0] ?? ''} failed: ${tail(run.text, 2)}`);
     return run.out.split('\n').filter(f => /\.test\.tsx?$/u.test(f));
   };
   return {
+    exists: file => sh(['git', 'ls-files', '--error-unmatch', file]).ok,
     visual: () => list(['ls-files', '*.visual.test.ts', '*.visual.test.tsx']),
     inPackage: (root, tier) => list(['ls-files', `${root}/tests/${tier === 'int' ? 'integration' : 'unit'}`]),
     byName: (file, tier) => {
@@ -255,6 +312,9 @@ const gitFinder = (): Finder => {
     },
   };
 };
+
+const NOT_JUDGED =
+  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers, SIT, the browser tier.";
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
@@ -294,7 +354,13 @@ const main = async (): Promise<number> => {
     const r = sh(['bun', 'test', 'scripts/gen'], {}, 'coverage/preflight/gen-tests.log');
     if (!r.ok) gaps.push(`scripts/gen tests failed (a manifest changed):\n${tail(r.text)}`);
   }
-  const asked = Number.parseInt(process.env.FY_PREFLIGHT_PARALLEL ?? '3', 10);
+  if (p.scriptTests.length > 0) {
+    console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
+    const r = sh(['bun', 'test', ...p.scriptTests], {}, 'coverage/preflight/scripts-tests.log');
+    if (!r.ok) gaps.push(`repository tooling tests failed:\n${trouble(r.text)}`);
+  }
+  const raw = process.env.FY_PREFLIGHT_PARALLEL ?? '3';
+  const asked = /^\d+$/u.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
   const width = Number.isInteger(asked) && asked >= 1 ? asked : 3;
   if (width !== asked)
     console.error(
@@ -313,9 +379,12 @@ const main = async (): Promise<number> => {
           const log = `coverage/preflight/${tier}-${g}.log`;
           // ONE descriptor for both streams: two files opened on the same path each write from offset 0 and overwrite one another.
           const fd = openSync(log, 'w');
-          const child = Bun.spawn(['./scripts/ci/test.sh', tier, g], { stdout: fd, stderr: fd });
-          const code = await child.exited;
-          closeSync(fd);
+          let code: number;
+          try {
+            code = await Bun.spawn(['./scripts/ci/test.sh', tier, g], { stdout: fd, stderr: fd }).exited;
+          } finally {
+            closeSync(fd);
+          }
           finished.add(g);
           if (code !== 0) failed.push(g);
           console.log(`${code === 0 ? '✅' : '❌'} ${tier} group ${g} (${log})`);
@@ -350,8 +419,13 @@ const main = async (): Promise<number> => {
   }
 
   if (gaps.length === 0) {
+    const judged = `${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)`;
+    const open = [...p.notes, ...p.unjudged.map(file => `${file} is not judged by anything here`)];
+    // Plain READY only when nothing in the diff went unjudged: a note, a changed test or an unjudged file is named in the LAST lines.
     console.log(
-      `\n✅ READY: every gate this diff touches passed (${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)). Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers, SIT, the browser tier.`,
+      open.length === 0
+        ? `\n✅ READY: every gate this diff touches passed (${judged}). ${NOT_JUDGED}`
+        : `\n✅ READY for what it judges (${judged}). ⚠️  NOT everything in this diff is judged:\n${open.map(line => `   - ${line}`).join('\n')}\n${NOT_JUDGED}`,
     );
     return 0;
   }

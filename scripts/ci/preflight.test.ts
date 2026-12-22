@@ -14,7 +14,12 @@ const groups = {
   ],
 } as never;
 
-const finder = (tests: readonly string[], visual: readonly string[] = []): Finder => ({
+const finder = (
+  tests: readonly string[],
+  visual: readonly string[] = [],
+  existing: readonly string[] = [],
+): Finder => ({
+  exists: file => existing.includes(file),
   visual: () => visual,
   inPackage: (root, tier) =>
     tests.filter(t => t.startsWith(`${root}/tests/${tier === 'int' ? 'integration' : 'unit'}/`)),
@@ -65,7 +70,7 @@ test('plan: a changed file with no test that can reach it is a gap, named', () =
 
 test('plan: a manifest adds the app and usage unit groups; a docs-only diff runs nothing', () => {
   const p = plan(['packages/plugins/x/manifest.ts'], [], finder([]), groups);
-  expect(groupsOf(p, 'unit')).toEqual(['u-app', 'u-usage']);
+  expect(groupsOf(p, 'unit')).toEqual(['u-app', 'u-usage', 'u-x']);
   expect(p.manifests).toEqual(['packages/plugins/x/manifest.ts']);
   const docs = plan(['docs/standards/ci-cd/index.md'], [], finder([]), groups);
   expect(docs.checks).toBe(false);
@@ -137,4 +142,48 @@ test('readDiff: an unresolvable base is an error, never a "changed file"; a diff
     process.chdir(original);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('plan: a deleted source, a helper, contract code and a package file with no ledger rule run the package groups; none of them is silent', () => {
+  const deletedSource = plan([], ['packages/plugins/usage/daemon/lib/x.ts'], finder([]), groups);
+  expect(groupsOf(deletedSource, 'unit')).toEqual(['u-usage']);
+  const helper = plan(
+    ['packages/plugins/x/tests/support/helper.ts', 'packages/plugins/x/contract/types.ts'],
+    [],
+    finder([]),
+    groups,
+  );
+  expect(groupsOf(helper, 'unit')).toEqual(['u-x']);
+  expect(groupsOf(helper, 'int')).toEqual(['i-x']);
+  const docsOnly = plan(['packages/plugins/x/README.md'], [], finder([]), groups);
+  expect(groupsOf(docsOnly, 'unit')).toEqual([]);
+});
+
+test('plan: tooling tests run (a changed one, and the one beside a changed script); config and an untested script are named as not judged', () => {
+  const p = plan(
+    [
+      'scripts/ci/a.test.ts',
+      'scripts/ci/b.ts',
+      'scripts/ci/c.ts',
+      'config/test-groups.json',
+      '.github/workflows/ci.yaml',
+    ],
+    ['scripts/ci/gone.ts'],
+    finder([], [], ['scripts/ci/b.test.ts']),
+    groups,
+  );
+  expect(p.scriptTests).toEqual(['scripts/ci/a.test.ts', 'scripts/ci/b.test.ts']);
+  expect(p.unjudged).toEqual([
+    '.github/workflows/ci.yaml',
+    'config/test-groups.json',
+    'scripts/ci/c.ts',
+    'scripts/ci/gone.ts (deleted)',
+  ]);
+  expect(render(p)).toContain('NOT JUDGED');
+});
+
+test('plan: a changed test with no owner group is a gap, not a skip', () => {
+  const bare = [{ name: 'only', prefixes: ['packages/plugins/other/'], job: 'a' }];
+  const p = plan(['packages/plugins/x/tests/unit/a.test.ts'], [], finder([]), { unit: bare, int: [] } as never);
+  expect(p.gaps.join('\n')).toContain('no unit test group owns this path');
 });
