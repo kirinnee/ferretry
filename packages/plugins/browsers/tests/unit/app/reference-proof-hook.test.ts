@@ -111,7 +111,10 @@ describe('conversation.reference-proof.browser', () => {
     });
     const proof = browserProof(world.client, 'studio');
     expect(proof.prove('app', { ferret: 'f1' })).toBeUndefined();
-    for (const ferret of ['f1', 'f2', 'f3']) proof.watch({ ferret });
+    for (const ferret of ['f1', 'f2', 'f3']) {
+      proof.watch({ ferret });
+      proof.want?.(['app', PAGE, 'gone'], { ferret });
+    }
     await settle();
     expect(proof.prove('app', { ferret: 'f1' })).toEqual({ key: 'app', state: 'open' });
     expect(proof.prove(PAGE, { ferret: 'f1' })).toEqual({ key: PAGE, state: 'open' });
@@ -137,6 +140,7 @@ describe('conversation.reference-proof.browser', () => {
       told += 1;
     });
     proof.watch({ ferret: 'f1' });
+    proof.want?.(['app'], { ferret: 'f1' });
     await settle();
     const before = told;
     world.statuses.f1 = status('f1', 'running', []);

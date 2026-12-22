@@ -98,6 +98,7 @@ describe('conversation.reference-proof.terminal', () => {
     const proof = terminalProof(world.client, 'studio');
     expect(proof.prove('dev', { ferret: 'f1' })).toBeUndefined();
     proof.watch({ ferret: 'f1' });
+    proof.want?.(['dev', ID, 'old'], { ferret: 'f1' });
     await settle();
     expect(proof.prove('dev', { ferret: 'f1' })).toEqual({ key: 'dev', state: 'open' });
     expect(proof.prove(ID, { ferret: 'f1' })).toEqual({ key: ID, state: 'open' });
@@ -122,6 +123,7 @@ describe('conversation.reference-proof.terminal', () => {
       told += 1;
     });
     proof.watch({ ferret: 'f1' });
+    proof.want?.(['dev'], { ferret: 'f1' });
     await settle();
     const before = told;
     world.lists.f1 = view('f1', []);

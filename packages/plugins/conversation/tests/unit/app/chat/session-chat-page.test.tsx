@@ -401,15 +401,15 @@ describe('SessionChatPage', () => {
     });
 
     test('WIRING: a proof the machine’s owners provide reaches the chat’s one surface, with its answers, for every kind', () => {
-      const proof = (key: string) => ({
+      const proof = () => ({
         scope: 'machine' as const,
         subscribe: () => () => undefined,
         watch: () => () => undefined,
-        prove: (asked: string) => (asked === key ? { key, state: 'open' as const } : undefined),
+        prove: (asked: string) => ({ key: asked, state: 'open' as const }),
         href: (asked: string) => `/d/alpha/x/${asked}`,
       });
       const kinds: readonly ReferenceProofKind[] = ['task', 'attention', 'skill', 'terminal', 'browser', 'project'];
-      const hooks = Object.fromEntries(kinds.map(kind => [referenceProofHookName(kind), proof('one')]));
+      const hooks = Object.fromEntries(kinds.map(kind => [referenceProofHookName(kind), proof()]));
       const page = render(
         <WithAppHooks provided={hooks}>
           <SessionChatPage client={fakeClient({})} daemonId="alpha" entries={[]} session={ferretView('shared')} />
@@ -423,7 +423,7 @@ describe('SessionChatPage', () => {
       expect(typeof surface.surfaceReferenceResolver).toBe('function');
       expect(typeof surface.projectReferenceResolver).toBe('function');
       expect(surface.referenceAnswers).toBeDefined();
-      expect(surface.referenceAnswers.keyFor('see &one')).not.toBe('');
+      expect(surface.referenceAnswers.keyFor('see &F12 and ^A3 and /deploy and +one')).not.toBe('');
       expect(surface.referenceAnswers.keyFor('see +one')).not.toBe('');
     });
 
