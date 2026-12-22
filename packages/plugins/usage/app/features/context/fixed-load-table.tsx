@@ -1,4 +1,6 @@
+import { useDataView } from '@ferretry/app/ui';
 import type { ContextAnalysis, FixedLoadRow } from '../../../contract/index.ts';
+import { FixedLoadDonut } from './fixed-load-donut.tsx';
 import { estimate, percentText, tokensText } from './format.ts';
 
 const KIND_WORDS: Record<FixedLoadRow['kind'], string> = {
@@ -22,6 +24,7 @@ const USE_WORDS: Record<FixedLoadRow['use'], string> = {
  * settings are never shown in its place.
  */
 export function FixedLoadTable({ analysis }: { readonly analysis: ContextAnalysis }) {
+  const cool = useDataView() === 'cool';
   const { fixedLoad } = analysis;
   const name = analysis.members.find(member => member.id === fixedLoad.ferret)?.name ?? fixedLoad.ferret;
   if (fixedLoad.record.status === 'none')
@@ -38,6 +41,7 @@ export function FixedLoadTable({ analysis }: { readonly analysis: ContextAnalysi
   const first = fixedLoad.firstRequest;
   return (
     <div data-context-fixed="">
+      {cool ? <FixedLoadDonut fixedLoad={fixedLoad} /> : null}
       <table className="ctx-t ctx-narrow ctx-fixed">
         <thead>
           <tr>

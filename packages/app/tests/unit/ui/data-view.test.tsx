@@ -32,6 +32,8 @@ describe('DataViewSwitch', () => {
     expect(readers(view.container)).toEqual(['cool', 'cool']);
     expect(globalThis.localStorage.getItem(KEY)).toBe('cool');
     expect(cool.getAttribute('aria-checked')).toBe('true');
+    // The choice is process-wide: leave the device as it was found.
+    await interact(() => (view.container.querySelector('[data-segment="practical"]') as HTMLElement).click());
     await view.unmount();
   });
 });

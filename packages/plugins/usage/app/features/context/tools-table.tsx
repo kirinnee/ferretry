@@ -1,8 +1,11 @@
+import { useDataView } from '@ferretry/app/ui';
 import type { ContextAnalysis } from '../../../contract/index.ts';
 import { estimate, percentText } from './format.ts';
 
 /** What each tool added to the context: calls, the estimated size of what it returned and its share. */
 export function ToolsTable({ analysis }: { readonly analysis: ContextAnalysis }) {
+  const cool = useDataView() === 'cool';
+  const wide = cool ? '' : 'ctx-wide';
   const { tools } = analysis;
   if (tools.length === 0) return <p className="ctx-cap">No tool was called in the transcripts read.</p>;
   const top = Math.max(...tools.map(tool => tool.returned.tokens), 1);
@@ -16,7 +19,7 @@ export function ToolsTable({ analysis }: { readonly analysis: ContextAnalysis })
             <th className="r">Calls</th>
             <th className="r">Returned ~</th>
             <th className="r">Share</th>
-            <th className="ctx-wide">Relative</th>
+            <th className={wide}>Relative</th>
           </tr>
         </thead>
         <tbody>
@@ -30,7 +33,7 @@ export function ToolsTable({ analysis }: { readonly analysis: ContextAnalysis })
               <td className="r">{tool.calls}</td>
               <td className="r">{estimate(tool.returned.tokens)}</td>
               <td className="r">{percentText(tool.sharePercent)}</td>
-              <td className="ctx-wide">
+              <td className={wide}>
                 <span
                   className="ctx-share"
                   style={{ width: `${String(Math.max(2, (tool.returned.tokens / top) * 100))}%` }}
