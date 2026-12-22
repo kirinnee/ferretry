@@ -215,6 +215,25 @@ describe('an ignored Markdown file, asked for by a person', () => {
     }
   });
 
+  it("should keep a key file in Markdown's coat closed, and leave credentials.md and secrets.md readable", async () => {
+    const names = ['server.key.md', 'id_ed25519.markdown', '.env.md', 'credentials.md', 'secrets.md'] as const;
+    const { filesystem } = viewer(
+      names.map(name => [name, textFile(TEXT)] as const),
+      { ignoredPaths: ignoring(...names) },
+    );
+
+    for (const name of ['server.key.md', 'id_ed25519.markdown', '.env.md']) {
+      const view = await filesystem.readFile(CWD, name, ASK);
+      should(view.content).be.undefined();
+      should(view.ignored).be.true();
+    }
+    for (const name of ['credentials.md', 'secrets.md']) {
+      const view = await filesystem.readFile(CWD, name, ASK);
+      should(view.content).eql(TEXT);
+      should(view.ignored).be.true();
+    }
+  });
+
   it('should not open a revision: HEAD keeps the gate it has', async () => {
     const { filesystem } = viewer(docs, {
       ignoredPaths: ignoring('docs/NOTES.md'),

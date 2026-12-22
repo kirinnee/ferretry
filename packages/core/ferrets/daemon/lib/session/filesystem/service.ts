@@ -12,7 +12,7 @@ import {
   rootIsDenied,
 } from './path-policy.ts';
 import { SAVE_MAX_BYTES } from '../../../../contract/file-save.ts';
-import { isMarkdownName, ownNameIsTheIgnoredOne } from './ignored-markdown.ts';
+import { isMarkdownName, ownNameIsTheIgnoredOne, withoutMarkdownEnding } from './ignored-markdown.ts';
 import { bytesToSave, type SaveLocks, SaveRefusal, versionOf } from './save.ts';
 import type {
   AfterValidationHook,
@@ -980,6 +980,8 @@ export class SessionFilesystem {
       verdict.failed === true ||
       candidates.length !== 1 ||
       !isMarkdownName(rel) ||
+      // A key file in Markdown's coat (`server.key.md`) stays closed: the denylist is asked about the name without the ending.
+      deniedSegment(withoutMarkdownEnding(rel), this.baseOf(pinned)) !== undefined ||
       !(await ownNameIsTheIgnoredOne(this.git, pinned.policyCwd, rel))
     )
       return { refusal };

@@ -18,6 +18,9 @@ import type { SessionGit } from './ports.ts';
  *   above its files in the file's path, yet every file in it is inside an ignored folder;
  * - every question about a folder or a made-up name is asked as if nothing were tracked (`--no-index`): one tracked file under an
  *   ignored folder (the `.gitkeep` habit) makes plain `check-ignore` answer "not ignored" for the folder, and must not open the rest;
+ * - key files stay closed: the name WITHOUT its Markdown ending (`server.key` of `server.key.md`, `id_ed25519` of
+ *   `id_ed25519.markdown`) must not be a name the denylist refuses (the denylist's own function, no list here); a name the denylist
+ *   leaves alone (`credentials.md`, `secrets.md`) is shown, masked, as a Markdown file Git does not ignore is;
  * - any doubt (Git could not answer, the name has a second spelling, a link on the way) is closed, as it is today.
  *
  * The denylist (`.env`, key files, `.git`, `node_modules`), the state-home fence, containment, the size limit, masking and
@@ -41,6 +44,11 @@ export function isMarkdownName(rel: string): boolean {
  * ignored, not just this file's. Neither is a real file's name.
  */
 export const IGNORE_PROBE_NAMES: readonly string[] = ['fy-ignore-probe', 'fy-ignore-probe.fyprobe'];
+
+/** The path without its Markdown ending: `a/server.key.md` is `a/server.key`. Only for a name `isMarkdownName` has said yes to. */
+export function withoutMarkdownEnding(rel: string): string {
+  return rel.slice(0, rel.lastIndexOf('.'));
+}
 
 /** Every folder above a root-relative path, nearest the root first: `a/b/c.md` is `a` and `a/b`. */
 export function parentPaths(rel: string): readonly string[] {
