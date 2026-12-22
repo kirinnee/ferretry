@@ -99,8 +99,8 @@ describe('a queued item the server started itself', () => {
       kind: 'unavailable',
       reason: 'unconfirmed',
     });
-    expect(reads(w.calls)).toBe(5);
-    expect(w.pauses).toHaveLength(4);
+    expect(reads(w.calls)).toBe(25);
+    expect(w.pauses).toHaveLength(24);
     expect(w.calls.filter(method => method === 'thread/queue/add')).toHaveLength(1);
   });
 
@@ -144,7 +144,7 @@ describe('a queued item the server started itself', () => {
         kind: 'unavailable',
         reason: 'unconfirmed',
       });
-      expect(reads(settled.calls)).toBe(5);
+      expect(reads(settled.calls)).toBe(25);
     });
 
   test('a turn that first shows only the compaction settles as started once the user message is recorded', async () => {

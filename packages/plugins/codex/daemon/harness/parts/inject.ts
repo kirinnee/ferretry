@@ -35,9 +35,14 @@ const historyProof = z.object({
   }),
 });
 
-/** How long to wait between two reads of the history, and how many reads in all (the last one is not followed by a wait). */
-const HISTORY_WAIT = milliseconds(200);
-const HISTORY_READS = 5;
+/**
+ * How long to wait between two reads of the history, and how many reads in all (the last one is not followed by a wait): about 7 s of
+ * pauses, inside the 10 s abort of one hand-over. A turn the server is opening on a loaded box can take seconds to record its user
+ * message, and a message that IS running must not be shown as unaccounted; this wait is paid only on an ambiguous start, never on a send
+ * the server answered.
+ */
+const HISTORY_WAIT = milliseconds(300);
+const HISTORY_READS = 25;
 
 /** What a caller lends to wait between reads (the kernel clock's sleep); without one the history is read once. */
 type Pause = (delay: Duration) => Promise<void>;
@@ -112,7 +117,7 @@ export function protocolTurns(thread: CodexProtocolThread<CodexEvent, CodexView>
  * client's turn, and queue/add alone would strand an item if the server is already idle. Queue/start refuses
  * an active/pending turn atomically on 0.170; that server proof means the item will run after it, never steer it.
  * Lost acknowledgements are resolved from the exact queue item and its client message id in turn history.
- * Only proved absence from both permits typed fallback; failed reads stay unconfirmed without deleting anything.
+ * Only a delete the server CONFIRMED permits a typed fallback; failed reads stay unconfirmed without deleting anything.
  */
 export async function sendProtocol(
   thread: CodexProtocolThread<CodexEvent, CodexView>,
@@ -152,7 +157,7 @@ export async function sendProtocol(
   if (started.code === -32600 && started.message === 'thread already has an active or pending turn')
     return { kind: 'queued', submissionId: proof.submissionId };
   // An unsupported/refused start must not leave an idle item stranded. A lost delete reply can mean it committed:
-  // read queue + history before deciding between leaving it to run, already delivered, or a safe typed fallback.
+  // read queue + history before deciding between leaving it to run or already delivered; otherwise it stays unconfirmed.
   const removed = await thread.link.request('thread/queue/delete', queued, { timeoutMs: INJECT_TIMEOUT });
   return removed.ok && deletedProof.safeParse(removed.result).success
     ? { kind: 'unavailable', reason: 'queue-not-started' }
