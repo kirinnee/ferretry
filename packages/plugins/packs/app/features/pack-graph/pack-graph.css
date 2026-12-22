@@ -411,7 +411,8 @@
   color: var(--fg);
   display: grid;
   gap: 2px;
-  grid-template-rows: auto auto auto;
+  align-content: start;
+  grid-auto-rows: auto;
   height: 100%;
   min-width: 0;
   padding: 8px 10px;
@@ -489,8 +490,8 @@
   top: -9px;
 }
 /* The "+N" stands in the middle of the right edge: only lines 2 and 3 keep 16 px free there. */
-.fy-tc-l2,
-.fy-tc-l3 {
+.fy-tc[data-plus] .fy-tc-l2,
+.fy-tc[data-plus] .fy-tc-l3 {
   padding-right: 16px;
 }
 .fy-tc-l4 {

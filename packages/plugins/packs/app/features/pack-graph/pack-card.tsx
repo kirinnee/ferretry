@@ -34,7 +34,16 @@ export const PackChip = memo(
 );
 
 export const PackCard = memo(
-  function PackCard({ member, here }: { readonly member: Member; readonly here: boolean }) {
+  function PackCard({
+    member,
+    here,
+    plusN,
+  }: {
+    readonly member: Member;
+    readonly here: boolean;
+    /** The canvas puts a "+N" button on this card's right edge: lines 2 and 3 keep 16 px free there. */
+    readonly plusN: boolean;
+  }) {
     const [turns, tokens, context, cost] = factsOf(member).facts;
     const figures = [
       turns?.missing === false ? `${turns.value} ${turns.value === '1' ? 'turn' : 'turns'}` : undefined,
@@ -44,7 +53,13 @@ export const PackCard = memo(
     const said = member.last?.text;
     const actions = useActions();
     return (
-      <div className="fy-tc" data-here={here ? '' : undefined} data-pack-card={member.id} data-tone={toneOf(member)}>
+      <div
+        className="fy-tc"
+        data-here={here ? '' : undefined}
+        data-pack-card={member.id}
+        data-plus={plusN ? '' : undefined}
+        data-tone={toneOf(member)}
+      >
         <button
           aria-label={`Details of ${member.name}`}
           className="fy-tc-details"
@@ -56,10 +71,12 @@ export const PackCard = memo(
           <MemberName className="fy-tc-name" member={member} />
           <StateLabel member={member} />
         </div>
-        <div className="fy-tc-l2">
-          {here ? <span className="fy-tc-tag">You are here</span> : null}
-          {said === undefined ? null : <span className="fy-tc-said">“{said}”</span>}
-        </div>
+        {here ? <span className="fy-tc-tag">You are here</span> : null}
+        {said === undefined ? null : (
+          <div className="fy-tc-l2">
+            <span className="fy-tc-said">“{said}”</span>
+          </div>
+        )}
         <div className="fy-tc-l3">
           <span className="fy-tc-model" title={member.model}>
             {shortModel(member.model)}
@@ -74,5 +91,5 @@ export const PackCard = memo(
       </div>
     );
   },
-  (a, b) => a.here === b.here && stampOf(a.member) === stampOf(b.member),
+  (a, b) => a.here === b.here && a.plusN === b.plusN && stampOf(a.member) === stampOf(b.member),
 );

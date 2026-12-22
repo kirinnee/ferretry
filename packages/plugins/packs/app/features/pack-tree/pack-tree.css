@@ -652,24 +652,3 @@
 .fy-pk-above-note {
   color: var(--muted);
 }
-/* A ferret above "you are here" is a chip: a dot and a name, nothing else. */
-.fy-pk-chip {
-  align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  box-sizing: border-box;
-  display: flex;
-  font-size: var(--text-xs);
-  gap: 6px;
-  height: 100%;
-  min-width: 0;
-  padding: 0 12px;
-  width: 100%;
-}
-.fy-pk-chip b {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
