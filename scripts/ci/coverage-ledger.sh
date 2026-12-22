@@ -191,8 +191,8 @@ awk '
 ' "${judged}"
 
 # GNU grep rather than rg, for the POSIX-only promise above; on these directories the two list the
-# same files. A declaration file (`*.d.ts`) declares types only: no line of it runs, so no run can cover it.
-grep -rlE --include='*.ts' --include='*.tsx' --include='*.mts' --include='*.cts' --exclude='*.d.ts' \
+# same files.
+grep -rlE --include='*.ts' --include='*.tsx' --include='*.mts' --include='*.cts' \
   '^(export )?(async )?(function|class|const|let|var|enum)\b|^[[:space:]]*(const|let|var)\b' "${scope_dirs[@]}" |
   sort -u >"${source_list}"
 awk '
