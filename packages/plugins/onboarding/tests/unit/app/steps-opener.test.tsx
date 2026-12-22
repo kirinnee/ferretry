@@ -467,7 +467,7 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
     await pressRetry();
     await interact(async () => {
-      window.history.replaceState(null, '', '/onboarding');
+      window.history.replaceState(window.history.state, '', '/onboarding');
       window.dispatchEvent(new window.PopStateEvent('popstate'));
     });
     b.answer();
