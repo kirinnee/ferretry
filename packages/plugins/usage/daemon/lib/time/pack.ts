@@ -311,7 +311,7 @@ export class TimePackAnalyzer {
   ): Promise<LaneRead> {
     const { analyzer } = this.deps;
     const stopped = member.state === 'stopped';
-    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${catalog}|${breakdown ? 'b' : ''}`;
+    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${catalog}`;
     const kept = stopped ? this.#cache.get(member.id, key) : undefined;
     // A kept lane is used only while its file still ends where it did (a probe folds nothing): one that grew after the stop is read again.
     if (kept !== undefined) {
@@ -344,8 +344,9 @@ export class TimePackAnalyzer {
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
           .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind)),
-        // The cells are cut only for an answer that sends them (the lane kept for it says so in its key).
-        breakdown: breakdown ? breakdownRows(fold.breakdown, TIME_PACK_LIMITS.breakdownNamed) : [],
+        // The cells are cut for an answer that sends them, and for a stopped lane (it is kept, and the next answer may want them);
+        // a live lane is never kept, so it is not cut for an answer that sends none.
+        breakdown: breakdown || stopped ? breakdownRows(fold.breakdown, TIME_PACK_LIMITS.breakdownNamed) : [],
         usdMicros: price.usdMicros,
         costWhy: price.why,
         file: fold.file,
