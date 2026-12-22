@@ -3,21 +3,21 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LiveWindowLedger } from '@ferretry/std/live-window';
-import { BrowserSessionService } from '../../../daemon/pages/service.ts';
-import { protectionWindows } from '../../../daemon/protection/windows.ts';
-import { nodeStagedFiles } from '../../../daemon/tools/adapters/staged-files.ts';
-import { SurfaceControl } from '../../../daemon/tools/control.ts';
-import { rootFiles } from '../../../daemon/tools/files.ts';
-import { BrowserTools } from '../../../daemon/tools/service.ts';
-import type { ToolCaller } from '../../../daemon/tools/types.ts';
-import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
-import { BrowserProfileStore } from '../../../daemon/worker/control/adapters/profile-store.ts';
-import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
-import { browserKernel } from '../../support/kernel.ts';
-import { unprovenListenerProver } from '../../support/listener-prover.ts';
-import { launcherPorts, REAL_WORKER } from '../../support/process-workers.ts';
-import { wallClock } from '../../support/wall-clock.ts';
-import { workRoots } from '../../support/work-root.ts';
+import { BrowserSessionService } from '../../daemon/pages/service.ts';
+import { protectionWindows } from '../../daemon/protection/windows.ts';
+import { nodeStagedFiles } from '../../daemon/tools/adapters/staged-files.ts';
+import { SurfaceControl } from '../../daemon/tools/control.ts';
+import { rootFiles } from '../../daemon/tools/files.ts';
+import { BrowserTools } from '../../daemon/tools/service.ts';
+import type { ToolCaller } from '../../daemon/tools/types.ts';
+import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
+import { BrowserProfileStore } from '../../daemon/worker/control/adapters/profile-store.ts';
+import { NodeSessionBrowserLauncher } from '../../daemon/worker/launcher.ts';
+import { browserKernel } from './kernel.ts';
+import { unprovenListenerProver } from './listener-prover.ts';
+import { launcherPorts, REAL_WORKER } from './process-workers.ts';
+import { wallClock } from './wall-clock.ts';
+import { workRoots } from './work-root.ts';
 
 /**
  * A PAGE SHOWING A LIVE PAIRING CODE, IN A REAL HEADLESS CHROME (docs/pairing.md, "Never show it to an agent").
