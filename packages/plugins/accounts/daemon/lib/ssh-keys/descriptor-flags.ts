@@ -6,6 +6,14 @@
  */
 export type Fcntl = (fd: number, command: number, value: number) => number;
 
+/**
+ * The arguments after `fd` and `command`. With `stacked` (Apple arm64), six unused ones fill the registers, so the value is
+ * passed on the stack, where the variadic callee reads it.
+ */
+export function variadicValue(stacked: boolean, value: number): readonly (number | bigint)[] {
+  return stacked ? [0n, 0n, 0n, 0n, 0n, 0n, BigInt(value)] : [value];
+}
+
 export interface DescriptorFlag {
   /** F_GETFD or F_GETFL. */
   readonly get: number;

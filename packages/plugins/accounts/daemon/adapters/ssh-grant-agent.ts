@@ -6,7 +6,7 @@ import { read, write } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AgentRestriction } from '../lib/ssh-keys/agent-wire.ts';
 import { constrainedIdentity } from '../lib/ssh-keys/agent-wire.ts';
-import { type DescriptorFlag, type Fcntl, switchFlag } from '../lib/ssh-keys/descriptor-flags.ts';
+import { type DescriptorFlag, type Fcntl, switchFlag, variadicValue } from '../lib/ssh-keys/descriptor-flags.ts';
 import type { GrantFolder } from '../lib/ssh-keys/grant-agents.ts';
 
 class AgentNotReady extends Error {
@@ -19,24 +19,18 @@ class AgentPeerMismatch extends Error {
 }
 
 const darwin = process.platform === 'darwin';
-// Apple arm64 takes a variadic argument from the stack: six unused ones fill the registers, so the value lands there.
 const stacked = darwin && process.arch === 'arm64';
-const REGISTERS = [0n, 0n, 0n, 0n, 0n, 0n];
+const VALUE_TYPES = variadicValue(stacked, 0).map(one => (typeof one === 'bigint' ? FFIType.i64 : FFIType.i32));
 const libc = dlopen(darwin ? 'libSystem.B.dylib' : 'libc.so.6', {
   socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   connect: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   getsockopt: { args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
   setsockopt: { args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-  fcntl: {
-    args: stacked
-      ? [FFIType.i32, FFIType.i32, ...REGISTERS.map(() => FFIType.i64), FFIType.i64]
-      : [FFIType.i32, FFIType.i32, FFIType.i32],
-    returns: FFIType.i32,
-  },
+  fcntl: { args: [FFIType.i32, FFIType.i32, ...VALUE_TYPES], returns: FFIType.i32 },
   close: { args: [FFIType.i32], returns: FFIType.i32 },
 }).symbols;
 const fcntl: Fcntl = (fd, command, value) =>
-  Number(Reflect.apply(libc.fcntl, undefined, [fd, command, ...(stacked ? [...REGISTERS, BigInt(value)] : [value])]));
+  Number(Reflect.apply(libc.fcntl, undefined, [fd, command, ...variadicValue(stacked, value)]));
 const CLOSE_ON_EXEC: DescriptorFlag = { get: 1, set: 2, bit: 1 };
 const NON_BLOCKING: DescriptorFlag = { get: 3, set: 4, bit: darwin ? 4 : 0x800 };
 

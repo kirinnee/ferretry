@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { type DescriptorFlag, type Fcntl, switchFlag } from '../../../../daemon/lib/ssh-keys/descriptor-flags.ts';
+import {
+  type DescriptorFlag,
+  type Fcntl,
+  switchFlag,
+  variadicValue,
+} from '../../../../daemon/lib/ssh-keys/descriptor-flags.ts';
 
 const NON_BLOCKING: DescriptorFlag = { get: 3, set: 4, bit: 0x800 };
 const OPEN_READ_WRITE = 2;
@@ -14,6 +19,14 @@ function descriptor(start: number, stores: (given: number, held: number) => numb
   };
   return { fcntl, held: () => held };
 }
+
+it('passes the value on the stack for Apple silicon: the eight registers are full before it', () => {
+  expect(variadicValue(false, 0x800)).toEqual([0x800]);
+  const stacked = variadicValue(true, 4);
+  // fd and command take the first two of the eight argument registers.
+  expect(stacked.slice(0, -1)).toHaveLength(8 - 2);
+  expect(stacked.at(-1)).toBe(4n);
+});
 
 describe('switching one descriptor flag', () => {
   it('turns it on and off again and leaves the other flags alone', () => {
