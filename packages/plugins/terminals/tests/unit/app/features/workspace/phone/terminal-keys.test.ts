@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'bun:test';
-import { applyStickyCtrl, controlCharacter } from '../../../../../../app/features/workspace/phone/terminal-keys.ts';
+import {
+  applyStickyCtrl,
+  controlCharacter,
+  terminalKeySequence,
+} from '../../../../../../app/features/workspace/phone/terminal-keys.ts';
+
+describe('terminalKeySequence', () => {
+  it('sends esc, tab and the four arrows', () => {
+    expect(terminalKeySequence('esc')).toBe('\x1b');
+    expect(terminalKeySequence('tab')).toBe('\t');
+    expect(terminalKeySequence('up')).toBe('\x1b[A');
+    expect(terminalKeySequence('down')).toBe('\x1b[B');
+    expect(terminalKeySequence('right')).toBe('\x1b[C');
+    expect(terminalKeySequence('left')).toBe('\x1b[D');
+  });
+});
 
 describe('controlCharacter', () => {
   it('maps the punctuation terminals give control forms', () => {
@@ -23,6 +38,10 @@ describe('controlCharacter', () => {
 });
 
 describe('applyStickyCtrl', () => {
+  it('passes input through when ctrl is not armed', () => {
+    expect(applyStickyCtrl('c', false)).toBe('c');
+  });
+
   it('sends a paste or a key without a control form as typed', () => {
     expect(applyStickyCtrl('hello', true)).toBe('hello');
     expect(applyStickyCtrl('1', true)).toBe('1');

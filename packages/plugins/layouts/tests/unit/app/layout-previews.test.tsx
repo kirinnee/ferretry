@@ -1,10 +1,12 @@
 /**
- * The layout previews: the scene each layout key draws, and the loop beside a choice, which plays "the word before → the
- * word now", shows only the final frame when motion is off, and replays from the word that was showing on a new choice.
+ * The layout previews: every choice key draws a scene whose one lit part is the thing it changes, the loop plays "the word
+ * before → the word now" and shows only the final frame when motion is off, a replay follows a new choice, and the
+ * navigation list draws five rows in their final order.
  */
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { LayoutPreview } from '../../../app/features/layout/previews/layout-preview.tsx';
+import { NavListPreview } from '../../../app/features/layout/previews/nav-list-preview.tsx';
 import { stateFor, wordBefore } from '../../../app/features/layout/previews/scene.ts';
 import { type ChoiceSetting, LAYOUT_SETTINGS } from '../../../app/lib/layout-model.ts';
 
@@ -77,6 +79,29 @@ describe('the previews', () => {
         `${scene.querySelector('.fy-ls-drawer')?.getAttribute('data-places') ?? 'no-drawer'}${scene.querySelector('.fy-ls-bottom') === null ? '' : '+bottom'}`,
     );
 
+  test('every choice key draws, decorative, with its word in the label and one lit part per frame', async () => {
+    for (const setting of choices)
+      for (const option of setting.options) {
+        mounted = await mount(<LayoutPreview setting={setting} value={option.id} />);
+        const root = frame(mounted.container);
+        expect(root.getAttribute('aria-hidden')).toBe('true');
+        expect(root.getAttribute('data-sp-label')).toBe(`${setting.name}: ${option.label}`);
+        expect(root.getAttribute('data-sp-value')).toBe(option.id);
+        const final = root.querySelector('.fy-sp__layer--after');
+        // One highlight per frame: a frame lights the one part its key changes. The second column's `never` draws no
+        // column, so its frame has nothing to light.
+        for (const each of final?.querySelectorAll('.fy-ls-frame') ?? [])
+          expect(each.querySelectorAll('[data-lit]').length).toBeLessThanOrEqual(1);
+        // Only a second column that is not drawn leaves a frame with nothing lit.
+        const hasColumn = (final?.querySelectorAll('.fy-ls-col').length ?? 0) > 0;
+        expect(final?.querySelectorAll('[data-lit]').length).toBeGreaterThanOrEqual(
+          setting.path.endsWith('side.show') && !hasColumn ? 0 : 1,
+        );
+        await mounted.unmount();
+        mounted = undefined;
+      }
+  });
+
   test('it plays the word before then the word now, and shows only the word now when motion is reduced', async () => {
     const setting = choice('nav.form');
     mounted = await mount(<LayoutPreview setting={setting} value="dock-icons" />);
@@ -100,5 +125,12 @@ describe('the previews', () => {
     await mounted.render(<LayoutPreview setting={setting} value="bottom" />);
     await interact(() => undefined);
     expect(menus(mounted.container)).toEqual(['dock-icons', 'none+bottom']);
+  });
+
+  test('the navigation list draws five rows in their final order, the lifted one lit, one dimmed', async () => {
+    mounted = await mount(<NavListPreview items={['ferrets', 'agenda', 'board', 'projects']} label="Items" />);
+    const rows = [...mounted.container.querySelectorAll('.fy-ls-nrow')].map(node => node.getAttribute('data-role'));
+    expect(rows).toEqual(['still', 'shift', 'shift', 'lift', 'hide']);
+    expect(frame(mounted.container).getAttribute('data-sp-label')).toBe('Items');
   });
 });
