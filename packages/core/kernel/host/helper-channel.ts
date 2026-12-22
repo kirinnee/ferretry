@@ -108,7 +108,6 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const memories: HeldDescriptor[] = [];
       // A later step that fails must not leave the held program open (nothing else can close it: no channel is returned).
       const listener = await listenPeerSocket(path).catch(async (error: unknown) => {
-        await held.close().catch(() => undefined);
         throw error;
       });
 
