@@ -204,7 +204,7 @@ export type WardenInboxLine =
 
 const COULD_NOT_COUNT: WardenInboxLine = { kind: 'warning', text: 'Couldn’t count Warden notifications' };
 
-export const wardenInboxLine = (agenda: WardenReadState<WardenAgendaView>): WardenInboxLine => {
+const agendaInboxLine = (agenda: WardenReadState<WardenAgendaView>): WardenInboxLine => {
   if (agenda.status === 'loading') return { kind: 'hidden' };
   if (agenda.status === 'error') return COULD_NOT_COUNT;
   const { view } = agenda;
@@ -218,6 +218,32 @@ export const wardenInboxLine = (agenda: WardenReadState<WardenAgendaView>): Ward
     kind: 'link',
     text: `${count} Warden ${count === 1 ? 'notification' : 'notifications'} in Inbox`,
     stale: agenda.status === 'stale',
+  };
+};
+
+/**
+ * The Warden notifications line: the ferrets' notifications (the agenda feed) AND the Warden's own open machine notices (the
+ * status: disk or memory pressure ...). It says "No Warden notifications" only when BOTH were read and both are empty: a
+ * status that carries no notices was not read, and is never taken for none.
+ */
+export const wardenInboxLine = (
+  agenda: WardenReadState<WardenAgendaView>,
+  status: WardenReadState<WardenStatusView>,
+): WardenInboxLine => {
+  const base = agendaInboxLine(agenda);
+  const view = status.status === 'ready' || status.status === 'stale' ? status.view : undefined;
+  const open = view?.notices?.length ?? 0;
+  if (open === 0) {
+    if (base.kind !== 'none') return base;
+    if (status.status === 'loading') return { kind: 'hidden' };
+    return view?.notices === undefined ? COULD_NOT_COUNT : base;
+  }
+  const items = agenda.status === 'ready' || agenda.status === 'stale' ? agenda.view.items.length : 0;
+  const count = items + open;
+  return {
+    kind: 'link',
+    text: `${count} Warden ${count === 1 ? 'notification' : 'notifications'} in Inbox`,
+    stale: status.status === 'stale' || base.kind === 'warning' || (base.kind === 'link' && base.stale),
   };
 };
 

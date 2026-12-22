@@ -188,6 +188,17 @@ export const DRAFT_KEYS: readonly (keyof BudgetDraft)[] = ['dailyTrigger', 'dail
 /** Said BEFORE the press, only when something waits for THIS login: the save replaces it (the person's newer word wins). */
 export const REPLACES_WAITING_WORDS = 'A change is waiting for this login. Saving replaces it.';
 
+/** Said when something waits for THIS login and nothing is typed: there is nothing to save, so the way to refuse it is the button. */
+export const KEEP_WAITING_WORDS =
+  'A change is waiting for this login. Keep what is in effect to take it out of the file.';
+
+/** The button that refuses it: `Keep $300` for one field, `Keep what is in effect` for several (or for a field with no limit). */
+export const keepLabel = (waiting: Partial<Record<keyof BudgetDraft, string>>, inEffect: BudgetDraft): string => {
+  const keys = DRAFT_KEYS.filter(key => waiting[key] !== undefined);
+  const only = keys.length === 1 ? inEffect[keys[0] as keyof BudgetDraft] : undefined;
+  return only === undefined || only === '' ? 'Keep what is in effect' : `Keep $${only}`;
+};
+
 /** What stands beside a field whose waiting value differs from the one in effect. */
 export const waitingLimitWords = (value: string): string =>
   value === '' ? 'Waiting for you: no limit' : `Waiting for you: $${value}`;

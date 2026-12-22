@@ -467,11 +467,119 @@ describe('BudgetEditor · saving', () => {
     expect(editorOf(c).querySelector('[data-budget-waiting="weeklyHard"]')?.textContent).toBe('Waiting for you: $500');
     expect(editorOf(c).querySelector('[data-budget-waiting="dailyHard"]')).toBeNull();
     expect(editorOf(c).querySelector('[data-budget-replaces]')?.textContent).toBe(
-      'A change is waiting for this login. Saving replaces it.',
+      'A change is waiting for this login. Keep what is in effect to take it out of the file.',
     );
     // Another login's editor says none of it: nothing waits for it.
     expect(editorOf(c, 'claude-work').querySelector('[data-budget-replaces]')).toBeNull();
     expect(editorOf(c, 'claude-work').querySelector('[data-budget-waiting]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('13) a raise waits and nothing is typed: "Keep $300" sends the limits in effect as the person’s word; with something typed, or nothing waiting, there is no such button', async () => {
+    const waitingText = USAGE_TEXT.replace('hard: 300', 'hard: 500');
+    const { view, client } = await open({ fileText: waitingText, waitingFile: true });
+    const c = view.container;
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-keep]')?.textContent).toBe('Keep $300');
+    await interact(() => (editorOf(c).querySelector('[data-budget-keep]') as HTMLButtonElement).click());
+    await settle();
+    expect(patches(client.calls)).toEqual([
+      expect.objectContaining({
+        login: 'claude-personal',
+        budget: expect.objectContaining({ weekly: expect.objectContaining({ hard: 300 }) }),
+      }),
+    ]);
+    await view.unmount();
+    const typed = await open({ fileText: waitingText, waitingFile: true });
+    await settle();
+    await type(input(typed.view.container, 'dailyTrigger'), '41');
+    expect(editorOf(typed.view.container).querySelector('[data-budget-keep]')).toBeNull();
+    expect(editorOf(typed.view.container).querySelector('[data-budget-replaces]')?.textContent).toBe(
+      'A change is waiting for this login. Saving replaces it.',
+    );
+    await typed.view.unmount();
+    const none = await open({ fileText: waitingText });
+    await settle();
+    expect(editorOf(none.view.container).querySelector('[data-budget-keep]')).toBeNull();
+    await none.view.unmount();
+  });
+
+  it('B1) Keep is ONE call about the limits: with no zone in effect and none waiting it never sends the time zone', async () => {
+    const waitingText = USAGE_TEXT.replace('hard: 300', 'hard: 500').replace('timeZone: America/New_York\n', '');
+    const noZone = applied('etag-usage-2', { timeZone: undefined });
+    const { view, client } = await open({
+      fileText: waitingText,
+      waitingFile: true,
+      zoneNow: () => null,
+      patch: noZone,
+    });
+    const c = view.container;
+    await settle();
+    await interact(() => (editorOf(c).querySelector('[data-budget-keep]') as HTMLButtonElement).click());
+    await settle();
+    const sent = patches(client.calls);
+    expect(sent, 'one call: the login’s limits').toHaveLength(1);
+    expect(sent.some(body => 'timeZone' in body)).toBe(false);
+    // The same press through "Save budget" (something typed) still sends the zone, as its own second call.
+    await view.unmount();
+    const typed = await open({ fileText: waitingText, waitingFile: true, zoneNow: () => null, patch: noZone });
+    await settle();
+    await type(input(typed.view.container, 'dailyTrigger'), '41');
+    await press(typed.view.container, 'Save budget');
+    expect(patches(typed.client.calls).map(body => 'timeZone' in body)).toEqual([false, true]);
+    await typed.view.unmount();
+  });
+
+  it('B3) a 409 on Keep says Keep, never "what you typed" or "Save"; once nothing waits any more it does not send the person to a button that is gone', async () => {
+    const waitingText = USAGE_TEXT.replace('hard: 300', 'hard: 500');
+    let file: { text: string; state?: string } = { text: waitingText, state: 'pending' };
+    const { view, client, live } = await open({
+      fileText: waitingText,
+      waitingFile: true,
+      fileNow: () => file,
+      patch: refusal(409, 'config_conflict', 'usage.yaml changed since it was read'),
+    });
+    const c = view.container;
+    await settle();
+    await interact(() => (editorOf(c).querySelector('[data-budget-keep]') as HTMLButtonElement).click());
+    await settle();
+    const words = editorOf(c).querySelector('[data-budget-save="conflict"]')?.textContent ?? '';
+    expect(words).toBe(
+      'The budgets file changed on the machine, so nothing was saved. Check what is in effect now, then press Keep again if you still want it.',
+    );
+    expect(words).not.toContain('typed');
+    expect(words).not.toContain('Save');
+    expect(patches(client.calls), 'one send, no automatic second one').toHaveLength(1);
+    // usage.yaml is deleted meanwhile and its removal waits: Keep is not offered, so the words do not send the person to it.
+    file = { text: '', state: 'pending', exists: false } as never;
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'held', etag: 'etag-deleted' }));
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-keep]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')?.textContent).toBe(
+      'The budgets file changed on the machine, so nothing was saved. Check what is in effect now.',
+    );
+    // The waiting change goes (confirmed or taken out elsewhere): no Keep button, so no "then press Keep".
+    file = { text: USAGE_TEXT, state: 'ok' };
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'applied', etag: 'etag-elsewhere' }));
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-keep]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')?.textContent).toBe(
+      'The budgets file changed on the machine, so nothing was saved. Check what is in effect now.',
+    );
+    await view.unmount();
+  });
+
+  it('F3) usage.yaml is gone and its removal waits: no Keep (a save would not take the removal out), the waiting value still shows', async () => {
+    const { view } = await open({
+      fileText: '',
+      waitingFile: true,
+      fileNow: () => ({ text: '', state: 'pending', exists: false }) as never,
+    });
+    const c = view.container;
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-waiting]'), 'the removal is still shown').not.toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-keep]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-replaces]')?.textContent ?? '').not.toContain('Keep');
     await view.unmount();
   });
 
@@ -780,6 +888,40 @@ describe('BudgetEditor · saving', () => {
     failReads = true;
     gate = undefined;
     await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-now]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-now-unknown]')?.textContent).toContain(
+      'Could not read what is in effect now.',
+    );
+    await view.unmount();
+  });
+
+  it('a read that a NEWER read overtook answers what the newest says: when that one failed, the old value is not "now in effect"', async () => {
+    let reads = 0;
+    let armed = false;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const { view, live } = await open({
+      patch: refusal(409, 'config_conflict', 'usage.yaml changed since it was read'),
+      standingNow: async () => {
+        if (!armed) return DEFAULT_STANDING;
+        reads += 1;
+        if (reads === 1) {
+          await gate;
+          return DEFAULT_STANDING;
+        }
+        throw new Error('the daemon went away');
+      },
+    });
+    const c = view.container;
+    await type(input(c, 'weeklyHard'), '250');
+    armed = true;
+    await interact(() => button(c, 'Save budget').click());
+    await settle();
+    // The conflict's read is slow; a newer read (a frame of the file) starts and FAILS before it comes back.
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'etag-from-elsewhere' }));
+    await settle();
+    release();
+    await settle();
     expect(editorOf(c).querySelector('[data-budget-now]')).toBeNull();
     expect(editorOf(c).querySelector('[data-budget-now-unknown]')?.textContent).toContain(
       'Could not read what is in effect now.',

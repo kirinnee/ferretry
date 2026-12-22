@@ -216,8 +216,9 @@ async function machine(setup: Setup = {}) {
   };
   /** The budgets and the zone IN EFFECT (what the daemon meters by), never the text on disk. */
   const inEffect = () => files.port('usage').file(USAGE_CONFIG) ?? {};
+  /** The etag is REQUIRED by the route: a body that names none carries the disk's etag as read now. */
   const patch = async (who: Who, body: Record<string, unknown>) =>
-    await call(who, 'PATCH', '/v1/usage/budget', { body });
+    await call(who, 'PATCH', '/v1/usage/budget', { body: { ...body, etag: body['etag'] ?? (await disk()).etag } });
   const put = async (who: Who, text: string) =>
     await call(who, 'PUT', '/v1/config/file', { body: { path: FILE, text, etag: (await disk()).etag } });
   const confirm = async (etag: string) => {
@@ -324,7 +325,7 @@ describe('1b) budget saves run one at a time, and each is judged as ITS OWN call
     ['host-admin', 'unlocked-phone', 'applied', 'held'],
     ['unlocked-phone', 'host-admin', 'held', 'applied'],
   ] as const)
-    test(`${first} then ${second}, started together: ${firstWants} and ${secondWants}, never the other's verdict`, async () => {
+    test(`${first} then ${second}, started together on one etag: the first is ${firstWants}, the second is a 409 and, sent again, ${secondWants} as itself`, async () => {
       const m = await machineFor('unlocked-phone');
       const [a, b] = await Promise.all([
         m.patch(first, { login: 'beta', budget: { daily: { trigger: 5, hard: 80 } } }),
@@ -333,7 +334,13 @@ describe('1b) budget saves run one at a time, and each is judged as ITS OWN call
           budget: { daily: { trigger: 10, hard: 90 }, weekly: { trigger: 50, hard: 100 } },
         }),
       ]);
-      expect([classOf(a), classOf(b)]).toEqual([firstWants, secondWants]);
+      expect([classOf(a), classOf(b)]).toEqual([firstWants, 'refused 409 config_conflict']);
+      // The etag is required, so the overlap is a conflict, never the other's verdict; read again, it is judged as ITS caller.
+      const again = await m.patch(second, {
+        login: 'alpha',
+        budget: { daily: { trigger: 10, hard: 90 }, weekly: { trigger: 50, hard: 100 } },
+      });
+      expect(classOf(again)).toBe(secondWants);
     });
 
   for (const order of ['limited-device first', 'host-admin first'] as const)

@@ -60,6 +60,18 @@ describe('fy x-<plugin> daemon command bridge', () => {
     });
   });
 
+  test('sends one fresh x-fy-request-id with the command, because the daemon refuses an act without it', async () => {
+    const ids: (string | undefined)[] = [];
+    for (let run = 0; run < 2; run += 1) {
+      const f = fixture();
+      f.transport.replies.push({ status: 200, body: { code: 0, out: '', err: '' } });
+      expect(await runFy(['x-standup', 'today', '--scope', 'work'], f.world)).toBe(0);
+      ids.push(f.transport.sent[1]?.headers?.['x-fy-request-id']);
+    }
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
   test('answers help without invoking a command and refuses unknown words/options or a missing required option', async () => {
     const help = fixture();
     expect(await runFy(['x-standup', 'today', '--help'], help.world)).toBe(0);
