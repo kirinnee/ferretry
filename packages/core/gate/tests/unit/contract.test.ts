@@ -113,12 +113,13 @@ describe('policy vocabulary', () => {
     expect(subject.safeParse('a'.repeat(64)).success).toBe(false);
     expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
   });
-  test('G83 an account default is an every-caller act, bound to ad_ and 24 hex digits (owner ruling 2026-12-17)', () => {
+  test('G83 an account default is an every-caller act, bound to ad_ and a whole SHA-256 (owner ruling 2026-12-17)', () => {
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.approveAccountDefault)).toBe(false);
     expect(StepUpActSchema.parse('approve-account-default')).toBe(STEP_UP_ACTS.approveAccountDefault);
     const subject = STEP_UP_SUBJECTS['approve-account-default'];
-    expect(subject.safeParse('ad_0123456789abcdef01234567').success).toBe(true);
-    expect(subject.safeParse('ad_0123456789abcdef0123456').success).toBe(false);
+    expect(subject.safeParse(`ad_${'a'.repeat(64)}`).success).toBe(true);
+    expect(subject.safeParse(`ad_${'a'.repeat(63)}`).success).toBe(false);
+    expect(subject.safeParse(`ad_${'a'.repeat(24)}`).success).toBe(false);
     expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
   });
   test('code publication requires every caller to prove one held review', () => {
@@ -128,13 +129,14 @@ describe('policy vocabulary', () => {
     expect(STEP_UP_SUBJECTS['publish-code'].safeParse(`pcp_${'a'.repeat(24)}`).success).toBe(true);
     expect(STEP_UP_SUBJECTS['publish-code'].safeParse(`tps_${'a'.repeat(24)}`).success).toBe(false);
   });
-  test('G83 an account import is an every-caller act, bound to imp_ and 24 hex digits', () => {
+  test('G83 an account import is an every-caller act, bound to imp_ and a whole SHA-256', () => {
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.importAccounts)).toBe(false);
     expect(StepUpActSchema.parse('import-accounts')).toBe(STEP_UP_ACTS.importAccounts);
     const subject = STEP_UP_SUBJECTS['import-accounts'];
-    expect(subject.safeParse('imp_0123456789abcdef01234567').success).toBe(true);
-    expect(subject.safeParse('imp_0123456789abcdef0123456').success).toBe(false);
-    expect(subject.safeParse('ad_0123456789abcdef01234567').success).toBe(false);
+    expect(subject.safeParse(`imp_${'a'.repeat(64)}`).success).toBe(true);
+    expect(subject.safeParse(`imp_${'a'.repeat(63)}`).success).toBe(false);
+    expect(subject.safeParse(`imp_${'a'.repeat(24)}`).success).toBe(false);
+    expect(subject.safeParse(`ad_${'a'.repeat(64)}`).success).toBe(false);
   });
   test('a copy of accounts to another machine is an every-caller act that no build skips, bound to cpa_ and a whole SHA-256', () => {
     expect(StepUpActSchema.parse('copy-accounts')).toBe(STEP_UP_ACTS.copyAccounts);
@@ -147,7 +149,7 @@ describe('policy vocabulary', () => {
     expect(subject.safeParse(`cpa_${whole.slice(1)}`).success).toBe(false);
     // A shortened digest is refused: a crooked target could search for two copies that share one.
     expect(subject.safeParse('cpa_0123456789abcdef01234567').success).toBe(false);
-    expect(subject.safeParse('imp_0123456789abcdef01234567').success).toBe(false);
+    expect(subject.safeParse(`imp_${'a'.repeat(64)}`).success).toBe(false);
   });
   test('ferret relocation is a named act the machine itself is never asked for, stamped per machine (lead ruling 2026-12-18)', () => {
     expect(StepUpActSchema.parse('relocate-ferret')).toBe(STEP_UP_ACTS.relocateFerret);

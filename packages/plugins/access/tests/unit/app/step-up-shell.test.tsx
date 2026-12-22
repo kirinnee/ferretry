@@ -318,7 +318,7 @@ describe('G105 one prompt, one ceremony', () => {
       ['reveal-value', `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
       ['export-accounts', 'rv_0123456789abcdef01234567'],
       ['export-accounts', 'ax_bad'],
-      ['copy-accounts', 'imp_0123456789abcdef01234567'],
+      ['copy-accounts', `imp_${'0123456789abcdef'.repeat(4)}`],
       ['import-accounts', `cpa_${'0123456789abcdef'.repeat(4)}`],
       ['add-2fa-key', 'rv_0123456789abcdef01234567'],
       ['approve-sign-in-rule', 'prs_0123456789abcdef01234567'],
@@ -403,7 +403,7 @@ describe('G105 one prompt, one ceremony', () => {
       expect(attempts).toBe(2);
       expect(sheets()).toBe(1);
       expect(options).toMatchObject([
-        { act: 'import-accounts', subject: expect.stringMatching(/^imp_[0-9a-f]{24}$/u) },
+        { act: 'import-accounts', subject: expect.stringMatching(/^imp_[0-9a-f]{64}$/u) },
       ]);
       expect(result).toMatchObject({ created: ['MAIL'], seeds: 1 });
       expect((await directory.list()).accounts).toHaveLength(1);
@@ -429,7 +429,7 @@ describe('G105 one prompt, one ceremony', () => {
     expect(
       await provision.handler.confirm(
         ONE,
-        { kind: 'step-up', actId: 'unknown', subject: 'imp_0123456789abcdef01234567' },
+        { kind: 'step-up', actId: 'unknown', subject: `imp_${'0123456789abcdef'.repeat(4)}` },
         'explicit',
       ),
     ).toBe(false);

@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { type CopyAccountsTarget, copyAccountsSubject } from '../../../../daemon/lib/secrets/copy-accounts-subject.ts';
+import {
+  cloneImportSubject,
+  type CopyAccountsTarget,
+  copyAccountsSubject,
+} from '../../../../daemon/lib/secrets/copy-accounts-subject.ts';
 
 const copy: CopyAccountsTarget = {
   importId: 'imp-one',
@@ -42,5 +46,24 @@ describe('the subject of a copy-accounts passkey', () => {
     expect(copyAccountsSubject(changed({ names: ['B', 'A'], accounts: ['two', 'one'] }))).toBe(
       copyAccountsSubject(copy),
     );
+  });
+});
+
+describe('the subject of an import-accounts passkey for a copy', () => {
+  const arriving = { importId: 'imp-one', accounts: ['one', 'two'], seeds: false };
+
+  test('is a whole SHA-256: the source picks the list, so a shortened one could be searched for a twin', () => {
+    expect(cloneImportSubject(arriving)).toMatch(/^imp_[0-9a-f]{64}$/u);
+  });
+
+  test('changes when any single field changes, and is the same for the same set in another order', () => {
+    const others = [
+      { ...arriving, importId: 'imp-two' },
+      { ...arriving, accounts: ['one', 'three'] },
+      { ...arriving, accounts: ['one,two'] },
+      { ...arriving, seeds: true },
+    ];
+    expect(new Set([arriving, ...others].map(cloneImportSubject)).size).toBe(others.length + 1);
+    expect(cloneImportSubject({ ...arriving, accounts: ['two', 'one'] })).toBe(cloneImportSubject(arriving));
   });
 });
