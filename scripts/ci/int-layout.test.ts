@@ -66,3 +66,18 @@ test('every part gets one folderDefault group, so a new plugin needs no edit', (
   const laid = layout(files, seconds, config);
   for (const job of config.jobs) expect(laid.filter(g => g.job === job && g.folderDefault).length).toBe(1);
 });
+
+test('two together sets that share a file become one group, so a file is never dealt twice', () => {
+  const shared = f('gamma', 'port-one', 'tests/integration/app');
+  const laid = layout(files, seconds, {
+    ...config,
+    together: [
+      ...config.together,
+      { why: 'browser files', members: [shared, f('alpha', 'v1', 'tests/integration/app')] },
+    ],
+  });
+  expect(verify(laid, files)).toEqual([]);
+  const groups = laid.map(g => ({ name: g.name, prefixes: g.prefixes }));
+  const owner = (file: string) => ownersOf('int', file, groups).join(',');
+  expect(owner(f('alpha', 'v1', 'tests/integration/app'))).toBe(owner(f('delta', 'port-two')));
+});

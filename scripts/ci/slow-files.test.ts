@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { judge, parseAllow, SLOW_FILE_SECONDS } from './slow-files.ts';
+import { judge, parseAllow, prune, SLOW_FILE_SECONDS } from './slow-files.ts';
 
 const measured = (rows: Record<string, number>) => new Map(Object.entries(rows));
 
@@ -30,4 +30,15 @@ test('a listed file that got fast, or is gone, is a warning that names its line,
 test('a row for a file no longer in the tree is ignored, and a bad allow row throws', () => {
   expect(judge(measured({ 'gone.test.ts': 500 }), new Map(), () => false).failures).toEqual([]);
   expect(() => parseAllow('ten\tfile.ts\n')).toThrow('slow-files.txt:1');
+});
+
+test('prune drops the lines of deleted or now-fast files and keeps comments and the rest', () => {
+  const text = '# ratchet\n120\ta/cut.test.ts\n90\ta/gone.test.ts\n200\ta/still.test.ts\n';
+  const result = prune(
+    text,
+    measured({ 'a/cut.test.ts': 9, 'a/still.test.ts': 190 }),
+    file => file !== 'a/gone.test.ts',
+  );
+  expect(result.dropped.sort()).toEqual(['a/cut.test.ts', 'a/gone.test.ts']);
+  expect(result.text).toBe('# ratchet\n200\ta/still.test.ts\n');
 });

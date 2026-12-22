@@ -50,8 +50,9 @@ name: Integration (5.0-after)
 # Release listens to the CI workflow on `main` only. The one thing it can publish is the rolling `v5-preview` pre-release: the last job,
 # `preview`, runs only after a green EXECUTED run on `rebuild/5.0-after` and holds `contents: write` (rolling-preview.yaml). ci.yaml's triggers are unchanged: pull requests stay as they were.
 # THE NIGHTLY (owner order 2026-12-21: pull requests run the cheap set, the night runs everything). This file is the 5.0 nightly:
-#   - the visual tests draw their FULL grid (FY_VISUAL_GRID=full: every style, scheme and width) here; a pull request draws one
-#     phone-light and one desktop-dark cell each (the default of the browser test kit's `cells()`);
+#   - there is NO full visual grid: owner order 2026-12-22 ("remove 99% of the browser tests"): the ~90 browser tests that remain run in
+#     the integration set like every other test, in ONE part of their own, and their count only goes up with a written reason
+#     (scripts/ci/browser-tests.ts, config/browser-tests.tsv). Git keeps the rest;
 #   - the performance tier (`perf` below, scripts/ci/test.sh perf) runs here and on `main`, never on a pull request that is not a
 #     train head, and a red one makes the night red;
 #   - a red night opens or comments on ONE issue assigned to the named owner (FY_NIGHTLY_OWNER, set once below), with the failing
@@ -157,8 +158,6 @@ jobs:
         # Six streams in every part, as ci.yaml's shards: the ferrets package is split over three groups in three parts, so no part holds the 5.4 GB chunk that OOM-killed part b.
         env:
           FY_INT_MAX_STREAMS: '6'
-          # The night draws every cell of every visual test; a pull request draws two.
-          FY_VISUAL_GRID: full
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()

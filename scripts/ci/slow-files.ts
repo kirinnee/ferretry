@@ -9,6 +9,7 @@
  *                      grew past its cap. A listed file now under 30 s, or deleted, is a warning: delete its line.
  *   junit <xml...>     the same rule over a real run's JUnit reports (so a new file the table has never seen is caught on its
  *                      first slow run). `quick.sh --judge` runs it over the unit and scripts reports.
+ *   prune              delete the lines whose file is gone or now measures 30 s or less (what the warnings ask for).
  *   init               rewrite config/slow-files.txt from the table (one-time; a cut shrinks it by deleting lines by hand).
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -30,6 +31,24 @@ export const parseAllow = (text: string): Map<string, number> => {
     out.set(file, Number(cap));
   }
   return out;
+};
+
+/** The allow list's text without the lines of files that are gone or no longer slow (comments and the rest are kept as they are). */
+export const prune = (
+  text: string,
+  measured: ReadonlyMap<string, number>,
+  exists: (file: string) => boolean,
+): { text: string; dropped: string[] } => {
+  const dropped: string[] = [];
+  const kept = text.split('\n').filter(line => {
+    if (line.trim() === '' || line.startsWith('#')) return true;
+    const file = line.split('\t')[1] ?? '';
+    const seconds = measured.get(file);
+    const stale = !exists(file) || (seconds !== undefined && seconds <= SLOW_FILE_SECONDS);
+    if (stale) dropped.push(file);
+    return !stale;
+  });
+  return { text: kept.join('\n'), dropped };
 };
 
 export interface Verdict {
@@ -97,6 +116,12 @@ const main = (): number => {
     );
     return report(judge(measured, ran, existsSync));
   }
+  if (command === 'prune') {
+    const result = prune(readFileSync(ALLOW_PATH, 'utf8'), tableSeconds(), existsSync);
+    writeFileSync(ALLOW_PATH, result.text);
+    console.log(`${ALLOW_PATH}: dropped ${result.dropped.length} lines`);
+    return 0;
+  }
   if (command === 'init') {
     const rows = [...tableSeconds()]
       .filter(([file, seconds]) => seconds > SLOW_FILE_SECONDS && existsSync(file))
@@ -109,7 +134,7 @@ const main = (): number => {
     console.log(`${ALLOW_PATH}: ${rows.length} files`);
     return 0;
   }
-  console.error('usage: slow-files.ts check | junit <xml...> | init');
+  console.error('usage: slow-files.ts check | junit <xml...> | prune | init');
   return 2;
 };
 

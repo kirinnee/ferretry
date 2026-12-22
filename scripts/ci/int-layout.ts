@@ -11,12 +11,15 @@
  *   - a plugin's NON-visual tests stay whole in one group: the integration ledger judges `adapters/` and needs a source file to reach
  *     100 % inside ONE group. Only the `movable` files (the visual files: no adapters source) are placed one by one.
  *   - `wholeFolders` are bundles of their own inside a folder (the ferrets daemon tests: one process, ~4.5 GB, one ledger unit).
+ *   - EVERY BROWSER TEST FILE (scripts/ci/browser-tests.ts: one that imports playwright or the browser kit) shares ONE group: the ~90
+ *     browser tests that remain run as one process, one Chrome, one scene server built once (visual-app, 2026-12-22), in under 3 minutes.
  *   - `together` sets share one group (tests that bind one fixed port, so two in different groups of a part would collide).
  *   - `spread` bundles go to different parts (their memory must never add up inside one 8x16).
  *   - a group's own pins are LONGEST-prefix: a file pin beats its folder's pin (scripts/ci/test-group-owners.ts).
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { folderOf, ownersOf, type TestGroup } from './test-group-owners.ts';
+import { isBrowserFile } from './browser-tests.ts';
 import { loadTable, weightOf } from './test-seconds.ts';
 
 export interface Together {
@@ -65,6 +68,7 @@ interface Item {
 export const layout = (files: readonly string[], seconds: (file: string) => number, config: LayoutConfig): Laid[] => {
   const N = config.groups;
   const movable = config.movable.map(source => new RegExp(source));
+  const merged: Together[] = [];
   const sum = (fs: readonly string[]) => fs.reduce((s, f) => s + seconds(f), 0);
   const load = new Array<number>(N).fill(0);
   const own: string[][] = Array.from({ length: N }, () => []);
@@ -74,15 +78,30 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
   };
   const lightest = (): number => load.reduce((best, l, i) => (l < (load[best] ?? 0) ? i : best), 0);
 
-  // 1. together sets: one item each, removed from everything else.
+  // 1. together sets: one item each, removed from everything else. Two sets that share a file are ONE set (a fixed-port file that
+  // is also a browser file ties both to one group).
   const pinnedFiles = new Set<string>();
   const items: Item[] = [];
+  const resolved: { set: Together; files: Set<string> }[] = [];
   for (const set of config.together) {
-    const members = files.filter(f => set.members.some(m => (m.endsWith('/') ? f.startsWith(m) : f === m)));
-    members.forEach(f => pinnedFiles.add(f));
-    if (members.length > 0)
-      items.push({ key: `together:${set.members[0]}`, files: members, seconds: sum(members), bundle: true });
+    const hit = new Set(files.filter(f => set.members.some(m => (m.endsWith('/') ? f.startsWith(m) : f === m))));
+    if (hit.size === 0) continue;
+    const touching = resolved.filter(r => [...hit].some(f => r.files.has(f)));
+    for (const r of touching) {
+      r.files.forEach(f => hit.add(f));
+      resolved.splice(resolved.indexOf(r), 1);
+    }
+    resolved.push({
+      set: { why: set.why, members: [...new Set([...touching.flatMap(r => r.set.members), ...set.members])] },
+      files: hit,
+    });
   }
+  for (const { set, files: hit } of resolved) {
+    const members = [...hit];
+    members.forEach(f => pinnedFiles.add(f));
+    items.push({ key: `together:${set.members[0]}`, files: members, seconds: sum(members), bundle: true });
+  }
+  merged.push(...resolved.map(r => r.set));
   // 2. bundles (immovable) and movers (placed one by one) per atom.
   const bundles = new Map<string, string[]>();
   const movers = new Map<string, string[]>();
@@ -175,7 +194,7 @@ export const layout = (files: readonly string[], seconds: (file: string) => numb
   const prefixes: string[][] = Array.from({ length: N }, () => []);
   for (const item of items.filter(i => i.key.startsWith('together:'))) {
     const g = home.get(item.key)!;
-    const set = config.together.find(t => `together:${t.members[0]}` === item.key)!;
+    const set = merged.find(t => `together:${t.members[0]}` === item.key)!;
     prefixes[g]!.push(...set.members.filter(m => item.files.some(f => (m.endsWith('/') ? f.startsWith(m) : f === m))));
   }
   const atoms = new Set([...bundles.keys(), ...movers.keys()]);
@@ -228,7 +247,17 @@ const main = (): number => {
   ]);
   const files = listing.stdout.toString().split('\n').filter(Boolean);
   const table = loadTable();
-  const laid = layout(files, f => weightOf(table, 'int', f), config);
+  const browserFiles = files.filter(f => isBrowserFile(readFileSync(f, 'utf8')));
+  const withBrowser: LayoutConfig = {
+    ...config,
+    together: [
+      ...config.together,
+      ...(browserFiles.length > 0
+        ? [{ why: 'every browser test file: one process, one Chrome', members: browserFiles }]
+        : []),
+    ],
+  };
+  const laid = layout(files, f => weightOf(table, 'int', f), withBrowser);
   const faults = verify(laid, files);
   for (const g of [...laid].sort((a, b) => b.seconds - a.seconds))
     console.log(`${String(Math.round(g.seconds)).padStart(6)} s  job ${g.job}  ${g.name}  ${g.prefixes.length} pins`);

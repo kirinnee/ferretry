@@ -36,12 +36,13 @@ bun scripts/test/proof-reuse.ts
 bun scripts/test/int-after-reuse.ts
 
 # THE TIME GATES (Static): no test file over 30 s that config/slow-files.txt does not cap, no group over 780 s, and no CI segment
-# predicted over its minutes in config/ci-budget.json. All three read the measured seconds in config/test-seconds.tsv.
+# predicted over its minutes in config/ci-budget.json, and no more browser tests than config/browser-tests.tsv allows. All read the measured seconds in config/test-seconds.tsv.
 bun scripts/ci/slow-files.ts check
 bun scripts/ci/test-seconds.ts budget unit >/dev/null
 bun scripts/ci/test-seconds.ts budget int >/dev/null
 bun scripts/ci/test-seconds.ts budget scripts >/dev/null
 bun scripts/ci/segment-budget.ts
+bun scripts/ci/browser-tests.ts check
 
 failures=0
 refuse() {

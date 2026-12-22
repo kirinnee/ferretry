@@ -22,32 +22,6 @@
         "packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts"
       ]
-    },
-    {
-      "why": "These visual files share ONE real-app scene server per test process (~20 s compile + ~2.4 GB RSS, 3.5 GB peak, paid once per process, 2-8 ms per further entry; visual-app, 2026-12-22): every file in one group, so the server is built once. Find later ones with: rg -l \"sceneServerCommand|sceneOrigin|server: true\" packages -g \"*.test.ts*\". If the set outgrows one group, split it into two sets by scene entry, never by file.",
-      "members": [
-        "packages/app/tests/integration/agenda-deck-reply.visual.test.ts",
-        "packages/app/tests/integration/exaggerated-long-title.visual.test.ts",
-        "packages/app/tests/integration/ferrets-polish.visual.test.ts",
-        "packages/app/tests/integration/focus-ring.visual.test.ts",
-        "packages/app/tests/integration/fold-sidebar.visual.test.ts",
-        "packages/app/tests/integration/layout-shift.visual.test.ts",
-        "packages/app/tests/integration/mobile-pages.visual.test.ts",
-        "packages/app/tests/integration/new-ferret-add-login.visual.test.ts",
-        "packages/app/tests/integration/onboarding-e2e.visual.test.ts",
-        "packages/app/tests/integration/phone-resume-header.visual.test.ts",
-        "packages/app/tests/integration/primary-button-contrast.visual.test.ts",
-        "packages/app/tests/integration/project-setup-resume.visual.test.ts",
-        "packages/app/tests/integration/round-safe-first-run.visual.test.ts",
-        "packages/app/tests/integration/round-safe-routes.visual.test.ts",
-        "packages/app/tests/integration/scrollbar.visual.test.ts",
-        "packages/app/tests/integration/unified-tab-bar.visual.test.ts",
-        "packages/core/ferrets/tests/integration/app/ferret-header-title-fit.visual.test.ts",
-        "packages/plugins/connections/tests/integration/app/link-drawer.visual.test.ts",
-        "packages/plugins/conversation/tests/integration/app/options-menu.visual.test.ts",
-        "packages/plugins/usage/tests/integration/app/insights-measure.visual.test.ts",
-        "packages/plugins/usage/tests/integration/app/purpose-split.visual.test.ts"
-      ]
     }
   ],
   "spread": ["packages/core/ferrets/tests/integration/daemon/", "packages/core/ferrets/"]

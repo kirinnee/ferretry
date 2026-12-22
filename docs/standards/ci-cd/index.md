@@ -280,8 +280,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   The `typecheck` hook is now its own static part (`scripts/ci/gate-hooks.ts alone`, `pre-commit.sh typecheck`), run after the pool has finished and before
   `guards`, by itself; the pool's hook list (`gate-hooks.ts quick`) no longer holds it, and `scripts/test/ci-sets.ts` pins that quick, alone and full
   together are every pre-commit hook exactly once. Its peak on a server run is recorded below.
-- **The nightly (`int-after.yaml`).** Pull requests run the cheap set; the night runs everything: the visual tests draw their FULL grid
-  (`FY_VISUAL_GRID=full`; a pull request draws one phone-light and one desktop-dark cell), the performance tier runs (on `main` and here, never on a pull
+- **The nightly (`int-after.yaml`).** Pull requests run the cheap set; the night runs the whole integration set (there is no full visual grid: owner order 2026-12-22, "remove 99% of the browser tests"; the ~90 that remain have one part of their own and a count that only goes up with a written reason, `scripts/ci/browser-tests.ts`), the performance tier runs (on `main` and here, never on a pull
   request that is not a train head), and a red night opens or comments on ONE issue assigned to the named owner (`FY_NIGHTLY_OWNER` at the top of the
   workflow: change the name there and nowhere else), listing the failing shards and files and the perf result. `schedule` cannot fire from a non-default
   branch, so the lane lead dispatches one run a day; the push trigger still runs it at most once per 2 h window.
