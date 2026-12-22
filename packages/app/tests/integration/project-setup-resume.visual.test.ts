@@ -10,9 +10,9 @@
  *   (a) Skip for now, relaunch          -> not asked again: the machine's home
  *   a device that was never shown project setup is not taken to it; neither is a deep link
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { BrowserContext, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
 
@@ -20,23 +20,11 @@ const scene = new URL('./fixtures/project-setup-scene.tsx', import.meta.url).pat
 const MACHINE = `fy_daemon_${'c'.repeat(43)}`;
 const FLOW = `/d/${MACHINE}/onboarding/setup?phase=daemon&journey=add-daemon`;
 
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
 beforeAll(async () => {
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = await sceneOrigin(scene);
 }, 120_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 /** The two looks the journey is walked in: a desktop in light, a phone in dark. */
 const LOOKS = [

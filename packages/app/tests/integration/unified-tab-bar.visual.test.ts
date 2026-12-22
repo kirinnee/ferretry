@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -22,15 +22,7 @@ let child: { kill: () => void } | undefined;
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  const spawned = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  child = spawned;
-  const reader = (spawned.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 120_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = await sceneOrigin(scene);
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 300_000);
 

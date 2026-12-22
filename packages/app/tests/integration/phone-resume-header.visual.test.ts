@@ -10,11 +10,11 @@
  *
  * `FY_PHONE_RESUME_SHOTS_DIR=<dir>` keeps `<ferret>-<width>-<scheme>.png` (local evidence for the PR, never committed).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sceneOrigin, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -22,25 +22,13 @@ const shotsDir = process.env.FY_PHONE_RESUME_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 120_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = await sceneOrigin(scene);
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 300_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 const FERRETS = ['piper', 'quill'] as const;
 const WIDTHS = [320, 390, 430, 1_280] as const;

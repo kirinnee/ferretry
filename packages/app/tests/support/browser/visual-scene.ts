@@ -16,7 +16,7 @@
  * Call it where `beforeAll` is legal (the top of the file, or a `describe`): it registers the hooks that start the scene and
  * stop it. It uses `sharedChromium` and never closes the browser: a test file owns its contexts, never the process's browser.
  *
- * `server: true` runs the real-app scene server (`sceneServerCommand`, Vite) instead of building one bundle: pages are the
+ * `server: true` runs the real-app scene server (`sceneOrigin`: ONE Vite per test process, an origin per entry) instead of building one bundle: pages are the
  * app's own routes (`/d/ws/...`) rather than one `/`.
  */
 import { afterAll, beforeAll } from 'bun:test';
@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path';
 import type { BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 import { sharedChromium } from './chromium.ts';
 import { waitFor } from './wait-for.ts';
-import { sceneBuilder, sceneServerCommand } from './index.ts';
+import { sceneBuilder, sceneOrigin } from './index.ts';
 import { type CellLike, cellWidth, isPhoneCell } from './visual-cells.ts';
 
 /** How long the scene may take to build or start, the first time. */
@@ -92,54 +92,6 @@ const contextFor = (cell: CellLike, extra: BrowserContextOptions | undefined): B
 const pageHtml = (css: string): string =>
   `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
 
-/**
- * AT MOST ONE real-app scene server per test process, shared by every file that draws the same entry. Starting it (Vite, then
- * compiling every module the entry reaches) costs ~25 s, so the files of one shard that draw the same entry pay it once. But the
- * server holds 1.9-3.4 GB (`serve-scene.ts`) and a CI job was killed (exit 137) with six shards on 16 GB: a file that asks for
- * ANOTHER entry stops the old server first, and the last one stops when the process exits. Files run one after the other, so
- * nothing is using the old server by then. Group the files of one entry together (`ci-ten`) so the switch happens once.
- */
-let live:
-  | { readonly entry: string; readonly child: ReturnType<typeof Bun.spawn>; readonly origin: Promise<string> }
-  | undefined;
-let exitHook = false;
-const sharedSceneServer = async (entry: string): Promise<string> => {
-  if (live?.entry === entry) {
-    try {
-      return await live.origin;
-    } catch {
-      live = undefined;
-    }
-  }
-  if (live !== undefined) {
-    const old = live.child;
-    live = undefined;
-    old.kill();
-    await old.exited;
-  }
-  const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
-  if (!exitHook) {
-    exitHook = true;
-    process.once('exit', () => live?.child.kill());
-  }
-  const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
-  const origin = Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('the scene server did not start')), START_BUDGET_MS - 30_000),
-    ),
-  ]).then(
-    first =>
-      (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string }).origin,
-  );
-  live = { entry, child, origin };
-  origin.catch(() => {
-    child.kill();
-    if (live?.child === child) live = undefined;
-  });
-  return origin;
-};
-
 export function visualScene(options: VisualSceneOptions): VisualScene {
   const entry = resolve(options.from ?? process.cwd(), options.entry);
   const shotsDir = options.shots === undefined ? '' : (process.env[`FY_${options.shots}_SHOTS_DIR`] ?? '');
@@ -178,7 +130,7 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
   };
 
   const startServer = async (): Promise<void> => {
-    origin = await sharedSceneServer(entry);
+    origin = await sceneOrigin(entry);
   };
 
   beforeAll(async () => {
