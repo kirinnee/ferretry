@@ -5,8 +5,7 @@
  */
 import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { connect as netConnect } from 'node:net';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vault/contract';
@@ -181,6 +180,11 @@ async function boot(
         }),
     ...(options.table === undefined ? {} : { agentProcesses: options.table }),
     runFolder,
+    // The signing-only socket is a file the boot can be seen to have put there: no real socket is bound in a unit test.
+    listenSigning: async path => {
+      writeFileSync(path, '');
+      return { stop: async () => rmSync(path, { force: true }) };
+    },
     commonDirectory: folder =>
       fakeCheckouts(projects.list as never, {
         '/work-worktrees/app-3f2b8c1e/feature-x': '/work/app',
@@ -237,7 +241,7 @@ async function boot(
       await host.settle();
       const answer = await read();
       if (done(answer) && answer.keys.every(key => key.complete)) return answer;
-      await new Promise(resolve => setTimeout(resolve, 2));
+      await new Promise(resolve => setTimeout(resolve, 1));
     }
     throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);
   };
@@ -246,7 +250,7 @@ async function boot(
     let names = (await sealed.keys?.names()) ?? [];
     for (let round = 0; round < 400 && !Bun.deepEquals(names, expected); round += 1) {
       await host.settle();
-      await new Promise(resolve => setTimeout(resolve, 2));
+      await new Promise(resolve => setTimeout(resolve, 1));
       names = (await sealed.keys?.names()) ?? [];
     }
     return names;
@@ -519,17 +523,7 @@ describe('a launch gets the project’s key', () => {
     await world.booted();
     await restarted.settle();
     expect(existsSync(socket)).toBe(true);
-    // It answers a protocol frame (an agent that is not there is answered as a refusal, SSH_AGENT_FAILURE = 5).
-    const answer = await new Promise<Uint8Array>((done, fail) => {
-      const link = netConnect(socket);
-      link.on('error', fail);
-      link.on('connect', () => link.write(Uint8Array.from([0, 0, 0, 1, 11])));
-      link.once('data', (data: Buffer) => {
-        link.destroy();
-        done(new Uint8Array(data));
-      });
-    });
-    expect([...answer]).toEqual([0, 0, 0, 1, 5]);
+    // That it answers a protocol frame over the real socket is proved in tests/integration/daemon/signing-agent.test.ts.
   });
 
   test('a daemon with NO boot hook installed (as in production) still sweeps leftover agents and brings the signing socket back at boot', async () => {
@@ -549,7 +543,7 @@ describe('a launch gets the project’s key', () => {
       for (let round = 0; round < 500; round += 1) {
         await world.host.settle();
         if (done()) return true;
-        await new Promise(resolve => setTimeout(resolve, 5));
+        await new Promise(resolve => setTimeout(resolve, 1));
       }
       return false;
     };

@@ -760,7 +760,7 @@ describe('a kind that registers after the modal has mounted', () => {
 });
 
 describe('each kind on its own', () => {
-  const page = pageClock();
+  pageClock();
   it('shows a ready kind’s card while a sibling kind never answers', async () => {
     const vault = rig([code('c')]);
     const stalled = rig([card('a')]);

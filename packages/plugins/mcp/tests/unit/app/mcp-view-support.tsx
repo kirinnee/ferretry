@@ -16,7 +16,9 @@ import type { ReactElement } from 'react';
 ensureDom();
 
 const drain = async (): Promise<void> => {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  // On the real clock a turn is a zero timer, so a zero-delay update the page armed runs too; a manual clock never runs one.
+  for (let turn = 0; turn < 20; turn += 1)
+    await new Promise<void>(resolve => (clock === undefined ? setTimeout(resolve, 0) : setImmediate(resolve)));
 };
 
 /** Runs an action and lets every read and write it started finish, all inside one `act`. */

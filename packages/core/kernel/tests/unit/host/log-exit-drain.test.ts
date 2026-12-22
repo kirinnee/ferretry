@@ -19,11 +19,15 @@ async function withLog<T>(body: (path: string) => Promise<T>): Promise<T> {
   }
 }
 
+/** The one listener the drain asks of its process, on an emitter. */
+const emitter = (): EventEmitter & Pick<NodeJS.Process, 'on'> =>
+  new EventEmitter() as EventEmitter & Pick<NodeJS.Process, 'on'>;
+
 const read = async (path: string): Promise<string> => await readFile(path, 'utf8').catch(() => '');
 
 test('the exit event leaves the buffered line in the file', async () => {
   await withLog(async path => {
-    const proc = new EventEmitter();
+    const proc = emitter();
     const writer = fileLogWriter(path);
     drainOnExit(writer, path, proc);
     writer.append('buffered line\n');
@@ -34,7 +38,7 @@ test('the exit event leaves the buffered line in the file', async () => {
 
 test('a clean flush before the exit writes the line once, not twice', async () => {
   await withLog(async path => {
-    const proc = new EventEmitter();
+    const proc = emitter();
     const writer = fileLogWriter(path);
     drainOnExit(writer, path, proc);
     writer.append('buffered line\n');
@@ -45,7 +49,7 @@ test('a clean flush before the exit writes the line once, not twice', async () =
 });
 
 test('a log that cannot be written at exit is dropped without throwing', async () => {
-  const proc = new EventEmitter();
+  const proc = emitter();
   const writer = fileLogWriter('/nonexistent-dir/fyd.log');
   drainOnExit(writer, '/nonexistent-dir/fyd.log', proc);
   writer.append('buffered line\n');

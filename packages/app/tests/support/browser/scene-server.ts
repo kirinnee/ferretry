@@ -6,8 +6,11 @@
  * the child and every later one only adds its entry to it: the child gives each entry an origin of its own on the same Vite
  * instance, so the app's URLs are unchanged, its shared modules compile once, and memory stays about one server's.
  *
- * The child stops when the process exits, never when a file ends: a sibling file may be about to open it.
+ * The child stops after the LAST file, in the global teardown that closes the shared Browser (`chromium.ts`), never when a file
+ * ends: a sibling file may be about to open it. It is killed outright: Vite answers a polite stop by waiting for its open
+ * connections, and a child that outlived the tests kept a finished run from exiting (stall-watch, 2026-12-21).
  */
+import { closeAfterLastFile } from './chromium.ts';
 import { sceneServerCommand } from './index.ts';
 
 interface Answer {
@@ -30,7 +33,8 @@ const START_BUDGET_MS = 150_000;
 const startChild = (): Running => {
   const child = Bun.spawn(sceneServerCommand(), { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
   const waiting: Running['waiting'] = new Map();
-  process.once('exit', () => child.kill());
+  child.unref();
+  process.once('exit', () => child.kill('SIGKILL'));
   void (async () => {
     const decoder = new TextDecoder();
     let pending = '';
@@ -54,11 +58,21 @@ const startChild = (): Running => {
   return { child, waiting };
 };
 
+const stopChild = async (): Promise<void> => {
+  const child = running?.child;
+  running = undefined;
+  origins.clear();
+  if (child === undefined) return;
+  child.kill('SIGKILL');
+  await child.exited;
+};
+
 /** The origin that draws `entry` (an absolute path), on the process's one scene server. Asking twice answers the same origin. */
 export const sceneOrigin = (entry: string): Promise<string> => {
   const known = origins.get(entry);
   if (known !== undefined) return known;
   running ??= startChild();
+  closeAfterLastFile(stopChild);
   const server = running;
   const answered = new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`the scene server did not answer for ${entry}`)), START_BUDGET_MS);

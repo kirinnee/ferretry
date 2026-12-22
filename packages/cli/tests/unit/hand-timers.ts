@@ -16,6 +16,8 @@ export interface HandTimers {
   readonly advance: (ms: number) => void;
   /** Moves the clock `stepMs` at a time until `work` settles, and returns what it returned (or throws what it threw). */
   readonly runUntilSettled: <T>(work: Promise<T>, stepMs?: number) => Promise<T>;
+  /** How far the clock has moved. */
+  readonly elapsed: () => number;
   readonly release: () => void;
 }
 
@@ -45,6 +47,7 @@ export function holdTimers(): HandTimers {
   };
   return {
     advance,
+    elapsed: () => now,
     runUntilSettled: async (work, stepMs = 100) => {
       let settled = false;
       const watched = work.then(

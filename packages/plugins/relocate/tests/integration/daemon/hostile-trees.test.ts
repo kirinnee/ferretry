@@ -1,16 +1,16 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git, gitInput, makeRepository } from '../support/real-git.ts';
-import { targetWorld } from '../support/target.ts';
-import { bytes, hostile } from '../support/hostile.ts';
+import { git, gitInput, makeRepository } from '../../support/real-git.ts';
+import { targetWorld } from '../../support/target.ts';
+import { bytes, hostile } from '../../support/hostile.ts';
 
 for (const entry of [
   { mode: '100644', path: '.git/config', content: 'unsafe' },
   { mode: '100644', path: '.GiT', content: 'unsafe' },
-  { mode: '100644', path: '../escape', content: 'unsafe' },
+  { mode: '100644', path: '../../escape', content: 'unsafe' },
   { mode: '100600', path: 'unsafe-mode', content: 'unsafe' },
-  { mode: '120000', path: 'escaping-link', content: '../../outside' },
+  { mode: '120000', path: 'escaping-link', content: '../../../outside' },
   { mode: '120000', path: 'absolute-link', content: '/tmp/outside' },
   { mode: '120000', path: 'dotgit-link', content: '.git/config' },
 ])

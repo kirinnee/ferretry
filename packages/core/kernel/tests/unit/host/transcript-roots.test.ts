@@ -7,6 +7,10 @@ describe('the homes the Tail host may read a transcript from', () => {
       '/home/demo/.claude',
       '/home/demo/.codex',
       '/state/fy/fleet/homes',
+      '/state/fy/state/claude-code/history-pool/projects',
+      '/state/fy/state/codex/history-pool/sessions',
+      '/state/fy/state/claude-code/agent-homes',
+      '/state/fy/state/codex/agent-homes',
       '/state/fy/state/copilot/agent-homes',
       '/state/fy/state/kiro/agent-homes',
       '/state/fy/state/opencode/agent-homes',
@@ -23,6 +27,11 @@ describe('the homes the Tail host may read a transcript from', () => {
       '/state/fy/state/copilot',
       '/state/fy/state/kiro',
       '/state/fy/state/opencode',
+      '/state/fy/state/claude-code',
+      '/state/fy/state/codex',
+      // The pool also holds pasted text, shell snapshots and Codex's own database: only the conversations are read.
+      '/state/fy/state/claude-code/history-pool',
+      '/state/fy/state/codex/history-pool',
       // The ACP runner's own folder: only its record files are read, never its pending turns, children or sequence numbers.
       '/state/fy/state/acp',
       '/state/fy/state/acp/pending',

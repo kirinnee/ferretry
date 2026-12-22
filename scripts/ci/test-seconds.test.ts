@@ -163,3 +163,18 @@ test('a table with no rows for the tier fails the group: no row at all must neve
   expect(result.status).toBe(1);
   expect(result.err).toContain('has no int rows');
 });
+
+test('a file that runs its tests concurrently counts its longest case, not the sum of overlapping times', () => {
+  const xml = [
+    '<testsuite>',
+    '<testcase name="a" time="40" file="/w/c.test.ts" />',
+    '<testcase name="b" time="38" file="/w/c.test.ts" />',
+    '<testcase name="c" time="30" file="/w/s.test.ts" />',
+    '<testcase name="d" time="30" file="/w/s.test.ts" />',
+    '</testsuite>',
+  ].join('\n');
+  expect([...junitSeconds(xml, '/w', file => file === 'c.test.ts')]).toEqual([
+    ['c.test.ts', 40],
+    ['s.test.ts', 60],
+  ]);
+});

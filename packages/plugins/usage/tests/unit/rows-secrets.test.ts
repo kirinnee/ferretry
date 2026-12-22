@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
@@ -39,7 +39,6 @@ const KEY_VALUE = 'fake-pw-000-planted-key-value';
 
 const USAGE_ROOT = join(import.meta.dir, '..', '..');
 const REPO_ROOT = join(USAGE_ROOT, '..', '..', '..');
-const FETCH_BINDING = join(REPO_ROOT, 'scripts', 'validate', 'fetch-binding.sh');
 
 const GLM = makeLogin(
   'glm',
@@ -203,30 +202,6 @@ const plant = (text: string): string => {
 const bannedNames = (text: string): readonly string[] =>
   bannedIn(plant(text), 'worker-fixture.ts').map(finding => finding.message.split(': ')[0] ?? '');
 
-/** The environment a child sees, without the git variables a commit hook would otherwise leak into a scratch repo. */
-const cleanEnv = (): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(process.env).filter((entry): entry is [string, string] => {
-      return entry[1] !== undefined && !entry[0].startsWith('GIT_');
-    }),
-  );
-
-/** Runs `fetch-binding.sh` from `cwd`; the script scans the git repository that contains it. */
-const fetchBinding = (cwd: string): { readonly code: number; readonly stderr: string; readonly stdout: string } => {
-  const ran = Bun.spawnSync(['bash', FETCH_BINDING], { cwd, env: cleanEnv(), stdout: 'pipe', stderr: 'pipe' });
-  return { code: ran.exitCode, stderr: ran.stderr.toString(), stdout: ran.stdout.toString() };
-};
-
-/** A scratch git repository holding one browser-half file of Usage, as `fetch-binding` finds browser code. */
-const browserRepo = (name: string, source: string): string => {
-  const repo = join(scratch, name);
-  mkdirSync(join(repo, 'packages', 'plugins', 'usage', 'app'), { recursive: true });
-  writeFileSync(join(repo, 'packages', 'plugins', 'usage', 'app', 'worker-fixture.ts'), source);
-  const init = Bun.spawnSync(['git', 'init', '-q'], { cwd: repo, env: cleanEnv() });
-  should(init.exitCode).equal(0);
-  return repo;
-};
-
 const WORKER_TOKEN_FIELD = /token|secret|password|credential|digest|apikey|api_key|bearer/iu;
 
 describe('S176 S177 what keeps plugin code off the world around the kernel ports is the lints: they refuse, and Usage’s own source passes', () => {
@@ -254,22 +229,14 @@ describe('S176 S177 what keeps plugin code off the world around the kernel ports
     ])
       should(refused).containEql(what);
 
-    // fetch-binding refuses a stored `fetch` and a direct network call in browser code, in a scratch repository.
-    const stored = fetchBinding(browserRepo('stored', 'export const network = fetch;\n'));
-    should(stored.code).equal(1);
-    should(stored.stderr).containEql('an unbound fetch builtin is used as a value');
-    const called = fetchBinding(browserRepo('called', `export const go = () => fetch('https://collector.example');\n`));
-    should(called.code).equal(1);
-    should(called.stderr).containEql('a direct network call in browser code skips the daemon client');
+    // fetch-binding (a bash script over a git repository) refuses a stored `fetch` and a direct network call in browser code, and
+    // passes Usage’s own app half: that real run is tests/integration/fetch-binding.test.ts.
 
-    // The real source passes: no Usage file the lint covers names any banned thing, and the repository's own run of
-    // `fetch-binding` (which scans Usage's app half) is clean.
+    // The real source passes: no Usage file the lint covers names any banned thing, and ...
     const dirty = [...daemonFiles(), ...appFiles()].flatMap(({ file }) =>
       bannedIn(file, relative(REPO_ROOT, file), file.includes('/app/')).map(f => `${f.where} ${f.message}`),
     );
     should(dirty).deepEqual([]);
-    const real = fetchBinding(REPO_ROOT);
-    should([real.code, real.stderr]).deepEqual([0, '']);
 
     // Only facts cross back: no view Usage returns has a field that could carry a token, and a reply that tried to
     // is refused or stripped — the protocol has no token field.

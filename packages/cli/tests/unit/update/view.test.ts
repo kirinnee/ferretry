@@ -38,7 +38,10 @@ test.each(['inventory', 'view'] as const)('update view fails open when %s stalls
       };
     },
     update: async (_options: unknown, view: { view(): Promise<unknown> }) => {
+      const began = timers.elapsed();
       expect(await view.view()).toBeUndefined();
+      // One 3 s budget for the inventory and the view together (the hand-run clock moves in steps of 100 ms).
+      expect(timers.elapsed() - began).toBeLessThanOrEqual(3_100);
       return 0;
     },
   };

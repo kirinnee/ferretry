@@ -125,7 +125,8 @@ afterAll(async () => {
  * The DETERMINISTIC form of the same promise (blocking, no timer, no luck): a real Chrome, the real `BrowserCapture`, and a
  * CDP session that turns the field into a filled password field at the exact moment the frozen frame asks for its screenshot,
  * i.e. after the scan measured no mask and before the picture. The frame must be withheld, never returned with a bare field.
- * Goes red when the re-measure after the screenshot in `BrowserCapture.frame` is removed.
+ * Goes red when the re-measure after the screenshot in `BrowserCapture.frame` is removed. The same moment is proven without
+ * Chrome in tests/unit/worker/capture-freeze.test.ts.
  */
 it('a frozen frame is withheld when the field becomes a password exactly between the scan and the screenshot', async () => {
   // Its own context in the decoding browser: the worker's Chrome and its pages are not touched.
@@ -160,16 +161,22 @@ it('a frozen frame is withheld when the field becomes a password exactly between
     () => decodingBrowser.newPage(),
     work => work,
     () => Date.now(),
+    milliseconds => Bun.sleep(milliseconds),
   );
   try {
     await capture.inspect([secret, plain]); // the context now holds a sensitive field: every frame is frozen
+    // As in use: the page is being watched, and the page that made the context sensitive may be gone.
+    await secret.close();
+    const watching = await own.newCDPSession(plain);
+    await watching.send('Page.startScreencast', { format: 'jpeg', quality: 50 });
     flipAt = 'screenshot';
     await expect(capture.frame(plain, 'native-frame')).rejects.toThrow(/changed during capture/u);
     expect(flipAt).toBeUndefined(); // the flip really ran between the scan and the picture
   } finally {
     await own.close();
   }
-}, 30_000);
+  // Chrome answers a FROZEN page's commands about once a second, and one capture needs a dozen: 12 s on an idle machine, 30 s on a busy one.
+}, 120_000);
 
 // Blocking: a few random rounds (the deterministic test above is the proof). FY_TEST_FULL=1: the full 50 (nightly).
 const ROUNDS = process.env.FY_TEST_FULL === '1' ? 50 : 3;

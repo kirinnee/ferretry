@@ -4,30 +4,19 @@
  * `4403` unpaired) was answered; dialling it again with a fresh budget only multiplies what the refusal bounded.
  * The production path through the real kernel session layer, scripted network and hand-fired timers.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import { rig } from '../../support/router-rig.ts';
-import { driveNetworkByImmediates, type ScriptedHost } from '../../support/browser-network.ts';
+import type { ScriptedHost } from '../../support/browser-network.ts';
 
 const DIRECT = 'https://laptop.example.test';
 const DIRECT_HOST = new URL(DIRECT).host;
 const DIRECT_ONLY = [{ kind: 'direct', url: DIRECT }] as const;
-beforeAll(() => driveNetworkByImmediates(true));
-afterAll(() => driveNetworkByImmediates(false));
-
 const request = { method: 'GET', path: '/v1/carriers' } as const;
-/** Turns of the event loop (no clock) until `state()` has stayed the same for a while: whatever was in flight has landed. */
-const QUIET_TURNS = 3_000;
-const pause = async (state: () => string): Promise<void> => {
-  let last = state();
-  let still = 0;
-  for (let turn = 0; turn < 200_000 && still < QUIET_TURNS; turn += 1) {
-    await new Promise<void>(resolve => setImmediate(resolve));
-    const now = state();
-    still = now === last ? still + 1 : 0;
-    last = now;
-  }
+/** Lets every promise chain in flight run on (15 ms: the real handshake crypto needs it on a busy machine). */
+const pause = async (): Promise<void> => {
+  await new Promise<void>(resolve => setTimeout(resolve, 15));
 };
 /** A machine with no history, and a jitter of 0 so no busy wait is ever as long as a leg's own deadline. */
 const noHistory = () => ({ machineRtt: new MachineRttLog(null), random: () => 0 });
@@ -41,13 +30,8 @@ async function dialsUnder(script: ScriptedHost, deadlines: readonly number[] = [
     () => 'answered' as const,
     () => 'failed' as const,
   );
-  const where = (): string => `${String(r.network.dialled.length)} ${r.timers.pending.map(timer => timer.ms).join()}`;
-  let finished = false;
-  void outcome.then(() => {
-    finished = true;
-  });
-  for (let step = 0; step < 40 && !finished; step += 1) {
-    await pause(where);
+  for (let step = 0; step < 40; step += 1) {
+    await pause();
     // A refusal's wait is a short timer; a leg's own deadline is fired only when the test says it passes.
     for (const wait of r.timers.pending.filter(timer => timer.ms < 4_000)) wait.run();
     r.timers.pending.splice(0, r.timers.pending.length, ...r.timers.pending.filter(timer => timer.ms >= 4_000));

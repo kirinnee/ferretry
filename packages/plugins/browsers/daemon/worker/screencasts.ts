@@ -68,7 +68,7 @@ export class Screencasts {
       alive,
       guarded: () => capture.paintsOwnPixels(page),
       scale: () => this.ports.viewport(id).scale ?? 1,
-      native: async event => await capture.frame(page, String(event.data), event.metadata?.timestamp),
+      native: async event => await capture.frame(page, String(event.data), event.metadata?.timestamp, event.receivedAt),
       take: async () => await capture.sharpFrame(page),
       send: (pixels, sharp, event) => {
         const current = this.ports.viewport(id);
@@ -99,7 +99,7 @@ export class Screencasts {
       const hash = createHash('sha256').update(event.data).digest('hex');
       // The guarded path retains only a hash and metadata. Its native pixels can never be sent or retained by the scheduler.
       frames.arrived(
-        capture.paintsOwnPixels(page) ? { metadata: event.metadata } : event,
+        capture.paintsOwnPixels(page) ? { metadata: event.metadata } : { ...event, receivedAt: this.ports.now() },
         hash,
         event.metadata?.timestamp,
       );

@@ -6,31 +6,20 @@
  *   deadline: that is a guess, though the session keyed on it and so reports a lost connection, not a timeout;
  * - the busy-link budget (`4429`) of a leg is one budget across both of its deadlines.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
-import { BrowserNetwork, driveNetworkByImmediates, type ScriptedHost } from '../../support/browser-network.ts';
+import { BrowserNetwork, type ScriptedHost } from '../../support/browser-network.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
 
 const DIRECT = 'https://laptop.example.test';
 const DIRECT_HOST = new URL(DIRECT).host;
 const DIRECT_ONLY = [{ kind: 'direct', url: DIRECT }] as const;
 const request = { method: 'GET', path: '/v1/carriers' } as const;
-beforeAll(() => driveNetworkByImmediates(true));
-afterAll(() => driveNetworkByImmediates(false));
-
-/** Turns of the event loop (no clock) until `state()` has stayed the same for a while: whatever was in flight has landed. */
-const QUIET_TURNS = 3_000;
-const pause = async (state: () => string): Promise<void> => {
-  let last = state();
-  let still = 0;
-  for (let turn = 0; turn < 200_000 && still < QUIET_TURNS; turn += 1) {
-    await new Promise<void>(resolve => setImmediate(resolve));
-    const now = state();
-    still = now === last ? still + 1 : 0;
-    last = now;
-  }
+/** Lets every promise chain in flight run on (15 ms: the real handshake crypto needs it on a busy machine). */
+const pause = async (): Promise<void> => {
+  await new Promise<void>(resolve => setTimeout(resolve, 15));
 };
 const noHistory = () => ({ machineRtt: new MachineRttLog(null), random: () => 0 });
 
@@ -86,15 +75,10 @@ describe('a leg whose credential was sent and whose acceptance missed 4 s ran ou
     if (transport === undefined) throw new Error('no transport');
 
     const pending = outcome(transport.request(request));
-    // Each step waits for the timer it is about to need, not for a time.
-    const armed = async (ms: number): Promise<void> => {
-      for (let turn = 0; turn < 200_000 && !r.timers.pending.some(timer => timer.ms === ms); turn += 1)
-        await new Promise<void>(resolve => setImmediate(resolve));
-    };
-    await armed(4_000);
+    await pause();
     expect(r.timers.pending.map(timer => timer.ms)).toContain(4_000);
     r.timers.fireExactly(4_000);
-    await armed(15_000);
+    await pause();
     expect(r.timers.pending.map(timer => timer.ms)).toContain(15_000);
 
     expect(await pending).toBe(200);
@@ -127,13 +111,8 @@ describe('the busy-link budget of a leg is spent once across both of its deadlin
     const transport = await r.connect();
     if (transport === undefined) throw new Error('no transport');
     const pending = outcome(transport.request(request));
-    const where = (): string => `${String(dialled.length)} ${r.timers.pending.map(timer => timer.ms).join()}`;
-    let finished = false;
-    void pending.then(() => {
-      finished = true;
-    });
-    for (let step = 0; step < 40 && !finished; step += 1) {
-      await pause(where);
+    for (let step = 0; step < 40; step += 1) {
+      await pause();
       // A refusal's wait is a short timer; a leg's own deadline is fired only when the test says it passes.
       for (const wait of r.timers.pending.filter(timer => timer.ms < 4_000)) wait.run();
       r.timers.pending.splice(0, r.timers.pending.length, ...r.timers.pending.filter(timer => timer.ms >= 4_000));

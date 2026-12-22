@@ -3,9 +3,9 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { kernelCheckout } from '../../daemon/lib/checkout.ts';
-import { realKernel, makeRepository } from '../support/real-git.ts';
-import { bytes } from '../support/hostile.ts';
+import { kernelCheckout } from '../../../daemon/lib/checkout.ts';
+import { realKernel, makeRepository } from '../../support/real-git.ts';
+import { bytes } from '../../support/hostile.ts';
 
 test('a new file at the top of the tree and one in a new folder are written, and a second write of a name is refused', async () => {
   const fixture = makeRepository();

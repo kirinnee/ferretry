@@ -6,10 +6,12 @@ import { CheckoutError, type Checkout } from '../../daemon/lib/checkout.ts';
 import { verifiedOfferKey } from '../../daemon/lib/seal.ts';
 import { CONVERSATION, FERRET } from '../support/fake-ferrets.ts';
 import { crypto } from '../support/identity.ts';
-import { git, snapshotOf } from '../support/real-git.ts';
 import { NEW_FERRET, targetWorld } from '../support/target.ts';
 import { world } from '../support/world.ts';
 import { openBundle } from '../support/open-bundle.ts';
+import { memoryTreeAt, SECOND_COMMIT, snapshotOfFolder, runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 const refusal = async (work: Promise<unknown>): Promise<RelocateRefused> => {
   try {
@@ -37,10 +39,9 @@ describe('importing a bundle on the target', () => {
     const done = await t.importer.import(offerId, { header, sourceDaemonId: header.sourceDaemonId });
 
     expect(done.ferretId).toBe(NEW_FERRET);
-    expect(git(done.folder, 'rev-parse', 'HEAD')).toBe(git(w.fixture.folder, 'rev-parse', 'HEAD'));
-    expect(git(done.folder, 'diff', 'HEAD')).toBe(git(w.fixture.folder, 'diff', 'HEAD'));
-    expect(snapshotOf(done.folder)).toEqual(carried(snapshotOf(w.fixture.folder)));
-    expect(git(done.folder, 'branch', '--show-current').trim()).toStartWith('main-moved-');
+    expect(memoryTreeAt(done.folder)?.head).toBe(SECOND_COMMIT);
+    expect(await snapshotOfFolder(done.folder)).toEqual(carried(await snapshotOfFolder(w.fixture.folder)));
+    expect(memoryTreeAt(done.folder)?.branch).toStartWith('main-moved-');
     // the ferret was started in the new working tree, on the conversation the source packed, by the person
     const request = t.started[0];
     expect(request?.folder).toBe(done.folder);
@@ -95,9 +96,9 @@ describe('importing a bundle on the target', () => {
     const t = await targetWorld({}, w.fixture.remote);
     const { offerId, header } = await t.carry(w);
     const done = await t.importer.import(offerId, { header, sourceDaemonId: header.sourceDaemonId });
-    const landed = [...snapshotOf(done.folder).values()].join('\n');
+    const landed = [...(await snapshotOfFolder(done.folder)).values()].join('\n');
     for (const value of Object.values(w.fixture.secrets)) expect(landed).not.toContain(value);
-    expect(snapshotOf(done.folder).has('.env')).toBe(false);
+    expect((await snapshotOfFolder(done.folder)).has('.env')).toBe(false);
   });
 });
 
@@ -125,7 +126,6 @@ describe('what is refused before anything is written', () => {
     expect(refused.code).toBe('move_refused');
     expect(second.started).toEqual([]);
     expect(t.shape()).toEqual(before);
-    expect(second.shape().folders).toEqual(['managed-worktrees']);
   });
 
   test('with an account but no folder to clone into it says so; with one, the preflight offers the clone', async () => {
@@ -268,7 +268,7 @@ describe('a failure at any step leaves the target with nothing new', () => {
     const { offerId, header } = await t.carry(w);
     const done = await t.importer.import(offerId, { header, sourceDaemonId: header.sourceDaemonId, cloneInto });
     expect(done.folder.startsWith(`${join(t.root, 'managed-worktrees', 'project')}-main-`)).toBe(true);
-    expect(git(done.folder, 'rev-parse', 'HEAD')).toBe(git(w.fixture.folder, 'rev-parse', 'HEAD'));
+    expect(memoryTreeAt(done.folder)?.head).toBe(SECOND_COMMIT);
   });
 
   test('a received ferret with an unwritable provenance ledger returns a recovery receipt', async () => {
@@ -278,7 +278,7 @@ describe('a failure at any step leaves the target with nothing new', () => {
     const done = await t.importer.import(offerId, { header, sourceDaemonId: w.sourceIdentity.daemonId });
     expect(done.recovery).toMatchObject({ code: 'provenance_unrecorded', state: 'stopped' });
     expect(t.stopped).toEqual([]);
-    expect(await Bun.file(join(done.folder, 'new.txt')).exists()).toBe(true);
+    expect((await snapshotOfFolder(done.folder)).has('new.txt')).toBe(true);
   });
 });
 

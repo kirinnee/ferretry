@@ -16,9 +16,8 @@
       ]
     },
     {
-      "why": "The second fixed-port family (7490 and 7491): connections pair-again card and the two browsers capture Chrome files.",
+      "why": "The second fixed-port family (7490 and 7491): the two browsers capture Chrome files.",
       "members": [
-        "packages/plugins/connections/tests/integration/app/pair-again-card.visual.test.ts",
         "packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts"
       ]

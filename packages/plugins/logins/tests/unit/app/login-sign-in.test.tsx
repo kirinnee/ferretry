@@ -504,6 +504,8 @@ describe('LoginSignIn with a Codex link', () => {
     for (let slice = 0; slice < 300 && state(view.container) !== 'complete'; slice += 1) await wait(10);
     expect(state(view.container)).toBe('complete');
     expect(signedIn).toEqual(['signed-in']);
+    // One Finish press is ONE callback post: every post to the flow, in order, is the method switch and then the address once.
+    expect(only(calls, FLOW_POST).map(call => call.body)).toEqual([{ method: 'link' }, { code: ADDRESS }]);
     // The code went to the daemon once and is kept nowhere: no browser store, no console line.
     const kept = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, logged.map(spy => spy.mock.calls)]);
     for (const spy of logged) spy.mockRestore();

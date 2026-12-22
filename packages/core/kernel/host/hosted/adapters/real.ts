@@ -15,12 +15,19 @@ import { nodeHostedSpawn } from './spawn.ts';
  * (Copilot and Kiro; the one place that fact is named is `internalRootRelative`), and the one folder where the ACP runner keeps its
  * append-only record files (`transcripts`, which the plugin's state file marks as followed); its pending turns, children and
  * sequence files sit beside it and are not read.
+ *
+ * Claude Code and Codex keep every ferret's conversations in ONE history pool of their own plugin (`state/<plugin>/history-pool`),
+ * which each private home only LINKS to, and a link is never followed here: so the pool's conversation folders are named, and
+ * nothing else of the pool (pasted text, shell snapshots, the harness's own database). A home that keeps its own folder (made
+ * before the pool) is read where it is, like the other private homes.
  */
 export const harnessTranscriptRoots = (userHome: string, stateHome: string): readonly string[] => [
   join(userHome, '.claude'),
   join(userHome, '.codex'),
   join(stateHome, 'fleet', 'homes'),
-  ...(['copilot', 'kiro', 'opencode'] as const).flatMap(plugin => {
+  join(pluginStateFolder(stateHome, 'claude-code'), 'history-pool', 'projects'),
+  join(pluginStateFolder(stateHome, 'codex'), 'history-pool', 'sessions'),
+  ...(['claude-code', 'codex', 'copilot', 'kiro', 'opencode'] as const).flatMap(plugin => {
     const below = internalRootRelative(plugin, 'agent-homes');
     return below === undefined ? [] : [join(stateHome, below)];
   }),
