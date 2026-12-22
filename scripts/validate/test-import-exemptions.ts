@@ -273,6 +273,20 @@ const ROWS: readonly Row[] = [
     toPkg.name === '@ferretry/plugin-onboarding' &&
     (to === 'app' || to === 'manifest'),
 
+  // The closing page's rows are only true if the plugins' REAL default pages are drawn through the real flow: a stand-in always writes, and
+  // the rows are exactly about whether a page wrote. One named test file of Onboarding may reach those four pages and the support they stand on.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-onboarding' &&
+    inside(edge) === 'tests/unit/app/closing-rows-real-pages.test.tsx' &&
+    [
+      '@ferretry/plugin-layouts',
+      '@ferretry/plugin-shells',
+      '@ferretry/plugin-voice',
+      '@ferretry/plugin-warden',
+    ].includes(toPkg.name) &&
+    (to === 'app' || to === 'tests'),
+
   // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one
   // import is ONE act on one passkey (C59 O5-10b) needs that judge over the REAL halves that write (Runtimes, Claude Code).
   // Only Gate's tests may load halves, and only through the generated daemon registry, never a half's own path.
