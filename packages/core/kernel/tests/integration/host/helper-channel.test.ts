@@ -7,10 +7,17 @@
  * the program, a child with a loader or runtime variable, a helper whose link was replaced after the seal.
  */
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { dlopen, FFIType } from 'bun:ffi';
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  ftruncateSync,
+  openSync,
+  readlinkSync,
+  writeSync,
   mkdirSync,
   readFileSync,
   mkdtempSync,
@@ -143,7 +150,6 @@ async function rig(
   await folder.makeDirectory('bin');
   await folder.symlink(`bin/${NAME}`, channel.program);
   await folder.makeDirectory('docker-config');
-  await folder.writeFile('docker-config/config.json', CONFIG);
   channel.serve(async request => {
     answered.push(request.server);
     return await answer();
@@ -446,8 +452,9 @@ describe('the sealed run folder', () => {
     expect(r.answered).toEqual([]);
   });
 
-  test('config.json rewritten with the same bytes after the seal delivers nothing', async () => {
+  test('config.json replaced by a plain file with the same bytes after the seal delivers nothing', async () => {
     const r = await rig();
+    unlinkSync(`${r.folder.path}/docker-config/config.json`);
     writeFileSync(`${r.folder.path}/docker-config/config.json`, CONFIG);
     expect(await dockerWith(r).got).toBe('');
     expect(r.refused).toEqual(['folder']);
@@ -565,20 +572,62 @@ describe('the sealed run folder', () => {
     await r.channel.close();
   });
 
-  test('seal(): a link to another program, other bytes in config.json, or a missing folder are refused', async () => {
+  test('ITEM 2: config.json is served from a sealed memory file: its entry is a link through the daemon\u2019s descriptor, and nothing can change it', async () => {
+    const r = await rig();
+    const route = readlinkSync(`${r.folder.path}/docker-config/config.json`);
+    expect(route.startsWith(`/proc/${process.pid}/fd/`)).toBe(true);
+    expect(readFileSync(r.folder.anchored('docker-config/config.json'), 'utf8')).toBe(CONFIG);
+    // Another process of this user may OPEN it for writing; it can neither write, nor map it writable, nor shrink or grow it.
+    const writer = openSync(route, constants.O_RDWR);
+    try {
+      expect(() => writeSync(writer, 'x', 0)).toThrow();
+      const { mmap } = dlopen('libc.so.6', {
+        mmap: {
+          args: [FFIType.ptr, FFIType.u64, FFIType.i32, FFIType.i32, FFIType.i32, FFIType.i64],
+          returns: FFIType.i64,
+        },
+      }).symbols;
+      expect(mmap(null, 4096n, 3, 1, writer, 0n)).toBe(-1n);
+      expect(() => ftruncateSync(writer, 0)).toThrow();
+      expect(() => ftruncateSync(writer, 1 << 20)).toThrow();
+    } finally {
+      closeSync(writer);
+    }
+    expect(readFileSync(r.folder.anchored('docker-config/config.json'), 'utf8')).toBe(CONFIG);
+    expect(await dockerWith(r).got).toBe(REPLY);
+  });
+
+  test('ITEM 2: a file already at config.json (its writer may still hold it open) refuses the seal, and nothing is delivered', async () => {
+    const r = await rig({ sealed: false });
+    const planted = `${r.folder.path}/docker-config/config.json`;
+    writeFileSync(planted, CONFIG);
+    const writer = openSync(planted, constants.O_RDWR);
+    try {
+      await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+      expect(await dockerWith(r).got).toBe('');
+      expect(r.refused).toEqual(['folder']);
+      expect(r.answered).toEqual([]);
+    } finally {
+      closeSync(writer);
+    }
+  });
+
+  test('ITEM 2: past the deadline the program path and config.json still name the same files; the caller\u2019s close() ends them', async () => {
+    const r = await rig({ deadlineMs: 150 });
+    await Bun.sleep(500);
+    expect(existsSync(r.channel.path)).toBe(false);
+    expect(readFileSync(r.folder.anchored('docker-config/config.json'), 'utf8')).toBe(CONFIG);
+    const file = statOf(String(r.channel.program));
+    expect([file.dev, file.ino]).toEqual([HELPER.identity?.device, HELPER.identity?.inode]);
+    await r.channel.close();
+    expect(() => readFileSync(r.folder.anchored('docker-config/config.json'))).toThrow();
+  });
+
+  test('seal(): a link to another program or a missing folder are refused', async () => {
     const wrongLink = await rig({ sealed: false });
     unlinkSync(`${wrongLink.folder.path}/bin/${NAME}`);
     symlinkSync('/bin/sh', `${wrongLink.folder.path}/bin/${NAME}`);
     await expect(seal(wrongLink.channel)).rejects.toThrow(/not what was sealed/u);
-
-    const wrongBytes = await rig({ sealed: false });
-    await expect(
-      wrongBytes.channel.seal({
-        directories: ['bin', 'docker-config'],
-        helper: `bin/${NAME}`,
-        files: [{ rel: 'docker-config/config.json', bytes: new TextEncoder().encode('{"auths":{}}') }],
-      }),
-    ).rejects.toThrow(/not what was sealed/u);
 
     const missing = await rig({ sealed: false });
     await expect(
