@@ -1,7 +1,8 @@
 /**
  * The Sankey of time in a real browser over invented data: a pack of six, one ferret, and a stress case of forty ferrets with long
- * names and thirty programs. Each is shot as the SECTION only, at 2x: closed, open, one node picked, and at 390 the list and the
- * diagram. Set `FY_SANKEY_SHOTS_DIR` to keep `<scene>-<width>-<look>-<step>.png`.
+ * names and thirty programs. Each is shot as the SECTION only: closed, open, one node picked, and at 390 the list and the diagram.
+ * A reviewer cannot open a picture over 1,900 px on a side, so a section is shot at 1.5x at 1280 and 2x at 390, and a tall one is cut
+ * in pieces (`-1`, `-2`). Set `FY_SANKEY_SHOTS_DIR` to keep `<scene>-<width>-<look>-<step>[-n].png`.
  */
 import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
@@ -17,6 +18,7 @@ const LOOKS = [
 const WIDTHS = [390, 1280];
 const SCENES = ['pack', 'one', 'stress'];
 const SECTION = '[data-fold="sankey"]';
+const MAX_SIDE_PX = 1_880;
 
 describe('Time Sankey', () => {
   for (const name of SCENES)
@@ -28,7 +30,28 @@ describe('Time Sankey', () => {
             async (page, run) => {
               await run.goto(`/?${look.query}&scene=${name}`);
               const prefix = `${name}-${String(width)}-${look.name}`;
-              const shot = (step: string) => run.shot(page.locator(SECTION) as never, `${prefix}-${step}`);
+              const scale = width >= 1_000 ? 1.5 : 2;
+              // the section's own box on the page, cut into pieces no taller than a reviewer can open
+              const shot = async (step: string): Promise<void> => {
+                const box = await page.locator(SECTION).evaluate(element => {
+                  const rect = element.getBoundingClientRect();
+                  return { x: rect.x + scrollX, y: rect.y + scrollY, width: rect.width, height: rect.height };
+                });
+                const piece = Math.floor(MAX_SIDE_PX / scale);
+                const count = Math.max(1, Math.ceil(box.height / piece));
+                for (let at = 0; at < count; at += 1) {
+                  const top = at * piece;
+                  await run.shot(page, `${prefix}-${step}${count > 1 ? `-${String(at + 1)}` : ''}`, {
+                    fullPage: true,
+                    clip: {
+                      x: box.x,
+                      y: box.y + top,
+                      width: Math.min(box.width, MAX_SIDE_PX / scale),
+                      height: Math.min(piece, box.height - top),
+                    },
+                  } as never);
+                }
+              };
               await page.waitForSelector(SECTION);
               // closed: nothing is drawn
               expect(await page.locator('[data-sankey]').count()).toBe(0);
@@ -52,6 +75,6 @@ describe('Time Sankey', () => {
               await shot('picked');
               expect(run.errors).toEqual([]);
             },
-            { context: { deviceScaleFactor: 2 } },
+            { context: { deviceScaleFactor: width >= 1_000 ? 1.5 : 2 } },
           ));
 });

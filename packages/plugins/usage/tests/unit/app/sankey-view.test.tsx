@@ -4,6 +4,7 @@ import { type Filters, startFilters } from '../../../app/features/time/flame-mod
 import {
   buildSankey,
   buildSankeyTree,
+  MAX_NODES,
   nodeSentence,
   pickSentence,
   type SankeyInput,
@@ -124,7 +125,9 @@ describe('the sankey view', () => {
     const items = [...view.container.querySelectorAll('[data-sankey-list] li')];
     expect(items.length).toBe(rows.length);
     expect(items.map(item => item.getAttribute('data-depth'))).toEqual(rows.map(row => String(row.depth)));
-    expect(items[0]?.textContent).toContain('This ferret');
+    // over one ferret the list starts at the kind of work: there is no row for the ferret
+    expect(items[0]?.textContent).toContain(rows[0]?.name);
+    expect(items.some(item => item.textContent?.includes('This ferret'))).toBe(false);
     expect(view.container.querySelectorAll('[data-sankey-list] .fy-sk-fill').length).toBe(rows.length);
     // a file name under a tool is not a program, and a name its parent already says is drawn once
     expect(rows.some(row => row.name.endsWith('.ts'))).toBe(false);
@@ -155,7 +158,7 @@ describe('the sankey view', () => {
     ];
     const { view, opened, parents } = await render({ from: crowded });
     const more = view.container.querySelector('[data-node="more:2"]') as Element;
-    expect(more.getAttribute('aria-label')).toContain('9 more');
+    expect(more.getAttribute('aria-label')).toContain(`${String(20 - (MAX_NODES - 1))} more`);
     await interact(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     await interact(() => pressKey(more, 'Enter'));
     await interact(() => pressKey(more, ' '));
@@ -251,15 +254,16 @@ describe('the sankey view', () => {
     const kind = graph.columns[1]?.find(node => node.kind === 'build');
     if (kind === undefined) throw new Error('no node');
     const node = view.container.querySelector(`[data-node="${kind.id}"]`) as HTMLElement;
-    await interact(() => node.click());
+    const tap = () => interact(() => node.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await tap();
     expect(faded()).toBeGreaterThan(0);
     expect(readout()).toBe(pickSentence(graph, { node: kind.id }));
     expect(node.hasAttribute('data-active')).toBe(true);
     // the node itself is not faded
     expect(node.hasAttribute('data-faded')).toBe(false);
-    await interact(() => node.click());
+    await tap();
     expect(faded()).toBe(0);
-    await interact(() => node.click());
+    await tap();
     expect(faded()).toBeGreaterThan(0);
     await interact(() => pressKey(node, 'Escape'));
     expect(faded()).toBe(0);
