@@ -64,6 +64,7 @@ export function ProjectHeader({
             <CopyButton
               label={`Copy +${project.handle}`}
               text={`+${project.handle}`}
+              touch
               write={browserClipboardWriter()}
             />
           </div>
