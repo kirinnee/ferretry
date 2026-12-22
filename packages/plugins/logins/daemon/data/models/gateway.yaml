@@ -40,21 +40,6 @@ claude:
       context: 1000000
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: medium
-    - id: claude-sonnet-5-6
-      price:
-        provider: anthropic
-        input: 2
-        output: 10
-        cacheRead: 0.1
-        cacheWrite5m: 2.5
-        cacheWrite1h: 4
-        source: https://platform.claude.com/docs/en/about-claude/pricing
-        verified: '2026-12-21'
-      label: Sonnet 5.6
-      tier: balanced
-      context: 1000000
-      efforts: [low, medium, high, xhigh, max]
-      defaultEffort: medium
     - id: claude-sonnet-5-5
       price:
         provider: anthropic
@@ -71,6 +56,21 @@ claude:
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: high
       default: true
+    - id: claude-sonnet-5-6
+      price:
+        provider: anthropic
+        input: 2
+        output: 10
+        cacheRead: 0.1
+        cacheWrite5m: 2.5
+        cacheWrite1h: 4
+        source: https://platform.claude.com/docs/en/about-claude/pricing
+        verified: '2026-12-21'
+      label: Sonnet 5.6
+      tier: balanced
+      context: 1000000
+      efforts: [low, medium, high, xhigh, max]
+      defaultEffort: medium
     - id: claude-haiku-5-5
       price:
         provider: anthropic

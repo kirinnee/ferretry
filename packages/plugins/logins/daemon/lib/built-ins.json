@@ -5,8 +5,7 @@
       "docs": "https://platform.claude.com/docs/en/about-claude/models/overview",
       "verified": "2026-12-21",
       "unverified": [
-        "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
-        "Fable 5.2 prices come from models.dev; it lists no 1-hour cache write, so that is 2x the input price, as for the other Claude models here."
+        "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted."
       ],
       "customIds": false,
       "claude": {
@@ -37,6 +36,25 @@
             }
           },
           {
+            "id": "claude-fable-5-2",
+            "label": "Fable 5.2",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "high",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 8,
+              "output": 40,
+              "cacheRead": 0.2,
+              "cacheWrite5m": 10,
+              "cacheWrite1h": 16,
+              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+              "verified": "2026-12-21"
+            }
+          },
+          {
             "id": "claude-opus-5-5",
             "label": "Opus 5.5",
             "tier": "best",
@@ -56,22 +74,22 @@
             }
           },
           {
-            "id": "claude-fable-5-2",
-            "label": "Fable 5.2",
-            "tier": "best",
+            "id": "claude-sonnet-5-5",
+            "label": "Sonnet 5.5",
+            "tier": "balanced",
             "context": 1000000,
             "efforts": ["low", "medium", "high", "xhigh", "max"],
-            "defaultEffort": "medium",
+            "defaultEffort": "high",
             "default": false,
             "price": {
               "provider": "anthropic",
-              "input": 8,
-              "output": 40,
-              "cacheRead": 0.2,
-              "cacheWrite5m": 10,
-              "cacheWrite1h": 16,
-              "source": "https://models.dev/api.json",
-              "verified": "2026-12-12"
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.1,
+              "cacheWrite5m": 2.5,
+              "cacheWrite1h": 4,
+              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+              "verified": "2026-10-20"
             }
           },
           {
@@ -91,25 +109,6 @@
               "cacheWrite1h": 4,
               "source": "https://platform.claude.com/docs/en/about-claude/pricing",
               "verified": "2026-12-21"
-            }
-          },
-          {
-            "id": "claude-sonnet-5-5",
-            "label": "Sonnet 5.5",
-            "tier": "balanced",
-            "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
-            "defaultEffort": "high",
-            "default": false,
-            "price": {
-              "provider": "anthropic",
-              "input": 2,
-              "output": 10,
-              "cacheRead": 0.1,
-              "cacheWrite5m": 2.5,
-              "cacheWrite1h": 4,
-              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-              "verified": "2026-10-20"
             }
           },
           {
@@ -226,9 +225,10 @@
     "amazon-bedrock": {
       "label": "Amazon Bedrock",
       "docs": "https://code.claude.com/docs/en/amazon-bedrock",
-      "verified": "2026-10-18",
+      "verified": "2026-12-21",
       "unverified": [
-        "Opus 5.6 and Sonnet 5.6 are not listed yet: Anthropic publishes global.anthropic.claude-opus-5-6 on the bedrock-runtime endpoint, and the matching us. inference profile ids and their regional prices were not confirmed (2026-12-21), so this catalog stays on 5.5.",
+        "Opus 5.6 requires up to 30-day prompt and response retention with aws_review unless AWS or Anthropic confirms zero-retention eligibility; Bedrock rejects requests when neither applies.",
+        "The 5.6 prices apply Anthropic's documented 10% regional premium to its verified global list prices; AWS's own 5.6 price table and regional availability have not been verified.",
         "The ids are the us. inference profiles; a login whose AWS_REGION is outside the US needs the matching eu., au., jp. or global. prefix.",
         "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
         "The prices are Bedrock's US regional ones (10% above its global endpoint), matching the us. ids."
@@ -236,11 +236,30 @@
       "customIds": true,
       "claude": {
         "tiers": {
-          "opus": "us.anthropic.claude-opus-5-5",
+          "opus": "us.anthropic.claude-opus-5-6",
           "sonnet": "us.anthropic.claude-sonnet-5-5",
           "haiku": "us.anthropic.claude-haiku-5-5"
         },
         "models": [
+          {
+            "id": "us.anthropic.claude-opus-5-6",
+            "label": "Opus 5.6",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": true,
+            "price": {
+              "provider": "anthropic",
+              "input": 4.4,
+              "output": 22,
+              "cacheRead": 0.22,
+              "cacheWrite5m": 5.5,
+              "cacheWrite1h": 8.8,
+              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+              "verified": "2026-12-21"
+            }
+          },
           {
             "id": "us.anthropic.claude-opus-5-5",
             "label": "Opus 5.5",
@@ -248,7 +267,7 @@
             "context": 1000000,
             "efforts": ["low", "medium", "high", "xhigh", "max"],
             "defaultEffort": "medium",
-            "default": true,
+            "default": false,
             "price": {
               "provider": "anthropic",
               "input": 4.4,
@@ -280,6 +299,25 @@
             }
           },
           {
+            "id": "us.anthropic.claude-sonnet-5-6",
+            "label": "Sonnet 5.6",
+            "tier": "balanced",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 2.2,
+              "output": 11,
+              "cacheRead": 0.11,
+              "cacheWrite5m": 2.75,
+              "cacheWrite1h": 4.4,
+              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+              "verified": "2026-12-21"
+            }
+          },
+          {
             "id": "us.anthropic.claude-haiku-5-5",
             "label": "Haiku 5.5",
             "tier": "fast",
@@ -308,7 +346,7 @@
       "docs": "https://code.claude.com/docs/en/amazon-bedrock",
       "verified": "2026-10-18",
       "unverified": [
-        "Opus 5.6 and Sonnet 5.6 are not listed yet: Anthropic does not list them on Bedrock Mantle (2026-12-21), so this catalog stays on 5.5.",
+        "Anthropic's Mantle model list still names Opus 5.5 and does not list an Opus 5.6 id; the default stays on Opus 5.5 until Mantle availability is confirmed (checked 2026-12-21).",
         "AWS lists the 5.5 models on Mantle in very few regions (Opus 5.5 in us-east-1); a region without one answers that the model is not found.",
         "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
         "AWS does not say whether Mantle bills at Bedrock's global or regional (10% higher) rate; the global one is used."
@@ -386,9 +424,9 @@
     "google-vertex": {
       "label": "Google Vertex AI",
       "docs": "https://code.claude.com/docs/en/google-vertex-ai",
-      "verified": "2026-10-18",
+      "verified": "2026-12-21",
       "unverified": [
-        "Opus 5.6 and Sonnet 5.6 are priced at Anthropic's list prices from its models page (verified 2026-12-21); Google's Vertex AI pricing page was not read for them, so a Vertex-specific price or regional premium may differ.",
+        "The 5.6 prices are Anthropic's published global list prices; this cloud provider's own 5.6 price table and regional availability have not been verified.",
         "Haiku 5.5 is served in the US and EU multi-regions and global; a single region may not have it.",
         "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
         "The prices are Vertex AI's global-endpoint ones; a regional or multi-region endpoint costs 10% more."
@@ -440,25 +478,6 @@
             }
           },
           {
-            "id": "claude-sonnet-5-6",
-            "label": "Sonnet 5.6",
-            "tier": "balanced",
-            "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
-            "defaultEffort": "medium",
-            "default": false,
-            "price": {
-              "provider": "anthropic",
-              "input": 2,
-              "output": 10,
-              "cacheRead": 0.1,
-              "cacheWrite5m": 2.5,
-              "cacheWrite1h": 4,
-              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-              "verified": "2026-12-21"
-            }
-          },
-          {
             "id": "claude-sonnet-5-5",
             "label": "Sonnet 5.5",
             "tier": "balanced",
@@ -475,6 +494,25 @@
               "cacheWrite1h": 4,
               "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "claude-sonnet-5-6",
+            "label": "Sonnet 5.6",
+            "tier": "balanced",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.1,
+              "cacheWrite5m": 2.5,
+              "cacheWrite1h": 4,
+              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+              "verified": "2026-12-21"
             }
           },
           {
@@ -514,7 +552,7 @@
         "models": [
           {
             "id": "opus",
-            "label": "Opus 5.5 (your Opus deployment)",
+            "label": "Opus (your Opus deployment)",
             "tier": "best",
             "context": 1000000,
             "efforts": ["low", "medium", "high", "xhigh", "max"],
@@ -1204,20 +1242,41 @@
     "vercel-ai-gateway": {
       "label": "Vercel AI Gateway",
       "docs": "https://vercel.com/docs/ai-gateway/coding-agents/claude-code",
-      "verified": "2026-10-18",
+      "verified": "2026-12-21",
       "unverified": [
-        "Vercel's guide shows claude-code/anthropic/claude-opus-5; the 5.5 ids here follow its documented format and were not read on that page.",
+        "Vercel's API lists anthropic/claude-opus-5.6 and anthropic/claude-sonnet-5.6 with these prices and 1M context; the claude-code/ picker prefix has not been confirmed for 5.6.",
+        "Vercel's guide shows claude-code/anthropic/claude-opus-5; the 5.5 and 5.6 ids here follow its documented format and were not read on that page.",
         "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
         "Vercel lists no 1-hour cache write price; Anthropic's, which every other Vercel price matches, is used."
       ],
       "customIds": true,
       "claude": {
         "tiers": {
-          "opus": "claude-code/anthropic/claude-opus-5.5[1m]",
+          "opus": "claude-code/anthropic/claude-opus-5.6[1m]",
           "sonnet": "claude-code/anthropic/claude-sonnet-5.5[1m]",
           "haiku": "claude-code/anthropic/claude-haiku-5.5[1m]"
         },
         "models": [
+          {
+            "id": "claude-code/anthropic/claude-opus-5.6",
+            "label": "Opus 5.6",
+            "tier": "best",
+            "suffix": "[1m]",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": true,
+            "price": {
+              "provider": "anthropic",
+              "input": 4,
+              "output": 20,
+              "cacheRead": 0.2,
+              "cacheWrite5m": 5,
+              "cacheWrite1h": 8,
+              "source": "https://ai-gateway.vercel.sh/v1/models",
+              "verified": "2026-12-21"
+            }
+          },
           {
             "id": "claude-code/anthropic/claude-opus-5.5",
             "label": "Opus 5.5",
@@ -1226,7 +1285,7 @@
             "context": 1000000,
             "efforts": ["low", "medium", "high", "xhigh", "max"],
             "defaultEffort": "medium",
-            "default": true,
+            "default": false,
             "price": {
               "provider": "anthropic",
               "input": 4,
@@ -1256,6 +1315,26 @@
               "cacheWrite1h": 4,
               "source": "https://ai-gateway.vercel.sh/v1/models",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "claude-code/anthropic/claude-sonnet-5.6",
+            "label": "Sonnet 5.6",
+            "tier": "balanced",
+            "suffix": "[1m]",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.1,
+              "cacheWrite5m": 2.5,
+              "cacheWrite1h": 4,
+              "source": "https://ai-gateway.vercel.sh/v1/models",
+              "verified": "2026-12-21"
             }
           },
           {
@@ -1334,25 +1413,6 @@
             }
           },
           {
-            "id": "claude-sonnet-5-6",
-            "label": "Sonnet 5.6",
-            "tier": "balanced",
-            "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
-            "defaultEffort": "medium",
-            "default": false,
-            "price": {
-              "provider": "anthropic",
-              "input": 2,
-              "output": 10,
-              "cacheRead": 0.1,
-              "cacheWrite5m": 2.5,
-              "cacheWrite1h": 4,
-              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-              "verified": "2026-12-21"
-            }
-          },
-          {
             "id": "claude-sonnet-5-5",
             "label": "Sonnet 5.5",
             "tier": "balanced",
@@ -1369,6 +1429,25 @@
               "cacheWrite1h": 4,
               "source": "https://platform.claude.com/docs/en/about-claude/pricing",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "claude-sonnet-5-6",
+            "label": "Sonnet 5.6",
+            "tier": "balanced",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.1,
+              "cacheWrite5m": 2.5,
+              "cacheWrite1h": 4,
+              "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+              "verified": "2026-12-21"
             }
           },
           {
@@ -2245,7 +2324,7 @@
               "allowEmpty": false
             },
             "ANTHROPIC_DEFAULT_OPUS_MODEL": {
-              "value": "claude-opus-5-5",
+              "value": "claude-opus-5-6",
               "required": true,
               "allowEmpty": false,
               "description": "your Opus deployment name"
@@ -2285,7 +2364,7 @@
           "allowEmpty": false
         },
         "ANTHROPIC_DEFAULT_OPUS_MODEL": {
-          "value": "claude-opus-5-5",
+          "value": "claude-opus-5-6",
           "required": true,
           "allowEmpty": false,
           "description": "your Opus deployment name"
@@ -2353,7 +2432,7 @@
               "description": "the resource name only, not a URL"
             },
             "ANTHROPIC_DEFAULT_OPUS_MODEL": {
-              "value": "claude-opus-5-5",
+              "value": "claude-opus-5-6",
               "required": true,
               "allowEmpty": false,
               "description": "your Opus deployment name"
@@ -2388,7 +2467,7 @@
           "description": "the resource name only, not a URL"
         },
         "ANTHROPIC_DEFAULT_OPUS_MODEL": {
-          "value": "claude-opus-5-5",
+          "value": "claude-opus-5-6",
           "required": true,
           "allowEmpty": false,
           "description": "your Opus deployment name"

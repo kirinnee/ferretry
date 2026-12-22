@@ -116,6 +116,9 @@ describe('the newest models this machine can use', () => {
     should(defaultOf('openai', 'codex')).eql(['gpt-6.2-sol']);
     // Opus 5.6 is the Opus slot and the default; Sonnet 5.6 is listed but the Sonnet slot stays on 5.5.
     should(defaultOf('anthropic', 'claude')).eql(['claude-opus-5-6']);
+    // Bedrock's US profiles follow; Mantle lists no 5.6 id, so it stays on 5.5.
+    should(defaultOf('amazon-bedrock', 'claude')).eql(['us.anthropic.claude-opus-5-6']);
+    should(defaultOf('bedrock-mantle', 'claude')).eql(['anthropic.claude-opus-5-5']);
     should(catalogs.anthropic?.claude?.tiers).containEql({
       opus: 'claude-opus-5-6',
       sonnet: 'claude-sonnet-5-5',

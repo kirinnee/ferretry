@@ -169,6 +169,14 @@ Codex, run both:
 
 ## Changing the list
 
+The Anthropic catalog defaults to **Opus 5.6** (`claude-opus-5-6`), with 1M context, `medium`
+default effort and `low`, `medium`, `high`, `xhigh`, `max` efforts. Sonnet 5.6 is listed with the same
+context and efforts, but the Sonnet tier stays on 5.5. Opus 5.5 stays selectable, and Fable 5.2 is also listed.
+The [model overview](https://platform.claude.com/docs/en/models/overview) and
+[effort guide](https://platform.claude.com/docs/en/build-with-claude/effort) confirm these facts
+(checked December 21, 2026). Mantle keeps Opus 5.5 because its model list does not yet name a 5.6 id;
+each catalog's `unverified:` records platform-specific availability and price gaps.
+
 **For everyone:** edit `packages/plugins/logins/daemon/data/models/<id>.yaml`, check it against the provider's documentation,
 update `verified:` and `unverified:`, and merge. Every paired daemon follows it within hours, without a release (§ Live updates).
 

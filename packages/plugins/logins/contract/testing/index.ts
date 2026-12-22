@@ -30,6 +30,7 @@ import {
 } from '../index.ts';
 import type { ProviderPlan } from '../provider-plan.ts';
 import realProviderPresets from './provider-presets.json';
+import shippedModelCatalogs from './shipped-model-catalogs.json';
 
 /**
  * THE one copy of the real provider catalog: what `ProviderPresetService.catalog()` answers over the shipped built-in
@@ -295,3 +296,11 @@ export const DEEPSEEK_LOGIN_AS_STAGED = {
     DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}',
   },
 } as const;
+
+/**
+ * Every model catalog this build SHIPS (`daemon/data/models/*.yaml`) in the shape a consumer's picker reads: id, label and
+ * each CLI's models (the value a CLI is handed, tier, efforts, window). Other packages' tests run their rules over the real
+ * lists with it rather than a fixture. Held to the YAML by `scripts/built-ins.ts --check` and
+ * `tests/unit/models/built-ins.test.ts`.
+ */
+export const SHIPPED_MODEL_CATALOGS = shippedModelCatalogs;

@@ -5,7 +5,6 @@ docs: https://platform.claude.com/docs/en/about-claude/models/overview
 verified: '2026-12-21'
 unverified:
   - 'Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.'
-  - 'Fable 5.2 prices come from models.dev; it lists no 1-hour cache write, so that is 2x the input price, as for the other Claude models here.'
 claude:
   docs: https://code.claude.com/docs/en/model-config
   tiers:
@@ -29,6 +28,21 @@ claude:
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: medium
       default: true
+    - id: claude-fable-5-2
+      price:
+        provider: anthropic
+        input: 8
+        output: 40
+        cacheRead: 0.2
+        cacheWrite5m: 10
+        cacheWrite1h: 16
+        source: https://platform.claude.com/docs/en/about-claude/pricing
+        verified: '2026-12-21'
+      label: Fable 5.2
+      tier: best
+      context: 1000000
+      efforts: [low, medium, high, xhigh, max]
+      defaultEffort: high
     - id: claude-opus-5-5
       price:
         provider: anthropic
@@ -41,36 +55,6 @@ claude:
         verified: '2026-10-20'
       label: Opus 5.5
       tier: best
-      context: 1000000
-      efforts: [low, medium, high, xhigh, max]
-      defaultEffort: medium
-    - id: claude-fable-5-2
-      price:
-        provider: anthropic
-        input: 8
-        output: 40
-        cacheRead: 0.2
-        cacheWrite5m: 10
-        cacheWrite1h: 16
-        source: https://models.dev/api.json
-        verified: '2026-12-12'
-      label: Fable 5.2
-      tier: best
-      context: 1000000
-      efforts: [low, medium, high, xhigh, max]
-      defaultEffort: medium
-    - id: claude-sonnet-5-6
-      price:
-        provider: anthropic
-        input: 2
-        output: 10
-        cacheRead: 0.1
-        cacheWrite5m: 2.5
-        cacheWrite1h: 4
-        source: https://platform.claude.com/docs/en/about-claude/pricing
-        verified: '2026-12-21'
-      label: Sonnet 5.6
-      tier: balanced
       context: 1000000
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: medium
@@ -89,6 +73,21 @@ claude:
       context: 1000000
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: high
+    - id: claude-sonnet-5-6
+      price:
+        provider: anthropic
+        input: 2
+        output: 10
+        cacheRead: 0.1
+        cacheWrite5m: 2.5
+        cacheWrite1h: 4
+        source: https://platform.claude.com/docs/en/about-claude/pricing
+        verified: '2026-12-21'
+      label: Sonnet 5.6
+      tier: balanced
+      context: 1000000
+      efforts: [low, medium, high, xhigh, max]
+      defaultEffort: medium
     - id: claude-haiku-5-5
       price:
         provider: anthropic
