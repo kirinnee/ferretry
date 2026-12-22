@@ -311,6 +311,7 @@ describe('a copy between two real Vaults, through the panel’s own API code', (
 
     await run.send();
     expect(run.state.phase).toBe('sealed');
+    if (run.state.phase === 'stopped') throw new Error(String((run.state as unknown as { says?: string }).says));
     expect(targetAccounts.held.has('GITHUB')).toBe(false);
 
     await run.save();
