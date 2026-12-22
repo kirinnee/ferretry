@@ -375,7 +375,8 @@ export class GateAdmission implements Admission {
 
   admitMember(input: AdmissionInput & { readonly table: 'member' }): AdmissionDecision<MemberStanding> {
     const principal = input.request.principal;
-    if (principal?.kind !== 'member') return forbidden(input.request);
+    if (principal?.kind !== 'member' && principal?.kind !== 'guest') return forbidden(input.request);
+    if ((principal.kind === 'guest') !== (input.descriptor.member === 'guest')) return forbidden(input.request);
     const provider = this.deps.members();
     let standing: MemberHolderStanding | 'unknown' | 'revoked';
     try {
@@ -400,7 +401,7 @@ export class GateAdmission implements Admission {
     return {
       outcome: 'admitted',
       standing: {
-        principal: principal as SessionPrincipal & { readonly kind: 'member' },
+        principal: principal as SessionPrincipal & { readonly kind: 'member' | 'guest' },
         member: standing,
         session: principal.session,
       },
@@ -424,7 +425,7 @@ export class GateAdmission implements Admission {
 
   #viewerOf(request: ApiRequest): InventoryViewer {
     if (request.arrival.kind === 'door') return { kind: 'none' };
-    if (request.principal?.kind === 'member') return { kind: 'member' };
+    if (request.principal?.kind === 'member' || request.principal?.kind === 'guest') return { kind: 'member' };
     const authentication = this.#authenticate(request);
     if (authentication.kind === 'anonymous') return { kind: 'none' };
     switch (authentication.tokenClass) {
@@ -523,7 +524,7 @@ export class GateAdmission implements Admission {
         ? { outcome: 'admitted', standing: {}, actor: 'owner-viewer' }
         : refused(UNAUTHORIZED());
     // A MEMBER IS REFUSED BY THE MAIN TABLE BEFORE ANYTHING ELSE, the public shortcut included.
-    if (request.principal?.kind === 'member') return forbidden(request);
+    if (request.principal?.kind === 'member' || request.principal?.kind === 'guest') return forbidden(request);
     if (request.arrival.kind !== 'delegated' && servedPublicly(descriptor)) {
       // A WORKER'S SESSION IS REFUSED HERE TOO: its one door is its own route, so a public read is not another.
       if (request.principal?.kind === 'device') {

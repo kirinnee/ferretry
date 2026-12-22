@@ -171,8 +171,8 @@ export interface ApiRoute<Standing extends object = CallStanding> extends RouteD
  * standing on a member session, never to a device.
  */
 export interface MemberRouteDescriptor extends RoutePattern {
-  /** `key`: the member's key alone (join, unlock, passkeys in the 10-minute window, R606); `unlocked`: an unlocked member session. */
-  readonly member: 'key' | 'unlocked';
+  /** `key`: the member's key alone (join, unlock, passkeys in the 10-minute window, R606); `unlocked`: an unlocked member session; `guest`: a public-registry guest only. */
+  readonly member: 'key' | 'unlocked' | 'guest';
   /** Re-reads the member's grant for the registry named in the path on every request (R617). */
   readonly registry?: 'path';
   /** Member answers are no-store (R619). */

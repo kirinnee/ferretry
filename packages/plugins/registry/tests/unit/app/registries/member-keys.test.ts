@@ -206,3 +206,38 @@ describe('the fingerprint a person compares', () => {
     should(fingerprintHead(`fy_daemon_${'abcdefghij'.repeat(5)}`)).equal('abcdefghijabcdefghij');
   });
 });
+
+describe('public follows beside member keys', () => {
+  it('keeps two guest registries per publisher without replacing its membership or storing credentials', async () => {
+    const database = new ScriptedIndexedDb();
+    const store = new IndexedDbMemberKeyStore(database);
+    const member = await testSubscription(DAEMON);
+    await store.save(member);
+    const guest = {
+      kind: 'guest' as const,
+      daemonId: DAEMON,
+      daemonUrl: 'https://publisher.example.test',
+      registryId: 'one',
+      ownLabel: 'Public skills',
+      followedAt: '2026-12-21T16:00:00Z',
+    };
+    await store.saveGuest({ ...guest, signingKey: member.signingKey } as typeof guest);
+    await store.saveGuest({ ...guest, registryId: 'two' });
+    should((await store.list()).length).equal(1);
+    should((await store.listGuests()).length).equal(2);
+    should(await store.load(DAEMON)).deepEqual(member);
+    const kept = database.values.get(`guest:${DAEMON}:one`) as Record<string, unknown>;
+    should(Object.keys(kept).sort()).deepEqual([
+      'daemonId',
+      'daemonUrl',
+      'followedAt',
+      'kind',
+      'ownLabel',
+      'registryId',
+    ]);
+    await store.forgetGuest(DAEMON, 'one');
+    should((await store.listGuests()).map(sub => sub.registryId)).deepEqual(['two']);
+    should(await store.load(DAEMON)).deepEqual(member);
+    await should(store.saveGuest({ ...guest, ownLabel: '' })).be.rejected();
+  });
+});

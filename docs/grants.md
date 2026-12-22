@@ -859,7 +859,7 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) Â
 2. **Does switching it off also stop the thing that undoes it?** Not yet. With catalogs as files there is
    nothing a remote device has to undo: what was exported stays exported, a leaked device is revoked
    through `pairing`, and the host's own `fy registry` commands are ungoverned. Members (phase 2b-1) are
-   `sharing.use` too: minting a share needs a fresh `share-registry` passkey from a governed caller, and a
+   `sharing.use` too. Making a registry public (and turning it off) is `sharing.configure`: `PUT /v1/registries/:id/visibility` refuses a device that holds only `sharing.use`, and making it public ALWAYS needs a fresh `publish-registry` passkey, claimed once, whoever arrives: the host's admin token (which holds no device) and a ferret's credential are refused, and only a governed device that just proved it can publish (the proof buys one publication). Turning it off narrows access and asks for no new passkey, from the host or a device, though Gate's ordinary unlock and `sharing.configure` checks still apply before the handler runs. Copying the public link stays `sharing.use`. A guest reads one public registry and receives no device grants. Minting a share needs a fresh `share-registry` passkey from a governed caller, and a
    ferret may list shares and members but never mint, end or revoke. The same holds for the owner's mark
    "They need a new passkey" on an invite ([registry.md](registry.md#lost-devices-they-need-a-new-passkey)):
    `PUT /v1/registry-shares/:shareId/new-passkey` is `sharing.use` for a person caller only (a ferret is refused) and,
@@ -874,6 +874,9 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) Â
    changes none of this: it is minted under the same `sharing.use` and step-up, and the relay adds a
    carrier for the sealed `join` and `member` records, never a route or a grant
    ([registry.md](registry.md) "A link works on the carriers pairing uses").
+   Public-registry guests hold no machine capability or unlock. They use only guest routes for the one
+   registry admitted by their sealed `guest` record; members and guests cannot use each other's routes.
+   Every request checks the registry's current standing, and switching public off closes live guest sessions.
    Download links ([registry.md](registry.md#the-daemon-3f-4)) are `sharing.use` as well: making one, moving one to
    another version, and widening one (a later end, a higher or no cap) want a fresh `share-link` passkey from a
    governed caller (the act `share-registry` does not buy, and the reverse), Copy and a narrowing change need

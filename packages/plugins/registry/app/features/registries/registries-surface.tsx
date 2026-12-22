@@ -48,6 +48,7 @@ import { ShareChoiceSheet } from './share-choice-sheet.tsx';
 import { DownloadLinksList } from './download-links-list.tsx';
 import { VersionsSheet } from './versions-sheet.tsx';
 import { MakeSiteButton } from '../sites/make-site-sheet.tsx';
+import { PublicRegistryControl } from '../public/public-sheet.tsx';
 
 export interface RegistrySurfaceProps {
   readonly connection: DaemonConnection;
@@ -138,7 +139,14 @@ export function RegistrySurface({
           <FailureLine sentence={read.refusal.sentence} again onAgain={reload} againLabel="Try again" />
         )
       ) : openId === null ? (
-        <RegistryList registries={read.registries} defaultRegistryId={read.defaultRegistryId} onOpen={setOpenId} />
+        <RegistryList
+          registries={read.registries}
+          defaultRegistryId={read.defaultRegistryId}
+          onOpen={setOpenId}
+          connection={connection}
+          createClient={createClient}
+          onChanged={reload}
+        />
       ) : (
         <RegistryDetail
           connection={connection}
@@ -178,10 +186,16 @@ function RegistryList({
   registries,
   defaultRegistryId,
   onOpen,
+  connection,
+  createClient,
+  onChanged,
 }: {
   readonly registries: readonly OwnedRegistry[];
   readonly defaultRegistryId: string | undefined;
   readonly onOpen: (id: string) => void;
+  readonly connection: DaemonConnection;
+  readonly createClient: RegistryClientFactory;
+  readonly onChanged: () => void;
 }) {
   if (registries.length === 0)
     return (
@@ -192,7 +206,7 @@ function RegistryList({
   return (
     <ul className="kt-groupcard m-0 list-none p-0" aria-label="Your registries" data-registries-list="">
       {registries.map(registry => (
-        <li key={registry.id}>
+        <li key={registry.id} className="flex min-w-0 flex-col gap-xs p-2">
           <button
             type="button"
             className="kt-grouprow"
@@ -203,10 +217,21 @@ function RegistryList({
               <span className="flex min-w-0 flex-wrap items-center gap-x-xs">
                 <span className="break-words text-ui font-semibold text-fg">{registry.name}</span>
                 {roleLabel(registry, defaultRegistryId) === null ? null : <DefaultBadge />}
+                {registry.visibility === 'public' ? (
+                  <span className="fy-info-chip" data-tone="accent" data-public-chip="">
+                    Public
+                  </span>
+                ) : null}
               </span>
               <span className="text-meta leading-tight text-muted">{registrySummary(registry)}</span>
             </span>
           </button>
+          <PublicRegistryControl
+            registry={registry}
+            connection={connection}
+            createClient={createClient}
+            onChanged={onChanged}
+          />
         </li>
       ))}
     </ul>
@@ -307,6 +332,11 @@ function RegistryDetail({
         <h4 className="m-0 flex min-w-0 flex-wrap items-center gap-x-xs break-words text-row font-semibold text-fg">
           {registry.name}
           {isDefault ? <DefaultBadge /> : null}
+          {registry.visibility === 'public' ? (
+            <span className="fy-info-chip" data-tone="accent" data-public-chip="">
+              Public
+            </span>
+          ) : null}
         </h4>
         <p className="m-0 text-meta text-muted">
           {registrySummary(registry)} · signed as {registry.publisherName}
@@ -379,6 +409,12 @@ function RegistryDetail({
             Share…
           </Button>
           <MakeSiteButton connection={connection} registry={registry} createClient={createClient} disabled={busy} />
+          <PublicRegistryControl
+            registry={registry}
+            connection={connection}
+            createClient={createClient}
+            onChanged={onChanged}
+          />
           {menu.length === 0 ? null : (
             <Button
               ref={moreRef}

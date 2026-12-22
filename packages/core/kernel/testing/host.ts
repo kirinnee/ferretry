@@ -3179,7 +3179,8 @@ async function start(world: World): Promise<TestHost> {
     async request(method, path, init = {}) {
       const request = makeRequest(method, path, init);
       const found = routeTable.lookup(request.method, path);
-      if (found.kind === 'not-found') {
+      const memberSession = request.principal?.kind === 'member' || request.principal?.kind === 'guest';
+      if (memberSession || found.kind === 'not-found') {
         const member = memberTable.lookup(request.method, path);
         if (member.kind === 'matched') {
           const decision = admission.admitMember({
@@ -3200,7 +3201,11 @@ async function start(world: World): Promise<TestHost> {
             ),
           );
         }
-        return toTestResponse(errorResponse(404, `There is no ${request.method} ${path}.`, 'not_found'));
+        return toTestResponse(
+          memberSession
+            ? errorResponse(403, 'A member session reaches only the shared catalog routes.', 'member_only')
+            : errorResponse(404, `There is no ${request.method} ${path}.`, 'not_found'),
+        );
       }
       if (found.kind === 'method-not-allowed')
         return toTestResponse({

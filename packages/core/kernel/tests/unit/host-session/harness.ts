@@ -153,7 +153,12 @@ export interface Fixture {
 }
 
 export async function fixture(
-  options: { lease?: AccessLeasePolicy; crypto?: SessionCrypto; nameMachine?: (name: string) => Promise<string> } = {},
+  options: {
+    lease?: AccessLeasePolicy;
+    crypto?: SessionCrypto;
+    nameMachine?: (name: string) => Promise<string>;
+    guest?: SessionMode;
+  } = {},
 ): Promise<Fixture> {
   const identity = await newDaemonIdentity();
   const clock = new FakeClock();
@@ -189,7 +194,7 @@ export async function fixture(
     identity,
     modes: key => {
       if (state.modesOff.has(key)) return undefined;
-      return key === 'device' ? device : key === 'pair' ? pair : undefined;
+      return key === 'device' ? device : key === 'pair' ? pair : key === 'guest' ? options.guest : undefined;
     },
     dispatch: request => state.dispatch(request),
     sockets: {

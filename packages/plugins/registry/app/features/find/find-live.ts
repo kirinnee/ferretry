@@ -28,6 +28,8 @@ import type { SharedRegistryView } from '../shared/shared-controller.ts';
 import { isRefused } from '../shared/shared-screens-model.ts';
 import { type FindFilter, PHONE_COPY_NOTE } from './find-model.ts';
 import type { SharedPort } from './find-open.ts';
+import { publicRegistries } from '../../lib/public-registries.ts';
+import type { PublicRegistryController } from '../public/public-registry.ts';
 
 /** How long one registry has to answer before the page names it as late and goes on. */
 export const LIVE_TIMEOUT_MS = 8_000;
@@ -151,6 +153,7 @@ const problemList = (id: string, name: string, state: 'late' | 'failed', note?: 
 interface LiveOptions {
   readonly now: () => number;
   readonly timeoutMs?: number;
+  readonly guests?: Pick<PublicRegistryController, 'list' | 'browse'>;
 }
 
 /**
@@ -159,8 +162,9 @@ interface LiveOptions {
  */
 export async function readLive(
   members: SharedPort,
-  { now, timeoutMs = LIVE_TIMEOUT_MS }: LiveOptions,
+  { now, timeoutMs = LIVE_TIMEOUT_MS, guests = publicRegistries() }: LiveOptions,
 ): Promise<LiveRead> {
+  const guestRead = readGuests(guests, now, timeoutMs);
   const listed = await within(
     members.list().catch(() => []),
     timeoutMs,
@@ -190,7 +194,47 @@ export async function readLive(
       return await readViews(subscription, label, browsed.value.registries, now);
     }),
   );
-  return capLive({ rows: reads.flatMap(read => read.rows), lists: reads.flatMap(read => read.lists) });
+  const publicRead = await guestRead;
+  return capLive({
+    rows: [...reads.flatMap(read => read.rows), ...publicRead.rows],
+    lists: [...reads.flatMap(read => read.lists), ...publicRead.lists],
+  });
+}
+
+/** Public follows are always read live. They never enter the member offline-copy path. */
+async function readGuests(
+  guests: Pick<PublicRegistryController, 'list' | 'browse'>,
+  now: () => number,
+  timeoutMs: number,
+): Promise<LiveRead> {
+  const listed = await within(
+    guests.list().catch(() => []),
+    timeoutMs,
+  );
+  if (listed === LIVE_TIMED_OUT) return NO_LIVE;
+  const reads = await Promise.all(
+    listed.slice(0, LIVE_MAX_PUBLISHERS).map(async sub => {
+      const asked = await within(
+        guests.browse(sub).catch(() => undefined),
+        timeoutMs,
+      );
+      if (asked === LIVE_TIMED_OUT || asked?.kind !== 'ok')
+        return {
+          rows: [],
+          lists: [
+            {
+              id: sub.registryId,
+              name: plainLine(sub.ownLabel, 80) ?? 'Public registry',
+              type: 'public' as const,
+              state: asked === LIVE_TIMED_OUT ? ('late' as const) : ('failed' as const),
+              note: 'This registry is not available.',
+            },
+          ],
+        };
+      return readViews(sub, sub.ownLabel, [asked.value], now, 'public');
+    }),
+  );
+  return { rows: reads.flatMap(read => read.rows), lists: reads.flatMap(read => read.lists) };
 }
 
 /** The saved copy of a publisher that did not answer, or what it answered with when this phone holds no copy. */
@@ -205,10 +249,11 @@ async function savedOr(
 
 /** The rows and lists of one publisher's registries, read live or from this phone's saved copy. */
 async function readViews(
-  subscription: MemberSubscription,
+  subscription: Pick<MemberSubscription, 'daemonId'>,
   label: string,
   views: readonly SharedRegistryView[],
   now: () => number,
+  type: 'joined' | 'public' = 'joined',
 ): Promise<{ lists: RegistryFindList[]; rows: LiveRow[] }> {
   const lists: RegistryFindList[] = [];
   const rows: LiveRow[] = [];
@@ -239,7 +284,7 @@ async function readViews(
           name: title,
           ...(summary === undefined ? {} : { summary }),
           version,
-          list: { id: view.registryId, name, type: 'joined' },
+          list: { id: view.registryId, name, type },
           signed: true,
           installed: false,
           update: false,
@@ -263,7 +308,7 @@ async function readViews(
     lists.push({
       id: view.registryId,
       name,
-      type: 'joined',
+      type,
       state: 'ready',
       readAt: view.offline === true && view.saved !== undefined ? view.saved.checkedAt : new Date(now()).toISOString(),
       ...(view.offline === true ? { note: PHONE_COPY_NOTE } : cut ? { note: LIVE_CUT_NOTE } : {}),
@@ -299,7 +344,10 @@ function capLive(read: LiveRead): LiveRead {
   let bytes = 0;
   const rows: LiveRow[] = [];
   const cut = new Set<string>();
+  const seen = new Set<string>();
   for (const row of read.rows) {
+    if (seen.has(row.item.id)) continue;
+    seen.add(row.item.id);
     bytes += byteLength(row.item.name, row.item.summary, row.item.version);
     if (rows.length >= LIVE_MAX_ROWS || bytes > LIVE_MAX_BYTES) cut.add(row.item.list.id);
     else rows.push(row);
@@ -435,7 +483,7 @@ export function mergeLists(
   const chips = [
     ...machine,
     ...live.filter(list => list.state === 'ready' && !known.has(list.id) && !list.id.startsWith('member:')),
-  ];
+  ].filter((list, index, all) => all.findIndex(one => one.id === list.id) === index);
   const lines = [...machine, ...live.filter(list => list.state !== 'ready' || list.note !== undefined)];
   return { chips: chips.slice(0, REGISTRY_FIND_MAX_LISTS), lines };
 }

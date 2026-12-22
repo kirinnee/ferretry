@@ -46,6 +46,8 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'secrets.revealed': 'A value was revealed',
   'accounts.exported': 'An account was exported',
   'secrets.changed': 'A secret was stored or deleted',
+  'registry.public.changed': 'Public sharing for a registry was changed',
+  'registry.guest.opened': 'A public registry was opened',
   'registry.changed': 'A registry this machine publishes was changed',
   'registry.exported': 'A registry was exported as a signed file',
   'registry.share.minted': 'A registry share code was made',

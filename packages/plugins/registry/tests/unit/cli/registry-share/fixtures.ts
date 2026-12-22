@@ -47,6 +47,7 @@ export function shareView(overrides: Partial<RegistryShareView> = {}): RegistryS
     expiresAt: LATER,
     uses: { kind: 'single' },
     state: 'live',
+    used: overrides.usedBy?.length ?? 0,
     usedBy: [],
     ...overrides,
   };
