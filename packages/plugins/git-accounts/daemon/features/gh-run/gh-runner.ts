@@ -61,6 +61,8 @@ export interface GhCaller {
 
 export interface GhRunnerDeps {
   readonly commonDirectory: CommonDirectory;
+  /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
+  readonly home?: () => Promise<string>;
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
   /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
   readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify' | 'refusal'>;
@@ -145,10 +147,11 @@ export class GhRunner {
     const accounts = await this.deps.accounts.list();
     const projects = await this.deps.projects();
     const exists = (id: string) => accounts.some(account => account.id === id);
-    const found = await accountForFolder(cwd, projects, exists, this.deps.commonDirectory);
+    const home = await this.deps.home?.();
+    const found = await accountForFolder(cwd, projects, exists, this.deps.commonDirectory, home);
     if (own !== undefined) {
       // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another.
-      const mine = await accountForFolder(plain(own), projects, exists, this.deps.commonDirectory);
+      const mine = await accountForFolder(plain(own), projects, exists, this.deps.commonDirectory, home);
       if (mine?.project !== found?.project || mine?.account !== found?.account)
         return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
     }
