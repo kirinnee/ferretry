@@ -9,10 +9,10 @@ import { analyticsRangeDays } from './analytics-overview.ts';
 import type { MachineWindowRead } from './analytics-overview-load.ts';
 
 /**
- * How often a page that shows today is read again. Measured on 500 sessions (see docs/insights-refresh.md): one whole read was
- * smaller than 300 KB and quicker than 300 ms, so this is the shorter 30 s rather than 60 s.
+ * How often a page that shows today is read again. Measured on 500 sessions (docs/insights-refresh.md, and the perf test next to
+ * it): one whole read of 30 days was 583 KB over 32 requests, over the 300 KB line, so this is the longer 60 s rather than 30 s.
  */
-export const OVERVIEW_REFRESH_MS = 30_000;
+export const OVERVIEW_REFRESH_MS = 60_000;
 
 export type MachineReads = readonly MachineOutcome<MachineWindowRead>[];
 

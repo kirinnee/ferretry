@@ -28,8 +28,8 @@ const loaded = (patch: Partial<Loaded> = {}): Loaded => ({
 });
 
 describe('the Insights refresh', () => {
-  it('reads every 30 seconds, measured on 500 sessions', () => {
-    expect(OVERVIEW_REFRESH_MS).toBe(30_000);
+  it('reads every 60 seconds: one whole read of 30 days on 500 sessions is over 300 KB', () => {
+    expect(OVERVIEW_REFRESH_MS).toBe(60_000);
   });
 
   it("knows whether a period ends today, in the reader's own zone", () => {
@@ -65,10 +65,10 @@ describe('the Insights refresh', () => {
   });
 
   it('waits what is left of the period since the last complete read, never less than nothing', () => {
-    expect(refreshDelay(undefined, T(11, 42))).toBe(30_000);
-    expect(refreshDelay(T(11, 42), T(11, 42) + 12_000)).toBe(18_000);
+    expect(refreshDelay(undefined, T(11, 42))).toBe(60_000);
+    expect(refreshDelay(T(11, 42), T(11, 42) + 12_000)).toBe(48_000);
     expect(refreshDelay(T(11, 42), T(11, 42) + 90_000)).toBe(0);
-    expect(refreshDelay(T(11, 42), T(11, 42) + 10_000, 60_000)).toBe(50_000);
+    expect(refreshDelay(T(11, 42), T(11, 42) + 10_000, 30_000)).toBe(20_000);
   });
 
   it('says when it was updated, or since when it is old', () => {

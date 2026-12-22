@@ -188,7 +188,9 @@ describe('AnalyticsOverviewPage', () => {
     await choose(renderer, 'analytics-top-order', 'duration');
     expect(renderer.root.findByProps({ 'aria-label': 'Sessions by duration' })).toBeDefined();
 
-    const seeAll = renderer.root.find(node => node.type === 'button' && node.props['aria-expanded'] === false);
+    const seeAll = renderer.root.find(
+      node => node.type === 'button' && node.props['aria-expanded'] === false && textOf(node).startsWith('See all'),
+    );
     expect(seeAll.children.join('')).toBe('See all 8');
     run(() => seeAll.props.onClick());
     expect(
@@ -606,9 +608,13 @@ describe('GlobalAnalyticsPage', () => {
     );
     await settle();
     expect(client.calls.length).toBeGreaterThan(0);
-    // The overview's Commands section asks the same daemon, for the same days and zone.
+    // The overview's Commands section asks the same daemon, for the same days and zone; "Running now" asks what is running.
     const routes = new Set(client.calls.map(call => call.route));
-    expect([...routes].sort()).toEqual(['GET /v1/usage/insights', 'GET /v1/usage/insights/commands']);
+    expect([...routes].sort()).toEqual([
+      'GET /v1/usage/cost',
+      'GET /v1/usage/insights',
+      'GET /v1/usage/insights/commands',
+    ]);
     expect(text(renderer)).toContain('this machine');
   });
 
@@ -628,7 +634,10 @@ describe('GlobalAnalyticsPage', () => {
       );
       await settle();
       expect(client.calls.length).toBeGreaterThan(0);
-      expect(client.calls.every(call => call.query?.tz === 'Asia/Singapore')).toBe(true);
+      // What is running now has no days, so no zone: every read of days has one.
+      const ofDays = client.calls.filter(call => call.route !== 'GET /v1/usage/cost');
+      expect(ofDays.length).toBeGreaterThan(0);
+      expect(ofDays.every(call => call.query?.tz === 'Asia/Singapore')).toBe(true);
       expect(text(renderer)).toContain('Days in');
 
       client.calls.length = 0;
@@ -639,7 +648,11 @@ describe('GlobalAnalyticsPage', () => {
       });
       await settle();
       expect(client.calls.length).toBeGreaterThan(0);
-      expect(client.calls.every(call => call.query?.tz === 'America/Los_Angeles')).toBe(true);
+      expect(
+        client.calls
+          .filter(call => call.route !== 'GET /v1/usage/cost')
+          .every(call => call.query?.tz === 'America/Los_Angeles'),
+      ).toBe(true);
       expect(globalThis.localStorage.getItem(INSIGHTS_TIME_ZONE_KEY)).toBe('America/Los_Angeles');
     } finally {
       insightsTimeZonePreference.write(DEVICE_TIME_ZONE);
