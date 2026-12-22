@@ -21,7 +21,17 @@ export {
   useReferenceSurface,
   useScreenHref,
 } from '@ferretry/app';
-export { Badge, type BadgeTone, BottomSheet, Button, cn, Loading, RouteLink } from '@ferretry/app/ui';
+export {
+  Badge,
+  type BadgeTone,
+  BottomSheet,
+  Button,
+  cn,
+  Loading,
+  RouteLink,
+  SelectBox,
+  type SelectOption,
+} from '@ferretry/app/ui';
 export { MessageFooter, PeerName, ToolGroup } from './components/card-parts.tsx';
 
 /** The clock and timers a view reads time with. `after` and `every` return the function that cancels them. */
