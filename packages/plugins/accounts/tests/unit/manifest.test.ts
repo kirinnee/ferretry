@@ -24,8 +24,8 @@ describe('accounts manifest', () => {
       audit: SKIP_READ,
     });
   });
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the SSH key grant and plan routes, the six password-change routes, the owner reveal and export routes, the four import routes and the registry-run route, and the Git accounts view route", () => {
-    expect(routes).toHaveLength(95);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the SSH key grant and plan routes, the six password-change routes, the owner reveal and export routes, the four import routes and the registry-run route, the two docker sign-in routes, and the Git accounts view route", () => {
+    expect(routes).toHaveLength(97);
   });
   test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
     for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {
@@ -159,5 +159,23 @@ describe('accounts manifest: where each account lives (G4 U8)', () => {
     expect(decideCapability(demand, device(false, false))).toEqual({ allowed: false, refusal: 'device-not-granted' });
     // A plain configure of the same capability still asks, as before.
     expect(decideCapability(CONFIGURE.secrets, device(false))).toEqual({ allowed: false, refusal: 'step-up-required' });
+  });
+});
+
+describe('the docker sign-in routes', () => {
+  test('are a person’s only: the read is a secrets use, the write a narrowing configure audited as a secrets change', () => {
+    const read = routes.find(entry => entry.key === 'GET /v1/accounts/docker-sign-in');
+    const write = routes.find(entry => entry.key === 'PUT /v1/accounts/docker-sign-in');
+    expect(read).toMatchObject({ minimum: 'operator', caller: 'person', noStore: true });
+    expect(write).toMatchObject({ minimum: 'operator', caller: 'person', noStore: true });
+    expect(read?.audit).toHaveProperty('skip');
+    expect(write?.audit).toHaveProperty('record');
+  });
+  test('turning it on is a loosening of accounts.yaml, turning it off is not', () => {
+    const file = (
+      manifest.data as { config?: readonly { file: string; loosens?: (a: object, b: object) => readonly string[] }[] }
+    ).config?.find(entry => entry.file === 'accounts.yaml');
+    expect(file?.loosens?.({}, { dockerSignIn: true })).toHaveLength(1);
+    expect(file?.loosens?.({ dockerSignIn: true }, { dockerSignIn: false })).toEqual([]);
   });
 });

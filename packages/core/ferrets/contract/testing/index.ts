@@ -607,6 +607,10 @@ export class FakeHarness implements Harness {
   declare hasConversation: Harness['hasConversation'];
   /** The conversation this fake PROVES its last launch wrote (`Harness.provedConversation`); absent until a test sets one. */
   declare provedConversation: Harness['provedConversation'];
+  /** The proof that the conversation a running ferret says it is in is its own (`Harness.followedConversation`); absent until a test sets one. */
+  declare followedConversation: Harness['followedConversation'];
+  /** What makes the harness read that conversation from now on (`Harness.followConversation`); absent until a test sets one. */
+  declare followConversation: Harness['followConversation'];
   /** The conversations this fake's shared history pool holds: empty until one is staged (`importConversation`). */
   readonly pool = new Set<string>();
   /** The conversations its own launches named (a fresh start's `conv-<ferret>`), which its homes then hold. */

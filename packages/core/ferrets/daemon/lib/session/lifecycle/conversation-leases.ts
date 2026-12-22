@@ -162,6 +162,12 @@ export class ConversationLeases implements SessionConversationLeases, FerretLaun
     if (outcome.kind === 'held') throw new ConversationLeaseHeldError(outcome.lease);
   }
 
+  /** {@link FerretLaunchLeases.releaseExcept}: every lease of this session but the one of `named`. */
+  async releaseExcept(ferret: FerretId, named: string): Promise<void> {
+    const keep = ConversationIdSchema.safeParse(named).data;
+    if (keep !== undefined) await this.store.releaseSession(ferret, keep);
+  }
+
   async release(sessionId: string): Promise<void> {
     await this.store.releaseSession(sessionId);
   }
