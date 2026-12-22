@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { provideToShell } from '@ferretry/app';
+import { provideToShell, type ReferenceProof } from '@ferretry/app';
 import { interact, type Mounted, mount, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
@@ -24,7 +24,12 @@ import { TaskReferences } from '../../../app/views/task-references.tsx';
 
 const DAEMON = THIS_MACHINE;
 
-const shell = (child: ReactNode, provided: boolean, daemon = 'd1'): ReactElement => {
+const shell = (
+  child: ReactNode,
+  provided: boolean,
+  daemon = 'd1',
+  hook: (name: string) => unknown = () => undefined,
+): ReactElement => {
   const manifest = {
     id: 'conversation',
     title: 'conversation',
@@ -43,7 +48,12 @@ const shell = (child: ReactNode, provided: boolean, daemon = 'd1'): ReactElement
   const surfaces = provided
     ? [{ id: 'conversation', title: 'conversation', core: false, contract: 'h', consumes: [], manifest, app }]
     : [];
-  const runtime = { surfaces, standing: () => ({ state: 'allowed' }), subscribe: () => () => undefined };
+  const runtime = {
+    surfaces,
+    standing: () => ({ state: 'allowed' }),
+    subscribe: () => () => undefined,
+    appHook: (_daemon: string, name: string) => hook(name),
+  };
   return (
     <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
       <WithViewPlace place={{ daemon, machine: 'Durian' } as never}>{child}</WithViewPlace>
@@ -128,6 +138,43 @@ describe('TaskReferences', () => {
       ),
     );
     expect(root.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/other%20machine/board/F4');
+  });
+});
+
+/** A project list as a proof: `ferretry` is live and `shelved` is archived. */
+const PROJECTS: ReferenceProof = {
+  scope: 'machine',
+  subscribe: () => () => undefined,
+  watch: () => () => undefined,
+  prove: key =>
+    key.toLowerCase() === 'ferretry'
+      ? { key: 'ferretry', state: 'open' }
+      : key.toLowerCase() === 'shelved'
+        ? { key: 'shelved', state: 'archived' }
+        : undefined,
+  href: key => `/d/d1/projects/id-${key.toLowerCase()}`,
+};
+
+describe('TaskReferences +project', () => {
+  it('links a project this machine holds (an archived one saying so) and leaves an unknown handle as text', async () => {
+    const root = await show(
+      shell(
+        <TaskReferences connection={DAEMON} onNavigate={() => undefined} store={storeKnowing([])}>
+          {taskProse('Work for +ferretry, +shelved and +ghost; C++ stays')}
+        </TaskReferences>,
+        false,
+        'd1',
+        name => (name === 'conversation.reference-proof.project' ? PROJECTS : undefined),
+      ),
+    );
+    const links = [...root.querySelectorAll('a[data-fy-reference]')];
+    expect(links.map(link => link.textContent)).toEqual(['+ferretry', '+shelved']);
+    expect(links.map(link => link.getAttribute('href'))).toEqual([
+      '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-shelved',
+    ]);
+    expect(links.map(link => link.hasAttribute('data-fy-reference-archived'))).toEqual([false, true]);
+    expect(root.textContent).toContain('+ghost; C++ stays');
   });
 });
 
