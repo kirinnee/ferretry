@@ -26,7 +26,7 @@ export function unnamedSecretRanges(text: string): readonly { readonly start: nu
 const ASSIGNED_KEY = /([A-Za-z0-9_.-]+)["'`]?\s*(?::=|=>|[=:])\s*["'`]?$/u;
 
 /** A value assigned to a credential-named key is judged as a secret even when it reads as words: a passphrase is words. */
-function assignedToCredential(text: string, at: number): boolean {
+export function assignedToCredential(text: string, at: number): boolean {
   const key = ASSIGNED_KEY.exec(text.slice(Math.max(0, at - 64), at))?.[1];
   return key !== undefined && namesCredential(key.split('.').at(-1) ?? key);
 }
