@@ -35,6 +35,8 @@ export interface Stack {
   ticks: number;
   /** Ms a process at this stack was seen alive across two looks. */
   aliveMs: number;
+  /** Ms of that with nothing running under it (no child at either look, none ended between them). */
+  selfMs: number;
   /** Resident pages of the largest single old-enough process seen at the stack. */
   pages: number;
 }
@@ -75,7 +77,7 @@ function stackOf(rec: Leader, words: readonly CallWord[]): Stack {
   const useKey = stackKey(use);
   const have = rec.stacks.get(useKey);
   if (have !== undefined) return have;
-  const made: Stack = { words: use, ticks: 0, aliveMs: 0, pages: 0 };
+  const made: Stack = { words: use, ticks: 0, aliveMs: 0, selfMs: 0, pages: 0 };
   rec.stacks.set(useKey, made);
   return made;
 }
@@ -101,6 +103,7 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
   for (const { p } of [...nodes].reverse())
     whole.set(keyOf(p), p.cpu + p.kids + (kids.get(p.pid) ?? []).reduce((n, c) => n + (whole.get(keyOf(c)) ?? 0), 0));
   const alive = new Map<string, number>();
+  const alone = new Map<string, number>();
   let living = 0;
   for (const { p, words, young, word } of nodes) {
     living += p.cpu + p.kids;
@@ -122,6 +125,9 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
     if (before !== undefined) {
       const sk = stackKey(stack.words);
       alive.set(sk, Math.max(alive.get(sk) ?? 0, look.at - before.at));
+      // Alone: no child at either look and none ended in between (its `cutime` did not move), so all of that stretch was its own.
+      if (before.children.size === 0 && !kids.has(p.pid) && rise === 0)
+        alone.set(sk, Math.max(alone.get(sk) ?? 0, look.at - before.at));
     }
     const children = new Map<string, number>();
     for (const c of kids.get(p.pid) ?? []) children.set(keyOf(c), whole.get(keyOf(c)) ?? 0);
@@ -129,7 +135,10 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
   }
   for (const [sk, ms] of alive) {
     const s = rec.stacks.get(sk);
-    if (s !== undefined) s.aliveMs += ms;
+    if (s !== undefined) {
+      s.aliveMs += ms;
+      s.selfMs += alone.get(sk) ?? 0;
+    }
   }
   for (const [k, s] of book.procs)
     if (!present.has(k) && look.at - s.at > LIMITS.forgetMs) {
@@ -154,6 +163,7 @@ export function treeOf(stacks: ReadonlyMap<string, Stack>): CallTreeStack[] {
         words: OTHER,
         ticks: merged.reduce((n, s) => n + s.ticks, 0),
         aliveMs: merged.reduce((n, s) => Math.max(n, s.aliveMs), 0),
+        selfMs: merged.reduce((n, s) => Math.max(n, s.selfMs), 0),
         pages: merged.reduce((n, s) => Math.max(n, s.pages), 0),
       },
     ].sort(bigger);
@@ -162,6 +172,7 @@ export function treeOf(stacks: ReadonlyMap<string, Stack>): CallTreeStack[] {
     words: s.words,
     cpuMs: s.ticks * TICK_MS,
     seenMs: s.aliveMs,
+    selfMs: s.selfMs,
     peakBytes: s.pages === 0 ? null : s.pages * PAGE_BYTES,
   }));
 }

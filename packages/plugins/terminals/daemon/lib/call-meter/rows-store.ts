@@ -22,22 +22,22 @@ interface Stored {
 
 const WORDS: ReadonlySet<string> = new Set(CALL_WORDS);
 
-/** A tree as text: stacks split by `;`, a stack as `direnv>bash>bun,<cpu ms>,<seen ms>,<peak bytes or ->`. Only closed words and numbers, so there is nothing to escape. */
+/** A tree as text: stacks split by `;`, a stack as `direnv>bash>bun,<cpu ms>,<seen ms>,<self ms>,<peak bytes or ->`. Only closed words and numbers, so there is nothing to escape. */
 export function encodeTree(tree: readonly CallTreeStack[]): string {
-  return tree.map(s => [s.words.join('>'), s.cpuMs, s.seenMs, s.peakBytes ?? '-'].join(',')).join(';');
+  return tree.map(s => [s.words.join('>'), s.cpuMs, s.seenMs, s.selfMs, s.peakBytes ?? '-'].join(',')).join(';');
 }
 
 /** The tree of a stored text; a stack that does not read is left out, a word not on the list is `other` (never a guess at what it was). */
 export function decodeTree(text: string): CallTreeStack[] {
   const out: CallTreeStack[] = [];
   for (const part of text.split(';')) {
-    const [words, cpu, seen, peak] = part.split(',');
-    const [cpuMs, seenMs] = [Number(cpu), Number(seen)];
+    const [words, cpu, seen, self, peak] = part.split(',');
+    const [cpuMs, seenMs, selfMs] = [Number(cpu), Number(seen), Number(self)];
     const peakBytes = peak === '-' ? null : Number(peak);
-    if (!words || !Number.isSafeInteger(cpuMs) || !Number.isSafeInteger(seenMs)) continue;
+    if (!words || ![cpuMs, seenMs, selfMs].every(Number.isSafeInteger)) continue;
     if (peakBytes !== null && !Number.isSafeInteger(peakBytes)) continue;
     const list = words.split('>').map(w => (WORDS.has(w) ? (w as CallWord) : 'other'));
-    out.push({ words: list, cpuMs, seenMs, peakBytes });
+    out.push({ words: list, cpuMs, seenMs, selfMs, peakBytes });
   }
   return out;
 }

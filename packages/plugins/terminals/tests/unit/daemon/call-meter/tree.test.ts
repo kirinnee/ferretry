@@ -77,7 +77,9 @@ describe('the tree of one command, by stack of program words', () => {
       ),
     );
     expect(stacksOf(l)).toEqual({ direnv: 2, 'direnv>bash': 9, 'direnv>bash>bun': 90 });
-    expect(l.stacks.get('direnv>bash>bun')).toMatchObject({ aliveMs: 2_000, pages: 300 });
+    expect(l.stacks.get('direnv>bash>bun')).toMatchObject({ aliveMs: 2_000, selfMs: 2_000, pages: 300 }); // nothing under it: all of it its own
+    expect(l.stacks.get('direnv>bash')).toMatchObject({ aliveMs: 2_000, selfMs: 0 }); // always waiting for what it started
+    expect(l.stacks.get('direnv')?.selfMs).toBe(0);
     expect(l.attributed).toBe(101);
     expect(l.ticks).toBeGreaterThanOrEqual(l.attributed);
   });
@@ -161,6 +163,16 @@ describe('the tree of one command, by stack of program words', () => {
     expect(l.stacks.get('bash>git')?.aliveMs).toBe(0); // a different process each look: never joined into one
   });
 
+  it('counts a stretch as a program’s own only with no child at either look and none that ended in between', () => {
+    const own = (...looks: Look[]) => run(...looks).stacks.get('bash')?.selfMs;
+    const leaf = (at: number, over: Partial<P> = {}) => look(at, proc(10, 1, 'bash', over));
+    expect(own(leaf(1_000), leaf(3_000))).toBe(2_000);
+    expect(own(leaf(1_000), look(3_000, proc(10, 1, 'bash'), proc(11, 10, 'git')))).toBe(0); // a child at the end
+    expect(own(look(1_000, proc(10, 1, 'bash'), proc(11, 10, 'git')), leaf(3_000))).toBe(0); // a child at the start
+    expect(own(leaf(1_000), leaf(3_000, { kids: 5 }))).toBe(0); // one ended in between (its ticks moved up)
+    expect(own(leaf(1_000))).toBe(0); // seen once
+  });
+
   it('keeps no more than 64 stacks and 8 words while it runs, and adds the rest to `other`', () => {
     const words = CALL_WORDS.filter(w => w !== 'short');
     const wide = Array.from({ length: 70 }, (_, i) =>
@@ -202,6 +214,7 @@ describe('the stacks of a row', () => {
     words: [word] as readonly CallWord[],
     ticks,
     aliveMs,
+    selfMs: aliveMs / 2,
     pages,
   });
   it('are largest first, in ms and bytes, with null for memory never seen, and leave out empty ones', () => {
@@ -211,8 +224,8 @@ describe('the stacks of a row', () => {
       ['c', stack('git', 0, 0)],
     ]);
     expect(treeOf(m)).toEqual([
-      { words: ['bun'], cpuMs: 90, seenMs: 0, peakBytes: 8_192 },
-      { words: ['bash'], cpuMs: 30, seenMs: 10, peakBytes: null },
+      { words: ['bun'], cpuMs: 90, seenMs: 0, selfMs: 0, peakBytes: 8_192 },
+      { words: ['bash'], cpuMs: 30, seenMs: 10, selfMs: 5, peakBytes: null },
     ]);
   });
   it('are at most 20: the largest 19 and `other`, which takes what did not fit and any `other` of its own', () => {
@@ -225,7 +238,11 @@ describe('the stacks of a row', () => {
     expect(rows).toHaveLength(LIMITS.row);
     const total = [...m.values()].reduce((n, s) => n + s.ticks, 0) * 10;
     expect(rows.reduce((n, r) => n + r.cpuMs, 0)).toBe(total);
-    expect(rows.find(r => r.words.join('>') === 'other')).toMatchObject({ seenMs: 23, peakBytes: 23 * 4096 }); // the longest seen, the largest single process
+    expect(rows.find(r => r.words.join('>') === 'other')).toMatchObject({
+      seenMs: 23,
+      selfMs: 11.5,
+      peakBytes: 23 * 4096,
+    }); // the longest seen, the largest single process
     expect(rows.map(r => r.cpuMs)).toEqual([...rows.map(r => r.cpuMs)].sort((a, b) => b - a));
     // an `other` that is itself large sits among the largest and still takes the rest: never two of them
     const big = treeOf(new Map([...m, ['other', stack('other', 95, 5, 3)]]));

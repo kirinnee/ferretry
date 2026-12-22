@@ -82,8 +82,13 @@ export interface CallTreeStack {
   readonly words: readonly CallWord[];
   /** AT LEAST this much CPU (in ms) went to a process seen at this stack. */
   readonly cpuMs: number;
-  /** AT LEAST this long (in ms) a process at this stack was seen alive across two looks. */
+  /** AT LEAST this long (in ms) a process at this stack was seen alive across two looks: it includes the time it waited for what it started. */
   readonly seenMs: number;
+  /**
+   * AT LEAST this long (in ms) of that was time with NOTHING running under it: a process counts for a stretch between two looks only
+   * when it had no child at either look and none ended in between. `seenMs` minus `selfMs` is time spent in what it started.
+   */
+  readonly selfMs: number;
   /** The resident memory of the largest single process seen at this stack, in bytes; null when none old enough was seen. */
   readonly peakBytes: number | null;
 }
