@@ -147,6 +147,7 @@ interface FerretsApiAtBase {
   readonly tailPage?: TailApi['tailPage'];
   readonly tailAfter?: TailApi['tailAfter'];
   readonly tailAround?: TailApi['tailAround'];
+  readonly tailSearch?: TailApi['tailSearch'];
   readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
   readonly tailProcess?: TailApi['tailProcess'];

@@ -184,3 +184,57 @@ describe('the tail log reader: the rows AFTER a version', () => {
     });
   });
 });
+
+describe('the tail log reader: the rows around one record by its id (a search hit)', () => {
+  test('the record, `before` rows below it and `after` above, oldest first', async () => {
+    const { reader } = await filed(60);
+    const found = await reader.aroundRecord(ferret('oak'), 'r30', 3, 2);
+    if (!found.ok) throw new Error('refused');
+    expect(found.value.hit).toBe('r30');
+    expect(seqs(found.value.rows)).toEqual([27, 28, 29, 30, 31, 32]);
+    expect(found.value.below).toBe('more');
+    expect(found.value.above).toBe('more');
+  });
+
+  test('the ends of the log: the first row has nothing below, the newest has nothing above', async () => {
+    const { reader } = await filed(10);
+    const first = await reader.aroundRecord(ferret('oak'), 'r1', 5, 2);
+    expect(first.ok && { hit: first.value.hit, below: first.value.below, rows: seqs(first.value.rows) }).toEqual({
+      hit: 'r1',
+      below: 'start',
+      rows: [1, 2, 3],
+    });
+    const last = await reader.aroundRecord(ferret('oak'), 'r10', 1, 5);
+    expect(last.ok && { hit: last.value.hit, above: last.value.above, rows: seqs(last.value.rows) }).toEqual({
+      hit: 'r10',
+      above: 'head',
+      rows: [9, 10],
+    });
+  });
+
+  test('a record id the log never stored finds no hit and no rows, never the nearest row; so does another ferret', async () => {
+    const { reader } = await filed(5);
+    for (const [name, who, id] of [
+      ['an unknown id', 'oak', 'r99'],
+      ['an id of another ferret', 'elm', 'r3'],
+    ] as const) {
+      const found = await reader.aroundRecord(ferret(who), id, 3, 3);
+      expect([name, found.ok && found.value]).toEqual([
+        name,
+        { rows: [], hit: undefined, below: 'start', above: 'head' },
+      ]);
+    }
+  });
+
+  test('it reads through the version index and the id index only', async () => {
+    const { reader, db } = await filed(20);
+    db.askedWith.length = 0;
+    await reader.aroundRecord(ferret('oak'), 'r10', 3, 3);
+    expect(db.askedWith.length).toBeGreaterThan(0);
+    for (const { sql, params } of db.askedWith) {
+      const plan = db.raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(params as never[])) as { detail: string }[];
+      const text = plan.map(step => step.detail).join(' | ');
+      expect([sql.slice(0, 50), /SCAN tail_log(?! USING)/u.test(text)]).toEqual([sql.slice(0, 50), false]);
+    }
+  });
+});

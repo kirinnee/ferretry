@@ -14,7 +14,7 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
     () =>
       new ConversationHistory({
         page: (query, press) => readConversationPage(client, ferretId, query, press),
-        around: (identity, offset) => readConversationAround(client, ferretId, identity, offset),
+        around: place => readConversationAround(client, ferretId, place),
       }),
     [client, ferretId],
   );

@@ -15,6 +15,7 @@
  */
 import type {
   TailAfterView,
+  TailAroundPlace,
   TailAroundView,
   TailBefore,
   TailOlderFailure,
@@ -22,9 +23,13 @@ import type {
   TailPageView,
   TailRecord,
   TailRecordView,
+  TailSearchQuery,
+  TailSearchView,
   TailVersion,
 } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
+import { quietVoiceText } from '../../../contract/voice-markers.ts';
+import { searchPattern } from '../../../contract/search-pattern.ts';
 import { maskedValue } from '../../seams/masked-body.ts';
 import { type ConversationRow, jsonBytes, ROW_MAX_BYTES, rowOf } from './rows.ts';
 
@@ -169,10 +174,11 @@ export interface OlderDeps {
   readonly after: (ferret: string, after: TailBefore, max: number) => Promise<TailOlderResult<TailAfterView>>;
   readonly around: (
     ferret: string,
-    place: { readonly identity: string; readonly offset: number },
+    place: TailAroundPlace,
     before: number,
     after: number,
   ) => Promise<TailOlderResult<TailAroundView>>;
+  readonly search: (ferret: string, query: TailSearchQuery) => Promise<TailOlderResult<TailSearchView>>;
   readonly page: (
     ferret: string,
     before: TailBefore | undefined,
@@ -378,13 +384,20 @@ export interface AroundRows {
   readonly head: TailVersion | null;
 }
 
-export interface AroundQuery {
-  readonly identity: string;
-  /** Where the line STARTS in its file, as a search hit and a fork answer it. */
-  readonly offset: number;
+export type AroundQuery = (
+  | {
+      readonly identity: string;
+      /** Where the line STARTS in its file, as a fork answers it. */
+      readonly offset: number;
+    }
+  | {
+      /** One record by its id, as a search hit answers it. */
+      readonly recordId: string;
+    }
+) & {
   readonly before: number;
   readonly after: number;
-}
+};
 
 /**
  * The page AROUND a place. The hit is the WHOLE line at the place (every row it gave, in order), then the budget grows outwards, one
@@ -397,12 +410,9 @@ export async function aroundOf(
   query: AroundQuery,
   masks: StoredMasks,
 ): Promise<OlderResult<AroundRows>> {
-  const answer = await deps.around(
-    ferret,
-    { identity: query.identity, offset: query.offset },
-    query.before,
-    query.after,
-  );
+  const place: TailAroundPlace =
+    'recordId' in query ? { recordId: query.recordId } : { identity: query.identity, offset: query.offset };
+  const answer = await deps.around(ferret, place, query.before, query.after);
   if (!answer.ok) return answer;
   const { hit, below, above, head } = answer.value;
   const { records } = answer.value;
@@ -424,11 +434,13 @@ export async function aroundOf(
   let from = at;
   let to = at;
   let bytes = envelope + jsonBytes(rows[at] as ConversationRow);
+  // The line at the place: asked by a place, it is that place; asked by a record, it is the line the record itself came from.
+  const line = 'recordId' in query ? records[at]?.source : { identity: query.identity, offset: query.offset };
   // The rest of the line at the place: its rows come with the hit, in order, while they fit.
   let lineCut = false;
-  for (let index = at + 1; index < records.length; index += 1) {
+  for (let index = at + 1; line !== undefined && index < records.length; index += 1) {
     const source = records[index]?.source;
-    if (source?.identity !== query.identity || source.offset !== query.offset) break;
+    if (source === undefined || source.identity !== line.identity || source.offset !== line.offset) break;
     const row = rows[index] as ConversationRow;
     if (bytes + jsonBytes(row) + 1 > OLDER_PAGE_BYTES) {
       lineCut = true;
@@ -465,4 +477,133 @@ export async function aroundOf(
       head,
     },
   };
+}
+
+/** Which rows of the chat a search looks through: the person's words, the agent's, or both; and whether tool calls and results count. */
+export type SearchWho = 'me' | 'agent' | 'all';
+
+export interface SearchQuery {
+  /** The words: a substring, case-insensitive. */
+  readonly q: string;
+  readonly who: SearchWho;
+  readonly tools: boolean;
+  /** Where to start: the `more` of an earlier answer. */
+  readonly before?: TailVersion;
+}
+
+/** One place the words were found: the row's id and version, and about {@link SNIPPET_CHARS} characters of its MASKED words around the first match. */
+interface SearchHit {
+  readonly recordId: string;
+  readonly version: TailVersion;
+  readonly kind: TailRecord['kind'];
+  readonly snippet: string;
+  readonly at?: string;
+}
+
+export interface SearchRows {
+  readonly v: 1;
+  readonly ferret: string;
+  /** Newest first. */
+  readonly hits: readonly SearchHit[];
+  /** `<epoch>.<seq>`: where the next page starts (send it as `before`); `null`: the start of the log (or what retention kept) was reached. */
+  readonly more: string | null;
+  /** How many rows were looked through to answer. */
+  readonly scanned: number;
+}
+
+/** About how many characters of a row's words a hit shows around the first match. */
+export const SNIPPET_CHARS = 160;
+/** The most host looks one request follows while it has no hit: each is a bounded read (see the Tail log's search), so this bounds the cost too. */
+export const SEARCH_LOOKS = 6;
+
+const KINDS_OF: Readonly<Record<SearchWho, readonly ('user' | 'assistant-text')[]>> = {
+  me: ['user'],
+  agent: ['assistant-text'],
+  all: ['user', 'assistant-text'],
+};
+
+/**
+ * A mask as the read-time redaction writes it: a run of `*` as long as the secret (4 to 512 of them), or a `[secret:NAME]` marker. A
+ * snippet's edge never falls inside one, so a mask is shown whole or not at all.
+ */
+const MARKER = /\[secret:[^\]\n]*\]|\*{4,512}/gu;
+
+/** The runs of markers in `text`, as `[from, to)`: markers that touch (two secrets side by side) are ONE run, so no edge falls between them. */
+function markerRuns(text: string): readonly (readonly [number, number])[] {
+  const runs: [number, number][] = [];
+  for (const found of text.matchAll(MARKER)) {
+    const from = found.index;
+    const to = from + found[0].length;
+    const last = runs.at(-1);
+    if (last !== undefined && last[1] === from) last[1] = to;
+    else runs.push([from, to]);
+  }
+  return runs;
+}
+
+/** Moves `edge` out of any run of markers it falls inside or between (`towards` -1: to the run's start, 1: to its end), and off the middle of a surrogate pair. */
+function clear(text: string, edge: number, towards: -1 | 1): number {
+  let at = edge;
+  for (const [from, to] of markerRuns(text)) {
+    if (at > from && at < to) at = towards === -1 ? from : to;
+  }
+  const code = text.charCodeAt(at);
+  if (at > 0 && at < text.length && code >= 0xdc00 && code <= 0xdfff) at += towards === -1 ? -1 : 1;
+  return at;
+}
+
+/**
+ * About {@link SNIPPET_CHARS} characters of MASKED `text` around the match at `at` (`length` long): cut on code points, never inside a
+ * secret's marker, and with an ellipsis where it was cut. A match longer than the budget is shown whole.
+ */
+export function snippetOf(text: string, at: number, length: number): string {
+  const spare = Math.max(0, SNIPPET_CHARS - length);
+  const from = clear(text, Math.max(0, at - Math.floor(spare / 3)), -1);
+  const to = clear(text, Math.min(text.length, Math.max(at + length, from + SNIPPET_CHARS)), 1);
+  return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`;
+}
+
+/**
+ * Search the chat on the Tail's log. The host narrows rows with a cheap text test on what is STORED; this masks each candidate with the
+ * secrets known NOW (the way the chat's own rows are masked) and only then decides: a row is a hit only if the words are in the
+ * MASKED text, so searching for a secret's value finds nothing, and no snippet holds one.
+ */
+// read-scoped: none — masks every candidate row through maskedRecord before it matches or builds a snippet, so no unmasked text is read or shown
+export async function searchOf(
+  deps: OlderDeps,
+  ferret: string,
+  query: SearchQuery,
+  masks: StoredMasks,
+): Promise<OlderResult<SearchRows>> {
+  const kinds = [...KINDS_OF[query.who], ...(query.tools ? (['tool-call', 'tool-result'] as const) : [])];
+  const pattern = searchPattern(query.q);
+  const hits: SearchHit[] = [];
+  let before = query.before;
+  let scanned = 0;
+  let more: string | null = null;
+  for (let look = 0; look < SEARCH_LOOKS; look += 1) {
+    const answer = await deps.search(ferret, { text: query.q, kinds, before });
+    if (!answer.ok) return answer;
+    scanned += answer.value.scanned;
+    for (const record of answer.value.records) {
+      const masked = await maskedRecord(record, masks);
+      // A person's spoken turn is searched and quoted as its words: a voice marker is typed, never text a match lands in.
+      const words = masked.text === undefined || masked.kind !== 'user' ? masked.text : quietVoiceText(masked.text);
+      const found = words === undefined ? null : pattern.exec(words);
+      if (found === null || words === undefined) continue;
+      hits.push({
+        recordId: masked.recordId,
+        version: { epoch: masked.version.epoch, seq: masked.version.seq },
+        kind: masked.kind,
+        snippet: snippetOf(words, found.index, found[0].length),
+        ...(masked.at === undefined ? {} : { at: masked.at }),
+      });
+    }
+    const next = answer.value.more;
+    more = next === null ? null : cursorOf(next);
+    // A look with no hit (the host's test keeps rows the mask then clears) goes on below, a few looks at most.
+    if (hits.length > 0 || next === null) break;
+    before = next;
+  }
+  return { ok: true, value: { v: 1, ferret, hits, more, scanned } };
 }

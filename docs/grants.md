@@ -470,7 +470,7 @@ id. So `GET /v1/ferrets`, `GET /v1/ferrets/:ferretId`, `GET /v1/ferrets/by-reque
 `GET /v1/archived-sessions`, `GET /v1/ferrets/:ferretId/pins`, `GET /v1/restarts`,
 `GET /v1/ferrets/:ferretId/handover`, `GET /v1/ferrets/:ferretId/relaunch-settings` and the `GET /v1/events` journal
 stream all ask `fleet.use`. So does what a ferret SAID, was SENT, ASKED or REPORTED: `GET /v1/ferrets/:ferretId/logs`,
-`/log-page`, `/log-search`, `/messages` (its transcript), `/transcript-images/:handle`, `/question` (the pending
+`/log-page`, `/conversation-search`, `/messages` (its transcript), `/transcript-images/:handle`, `/question` (the pending
 question), `/sends`, `/sends/:sendId`, `/queue`, `/handoffs/:name`, `/attachments/:attachmentId` and `/result` (what a
 finished ferret reported), and `GET /v1/lessons/directory`, which names every ferret's id, name and folder. A remote caller whose `fleet.use` is narrowed is refused (a device: 403
 `grant_device_not_granted`) before anything is read. (4.x left every one of them that it had ungoverned, and this page said so; a device the owner had
@@ -1654,11 +1654,10 @@ command says so at the moment somebody might be tempted to do that instead.
   than it, rendered and scrubbed exactly as `/logs` is, so whoever may read the tail may scroll back
   through the rest. Its `start` is a byte offset into the transcript and its `file` an opaque digest of
   the file's path and identity — positions, never content, and never the path itself.
-- **The log search route (`GET /v1/ferrets/:ferretId/log-search`) reads the same transcript as `/logs`, at
-  the same `operator` minimum, and widens nothing.** It searches every record, not just a tail, so it
-  answers no more than scrolling all the way back already shows. A match is decided on the SCRUBBED
-  text and its snippet is cut from it, so the search cannot be used to ask whether a secret value
-  appears in the transcript, and no snippet carries one.
+- **The chat search route (`GET /v1/ferrets/:ferretId/conversation-search`) reads the Tail's log, at `fleet.use`, and widens
+  nothing.** It searches the same rows scrolling back shows, newest first. The daemon masks each candidate row with the secrets
+  known now and only then decides a match, and the snippet is cut from the masked text, so the search cannot be used to ask
+  whether a secret value appears in the conversation, and no snippet carries one.
 - ~~Web Push enrolment is governed by `pairing`.~~ **Closed by B5.** A device enrolling **itself** — reading
   the key, enrolling, listing and un-enrolling its own enrolments — needs no capability and no step-up,
   because it grants nothing: it lets this daemon reach the device that asked, and only it. A default
