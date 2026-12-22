@@ -5,7 +5,7 @@
  * is Durian's against GitHub's.
  */
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { createElement, type ReactNode } from 'react';
@@ -93,11 +93,12 @@ describe('C1 asks against durian-hypermedia v0.6.2', () => {
   });
 
   it('ask 6: no HTML-string sink anywhere in the package source (code-walk notes are React children)', () => {
+    const sink = /dangerouslySetInnerHTML=|\.innerHTML\s*=|insertAdjacentHTML/u;
     const walk = (dir: string): string[] =>
-      Bun.spawnSync(['grep', '-rlE', 'dangerouslySetInnerHTML=|\\.innerHTML\\s*=|insertAdjacentHTML', join(root, dir)])
-        .stdout.toString()
-        .split('\n')
-        .filter(Boolean);
+      readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
+        .filter(entry => entry.isFile())
+        .map(entry => join(entry.parentPath, entry.name))
+        .filter(file => sink.test(readFileSync(file, 'utf8')));
     expect(walk('src')).toEqual([]);
     expect(source('src/ui/codewalk.tsx')).not.toContain('dangerouslySetInnerHTML');
   });

@@ -180,7 +180,7 @@ export async function startFerret(
 export async function settle(h: TestHost): Promise<void> {
   for (let turn = 0; turn < 40; turn += 1) {
     await h.clock.advance(0);
-    await Bun.sleep(0);
+    await new Promise(resolve => setImmediate(resolve));
   }
   await h.settle();
 }

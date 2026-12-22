@@ -66,7 +66,7 @@ export function inThreadDatabases(threads: WorkersPort): WorkersPort {
       if (!servesDatabase(url)) return threads.start(moduleUrl, options);
       let program = served.get(url);
       if (program === undefined) {
-        program = takeServed(() => requireProgram(fileURLToPath(url)));
+        program = takeServed(() => requireProgram(`${fileURLToPath(url).replace(/\.ts$/u, '')}.ts`));
         served.set(url, program);
       }
       return start(program, (options as { readonly workerData?: unknown } | undefined)?.workerData);

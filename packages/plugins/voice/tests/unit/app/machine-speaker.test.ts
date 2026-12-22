@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
+import { advanceBy } from '../../support/app/clock-until.ts';
 import { fitSpeakText, type ReplyState, type SampleCut, SPEAK_QUEUE_MAX } from '../../../contract/index.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
@@ -651,6 +653,7 @@ describe('the read-aloud controller with the machine voice attached', () => {
 
 describe('the machine speaker on its own clock', () => {
   test('has no device voices to offer, nothing to unlock, and ends a finished reading on a real timer', async () => {
+    const clock = installManualClock();
     const events: SpeakerEvent[] = [];
     const speaker = createMachineSpeaker({
       stream: () => ({
@@ -667,7 +670,8 @@ describe('the machine speaker on its own clock', () => {
     speaker.speak({ segments: ['Hello.'], rate: 1, voice: null, language: 'en-US' }, event => void events.push(event));
     speaker.onSpeech({ id: 0, event: 'started' });
     speaker.onSpeech({ id: 0, event: 'finished' });
-    await Bun.sleep(250);
+    await advanceBy(clock, 250);
+    clock.restore();
     expect(events.at(-1)).toEqual({ type: 'end' });
   });
 });

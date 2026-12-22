@@ -288,8 +288,8 @@ describe('a ferret launch carries its login’s environment', () => {
 
     await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
 
-    // The login's entries come first and the part's are appended: git applies them last-to-win, in order. That git really
-    // reads this string so is proved over a real git in tests/integration/daemon/ferrets/git-config-parameters.test.ts.
+    // The final environment carries the login's entries, then the part's: git applies them in order, the last wins
+    // (proved against real git in tests/integration/daemon/ferrets/git-config-parameters.test.ts).
     expect(f.asked[0]?.GIT_CONFIG_PARAMETERS).toBe(
       `'commit.gpgsign'='true' 'tag.gpgsign'='true' 'http.proxy'='http://login.example.test' 'commit.gpgsign'='false' 'tag.gpgsign'='false'`,
     );
