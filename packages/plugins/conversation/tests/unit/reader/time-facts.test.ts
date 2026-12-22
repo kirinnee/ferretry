@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
-import { messageFrom } from '../../../daemon/reader/lib/time-facts.ts';
+import { messageFrom, scriptOutcome } from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -256,5 +256,159 @@ describe('through the real reader', () => {
       calls[1]?.kind === 'tool-call' ? calls[1].polls : '',
     );
     expect(results[1]).toMatchObject({ ended: { failed: false } });
+  });
+});
+
+/**
+ * A Codex script's result, as the harness writes it: a header part ("Script completed / Wall time N seconds / Output:") and one part
+ * per `text()` the script called. The shapes are the real ones (read off real rollouts, shape only); the values are invented.
+ */
+describe('what a Codex script’s result says about its commands', () => {
+  const header = 'Script completed\nWall time 10.1 seconds\nOutput:\n';
+  const record = (extra: object) =>
+    JSON.stringify({ chunk_id: 'ab12cd', wall_time_seconds: 10, output: '…', ...extra });
+  const parts = (...texts: string[]) => [header, ...texts].map(text => ({ type: 'input_text', text }));
+  const outcomeOf = (...texts: string[]) => scriptOutcome(parts(...texts), [header, ...texts].join('\n'));
+
+  test('a session id with no exit code is a command still running, whatever the header says', () => {
+    expect(outcomeOf(record({ session_id: 48213 }))).toEqual({
+      running: ['session:48213'],
+      exitFailed: false,
+      cut: false,
+    });
+  });
+
+  test('an exit code ends the command, and a non-zero one is a failure', () => {
+    expect(outcomeOf(record({ exit_code: 0 }))).toEqual({
+      running: [],
+      exitFailed: false,
+      cut: false,
+      ended: { failed: false },
+    });
+    expect(outcomeOf(record({ exit_code: 1 }))).toEqual({
+      running: [],
+      exitFailed: true,
+      cut: false,
+      ended: { failed: true },
+    });
+  });
+
+  test('several commands in one script: it is over only when none still runs; a failure is kept', () => {
+    expect(outcomeOf(record({ session_id: 7 }), record({ exit_code: 2 }))).toEqual({
+      running: ['session:7'],
+      exitFailed: true,
+      cut: false,
+    });
+    expect(outcomeOf(record({ session_id: 7 }), record({ session_id: 8 }), record({ session_id: 7 }))).toEqual({
+      running: ['session:7', 'session:8'],
+      exitFailed: false,
+      cut: false,
+    });
+    expect(outcomeOf(record({ exit_code: 0 }), record({ exit_code: 3 }))).toMatchObject({ ended: { failed: true } });
+  });
+
+  test('a settled promise ({status, value}) and an array of records are read the same way', () => {
+    const settled = (value: object) => JSON.stringify({ status: 'fulfilled', value: JSON.parse(record(value)) });
+    expect(outcomeOf(settled({ session_id: 5 }))).toMatchObject({ running: ['session:5'] });
+    expect(outcomeOf(`[${settled({ exit_code: 1 })},${settled({ session_id: 6 })}]`)).toEqual({
+      running: ['session:6'],
+      exitFailed: true,
+      cut: false,
+    });
+  });
+
+  test('only the record’s own fields count, never words in what a command printed', () => {
+    const printed = JSON.stringify({
+      chunk_id: 'a',
+      exit_code: 0,
+      output: '{"chunk_id":"b","session_id":9} exit_code 1',
+    });
+    expect(outcomeOf(printed)).toEqual({ running: [], exitFailed: false, cut: false, ended: { failed: false } });
+    // an object without the harness's mark is the script's own value, and a plain-text part says nothing
+    expect(outcomeOf('{"session_id":5,"exit_code":1}')).toBeUndefined();
+    expect(outcomeOf('exit_code 1 and session_id 5, as the command printed it')).toBeUndefined();
+    expect(outcomeOf(record({ session_id: '42' }))).toMatchObject({ running: ['session:42'] });
+    expect(outcomeOf(record({ session_id: 'x42' }))).toMatchObject({ running: [] });
+  });
+
+  test('output that is cut short is never an end: only what is known to run is said', () => {
+    const cut = record({ session_id: 5 }).slice(0, 40);
+    expect(outcomeOf(cut)).toEqual({ running: [], exitFailed: false, cut: true });
+    expect(outcomeOf(cut, record({ session_id: 6 }))).toEqual({ running: ['session:6'], exitFailed: false, cut: true });
+    expect(outcomeOf(cut, record({ exit_code: 0 }))).toEqual({ running: [], exitFailed: false, cut: true });
+  });
+
+  test('a result with no output parts, a plain header and a failed script are not read from JSON', () => {
+    expect(scriptOutcome('not parts', 'Script completed\nWall time 1 seconds')).toBeUndefined();
+    expect(scriptOutcome(undefined, undefined)).toBeUndefined();
+    expect(scriptOutcome(undefined, 'Script failed\nWall time 1 seconds\nOutput:\n')).toBeUndefined();
+    // the whole text of a string result is read as one part
+    expect(scriptOutcome(undefined, `${header}${record({ exit_code: 1 })}`)).toMatchObject({ ended: { failed: true } });
+  });
+
+  test('through the real reader: running sessions, a failed exit and a polling script that starts a command', async () => {
+    const item = (n: number, payload: object): string =>
+      JSON.stringify({ timestamp: stamp(200 + n), ordinal: 200 + n, type: 'response_item', payload });
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const script = (commands: string[]) =>
+      commands.map(cmd => `tools.exec_command({"cmd":${JSON.stringify(cmd)}});`).join('\n');
+    const page = await readerOver('codex', [
+      ...fixture,
+      item(1, {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'c1',
+        name: 'exec',
+        input: script(['bun test a', 'bun test b']),
+      }),
+      item(2, {
+        type: 'custom_tool_call_output',
+        call_id: 'c1',
+        output: parts(record({ session_id: 11 }), record({ session_id: 12 }), record({ exit_code: 1 })),
+      }),
+      item(3, {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'c2',
+        name: 'exec',
+        input: `tools.write_stdin({"session_id":11});\n${script(['bun test c'])}`,
+      }),
+      item(4, {
+        type: 'custom_tool_call_output',
+        call_id: 'c2',
+        output: parts(record({ exit_code: 0 })),
+      }),
+      item(5, {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'c3',
+        name: 'exec',
+        input: script(['bun test d']),
+      }),
+      item(6, {
+        type: 'custom_tool_call_output',
+        call_id: 'c3',
+        output: parts(record({ session_id: 13 }).slice(0, 40)),
+      }),
+    ]).page('lead', {});
+    const results = page.events.filter(event => event.kind === 'tool-result');
+    const calls = page.events.filter(event => event.kind === 'tool-call');
+    expect(results[0]).toMatchObject({ alsoRunning: [expect.any(String)], exitFailed: true });
+    expect(results[0]?.kind === 'tool-result' && results[0].running).toEqual(expect.any(String));
+    expect(results[0]?.kind === 'tool-result' && results[0].ended).toBeUndefined();
+    expect(results[1]).toMatchObject({ ended: { failed: false } });
+    expect(results[2]).toMatchObject({ endUnrecorded: true });
+    expect(results[2]?.kind === 'tool-result' && results[2].ended).toBeUndefined();
+    expect(calls[0]?.kind === 'tool-call' && calls[0].starts).toBeUndefined();
+    expect(calls[1]).toMatchObject({ starts: true });
+    expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toEqual(expect.any(String));
+    // opaque handles: never the session number itself
+    expect(JSON.stringify(page)).not.toContain('"session:');
   });
 });

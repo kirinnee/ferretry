@@ -124,6 +124,110 @@ export function endedBy(result: string): { readonly failed: boolean } | undefine
   return script === undefined ? undefined : { failed: script !== 'completed' };
 }
 
+/** The most records, session handles and levels of nesting read out of one result: a bound, never a guess past it. */
+const MAX_RECORDS = 64;
+const MAX_SESSIONS = 16;
+const MAX_DEPTH = 4;
+
+/** What a Codex code-mode script's result says about the commands it started, from the result's own JSON and nothing else. */
+export interface ScriptOutcome {
+  /** The session handles of commands still running, first seen first (at most {@link MAX_SESSIONS}). */
+  readonly running: readonly string[];
+  /** Some command of this result ended with a non-zero exit code. */
+  readonly exitFailed: boolean;
+  /** Part of the output was not whole JSON (cut short): what else the commands did is not known, so no end is claimed. */
+  readonly cut: boolean;
+  /** Set only when NOTHING is running and every part of the output was read whole: the commands of this result all ended. */
+  readonly ended?: { readonly failed: boolean };
+}
+
+const idOf = (value: TranscriptJsonValue | undefined): string | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? String(value)
+    : typeof value === 'string' && /^\d{1,12}$/u.test(value)
+      ? value
+      : undefined;
+
+/**
+ * Reads the records of an exec_command / write_stdin result out of parsed JSON: an object that has `chunk_id` or
+ * `wall_time_seconds` (the harness's own mark), also inside `{status, value}` (a settled promise) and in arrays. `session_id`
+ * and `exit_code` are taken from the SAME record only; the command's own printed text is a string inside `output` and is never
+ * looked into.
+ */
+function collect(
+  value: TranscriptJsonValue | undefined,
+  depth: number,
+  into: { running: string[]; exits: number[]; records: number },
+): void {
+  if (depth > MAX_DEPTH || into.records >= MAX_RECORDS) return;
+  if (Array.isArray(value)) {
+    for (const item of value) collect(item, depth + 1, into);
+    return;
+  }
+  const record = object(value);
+  if (record === undefined) return;
+  if ('chunk_id' in record || 'wall_time_seconds' in record) {
+    into.records += 1;
+    const exit = record.exit_code;
+    if (typeof exit === 'number' && Number.isFinite(exit)) into.exits.push(exit);
+    else {
+      const session = idOf(record.session_id);
+      if (session !== undefined && !into.running.includes(`session:${session}`) && into.running.length < MAX_SESSIONS)
+        into.running.push(`session:${session}`);
+    }
+    return;
+  }
+  if ('value' in record) collect(record.value, depth + 1, into);
+}
+
+/** The parts of a result's output, one per `text()` the script called; after the header ("Script completed / Wall time / Output:"). */
+function outputParts(content: TranscriptJsonValue | undefined, text: string): string[] | undefined {
+  const parts =
+    Array.isArray(content) && content.every(part => object(part)?.text !== undefined)
+      ? content.map(part => String(object(part)?.text))
+      : [text];
+  // The header names the outcome; the output starts after its "Output:" line (the same part, or the next ones).
+  const joined = parts[0] as string;
+  const at = joined.indexOf('Output:');
+  if (at < 0) return undefined;
+  const rest = joined.slice(at + 'Output:'.length).trim();
+  return [...(rest === '' ? [] : [rest]), ...parts.slice(1)];
+}
+
+/**
+ * What a Codex SCRIPT's result says about the commands it started: which sessions still run (several can), whether any ended
+ * with a non-zero exit, and whether all ended. `undefined` when it can say nothing from JSON: a header that is not a completed script's, a
+ * result whose output is plain text (it stays "ended" by its header), or JSON holding no record of ours. A part that looks like
+ * JSON but is not whole (cut short) makes the end unknown: never `ended`, only what is known to run.
+ */
+export function scriptOutcome(
+  content: TranscriptJsonValue | undefined,
+  text: string | undefined,
+): ScriptOutcome | undefined {
+  if (text === undefined || !/^Script completed/u.test(text.slice(0, HEAD_CHARS))) return undefined;
+  const parts = outputParts(content, text);
+  if (parts === undefined) return undefined;
+  const into = { running: [] as string[], exits: [] as number[], records: 0 };
+  let whole = true;
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) continue;
+    try {
+      collect(JSON.parse(trimmed) as TranscriptJsonValue, 0, into);
+    } catch {
+      whole = false;
+    }
+  }
+  if (into.records === 0 && whole) return undefined;
+  const exitFailed = into.exits.some(code => code !== 0);
+  return {
+    running: into.running,
+    exitFailed,
+    cut: !whole,
+    ...(whole && into.running.length === 0 && into.records > 0 ? { ended: { failed: exitFailed } } : {}),
+  };
+}
+
 /** How many characters of a message are read for an end report; the report's tags sit at its top. */
 const REPORT_CHARS = 4_000;
 
