@@ -47,7 +47,12 @@ export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
  * pending and is tried again every {@link LEAD_ONLY_RETRY_MS}, at most {@link LEAD_ONLY_TRIES} times, and is then recorded as unheard.
  * It never falls back to the owner's agenda, and an unread notice is never probed for one.
  */
-const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set(['lead_prompt_stuck', 'lead_ci_wait', 'lead_stop_unfinished']);
+const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set([
+  'lead_prompt_stuck',
+  'lead_ci_wait',
+  'lead_stop_unfinished',
+  'lead_slow_start',
+]);
 const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
 const leadOnly = (payload: { readonly anomalyKind: string; readonly leadOnly?: true }): boolean =>
@@ -153,7 +158,7 @@ export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMe
  * What must still be true at the moment a report is delivered: a check failing on THIS head of a base, read again then. A base that
  * moved on, is green or cannot be read drops the report.
  */
-export interface LeadStill {
+export interface LeadBaseStill {
   readonly project: string;
   readonly repo: { readonly owner: string; readonly name: string };
   readonly base: string;
@@ -162,7 +167,15 @@ export interface LeadStill {
   readonly check: string;
 }
 
-const isStill = (value: unknown): value is LeadStill =>
+/** A slow-start report: the ferret must still be `starting` since this very instant when the report is delivered. */
+export interface LeadFerretStill {
+  readonly ferret: string;
+  readonly stateAt: string;
+}
+
+export type LeadStill = LeadBaseStill | LeadFerretStill;
+
+const isBaseStill = (value: unknown): value is LeadBaseStill =>
   isRecord(value) &&
   typeof value.project === 'string' &&
   isRecord(value.repo) &&
@@ -171,6 +184,14 @@ const isStill = (value: unknown): value is LeadStill =>
   typeof value.base === 'string' &&
   typeof value.sha === 'string' &&
   typeof value.check === 'string';
+
+const isFerretStill = (value: unknown): value is LeadFerretStill =>
+  isRecord(value) && typeof value.ferret === 'string' && typeof value.stateAt === 'string';
+
+const isStill = (value: unknown): value is LeadStill => isBaseStill(value) || isFerretStill(value);
+
+/** Narrows a {@link LeadStill} to the ferret shape (the base shape has no `ferret` key). */
+export const isFerretLeadStill = (still: LeadStill): still is LeadFerretStill => 'ferret' in still;
 
 /** What a service asks the teller to say. */
 export interface LeadRequest {
@@ -271,6 +292,7 @@ const unresolvedCause = (cause: LeadCause): boolean =>
     : cause.kind !== 'unanswered' &&
       cause.kind !== 'finished' &&
       cause.kind !== 'stop_unfinished' &&
+      cause.kind !== 'slow_start' &&
       cause.kind !== 'tool_loop' &&
       cause.kind !== 'prompt_stuck' &&
       cause.kind !== 'ci_wait';
@@ -389,6 +411,7 @@ export class WardenLeadTeller {
           : request.cause.kind === 'unanswered' ||
               request.cause.kind === 'finished' ||
               request.cause.kind === 'stop_unfinished' ||
+              request.cause.kind === 'slow_start' ||
               request.cause.kind === 'tool_loop' ||
               request.cause.kind === 'prompt_stuck' ||
               request.cause.kind === 'ci_wait'
@@ -606,25 +629,31 @@ export class WardenLeadTeller {
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
       // A report that says something about the world is true when it is sent, or it is never sent: read again, not at the sweep that wrote it.
-      const still = payload.still === undefined || (await this.ports.stillTrue?.(payload.still).catch(() => false));
-      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
-      if (!still) {
+      const holds = async (): Promise<boolean> =>
+        payload.still === undefined || (await this.ports.stillTrue?.(payload.still).catch(() => false)) === true;
+      const drop = async (): Promise<LeadOutcome> => {
         this.ports.journal.record('fleet.warden_lead_dropped', {
           sessionId: payload.sessionId,
           anomalyKind: payload.anomalyKind,
         });
         await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
         return 'unsent';
-      }
+      };
+      const still = await holds();
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
+      if (!still) return await drop();
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
+      // The persist and the mask above awaited: what the report says must still be true NOW (a ferret that started in the meantime is not slow),
+      // then the link, then "the Warden is on", in that order, with nothing awaited between the last read and the send (the nudge reads the
+      // link once more, synchronously, and refuses as offline).
+      if (!(await holds())) return await drop();
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
         await release();
         return 'unsent';
       }
-      // The persist and the mask above awaited: read "the Warden is on" again as the LAST step before the mailbox call.
       if (await this.warden(payload, previous ?? { at, to: 'lead', lead, pending: true, payload }, remember))
         return 'pending';
       let sent: boolean;

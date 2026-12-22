@@ -410,6 +410,25 @@ describe('who is told', () => {
     });
   });
 
+  it('should tell a slow start to the lead as a plain notice, and never reach the owner when nobody leads', async () => {
+    // Arrange
+    const led = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    const alone = harness([view({ id: 'child' })]);
+    const slow: LeadCause = { kind: 'slow_start', startingMin: 8, asOf: '2026-12-22T08:08:00.000Z' };
+
+    // Act
+    const outcome = await led.tell(request({ cause: slow, causeKey: 'starting:child@2026-12-22T08:00:00.000Z' }));
+    await alone.teller.tell(request({ cause: slow, causeKey: 'starting:child@2026-12-22T08:00:00.000Z' }));
+
+    // Assert
+    should(outcome).equal('lead');
+    should(led.nudges.map(sent => sent.lead)).eql(['boss']);
+    const record = Object.values(led.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_slow_start');
+    should(record?.unresolved).equal(false);
+    should(alone.notes).have.length(0);
+  });
+
   describe('a standing prompt is for the lead only', () => {
     const stuck: LeadCause = { kind: 'prompt_stuck', why: { code: 'standing' } };
     const standing = (episode = '1') => request({ cause: stuck, causeKey: `prompt:aaaaaaaaaaaaaaaa:${episode}` });
@@ -1603,6 +1622,23 @@ it('drops a pending base report with a receipt when a fresh judgement proves it 
   should(h.nudges).eql([]);
   should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
 });
+it('reads the report again after the mask and sends nothing when it stopped being true meanwhile', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  const still = { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'a', check: 'test' };
+  await h.teller.tell(request({ still }));
+  let looks = 0;
+  Object.assign(h.ports, {
+    stillTrue: async () => {
+      looks++;
+      return looks === 1;
+    },
+  });
+  await h.teller.reconcile();
+  should(looks).equal(2);
+  should(h.nudges).eql([]);
+  should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
+});
+
 it('an explicit offline send refusal returns the teller claim without a failed-send journal', async () => {
   const { OfflineRefusedError } = await import('../../daemon/lib/offline-guard.ts');
   const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
