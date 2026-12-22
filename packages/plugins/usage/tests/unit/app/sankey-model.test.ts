@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { TimeBreakdownRow } from '../../../contract/index.ts';
-import { startFilters, withKind } from '../../../app/features/time/flame-model.ts';
+import { type Filters, startFilters, withKind } from '../../../app/features/time/flame-model.ts';
 import {
   buildSankey,
   layoutSankey,
@@ -18,7 +18,7 @@ const row = (extra: Partial<TimeBreakdownRow> & Pick<TimeBreakdownRow, 'kind' | 
   count: 1,
   ...extra,
 });
-const all = { ...startFilters(), kinds: new Set<never>() };
+const all: Filters = { kinds: new Set(), commands: new Set() };
 const one = (rows: readonly TimeBreakdownRow[], left = all, open: ReadonlySet<number> = new Set()) =>
   buildSankey([{ ferret: undefined, name: 'This ferret', rows }], left, open);
 

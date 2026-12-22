@@ -65,6 +65,27 @@ A folded span lost its tool and command, so the spans on the wire cannot be adde
   the wire one ferret's own Time answer is about 31 KB at the very most (long names, 218 cells; typical rows are 100 to 150 bytes).
 - Only fixed words, numbers and the masked names Time already sends. No command line, no path.
 
+## The flame chart and the Sankey
+
+Both are drawn by the app from what this document already sends; neither adds a route. Only fixed words, numbers and the masked names Time
+already sends reach the screen: no command line, no path, no message text.
+
+- **Flame chart** (Timeline section, Duration). **In order** (the default): turn, then kind of work, then command or tool, from the spans on the
+  wire. **Added up**: kind, then command word or tool, then name, from `breakdown`, equal stacks merged, widest first; a Pack adds the ferret on top.
+  Added up covers the whole time, not the part zoomed to, and the page says so. A command left running beside the ferret is a list ("not in the
+  totals"), not a bar on the axis.
+- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline, the flame chart and the
+  Sankey all read it. Idle and "nothing recorded" start left out. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
+  whole width; a cut wide enough to matter (at least 1% of the time kept, the largest twelve) leaves a thin mark, and one line under the chart
+  says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart, the other 300 too short to mark)").
+- **Thin neighbours** (under 3 px) are folded into one frame with a count, never dropped. A tap or Enter zooms (the zoom is the Time window, so the
+  finer read and the jump from Calls and Longest waits keep working), the crumbs and Escape go back, search lights the matches and says their share.
+- **Sankey** (its own section, closed to start): ferrets, kind of work, command word or tool, program. Widths are time, from `breakdown`; at most 12
+  nodes a column, the rest one "N more" that opens. Over a Pack the widths add up to _ferret time_, longer than the clock, and the page says so. On
+  a phone it runs top to bottom, or as a list (the list is also what a screen reader reads). The layout is our own (four fixed columns need none of
+  a general graph layout), so there is no new dependency.
+- **Asking.** `breakdown` is requested only while Added up is chosen or a Sankey section is open (`useFoldDrawn`), never while the page is hidden.
+
 ## Gaps, said out loud
 
 - Other harnesses than Claude Code and Codex give no conversation file: no timeline.

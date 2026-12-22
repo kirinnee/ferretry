@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, mount, pressKey } from '@ferretry/app/testing';
-import { FlameChart, findRevealed } from '../../../app/features/time/flame-chart.tsx';
+import { FlameChart, findRevealed, leftOutSentence } from '../../../app/features/time/flame-chart.tsx';
 import {
   buildAddedUp,
   buildInOrder,
@@ -145,10 +145,20 @@ describe('the flame chart', () => {
     const { view } = await chart(cut, { lo: cut.from, hi: cut.to });
     expect(view.container.querySelector('.fy-fl-cut title')?.textContent).toBe('38 min waiting for you, left out');
     expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toContain('Left out: 38 min');
-    expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toContain('1 thin mark');
+    expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toBe(
+      'Left out: 38 min in 1 stretch (all marked on the chart).',
+    );
     await view.unmount();
     const startsOut = buildInOrder(analysis.main, startFilters(), { from: 0, to: wall });
     expect(startsOut.leftOutMs).toBe(0);
+  });
+
+  it('says every stretch that was cut out, marked or not, in one sentence', () => {
+    expect(leftOutSentence(900_000, 0, 0)).toBe('Left out: 15 min.');
+    expect(leftOutSentence(900_000, 0, 3)).toBe('Left out: 15 min in 3 stretches (too short to mark).');
+    expect(leftOutSentence(900_000, 2, 310)).toBe(
+      'Left out: 15 min in 312 stretches (2 marked on the chart, the other 310 too short to mark).',
+    );
   });
 
   it('says so when everything is left out, and lists the commands left running in the background, eight at a time', async () => {

@@ -483,7 +483,7 @@ export function commandsPresent(items: readonly { readonly command?: string | un
 /** What a cut mark is wide on the screen, and the thinnest cut that gets a mark at all (a share of the time kept). */
 export const CUT_PX = 4;
 /** A cut gets a mark only when it is at least this share of the time kept, and only the largest few do: sixty small idle gaps would otherwise be sixty marks. */
-const CUT_MIN_SHARE = 1 / 50;
+const CUT_MIN_SHARE = 1 / 100;
 export const MAX_MARKS = 12;
 
 export interface Mark {

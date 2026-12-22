@@ -369,14 +369,7 @@ export function FlameChart(props: FlameChartProps) {
       </p>
       {tree.leftOutMs > 0 ? (
         <p className="tm-cap" data-flame-left-out="">
-          Left out: {formatDuration(tree.leftOutMs)}
-          {axis.marks.length > 0
-            ? ` (${String(axis.marks.length)} thin ${axis.marks.length === 1 ? 'mark' : 'marks'} on the chart)`
-            : ''}
-          {axis.unmarked.count > 0
-            ? `; ${String(axis.unmarked.count)} very short ${axis.unmarked.count === 1 ? 'stretch' : 'stretches'} (${formatDuration(axis.unmarked.ms)}) too thin to mark`
-            : ''}
-          .
+          {leftOutSentence(tree.leftOutMs, axis.marks.length, axis.unmarked.count)}
         </p>
       ) : null}
       {beside.length === 0 ? null : <Background bars={beside} scope={scope} />}
@@ -438,4 +431,19 @@ function Background({ bars, scope }: { readonly bars: readonly BesideBar[]; read
       <span className="fy-fl-sr">Not part of {scope}.</span>
     </div>
   );
+}
+
+/** What was cut out, in one line: all of it, how many stretches, and how many of those are marked on the chart. Nothing is lost silently. */
+export function leftOutSentence(ms: number, marked: number, unmarked: number): string {
+  const stretches = marked + unmarked;
+  const count = stretches === 0 ? '' : ` in ${String(stretches)} ${stretches === 1 ? 'stretch' : 'stretches'}`;
+  const how =
+    stretches === 0
+      ? ''
+      : unmarked === 0
+        ? ` (all marked on the chart)`
+        : marked === 0
+          ? ` (too short to mark)`
+          : ` (${String(marked)} marked on the chart, the other ${String(unmarked)} too short to mark)`;
+  return `Left out: ${formatDuration(ms)}${count}${how}.`;
 }
