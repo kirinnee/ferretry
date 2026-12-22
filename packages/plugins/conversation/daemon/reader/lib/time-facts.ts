@@ -77,13 +77,14 @@ export function shellCommandOf(tool: string, input: TranscriptJsonValue): string
  * tool called from code mode. `command` is absent for it just as for a command nobody could name, so this says which one it is.
  */
 export function startsNoCommand(tool: string, input: TranscriptJsonValue): boolean {
-  return (
-    typeof input === 'string' &&
-    SHELL_TOOLS.has(tool.toLowerCase()) &&
-    scriptCommands(input).length === 0 &&
-    polledHandles(tool, input).length === 0
-  );
+  // Empty `scriptCommands` is not enough: it is also empty when a command IS there but its text is no JSON string (a template
+  // literal, a variable, {cmd, workdir}). Only a script that never NAMES a shell call anywhere, in the whole input, is one that
+  // runs no command.
+  return typeof input === 'string' && SHELL_TOOLS.has(tool.toLowerCase()) && !SHELL_CALLS.test(input);
 }
+
+/** The calls through which a script starts or polls a command. */
+const SHELL_CALLS = /\b(?:exec_command|write_stdin|wait)\b/u;
 
 const text = (value: TranscriptJsonValue | undefined): string | undefined =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;

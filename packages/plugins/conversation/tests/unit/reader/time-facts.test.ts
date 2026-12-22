@@ -418,6 +418,13 @@ describe('what a Codex script’s result says about its commands', () => {
     expect(startsNoCommand('exec', 'await tools.apply_patch({ patch: "…" });')).toBe(true);
     expect(startsNoCommand('exec', 'tools.exec_command({"cmd":"ls"});')).toBe(false);
     expect(startsNoCommand('exec', 'tools.write_stdin({session_id: 4});')).toBe(false);
+    // a command whose text is no JSON string is still a command: a template literal, an object with a workdir, a variable
+    expect(startsNoCommand('exec', 'await tools.exec_command({ cmd: `bun test ${file}` });')).toBe(false);
+    expect(startsNoCommand('exec', 'await tools.exec_command({ cmd: "ls", workdir: "/x" });')).toBe(false);
+    expect(startsNoCommand('exec', 'const c = pick(); await tools.exec_command({ cmd: c });')).toBe(false);
+    // a name after character 20,000 still counts: the whole input is read
+    expect(startsNoCommand('exec', `${'// filler\n'.repeat(3_000)}await tools.exec_command({ cmd: x });`)).toBe(false);
+    expect(startsNoCommand('exec', `${'// filler\n'.repeat(3_000)}await tools.apply_patch({});`)).toBe(true);
     // an object input is no script, and a tool that is not a shell tool is never one
     expect(startsNoCommand('exec_command', { cmd: 'ls' })).toBe(false);
     expect(startsNoCommand('apply_patch', 'x')).toBe(false);
