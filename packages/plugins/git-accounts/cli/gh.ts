@@ -7,8 +7,8 @@
  * What it does NOT send: stdin and files the argv names. B9's run seam refuses every flag that reads a local file, so
  * there is nothing to send them to (a declared GAP, docs/secrets.md "Ferretry's gh").
  */
-import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
-import { type GhRunAnswer, GhRunAnswerSchema } from '../contract/index.ts';
+import { type CliContext, endpointsClient, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { GitGhEndpoints } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 import { isRegularFile } from './adapters/regular-file.ts';
 
@@ -158,12 +158,10 @@ export function ghVerbs(
         return FAILED;
       }
       const argv = await withHead(typedArgv, cwd, context, ports);
-      const answer: GhRunAnswer = GhRunAnswerSchema.parse(
-        await client.call<unknown>('POST /v1/git-accounts/gh/run', {
-          body: { argv, cwd, ...(account === undefined ? {} : { account }) },
-          timeoutMs: GH_REQUEST_MS,
-        }),
-      );
+      const answer = await endpointsClient(GitGhEndpoints, client).run({
+        body: { argv: [...argv], cwd, ...(account === undefined ? {} : { account }) },
+        timeoutMs: GH_REQUEST_MS,
+      });
       if ('refused' in answer) {
         io.err(`${answer.refused}\n`);
         return FAILED;

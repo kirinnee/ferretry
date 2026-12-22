@@ -4,7 +4,7 @@ import {
   SessionProcessListSchema,
   SessionProcessOutputSchema,
   SessionProcessStopResultSchema,
-} from '../../../../../daemon/lib/protocol/session-processes.ts';
+} from '../../../../../contract/index.ts';
 import should from 'should';
 import { SessionProcessError } from '../../../../../daemon/lib/session/processes/service.ts';
 import type { ProcessDetailRow } from '../../../../../daemon/lib/session/processes/ports.ts';

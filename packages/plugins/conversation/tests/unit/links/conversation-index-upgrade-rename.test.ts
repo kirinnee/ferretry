@@ -40,13 +40,13 @@ function fixture() {
       nowMs: () => 0,
       warn: message => warnings.push(message),
     });
-  const eraseStamp = () => sqlite.run("DELETE FROM meta WHERE k = 'title_rule'");
-  return { sqlite, history, warnings, make, eraseStamp };
+  const markIncomplete = () => sqlite.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
+  return { sqlite, history, warnings, make, markIncomplete };
 }
 
 for (const title of [oldTitle, 'Mac builds FAIL']) {
-  test(`the upgrade keeps the mid-transcript Claude /rename "${title}"`, async () => {
-    const { history, make, eraseStamp } = fixture();
+  test(`a retry keeps the mid-transcript Claude /rename "${title}"`, async () => {
+    const { history, make, markIncomplete } = fixture();
     const seed = make();
     history.set(path(1), talk(first) + pad + talk('Check this build'));
     await seed.refresh();
@@ -57,7 +57,7 @@ for (const title of [oldTitle, 'Mac builds FAIL']) {
     history.append(path(1), pad + talk('Follow up on this build', later));
     await seed.refresh();
     expect(seed.get('claude-code', id(1))?.row.title).toBe(title);
-    eraseStamp();
+    markIncomplete();
     history.resetReads();
     const next = make();
     await next.refresh();
@@ -73,15 +73,15 @@ for (const title of [oldTitle, 'Mac builds FAIL']) {
   });
 }
 
-test('the upgrade keeps an owner Rename matching the legacy fallback', async () => {
-  const { sqlite, history, make, eraseStamp } = fixture();
+test('a retry keeps an owner Rename matching the cached fallback', async () => {
+  const { sqlite, history, make, markIncomplete } = fixture();
   history.set(path(1), talk(first));
   const names = async (): Promise<FerretConversationNames> =>
     new Map([[`claude-code:${id(1)}`, { ferret: 'ms-12', name: 'Ms-12', title: oldTitle, titleSource: 'owner' }]]);
   const sources = [source(history, 'computer')];
   await make(sources, names).refresh();
   sqlite.run('UPDATE conv SET file_title = ?', [oldTitle]);
-  eraseStamp();
+  markIncomplete();
   const next = make(sources, names);
   await next.refresh();
   expect(next.get('claude-code', id(1))?.row.title).toBe(oldTitle);
@@ -95,7 +95,7 @@ for (const point of [
   'after settlement commit',
 ]) {
   test(`restart recovers ${point}`, async () => {
-    const { sqlite, history, warnings, make, eraseStamp } = fixture();
+    const { sqlite, history, warnings, make, markIncomplete } = fixture();
     const copy = new MemoryHistory();
     history.set(path(1), talk(first));
     history.set(path(2), talk(first));
@@ -104,7 +104,7 @@ for (const point of [
     const sources = [source(history, 'computer'), source(copy, 'other')];
     await make(sources).refresh();
     sqlite.run('UPDATE conv SET file_title = ?, title = ?', [oldTitle, oldTitle]);
-    eraseStamp();
+    markIncomplete();
 
     const realRun = sqlite.run;
     const realTransaction = sqlite.transaction;

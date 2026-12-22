@@ -13,7 +13,6 @@ import {
   FerretPinsFile,
   FerretSummaryFiles,
   FerretWaitFiles,
-  HandoverFiles,
   MoveInflightFiles,
   type FerretId,
   type FerretRecord,
@@ -50,7 +49,6 @@ const ALL_FILES = [
   FerretLaunchRecordFiles,
   FerretLaunchSecretFiles,
   FerretWaitFiles,
-  HandoverFiles,
   MoveInflightFiles,
 ] as const;
 

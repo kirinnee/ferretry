@@ -4,7 +4,7 @@
  * through this page (`docs/design/harness-login.md`): the same routes and the same passkey step-up as Settings › Logins.
  */
 import { PanelSlot, daemonOfClient } from '@ferretry/app';
-import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import {
   CLAUDE_CODE_SIGN_IN_SLOT,
   CODEX_SIGN_IN_SLOT,
@@ -13,8 +13,7 @@ import {
 } from '@ferretry/plugin-logins/contract';
 import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
-import { z } from 'zod';
-import { HarnessViewSchema } from '../../../contract/index.ts';
+import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
@@ -30,9 +29,7 @@ const BUILTIN_KEYS_SUBJECT = 'keys:ferretry-strict';
 
 export function createSignInPanel(client: PluginClient) {
   const readTools = async () =>
-    z
-      .object({ harnesses: z.array(HarnessViewSchema).optional() })
-      .parse(await client.call('GET /v1/onboarding', { quiet: true })).harnesses ?? [];
+    (await endpointsClient(OnboardingEndpoints, client).view({ quiet: true })).harnesses ?? [];
   const readLogins = async () => LoginListSchema.parse(await client.call('GET /v1/logins', { quiet: true }));
   /** The absolute command this machine resolves for a tool (`GET /v1/runtimes/machine`: nothing is run to find it), or nothing when it cannot say. */
   const commandOf = async (key: string): Promise<string | undefined> =>

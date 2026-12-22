@@ -26,5 +26,10 @@
 43	scripts/validate/release-guards.test.ts
 # Added 2026-12-22 at the visual cut: two browsers-plugin Chrome files that were not in the table before it (measured in the one browser process on a
 # server). They are the longest files left in the repo; the browsers owner should cut or split them, then delete these lines.
-155	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
 36	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
+# GitHub's own seconds + 25% (run 50971932819, 2026-12-22; owner order: limits come from GitHub, the test servers are faster). Each line is a file a
+# GitHub run measured over 30 s; the browsers owner (device-scale-chrome, nella), ferrets (trash, maryan) and the others cut or split them and delete the line.
+322	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
+50	packages/plugins/warden/tests/integration/done-check.test.ts
+45	packages/app/tests/integration/mobile-pages.visual.test.ts
+40	packages/plugins/browsers/tests/integration/worker/agent-browser-dialog-chrome.test.ts

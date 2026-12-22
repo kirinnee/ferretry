@@ -1,7 +1,7 @@
 import { SURFACE_EVENTS_KEPT_PER_FERRET, type TerminalsState } from '../../../contract/index.ts';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import type { RecordedSurfaceEvent, SurfaceEventSink } from '../../lib/agent-tools/types.ts';
-import { SURFACE_EVENT_TYPES } from '../../lib/protocol/surface-control.ts';
+import { SURFACE_EVENT_TYPES } from '../../../contract/index.ts';
 import type { RegisteredTerminalPane } from '../../lib/session/attach/identity.ts';
 import { scopeBelongsTo } from '../tmux/pane-process-host.ts';
 

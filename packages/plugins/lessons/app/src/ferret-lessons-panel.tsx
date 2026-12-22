@@ -8,6 +8,7 @@
  */
 
 import { GraduationCap, ScanSearch, X } from 'lucide-react';
+import { useAction } from '@ferretry/app';
 import { useState } from 'react';
 import { Button, Floating } from '@ferretry/app/ui';
 import type { LessonsFerret, LessonsScanScope } from '../../contract/index.ts';
@@ -35,19 +36,11 @@ export function FerretLessonsPanel({
   scanPollMs,
 }: FerretLessonsPanelProps) {
   const lessons = usePassiveLessons(connection);
-  const [note, setNote] = useState<string | null>(null);
+  const toggle = useAction(async (next: boolean) => (await lessons.set(ferretId, next)).note);
+  const note = toggle.error === undefined ? toggle.answer : lessonsErrorMessage(toggle.error);
   const [scanScope, setScanScope] = useState<LessonsScanScope | null>(null);
   const known = lessons.records !== null;
   const on = lessons.passive.has(ferretId);
-
-  const toggle = async (next: boolean) => {
-    setNote(null);
-    try {
-      setNote((await lessons.set(ferretId, next)).note);
-    } catch (reason) {
-      setNote(lessonsErrorMessage(reason));
-    }
-  };
 
   return (
     <div className="flex min-w-0 flex-col gap-2" data-ferret-lessons="">
@@ -58,7 +51,7 @@ export function FerretLessonsPanel({
           aria-checked={on}
           checked={on}
           disabled={!known}
-          onChange={event => void toggle(event.target.checked)}
+          onChange={event => void toggle.run(event.target.checked)}
         />
         <GraduationCap size={15} aria-hidden="true" />
         Passive lessons
@@ -71,7 +64,7 @@ export function FerretLessonsPanel({
         <ScanSearch size={15} aria-hidden="true" />
         Scan this ferret for lessons…
       </Button>
-      {note !== null && (
+      {note !== undefined && (
         <Floating>
           <div
             role="status"
@@ -80,12 +73,7 @@ export function FerretLessonsPanel({
             className="fixed inset-x-4 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-[55] mx-auto flex max-w-[480px] items-center gap-2 rounded-control border border-accent-border bg-surface px-3 py-1 text-ui text-fg shadow-popover"
           >
             <span className="min-w-0 flex-1">{note}</span>
-            <button
-              type="button"
-              className="kt-btn h-11 w-11 shrink-0 p-0"
-              aria-label="Dismiss"
-              onClick={() => setNote(null)}
-            >
+            <button type="button" className="kt-btn h-11 w-11 shrink-0 p-0" aria-label="Dismiss" onClick={toggle.clear}>
               <X size={14} aria-hidden="true" />
             </button>
           </div>

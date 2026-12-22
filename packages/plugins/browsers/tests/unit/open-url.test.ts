@@ -4,7 +4,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { ChildHandle, SpawnOptions } from '@ferretry/kernel/contract';
 import { anonymous, device, type TestHost, testHost } from '@ferretry/kernel/testing';
-import { AUDIT } from '../../contract/index.ts';
+import { AUDIT, OpenUrlViewSchema } from '../../contract/index.ts';
 import daemon, { buildBrowsers } from '../../daemon/index.ts';
 import { KernelDetachedLauncher, OPENER_ENVIRONMENT_NAMES, openerEnvironment } from '../../daemon/open-url/launcher.ts';
 import {
@@ -274,6 +274,14 @@ describe('G27 how often', () => {
     expect(later.opened).toBe(true);
     expect(launcher.launched).toHaveLength(OPEN_URL_LIMIT + 1);
   });
+});
+
+test('the answer to the longest host a link may have is one the app accepts, so it never opens the link twice', async () => {
+  const label = 'a'.repeat(62);
+  const { open } = service(new RecordingLauncher(), 'darwin');
+  const view = await open.open(`https://${[label, label, label, label].join('.')}.co./`);
+  expect(view.host.length).toBeGreaterThan(253);
+  expect(OpenUrlViewSchema.parse(view)).toEqual(view);
 });
 
 describe('G27 what the log keeps', () => {

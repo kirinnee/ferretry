@@ -199,14 +199,6 @@ export default definePlugin({
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
       }),
-      route('GET /v1/ferrets/:ferretId/terminals/:terminalId', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: USE.terminal,
-        noStore: true,
-        audit: SKIP_READ,
-        guard: 'secrets',
-      }),
       route('PATCH /v1/ferrets/:ferretId/terminals/:terminalId', {
         minimum: 'operator',
         caller: 'any',

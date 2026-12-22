@@ -85,7 +85,6 @@ describe('the PATCH route over a door that cannot settle', () => {
       config: () => ({ projects: {} }),
       projects: async () => [{ id: A } as never],
       accounts: async () => [],
-      ferretProjects: async () => [],
     });
     const request = new Request('http://daemon/v1/pulls/watch/x', {
       method: 'PATCH',

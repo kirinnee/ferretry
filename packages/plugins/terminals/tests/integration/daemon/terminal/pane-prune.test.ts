@@ -13,7 +13,7 @@ import {
 } from '../../../../daemon/adapters/terminal/state-surface-events.ts';
 import { endedFerretOf, pruneEndedPanes } from '../../../../daemon/adapters/terminal/prune-ended-panes.ts';
 import { SurfaceControl } from '../../../../daemon/lib/agent-tools/control.ts';
-import { SURFACE_EVENT_TYPES } from '../../../../daemon/lib/protocol/surface-control.ts';
+import { SURFACE_EVENT_TYPES } from '../../../../contract/index.ts';
 import manifest from '../../../../manifest.ts';
 
 const file = manifest.data.state[1] as TerminalsStateFile;

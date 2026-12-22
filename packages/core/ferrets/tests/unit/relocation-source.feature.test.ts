@@ -467,7 +467,6 @@ test('in-process launch and mutation families cannot bypass the fence through th
       'resume',
       'rename',
       'stop',
-      'launchHeld',
       'move',
       'attach',
       'revokeToken',
@@ -482,7 +481,7 @@ test('in-process launch and mutation families cannot bypass the fence through th
     ]),
   );
   const service = fence.guard(fake as unknown as FerretsService);
-  for (const key of ['resume', 'rename', 'stop', 'launchHeld', 'move', 'attach', 'revokeToken'])
+  for (const key of ['resume', 'rename', 'stop', 'move', 'attach', 'revokeToken'])
     await expect(
       (service as unknown as Record<string, (id: FerretId) => Promise<unknown>>)[key]!(id),
     ).rejects.toMatchObject({

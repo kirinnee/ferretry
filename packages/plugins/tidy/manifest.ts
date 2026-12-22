@@ -40,14 +40,6 @@ export default definePlugin({
         audit: AUDIT_SKIP.read,
         guard: GUARD_NONE,
       }),
-      route('POST /v1/tidy/worktrees/:project/remove', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: cap('filesystem', 'configure'),
-        noStore: true,
-        audit: { record: AUDIT_KINDS['worktree.removed'] },
-        guard: GUARD_NONE,
-      }),
       route('POST /v1/tidy/worktrees/:project/clean-merged', {
         minimum: 'operator',
         caller: 'any',
