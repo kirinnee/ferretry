@@ -379,6 +379,8 @@ export const SessionStateSchema = z.object({
   lastDiffAt: InstantSchema.optional(),
   exitCode: z.number().int().optional(),
   reason: z.string().optional(),
+  /** The pane handle a failed stop (`kill_failed`) was made through, so a later stop can stop through it again. */
+  stopHandle: z.string().min(1).optional(),
   health: SessionHealthSchema.optional(),
   promptReady: z.boolean().optional(),
   remoteControlUrl: z.url().optional(),

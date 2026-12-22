@@ -930,7 +930,7 @@ test.each([new Error('runner refused'), 'runner refused'])(
 );
 
 test.each(['gone', 'dead'] as const)(
-  'a watcher that proves the pane %s resolves a failed stop before an explicit stop and resume',
+  'a watcher that proves the pane %s settles the ferret but keeps a failed stop fenced until a stop runs again',
   async observed => {
     const world = await liveSession();
     try {
@@ -940,7 +940,9 @@ test.each(['gone', 'dead'] as const)(
       const handle = world.registry.get(world.id)?.handle as RunnerHandle | undefined;
       if (handle === undefined) throw new Error('the started ferret has no handle');
       const stop = world.runner.stop.bind(world.runner);
+      let stops = 0;
       world.runner.stop = async () => {
+        stops += 1;
         throw new Error('runner refused');
       };
       await expect(world.service.stop(world.id, 'now')).rejects.toThrow('runner refused');
@@ -961,18 +963,27 @@ test.each(['gone', 'dead'] as const)(
             );
       expect(await settle(false)).toBe(false);
       expect(await world.storage.readState(id)).toMatchObject({ status: 'kill_failed' });
+
+      if (observed === 'gone') await stop(handle, 'now', world.id);
+      else world.runner.die(handle, { status: 1 });
+      expect(await settle(true)).toBe(true);
+      expect(world.registry.get(world.id)?.state).toBe('stopped');
+      // A vanished pane proves nothing about the processes it owned: the fence stays and a resume is still refused.
+      expect(await world.storage.readState(id)).toMatchObject({ status: 'kill_failed' });
       expect(await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN })).toMatchObject({
         ok: false,
         error: { code: 'refused' },
       });
       expect(world.runner.starts).toBe(1);
 
-      if (observed === 'gone') await stop(handle, 'now', world.id);
-      else world.runner.die(handle, { status: 1 });
-      expect(await settle(true)).toBe(true);
-      expect(world.registry.get(world.id)?.state).toBe('stopped');
-      expect(await world.storage.readState(id)).toMatchObject({ status: 'stopped' });
+      // A stop of the stopped ferret runs the cleanup again, pane gone or not, and only that lifts the fence.
+      world.runner.stop = async (...args: Parameters<typeof stop>) => {
+        stops += 1;
+        return await stop(...args);
+      };
       await world.service.stop(world.id, 'now');
+      expect(stops).toBe(2);
+      expect(await world.storage.readState(id)).toMatchObject({ status: 'stopped' });
       expect(await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN })).toMatchObject({ ok: true });
       expect(world.runner.starts).toBe(2);
     } finally {
@@ -980,3 +991,20 @@ test.each(['gone', 'dead'] as const)(
     }
   },
 );
+
+test('a stop whose confirmation cannot be written still settles the ferret', async () => {
+  const world = await liveSession();
+  try {
+    await world.start();
+    const port = world.files.port as {
+      recordStop?: (ferret: string, outcome: string, reason: string) => Promise<void>;
+    };
+    port.recordStop = async (_ferret, outcome) => {
+      if (outcome === 'confirmed') throw new Error('state unreadable');
+    };
+    await world.service.stop(world.id, 'now');
+    expect(world.registry.get(world.id)?.state).toBe('stopped');
+  } finally {
+    await world.close();
+  }
+});
