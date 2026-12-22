@@ -214,7 +214,7 @@
   /* On a phone the note is drawn OVER the page just above the actions, never in their height, so a note that appears or goes (a
      failed save, a held Next) moves nothing. */
   .fy-spf__note {
-    background: var(--bg);
+    background: var(--spf-fill, var(--bg));
     bottom: 100%;
     inset-inline: 0;
     padding: 8px 0;

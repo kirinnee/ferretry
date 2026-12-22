@@ -6,7 +6,7 @@ import type { P } from '../../../../daemon/lib/call-meter/rule.ts';
 function machine() {
   const m = {
     t: 1_000_000,
-    procs: [{ pid: 1, start: 5, startMs: 0, ppid: 0, sid: 1, cpu: 0, kids: 0, pages: 1 }] as P[],
+    procs: [{ pid: 1, start: 5, startMs: 0, ppid: 0, sid: 1, cpu: 0, kids: 0, pages: 1, word: 'other' }] as P[],
     cap: false,
     slow: false,
   };
@@ -27,6 +27,7 @@ function machine() {
     cpu,
     kids: 0,
     pages,
+    word: 'other',
   });
   return { m, reads, leader };
 }
@@ -52,6 +53,10 @@ describe('the call meter: what it writes for a call', () => {
     await meter.tick(true);
     const [row] = meter.drain();
     expect(row).toMatchObject({ ferret: 'f', offset: 7, how: 'seen', why: null, peakBytes: 40_960 });
+    expect(row?.tree).toHaveLength(1); // one process: one stack, and all of the number is in it
+    expect(row?.tree?.[0]).toMatchObject({ words: ['other'], cpuMs: row?.cpuMs, peakBytes: 40_960 });
+    expect(row?.tree?.[0]?.seenMs).toBeGreaterThan(15_000);
+    expect(row?.away).toBe(false);
     expect(row?.cpuMs).toBeGreaterThan(15_000);
     expect(row?.cpuMs).toBeLessThanOrEqual(100 * 10 + 24 * 80 * 10);
   });

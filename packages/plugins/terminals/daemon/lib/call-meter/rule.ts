@@ -4,7 +4,9 @@
  * leader between it and the root. A leader belongs to a call only when it is the one clear candidate (else `shared`), and a
  * row is written only when the looks covered most of its run (else `none`). Numbers only: no name, text, path or command.
  */
+import type { CallTreeStack, CallWord } from '../../../contract/call-meter.ts';
 import { PAGE_BYTES, TICK_MS } from './proc.ts';
+import { type Book, foldTree, type Stack, treeOf, YOUNG_MS } from './tree.ts';
 
 export interface P {
   readonly pid: number;
@@ -17,6 +19,8 @@ export interface P {
   readonly kids: number;
   /** Its resident pages. */
   readonly pages: number;
+  /** The program word of its name at this look (from the closed list; never the name). */
+  readonly word: CallWord;
 }
 export interface Look {
   /** Stamped by the reader after the reading. */
@@ -34,6 +38,14 @@ export interface Leader {
   pages: number;
   /** The first look that did not see it. */
   goneAt?: number;
+  /** What the processes under it used, by stack of program words (see tree.ts); their sum is never above `ticks`. */
+  readonly stacks: Map<string, Stack>;
+  /** Ticks held by `stacks` (they only grow). */
+  attributed: number;
+  /** A program that may have worked elsewhere (nix, docker, ssh, aws) ran under it. */
+  away: boolean;
+  /** What the tree counted at the last look (dropped once the leader is gone). */
+  book?: Book;
 }
 /**
  * How a call's command is found. `stamped`: Claude wrote when the command really began (`startedAt`, after hooks, permission and
@@ -52,7 +64,14 @@ export interface Heard {
 }
 export type Verdict =
   | { readonly wait: true }
-  | { readonly how: 'seen'; readonly cpuMs: number; readonly peakBytes: number | null; readonly seenMs: number }
+  | {
+      readonly how: 'seen';
+      readonly cpuMs: number;
+      readonly peakBytes: number | null;
+      readonly seenMs: number;
+      readonly tree: readonly CallTreeStack[];
+      readonly away: boolean;
+    }
   | { readonly how: 'shared'; readonly reason: '2' | '3' | '4' }
   | { readonly how: 'none'; readonly reason: 'short' | '8' };
 
@@ -63,8 +82,6 @@ const START_BEFORE_MS = 50;
 const START_W_MS = 150;
 /** A foreground command must still have been there at a look this far before its call's end. */
 const CLEAR_MS = 500;
-/** A process younger than this at a look still shows its parent's memory (between fork and exec): no memory is taken from it. */
-const YOUNG_MS = 100;
 /** A command that ran longer than this and was not seen is not measured (never "too short"). */
 const SHORT_MS = 3_000;
 const COVER = 0.8;
@@ -86,23 +103,36 @@ export function track(leaders: Map<string, Leader>, look: Look, root: number): v
     }
   }
   for (const top of tops) {
-    let ticks = 0;
     let pages = 0;
     const queue = [top];
     while (queue.length > 0) {
       const p = queue.shift() as P;
-      ticks += p.cpu + p.kids;
       if (look.at - p.startMs >= YOUNG_MS) pages = Math.max(pages, p.pages);
       queue.push(...(kids.get(p.pid) ?? []));
     }
-    const rec = leaders.get(key(top)) ?? { key: key(top), startMs: top.startMs, seenAt: look.at, ticks: 0, pages: 0 };
+    const rec: Leader = leaders.get(key(top)) ?? {
+      key: key(top),
+      startMs: top.startMs,
+      seenAt: look.at,
+      ticks: 0,
+      pages: 0,
+      stacks: new Map(),
+      attributed: 0,
+      away: false,
+    };
+    const living = foldTree(rec, top, look, kids);
     rec.seenAt = look.at;
-    rec.ticks = Math.max(rec.ticks, ticks);
+    // Both are lower bounds of what the command used, so the larger is too; and the stacks can never hold more than the number.
+    rec.ticks = Math.max(rec.ticks, living, rec.attributed);
     rec.pages = Math.max(rec.pages, pages);
     leaders.set(rec.key, rec);
     seen.add(rec.key);
   }
-  for (const rec of leaders.values()) if (!seen.has(rec.key) && rec.goneAt === undefined) rec.goneAt = look.at;
+  for (const rec of leaders.values())
+    if (!seen.has(rec.key) && rec.goneAt === undefined) {
+      rec.goneAt = look.at;
+      rec.book = undefined; // nothing more is counted for a command that is gone
+    }
 }
 
 /** The row of one shell call. `shells` are every shell call heard of this ferret; `looks` the times of its looks. */
@@ -172,5 +202,7 @@ function counted(leader: Leader, until: number): Verdict {
     cpuMs: leader.ticks * TICK_MS,
     peakBytes: leader.pages === 0 ? null : leader.pages * PAGE_BYTES,
     seenMs,
+    tree: treeOf(leader.stacks),
+    away: leader.away,
   };
 }
