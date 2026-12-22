@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { Fold, FoldControls, FoldPage, revealFold, useFoldDrawn, useFoldPage } from '../../../src/ui/fold.tsx';
 import { createFoldStore, forgetFoldStores } from '../../../src/ui/fold-store.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
@@ -364,5 +364,140 @@ describe('a closed line that tells of a problem', () => {
     const fine = must(q('[data-fold="fine"] [data-fold-summary]'), 'plain line');
     expect(fine.className).not.toContain('text-err');
     expect(fine.textContent).toBe('all well');
+  });
+});
+
+const menu = (): (string | null)[] =>
+  [...(view?.container.querySelectorAll('[data-fold-menu] label') ?? [])].map(label => label.textContent);
+const put = (value: unknown): void =>
+  window.localStorage.setItem('fy:app:folds:test-page', JSON.stringify({ format: 1, value }));
+const Named = ({ ids, titles = {} }: { ids: readonly string[]; titles?: Record<string, string> }) => (
+  <FoldPage page="test-page">
+    <FoldControls />
+    {ids.map(id => (
+      <Fold id={id} key={id} title={titles[id] ?? id}>
+        <p data-body={id}>x</p>
+      </Fold>
+    ))}
+  </FoldPage>
+);
+
+describe('the fold part: what nothing else guarded', () => {
+  it('keeps the menu in page order and the tick where it was, through strict mode, a late section, a retitle and a leave', async () => {
+    put({ hidden: ['b'] });
+    view = await mount(
+      <StrictMode>
+        <Named ids={['a', 'c']} />
+      </StrictMode>,
+    );
+    await click('[data-fold-show]');
+    expect(menu()).toEqual(['a', 'c']);
+    await view.render(
+      <StrictMode>
+        <Named ids={['a', 'b', 'c']} />
+      </StrictMode>,
+    );
+    expect(menu()).toEqual(['a', 'b', 'c']);
+    const tick = must(q('[data-fold-tick="b"]'), 'tick');
+    tick.focus();
+    await view.render(
+      <StrictMode>
+        <Named ids={['a', 'b', 'c']} titles={{ b: 'B2' }} />
+      </StrictMode>,
+    );
+    expect(menu()).toEqual(['a', 'B2', 'c']);
+    expect(q('[data-fold-tick="b"]')).toBe(tick);
+    expect(document.activeElement).toBe(tick);
+    await view.render(
+      <StrictMode>
+        <Named ids={['a', 'c']} />
+      </StrictMode>,
+    );
+    expect(menu()).toEqual(['a', 'c']);
+    expect(must(q('[data-fold-show]'), 'show').textContent).toBe('Show or hide');
+  });
+
+  it('shows and opens a hidden section revealed BEFORE its page is on screen', async () => {
+    put({ hidden: ['b'] });
+    revealFold('test-page', 'b');
+    view = await mount(<Named ids={['a', 'b']} />);
+    expect(q('[data-body="b"]')).not.toBeNull();
+  });
+
+  it('draws a section stored open on the very FIRST render of useFoldDrawn, not one render later', async () => {
+    put({ open: ['b'] });
+    const seen: boolean[] = [];
+    const Reader = () => {
+      seen.push(useFoldDrawn('test-page', 'b'));
+      return null;
+    };
+    view = await mount(
+      <>
+        <Reader />
+        <Named ids={['b']} />
+      </>,
+    );
+    expect(seen[0]).toBe(true);
+  });
+
+  it('finds the body only after the render a reveal causes, never in the same handler', async () => {
+    let inHandler: unknown = 'unset';
+    const Jump = () => (
+      <button
+        data-jump=""
+        onClick={() => {
+          revealFold('test-page', 'a');
+          inHandler = document.querySelector('[data-body="a"]');
+        }}
+        type="button"
+      >
+        jump
+      </button>
+    );
+    view = await mount(
+      <>
+        <Jump />
+        <Named ids={['a']} />
+      </>,
+    );
+    await click('[data-jump]');
+    expect(inHandler).toBeNull();
+    expect(q('[data-body="a"]')).not.toBeNull();
+  });
+
+  it('draws the title as an h2 by default and an h3 when the page title is already an h2', async () => {
+    view = await mount(
+      <FoldPage page="test-page">
+        <Fold id="two" title="Two">
+          x
+        </Fold>
+        <Fold id="three" level={3} title="Three">
+          y
+        </Fold>
+      </FoldPage>,
+    );
+    expect(q('[data-fold="two"] h2')?.textContent).toContain('Two');
+    expect(q('[data-fold="two"] h3')).toBeNull();
+    expect(q('[data-fold="three"] h3')?.textContent).toContain('Three');
+    expect(q('[data-fold="three"] h2')).toBeNull();
+  });
+
+  it('keeps the other section in the menu when a section with the SAME id leaves', async () => {
+    const Twice = ({ two }: { two: boolean }) => (
+      <FoldPage page="test-page">
+        <FoldControls />
+        <Fold id="a" title="A">
+          x
+        </Fold>
+        {two ? (
+          <Fold id="a" title="A">
+            y
+          </Fold>
+        ) : null}
+      </FoldPage>
+    );
+    view = await mount(<Twice two />);
+    await view.render(<Twice two={false} />);
+    expect(q('[data-fold-controls]')).not.toBeNull();
   });
 });
