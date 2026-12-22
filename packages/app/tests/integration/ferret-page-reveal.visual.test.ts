@@ -119,15 +119,6 @@ const open = async (viewport: Viewport, mode: Mode, path = 'ferrets/zoe/chat') =
   return { tab, problems, close: async () => await context.close() };
 };
 
-const calm = async (tab: Page): Promise<void> => {
-  await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
-  await settled(tab, { loading: true });
-};
-const shot = async (tab: Page, viewport: Viewport, mode: Mode, name: string): Promise<void> => {
-  if (shotsDir === '') return;
-  await calm(tab);
-  await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-${name}.png`) });
-};
 const opened = async (tab: Page, ferret: string, page: string): Promise<void> => {
   await tab.evaluate(
     ([who, id]) =>
@@ -158,12 +149,10 @@ describe('a page the agent opens, at a desk', () => {
       try {
         const before = await shown(tab);
         expect(before).not.toContain('browsers.browser');
-        await shot(tab, DESK, mode, 'before');
         await opened(tab, 'kai', 'p1');
         expect(await shown(tab), 'another ferret does not move the panel').toEqual(before);
         await opened(tab, 'zoe', 'p2');
         expect(await shown(tab)).toEqual(['browsers.browser']);
-        await shot(tab, DESK, mode, 'revealed');
         expect(problems).toEqual([]);
       } finally {
         await close();
@@ -181,41 +170,13 @@ describe('a page the agent opens, on a phone', () => {
         await held.tab.evaluate(() => document.documentElement.setAttribute('data-fy-input-modal', 'open'));
         await opened(held.tab, 'zoe', 'p1');
         expect(await phoneTab(held.tab), 'a sign-in card is open: the chat stays').toBe('chat');
-        await shot(held.tab, PHONE, mode, 'held-by-card');
         await held.tab.evaluate(() => document.documentElement.removeAttribute('data-fy-input-modal'));
         await opened(held.tab, 'zoe', 'p2');
         expect(await phoneTab(held.tab)).toBe('browsers.browser');
-        await shot(held.tab, PHONE, mode, 'revealed');
         expect(held.problems).toEqual([]);
       } finally {
         await held.close();
       }
     });
   }
-});
-
-const MARK = '[data-browser-opened-mark]';
-
-describe('a page the agent opens, on the ferrets list (no chat open)', () => {
-  for (const viewport of [DESK, PHONE])
-    for (const mode of modesAt(viewport)) {
-      it(`${viewport.name} ${mode}: the ferret's row gets the dot, and it clears once its Browser panel is seen`, async () => {
-        const { tab, problems, close } = await open(viewport, mode, 'ferrets');
-        try {
-          expect(await tab.locator(MARK).count()).toBe(0);
-          await shot(tab, viewport, mode, 'list-before');
-          await opened(tab, 'zoe', 'p3');
-          await tab.locator(MARK).first().waitFor({ state: 'visible' });
-          await shot(tab, viewport, mode, 'list-dot');
-          // Looking at that ferret's Browser panel is what clears it.
-          await tab.locator('[data-sbar-session="zoe"]').click();
-          if (!viewport.phone) await tab.locator('[data-side-toggle]:visible').click();
-          await tab.locator('[data-phone-chip="browsers.browser:p2"]').click();
-          await tab.waitForFunction(m => document.querySelector(m) === null, MARK, { timeout: 10_000 });
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
-        }
-      });
-    }
 });

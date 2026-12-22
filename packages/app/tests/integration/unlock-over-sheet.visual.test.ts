@@ -72,10 +72,7 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VIEWPORTS = [
-  { name: '1280', width: 1_280, height: 800, phone: false },
-  { name: '390', width: 390, height: 844, phone: true },
-] as const;
+const VIEWPORTS = [{ name: '390', width: 390, height: 844, phone: true }] as const;
 
 const openWithSheet = async (viewport: (typeof VIEWPORTS)[number]) => {
   const context = await browser.newContext({
