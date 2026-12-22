@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -65,6 +65,13 @@ const WINDOWS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The sampled cells: one phone-light and one desktop-dark by default, all of them under FY_VISUAL_GRID=full. */
+const CELLS = cells(
+  WINDOWS.flatMap(size => (['light', 'dark'] as const).map(mode => ({ size, mode, width: size.width }))),
+);
+/** The sizes one scheme runs in the sample (and the phone's own scheme). */
+const sizesFor = (mode: 'light' | 'dark') => CELLS.filter(cell => cell.mode === mode).map(cell => cell.size);
+const PHONE_MODES = CELLS.filter(cell => cell.size.phone).map(cell => cell.mode);
 
 const openScene = async (
   size: (typeof WINDOWS)[number],
@@ -104,17 +111,17 @@ const noSideways = async (tab: Page): Promise<void> => {
 
 for (const mode of ['light', 'dark'] as const)
   describe(`one runtime per ready login (${mode})`, () => {
-    for (const size of WINDOWS) {
+    for (const size of sizesFor(mode)) {
       it(`at ${size.name}: New ferret has a runtime chosen already, from four ready logins, and no empty notice`, async () => {
         const { tab, close } = await openScene(size, mode, 'view=new&logins=4');
         try {
           await tab.waitForSelector('[data-chosen-runtime]');
-          await tab.waitForTimeout(500);
+          await settled(tab);
           expect(await tab.locator('[data-new-ferret-no-accounts]').count()).toBe(0);
           expect(await tab.locator('[data-chosen-runtime]').textContent()).toBe('Chosen: atomi');
           await shot(tab, `${size.name}-${mode}-new-ferret`);
           await tab.locator('[aria-labelledby="fy-new-ferret-runtime-label"], #fy-new-ferret-runtime').first().click();
-          await tab.waitForTimeout(300);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-new-ferret-list-open`);
           const text = (await tab.locator('body').textContent()) ?? '';
           for (const name of ['atomi', 'llm1', 'llm2', 'personal']) expect(text).toContain(name);
@@ -128,7 +135,7 @@ for (const mode of ['light', 'dark'] as const)
         const { tab, close } = await openScene(size, mode, 'view=advanced&logins=4&codex=1');
         try {
           await tab.waitForSelector('[data-add-runtime-credential-select]');
-          await tab.waitForTimeout(600);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-advanced`);
           // Login, then the one "More" that holds the new-login block, sign-in and Profile.
           expect(await tab.locator('[data-add-runtime-more]').count()).toBe(1);
@@ -144,11 +151,11 @@ for (const mode of ['light', 'dark'] as const)
           for (const slug of ['ferretry-claude', 'ferretry-codex', 'codex-ferretry-codex', 'claude-ferretry-claude'])
             expect(first).not.toContain(slug);
           await tab.locator('[data-add-runtime-more] summary').click();
-          await tab.waitForTimeout(300);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-advanced-more`);
           expect(await tab.locator('[data-add-runtime-profile-select]').isVisible()).toBe(true);
           await tab.locator('[data-add-runtime-profile-select] [role="combobox"]').click();
-          await tab.waitForTimeout(300);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-advanced-more-profiles`);
           const labels = await tab.locator('[role="option"] [data-label]').allTextContents();
           expect(labels).toContain('Ferretry standard for Claude');
@@ -170,13 +177,13 @@ for (const mode of ['light', 'dark'] as const)
 // O12 S2: a person's own terminal sign-in is named honestly, models read as their catalog says them, and no id is printed.
 for (const mode of ['light', 'dark'] as const)
   describe(`runtime words on a terminal sign-in (${mode})`, () => {
-    for (const size of WINDOWS) {
+    for (const size of sizesFor(mode)) {
       it(`at ${size.name}: the Login picker shows the human name only, and "Starts on" says the catalog's label`, async () => {
         const { tab, close } = await openScene(size, mode, 'view=advanced&logins=2&codex=1&host=1');
         try {
           await tab.waitForSelector('[data-add-runtime-credential-select]');
           await tab.locator('[data-add-runtime-credential-select] [role="combobox"]').click();
-          await tab.waitForTimeout(300);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-s2-login-picker`);
           const list = await tab.locator('[role="listbox"]').innerText();
           expect(list).toContain('Claude · signed in on this machine (atomi)');
@@ -187,7 +194,7 @@ for (const mode of ['light', 'dark'] as const)
             'Uses the sign-in on this machine',
           );
           await tab.locator('[data-add-runtime-more] summary').click();
-          await tab.waitForTimeout(300);
+          await settled(tab);
           expect(await tab.locator('[data-add-runtime-model]').innerText()).toBe('Starts on Opus 5.5');
           await shot(tab, `${size.name}-${mode}-s2-advanced-more`);
           await noSideways(tab);
@@ -204,7 +211,7 @@ for (const mode of ['light', 'dark'] as const)
             .locator('[aria-labelledby="fy-new-ferret-runtime-label"], #fy-new-ferret-runtime')
             .first()
             .click();
-          await picker.tab.waitForTimeout(300);
+          await settled(picker.tab);
           await shot(picker.tab, `${size.name}-${mode}-s2-new-ferret-list`);
           const list = await picker.tab.locator('[role="listbox"]').innerText();
           expect(list).toContain('Opus 5.5');
@@ -218,7 +225,7 @@ for (const mode of ['light', 'dark'] as const)
         const tabView = await openScene(size, mode, 'view=runtimes&logins=1&codex=1&host=1');
         try {
           await tabView.tab.waitForSelector('[data-runtime-details]');
-          await tabView.tab.waitForTimeout(500);
+          await settled(tabView.tab);
           await shot(tabView.tab, `${size.name}-${mode}-s2-runtimes`);
           const text = (await tabView.tab.locator('[data-runtime-details]').allInnerTexts()).join(' ');
           expect(text).toContain('Opus 5.5');
@@ -237,7 +244,7 @@ for (const mode of ['light', 'dark'] as const)
   });
 
 // L84c: the Catalog's "Try again" is a 44px target on a phone-wide window under a mouse too (a status region, not an alert).
-for (const mode of ['light', 'dark'] as const)
+for (const mode of PHONE_MODES)
   it(`at 390 under a mouse (${mode}): a catalog read failure's Try again is at least 44px tall`, async () => {
     const phone = WINDOWS[1];
     const { tab, close } = await openScene(phone, mode, 'view=failed', true);
@@ -255,20 +262,19 @@ for (const mode of ['light', 'dark'] as const)
   });
 
 // L268: an enabled runtime whose login needs sign-in says so in words on its row, not by a hollow ring alone.
-for (const mode of ['light', 'dark'] as const)
-  for (const size of WINDOWS)
-    it(`at ${size.name} (${mode}): a runtime that needs sign-in says so in words on its row`, async () => {
-      const { tab, close } = await openScene(size, mode, 'view=runtimes&logins=1&codex=1&signin=1');
-      try {
-        await tab.waitForSelector('[data-runtime-row="codex-personal"]');
-        await tab.waitForTimeout(400);
-        const row = tab.locator('[data-runtime-row="codex-personal"]');
-        expect((await row.innerText()).replaceAll('\n', ' ')).toContain('Needs sign-in');
-        const readyRow = tab.locator('[data-runtime-row="atomi"]');
-        expect(await readyRow.innerText()).not.toContain('Needs sign-in');
-        await shot(tab, `${size.name}-${mode}-runtime-needs-sign-in`);
-        await noSideways(tab);
-      } finally {
-        await close();
-      }
-    });
+for (const { size, mode } of CELLS)
+  it(`at ${size.name} (${mode}): a runtime that needs sign-in says so in words on its row`, async () => {
+    const { tab, close } = await openScene(size, mode, 'view=runtimes&logins=1&codex=1&signin=1');
+    try {
+      await tab.waitForSelector('[data-runtime-row="codex-personal"]');
+      await settled(tab);
+      const row = tab.locator('[data-runtime-row="codex-personal"]');
+      expect((await row.innerText()).replaceAll('\n', ' ')).toContain('Needs sign-in');
+      const readyRow = tab.locator('[data-runtime-row="atomi"]');
+      expect(await readyRow.innerText()).not.toContain('Needs sign-in');
+      await shot(tab, `${size.name}-${mode}-runtime-needs-sign-in`);
+      await noSideways(tab);
+    } finally {
+      await close();
+    }
+  });

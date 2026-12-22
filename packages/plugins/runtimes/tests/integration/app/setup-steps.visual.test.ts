@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 // The browser's types come from the helper that launches it, so this package declares no browser library of its own.
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
@@ -23,6 +23,10 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The sampled cells: one phone-light and one desktop-dark by default, all of them under FY_VISUAL_GRID=full. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(size => (['light', 'dark'] as const).map(mode => ({ size, mode, width: size.width }))),
+);
 
 let browser: Browser;
 let directory = '';
@@ -143,154 +147,144 @@ const insideScreen = async (tab: Page, selector: string, width: number): Promise
 };
 
 describe('the machine-setup steps', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const) {
-      it(`Copy review: every command and script in full, with its tick (${viewport.name}, ${mode})`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await open(context, 'copy-first', mode);
-        await toCopyReview(tab);
-        const text = await tab.locator('[data-copy-review]').innerText();
-        expect(text).toContain('bash ./guard.sh');
-        expect(text).toContain('echo "guard ran for $1"');
-        expect(text).toContain('node ./notes-server.js --port 4100');
-        expect(text).toContain('AWS_PROFILE');
-        expect(await tab.locator('[data-copy-runnable] input[type="checkbox"]').count()).toBe(2);
-        // The remedy's `secret set` is drawn as code, not as raw backticks.
-        const key = tab.locator('[data-copy-key="NOTES_KEY"]');
-        expect(await key.locator('code').count()).toBe(1);
-        expect(await key.innerText()).not.toContain('`');
-        expect(await tab.locator('[data-copy-item-tick="profile/dev"]').count()).toBe(1);
-        await insideScreen(tab, '[data-copy-review] *', viewport.width);
-        if (viewport.phone) await tapTargetsAreBigEnough(tab);
-        if (shotsDir !== '')
-          await shootWhole(tab, join(shotsDir, `copy-review-${viewport.name}-${mode}.png`), viewport.width);
-        await context.close();
-      }, 60_000);
+  for (const { size: viewport, mode } of CELLS) {
+    it(`Copy review: every command and script in full, with its tick (${viewport.name}, ${mode})`, async () => {
+      const context = await newContext(viewport, mode);
+      const tab = await open(context, 'copy-first', mode);
+      await toCopyReview(tab);
+      const text = await tab.locator('[data-copy-review]').innerText();
+      expect(text).toContain('bash ./guard.sh');
+      expect(text).toContain('echo "guard ran for $1"');
+      expect(text).toContain('node ./notes-server.js --port 4100');
+      expect(text).toContain('AWS_PROFILE');
+      expect(await tab.locator('[data-copy-runnable] input[type="checkbox"]').count()).toBe(2);
+      // The remedy's `secret set` is drawn as code, not as raw backticks.
+      const key = tab.locator('[data-copy-key="NOTES_KEY"]');
+      expect(await key.locator('code').count()).toBe(1);
+      expect(await key.innerText()).not.toContain('`');
+      expect(await tab.locator('[data-copy-item-tick="profile/dev"]').count()).toBe(1);
+      await insideScreen(tab, '[data-copy-review] *', viewport.width);
+      if (viewport.phone) await tapTargetsAreBigEnough(tab);
+      if (shotsDir !== '')
+        await shootWhole(tab, join(shotsDir, `copy-review-${viewport.name}-${mode}.png`), viewport.width);
+      await context.close();
+    }, 60_000);
 
-      it(`Copy, repeat: a both-changed key blocks Preview; Update, Add alongside, Start over and the default runtime (${viewport.name}, ${mode})`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await open(context, 'copy-update', mode);
-        await toCopyReview(tab);
-        // Nothing is ticked for the person: the settings start unticked, and the changed command shows in full.
-        expect(await tab.locator('[data-copy-settings-tick="voice.yaml"]').isChecked()).toBe(false);
-        expect(await tab.locator('[data-copy-review]').innerText()).toContain('--port 4200 --verbose');
-        // A command breaks only at spaces: no word is split across two lines (each is one line tall).
-        for (const word of await tab.locator('[data-copy-command] > span').all())
-          expect((await word.boundingBox())?.height ?? 0).toBeLessThan(24);
-        await tab.locator('[data-copy-settings-tick="voice.yaml"]').check();
-        await tab.locator('[data-copy-undecided]').waitFor();
-        expect(await tab.locator('[data-copy-stage]').isDisabled()).toBe(true);
-        // A blocked Preview reads as unavailable by its dashed outline, unlike the Back button beside it.
-        expect(await tab.locator('[data-copy-stage]').evaluate(el => getComputedStyle(el).borderStyle)).toBe('dashed');
-        expect(await tab.locator('[data-copy-back]').evaluate(el => getComputedStyle(el).borderStyle)).not.toBe(
-          'dashed',
-        );
-        // The both-changed item is what blocks it, and the screen says so beside the disabled button.
-        expect(await tab.locator('[data-copy-undecided]').innerText()).toContain('profile/dev');
-        expect(await tab.locator('[data-copy-undecided]').innerText()).toContain('voice.yaml: engine');
-        await insideScreen(tab, '[data-copy-review] *', viewport.width);
-        if (viewport.phone) await tapTargetsAreBigEnough(tab);
-        if (shotsDir !== '')
-          await shootWhole(tab, join(shotsDir, `copy-blocked-${viewport.name}-${mode}.png`), viewport.width);
-        await tab.locator('[data-setup-choice="replace"]').click();
-        await tab.locator('[data-setup-section="copy-default-runtime"]').waitFor();
-        expect(await tab.locator('[data-setup-section="copy-default-runtime"]').innerText()).not.toContain(
-          'plain-shell',
-        );
-        await insideScreen(tab, '[data-copy-review] *', viewport.width);
-        if (shotsDir !== '')
-          await shootWhole(tab, join(shotsDir, `copy-modes-${viewport.name}-${mode}.png`), viewport.width);
-        await context.close();
-      }, 60_000);
+    it(`Copy, repeat: a both-changed key blocks Preview; Update, Add alongside, Start over and the default runtime (${viewport.name}, ${mode})`, async () => {
+      const context = await newContext(viewport, mode);
+      const tab = await open(context, 'copy-update', mode);
+      await toCopyReview(tab);
+      // Nothing is ticked for the person: the settings start unticked, and the changed command shows in full.
+      expect(await tab.locator('[data-copy-settings-tick="voice.yaml"]').isChecked()).toBe(false);
+      expect(await tab.locator('[data-copy-review]').innerText()).toContain('--port 4200 --verbose');
+      // A command breaks only at spaces: no word is split across two lines (each is one line tall).
+      for (const word of await tab.locator('[data-copy-command] > span').all())
+        expect((await word.boundingBox())?.height ?? 0).toBeLessThan(24);
+      await tab.locator('[data-copy-settings-tick="voice.yaml"]').check();
+      await tab.locator('[data-copy-undecided]').waitFor();
+      expect(await tab.locator('[data-copy-stage]').isDisabled()).toBe(true);
+      // A blocked Preview reads as unavailable by its dashed outline, unlike the Back button beside it.
+      expect(await tab.locator('[data-copy-stage]').evaluate(el => getComputedStyle(el).borderStyle)).toBe('dashed');
+      expect(await tab.locator('[data-copy-back]').evaluate(el => getComputedStyle(el).borderStyle)).not.toBe('dashed');
+      // The both-changed item is what blocks it, and the screen says so beside the disabled button.
+      expect(await tab.locator('[data-copy-undecided]').innerText()).toContain('profile/dev');
+      expect(await tab.locator('[data-copy-undecided]').innerText()).toContain('voice.yaml: engine');
+      await insideScreen(tab, '[data-copy-review] *', viewport.width);
+      if (viewport.phone) await tapTargetsAreBigEnough(tab);
+      if (shotsDir !== '')
+        await shootWhole(tab, join(shotsDir, `copy-blocked-${viewport.name}-${mode}.png`), viewport.width);
+      await tab.locator('[data-setup-choice="replace"]').click();
+      await tab.locator('[data-setup-section="copy-default-runtime"]').waitFor();
+      expect(await tab.locator('[data-setup-section="copy-default-runtime"]').innerText()).not.toContain('plain-shell');
+      await insideScreen(tab, '[data-copy-review] *', viewport.width);
+      if (shotsDir !== '')
+        await shootWhole(tab, join(shotsDir, `copy-modes-${viewport.name}-${mode}.png`), viewport.width);
+      await context.close();
+    }, 60_000);
 
-      it(`Copy, done: what was NOT brought, the sign-in and the key to add (${viewport.name}, ${mode})`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await open(context, 'copy-done', mode);
-        await toCopyReview(tab);
-        // Leave both settings documents out: Done must say they were not copied.
-        await tab.locator('[data-copy-settings-tick="warden.yaml"]').uncheck();
-        await tab.locator('[data-copy-settings-tick="voice.yaml"]').uncheck();
-        await tab.locator('[data-copy-stage]').click();
-        await tab.waitForSelector('[data-copy-confirm]');
-        expect(await tab.locator('[data-copy-description]').innerText()).toContain('bash ./guard.sh');
-        await tab.locator('[data-change-submit]').click();
-        await tab.waitForSelector('[data-copy-done]');
-        const done = await tab.locator('[data-copy-done]').innerText();
-        expect(done).toContain('Copied 4 items from work-mac.');
-        expect(await tab.locator('[data-setup-note="copy-not-written"]').innerText()).toContain('Warden');
-        expect(await tab.locator('[data-setup-note="copy-sign-ins"]').innerText()).toContain('bedrock');
-        expect(await tab.locator('[data-setup-note="copy-missing-keys"]').innerText()).toContain('NOTES_KEY');
-        await insideScreen(tab, '[data-copy-done] *', viewport.width);
-        if (shotsDir !== '')
-          await shootWhole(tab, join(shotsDir, `copy-done-${viewport.name}-${mode}.png`), viewport.width);
-        await context.close();
-      }, 60_000);
+    it(`Copy, done: what was NOT brought, the sign-in and the key to add (${viewport.name}, ${mode})`, async () => {
+      const context = await newContext(viewport, mode);
+      const tab = await open(context, 'copy-done', mode);
+      await toCopyReview(tab);
+      // Leave both settings documents out: Done must say they were not copied.
+      await tab.locator('[data-copy-settings-tick="warden.yaml"]').uncheck();
+      await tab.locator('[data-copy-settings-tick="voice.yaml"]').uncheck();
+      await tab.locator('[data-copy-stage]').click();
+      await tab.waitForSelector('[data-copy-confirm]');
+      expect(await tab.locator('[data-copy-description]').innerText()).toContain('bash ./guard.sh');
+      await tab.locator('[data-change-submit]').click();
+      await tab.waitForSelector('[data-copy-done]');
+      const done = await tab.locator('[data-copy-done]').innerText();
+      expect(done).toContain('Copied 4 items from work-mac.');
+      expect(await tab.locator('[data-setup-note="copy-not-written"]').innerText()).toContain('Warden');
+      expect(await tab.locator('[data-setup-note="copy-sign-ins"]').innerText()).toContain('bedrock');
+      expect(await tab.locator('[data-setup-note="copy-missing-keys"]').innerText()).toContain('NOTES_KEY');
+      await insideScreen(tab, '[data-copy-done] *', viewport.width);
+      if (shotsDir !== '')
+        await shootWhole(tab, join(shotsDir, `copy-done-${viewport.name}-${mode}.png`), viewport.width);
+      await context.close();
+    }, 60_000);
 
-      it(`Export settings: the listing, one file left out, no secret (${viewport.name}, ${mode})`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await open(context, 'export', mode);
-        await tab.locator('[data-export-run]').click();
-        await tab.waitForSelector('[data-setup-section="export-manifest"]');
-        // The listing keeps each name whole and scrolls INSIDE its own block: a file name is never broken across lines,
-        // and the page itself does not scroll sideways.
-        const listing = tab.locator('[data-setup-section="export-manifest"] pre');
-        expect(await listing.evaluate(element => getComputedStyle(element).whiteSpace)).toBe('pre');
-        expect(await listing.evaluate(element => getComputedStyle(element).overflowX)).toBe('auto');
-        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        expect(await listing.innerText()).toContain('ferretry-settings-studio-mac-2026-11-14.zip');
-        // The comment under the listing wraps like any sentence: it is never cut at the block's edge.
-        const note = tab.locator('[data-export-note]');
-        expect(await note.innerText()).toContain('secrets: none');
-        expect(await note.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-        expect(await tab.locator('[data-setup-section="export-manifest"]').innerText()).toContain('config/warden.yaml');
-        expect(await tab.locator('[data-setup-section="export-manifest"]').innerText()).not.toContain(
-          'logins/work.yaml',
-        );
-        await tab.waitForSelector('[data-export-left-out], [data-setup-note="export-left-out"]');
-        await insideScreen(tab, '[data-export-settings] *', viewport.width);
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `export-settings-${viewport.name}-${mode}.png`) });
-        await context.close();
-      }, 60_000);
-    }
+    it(`Export settings: the listing, one file left out, no secret (${viewport.name}, ${mode})`, async () => {
+      const context = await newContext(viewport, mode);
+      const tab = await open(context, 'export', mode);
+      await tab.locator('[data-export-run]').click();
+      await tab.waitForSelector('[data-setup-section="export-manifest"]');
+      // The listing keeps each name whole and scrolls INSIDE its own block: a file name is never broken across lines,
+      // and the page itself does not scroll sideways.
+      const listing = tab.locator('[data-setup-section="export-manifest"] pre');
+      expect(await listing.evaluate(element => getComputedStyle(element).whiteSpace)).toBe('pre');
+      expect(await listing.evaluate(element => getComputedStyle(element).overflowX)).toBe('auto');
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(await listing.innerText()).toContain('ferretry-settings-studio-mac-2026-11-14.zip');
+      // The comment under the listing wraps like any sentence: it is never cut at the block's edge.
+      const note = tab.locator('[data-export-note]');
+      expect(await note.innerText()).toContain('secrets: none');
+      expect(await note.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      expect(await tab.locator('[data-setup-section="export-manifest"]').innerText()).toContain('config/warden.yaml');
+      expect(await tab.locator('[data-setup-section="export-manifest"]').innerText()).not.toContain('logins/work.yaml');
+      await tab.waitForSelector('[data-export-left-out], [data-setup-note="export-left-out"]');
+      await insideScreen(tab, '[data-export-settings] *', viewport.width);
+      if (shotsDir !== '')
+        await tab.screenshot({ path: join(shotsDir, `export-settings-${viewport.name}-${mode}.png`) });
+      await context.close();
+    }, 60_000);
+  }
 });
 
 describe('C59 follow-up: the copy review reads as one column', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      for (const view of ['copy-first', 'copy-update'] as const)
-        it(`every choice card spans the review column, like the cards above it (${view}, ${viewport.name}, ${mode})`, async () => {
-          const context = await newContext(viewport, mode);
-          const tab = await open(context, view, mode);
-          await toCopyReview(tab);
-          const facts = await tab.evaluate(() => {
-            const box = (element: Element) => {
-              const r = element.getBoundingClientRect();
-              return { left: r.left, right: r.right, w: r.width };
-            };
-            const column = box(document.querySelector('[data-copy-review]') as Element);
-            const choices = [...document.querySelectorAll('[data-copy-review] [data-setup-choice]')].map(box);
-            // The review's own cards (notes and item rows) are the reference edge a choice card must match.
-            const notes = [...document.querySelectorAll('[data-copy-review] [data-setup-note]')].map(box);
-            return { column, choices, notes };
-          });
-          expect(facts.choices.length, 'the review offers choice cards').toBeGreaterThan(0);
-          if (viewport.phone) {
-            for (const choice of facts.choices) {
-              expect(Math.abs(choice.left - facts.column.left), 'starts at the column edge').toBeLessThanOrEqual(1);
-              expect(Math.abs(choice.right - facts.column.right), 'reaches the column edge').toBeLessThanOrEqual(1);
-            }
-            for (const note of facts.notes)
-              for (const choice of facts.choices)
-                expect(Math.abs(note.right - choice.right), 'same right edge as the review cards').toBeLessThanOrEqual(
-                  1,
-                );
-          } else {
-            for (const choice of facts.choices)
-              expect(choice.w, 'desktop keeps the compact card').toBeLessThanOrEqual(321);
+  for (const { size: viewport, mode } of CELLS)
+    for (const view of ['copy-first', 'copy-update'] as const)
+      it(`every choice card spans the review column, like the cards above it (${view}, ${viewport.name}, ${mode})`, async () => {
+        const context = await newContext(viewport, mode);
+        const tab = await open(context, view, mode);
+        await toCopyReview(tab);
+        const facts = await tab.evaluate(() => {
+          const box = (element: Element) => {
+            const r = element.getBoundingClientRect();
+            return { left: r.left, right: r.right, w: r.width };
+          };
+          const column = box(document.querySelector('[data-copy-review]') as Element);
+          const choices = [...document.querySelectorAll('[data-copy-review] [data-setup-choice]')].map(box);
+          // The review's own cards (notes and item rows) are the reference edge a choice card must match.
+          const notes = [...document.querySelectorAll('[data-copy-review] [data-setup-note]')].map(box);
+          return { column, choices, notes };
+        });
+        expect(facts.choices.length, 'the review offers choice cards').toBeGreaterThan(0);
+        if (viewport.phone) {
+          for (const choice of facts.choices) {
+            expect(Math.abs(choice.left - facts.column.left), 'starts at the column edge').toBeLessThanOrEqual(1);
+            expect(Math.abs(choice.right - facts.column.right), 'reaches the column edge').toBeLessThanOrEqual(1);
           }
-          if (shotsDir !== '')
-            await shootWhole(tab, join(shotsDir, `copy-choices-${view}-${viewport.name}-${mode}.png`), viewport.width);
-          await context.close();
-        }, 60_000);
+          for (const note of facts.notes)
+            for (const choice of facts.choices)
+              expect(Math.abs(note.right - choice.right), 'same right edge as the review cards').toBeLessThanOrEqual(1);
+        } else {
+          for (const choice of facts.choices)
+            expect(choice.w, 'desktop keeps the compact card').toBeLessThanOrEqual(321);
+        }
+        if (shotsDir !== '')
+          await shootWhole(tab, join(shotsDir, `copy-choices-${view}-${viewport.name}-${mode}.png`), viewport.width);
+        await context.close();
+      }, 60_000);
 });

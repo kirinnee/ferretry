@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -68,6 +68,12 @@ const WINDOWS = [
   { name: '1440x900', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The sampled cells: one phone-light and one desktop-dark by default, all of them under FY_VISUAL_GRID=full. */
+const CELLS = cells(
+  WINDOWS.flatMap(size => (['light', 'dark'] as const).map(mode => ({ size, mode, width: size.width }))),
+);
+/** The sizes one scheme runs in the sample (and the phone's own scheme). */
+const sizesFor = (mode: 'light' | 'dark') => CELLS.filter(cell => cell.mode === mode).map(cell => cell.size);
 
 const open = async (size: (typeof WINDOWS)[number], mode: 'light' | 'dark', extra = '') => {
   const context = await browser.newContext({
@@ -121,11 +127,11 @@ const rest = async (tab: Page) =>
 
 for (const mode of ['light', 'dark'] as const)
   describe(`the runtime picker in the composer row (${mode})`, () => {
-    for (const size of WINDOWS) {
+    for (const size of sizesFor(mode)) {
       it(`at ${size.name}: three readouts on one line at rest — the box keeps the row, Send is inside, nothing is asked or said`, async () => {
         const { tab, close } = await open(size, mode, '&discovery=0');
         try {
-          await tab.waitForTimeout(300);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-rest`);
           const seen = await rest(tab);
           expect(seen.formHeight, 'one compact block, not a column taller than the window').toBeLessThan(140);
@@ -150,7 +156,7 @@ for (const mode of ['light', 'dark'] as const)
             await tab.click(`[data-runtime-chip="${which}"]`);
             await tab.waitForSelector('[data-runtime-popover] [role="menu"]');
             await tab.waitForSelector('[data-runtime-popover] [role="menuitemradio"]');
-            await tab.waitForTimeout(size.phone ? 450 : 150);
+            await settled(tab);
             await shot(tab, `${size.name}-${mode}-open-${which}`);
             const focused = await tab.evaluate(
               () => document.activeElement?.closest('[data-runtime-list]')?.getAttribute('data-runtime-list') ?? null,
@@ -243,7 +249,7 @@ for (const mode of ['light', 'dark'] as const)
       }
     });
 
-    for (const size of WINDOWS)
+    for (const size of sizesFor(mode))
       it(`at ${size.name}: puts focus on the popover itself when the model has no fast mode, and Escape still returns it to the chip`, async () => {
         const { tab, close } = await open(size, mode, '&model=claude-sonnet-5-5');
         try {
@@ -252,7 +258,7 @@ for (const mode of ['light', 'dark'] as const)
           await tab.waitForFunction(() =>
             document.querySelector('[data-runtime-list="speed"]')?.textContent?.includes('no fast mode'),
           );
-          await tab.waitForTimeout(150);
+          await settled(tab);
           expect(
             await tab.evaluate(
               () => document.querySelectorAll('[data-runtime-list="speed"] [role="menuitemradio"]').length,
@@ -268,13 +274,13 @@ for (const mode of ['light', 'dark'] as const)
         }
       });
 
-    for (const size of WINDOWS)
+    for (const size of sizesFor(mode))
       it(`at ${size.name}: with the model list unreadable Fast is drawn disabled with its reason, and Normal stays choosable`, async () => {
         const { tab, close } = await open(size, mode, '&discovery=0');
         try {
           await tab.click('[data-runtime-chip="speed"]');
           await tab.waitForSelector('[data-runtime-list="speed"] [role="menuitemradio"]');
-          await tab.waitForTimeout(150);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-fast-unconfirmed`);
           const items = await tab.evaluate(() =>
             [...document.querySelectorAll<HTMLButtonElement>('[data-runtime-list="speed"] [role="menuitemradio"]')].map(
@@ -294,7 +300,7 @@ for (const mode of ['light', 'dark'] as const)
 
     // The provider served a different model than the ferret asked for: the bar names what was SERVED, and the tooltip
     // says both plainly.
-    for (const size of WINDOWS)
+    for (const size of sizesFor(mode))
       it(`at ${size.name}: a ferret that asked for Sonnet and was served Opus names Opus and says both in the tooltip`, async () => {
         const { tab, close } = await open(size, mode, '&model=claude-sonnet-5-5&observed=claude-opus-5-5');
         try {
@@ -312,7 +318,7 @@ for (const mode of ['light', 'dark'] as const)
 
     // L226 + L247a + L279 (end-list B4): an UNPINNED ferret (no launch model) the harness reports running Opus. The bar names
     // that model, the model list ticks it, and Fast is offered exactly as chat decides — all from the one observed model.
-    for (const size of WINDOWS)
+    for (const size of sizesFor(mode))
       it(`at ${size.name}: an unpinned ferret the harness reports on Opus names it, ticks it, and offers Fast`, async () => {
         const { tab, close } = await open(size, mode, '&model=none&observed=claude-opus-5-5');
         try {
@@ -332,7 +338,7 @@ for (const mode of ['light', 'dark'] as const)
           ).toContain('claude-opus-5-5');
           await tab.click('[data-runtime-chip="model"]');
           await tab.waitForSelector('[data-runtime-list="model"] [role="menuitemradio"]');
-          await tab.waitForTimeout(450);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-observed-model`);
           const ticked = await tab.evaluate(() =>
             [...document.querySelectorAll('[data-runtime-list="model"] [role="menuitemradio"]')]
@@ -400,13 +406,13 @@ for (const mode of ['light', 'dark'] as const)
     });
 
     // E47b: a phone gets a bottom sheet (v4's shape), a wider window keeps the popover.
-    for (const size of WINDOWS)
+    for (const size of sizesFor(mode))
       it(`at ${size.name}: opens ${size.phone ? 'a bottom sheet' : 'the popover'}, with all three lists`, async () => {
         const { tab, close } = await open(size, mode);
         try {
           await tab.click('[data-runtime-chip="model"]');
           await tab.waitForSelector('[data-runtime-popover] [role="menuitemradio"]');
-          await tab.waitForTimeout(400);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-presentation`);
           const seen = await tab.evaluate(() => {
             const sheet = document.querySelector('[data-bottom-sheet] [role="dialog"]')?.getBoundingClientRect();
@@ -437,12 +443,12 @@ for (const mode of ['light', 'dark'] as const)
       });
 
     it('a runtime the roster no longer has is said plainly in the popover, wholly inside the window', async () => {
-      for (const size of [WINDOWS[0], WINDOWS[2]]) {
+      for (const size of [WINDOWS[0], WINDOWS[2]].filter(candidate => sizesFor(mode).includes(candidate))) {
         const { tab, close } = await open(size, mode, '&gone=1');
         try {
           await tab.click('[data-runtime-chip="model"]');
           await tab.waitForSelector('[data-runtime-runs-on="gone"]');
-          await tab.waitForTimeout(size.phone ? 450 : 150);
+          await settled(tab);
           await shot(tab, `${size.name}-${mode}-gone-runtime`);
           const seen = await tab.evaluate(() => {
             const line = document.querySelector('[data-runtime-runs-on="gone"]');

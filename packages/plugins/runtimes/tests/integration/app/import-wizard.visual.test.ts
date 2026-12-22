@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 type BrowserContext = Awaited<ReturnType<Browser['newContext']>>;
@@ -22,6 +22,10 @@ const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The sampled cells: one phone-light and one desktop-dark by default, all of them under FY_VISUAL_GRID=full. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(size => (['light', 'dark'] as const).map(mode => ({ size, mode, width: size.width }))),
+);
 
 let browser: Browser;
 let directory = '';
@@ -235,24 +239,23 @@ const CASES: readonly Case[] = [
 ];
 
 describe('the import wizard', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      for (const scene of CASES) {
-        it(`${scene.name} (${viewport.name}, ${mode})`, async () => {
-          const context = await newContext(viewport, mode);
-          try {
-            const tab = await open(context, scene.view, mode);
-            await scene.prepare?.(tab);
-            const body = (await tab.locator('[data-import-wizard]').textContent()) ?? '';
-            for (const words of scene.expectText) expect(body).toContain(words);
-            for (const words of scene.expectNo ?? []) expect(body).not.toContain(words);
-            await fits(tab, viewport.width);
-            if (viewport.phone) await targetsAreBigEnough(tab);
-            if (shotsDir !== '')
-              await shootWhole(tab, join(shotsDir, `${scene.name}-${viewport.name}-${mode}.png`), viewport.width);
-          } finally {
-            await context.close();
-          }
-        }, 60_000);
-      }
+  for (const { size: viewport, mode } of CELLS)
+    for (const scene of CASES) {
+      it(`${scene.name} (${viewport.name}, ${mode})`, async () => {
+        const context = await newContext(viewport, mode);
+        try {
+          const tab = await open(context, scene.view, mode);
+          await scene.prepare?.(tab);
+          const body = (await tab.locator('[data-import-wizard]').textContent()) ?? '';
+          for (const words of scene.expectText) expect(body).toContain(words);
+          for (const words of scene.expectNo ?? []) expect(body).not.toContain(words);
+          await fits(tab, viewport.width);
+          if (viewport.phone) await targetsAreBigEnough(tab);
+          if (shotsDir !== '')
+            await shootWhole(tab, join(shotsDir, `${scene.name}-${viewport.name}-${mode}.png`), viewport.width);
+        } finally {
+          await context.close();
+        }
+      }, 60_000);
+    }
 });
