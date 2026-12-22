@@ -72,6 +72,13 @@ describe('reading a ferret as a signal target', () => {
     expect((await new FerretSignalRepository(host).read(ID))?.finishedAt).toBe(AT);
   });
 
+  test('carries the durable end cause so a completion retry cannot certify an owner stop', async () => {
+    for (const kind of ['completed', 'stopped'] as const) {
+      const { host } = hostOf({ record: { state: 'stopped', cause: { kind } } });
+      expect((await new FerretSignalRepository(host).read(ID))?.endCause).toBe(kind);
+    }
+  });
+
   test('reads each ferret state in the status words the domain reasons in', async () => {
     const statusOf = async (script: Script) => (await new FerretSignalRepository(hostOf(script).host).read(ID))?.status;
     expect(await statusOf({ record: { state: 'stopped' }, waiting: { since: AT } })).toBe('stopped');

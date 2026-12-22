@@ -1,3 +1,4 @@
+import type { FerretEndCause } from '../../../../contract/ids.ts';
 import { SessionStatusSchema, type SessionHealth, type SessionStatus } from '../../protocol/session.ts';
 import type { SessionId } from '../../session-id.ts';
 
@@ -67,6 +68,8 @@ export interface SignalTarget {
   readonly turn: number;
   /** Durable completion for this launch; a stopped pane alone is not a recorded completion. */
   readonly finishedAt?: string | undefined;
+  /** The durable end cause of this launch: only `completed` permits an interrupted done to finish recording. */
+  readonly endCause?: FerretEndCause['kind'] | undefined;
   readonly teammate?: string | undefined;
   readonly waiting?: DeclaredWait | undefined;
   readonly working?: DeclaredWork | undefined;

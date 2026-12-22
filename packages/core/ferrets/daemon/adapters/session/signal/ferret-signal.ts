@@ -96,6 +96,7 @@ export class FerretSignalRepository implements SignalRepository {
       turn: 0,
       teammate: record.name,
       ...(finishedAt === undefined ? {} : { finishedAt }),
+      ...(record.cause === undefined ? {} : { endCause: record.cause.kind }),
       ...(waiting === undefined ? {} : { waiting: declared(waiting) }),
       ...(working === undefined ? {} : { working: declaredWork(working) }),
       ...(credit === undefined ? {} : { waitingCreditSeconds: credit }),

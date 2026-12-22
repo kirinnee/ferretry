@@ -190,11 +190,32 @@ describe('a session signalling that it is done', () => {
     should(repository.events).deepEqual(['session.completed']);
   });
 
-  it('should finish a stopped pane with no durable completion', async () => {
-    const { service, completed, repository } = parts(target({ status: 'stopped' }));
+  it('should finish a stopped pane whose durable end cause is its interrupted completion', async () => {
+    const { service, completed, repository } = parts(target({ status: 'stopped', endCause: 'completed' }));
     await service.signal({ id: ID, kind: 'done', message: 'retried' });
     should(repository.events).deepEqual(['session.completed']);
     should(completed).deepEqual([{ id: ID, message: 'retried' }]);
+  });
+
+  for (const endCause of [undefined, 'stopped', 'terminal_gone'] as const)
+    it(`should ignore a late done after an independent stop (${String(endCause)})`, async () => {
+      const { service, completed, repository, artifacts, terminal } = parts(target({ status: 'stopped', endCause }));
+      await service.signal({ id: ID, kind: 'done' });
+      should(completed).be.empty();
+      should(repository.transitions).be.empty();
+      should(artifacts.calls).be.empty();
+      should(terminal.calls).be.empty();
+    });
+
+  it('should preserve an independent stop that lands while completion evidence is being written', async () => {
+    const { service, completed, repository, terminal } = parts();
+    terminal.stop = async () => {
+      await repository.transition(ID, { event: 'session.waiting_cleared', status: 'stopped' });
+    };
+    await service.signal({ id: ID, kind: 'done' });
+    should(completed).be.empty();
+    should(repository.events).deepEqual(['session.waiting_cleared']);
+    should((await repository.read())?.finishedAt).be.undefined();
   });
 
   for (const status of ['stopped', 'completed'] as const)

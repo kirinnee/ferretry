@@ -171,15 +171,19 @@ export class SessionSignalService {
   /**
    * Retires a finished session: evidence first, then the pane, then the verdict.
    *
-   * Only a DURABLE COMPLETION for this launch is a replay: a pane may already have stopped before the completion write
-   * failed. A retry must finish that write and tell its observers once. A new launch clears the completion it reads.
+   * A durable completion is a replay. A stopped launch may finish an interrupted write only when its durable end cause
+   * is `completed`: an owner's stop or another verdict must never be certified by a late done.
    */
   private async complete(target: SignalTarget, message: string | undefined): Promise<SignalTarget> {
     if (target.finishedAt !== undefined) return target;
+    if (PROTECTED_SIGNAL_STATUSES.has(target.status) && target.endCause !== 'completed') return target;
     await this.ports.artifacts.writeSummary(target.id, message);
     await this.ports.artifacts.markDone(target.id, target.turn);
     await this.ports.terminal.snapshot(target.id);
     await this.ports.terminal.stop(target.id, 'completion');
+    // The owner may have stopped it after the first read. Ferrets preserves that independent end cause.
+    const stopped = await this.require(target.id);
+    if (PROTECTED_SIGNAL_STATUSES.has(stopped.status) && stopped.endCause !== 'completed') return stopped;
     const done = await this.ports.repository.transition(target.id, {
       event: 'session.completed',
       status: 'completed',

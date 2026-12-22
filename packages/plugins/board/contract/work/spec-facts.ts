@@ -114,7 +114,10 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
       const marker = (step[1] ?? '').length + (step[2] ?? '').length;
       // Padding tabs advance from the marker's column, not from column zero (CommonMark's four-column stops).
       const padding = indentOf(' '.repeat(marker) + (step[3] ?? '')) - marker;
-      const content = marker + Math.min(padding, CODE_INDENT);
+      // More than four expanded padding columns makes the item's words an indented code block.
+      // Nothing in that item, including a following Undo label, can certify a reversible step.
+      if (padding > CODE_INDENT) unreadable = true;
+      const content = marker + padding;
       steps.push({ content, lines: [line.text], undos: [], checks: 0 });
     } else if (current === undefined || label === null) unreadable = true;
     else if (
