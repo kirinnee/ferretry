@@ -26,7 +26,7 @@ export const limitLiftsAt = (quota: NonNullable<AccountPickerOption['quota']>): 
  * How long a usage reading may be and still block a tile: 15 minutes, which is three missed collections of the daemon's own
  * 5-minute refresh. Older than that it is a guess about a login that may have been signed in or reset since.
  */
-export const USAGE_FRESH_MS = 15 * 60_000;
+const USAGE_FRESH_MS = 15 * 60_000;
 
 /** Whether a reading collected at `at` (epoch ms; `null` when unknown, stale, failed or Usage is off) is fresh enough to block. */
 export const usageIsFresh = (at: number | null, now: number): boolean => at !== null && now - at <= USAGE_FRESH_MS;

@@ -3,7 +3,7 @@ import { FerretField } from './ferret-field.tsx';
 
 const REMOTE_CONTROL_ID = 'fy-new-ferret-remote-control';
 const REMOTE_CONTROL_REASON_ID = 'fy-new-ferret-remote-control-reason';
-export const TITLE_FIELD_ID = 'fy-new-ferret-title';
+const TITLE_FIELD_ID = 'fy-new-ferret-title';
 
 export interface MoreOptionsProps {
   readonly title: string;
