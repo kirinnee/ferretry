@@ -3959,11 +3959,7 @@ lookup, immediately before spawn. A synchronous final check makes a revoke or fe
 check already in flight. A new approval does not revive that old use. Revocation prevents a pending authenticated
 step from starting; it cannot undo a request already sent or remove a token from an already running npm process.
 The current run finishes or times out; rotate the registry token to invalidate a credential already delivered.
-There is no outstanding Docker helper authority: Docker runs never start.
-
-**Docker is not supported yet.** Every `fy account run docker` request refuses before account selection, token access
-or spawn. Use your own signed-in Docker client in an owner terminal. No registry credential route, retrieval verb,
-nonce or credential-helper script is installed. This also refuses every Engine/context/config override spelling.
+Docker uses the same authority and revocation through a different delivery: [the docker section below](#docker-push-and-pull-through-the-attested-credential-helper-w3-3a2-accounts).
 
 **Audit.** One `agent.tool` record per attempted authenticated run: ferret, account id, tool, registry and outcome.
 No token, child environment or internal exception is included.
@@ -3972,9 +3968,55 @@ No token, child environment or internal exception is included.
 
 - The preload guards the Node `http`/`https` request layer used by the installed npm transport. If npm moves to another
   transport, that new layer needs its own enforced boundary and installed-CLI proof before credential use is supported.
-- **docker credential helper: needs a peer-attested helper channel**. A readable environment nonce and a live Docker PID
-  do not authenticate its helper. Before enabling Docker, bind delivery to the exact helper process on a daemon-owned
-  private channel; pin an owner-approved local Engine with a command/option allowlist; check scope and revocation again
-  before delivery; prove the installed helper, Docker Hub's canonical key and saved credential types with a real client.
 - A same-user process can inspect the running npm child's environment, as the general use boundary already declares.
   Masking does not protect against transformed output or an approved program deliberately exfiltrating a credential.
+
+## docker: push and pull through the attested credential helper (W3-3a2: `accounts`)
+
+**What works.** `fy account run docker -- push <image>` and `fy account run docker -- pull <image>` (with `--quiet`, and
+`--platform os/arch` for a pull). The account is chosen and approved exactly as for npm (an **API key** account whose
+credential-destination domain matches the registry, Docker Hub by default as `index.docker.io`; the image reference
+must name that registry, and a Docker Hub reference with no host is Docker Hub). The account also holds the **username**
+Docker sends with the token. Every other command or spelling is refused by never being listed: `login`, `logout`, `run`, plugin
+commands (`buildx`, `compose`), `--all-tags`, and every host, context, config and TLS option.
+
+**How the token reaches Docker without being in its environment.** Docker starts in a private run folder with `PATH` set to
+that folder's `bin/` alone, `DOCKER_CONFIG` set to a config holding exactly one entry, `credHelpers` naming the product
+client (`docker-credential-<client>`, a link to the bound client in `bin/`) for that one registry — no `auths`, no
+`credsStore`, no `currentContext`, no `proxies` — and `DOCKER_HOST` set to the local Engine socket
+(`unix:///var/run/docker.sock`, never a TCP, SSH or context address). The only variable naming the daemon is
+`FY_HELPER_SOCKET`, the path of a `0600` socket in that folder. When Docker needs a credential it runs the helper, which
+connects to that socket; the daemon gives the credential to **that peer only**, over [the kernel's helper
+channel](#the-helper-channel-a-one-shot-socket-the-kernel-checks-the-peer-of) (peer uid, a direct child of the exact
+Docker the daemon started, running the bound client, no loader variable, `get` for the approved registry, at most four
+deliveries). Docker's output is masked for the token even though it is in no variable. The config file is read back right
+before spawn and again before each delivery; one that is not byte-for-byte the one written withholds the credential.
+
+**Revocation.** The approval is checked after program lookup, after the channel opens, right before spawn (synchronously, so
+a revoke or ferret stop wins) and at each delivery; a delivery after a revoke is "not found" to Docker and the run fails
+with a credential error. A connection the channel refused (a sibling process, a swapped helper link, a reused pid) gets
+nothing and is recorded by reason code only.
+
+**Audit.** One `agent.tool` record per run, as for npm, plus `deliveries` (a count) and, when any connection was refused, the
+comma-joined reason codes. Never a token, a username or an environment.
+
+**Declared gaps.**
+
+- **Same-user ptrace / memory read.** On Linux with Yama `ptrace_scope=1` (this box: `1`) an unrelated same-user
+  process cannot attach to docker or the helper. With `ptrace_scope=0`, or on macOS for non-hardened binaries, it can
+  read the token from the helper's or docker's memory. Not fixable from user space; same class as npm's readable child env.
+- **docker CLI memory and the Engine.** docker holds the token in memory and sends it to `dockerd`. The channel protects
+  the **delivery**, not what docker or the Engine do with it.
+- **Run-folder tampering short of exe swap** (e.g. a different `config.json` that turns on a second helper, or
+  `credsStore`). Mitigated by writing config through the kernel fence and re-reading/hashing it right before spawn and
+  again at delivery; a same-uid writer can still race between that read and docker's own read. Declared.
+- **Revocation after delivery.** Same as npm: a token already given cannot be taken back; rotate it.
+- **`docker` itself pinned, not trusted.** We pin its file identity; we do not audit what a given docker version does.
+- **Engine address.** This build runs Docker against `unix:///var/run/docker.sock` only. A rootless Engine, or another
+  socket the owner would approve in the Accounts config, is not supported yet: Docker then fails to connect, and nothing
+  is delivered. (The owner-approved socket setting was left out of this build; adding it is a config-schema change.)
+- **Refusals reach the kernel log and the audit record, not a kind of their own.** A refused helper connection is in the
+  run's `agent.tool` record as reason codes and in the kernel log by plugin and code; a Gate audit kind of its own
+  (`helper.refused`) is not built.
+- **Proof.** The installed-docker fixture (real `docker` CLI, real product helper, real channel) runs where `docker` is
+  installed, and its Engine half only where an Engine answers; macOS runs the same files in the `kernel-darwin` step.
