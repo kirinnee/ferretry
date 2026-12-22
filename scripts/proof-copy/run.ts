@@ -630,6 +630,8 @@ async function main(): Promise<void> {
   await useKey.click();
   await sleep(7000);
   const cancelText = flat(await phone.page.locator('[role="dialog"]').evaluateAll(nodes => nodes.map(n => (n as HTMLElement).innerText).join(' || ')).catch(() => ''));
+  await sleep(2000);
+  log(`CANCEL WORDS: ${cancelText.slice(0, 1800)}`);
   await shot(phone, 'cancel-5-after-cancelled-save');
   await phone.cdp.send('WebAuthn.setUserVerified', { authenticatorId: phone.authenticatorId, isUserVerified: true });
   const afterCancel = await names(B);
