@@ -1,5 +1,11 @@
-import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
-import { RoundRunRowSchema, type RoundRunRow } from '../../contract/index.ts';
+import {
+  endpointsClient,
+  type PluginClient,
+  type TerminalIo,
+  type VerbHandler,
+  type VerbInvocation,
+} from '@ferretry/kernel/manifest';
+import { LoopsEndpoints, type RoundRunRow } from '../../contract/index.ts';
 
 const OK = 0;
 const USAGE = 2;
@@ -26,6 +32,7 @@ const wordsOf = (invocation: VerbInvocation, name: string): readonly string[] =>
 
 /** `fy round start|stop|status` (E10): put a make task on rounds, stop them, read where they stand. */
 export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunVerb, VerbHandler> {
+  const api = endpointsClient(LoopsEndpoints, client);
   const usage = (message: string): number => {
     io.err(`${message}\n`);
     return USAGE;
@@ -52,24 +59,24 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
       const [lead] = wordsOf(invocation, 'lead');
       const repo = repoText === undefined ? undefined : /^([^/\s]+)\/([^/\s]+)$/u.exec(repoText);
       if (repoText !== undefined && repo === null) return usage('--repo is owner/name');
-      const row = RoundRunRowSchema.parse(
-        await client.call('POST /v1/rounds/:task/start', {
-          params: { task },
-          headers: { 'x-fy-request-id': crypto.randomUUID() },
-          body: {
-            folder,
-            runtimes: {
-              builder,
-              ...(fixer === undefined ? {} : { fixer }),
-              ...(verifier === undefined ? {} : { verifier }),
-              reviewers,
-            },
-            ...(repo === undefined || repo === null ? {} : { repo: { owner: repo[1], name: repo[2] } }),
-            ...(branch === undefined ? {} : { branch }),
-            ...(lead === undefined ? {} : { lead }),
+      const row = await api.startRounds({
+        params: { task },
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+        body: {
+          folder,
+          runtimes: {
+            builder,
+            ...(fixer === undefined ? {} : { fixer }),
+            ...(verifier === undefined ? {} : { verifier }),
+            reviewers: [...reviewers],
           },
-        }),
-      );
+          ...(repo === undefined || repo === null
+            ? {}
+            : { repo: { owner: repo[1] as string, name: repo[2] as string } }),
+          ...(branch === undefined ? {} : { branch }),
+          ...(lead === undefined ? {} : { lead }),
+        },
+      });
       print(row, invocation);
       return OK;
     },
@@ -77,20 +84,18 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
       const task = taskOf(invocation);
       if (task === undefined) return usage('name the task (for example F12)');
       const [reason] = wordsOf(invocation, 'reason');
-      const row = RoundRunRowSchema.parse(
-        await client.call('POST /v1/rounds/:task/stop', {
-          params: { task },
-          headers: { 'x-fy-request-id': crypto.randomUUID() },
-          body: reason === undefined ? {} : { reason },
-        }),
-      );
+      const row = await api.stopRounds({
+        params: { task },
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+        body: reason === undefined ? {} : { reason },
+      });
       print(row, invocation);
       return OK;
     },
     'round status': async invocation => {
       const task = taskOf(invocation);
       if (task === undefined) return usage('name the task (for example F12)');
-      print(RoundRunRowSchema.parse(await client.call('GET /v1/rounds/:task/run', { params: { task } })), invocation);
+      print(await api.roundRun({ params: { task } }), invocation);
       return OK;
     },
   };
