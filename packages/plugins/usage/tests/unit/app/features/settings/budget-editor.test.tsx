@@ -4,7 +4,12 @@ import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { BudgetStanding } from '../../../../../contract/index.ts';
 import { BudgetsSettings } from '../../../../../app/features/settings/budgets-settings.tsx';
 import { interact, mount, must } from '@ferretry/app/testing';
-import { FILE_PROBLEM_WORDS, replacedWaitingWords, savedBesideWaitingWords } from '@ferretry/kernel/contract';
+import {
+  FILE_PROBLEM_WORDS,
+  replacedWaitingWords,
+  savedBesideWaitingWords,
+  waitingValueWords,
+} from '@ferretry/kernel/contract';
 import { fakeClient, type RecordedCall } from '../../support/client.ts';
 import { DaemonCallError, daemonConnection } from '../../support/shell.ts';
 
@@ -51,6 +56,35 @@ const DEFAULT_STANDING = standing(
   ['codex', CODEX_BUDGET],
 );
 
+/**
+ * `GET /v1/usage/budgets` as the daemon answers it: the METER (`budgets`, spend and level) and what is IN EFFECT (`limits`, `timeZone`,
+ * `etag`), made here from the same standing. The limits are the standing's own, as if the meter had just measured them: tests that
+ * need the two to differ give `limits` themselves.
+ */
+const viewOf = (
+  budgets: readonly BudgetStanding[],
+  inEffect: { readonly limits?: Record<string, unknown>; readonly etag?: string } = {},
+) => ({
+  budgets,
+  limits:
+    inEffect.limits ??
+    Object.fromEntries(
+      budgets.map(entry => [
+        entry.login,
+        {
+          ...(entry.budget.daily === undefined
+            ? {}
+            : { daily: { trigger: entry.budget.daily.trigger, hard: entry.budget.daily.hard } }),
+          ...(entry.budget.weekly === undefined
+            ? {}
+            : { weekly: { trigger: entry.budget.weekly.trigger, hard: entry.budget.weekly.hard } }),
+        },
+      ]),
+    ),
+  timeZone: 'America/New_York',
+  etag: inEffect.etag ?? 'etag-usage-1',
+});
+
 const USAGE_TEXT =
   '# usage\nbudgets:\n  claude-personal:\n    daily:\n      trigger: 40\n      hard: 60\n    weekly:\n      trigger: 200\n      hard: 300\ntimeZone: America/New_York\n';
 
@@ -84,6 +118,8 @@ interface Options {
   readonly deviceTimeZone?: string;
   /** The version in effect, read every time (a test changes it between reads); `standing` is its first value. */
   readonly standingNow?: () => readonly BudgetStanding[] | Promise<readonly BudgetStanding[]>;
+  /** What is IN EFFECT per login, when it must differ from what the meter last measured (a lowering the meter has not seen yet). */
+  readonly limitsNow?: () => Record<string, unknown>;
   /** The file state the disk read answers, read every time. */
   readonly fileNow?: () => Promisable<{ readonly text?: string; readonly state?: string; readonly etag?: string }>;
 }
@@ -113,7 +149,11 @@ const open = async (options: Options = {}) => {
         sampleLogin('claude-work', { label: 'work' }),
       ],
     },
-    [STANDING]: async () => ({ budgets: (await options.standingNow?.()) ?? options.standing ?? DEFAULT_STANDING }),
+    [STANDING]: async () => {
+      const meter = (await options.standingNow?.()) ?? options.standing ?? DEFAULT_STANDING;
+      const limits = options.limitsNow?.();
+      return viewOf(meter, limits === undefined ? {} : { limits });
+    },
     [GET_FILE]: async () => ({
       path: USAGE_FILE,
       exists: true,
@@ -215,7 +255,7 @@ describe('BudgetsSettings · the list', () => {
 
     const none = fakeClient({
       [LOGINS]: { format: 1, machine: 'studio-mac', logins: [] },
-      [STANDING]: { budgets: [] },
+      [STANDING]: viewOf([]),
     });
     const empty = await mount(<BudgetsSettings connection={daemonConnection({ daemonId: 'studio' })} client={none} />);
     await settle();
@@ -313,8 +353,9 @@ describe('BudgetEditor · saving', () => {
     await type(input(c, 'dailyTrigger'), '10');
     await press(c, 'Save budget');
     expect(patches(client.calls)).toEqual([
-      { login: 'claude-personal', budget: { daily: { trigger: 10 } } },
-      { timeZone: 'Asia/Tokyo' },
+      { login: 'claude-personal', budget: { daily: { trigger: 10 } }, etag: 'etag-usage-1' },
+      // The zone call carries the etag the budget call's ANSWER left.
+      { timeZone: 'Asia/Tokyo', etag: 'etag-usage-2' },
     ]);
     // No text was read for a write and none was written: the old whole-text route is not called at all.
     expect(client.calls.some(call => call.route === 'PUT /v1/config/file')).toBe(false);
@@ -334,6 +375,7 @@ describe('BudgetEditor · saving', () => {
       {
         login: 'claude-personal',
         budget: { daily: { trigger: 30, hard: 60 }, weekly: { trigger: 200, hard: 300 } },
+        etag: 'etag-usage-1',
       },
     ]);
     expect(editorOf(view.container).querySelector('[data-budget-save="applied"]')?.textContent).toBe('In effect');
@@ -503,6 +545,119 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 
+  it('B1 c) the fields are what is IN EFFECT, never the meter’s last measurement: a lowering the meter has not seen yet stays lowered when another field is saved', async () => {
+    // The meter still says weekly hard 300; the file (in effect) was lowered to 50 a moment ago.
+    const { view, client } = await open({
+      limitsNow: () => ({
+        'claude-personal': { daily: { trigger: 40, hard: 60 }, weekly: { trigger: 40, hard: 50 } },
+      }),
+    });
+    const c = view.container;
+    expect(input(c, 'weeklyHard').value).toBe('50');
+    await type(input(c, 'dailyHard'), '45');
+    await press(c, 'Save budget');
+    // The weekly limit sent along is the one in effect (50), never the stale 300, with the etag that view came with.
+    expect(patches(client.calls)).toEqual([
+      {
+        login: 'claude-personal',
+        budget: { daily: { trigger: 40, hard: 45 }, weekly: { trigger: 40, hard: 50 } },
+        etag: 'etag-usage-1',
+      },
+    ]);
+    await view.unmount();
+  });
+
+  it('B1 409) the file moved: nothing is saved, the fields show what is in effect NOW, what was typed is kept, and nothing is sent by itself', async () => {
+    let moved = false;
+    const { view, client } = await open({
+      patch: refusal(409, 'config_conflict', 'usage.yaml changed since it was read'),
+      limitsNow: () =>
+        moved
+          ? { 'claude-personal': { daily: { trigger: 40, hard: 60 }, weekly: { trigger: 100, hard: 120 } } }
+          : { 'claude-personal': { daily: { trigger: 40, hard: 60 }, weekly: { trigger: 200, hard: 300 } } },
+    });
+    const c = view.container;
+    await type(input(c, 'dailyHard'), '50');
+    moved = true;
+    await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')?.textContent).toContain('press Save again');
+    expect(input(c, 'dailyHard').value, 'what was typed stays').toBe('50');
+    expect(input(c, 'weeklyHard').value, 'the others show what is in effect now').toBe('120');
+    expect(patches(client.calls), 'one send, no automatic second one').toHaveLength(1);
+    await view.unmount();
+  });
+
+  it('B2) a budget that is HELD and a zone call that fails: never "the budget is in effect"', async () => {
+    const { view } = await open({
+      standing: standing(['claude-personal', budget({ timeZoneSet: false })]),
+      fileText: '# usage\n',
+      waitingFile: true,
+      patch: (call: RecordedCall) => {
+        if ('timeZone' in (call.body as object)) throw new DaemonCallError(503, 'unavailable', 'the machine went away');
+        return answer('pending', 'etag-usage-2', {
+          timeZone: undefined,
+          waiting: ['login "claude-personal"’s daily hard limit in dollars goes up from 60 to 90'],
+        });
+      },
+    });
+    const c = view.container;
+    await type(input(c, 'dailyHard'), '90');
+    await press(c, 'Save budget');
+    const note = editorOf(c).querySelector('[data-budget-zone-failed]')?.textContent ?? '';
+    expect(note).toContain('The time zone was not saved: the machine went away');
+    expect(note).not.toContain('is in effect');
+    expect(editorOf(c).querySelector('[data-budget-save="pending"]')?.textContent).toContain(
+      'waiting for your confirmation',
+    );
+    await view.unmount();
+  });
+
+  it('the Confirm after TWO calls (a held budget, then a held zone) confirms the etag of the LAST answer', async () => {
+    const { view, client } = await open({
+      standing: [],
+      fileText: '# usage\n',
+      waitingFile: true,
+      patch: (call: RecordedCall) =>
+        'timeZone' in (call.body as object)
+          ? held('etag-usage-3', "budgets now reset in Asia/Tokyo instead of the host's time zone")
+          : answer('pending', 'etag-usage-2', {
+              timeZone: undefined,
+              waiting: ['login "claude-personal"’s daily hard limit in dollars goes up from 60 to 90'],
+            }),
+    });
+    const c = view.container;
+    await type(input(c, 'dailyHard'), '90');
+    await press(c, 'Save budget');
+    await press(c, 'Confirm');
+    expect(client.calls.filter(call => call.route === CONFIRM).map(call => call.body)).toEqual([
+      { path: USAGE_FILE, etag: 'etag-usage-3' },
+    ]);
+    // The zone call went with the etag the budget call's answer left.
+    expect(patches(client.calls).map(body => body['etag'])).toEqual(['etag-usage-1', 'etag-usage-2']);
+    await view.unmount();
+  });
+
+  it('what waits in usage.yaml but is no login’s limit (the zone, publicFeed) is shown on the tab from the start, in the shared words', async () => {
+    const { view } = await open({
+      waitingFile: true,
+      fileText: USAGE_TEXT.replace('America/New_York', 'Asia/Tokyo').replace('timeZone', 'publicFeed: true\ntimeZone'),
+    });
+    const lines = Array.from(view.container.querySelectorAll('[data-budgets-waiting] li')).map(
+      item => item.textContent,
+    );
+    expect(lines).toEqual([
+      'Time zone — Waiting for you: Asia/Tokyo',
+      `Public usage feed — ${waitingValueWords(true)}`,
+    ]);
+    await view.unmount();
+  });
+
+  it('nothing waits: no waiting note on the tab', async () => {
+    const { view } = await open();
+    expect(view.container.querySelector('[data-budgets-waiting]')).toBeNull();
+    await view.unmount();
+  });
+
   it('says a conflict plainly and saves nothing', async () => {
     const { view, client } = await open({
       patch: refusal(409, 'config_conflict', 'usage.yaml changed since it was read'),
@@ -520,7 +675,7 @@ describe('BudgetEditor · saving', () => {
     const c = view.container;
     for (const key of ['dailyTrigger', 'dailyHard', 'weeklyTrigger', 'weeklyHard']) await type(input(c, key), '');
     await press(c, 'Remove budget');
-    expect(patches(client.calls)).toEqual([{ login: 'claude-personal', budget: null }]);
+    expect(patches(client.calls)).toEqual([{ login: 'claude-personal', budget: null, etag: 'etag-usage-1' }]);
     await view.unmount();
   });
 

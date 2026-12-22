@@ -517,6 +517,25 @@ describe('7) an old etag, and the body is only what the route names', () => {
     expect([fresh.status, fresh.json.outcome]).toEqual([200, 'applied']);
   });
 
+  test('B1 d) a stale whole entry (read before another save) is refused with 409 for the host admin and for a fresh proof: nothing goes back up', async () => {
+    for (const who of ['host-admin', 'fresh-phone'] as const) {
+      const m = await machine();
+      await m.prove();
+      const read = (await m.disk()).etag;
+      // Somebody lowers alpha's weekly limit meanwhile.
+      const lowered = await m.patch('unlocked-phone', {
+        login: 'alpha',
+        budget: { daily: { trigger: 10, hard: 20 }, weekly: { trigger: 50, hard: 60 } },
+      });
+      expect(lowered.status).toBe(200);
+      const stale = await m.call(who, 'PATCH', '/v1/usage/budget', {
+        body: { login: 'alpha', budget: ALPHA_DAILY_LOWER, etag: read },
+      });
+      expect([who, stale.status, stale.json.code]).toEqual([who, 409, 'config_conflict']);
+      expect((m.inEffect() as any).budgets.alpha.weekly.hard, 'the lowered limit stays lowered').toBe(60);
+    }
+  });
+
   test('a text, a file name, another key, a login and a zone together, or nothing: refused with 400', async () => {
     const m = await machine();
     await m.prove();

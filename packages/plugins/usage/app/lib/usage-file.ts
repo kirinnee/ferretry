@@ -29,6 +29,12 @@ export const readLoginBudget = (text: string, login: string): BudgetLimits | und
   return parsed.success ? parsed.data : null;
 };
 
+/** Whether the text names `publicFeed`: `undefined` when it names none or does not parse. */
+export const readPublicFeed = (text: string): boolean | undefined => {
+  const feed = rootOf(text)?.publicFeed;
+  return typeof feed === 'boolean' ? feed : undefined;
+};
+
 /**
  * The zone `usage.yaml` names: `undefined` when it names none (budgets then count in the host's own zone),
  * `null` when the file does not parse.

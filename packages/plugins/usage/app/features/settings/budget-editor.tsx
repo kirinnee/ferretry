@@ -22,8 +22,8 @@ import { type LiveUsageClient, useConfigFileChanges } from '../../hooks/use-conf
 import { saveBudgetTimeZone, saveLoginBudget } from '../../lib/budget-save-client.ts';
 import {
   type BudgetDraft,
+  type BudgetLimits,
   budgetChip,
-  budgetDraft,
   budgetDraftChanged,
   budgetDraftProblem,
   budgetOfDraft,
@@ -72,6 +72,8 @@ interface SaveNotes {
   readonly problem: boolean;
   /** Why the time zone (the second call) was not saved, when the login's own budget was. */
   readonly zoneNotSaved?: string;
+  /** The login's own budget was HELD (not in effect), whatever came of the zone: the words never call it "in effect". */
+  readonly budgetHeld?: true;
 }
 
 /** What the page knows of the file on disk: whether a change waits in it, and what it says for this login and for the zone. */
@@ -97,7 +99,8 @@ const refusedState = (cause: unknown, held: readonly HeldEdit[]): SaveState => {
   return { status: 'failed', sentence: reasonOf(cause), held };
 };
 
-const CONFLICT_WORDS = 'The budgets file changed on the machine while it was being saved, so nothing was. Try again.';
+const CONFLICT_WORDS =
+  'The budgets file changed on the machine, so nothing was saved. The fields below show what is in effect now, and what you typed is kept. Check it, then press Save again.';
 
 const FIELD_HINT = 'Dollars, above 0. Leave a field empty for no limit; the hard limit is never below the trigger.';
 
@@ -179,9 +182,19 @@ export interface BudgetLogin {
   readonly budget?: LoginBudget | undefined;
 }
 
+/** What is IN EFFECT for a login, as the daemon's view says (`GET /v1/usage/budgets`): never the meter's measurement. */
+export interface BudgetInEffect {
+  readonly limits: BudgetLimits | undefined;
+  /** The zone `usage.yaml` names; `undefined` when it names none. */
+  readonly timeZone: string | undefined;
+  /** The etag of the text on disk these were read with: every save sends it. */
+  readonly etag: string;
+}
+
 /** One login's budget editor (the Budgets tab lists one per login). */
 export function BudgetEditor({
   credential,
+  inEffect,
   label = 'Spend budget',
   machineName,
   online,
@@ -190,6 +203,8 @@ export function BudgetEditor({
   deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
 }: {
   readonly credential: BudgetLogin;
+  /** The limits, zone and etag in effect: what the fields start from and what a save is built on. */
+  readonly inEffect: BudgetInEffect;
   /** The group's heading: the login's name where the Budgets tab lists several. */
   readonly label?: string;
   readonly machineName: string;
@@ -276,7 +291,7 @@ export function BudgetEditor({
       setConfirming('idle');
     });
   });
-  const inEffectDraft = budgetDraft(budget);
+  const inEffectDraft = limitsDraft(inEffect.limits);
   /** The value waiting beside each field whose waiting value differs from the one in effect. */
   const waitingBeside: Partial<Record<keyof BudgetDraft, string>> = {};
   if (disk?.draft != null)
@@ -284,7 +299,7 @@ export function BudgetEditor({
   const thisLoginWaits = Object.keys(waitingBeside).length > 0;
   const current: BudgetDraft = { ...inEffectDraft, ...draft };
   const problem = budgetDraftProblem(current);
-  const changed = budgetDraftChanged(current, budget);
+  const changed = budgetDraftChanged(current, inEffect.limits);
   const removing = changed && budgetOfDraft(current) === undefined;
   const saving = save.status === 'saving';
   const held = budgetChip(budget);
@@ -302,9 +317,11 @@ export function BudgetEditor({
     let answer: Awaited<ReturnType<typeof saveLoginBudget>>;
     try {
       // ONE login's whole entry, made from the fields (which started from what is in effect), in ONE call.
-      answer = await saveLoginBudget(client, credential.id, budgetOfDraft(current));
+      answer = await saveLoginBudget(client, credential.id, budgetOfDraft(current), inEffect.etag);
     } catch (cause) {
       setSave(refusedState(cause, []));
+      // A 409 means the file moved: read what is in effect again (the typed fields stay), and never send by itself.
+      if (configErrorCode(cause) === 'config_conflict') await onChanged();
       return;
     }
     let last = answer;
@@ -313,7 +330,7 @@ export function BudgetEditor({
     // with the first budget save (docs/budgets.md), as its OWN second call (any zone change is held; it must not hold the budget).
     if (answer.timeZone === undefined && (disk?.zone ?? undefined) === undefined) {
       try {
-        last = await saveBudgetTimeZone(client, deviceTimeZone);
+        last = await saveBudgetTimeZone(client, deviceTimeZone, answer.etag);
       } catch (cause) {
         zoneNotSaved = reasonOf(cause);
       }
@@ -325,6 +342,7 @@ export function BudgetEditor({
       replaced: [...answer.replaced, ...(last === answer ? [] : last.replaced)],
       problem: last.problem,
       ...(zoneNotSaved === undefined ? {} : { zoneNotSaved }),
+      ...(answer.outcome === 'pending' ? { budgetHeld: true as const } : {}),
     });
     // The field goes back to what is IN EFFECT (it is drawn from the machine's reads again): a held raise waits beside it.
     setDraft(null);
@@ -473,7 +491,10 @@ export function BudgetEditor({
             ) : null}
             {notes?.zoneNotSaved === undefined ? null : (
               <p className="m-0 text-cell leading-base text-err" data-budget-zone-failed="">
-                The budget is in effect, but the time zone was not saved: {notes.zoneNotSaved}
+                {notes.budgetHeld === true
+                  ? 'The time zone was not saved: '
+                  : 'The budget is in effect, but the time zone was not saved: '}
+                {notes.zoneNotSaved}
               </p>
             )}
           </li>

@@ -65,6 +65,10 @@ describe('fy usage (was fy analytics)', () => {
 /** A login's budget as `GET /v1/usage/budgets` carries it (the version IN EFFECT). */
 const STANDING = (login: string, daily: { trigger?: number; hard?: number }) => ({
   'GET /v1/usage/budgets': {
+    // What is IN EFFECT (the file's version), with the etag it was read with: what fy builds the edit on.
+    limits: { [login]: { daily } },
+    timeZone: 'UTC',
+    etag: 'etag-usage-1',
     budgets: [
       {
         login,
@@ -86,7 +90,7 @@ const STANDING = (login: string, daily: { trigger?: number; hard?: number }) => 
     ],
   },
 });
-const NO_STANDING = { 'GET /v1/usage/budgets': { budgets: [] } };
+const NO_STANDING = { 'GET /v1/usage/budgets': { budgets: [], limits: {}, etag: 'etag-usage-1' } };
 /** What `PATCH /v1/usage/budget` answers: the version in effect afterwards, what waits, what was replaced. */
 const ANSWER = (over: Record<string, unknown> = {}) => ({
   outcome: 'applied',
@@ -138,7 +142,9 @@ describe('fy login budget (was fy credential budget)', () => {
 
     expect(await t.verb('login budget', ['work'], { 'daily-hard': '80' })).toBe(0);
 
-    expect(patchesOf(t)).toEqual([{ login: 'work', budget: { daily: { trigger: 30, hard: 80 } } }]);
+    expect(patchesOf(t)).toEqual([
+      { login: 'work', budget: { daily: { trigger: 30, hard: 80 } }, etag: 'etag-usage-1' },
+    ]);
     expect(t.calls.some(call => call.route === 'PUT /v1/config/file' || call.route === 'GET /v1/config/file')).toBe(
       false,
     );
@@ -152,7 +158,11 @@ describe('fy login budget (was fy credential budget)', () => {
       'PATCH /v1/usage/budget': ANSWER({ timeZone: 'Asia/Tokyo' }),
     });
     expect(await t.verb('login budget', ['work'], { clear: true, 'time-zone': 'Asia/Tokyo' })).toBe(0);
-    expect(patchesOf(t)).toEqual([{ login: 'work', budget: null }, { timeZone: 'Asia/Tokyo' }]);
+    // The zone call carries the etag the budget call's ANSWER left (the file moved by that very save).
+    expect(patchesOf(t)).toEqual([
+      { login: 'work', budget: null, etag: 'etag-usage-1' },
+      { timeZone: 'Asia/Tokyo', etag: 'e2' },
+    ]);
     expect(t.out[0]).toContain('Budgets now count days in Asia/Tokyo.');
   });
 
@@ -200,7 +210,9 @@ describe('fy login budget (was fy credential budget)', () => {
       problem: true,
     });
     const t = run({ ...LOGINS, ...STANDING('work', { hard: 60 }), 'PATCH /v1/usage/budget': answer });
-    expect(await t.verb('login budget', ['work'], { 'daily-hard': '40' })).toBe(1);
+    // The budget IS in effect: a file with a problem elsewhere is said FIRST and does not fail the change (as in agent control).
+    expect(await t.verb('login budget', ['work'], { 'daily-hard': '40' })).toBe(0);
+    expect(t.out[0]?.startsWith(fileProblemInTerminal({ file: 'usage.yaml', binary: 'fy' }))).toBe(true);
     expect(t.out[0]).toContain("work's budget is now daily: hard $40.00.");
     // The shared words come from the kernel's functions, never copied here: a sentence there may change.
     expect(t.out[0]).toContain(
@@ -233,7 +245,7 @@ describe('fy login budget (was fy credential budget)', () => {
       'PATCH /v1/usage/budget': ANSWER({ budgets: { work: { daily: { hard: 60 } } } }),
     });
     expect(await t.verb('login budget', ['work'], { 'daily-hard': '60' })).toBe(0);
-    expect(patchesOf(t)).toEqual([{ login: 'work', budget: { daily: { hard: 60 } } }]);
+    expect(patchesOf(t)).toEqual([{ login: 'work', budget: { daily: { hard: 60 } }, etag: 'etag-usage-1' }]);
     expect(t.out[0]).toContain("work's budget is already daily: hard $60.00.");
     const json = run({
       ...LOGINS,

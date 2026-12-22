@@ -11,16 +11,24 @@ import type { BudgetLimits } from './budget-model.ts';
 
 const ROUTE = 'PATCH /v1/usage/budget' as const;
 
-/** Sets `login`'s budget to `budget` (`undefined` takes it away). The caller built `budget` from what is in effect. */
+/**
+ * Sets `login`'s budget to `budget` (`undefined` takes it away). The caller built `budget` from what is in effect and sends the etag
+ * of the text those limits were read with: a file that moved since is a 409 and nothing is written.
+ */
 export async function saveLoginBudget(
   client: UsageClient,
   login: string,
   budget: BudgetLimits | undefined,
+  etag: string,
 ): Promise<BudgetSaveAnswer> {
-  return BudgetSaveAnswerSchema.parse(await client.call(ROUTE, { body: { login, budget: budget ?? null } }));
+  return BudgetSaveAnswerSchema.parse(await client.call(ROUTE, { body: { login, budget: budget ?? null, etag } }));
 }
 
 /** Sets the zone budgets count their days in. ANY zone change loosens, so it is held: it is always its own call. */
-export async function saveBudgetTimeZone(client: UsageClient, timeZone: string): Promise<BudgetSaveAnswer> {
-  return BudgetSaveAnswerSchema.parse(await client.call(ROUTE, { body: { timeZone } }));
+export async function saveBudgetTimeZone(
+  client: UsageClient,
+  timeZone: string,
+  etag: string,
+): Promise<BudgetSaveAnswer> {
+  return BudgetSaveAnswerSchema.parse(await client.call(ROUTE, { body: { timeZone, etag } }));
 }

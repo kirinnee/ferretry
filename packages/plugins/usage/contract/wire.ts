@@ -1,5 +1,6 @@
 import { LoginBudgetSchema } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
+import { BudgetSchema, TimeZoneSchema } from './budget.ts';
 import { LoginIdSchema } from './ids.ts';
 import { LoginPauseSchema } from './pause.ts';
 
@@ -11,8 +12,21 @@ export const BudgetStandingSchema = z.strictObject({
 });
 export type BudgetStanding = z.infer<typeof BudgetStandingSchema>;
 
-/** `GET /v1/usage/budgets`: every budgeted login. Empty until the meter has read once (`measured: false` on each). */
-export const BudgetsViewSchema = z.strictObject({ budgets: z.array(BudgetStandingSchema).readonly() });
+/**
+ * `GET /v1/usage/budgets`, two kinds of fact that must never be mixed:
+ * - `limits`, `timeZone` and `etag` are what is IN EFFECT: the kernel's version of `usage.yaml` (its limits and zone), and the
+ *   etag of the text on disk they were read with. A surface that EDITS a budget (fy, the form) starts from these and sends that etag.
+ * - `budgets` is the METER: each budgeted login's spend and level, from the last measurement. Empty until the meter has read once
+ *   (`measured: false` on each); it changes only when a tick has read every ferret's turns, so it is never a limit to edit from.
+ */
+export const BudgetsViewSchema = z.strictObject({
+  budgets: z.array(BudgetStandingSchema).readonly(),
+  limits: z.record(LoginIdSchema, BudgetSchema),
+  timeZone: TimeZoneSchema.optional(),
+  /** Whether `GET /usage` and `GET /metrics` answer without a credential, as IN EFFECT (the file may name another, waiting). */
+  publicFeed: z.boolean().optional(),
+  etag: z.string(),
+});
 export type BudgetsView = z.infer<typeof BudgetsViewSchema>;
 
 /**

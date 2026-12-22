@@ -69,20 +69,3 @@ export function budgetWords(budget: Budget | undefined): string {
 
 export const sameBudget = (left: Budget | undefined, right: Budget | undefined): boolean =>
   JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
-
-/** The budget IN EFFECT for a login, from the standing the daemon meters by (`GET /v1/usage/budgets`); `undefined` when it has none. */
-export function budgetOfStanding(
-  standing: { readonly daily?: BudgetLevels | undefined; readonly weekly?: BudgetLevels | undefined } | undefined,
-): Budget | undefined {
-  if (standing === undefined) return undefined;
-  const daily = limitOf(standing.daily?.trigger, standing.daily?.hard);
-  const weekly = limitOf(standing.weekly?.trigger, standing.weekly?.hard);
-  return daily === undefined && weekly === undefined
-    ? undefined
-    : { ...(daily === undefined ? {} : { daily }), ...(weekly === undefined ? {} : { weekly }) };
-}
-
-interface BudgetLevels {
-  readonly trigger?: number | undefined;
-  readonly hard?: number | undefined;
-}

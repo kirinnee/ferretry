@@ -133,15 +133,7 @@ export interface BudgetLimits {
 
 const amountText = (amount: number | undefined): string => (amount === undefined ? '' : String(amount));
 
-/** The editor's fields from the budget the daemon last reported; all empty when there is none. */
-export const budgetDraft = (budget: LoginBudget | undefined): BudgetDraft => ({
-  dailyTrigger: amountText(budget?.daily?.trigger),
-  dailyHard: amountText(budget?.daily?.hard),
-  weeklyTrigger: amountText(budget?.weekly?.trigger),
-  weeklyHard: amountText(budget?.weekly?.hard),
-});
-
-/** The editor's fields from limits as the file holds them (a waiting version); all empty when there are none. */
+/** The editor's fields from a login's limits (the version IN EFFECT, or a waiting one); all empty when there are none. */
 export const limitsDraft = (limits: BudgetLimits | undefined): BudgetDraft => ({
   dailyTrigger: amountText(limits?.daily?.trigger),
   dailyHard: amountText(limits?.daily?.hard),
@@ -204,10 +196,6 @@ export const budgetOfDraft = (draft: BudgetDraft): BudgetLimits | undefined => {
     : { ...(empty(daily) ? {} : { daily }), ...(empty(weekly) ? {} : { weekly }) };
 };
 
-/** A budget view as `budgetOfDraft` would write it, so a draft can be compared with what is in effect. */
-const budgetLimitsOfView = (budget: LoginBudget | undefined): BudgetLimits | undefined =>
-  budget === undefined ? undefined : budgetOfDraft(budgetDraft(budget));
-
-/** Whether the draft differs from the budget the daemon last reported. */
-export const budgetDraftChanged = (draft: BudgetDraft, budget: LoginBudget | undefined): boolean =>
-  JSON.stringify(budgetOfDraft(draft) ?? null) !== JSON.stringify(budgetLimitsOfView(budget) ?? null);
+/** Whether the draft differs from the limits IN EFFECT (never from the meter's last measurement). */
+export const budgetDraftChanged = (draft: BudgetDraft, limits: BudgetLimits | undefined): boolean =>
+  JSON.stringify(budgetOfDraft(draft) ?? null) !== JSON.stringify(budgetOfDraft(limitsDraft(limits)) ?? null);
