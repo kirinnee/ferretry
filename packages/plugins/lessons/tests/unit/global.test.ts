@@ -126,6 +126,20 @@ describe('fy lesson global (finding 5)', () => {
     expect([...written(missing.calls), ...written(blank.calls)]).toEqual([]);
   });
 
+  it.each([[''], [undefined]])(
+    'writes nothing over a document whose etag is %j: a blind overwrite never leaves fy',
+    async etag => {
+      const document = {
+        name: GLOBAL_LESSONS_DOCUMENT,
+        text: '- Use bun.\n',
+        notes: [],
+        ...(etag === undefined ? {} : { etag }),
+      };
+      const { code, calls } = await run('lesson global remove', ['1'], {}, { 'GET /v1/lessons/global': document });
+      expect([code, calls.map(call => call.route)]).toEqual([1, ['GET /v1/lessons/global']]);
+    },
+  );
+
   it('is declared: lesson global, lesson global edit, lesson global remove', () => {
     const verbs = manifest.actions.cli.map(entry => entry.verb);
     expect(verbs).toEqual(expect.arrayContaining(['lesson global', 'lesson global edit', 'lesson global remove']));

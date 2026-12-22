@@ -3,6 +3,7 @@ import { describe, expect, it, test } from 'bun:test';
 import { applyPreview, proposal, run, scanEstimate } from './fixtures.ts';
 
 type Options = Readonly<Record<string, string | boolean>>;
+const MERGED = { summary: 'merged into an existing lesson (now 3×)', outcome: 'merged', count: 3 };
 
 test.each<[string, readonly string[], Options, string]>([
   // An empty board would look like a real answer, so a typo in a state is refused.
@@ -99,6 +100,16 @@ describe('what a person reads', () => {
     expect((await run(verb, ['p1'])).out).toContain(words);
     const { out, code } = await run(verb, ['p1'], { json: true });
     expect([code, typeof JSON.parse(out)]).toEqual([0, 'object']);
+  });
+
+  it.each<[string, readonly string[], Options, Readonly<Record<string, unknown>>, unknown]>([
+    ['lesson', [], {}, {}, [proposal('p1')]],
+    ['lesson show', ['p1'], {}, {}, proposal('p1')],
+    ['lesson accept', ['p1'], {}, {}, proposal('p1', { state: 'accepted' })],
+    ['lesson suggest', ['a rule'], { scope: 'global' }, { 'POST /v1/lessons/suggest': MERGED }, MERGED],
+  ])('fy %s %j --json prints exactly what the daemon answered', async (verb, args, options, answers, payload) => {
+    const { code, out } = await run(verb, args, { ...options, json: true }, answers);
+    expect([code, JSON.parse(out)]).toEqual([0, payload]);
   });
 
   it('prints the daemon’s own refusal and exits 1', async () => {
