@@ -24,6 +24,8 @@ const MAX_CONNECTIONS = 8;
 const MAX_REQUEST_BYTES = 4096;
 /** Longer than any kernel's coarse clock step (10 ms at the slowest tick), so a later change is stamped with a later time. */
 const TICK_MS = 20;
+/** The longest a seal waits for a tick: a change time further ahead than this means the clock was set back, and the seal refuses. */
+const MAX_TICK_WAIT_MS = 250;
 
 const SEAL_SENTENCE = 'the run folder is not what was sealed';
 
@@ -37,6 +39,8 @@ export interface HelperChannelHost {
   readonly parentWaitMs?: number;
   /** The total time one connection may take. Default: 5 s. */
   readonly connectionMs?: number;
+  /** The clock the seal waits a tick of, in ms since the epoch. Default: this machine's. */
+  readonly now?: () => number;
 }
 
 /** What the platform refusal says: the sentence a person reads, with a code a caller can test. */
@@ -319,6 +323,10 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         if (closed) throw new Error('the helper channel is closed');
         if (sealed !== undefined) throw new Error('the run folder is sealed once');
         const wanted = [...what.directories, what.helper, ...what.files.map(file => file.rel)];
+        const unsealed = what.unsealed ?? [];
+        for (const name of unsealed)
+          if (name === '' || name === 'h.sock' || name.includes('/') || wanted.some(rel => rel.split('/')[0] === name))
+            throw new TypeError(`${name} cannot be an unsealed name of the run folder`);
         for (const rel of wanted)
           for (const above of ancestors(rel))
             if (!what.directories.includes(above)) throw new TypeError(`${rel} sits in ${above}, which is not sealed`);
@@ -344,7 +352,10 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         // 2. Wait until the clock tick of the newest recorded time has passed, so any later change is stamped later.
         const newest = entries.reduce((latest, entry) => (entry.ctimeNs > latest ? entry.ctimeNs : latest), 0n);
         const readyAt = Number(newest / 1_000_000n) + TICK_MS;
-        await sleep(Math.max(0, readyAt - Date.now()));
+        const wait = readyAt - (host.now ?? Date.now)();
+        if (wait > MAX_TICK_WAIT_MS)
+          throw new Error('the run folder carries change times ahead of this clock, so its tick cannot be waited out');
+        await sleep(Math.max(0, wait));
         // 3. THEN verify what is there, so a change made before the record is seen as well.
         const at = (rel: string): ScratchEntry => entries[rels.indexOf(rel)] as ScratchEntry;
         for (const rel of what.directories) if (at(rel).kind !== 'directory') throw new Error(SEAL_SENTENCE);
@@ -359,6 +370,27 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
           if (link.kind !== 'link' || link.target !== texts.get(file.rel)) throw new Error(SEAL_SENTENCE);
           const served = await stat(folder.anchored(file.rel), { bigint: true });
           if (served.size !== BigInt(file.bytes.length)) throw new Error(SEAL_SENTENCE);
+        }
+        // 3b. Nothing is there that nobody declared: list the run folder and every sealed folder, and refuse any other name.
+        const declared = new Map<string, Set<string>>();
+        const declare = (directory: string, name: string): void => {
+          const names = declared.get(directory) ?? new Set<string>();
+          names.add(name);
+          declared.set(directory, names);
+        };
+        for (const rel of wanted) declare(ancestors(rel).at(-1) ?? '', rel.slice(rel.lastIndexOf('/') + 1));
+        declare('', 'h.sock');
+        for (const name of unsealed) declare('', name);
+        try {
+          for (const directory of ['', ...what.directories]) {
+            const found = await folder.list(directory);
+            if (found.some(name => declared.get(directory)?.has(name) !== true)) throw new Error(SEAL_SENTENCE);
+          }
+          for (const name of unsealed)
+            if ((await folder.identify(name)).kind !== 'directory' || (await folder.list(name)).length !== 0)
+              throw new Error(SEAL_SENTENCE);
+        } catch {
+          throw new Error(SEAL_SENTENCE);
         }
         // 4. And once more: nothing moved while it was looked at.
         const again = await Promise.all(rels.map(rel => folder.identify(rel)));

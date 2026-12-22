@@ -32,6 +32,11 @@ export interface ScratchDirectory {
    */
   identify(rel: string): Promise<ScratchEntry>;
   /**
+   * The names `rel` holds (`''` is the folder itself), read from the held descriptor one name at a time without following a link.
+   * Refuses a name that is not a folder (a link included). Linux only.
+   */
+  list(rel: string): Promise<readonly string[]>;
+  /**
    * `rel` (or the folder itself) named THROUGH the daemon's own descriptor of this folder, `/proc/<daemon pid>/fd/<n>/<rel>`:
    * a path that reaches this very folder whatever happens to its name or to any folder above it. Linux only (it throws
    * elsewhere). It stays valid until `close`; give a child of ours these paths, never `path`, when the child must not be

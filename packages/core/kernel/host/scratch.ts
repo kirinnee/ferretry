@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, readlinkSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, readdirSync, readlinkSync, readSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, open, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { FencedPath } from '../contract/bound.ts';
@@ -108,6 +108,20 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
             const at = `/proc/self/fd/${folder}/${name}`;
             const info = lstatSync(at, { bigint: true });
             return entryOf(info, info.isSymbolicLink() ? readlinkSync(at) : undefined);
+          });
+        },
+        list: async rel => {
+          if (closed) throw new Error('the scratch folder is closed');
+          const names = (fd: number): readonly string[] => readdirSync(`/proc/self/fd/${fd}`);
+          if (rel === '') return names(held.fd);
+          // The last name is opened as a folder and never through a link (`O_NOFOLLOW`): a link answers an error.
+          return walk(rel, (folder, name) => {
+            const fd = calls().openat(folder, name, STEP | constants.O_DIRECTORY, 0);
+            try {
+              return names(fd);
+            } finally {
+              closeSync(fd);
+            }
           });
         },
         anchored: rel => {

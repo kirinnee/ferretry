@@ -123,6 +123,12 @@ export interface HelperSeal {
   /** The helper entry docker finds: it must be a link whose own text is exactly {@link HelperChannel.program}. */
   readonly helper: string;
   /**
+   * Names directly in the run folder that exist but are NOT sealed (the caller's `HOME` for docker, an empty real folder: `seal()`
+   * refuses it if it is missing, a link, or holds anything). Every other name in the run folder or in a sealed folder, found
+   * by listing them after the clock tick, refuses the seal; `h.sock` is always allowed.
+   */
+  readonly unsealed?: readonly string[];
+  /**
    * Files docker reads, with their exact bytes (docker's `config.json`). The caller does NOT write them: `seal()` makes each one a
    * memory file sealed against write, grow, shrink and further sealing (the seals read back; refused if one is missing) and makes the
    * name a link to it through the daemon's descriptor. A name that already exists refuses the seal.
