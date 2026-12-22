@@ -243,6 +243,11 @@ export interface CloneAuditRecord {
   readonly seeds?: boolean;
   /** Import only: the secrets that were NOT filed because the second write failed after the accounts were (by name). */
   readonly secretsNotFiled?: readonly string[];
+  /** Import only, a copy that stopped part-way: the secrets read back as held, and the ones that could not be confirmed (by name). */
+  readonly secretsHeld?: readonly string[];
+  readonly secretsNotConfirmed?: readonly string[];
+  /** Import only: the accounts whose filing ended in an error that does not say whether they landed (by the handle they travelled under). */
+  readonly accountsNotConfirmed?: readonly string[];
   /** Import only: the copy stopped part-way: `accounts` are here and `secretsNotFiled` are not. */
   readonly incomplete?: true;
 }

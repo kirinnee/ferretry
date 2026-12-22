@@ -184,6 +184,16 @@ const ROWS: readonly Row[] = [
     toPkg.name === '@ferretry/core-mailbox' &&
     to === 'daemon',
 
+  // A copy that stopped part-way must be proved through the real audit log's fold window and kept store: a recorder cannot show
+  // that a record is folded away. Only this one Vault test may reach the Gate's audit service, and only that file.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-vault' &&
+    inside(edge) === 'tests/unit/daemon/secrets/clone-audit-log.test.ts' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/core-gate' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/audit/service.ts'),
+
   // Usage's one accounting composition proof reads real Conversation records through both Usage views (carried from PR 3902,
   // which moves this row into the table too).
   ({ edge, from, to, toPkg }) =>
