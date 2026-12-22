@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import should from 'should';
 import {
   buildLeadReport,
+  causeDetail,
   LEAD_COMMAND_VERBS,
   leadMessage,
   leadOwnerNotice,
@@ -552,5 +553,14 @@ describe('what a lead is told about a start that is slow', () => {
     should(message).containEql('stopped and restarted nothing');
     should(message).containEql('It may be ready by now: look at its state first');
     should(message).containEql('Leave it if it is ready now');
+  });
+
+  it('should tell one slow start from another by how long it has run', () => {
+    // Arrange
+    const at = '2026-12-22T23:42:00.000Z';
+
+    // Act / Assert
+    should(causeDetail({ kind: 'slow_start', startingMin: 7, asOf: at })).equal(7);
+    should(causeDetail({ kind: 'slow_start', startingMin: 9, asOf: at })).equal(9);
   });
 });
