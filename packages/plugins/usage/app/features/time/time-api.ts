@@ -1,4 +1,11 @@
-import { type TimeAnalysis, TimeAnalysisSchema, type TimePack, TimePackSchema } from '../../../contract/index.ts';
+import {
+  type TimeAnalysis,
+  TimeAnalysisSchema,
+  type TimeCalls,
+  TimeCallsSchema,
+  type TimePack,
+  TimePackSchema,
+} from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
 
 /** The part of a ferret's timeline to read finely: offsets in ms from its start. Absent means all of it. */
@@ -31,6 +38,16 @@ export const fetchTime = async (
 export const fetchPack = async (client: UsageClient, ferret: string, signal?: AbortSignal): Promise<TimePack> =>
   TimePackSchema.parse(
     await client.call('GET /v1/ferrets/:ferretId/time/pack', {
+      params: { ferretId: ferret },
+      quiet: true,
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+
+/** One read of `GET /v1/ferrets/:ferretId/time/calls`, parsed against the contract like Time's. */
+export const fetchCalls = async (client: UsageClient, ferret: string, signal?: AbortSignal): Promise<TimeCalls> =>
+  TimeCallsSchema.parse(
+    await client.call('GET /v1/ferrets/:ferretId/time/calls', {
       params: { ferretId: ferret },
       quiet: true,
       ...(signal === undefined ? {} : { signal }),

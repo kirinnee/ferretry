@@ -1,3 +1,4 @@
+import { runRows } from './calls.ts';
 import type { TimeFold } from './fold.ts';
 
 /**
@@ -24,9 +25,10 @@ export const estimatedTimeBytes = (fold: TimeFold): number =>
       fold.closedBeside.length +
       fold.longest.length +
       fold.calls.length +
-      Object.keys(fold.openBeside).length +
+      fold.openBeside.size +
       fold.recentCalls.length +
-      fold.recentRequests.length);
+      fold.recentRequests.length +
+      runRows(fold.runs));
 
 export class TimeFoldCache {
   readonly #entries = new Map<string, { fold: TimeFold; bytes: number; asked: number }>();

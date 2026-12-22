@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FsReadOnlyReasonSchema } from '../../../contract/file-save.ts';
+import { FsReadOnlyReasonSchema, FsUnchangedSchema } from '../../../contract/file-save.ts';
 
 /**
  * The JSON answers of Ferrets' file-browser routes (`GET /v1/ferrets/:ferretId/fs`, `fs/file`, `fs/changes`).
@@ -64,6 +64,10 @@ export const FsFileSchema = z.object({
   readOnly: FsReadOnlyReasonSchema.optional().catch(undefined),
 });
 export type FsFile = z.infer<typeof FsFileSchema>;
+
+/** What a "has it changed?" read (`known=`) answers: no text when the version is still the one held, else the file as ever. */
+export const FsFollowSchema = z.union([FsUnchangedSchema, FsFileSchema]);
+export type FsFollow = z.infer<typeof FsFollowSchema>;
 
 const FsChangeSchema = z.object({
   /** Relative to the ferret's folder, never to the repository root. */
