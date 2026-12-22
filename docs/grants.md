@@ -1107,7 +1107,7 @@ return a value, so **no build skips it** (`STEP_UP_ACTS_RETURN_VALUE`, beside re
 it and anyone can mint one, so a copy of accounts is, in effect, a reveal of those accounts to that target: the proof is bound to
 `cpa_<the whole SHA-256, 64 hex, of the import id, the target's daemon id, the offer's public key, the secret names, the account handles and the
 seeds flag>`, derived from the one verified offer and the exact request, and the 403's summary shows the target's whole daemon id, the
-number of accounts and secrets, and "with" or "without 2FA seeds". The caller must be a governed paired device holding **both**
+number of accounts and secrets, and "with" or "without 2FA codes". The caller must be a governed paired device holding **both**
 `secrets.configure` and `fleet.configure` (the same check as reveal and export); the admin token and every ferret are refused. The target
 claims `import-accounts` for the same copy before the import is spent, so there are two passkeys, one per machine. **Declared gap:
 this machine cannot know which machines you paired** — the source holds no record of the other machine's identity, so it cannot refuse an

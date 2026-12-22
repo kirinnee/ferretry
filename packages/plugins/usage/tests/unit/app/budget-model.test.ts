@@ -23,9 +23,20 @@ describe('budgetZoneWords', () => {
   });
 
   it('should say the zone usage.yaml names when the file sets one', () => {
-    expect(budgetZoneWords(budget({ timeZoneSet: true }), 'Europe/London')).toBe(
+    expect(budgetZoneWords(budget({ timeZoneSet: true }), 'Europe/London', 'Asia/Singapore')).toBe(
       'Days reset at midnight, weeks on Monday, in Asia/Singapore (written in usage.yaml).',
     );
+  });
+
+  it('should say the zone usage.yaml names even for a login with no budget yet', () => {
+    expect(budgetZoneWords(undefined, 'Europe/London', 'Asia/Tokyo')).toBe(
+      'Days reset at midnight, weeks on Monday, in Asia/Tokyo (written in usage.yaml).',
+    );
+  });
+
+  it('should not name a zone the file no longer names (the measurement still carries it)', () => {
+    expect(budgetZoneWords(budget({ timeZoneSet: true }), 'Europe/London')).toContain('this machine’s own zone');
+    expect(budgetZoneWords(budget({ timeZoneSet: true }), 'Europe/London')).not.toContain('Asia/Singapore');
   });
 
   it('should say it is the machine’s own zone, and what saving here would write, when the file sets none', () => {

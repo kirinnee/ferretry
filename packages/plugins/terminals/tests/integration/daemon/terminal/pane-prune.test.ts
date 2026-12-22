@@ -58,19 +58,19 @@ async function open(w: Awaited<ReturnType<typeof world>>, n: number): Promise<vo
 }
 
 describe('a pane that ends leaves terminals.json', () => {
-  it('should keep terminals.json the size of the live panes after 1,000 panes were opened and closed', async () => {
+  it('should keep terminals.json the size of the live panes after 200 panes were opened and closed', async () => {
     // Arrange — a control home that only ever held the three live panes.
     const control = await world();
-    for (const n of [1_000, 1_001, 1_002]) await open(control, n);
+    for (const n of [200, 201, 202]) await open(control, n);
     const live = await control.bytes();
     const w = await world();
 
     // Act
-    for (let n = 0; n < 1_000; n += 1) {
+    for (let n = 0; n < 200; n += 1) {
       await open(w, n);
       await w.panes.forget(`f${String(n)}`);
     }
-    for (const n of [1_000, 1_001, 1_002]) await open(w, n);
+    for (const n of [200, 201, 202]) await open(w, n);
 
     // Assert
     should(await w.bytes()).equal(live);

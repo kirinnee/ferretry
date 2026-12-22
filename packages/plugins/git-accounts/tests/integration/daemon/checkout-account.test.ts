@@ -1,11 +1,17 @@
+/**
+ * Which account a folder pushes as (`accountForFolder`), read over REAL git repositories: linked work trees outside the
+ * project folder, nested and foreign checkouts, a symlink to a work tree, a repository two projects claim, and a
+ * checkout whose configured fsmonitor must never run. The pure cases over a scripted checkout table are
+ * tests/unit/launch.test.ts.
+ */
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { checkoutCommonDirectory } from '../../daemon/adapters/checkout.ts';
-import { accountForFolder } from '../../daemon/lib/account-for-folder.ts';
+import { checkoutCommonDirectory } from '../../../daemon/adapters/checkout.ts';
+import { accountForFolder } from '../../../daemon/lib/account-for-folder.ts';
 
 const roots: string[] = [];
 afterEach(() => {

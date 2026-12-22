@@ -8,7 +8,7 @@
  *
  *   First time: install skipped -> pair (fake code) -> Which AI tools -> Sign in (one page, one row per tool) -> Bring your setup
  *   over? (Bring everything is the default; Choose opens the checklist inline; Next imports both tools) -> the closing page,
- *   where the steps nobody was asked (name, permissions, Warden, Lessons, Shells, Appearance, Layout, Voice) answer themselves.
+ *   where the steps nobody was asked (name, Warden, Lessons, Shells, Appearance, Layout, Voice) answer themselves.
  *   Then a SECOND machine: the "Only on <machine>" chip shows, and the Pair journey skips what this device already set.
  *
  * AT EVERY PAGE: no sidebar or app chrome, no sideways scroll, the living background is moving, Back and Next work (Back
@@ -350,8 +350,8 @@ describe('the first run, end to end', () => {
         // Claude AND Codex: this journey walks both harnesses (both are installed here, so both are ticked).
         // The bar draws the segments of the harnesses picked, so it is read once the pick is the one the run walks.
         await tab.waitForFunction(
-          // The merged flow's bar: Which AI, Sign in, both install pages (passed over), Your setup.
-          () => document.querySelectorAll('[data-step-progress] [data-segment]').length === 5,
+          // The merged flow's bar: Which AI, Sign in, Permissions (a page a person answers), both install pages (passed over), Your setup.
+          () => document.querySelectorAll('[data-step-progress] [data-segment]').length === 6,
           undefined,
           { timeout: loadAware(15_000, IDLE_FRAME_MS) },
         );
@@ -414,10 +414,39 @@ describe('the first run, end to end', () => {
         );
         await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
+        // Both tools end Ready: no row offers a way to sign in any more, Next is open, nothing scrolls sideways.
+        expect(await tab.locator('[data-sign-in-way]').count(), 'Ready rows offer no way to sign in').toBe(0);
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is open').toBe(false);
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          'Sign in: no sideways scroll',
+        ).toBeLessThanOrEqual(0);
         await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
         await settled(tab);
-        await next(tab, 'runtimes.your-setup');
+        await next(tab, 'onboarding.permissions');
         expect(await recorded(tab, A, 'onboarding.sign-in'), 'the Sign in page recorded').toBe('done');
+
+        // ── Permissions: a person answers. No "Skip for now", Next waits for the choice, Back stays ───────────────────────
+        walked.push('onboarding.permissions');
+        expect(await tab.locator('[data-flow-later]').count(), 'Permissions has no Skip for now').toBe(0);
+        expect(await tab.locator('[data-step-progress] [data-step-back]').count(), 'Permissions keeps Back').toBe(1);
+        expect(
+          await tab.locator('[data-permissions-defaults] input:checked').count(),
+          'nothing is chosen at first',
+        ).toBe(0);
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'Next waits for the choice').toBe(true);
+        await tab.locator('[data-permissions-defaults] label', { hasText: 'Keep ferrets within limits' }).click();
+        // Next opens when the page has handed the footer its choice (an effect after the click), so it is waited for, not read in the same frame.
+        await tab.waitForFunction(
+          () => document.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled === false,
+        );
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'a choice turns Next on').toBe(false);
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          'Permissions: no sideways scroll',
+        ).toBeLessThanOrEqual(0);
+        await next(tab, 'runtimes.your-setup');
+        expect(await recorded(tab, A, 'onboarding.permissions'), 'the Permissions page recorded').toBe('done');
 
         // ── Your setup: ONE page for what both tools keep on this computer ─────────────────────────────────────────
         await reach(tab, 'runtimes.your-setup');
@@ -459,7 +488,6 @@ describe('the first run, end to end', () => {
         });
         for (const key of [
           'onboarding.name',
-          'onboarding.permissions',
           'warden.warden',
           'lessons.lessons',
           'onboarding.appearance',
@@ -471,7 +499,6 @@ describe('the first run, end to end', () => {
           Object.keys(await ledgerOf(tab)),
           'the three device defaults are on this device after the closing page',
         ).toEqual(expect.arrayContaining(['onboarding.appearance', 'layouts.layout', 'voice.voice']));
-        expect(await recorded(tab, A, 'onboarding.permissions')).toBe('done');
         expect(await recorded(tab, A, 'warden.warden')).toBe('done');
         expect(await recorded(tab, A, 'shells.nix'), 'Shells recorded as found or skipped').toMatch(/found|skipped/u);
         // The Voice default is OFF: the hidden settle must not turn dictation on for a person who never pressed a card.
@@ -480,11 +507,13 @@ describe('the first run, end to end', () => {
           sttSettings !== null && (JSON.parse(sttSettings) as { enabled?: unknown }).enabled === true,
           'dictation is not enabled on this device after the settle',
         ).toBe(false);
-        // What was set for you: Permissions is the FIRST row, every row has a Change link into its own Settings page.
+        // What was set for you: every row has a Change link into its own Settings page (Permissions was answered on its own page, so it is no default).
         const defaultRows = await tab
           .locator('[data-defaults-row]')
           .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-defaults-row')));
-        expect(defaultRows[0], 'Permissions is the first default listed').toBe('onboarding.permissions');
+        expect(defaultRows.includes('onboarding.permissions'), 'Permissions was asked, so it is no default row').toBe(
+          false,
+        );
         expect(defaultRows, 'every default is listed').toEqual(
           expect.arrayContaining([
             'onboarding.name',
@@ -556,7 +585,12 @@ describe('the first run, end to end', () => {
           ).toBe(1);
         }
         expect(walked, 'the first-run pages, in order').toEqual(
-          expect.arrayContaining(['onboarding.agents', 'onboarding.sign-in', 'runtimes.your-setup']),
+          expect.arrayContaining([
+            'onboarding.agents',
+            'onboarding.sign-in',
+            'onboarding.permissions',
+            'runtimes.your-setup',
+          ]),
         );
         for (const never of ['claude-code.installed', 'codex.installed', 'shells.nix'])
           expect(walked.includes(never), `${never} is never drawn on a machine that has it`).toBe(false);
