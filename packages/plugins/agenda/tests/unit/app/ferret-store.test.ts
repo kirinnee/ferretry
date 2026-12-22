@@ -5,15 +5,17 @@ import { daemonConnection, daemonId } from '../../../app/lib/machine.ts';
 import { askWorld } from '../../support/app/ask-world.ts';
 
 const D = daemonId('daemon-a');
+/** The store's clock: a test moves it, so "a second later" costs no real second. */
+const time = { at: Date.now() };
 const immediate = {
-  now: () => Date.now(),
+  now: () => time.at,
   schedule: (run: () => void) => {
-    setTimeout(run, 0);
+    setImmediate(run);
     return () => undefined;
   },
 };
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 8; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let i = 0; i < 8; i += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 describe('the ferret views', () => {
@@ -114,7 +116,7 @@ describe('the store the notification watch reads', () => {
     const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), immediate);
     await store.refresh();
     fail = true;
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    time.at += 1100;
     await store.refresh();
     expect(store.getSnapshot().daemons.get(D)).toMatchObject({ listFailed: true });
     expect(store.getSnapshot().daemons.get(D)?.sessions).toHaveLength(1);

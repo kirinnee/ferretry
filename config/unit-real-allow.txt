@@ -26,7 +26,6 @@ wait	packages/cli/tests/unit/update/view.test.ts
 wait	packages/cli/tests/unit/verb-option-audit.test.ts
 wait	packages/core/asks/tests/unit/app/asks-view.test.tsx
 wait	packages/core/asks/tests/unit/app/dialog-ask-card.test.tsx
-wait	packages/core/asks/tests/unit/app/requests-host.test.tsx
 wait	packages/core/asks/tests/unit/daemon/requests/requests.test.ts
 wait	packages/core/asks/tests/unit/daemon/requests/round1.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/closed-at.test.ts
@@ -78,7 +77,6 @@ wait	packages/plugins/accounts/tests/unit/app/waiting-actions-spinner.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/agenda-half.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/agenda-screens.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/features/places-page.test.tsx
-wait	packages/plugins/agenda/tests/unit/app/ferret-store.test.ts
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
 wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
 wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
@@ -145,8 +143,6 @@ wait	packages/plugins/git-accounts/tests/unit/app/connect-hook.test.tsx
 wait	packages/plugins/git-accounts/tests/unit/app/poll-quiet-window.test.tsx
 server	packages/plugins/git-accounts/tests/unit/gpg-keys.test.ts
 server	packages/plugins/git-accounts/tests/unit/project-keys.test.ts
-wait	packages/plugins/layouts/tests/unit/app/layout-previews.test.tsx
-wait	packages/plugins/layouts/tests/unit/app/layout-settings.test.tsx
 wait	packages/plugins/lessons/tests/unit/app/panel.test.tsx
 wait	packages/plugins/logins/tests/unit/app/add-login-locked.test.tsx
 wait	packages/plugins/logins/tests/unit/app/harness-sign-in-embed.test.tsx
@@ -210,9 +206,6 @@ process	packages/plugins/mcp/tests/unit/catalog/repo.test.ts
 wait	packages/plugins/onboarding/tests/unit/app/agents-page.test.tsx
 wait	packages/plugins/onboarding/tests/unit/app/setup-flow.test.tsx
 wait	packages/plugins/onboarding/tests/unit/app/stepper-view.test.tsx
-wait	packages/plugins/projects/tests/unit/app/project-page-strip.test.tsx
-wait	packages/plugins/projects/tests/unit/app/settings-screen.test.tsx
-wait	packages/plugins/projects/tests/unit/app/step-wait.test.tsx
 server	packages/plugins/proxies/tests/unit/daemon/forwarder-host.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/forwarder.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/upstream.test.ts
@@ -257,7 +250,6 @@ wait	packages/plugins/terminals/tests/unit/app/features/workspace/console-surfac
 wait	packages/plugins/terminals/tests/unit/app/features/workspace/processes-surface.test.tsx
 wait	packages/plugins/terminals/tests/unit/app/terminal-snapshot.test.tsx
 process	packages/plugins/terminals/tests/unit/daemon/runtime/mounts/jobs.test.ts
-wait	packages/plugins/updates/tests/unit/app/install-offer.test.tsx
 process	packages/plugins/usage/tests/unit/rows-secrets.test.ts
 process,wait	packages/plugins/voice/tests/unit/aec-rig-load.test.ts
 wait	packages/plugins/voice/tests/unit/app/features/settings/talk-to-test-limit.test.tsx
