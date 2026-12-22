@@ -14,6 +14,8 @@ const PARAMETERS = ['from', 'to', 'tz'] as const;
 export interface CommandInsightsSubsystem {
   index(): AnalyticsIndexRead;
   readonly commands: Pick<CommandCostStore, 'commandCosts'>;
+  /** The version of the counting rules the stored answers must have been made under. */
+  readonly rulesVersion: number;
 }
 
 /** One required date parameter, given once. */
@@ -62,6 +64,6 @@ export function commandInsightsAnswer(
     .index()
     .rows.filter(row => startedWithin(row, window) && (lineage === undefined || lineage.mayRead(row.id)))
     .map(row => row.id);
-  const answer: CommandInsights = commandInsightsOf({ from, to }, sessions, subsystem.commands);
+  const answer: CommandInsights = commandInsightsOf({ from, to }, sessions, subsystem.commands, subsystem.rulesVersion);
   return jsonResponse(answer);
 }

@@ -190,8 +190,8 @@ function forgetCommandCosts(database: SqliteHandle, session: string): void {
 }
 
 const SESSION_SQL = `INSERT INTO analytics_command_sessions
-  (session_id, finished_at, state, read_at, input_usd_micros, other_input_usd_micros, partial_why)
-  VALUES (?, ?, ?, ?, ?, ?, ?)`;
+  (session_id, finished_at, state, read_at, input_usd_micros, other_input_usd_micros, partial_why, rules_version)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
 const GROUP_SQL = `INSERT INTO analytics_command_groups
   (session_id, grp, runs, failed, total_ms, slowest_ms, end_unknown, output_tokens, usd_first, usd_carried, unpriced_requests, why)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
@@ -200,6 +200,13 @@ const GROUP_SQL = `INSERT INTO analytics_command_groups
 export function applyCommandCostWrites(database: SqliteHandle, entries: readonly CommandCostEntry[]): void {
   database.transaction(() => {
     for (const entry of entries) {
+      // Kept only for the session AS IT IS: a read that began before the session ended again, or before it was forgotten,
+      // lands here after the row moved on, and its answer belongs to a transcript that is no longer the session's.
+      const current = database.query<{ id: string }>(
+        'SELECT id FROM analytics_sessions WHERE id = ? AND finished_at = ? LIMIT 1',
+        [entry.session, entry.finishedAt],
+      );
+      if (current.length === 0) continue;
       forgetCommandCosts(database, entry.session);
       const { cost } = entry;
       database.run(SESSION_SQL, [
@@ -210,6 +217,7 @@ export function applyCommandCostWrites(database: SqliteHandle, entries: readonly
         cost?.inputUsdMicros ?? 0,
         cost?.otherInputUsdMicros ?? 0,
         cost?.partial?.why ?? null,
+        entry.rulesVersion,
       ]);
       for (const row of cost?.rows ?? [])
         database.run(GROUP_SQL, [

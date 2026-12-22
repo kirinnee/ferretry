@@ -18,8 +18,17 @@ import {
  * sentence it keeps (`partial.why`, a row's `why`) is Context's own, never text from a transcript.
  */
 
+/**
+ * THE VERSION OF THE COUNTING RULES the stored answers were made under. Bump it whenever `commandCostOf` or the fold it rides
+ * on starts counting differently (naia's rules): a session stored under an older number is not served (it is `notCounted`) and is
+ * read again, newest first, so a figure made by a rule that was wrong never stays. One number, here; the store only keeps it.
+ */
+export const COMMAND_COST_RULES_VERSION = 1;
+
 /** A session that was read, as the store keeps it. */
 export interface CommandCostMarker {
+  /** The {@link COMMAND_COST_RULES_VERSION} it was read under. */
+  readonly rulesVersion: number;
   /** `counted`: an answer is stored. `unread`: its transcript could not be read; remembered so it is not tried every pass. */
   readonly state: 'counted' | 'unread';
   /** When the session was read (or given up on). */
@@ -39,6 +48,7 @@ export interface CommandCostEntry {
   /** The session's `finishedAt` it was read for: a session that ends again is a different transcript. */
   readonly finishedAt: string;
   readonly readAt: string;
+  readonly rulesVersion: number;
   /** `undefined`: the transcript could not be read. */
   readonly cost: CommandCost | undefined;
 }
@@ -47,8 +57,8 @@ export interface CommandCostEntry {
 export interface CommandCostStore {
   /** What was read of every session, light: no figures. */
   commandMarkers(): ReadonlyMap<string, CommandCostMarker>;
-  /** The stored answers of these sessions; a session with none (or an unread one) is absent. */
-  commandCosts(sessions: readonly string[]): ReadonlyMap<string, CommandCost>;
+  /** The stored answers of these sessions made under `rulesVersion`; a session with none (or an unread one, or an older one) is absent. */
+  commandCosts(sessions: readonly string[], rulesVersion: number): ReadonlyMap<string, CommandCost>;
   /** Every stored session, light, for choosing what to read. */
   commandSessions(): readonly CommandCostSession[];
   /** Replaces each named session's answer, all of them in one transaction. */
@@ -87,11 +97,11 @@ export interface CommandCostFillLimits {
   readonly fresh: number;
   /** Older sessions of the backfill window, read per pass and only when nothing else is due. */
   readonly backfill: number;
-  /** A pass stops starting reads after this many ms. */
+  /** A pass stops starting reads once it has held this many ms in all. */
   readonly passMs: number;
 }
 
-export const COMMAND_FILL_LIMITS: CommandCostFillLimits = { fresh: 8, backfill: 3, passMs: 10_000 };
+export const COMMAND_FILL_LIMITS: CommandCostFillLimits = { fresh: 8, backfill: 8, passMs: 1_000 };
 
 export interface CommandCostFillParts {
   readonly store: CommandCostStore;
@@ -102,6 +112,8 @@ export interface CommandCostFillParts {
   /** Whether somebody is looking at a Context or Time page right now: the pass then stops and waits for the next. */
   readonly viewing?: () => boolean;
   readonly limits?: CommandCostFillLimits;
+  /** What the sessions stored now are read under; defaults to {@link COMMAND_COST_RULES_VERSION}. */
+  readonly rulesVersion?: number;
 }
 
 /** What one pass did. Every number is a count of sessions. */
@@ -133,10 +145,11 @@ export class CommandCostFiller {
     const { store, source, clock } = this.parts;
     const limits = this.parts.limits ?? COMMAND_FILL_LIMITS;
     const started = clock.nowMs();
+    const rulesVersion = this.parts.rulesVersion ?? COMMAND_COST_RULES_VERSION;
     const markers = store.commandMarkers();
     const due = store.commandSessions().filter(session => {
       const marker = markers.get(session.id);
-      if (marker === undefined) return true;
+      if (marker === undefined || marker.rulesVersion < rulesVersion) return true;
       return marker.state === 'unread' && started - Date.parse(marker.readAt) >= COMMAND_UNREAD_RETRY_MS;
     });
     const isFresh = (session: CommandCostSession): boolean =>
@@ -166,6 +179,7 @@ export class CommandCostFiller {
         session: session.id,
         finishedAt: session.finishedAt,
         readAt: new Date(clock.nowMs()).toISOString(),
+        rulesVersion,
       };
       if (read.kind === 'cut') cut += 1;
       else if (read.kind === 'unreadable') entries.push({ ...base, cost: undefined });
@@ -191,8 +205,9 @@ export function commandInsightsOf(
   window: { readonly from: string; readonly to: string },
   sessions: readonly string[],
   store: Pick<CommandCostStore, 'commandCosts'>,
+  rulesVersion: number = COMMAND_COST_RULES_VERSION,
 ): CommandInsights {
-  const costs = store.commandCosts(sessions);
+  const costs = store.commandCosts(sessions, rulesVersion);
   const counted = sessions.filter(id => costs.has(id));
   return CommandInsightsSchema.parse({
     v: 1,

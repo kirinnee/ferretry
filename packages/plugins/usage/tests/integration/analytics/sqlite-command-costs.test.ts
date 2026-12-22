@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
 import { storedSession } from '../../support/analytics-fixtures.ts';
+import { COMMAND_COST_RULES_VERSION } from '../../../daemon/lib/analytics/command-costs.ts';
 import { costOf, groupRow } from '../../support/command-cost-fixtures.ts';
 
 /**
@@ -53,6 +54,7 @@ const entry = (session: string, finishedAt = '2026-08-01T01:00:00.000Z') => ({
   session,
   finishedAt,
   readAt: READ_AT,
+  rulesVersion: COMMAND_COST_RULES_VERSION,
   cost,
 });
 
@@ -63,14 +65,20 @@ describe('the command tables of the analytics index', () => {
 
     commands.writeCommandCosts([
       entry('a'),
-      { session: 'b', finishedAt: '2026-08-01T01:00:00.000Z', readAt: READ_AT, cost: undefined },
+      {
+        session: 'b',
+        finishedAt: '2026-08-01T01:00:00.000Z',
+        readAt: READ_AT,
+        rulesVersion: COMMAND_COST_RULES_VERSION,
+        cost: undefined,
+      },
     ]);
 
-    expect(commands.commandCosts(['a', 'b', 'nobody']).get('a')).toEqual(cost);
-    expect([...commands.commandCosts(['a', 'b', 'nobody']).keys()]).toEqual(['a']);
+    expect(commands.commandCosts(['a', 'b', 'nobody'], COMMAND_COST_RULES_VERSION).get('a')).toEqual(cost);
+    expect([...commands.commandCosts(['a', 'b', 'nobody'], COMMAND_COST_RULES_VERSION).keys()]).toEqual(['a']);
     expect([...commands.commandMarkers()]).toEqual([
-      ['a', { state: 'counted', readAt: READ_AT }],
-      ['b', { state: 'unread', readAt: READ_AT }],
+      ['a', { state: 'counted', readAt: READ_AT, rulesVersion: COMMAND_COST_RULES_VERSION }],
+      ['b', { state: 'unread', readAt: READ_AT, rulesVersion: COMMAND_COST_RULES_VERSION }],
     ]);
     expect(
       commands
@@ -87,14 +95,26 @@ describe('the command tables of the analytics index', () => {
 
     store.forget(['a']);
     store.upsert([sessionOf('b')]);
-    expect([...commands.commandCosts(['a', 'b', 'c']).keys()]).toEqual(['b', 'c']);
+    expect([...commands.commandCosts(['a', 'b', 'c'], COMMAND_COST_RULES_VERSION).keys()]).toEqual(['b', 'c']);
 
     store.upsert([sessionOf('c', '2026-08-03T00:00:00.000Z')]);
-    expect([...commands.commandCosts(['a', 'b', 'c']).keys()]).toEqual(['b']);
+    expect([...commands.commandCosts(['a', 'b', 'c'], COMMAND_COST_RULES_VERSION).keys()]).toEqual(['b']);
 
     store.drop();
-    expect(commands.commandCosts(['a', 'b', 'c']).size).toBe(0);
+    expect(commands.commandCosts(['a', 'b', 'c'], COMMAND_COST_RULES_VERSION).size).toBe(0);
     expect(commands.commandMarkers().size).toBe(0);
+  });
+
+  test('an answer read for an ending the session no longer has, or for a session already forgotten, is not kept', async () => {
+    const { store, commands } = await open();
+    store.upsert([sessionOf('revived', '2026-08-03T00:00:00.000Z'), sessionOf('gone')]);
+    store.forget(['gone']);
+
+    // A read that started before the session ended again, or before it was forgotten, lands afterwards.
+    commands.writeCommandCosts([entry('revived', '2026-08-01T01:00:00.000Z'), entry('gone')]);
+
+    expect(commands.commandMarkers().size).toBe(0);
+    expect(commands.commandCosts(['revived', 'gone'], COMMAND_COST_RULES_VERSION).size).toBe(0);
   });
 
   test('a stored answer that no longer reads as the contract says is not served', async () => {
@@ -104,7 +124,7 @@ describe('the command tables of the analytics index', () => {
 
     database.run("UPDATE analytics_command_groups SET runs = -1 WHERE grp = 'git'");
 
-    expect(commands.commandCosts(['a']).size).toBe(0);
+    expect(commands.commandCosts(['a'], COMMAND_COST_RULES_VERSION).size).toBe(0);
   });
 
   test('an index from before the tables keeps every row and is not asked to rebuild', async () => {
@@ -120,7 +140,23 @@ describe('the command tables of the analytics index', () => {
     expect(again.rebuildRequired).toBe(false);
     expect(again.store.row('a')?.raw.id).toBe('a');
     again.commands.writeCommandCosts([entry('a')]);
-    expect(again.commands.commandCosts(['a']).size).toBe(1);
+    expect(again.commands.commandCosts(['a'], COMMAND_COST_RULES_VERSION).size).toBe(1);
+  });
+
+  test('answers only what was made under the counting rules asked for, and a table from before the version reads as version 0', async () => {
+    const first = await open();
+    first.store.upsert([sessionOf('a'), sessionOf('b')]);
+    first.commands.writeCommandCosts([entry('a'), { ...entry('b'), rulesVersion: COMMAND_COST_RULES_VERSION + 1 }]);
+    expect([...first.commands.commandCosts(['a', 'b'], COMMAND_COST_RULES_VERSION).keys()]).toEqual(['a']);
+    first.database.run('ALTER TABLE analytics_command_sessions DROP COLUMN rules_version');
+    first.database.close();
+    databases.delete(first.database);
+
+    const again = await open(first.path);
+
+    expect(again.rebuildRequired).toBe(false);
+    expect([...again.commands.commandMarkers().values()].map(marker => marker.rulesVersion)).toEqual([0, 0]);
+    expect(again.commands.commandCosts(['a', 'b'], COMMAND_COST_RULES_VERSION).size).toBe(0);
   });
 
   test('lists and answers many sessions, past the size of one page and of one statement', async () => {
@@ -129,7 +165,7 @@ describe('the command tables of the analytics index', () => {
     store.upsert(ids.map(id => sessionOf(id)));
     commands.writeCommandCosts(ids.map(id => entry(id)));
 
-    expect(commands.commandCosts(ids).size).toBe(900);
+    expect(commands.commandCosts(ids, COMMAND_COST_RULES_VERSION).size).toBe(900);
     expect([commands.commandSessions().length, commands.commandMarkers().size]).toEqual([900, 900]);
   });
 });

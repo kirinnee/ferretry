@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   COMMAND_BACKFILL_DAYS,
+  COMMAND_COST_RULES_VERSION,
   COMMAND_UNREAD_RETRY_MS,
   CommandCostFiller,
   type CommandCostRead,
@@ -50,15 +51,14 @@ const session = (id: string, startedAgoMs: number, endedAgoMs: number) => ({
 });
 
 describe('which sessions a pass reads, and in what order', () => {
-  test('a session that just ended is read at once; old ones wait until ingestion is idle and then go newest first, three a pass', async () => {
+  test('a session that just ended is read at once; old ones wait until ingestion is idle and then go newest first, eight a pass', async () => {
     const store = new MemoryCommandStore();
     store.sessions = [
       session('fresh', 2 * HOUR, HOUR),
-      session('day3', 80 * HOUR, 79 * HOUR),
-      session('day2', 56 * HOUR, 55 * HOUR),
-      session('day5', 128 * HOUR, 127 * HOUR),
-      session('day4', 104 * HOUR, 103 * HOUR),
-    ];
+      ...Array.from({ length: 10 }, (_, index) =>
+        session(`day${index + 2}`, (index + 2) * 24 * HOUR, (index + 2) * 24 * HOUR - HOUR),
+      ),
+    ].reverse();
     const { source, asked } = sourceOf({});
     const run = filler(store, source);
 
@@ -70,10 +70,10 @@ describe('which sessions a pass reads, and in what order', () => {
     expect((await run.pass({ idle: false })).counted).toBe(0);
 
     const first = await run.pass({ idle: true });
-    expect(asked.slice(1)).toEqual(['day2', 'day3', 'day4']);
-    expect(first).toMatchObject({ counted: 3, due: 1 });
+    expect(asked.slice(1)).toEqual(['day2', 'day3', 'day4', 'day5', 'day6', 'day7', 'day8', 'day9']);
+    expect(first).toMatchObject({ counted: 8, due: 2 });
     await run.pass({ idle: true });
-    expect(asked.slice(4)).toEqual(['day5']);
+    expect(asked.slice(9)).toEqual(['day10', 'day11']);
   });
 
   test('a session that started more than the backfill window ago is never read, and a fresh one waits behind nothing', async () => {
@@ -103,7 +103,49 @@ describe('which sessions a pass reads, and in what order', () => {
   });
 });
 
+describe('how long a pass may hold', () => {
+  test('stops starting reads once it has held a second in all, and the rest wait for the next pass', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = Array.from({ length: 6 }, (_, index) => session(`s${index}`, 3 * HOUR, HOUR));
+    const { source, asked } = sourceOf({});
+    let now = NOW;
+    const slow: CommandCostSource = {
+      read: async id => {
+        now += 400;
+        return await source.read(id);
+      },
+    };
+
+    const summary = await filler(store, slow, { now: () => now }).pass({ idle: true });
+
+    expect(asked).toEqual(['s0', 's1', 's2']);
+    expect(summary).toMatchObject({ counted: 3, due: 3, gaveWay: true });
+  });
+});
+
 describe('what a read leaves behind', () => {
+  test('a session stored under older counting rules is not served and is read again, newest first', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [session('old-rules', 3 * HOUR, HOUR), session('current', 3 * HOUR, HOUR)];
+    const stale = { finishedAt: ago(HOUR), readAt: ago(0), cost: costOf([groupRow('test')]) };
+    store.writeCommandCosts([
+      { ...stale, session: 'old-rules', rulesVersion: COMMAND_COST_RULES_VERSION - 1 },
+      { ...stale, session: 'current', rulesVersion: COMMAND_COST_RULES_VERSION },
+    ]);
+    const { source, asked } = sourceOf({});
+
+    expect(
+      commandInsightsOf({ from: '2026-12-01', to: '2026-12-02' }, ['old-rules', 'current'], store).sessions,
+    ).toEqual({
+      counted: 1,
+      notCounted: 1,
+    });
+    await filler(store, source).pass({ idle: true });
+
+    expect(asked).toEqual(['old-rules']);
+    expect(store.entries.get('old-rules')?.rulesVersion).toBe(COMMAND_COST_RULES_VERSION);
+  });
+
   test('a read stopped at a limit is not stored as if it were whole, and is read on at the next pass', async () => {
     const store = new MemoryCommandStore();
     store.sessions = [session('long', 3 * HOUR, HOUR)];
@@ -178,15 +220,23 @@ describe('the answer for a period', () => {
         session: 'a',
         finishedAt: ago(HOUR),
         readAt: ago(0),
+        rulesVersion: COMMAND_COST_RULES_VERSION,
         cost: costOf([groupRow('test', { usdFirst: 10, usdCarried: 30 })], 60),
       },
       {
         session: 'b',
         finishedAt: ago(HOUR),
         readAt: ago(0),
+        rulesVersion: COMMAND_COST_RULES_VERSION,
         cost: costOf([groupRow('test', { usdFirst: 5, usdCarried: 5, slowestMs: 9_000 })], 10, { why: 'cut' }),
       },
-      { session: 'c', finishedAt: ago(HOUR), readAt: ago(0), cost: undefined },
+      {
+        session: 'c',
+        finishedAt: ago(HOUR),
+        readAt: ago(0),
+        rulesVersion: COMMAND_COST_RULES_VERSION,
+        cost: undefined,
+      },
     ]);
 
     const answer = commandInsightsOf({ from: '2026-12-01', to: '2026-12-02' }, ['a', 'b', 'c', 'd'], store);

@@ -76,7 +76,7 @@ import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
 import { commandInsightsAnswer } from './routes/command-insights.ts';
-import { CommandCostFiller } from './lib/analytics/command-costs.ts';
+import { COMMAND_COST_RULES_VERSION, CommandCostFiller } from './lib/analytics/command-costs.ts';
 import { commandCostJob, COMMAND_COSTS_JOB } from './jobs/command-costs.ts';
 import { foldCommandSource } from './lib/analytics/command-cost-source.ts';
 import { FillFoldStore } from './lib/analytics/fill-fold-store.ts';
@@ -566,7 +566,7 @@ export default implementDaemon(manifest, {
         'GET /v1/usage/insights/commands': async call => {
           const caller = ferretOf(call);
           return commandInsightsAnswer(
-            { index: () => ingestion.read(), commands: opened.commands },
+            { index: () => ingestion.read(), commands: opened.commands, rulesVersion: COMMAND_COST_RULES_VERSION },
             call.request,
             caller === undefined
               ? undefined

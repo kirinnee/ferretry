@@ -45,16 +45,20 @@ export class MemoryCommandStore implements CommandCostStore {
     return new Map(
       [...this.entries].map(([id, entry]) => [
         id,
-        { state: entry.cost === undefined ? 'unread' : 'counted', readAt: entry.readAt },
+        {
+          state: entry.cost === undefined ? 'unread' : 'counted',
+          readAt: entry.readAt,
+          rulesVersion: entry.rulesVersion,
+        },
       ]),
     );
   }
 
-  commandCosts(sessions: readonly string[]): ReadonlyMap<string, CommandCost> {
+  commandCosts(sessions: readonly string[], rulesVersion: number): ReadonlyMap<string, CommandCost> {
     return new Map(
       sessions.flatMap(id => {
-        const cost = this.entries.get(id)?.cost;
-        return cost === undefined ? [] : [[id, cost] as const];
+        const entry = this.entries.get(id);
+        return entry?.cost === undefined || entry.rulesVersion !== rulesVersion ? [] : [[id, entry.cost] as const];
       }),
     );
   }

@@ -371,12 +371,18 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore, CommandCostStore {
   commandMarkers(): ReadonlyMap<string, CommandCostMarker> {
     const markers = new Map<string, CommandCostMarker>();
     for (let after = ''; ; ) {
-      const page = this.database.query<{ session_id: string; state: 'counted' | 'unread'; read_at: string }>(
-        `SELECT session_id, state, read_at FROM analytics_command_sessions
+      const page = this.database.query<{
+        session_id: string;
+        state: 'counted' | 'unread';
+        read_at: string;
+        rules_version: number;
+      }>(
+        `SELECT session_id, state, read_at, rules_version FROM analytics_command_sessions
            WHERE session_id > ? ORDER BY session_id LIMIT ${COMMAND_READ_PAGE}`,
         [after],
       );
-      for (const row of page) markers.set(row.session_id, { state: row.state, readAt: row.read_at });
+      for (const row of page)
+        markers.set(row.session_id, { state: row.state, readAt: row.read_at, rulesVersion: row.rules_version });
       if (page.length < COMMAND_READ_PAGE) return markers;
       after = page[page.length - 1]!.session_id;
     }
@@ -396,15 +402,15 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore, CommandCostStore {
   }
 
   /** In chunks, because SQLite takes a bounded number of parameters. A stored answer that does not parse is NOT served. */
-  commandCosts(sessions: readonly string[]): ReadonlyMap<string, CommandCost> {
+  commandCosts(sessions: readonly string[], rulesVersion: number): ReadonlyMap<string, CommandCost> {
     const found = new Map<string, CommandCost>();
     for (let start = 0; start < sessions.length; start += COMMAND_READ_CHUNK) {
       const ids = sessions.slice(start, start + COMMAND_READ_CHUNK);
       const marks = ids.map(() => '?').join(', ');
       const heads = this.database.query<CommandSessionRow>(
         `SELECT session_id, input_usd_micros, other_input_usd_micros, partial_why
-           FROM analytics_command_sessions WHERE state = 'counted' AND session_id IN (${marks}) LIMIT ${COMMAND_READ_CHUNK}`,
-        ids,
+           FROM analytics_command_sessions WHERE state = 'counted' AND rules_version = ? AND session_id IN (${marks}) LIMIT ${COMMAND_READ_CHUNK}`,
+        [rulesVersion, ...ids],
       );
       const groups = Map.groupBy(
         this.database.query<CommandGroupRow>(
@@ -605,9 +611,13 @@ function configure(database: SqliteHandle): void {
         read_at TEXT NOT NULL,
         input_usd_micros INTEGER NOT NULL,
         other_input_usd_micros INTEGER NOT NULL,
-        partial_why TEXT
+        partial_why TEXT,
+        rules_version INTEGER NOT NULL DEFAULT 0
       )
   `);
+  // A table made before the counting rules had a version gains it in place: its answers read as version 0 and are made again.
+  if (!columnNames(database, 'analytics_command_sessions').includes('rules_version'))
+    database.run('ALTER TABLE analytics_command_sessions ADD COLUMN rules_version INTEGER NOT NULL DEFAULT 0');
   database.run(`
       CREATE TABLE IF NOT EXISTS analytics_command_groups (
         session_id TEXT NOT NULL,
