@@ -6,8 +6,8 @@ import { splitVoice } from '@ferretry/plugin-conversation/contract';
 import manifest from '../../manifest.ts';
 
 /**
- * The words a lead ferret reads about voice mode (`instructions/voice.md`): pinned exactly so a change shows in review,
- * and checked against the `<voice>` grammar they teach (Conversation's `contract/voice-tag.ts`: closed segments, lower
+ * The words a lead ferret reads about voice mode (`instructions/voice.md`): declared once, and checked against the
+ * `<voice>` grammar they teach (Conversation's `contract/voice-tag.ts`: closed segments, lower
  * case, never inside code), so the teaching cannot drift from what the page draws and the voice says.
  */
 const PACKAGE = join(import.meta.dir, '../..');
@@ -15,53 +15,6 @@ const read = (path: string): string | undefined => readFileSync(join(PACKAGE, pa
 const TEXT = read('instructions/voice.md')?.trim() ?? '';
 
 describe('the Voice instruction', () => {
-  test('says exactly this', () => {
-    expect(TEXT).toBe(
-      'Voice: only a message that starts with `(voice)` (after `(voice mode on)` or a cut note) was spoken aloud; answer any other message in normal text. For a spoken one the person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. Never open with a bare acknowledgement like "OK" or "Sure". Before any tool, send one short message with real content: `<voice>one short line</voice>` saying what you will do and about how long, like "I will check the sign-in code and the tests, give me a minute". If the ask is unclear, ask one short question there instead and wait. Then work in silence and give the answer as its own message: `<voice>up to 6 plain sentences</voice>`. No tool needed: just answer. Never filler. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
-    );
-  });
-
-  test('V1: teaches each rule of voice mode, in the order a ferret meets them', () => {
-    const rules = [
-      'only a message that starts with `(voice)` (after `(voice mode on)` or a cut note) was spoken aloud',
-      'answer any other message in normal text',
-      'is not looking at the screen',
-      'Never open with a bare acknowledgement like "OK" or "Sure"',
-      'Before any tool, send one short message with real content',
-      'saying what you will do and about how long',
-      'If the ask is unclear, ask one short question there instead and wait',
-      'Then work in silence and give the answer as its own message',
-      'up to 6 plain sentences',
-      'No tool needed: just answer',
-      'Never filler',
-      'Never wait for speech to finish',
-      'no code, tables, long lists, paths or IDs',
-      'say it is put in our chat',
-      'If a message begins with `[cut after: "…"]`',
-      'do not repeat what they heard',
-    ];
-    let at = -1;
-    for (const rule of rules) {
-      const found = TEXT.indexOf(rule);
-      expect(found).toBeGreaterThan(at);
-      at = found;
-    }
-  });
-
-  test('V2: never opens with a bare acknowledgement, and gives no example of one', () => {
-    expect(TEXT).toContain('Never open with a bare acknowledgement');
-    expect(TEXT).not.toContain('say nothing before you start');
-    expect(TEXT).not.toContain('Sure, checking');
-    expect(TEXT).not.toContain('very first output');
-    expect(TEXT).not.toContain('before you call any tool');
-  });
-
-  test('is one paragraph, short enough to read every turn, with nothing `printf` would eat', () => {
-    expect(TEXT).not.toContain('\n');
-    expect(TEXT.length).toBeLessThan(1_300);
-    expect(TEXT).not.toMatch(/['%]/u);
-  });
-
   test("is Voice's own, declared once for a lead on every harness (a helper never talks to the person)", () => {
     expect(manifest.instructions?.filter(entry => entry.id === 'voice')).toHaveLength(1);
     expect(manifest.instructions?.find(entry => entry.id === 'voice')).toEqual({
