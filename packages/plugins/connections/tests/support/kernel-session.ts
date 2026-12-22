@@ -177,13 +177,13 @@ export async function kernelFixture(): Promise<KernelFixture> {
  * The browser's end of one session: it speaks the kernel's client half of §6 over whatever the carrier gives
  * it — bytes to deliver, and bytes (or an end) it receives — and keeps every frame that crossed the wire.
  */
-/** True once the running test is over: a wait for a condition ends there (with the test, never with a count of rounds). */
-let testOver = false;
+/** One token per test: a wait ends with the test that began it (never with a count of rounds, never by the next test's reset). */
+let token = { over: false };
 beforeEach(() => {
-  testOver = false;
+  token = { over: false };
 });
 afterEach(() => {
-  testOver = true;
+  token.over = true;
 });
 
 export class BrowserEnd {
@@ -259,8 +259,9 @@ export class BrowserEnd {
    * rounds is a guess a busy server loses.
    */
   async until(done: () => boolean): Promise<void> {
+    const mine = token;
     await this.settled();
-    while (!done() && this.end === undefined && !testOver) await this.settled();
+    while (!done() && this.end === undefined && !mine.over) await this.settled();
   }
 
   get keyed(): boolean {
