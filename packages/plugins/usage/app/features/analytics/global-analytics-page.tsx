@@ -136,8 +136,9 @@ export function GlobalAnalyticsPage({
         <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-sm">
           <InsightsTimeZonePicker choice={zoneChoice} onChoose={chooseZone} />
           <DataViewSwitch />
-          <div className="w-48">
+          <div className="min-w-0 max-w-full">
             <Segmented<InsightsView>
+              fit
               label="Insights page"
               name="analytics-view"
               options={VIEWS}
@@ -157,7 +158,7 @@ export function GlobalAnalyticsPage({
       </header>
       {view === 'system' ? (
         <main
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
           aria-label="System"
           data-daemon={connection.daemonId}
         >
@@ -167,7 +168,7 @@ export function GlobalAnalyticsPage({
         </main>
       ) : view === 'overview' ? (
         <main
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
           aria-label="Global insights"
           data-daemon={connection.daemonId}
         >
