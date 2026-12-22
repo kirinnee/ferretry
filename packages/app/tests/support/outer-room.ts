@@ -52,8 +52,9 @@ function splitTop(text: string, separator: RegExp): string[] {
 /** A length in px: `0`, `3px`, `-2.5px`, or a `calc()` of those with `+ - * /`. `undefined` for anything else (a unit, a `var()`). */
 export function lengthPx(text: string): number | undefined {
   const source = text.trim().replace(/\bcalc(?=\()/gu, '');
-  const tokens = source.match(/-?\d*\.?\d+(?:px)?|[()+\-*/]/gu);
-  if (tokens === null || tokens.join('') !== source.replace(/\s+/gu, '')) return undefined;
+  const matched = source.match(/-?\d*\.?\d+(?:px)?|[()+\-*/]/gu);
+  if (matched === null || matched.join('') !== source.replace(/\s+/gu, '')) return undefined;
+  const tokens: readonly string[] = matched;
   let at = 0;
   const peek = (): string | undefined => tokens[at];
   const atom = (): number => {
