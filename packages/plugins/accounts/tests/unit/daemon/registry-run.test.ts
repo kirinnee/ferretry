@@ -63,7 +63,6 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
     symlink: async (rel, target) => {
       links[rel] = target;
     },
-    readFile: async () => new Uint8Array(),
     anchored: (rel = '') => `/proc/1/fd/9/${rel}`,
     close: async () => {
       closed += 1;
@@ -283,7 +282,6 @@ describe('constrained npm account use', () => {
           makeDirectory: async () => {},
           writeFile: async () => {},
           symlink: async () => {},
-          readFile: async () => new Uint8Array(),
           anchored: () => '/proc/1/fd/9',
           close: async () => {},
         };
