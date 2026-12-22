@@ -20,3 +20,6 @@ route	GET /v1/device-codes	added	device codes for any terminal program (W3-2): t
 route	POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss	added	device codes for any terminal program (W3-2): "Not me"
 route	POST /v1/accounts/:id/password/generate	added	W4-1a: make a password inside the daemon as the current one, the old to history; no v4 route
 route	GET /v1/accounts/:id/history	added	W4-1a: when old passwords were replaced and who used the account (names and times); no v4 route
+route	POST /v1/accounts/:id/reveal	added	W4-6a: a governed paired owner alone receives one field after its exact single-use passkey; fleet.configure; no-store; no ferret or host-token access
+route	POST /v1/accounts/export	added	W4-6b: only the governed paired owner receives selected-account CSV after a single-use export-selection passkey; fleet.configure; no-store; no plaintext file written
+route	POST /v1/account-run	added	npm and docker with an account's registry token (W3-3a): a ferret's call, switch decides, no v4 route

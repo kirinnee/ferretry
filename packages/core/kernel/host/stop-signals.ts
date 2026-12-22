@@ -62,3 +62,51 @@ export async function stopOnSignalReporting(
     proc,
   );
 }
+
+/** An update's isolated probe is started with its parent's pid here: it ends when that process is no longer its parent. */
+export const EXIT_WITH_PARENT = 'FY_EXIT_WITH_PARENT';
+
+/** The process's parent and timer seams, so a test moves the parent without killing anything. */
+export interface ParentWatch {
+  parent(): number;
+  stop(): void;
+  every(ms: number, fn: () => void): void;
+  onInputEnd(fn: () => void): void;
+}
+
+const realParentWatch: ParentWatch = {
+  parent: () => process.ppid,
+  // The same SIGTERM a person sends: a booted daemon stops gracefully (bounded above), a booting one just ends.
+  stop: () => void process.kill(process.pid, 'SIGTERM'),
+  every: (ms, fn) => void setInterval(fn, ms).unref(),
+  onInputEnd: fn => {
+    process.stdin.once('end', fn);
+    process.stdin.resume();
+  },
+};
+
+/**
+ * Ends the process when its parent is gone (the OS reparents a child whose parent died, so the pid that is its parent
+ * changes: nothing is looked up by number, and no pid is signalled but this process's own). EOF on the probe's private
+ * stdin pipe asks for the same stop while the updater is still alive. Does nothing (including reading stdin) unless
+ * {@link EXIT_WITH_PARENT} names a pid. Parent checked at once and then every second.
+ */
+export function exitWithParent(
+  env: { readonly [name: string]: string | undefined },
+  watch: ParentWatch = realParentWatch,
+): void {
+  const expected = Number(env[EXIT_WITH_PARENT]);
+  if (!Number.isInteger(expected) || expected <= 0) return;
+  let stopped = false;
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    watch.stop();
+  };
+  const check = (): void => {
+    if (watch.parent() !== expected) stop();
+  };
+  watch.onInputEnd(stop);
+  check();
+  watch.every(1_000, check);
+}

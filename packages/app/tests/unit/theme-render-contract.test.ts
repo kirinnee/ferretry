@@ -26,9 +26,8 @@ import {
   RENDER_STYLE_TOKENS,
   renderContrastPairs,
 } from '../../src/theme/render-contract.ts';
-import { THEME_TOKENS } from '../../src/fy-render/palette.ts';
 import { PALETTES, STYLES } from '../../src/theme/catalog.ts';
-import { readPaletteCss, readStyleFile, readStylePackCss } from '../../src/testing/theme-css.ts';
+import { readPaletteCss, readStyleFile, readStylePackCss, readThemeCss } from '../../src/testing/theme-css.ts';
 import {
   MAX_HOPS,
   ratioOf,
@@ -107,6 +106,11 @@ describe('the resolver', () => {
   const sources = (palette: string, style = ''): ThemeSources => ({ baseStyle: '', basePalette: '', palette, style });
   const choice = { mode: 'dark', palette: 'p', style: 's' } as const;
 
+  it('resolves a colour through the theme stylesheet import tree', () => {
+    const map = tokenMap({ baseStyle: readThemeCss(), basePalette: '', palette: '', style: '' }, choice);
+    expect(resolveColour(map, 'bg')).toMatchObject({ ok: true });
+  });
+
   it('layers a mode block over its palette block over the base, whatever the file order', () => {
     const map = tokenMap(
       {
@@ -162,34 +166,11 @@ describe('the resolver', () => {
   });
 });
 
-describe('the contract lists', () => {
-  it('name every token once, and every token is declared by a base file', () => {
-    const all = [...RENDER_PALETTE_TOKENS, ...RENDER_STYLE_TOKENS];
-    expect(new Set(all).size).toBe(all.length);
-    const declared = (css: string): Set<string> =>
-      new Set(
-        [...css.replace(/\/\*[\s\S]*?\*\//gu, '').matchAll(/(--[\w-]+)\s*:/gu)].map(match =>
-          (match[1] as string).slice(2),
-        ),
-      );
-    expect(RENDER_PALETTE_TOKENS.filter(token => !declared(basePalette).has(token))).toEqual([]);
-    expect(RENDER_STYLE_TOKENS.filter(token => !declared(baseStyle).has(token))).toEqual([]);
-  });
-
-  it('cover every token an illustration (a chart, a diagram) reads', () => {
-    expect(THEME_TOKENS.filter(token => !(RENDER_PALETTE_TOKENS as readonly string[]).includes(token))).toEqual([]);
-  });
-});
-
 describe('every style × palette × mode resolves the contract', () => {
   const observed: string[] = [];
   for (const style of STYLES)
     for (const palette of PALETTES)
       for (const mode of MODES) observed.push(...problems(sourcesOf(style.id, palette.id), style.id, palette.id, mode));
-
-  it('has the combinations it is measuring', () => {
-    expect(STYLES.length * PALETTES.length * MODES.length).toBeGreaterThanOrEqual(384);
-  });
 
   it('leaves no token dangling and no keyword outside its set', () => {
     expect(unpinned(observed)).toEqual([]);

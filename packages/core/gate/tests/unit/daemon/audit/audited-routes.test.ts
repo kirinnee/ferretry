@@ -171,15 +171,25 @@ describe('DELETE /v1/config/file is told like PUT', () => {
 
 describe('every route that changes the secret store is audited (a delete once left no record)', () => {
   const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-  /** Every mutating route under `/v1/secrets`, read from the manifests' route table — never a hand list. */
+  /** Mutations under `/v1/secrets`; the named owner reveal uses POST to select a read, and records in its holder. */
   async function secretWrites(): Promise<readonly { method: string; path: string }[]> {
     const declared = await declaredRoutes();
     return [...declared.keys()]
       .map(key => ({ method: key.split(' ')[0] as string, path: key.split(' ')[1] as string }))
       .filter(
-        route => MUTATING.has(route.method) && (route.path === '/v1/secrets' || route.path.startsWith('/v1/secrets/')),
+        route =>
+          MUTATING.has(route.method) &&
+          (route.path === '/v1/secrets' || route.path.startsWith('/v1/secrets/')) &&
+          !(route.method === 'POST' && route.path === '/v1/secrets/reveal'),
       );
   }
+
+  test('owner reveal is the named read, audited once by its holder rather than as a store mutation', async () => {
+    const declared = await declaredRoutes();
+    expect(declared.get('POST /v1/secrets/reveal')).toEqual({ records: false });
+    expect(AUDITED_ROUTES.some(route => route.method === 'POST' && route.path === '/v1/secrets/reveal')).toBe(false);
+    expect((await secretWrites()).some(route => route.path === '/v1/secrets/reveal')).toBe(false);
+  });
 
   test('the table is not empty: put, delete and the import and export routes are all found', async () => {
     const found = (await secretWrites()).map(route => `${route.method} ${route.path}`);

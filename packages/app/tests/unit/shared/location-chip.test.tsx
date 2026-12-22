@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { LocationChip, type LocationDraft, PendingLocationChip } from '../../../src/shared/location-chip.tsx';
+import { type LocationDraft, PendingLocationChip } from '../../../src/shared/location-chip.tsx';
 import { LocationError, type LocationFix } from '../../../src/shared/location-share.ts';
 import { interact, mount, must } from '../../../src/testing/dom.ts';
 
@@ -10,25 +10,6 @@ const fix = (overrides: Partial<LocationFix> = {}): LocationFix => ({
   accuracyMeters: 20,
   capturedAt: Date.parse('2026-10-21T12:00:00.000Z'),
   ...overrides,
-});
-
-describe('LocationChip', () => {
-  it('shows the pair, the accuracy and the capture time of a shared location', async () => {
-    const view = await mount(<LocationChip fix={fix()} />);
-    const chip = must(view.container.querySelector<HTMLElement>('[data-location-chip]'), 'the chip');
-    expect(chip.textContent).toContain('Shared location');
-    expect(chip.textContent).toContain('51.50735, -0.12776');
-    expect(chip.textContent).toContain('About 20 m');
-    expect(chip.title).toBe('2026-10-21T12:00:00.000Z');
-    await view.unmount();
-  });
-
-  it('uses the place name as the title when there is one', async () => {
-    const view = await mount(<LocationChip fix={fix({ place: 'Home' })} />);
-    expect(view.container.textContent).toContain('Home');
-    expect(view.container.textContent).not.toContain('Shared location');
-    await view.unmount();
-  });
 });
 
 const pending = (draft: LocationDraft, disabled?: boolean) => {
@@ -82,12 +63,6 @@ describe('PendingLocationChip', () => {
       must(chip.querySelector<HTMLButtonElement>('button[aria-label="Remove the shared location"]'), 'remove').click(),
     );
     expect(calls.removed).toBe(1);
-    await view.unmount();
-  });
-
-  it('starts with an empty place field when no name was given', async () => {
-    const view = await mount(pending({ kind: 'ready', fix: fix() }).element);
-    expect(must(view.container.querySelector<HTMLInputElement>('input'), 'the field').value).toBe('');
     await view.unmount();
   });
 

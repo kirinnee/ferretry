@@ -47,6 +47,31 @@ test('the selector offers the unchosen Default AND a strict "Relay only" as two 
   expect(html).toMatch(/value="default"[^>]*checked=""|checked=""[^>]*value="default"/u);
 });
 
+test('"Tunnel only" is greyed with its reason while the machine publishes no tunnel, and a press saves nothing', () => {
+  const chosen: string[] = [];
+  const selector = render(
+    createElement(CarrierPreferenceSelector, {
+      legend: 'Connection preference',
+      value: 'default',
+      onChange: value => chosen.push(value),
+      availability: { webrtc: true, tunnelPublished: false },
+    }),
+  );
+  const option = (name: string) => selector.root.findByProps({ 'data-carrier-preference-option': name });
+  const radio = (name: string) => option(name).findByProps({ type: 'radio' });
+  expect(radio('tunnel').props.disabled).toBe(true);
+  expect(option('tunnel').props['data-carrier-preference-refused']).toBe('');
+  expect(selector.root.findByProps({ 'data-carrier-preference-note': '' }).children).toEqual([
+    'This machine has no tunnel yet.',
+  ]);
+  // A press on the greyed card saves nothing; the other carriers still save.
+  run(() => radio('tunnel').props.onChange());
+  expect(chosen).toEqual([]);
+  run(() => radio('relay').props.onChange());
+  expect(chosen).toEqual(['relay']);
+  run(() => selector.unmount());
+});
+
 test('a chosen Relay only shows as Relay only, not as the Default', () => {
   const html = renderToStaticMarkup(
     createElement(CarrierPreferenceSelector, {

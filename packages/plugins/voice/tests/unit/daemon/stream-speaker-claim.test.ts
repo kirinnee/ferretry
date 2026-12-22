@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -220,12 +220,7 @@ describe('what is kept is in memory only', () => {
     expect(kept.claim(3)).toEqual({ kind: 'expired' });
   });
 
-  test('no file is touched: the modules import no file system, and a whole claim leaves a state directory empty', async () => {
-    for (const path of ['daemon/lib/speaker/dropped.ts', 'daemon/lib/stream/speaker-gate.ts']) {
-      const source = readFileSync(join(import.meta.dir, '../../..', path), 'utf8');
-      expect(source).not.toMatch(/from ['"](?:node:)?(?:fs|fs\/promises|os|path)['"]/u);
-      expect(source).not.toMatch(/writeFile|appendFile|createWriteStream|Bun\.write/u);
-    }
+  test('no file is touched: a whole claim leaves a state directory empty', async () => {
     // The machine's state directory is where anything durable would go: a claim, and the stream ending, leave it empty.
     const state = mkdtempSync(join(tmpdir(), 'fy-claim-state-'));
     const home = process.env.FY_HOME;

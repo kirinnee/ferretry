@@ -21,8 +21,10 @@ import { AnswerFeed } from '../../../../board/daemon/adapters/answer-feed.ts';
 import { entryOfKey } from '../../../../board/daemon/adapters/asks.ts';
 import { actorOf, BoardService, requireValidTask } from '../../../../board/daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../../board/daemon/lib/projects/index.ts';
+import { RoundOutcomeService } from '../../../../board/daemon/lib/work/round-outcome-service.ts';
 import { specWiring } from '../../../../board/daemon/spec-wiring.ts';
 import { boardTask, PROJECT, world as boardWorld } from '../../../../board/tests/support/board.ts';
+import { roundWork } from '../../../../board/tests/support/work.ts';
 import { type BoardDbRig, boardDbRig } from '../../../../board/tests/support/board-db-rig.ts';
 import { triage } from '../../../../board/tests/unit/work/fixtures.ts';
 import { boardAdapter } from '../../../../loops/daemon/lib/rounds/adapters.ts';
@@ -198,9 +200,23 @@ async function stack() {
   await wiring.service.write(TASK, { markdown: spec }, OWNER);
   await answer(`board.spec:${TASK}:v1`, 'approve');
 
+  // The Board's own round outcome, as the daemon wires it: the judge's pass builds the task through the stage rules.
+  const rounds = new RoundOutcomeService(
+    {
+      store: boardDb.store,
+      clock: ports.clock,
+      names: ports.names,
+      machineId: ports.machineId,
+      serial: ports.serial,
+      valid: requireValidTask,
+      actorOf: (caller: never) => actorOf(caller, ports.names),
+    } as never,
+    service as never,
+  );
   const api = {
     card: async (id: TaskId) => (await service.card(id).catch(() => undefined))?.card,
     mergeGate: async (url: string) => await service.mergeGate(url),
+    work: roundWork({ rounds }),
   } as unknown as BoardApi;
 
   const folder = state.createStatePort({
@@ -247,6 +263,7 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
           runs: loops.runs,
           rounds: loops.rounds,
           board: boardAdapter(() => made.api),
+          ledger: loops.ledger,
         }),
       }),
       api: async () => ({ status: 404, body: {}, headers: {} }),
