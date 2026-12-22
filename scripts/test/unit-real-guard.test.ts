@@ -102,6 +102,15 @@ describe('unit-real-guard', () => {
     expect(status).toBe(0);
   });
 
+  test('does not blame a test for a timer an earlier one left running', () => {
+    const { status, said } = run(`import { test } from 'bun:test';
+      let turns = 0;
+      test('leaves one', () => void setTimeout(() => { turns = -1; }, 60));
+      test('is still busy when it runs out', async () => { while (turns >= 0) { turns += 1; await new Promise(done => setImmediate(done)); } });`);
+    expect(said).toContain('2 pass');
+    expect(status).toBe(0);
+  });
+
   test('records instead of refusing when it is asked to', () => {
     const directory = mkdtempSync(join(tmpdir(), 'unit-real-record-'));
     made.push(directory);

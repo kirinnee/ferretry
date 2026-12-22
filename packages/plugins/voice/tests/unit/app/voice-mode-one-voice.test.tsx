@@ -8,6 +8,7 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
 import { PANEL_CLASS, replyUnit } from '../../support/app/stream-wire.ts';
 
 /**
@@ -89,7 +90,7 @@ function rig() {
   };
 }
 
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const { wait } = pageClock();
 const until = async (condition: () => boolean, what: string): Promise<void> => {
   for (let tries = 0; tries < 200; tries += 1) {
     if (condition()) return;

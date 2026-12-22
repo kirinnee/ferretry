@@ -40,16 +40,16 @@ declare const self: DbScope;
 
 let taking: ((options: ServeOptions) => void) | undefined;
 /**
- * The options a worker module serves with, for a host that runs the database in its own thread (the test host): `load`
+ * The options a worker module serves with, for a host that runs the database in its own thread (the test host): `run`
  * imports the module, and its one `serveWorkerDb` call is answered here instead of opening anything.
  */
-export function takeServed(load: () => void): ServeOptions {
+export function takeServed(run: () => void): ServeOptions {
   let taken: ServeOptions | undefined;
   taking = options => {
     taken = options;
   };
   try {
-    load();
+    run();
   } finally {
     taking = undefined;
   }
