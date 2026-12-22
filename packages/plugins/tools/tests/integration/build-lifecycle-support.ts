@@ -74,10 +74,17 @@ export async function until(check: () => Promise<boolean>) {
 }
 export async function links(folder: string): Promise<string[]> {
   const found: string[] = [];
-  for (const entry of await readdir(folder, { withFileTypes: true })) {
+  // The daemon removes these folders while this walks them: an entry that is gone by the time it is read holds nothing.
+  const gone = (error: unknown): undefined => {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return undefined;
+  };
+  for (const entry of (await readdir(folder, { withFileTypes: true }).catch(gone)) ?? []) {
     const at = join(folder, entry.name);
-    if (entry.isSymbolicLink()) found.push(await readlink(at));
-    else if (entry.isDirectory()) found.push(...(await links(at)));
+    if (entry.isSymbolicLink()) {
+      const target = await readlink(at).catch(gone);
+      if (target !== undefined) found.push(target);
+    } else if (entry.isDirectory()) found.push(...(await links(at)));
   }
   return found;
 }
