@@ -72,3 +72,11 @@ export function withAgentControl(text: string, next: AgentControl): string | nul
 /** Whether two readings say the same about every switch. */
 export const sameAgentControl = (left: AgentControl | null, right: AgentControl | null): boolean =>
   left !== null && right !== null && KINDS.every(kind => left[kind] === right[kind]);
+
+/**
+ * The route that saves ONE switch (Ferrets owns it: `PATCH /v1/ferrets/agent-control`), and its answer. The Agents tab and
+ * `machine set agent-control` send only the switches the person changed and never a text, so a change that waits in the
+ * same file is neither put into effect nor discarded by it (docs/config-files.md, rule 3).
+ */
+export const AGENT_CONTROL_ROUTE = 'PATCH /v1/ferrets/agent-control' as const;
+export { type AgentControlSaveAnswer, AgentControlSaveAnswerSchema } from '@ferretry/core-ferrets/contract';

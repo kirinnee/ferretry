@@ -38,6 +38,14 @@ export interface ConfigWriteIssue {
   readonly fix?: string;
 }
 
+/** The sentence that stands for every problem a check did not list (`moreIssues`, host/config/check.ts): a count and nothing else. */
+const MORE_ISSUES = /^and (\d{1,9}) more problems? not listed here$/u;
+
+/** How many problems `issues` stand for: one each, and a "N more not listed here" item for the count it carries. */
+export function countConfigProblems(issues: readonly { readonly message: string }[]): number {
+  return issues.reduce((count, issue) => count + Number(MORE_ISSUES.exec(issue.message)?.[1] ?? 1), 0);
+}
+
 /**
  * What a config write did (today's config-files contract), never thrown: `written` (in effect), `held` (written, but
  * a loosening waits for the owner — the tighter version stays in effect), `conflict` (the file moved since `ifMatch`
