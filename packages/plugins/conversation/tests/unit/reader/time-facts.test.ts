@@ -587,6 +587,40 @@ describe('what a Codex script’s result says about its commands', () => {
     expect(page.events.filter(event => event.kind === 'tool-call').at(-1)).toMatchObject({ noCommand: true });
   });
 
+  test('a script that polls AND starts a command it cannot read still starts: polls and starts, no command', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const line = JSON.stringify({
+      timestamp: stamp(330),
+      ordinal: 330,
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 's1',
+        name: 'exec',
+        input: 'await tools.write_stdin({session_id: 4}); await tools.exec_command({cmd: "git add " + f});',
+      },
+    });
+    const page = await readerOver('codex', [...fixture, line]).page('lead', {});
+    const call = page.events.filter(event => event.kind === 'tool-call').at(-1);
+    expect(call).toMatchObject({ starts: true, polls: expect.any(String) });
+    expect(call?.kind === 'tool-call' && call.command).toBeUndefined();
+  });
+
+  test('a made-up script of 19,000 characters with many calls of one name looks the name up once', () => {
+    const call = 'await tools.exec_command({ cmd });\n';
+    const script = `const cmd = "bun test";\n${call.repeat(Math.floor(19_000 / call.length))}`;
+    const lines = shellCommandOf('exec', script)?.split('\n') ?? [];
+    expect(lines.length).toBeGreaterThan(400);
+    expect(new Set(lines)).toEqual(new Set(['bun test']));
+  });
+
   test('the reader says every polled session of a call: polls is the first, alsoPolls the rest', async () => {
     const fixture = readFileSync(
       new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),

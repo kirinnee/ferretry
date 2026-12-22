@@ -144,6 +144,12 @@ function constLiteral(text: string, name: string): string | undefined {
 function scriptCommands(script: string): string[] {
   const commands: string[] = [];
   const text = script.length > SCRIPT_MAX ? script.slice(0, SCRIPT_MAX) : script;
+  // Each name is looked up once per script, however many calls use it: the work stays bounded.
+  const looked = new Map<string, string | undefined>();
+  const nameValue = (name: string): string | undefined => {
+    if (!looked.has(name)) looked.set(name, constLiteral(text, name));
+    return looked.get(name);
+  };
   for (const found of text.matchAll(/tools\.exec_command\s*\(/gu)) {
     const from = (found.index ?? 0) + found[0].length;
     // The arguments of THIS call only: to its closing bracket, so another call's `cmd` is never read for it.
@@ -156,8 +162,8 @@ function scriptCommands(script: string): string[] {
       const at = key.index + key[0].length;
       const name = /^[A-Za-z_$][\w$]*(?=\s*[,}])/u.exec(window.slice(at, at + 64))?.[0];
       // A literal, or a name that is a `const` literal of this very script; nothing else has a kind.
-      value = name === undefined ? literalAt(window, at) : constLiteral(text, name);
-    } else if (/[{,]\s*cmd\s*[,}]/u.test(window)) value = constLiteral(text, 'cmd');
+      value = name === undefined ? literalAt(window, at) : nameValue(name);
+    } else if (/[{,]\s*cmd\s*[,}]/u.test(window)) value = nameValue('cmd');
     if (value !== undefined && value.trim() !== '') commands.push(value);
   }
   return commands;
@@ -191,6 +197,10 @@ export function startsNoCommand(tool: string, input: TranscriptJsonValue): boole
   // runs no command.
   return typeof input === 'string' && SHELL_TOOLS.has(tool.toLowerCase()) && !SHELL_CALLS.test(input);
 }
+
+/** Whether a script NAMES `exec_command`, whether or not the command it starts can be read. */
+export const namesExecCommand = (input: TranscriptJsonValue): boolean =>
+  typeof input === 'string' && /\bexec_command\b/u.test(input);
 
 /** The calls through which a script starts or polls a command. */
 const SHELL_CALLS = /\b(?:exec_command|write_stdin|wait)\b/u;
