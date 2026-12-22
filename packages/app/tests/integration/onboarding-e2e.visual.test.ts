@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { cpus, loadavg } from 'node:os';
 import type { Page } from 'playwright-core';
+import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { fullGrid, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
@@ -305,9 +306,7 @@ describe('the first run, end to end', () => {
         );
         const tab = await context.newPage();
         tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-        tab.on('pageerror', error => seen.pageErrors.push(error.message));
-        const consoleLines: string[] = [];
-        tab.on('console', message => consoleLines.push(message.text()));
+        const problems = watchPageProblems(tab);
         const A = MACHINE_A.id;
         const B = MACHINE_B.id;
         const theme = `studio-${variant.dark ? 'dark' : 'light'}`;
@@ -463,9 +462,6 @@ describe('the first run, end to end', () => {
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
         await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
         await settled(tab);
-        await tab.evaluate(() => {
-          (window as unknown as { __nextSpinner: unknown[] }).__nextSpinner.length = 0;
-        });
         await next(tab, 'runtimes.your-setup');
         expect(await recorded(tab, A, 'onboarding.sign-in'), 'the Sign in page recorded').toBe('done');
 
@@ -694,6 +690,7 @@ describe('the first run, end to end', () => {
         expect(walked.filter(key => key === 'onboarding.appearance')).toHaveLength(0);
 
         seen.unanswered = [...(await daemonOf(tab, A)).unanswered, ...(await daemonOf(tab, B)).unanswered];
+        expect(problems, 'the journey threw, logged an error or had a request refused').toEqual([]);
         await context.close();
       });
 });
@@ -733,8 +730,7 @@ describe('the End page of a Pair journey', () => {
       );
       const tab = await context.newPage();
       tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-      const problems: string[] = [];
-      tab.on('pageerror', error => problems.push(error.message));
+      const problems = watchPageProblems(tab);
       try {
         await tab.goto(`${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&paused=access`);
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
@@ -762,7 +758,7 @@ describe('the End page of a Pair journey', () => {
         expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
         expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe('Open this machine');
         await tab.locator('[data-step-next]').click();
-        await tab.waitForURL(url => url.pathname.startsWith(`/d/${MACHINE_B.id}`));
+        await tab.waitForURL(url => url.pathname === `/d/${MACHINE_B.id}`);
         expect(problems).toEqual([]);
       } finally {
         await context.close();

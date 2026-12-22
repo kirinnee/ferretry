@@ -109,6 +109,7 @@ describe('a ferret with a pending ask', () => {
     it(`at 390 in ${mode}: agenda mode off — the phone has chips, no toggle, and the page does not overflow`, async () => {
       const { tab, close } = await open(VIEWPORTS[1], mode, 'agenda=off&asks=3', '[data-session-input]');
       try {
+        await tab.locator('[data-phone-chip]').first().waitFor({ state: 'visible' });
         expect(await tab.locator('[data-side-toggle]').count()).toBe(0);
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       } finally {
