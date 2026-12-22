@@ -689,7 +689,6 @@ describe('what nix says about a flake, for an update', () => {
 describe('a built program is kept before it counts as ready', () => {
   const flake = { ref: 'nixpkgs#jq', lock: `sha256-${'A'.repeat(43)}=` };
   const built = () => ({ exitCode: 0, signal: null, stdout: `${store}/x-jq\n`, stderr: '' });
-  const settle = () => Bun.sleep(50);
   // A build finishes in the background; a fixed sleep lost that race on slow CI runners (int-after at 6ec95d7be0, twice).
   const settledOf = async <F>(programs: { state(of: F): { state: string } }, of: F) => {
     for (let tries = 0; tries < 200 && programs.state(of).state === 'building'; tries++) await Bun.sleep(25);
