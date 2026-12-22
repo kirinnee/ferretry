@@ -28,7 +28,7 @@ import {
 import type { CommandGroup, CommandTree, TreeGroup, TreeNode } from '../../../contract/index.ts';
 import { TREE } from './support/time-calls.ts';
 
-const nbsp = (text: string | undefined) => (text ?? '').replaceAll('\u00a0', ' ');
+const nbsp = (text: string | null | undefined) => (text ?? '').replaceAll('\u00a0', ' ');
 const typecheck = TREE.groups[0] as TreeGroup;
 const node = (words: TreeNode['words'], over: Partial<TreeNode> = {}): TreeNode => ({
   words,
