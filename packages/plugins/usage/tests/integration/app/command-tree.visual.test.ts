@@ -68,6 +68,24 @@ for (const width of [390, 1_280] as const)
             await page.locator('[data-tree-row="word:bun"] button').click();
             await settled(page);
             expect(await sideways(page)).toBe(0);
+            console.log(
+              'H5',
+              JSON.stringify(
+                await page.evaluate(() => {
+                  const h = (q: string) => Math.round(document.querySelector(q)?.getBoundingClientRect().height ?? -1);
+                  return {
+                    section: h('[data-fold="command-tree"]'),
+                    body: h('[data-fold-body]'),
+                    tree: h('[data-command-tree]'),
+                    table: h('[data-tree-table]'),
+                    doc: document.documentElement.scrollHeight,
+                    kids: [...document.querySelectorAll('[data-command-tree] > *')].map(el =>
+                      Math.round(el.getBoundingClientRect().height),
+                    ),
+                  };
+                }),
+              ),
+            );
             await picture(page, name('5-by-program'), scale);
             await page.getByRole('radio', { name: 'By kind of work' }).click();
             await page.locator('[data-tree-filter] button:has-text("Tests")').click();
