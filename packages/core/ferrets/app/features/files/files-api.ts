@@ -5,7 +5,16 @@ import { FsSaveAnswerSchema, FsSaveChangedSchema, type FsSaveAnswer } from '../.
 import { callFailure } from '../../lib/client.ts';
 import { grantRefusalSentence } from './refusal-words.ts';
 import { type FilesScope, scopeKey } from './scope.ts';
-import { type FsChanges, FsChangesSchema, type FsFile, FsFileSchema, type FsListing, FsListingSchema } from './wire.ts';
+import {
+  type FsChanges,
+  FsChangesSchema,
+  type FsFile,
+  FsFileSchema,
+  type FsFollow,
+  FsFollowSchema,
+  type FsListing,
+  FsListingSchema,
+} from './wire.ts';
 
 // The wire shapes are `wire.ts`'s. These names stay because the views already speak them.
 export type { FsChanges, FsFile, FsListing };
@@ -102,6 +111,12 @@ export const fsApi = {
     signal: AbortSignal | undefined,
     press?: ReadPress,
   ): Promise<FsFile> => readJson(FsFileSchema, scope, FILE, pathQuery(path, rev ? { rev } : undefined), signal, press),
+  /**
+   * "Has it changed?": the file read again, with the version this page holds. The machine answers without the text while the
+   * file still has that version. Always quiet: it is the page's own question and never opens a passkey prompt.
+   */
+  follow: (scope: FilesScope, path: string, known: string, signal: AbortSignal | undefined): Promise<FsFollow> =>
+    readJson(FsFollowSchema, scope, FILE, pathQuery(path, { known }), signal, { quiet: true }),
   /** The bounded byte representation, for a rich preview: the SAME route and the same daemon-side gates as `file`. */
   preview: (scope: FilesScope, path: string, signal: AbortSignal | undefined, press?: ReadPress): Promise<FsFile> =>
     readJson(FsFileSchema, scope, FILE, pathQuery(path, { format: 'base64' }), signal, press),

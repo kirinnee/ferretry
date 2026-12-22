@@ -20,7 +20,16 @@ import {
 import { Button } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import type { DraftRegistry } from './file-drafts.ts';
-import { canSave, type EditState, hasUnsaved, phaseWords, separatorOf, unsavedQuestion } from './file-edit-model.ts';
+import {
+  canSave,
+  type EditState,
+  followedWords,
+  hasUnsaved,
+  OVERLAP_WORDS,
+  phaseWords,
+  separatorOf,
+  unsavedQuestion,
+} from './file-edit-model.ts';
 import { UnkeptNote } from './file-draft-notice.tsx';
 import { Loading, Note } from './files-views.tsx';
 
@@ -60,12 +69,27 @@ const toSeparator = (value: string, separator: string | undefined): string =>
 /** The editor's fallback: a plain text box on the same draft (no highlighting, no search), so nothing typed depends on a chunk. */
 export const PlainEditor = ({ registry, path }: { readonly registry: DraftRegistry; readonly path: string }) => {
   const separator = separatorOf(registry.get(path)?.base ?? '');
+  const box = useRef<HTMLTextAreaElement>(null);
+  // A change from disk replaces what the box holds (it has no cursor or history worth keeping, and the registry already has the text).
+  useEffect(
+    () =>
+      registry.attachEditor(path, {
+        busy: () => false,
+        apply: ({ text }) => {
+          if (box.current === null) return false;
+          box.current.value = text.replaceAll('\r\n', '\n');
+          return true;
+        },
+      }),
+    [registry, path],
+  );
   return (
     <>
       <Note tone="warn" role="status">
         The full editor could not be loaded, so this is a plain text box. Your text is kept and Save works as usual.
       </Note>
       <textarea
+        ref={box}
         className="kt-fs-plain"
         aria-label={`Editing ${path}`}
         defaultValue={registry.get(path)?.text ?? ''}
@@ -293,6 +317,18 @@ export const EditBody = ({
       <Note tone="warn" role="status">
         {state.note}
       </Note>
+    ) : state.incoming !== undefined ? (
+      <Note tone="warn" role="status">
+        <span data-follow-overlap="">{OVERLAP_WORDS}</span>
+        <button
+          type="button"
+          className="kt-btn kt-btn--sm"
+          data-follow-choose=""
+          onClick={() => registry.seeOverlap(path)}
+        >
+          Choose which to keep
+        </button>
+      </Note>
     ) : state.phase === 'gone' ? (
       <Note tone="err" role="alert">
         <span>{phaseWords(state)}</span>
@@ -323,6 +359,11 @@ export const EditBody = ({
     <>
       <UnkeptNote registry={registry} path={path} />
       {note}
+      {followedWords(state) !== null && (
+        <Note role="status">
+          <span data-follow-followed={state.followed?.kind}>{followedWords(state)}</span>
+        </Note>
+      )}
       <ChunkBoundary fallback={<PlainEditor registry={registry} path={path} />}>
         <Suspense fallback={<Loading what="the editor" kind="page" />}>
           <div className="kt-fs-code scroll-thin" data-edit-frame="">
@@ -333,6 +374,7 @@ export const EditBody = ({
               onChange={text => registry.type(path, text)}
               onSave={() => void registry.save(path)}
               autoFocus={autoFocus}
+              bind={bridge => registry.attachEditor(path, bridge)}
             />
           </div>
         </Suspense>

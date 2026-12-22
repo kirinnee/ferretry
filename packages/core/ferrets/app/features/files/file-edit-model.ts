@@ -14,6 +14,11 @@
  *                  │            ├─ gone ────→ gone (text kept; copy it)
  *                  │            ├─ refused ─→ refused (text kept; try again)
  *                  │            └─ offline ─→ offline (text kept; try again: the version check makes a repeat safe)
+ *
+ * A change on disk reaches an open draft while it is clean, dirty or saved (never during a save, a conflict, a merge by hand or
+ * after a lost answer, where what is on disk is not known): `followed` makes it the new base (and, where the person had typed, merges
+ * it into their text first: `file-follow-merge.ts`), `overlapped` is a change on the same lines, which touches nothing until the
+ * person presses to choose (`see-overlap`, then the conflict choices above). None of them saves.
  */
 import type { FsFile } from './wire.ts';
 
@@ -40,6 +45,10 @@ export interface EditState {
   readonly theirs?: Theirs | null;
   /** A sentence for `refused` and `offline`. */
   readonly note?: string;
+  /** A change on disk on the same lines as the person's text: nothing was changed; `see-overlap` opens the conflict choices for it. */
+  readonly incoming?: Theirs;
+  /** What the last change from disk did to this draft ('merged' into typed text, or 'updated' the text of an untouched draft), and when. */
+  readonly followed?: { readonly kind: 'merged' | 'updated'; readonly at: number };
   /** While merging by hand: the person's own text as it was when they started, so Back can return it (kept here, not in a component, so a remount keeps it). */
   readonly beforeMerge?: string;
 }
@@ -57,7 +66,11 @@ export type EditEvent =
   | { readonly type: 'merge-back' }
   | { readonly type: 'use-mine' }
   | { readonly type: 'use-theirs' }
-  | { readonly type: 'merged'; readonly text: string };
+  | { readonly type: 'merged'; readonly text: string }
+  | { readonly type: 'followed'; readonly theirs: Theirs; readonly text: string; readonly at: number }
+  | { readonly type: 'overlapped'; readonly theirs: Theirs }
+  | { readonly type: 'overlap-gone' }
+  | { readonly type: 'see-overlap' };
 
 /** Starts a draft on a file read just now: nothing typed yet. */
 export const startEdit = (path: string, content: string, version: string): EditState => ({
@@ -81,6 +94,10 @@ export const hasUnsaved = (state: EditState): boolean =>
   // "refused" can follow a save that landed (a lost reply, then a refusal): the disk may hold the sent text.
   state.phase === 'offline' ||
   state.phase === 'refused';
+
+/** Whether a change on disk may be taken into this draft now: only where what is on disk is known to be `base`. */
+export const canFollow = (state: EditState): boolean =>
+  state.phase === 'clean' || state.phase === 'dirty' || state.phase === 'saved';
 
 /** Whether a save can be started now: something to save, and no save already on its way. */
 export const canSave = (state: EditState): boolean =>
@@ -106,8 +123,11 @@ const afterTyping = (state: EditState, text: string): EditState => {
     case 'refused':
       return { ...state, text };
     default: {
-      const { note: _note, ...rest } = state;
-      return { ...rest, text, phase: text === state.base ? 'clean' : 'dirty' };
+      // Typed back to what the file was: there is nothing of the person's left to meet a change on disk.
+      const { note: _note, incoming: _incoming, ...rest } = state;
+      return text === state.base
+        ? { ...rest, text, phase: 'clean' }
+        : { ...rest, ...(state.incoming === undefined ? {} : { incoming: state.incoming }), text, phase: 'dirty' };
     }
   }
 };
@@ -119,7 +139,7 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
       return event.text === state.text ? state : afterTyping(state, event.text);
     case 'save-start': {
       if (!canSave(state)) return state;
-      const { note: _note, ...rest } = state;
+      const { note: _note, followed: _followed, ...rest } = state;
       return { ...rest, phase: 'saving', sent: state.text };
     }
     case 'saved': {
@@ -131,7 +151,7 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
     }
     case 'changed': {
       if (state.phase !== 'saving') return state;
-      const { sent: _sent, note: _note, ...rest } = state;
+      const { sent: _sent, note: _note, incoming: _incoming, ...rest } = state;
       return { ...rest, phase: 'conflict', theirs: event.current };
     }
     case 'theirs-read':
@@ -159,7 +179,7 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
     case 'use-mine': {
       // Mine goes against THEIR version, so another change made in between conflicts again instead of being overwritten.
       if (state.phase !== 'conflict' || !state.theirs) return state;
-      const { theirs, note: _note, beforeMerge: _merge, ...rest } = state;
+      const { theirs, note: _note, beforeMerge: _merge, incoming: _incoming, ...rest } = state;
       return {
         ...rest,
         base: theirs.content,
@@ -169,12 +189,12 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
     }
     case 'use-theirs': {
       if (state.phase !== 'conflict' || !state.theirs) return state;
-      const { theirs, note: _note, beforeMerge: _merge, ...rest } = state;
+      const { theirs, note: _note, beforeMerge: _merge, incoming: _incoming, ...rest } = state;
       return { ...rest, base: theirs.content, version: theirs.version, text: theirs.content, phase: 'clean' };
     }
     case 'merged': {
       if (state.phase !== 'conflict' || !state.theirs) return state;
-      const { theirs, note: _note, beforeMerge: _merge, ...rest } = state;
+      const { theirs, note: _note, beforeMerge: _merge, incoming: _incoming, ...rest } = state;
       return {
         ...rest,
         base: theirs.content,
@@ -182,6 +202,34 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
         text: event.text,
         phase: event.text === theirs.content ? 'clean' : 'dirty',
       };
+    }
+    case 'followed': {
+      if (!canFollow(state)) return state;
+      const { incoming: _incoming, note: _note, ...rest } = state;
+      return {
+        ...rest,
+        base: event.theirs.content,
+        version: event.theirs.version,
+        text: event.text,
+        phase: event.text === event.theirs.content ? 'clean' : 'dirty',
+        // An untouched draft is "updated"; typed text had the change "merged" into it.
+        followed: { kind: state.text === state.base ? 'updated' : 'merged', at: event.at },
+      };
+    }
+    case 'overlapped': {
+      // Only text that is not on disk can meet a change on disk: a draft with nothing typed just takes it (`followed`).
+      if (state.phase !== 'dirty' || state.incoming?.version === event.theirs.version) return state;
+      return { ...state, incoming: event.theirs };
+    }
+    case 'overlap-gone': {
+      if (state.incoming === undefined) return state;
+      const { incoming: _incoming, ...rest } = state;
+      return rest;
+    }
+    case 'see-overlap': {
+      if (state.phase !== 'dirty' || state.incoming === undefined) return state;
+      const { incoming, ...rest } = state;
+      return { ...rest, phase: 'conflict', theirs: incoming };
     }
   }
 };
@@ -258,6 +306,26 @@ export const phaseWords = (state: EditState): string | null => {
       return null;
   }
 };
+
+/** The clock time a line says, in the device's own way of writing it. */
+const clockWords = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** The one line the reading view (and an untouched draft) says after the file changed on disk under it. */
+export const updatedWords = (at: number): string => `Updated by a change on disk, ${clockWords(at)}`;
+
+/** The one line a draft says after a change on disk was merged into the person's text. */
+export const MERGED_WORDS = 'A change on disk was merged into your text.';
+
+/** The line a draft says while a change on disk sits on the same lines as the person's text: nothing was merged. */
+export const OVERLAP_WORDS = 'This file changed on the same lines. Nothing was merged into your text.';
+
+/** The line for what the last change from disk did to a draft, or `null` when nothing did. */
+export const followedWords = (state: EditState): string | null =>
+  state.followed === undefined
+    ? null
+    : state.followed.kind === 'merged'
+      ? MERGED_WORDS
+      : updatedWords(state.followed.at);
 
 /** The words of the question that guards leaving with unsaved text, for one file or several. */
 export const unsavedQuestion = (paths: readonly string[]): { readonly title: string; readonly message: string } => {
