@@ -7,7 +7,7 @@
  *   - `scripts/gen/check.ts` (the 5.0 checks, hook a-rebuild-checks);
  *   - every `scripts/validate/*.sh` (each is wired to a hook or to CI by `contract-registry.sh`);
  *   - every `nix/**` file and `knip*.ts` (the devshell, the hooks, the dead-code config).
- * A mention is a path or an import (`/name.ts`, `/name'`); a comment line is not one. Tests are not roots: a file only a test
+ * A mention is a path or an import (`validate/name.ts`, `./name'`, `"$(dirname …)/name.ts"`); a comment is not one. Tests are not roots: a file only a test
  * imports is test support, and the few such files are in LEFT_OUT below with the reason. A LEFT_OUT line for a file that is
  * gone, or that is reached, is red too, so the list can only shrink.
  */
@@ -24,16 +24,20 @@ const NAME = /^scripts\/validate\/([^/]+)\.ts$/u;
 /** A validator `.ts` file (not a test). */
 export const isValidatorTs = (file: string): boolean => NAME.test(file) && !/\.test\.ts$/u.test(file);
 
-/** The text of a file without its comment lines: a sentence that names a script is not a call to it. */
+/** The text of a file without its comments (whole lines, and what follows ` // ` or ` # `): a sentence that names a script is not a call to it. */
 export const withoutComments = (text: string): string =>
   text
     .split('\n')
     .filter(line => !/^\s*(?:#|\/\/|\/\*|\*)/u.test(line))
+    .map(line => line.replace(/\s(?:\/\/|#)\s.*$/u, ''))
     .join('\n');
 
 /** Whether `text` names the validator `name` (without `.ts`) as a path or an import. */
 export const mentions = (text: string, name: string): boolean =>
-  new RegExp(`/${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\.ts(?![\\w-])|['"\`])`, 'u').test(text);
+  new RegExp(
+    `(?:validate|(?<![\\w.])\\.|[)}"])/${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\.ts(?![\\w-])|['"\`])`,
+    'u',
+  ).test(text);
 
 export interface Verdict {
   readonly reached: ReadonlySet<string>;

@@ -7,9 +7,9 @@
  *   bun scripts/ci/preflight.ts --plan     only print what it would run, from the diff (no tests)
  *
  * WHAT IT JUDGES. ALWAYS, whatever the diff (a docs-only one too: doc-paths and no-fy-render read docs):
- *   - EVERY GATE CI's Static job runs: each hook of `scripts/ci/gate-hooks.ts quick`, through the same `parallel.sh` and `gate-hook.sh` CI uses,
+ *   - THE GATES CI's Static job runs, all but tsc and the builds: each hook of `scripts/ci/gate-hooks.ts quick`, through the same `parallel.sh` and `gate-hook.sh` CI uses,
  *     4 at once (the 5.0 checks, the test tiers, biome, no-sync-io, no-unbounded, the contract registry...), then `scripts/ci/counter-gates.sh`
- *     (CI's Counter Gates job: the blocking-call ledger and the counter tests), and `quick-part.sh format` (treefmt, the part CI runs). Each red hook is its own gap: its id, the script it runs, the
+ *     (CI's Counter Gates job: the blocking-call ledger and the counter tests), and Static's `format` (treefmt) and `guards` (config/static-tests.txt) parts. Each red hook is its own gap: its id, the script it runs, the
  *     end of its log. An empty or unreadable hook list, or a hook that left no result, is a gap too. It copies no list: a hook added to the
  *     config runs here as soon as CI runs it, and one that is neither run nor left out with a reason in `gate-hooks.ts` turns both red.
  * And from `base...HEAD` (FY_PREFLIGHT_BASE, default origin/rebuild/5.0-after):
@@ -20,7 +20,7 @@
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
  * It copies no rule: the gates, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
- * NOT judged here: tsc and both knip runs (the READY job runs them beside this), the commit-message and push
+ * NOT judged here: tsc and both knip runs (the READY job runs them beside this), Static's `build` part, the commit-message and push
  * hooks (each has its own moment; the list with the reasons is LEFT_OUT in `gate-hooks.ts`), the Folder Checks (one-folder, composition
  * guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
  *
@@ -330,7 +330,7 @@ export const gateGaps = (
 
 /**
  * EVERY GATE CI's Static job runs, the same way: `gate-hooks.ts quick` names the hooks, `parallel.sh` runs `gate-hook.sh` over them (at most
- * FY_CI_GATE_PARALLEL at once, 4 as in CI), each with the validator PATH its hook config gives it. Then CI's Counter Gates job.
+ * FY_CI_GATE_PARALLEL at once, 4 by default), each with the validator PATH its hook config gives it. Then CI's Counter Gates job.
  */
 const runGates = (): { gaps: string[]; hooks: number; seconds: number } => {
   const started = Date.now();
@@ -372,12 +372,14 @@ const runGates = (): { gaps: string[]; hooks: number; seconds: number } => {
       }
     },
   );
-  // treefmt is not in the pool (it rewrites files): CI runs it as its own part, on a copy of the tree, and so does this (about 12 s).
-  const format = sh(['./scripts/ci/quick-part.sh', 'format'], {}, `${dir}/treefmt.log`);
-  if (!format.ok)
-    gaps.push(
-      `static gate treefmt FAILED (scripts/ci/quick-part.sh format, the part CI runs); log ${dir}/treefmt.log:\n${tail(format.text, 14)}`,
-    );
+  // Static's own parts beside the pool, as CI runs them: treefmt on a copy of the tree (about 12 s) and the whole-tree checkers of
+  // config/static-tests.txt (about 25 s). SKIP is cleared here too: `SKIP=treefmt` would be a green format part that looked at nothing.
+  for (const part of ['format', 'guards']) {
+    const log = `${dir}/part-${part}.log`;
+    const r = sh(['./scripts/ci/quick-part.sh', part], { SKIP: '' }, log);
+    if (!r.ok)
+      gaps.push(`static part ${part} FAILED (scripts/ci/quick-part.sh ${part}); log ${log}:\n${trouble(r.text)}`);
+  }
   // A run that failed with every hook green is still a failure: parallel.sh itself broke (no limit, no command): say so.
   if (!ran.ok && gaps.length === 0)
     gaps.push(`static gates: parallel.sh failed with no red hook:\n${tail(ran.text, 12)}`);
@@ -410,7 +412,7 @@ const gitFinder = (): Finder => {
 };
 
 const NOT_JUDGED =
-  "Not judged here: tsc and both knip runs (the READY job runs them beside this), the commit-message and push hooks (the list, with a reason each: LEFT_OUT in scripts/ci/gate-hooks.ts), the Folder Checks (one-folder, composition guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
+  "Not judged here: tsc and both knip runs (the READY job runs them beside this), Static's build part (scripts/ci/build-checks.sh), the commit-message and push hooks (the list, with a reason each: LEFT_OUT in scripts/ci/gate-hooks.ts), the Folder Checks (one-folder, composition guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
@@ -420,8 +422,12 @@ const main = async (): Promise<number> => {
     const fetched = sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
     if (!fetched.ok)
       console.error(`⚠️  could not fetch rebuild/5.0-after; using the local ${base}: ${tail(fetched.text, 2)}`);
-  } else if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
-    sh(['git', 'fetch', '--quiet', 'origin']);
+  } else {
+    // Two hooks (a-unit-budgets, a-no-closed-harness) compare with origin/rebuild/5.0-after whatever the base is, so it is refreshed here too.
+    sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
+    if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
+      sh(['git', 'fetch', '--quiet', 'origin']);
+  }
   const diff = readDiff(base);
   if (!diff.ok) {
     console.error(`❌ NOT READY: ${diff.error}`);

@@ -22,12 +22,17 @@ test('mentions: a path or an import names a validator; a prefix or a longer name
   expect(mentions('bun scripts/validate/a-b.ts', 'a')).toBe(false);
   expect(mentions('bun scripts/validate/ba.ts', 'a')).toBe(false);
   expect(mentions('bun scripts/validate/a.test.ts', 'a')).toBe(false);
+  // A folder the shell works out is a call; a file of the same name in another folder is not.
+  expect(mentions('bun "$(dirname "${BASH_SOURCE[0]}")/a.ts" x', 'a')).toBe(true);
+  expect(mentions("import x from './lib/a.ts';", 'a')).toBe(false);
+  expect(mentions('bun scripts/ci/a.ts', 'a')).toBe(false);
 });
 
 test('withoutComments: a sentence that names a script is not a call to it', () => {
   expect(
     withoutComments('# bun scripts/validate/a.ts\n  // scripts/validate/b.ts\n * scripts/validate/c.ts\nreal'),
   ).toBe('real');
+  expect(withoutComments('exec true # see scripts/validate/a.ts\nrun(); // ./b.ts')).toBe('exec true\nrun();');
 });
 
 test('isValidatorTs: a non-test .ts directly under scripts/validate', () => {
