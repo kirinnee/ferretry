@@ -127,7 +127,7 @@ describe('going on, and the words', () => {
     ];
     expect(verdictOf(items)).toBe('note');
     expect(wordsOf(items, 'note', HELD)).toBe(
-      'The change for Claude Code and Codex waits for your OK. Until then both keep acting without asking. THE SHARED WORDS. Next goes on; until then nothing changes for your ferrets.',
+      'The change for Claude Code and Codex waits for your OK. Until then both keep acting without asking. THE SHARED WORDS. Next goes on.',
     );
   });
 
@@ -137,7 +137,7 @@ describe('going on, and the words', () => {
       item('Codex', ok('skip'), PENDING, { oldStands: true }),
     ];
     expect(wordsOf(items, 'note', HELD)).toBe(
-      'Claude Code is set. The change for Codex waits for your OK. Until then Codex keeps acting without asking. THE SHARED WORDS. Next goes on; until then Codex keeps its old setting.',
+      'Claude Code is set. The change for Codex waits for your OK. Until then Codex keeps acting without asking. THE SHARED WORDS. Next goes on.',
     );
   });
 
@@ -229,6 +229,16 @@ describe('the words say one thing once, however many tools it is about', () => {
     // Not certain (the change was applied, then another waits; or the file is no longer the held write): the old setting is not named.
     expect(wordsOf([item('Codex', ok('auto'), PENDING)], 'note', HELD)).toContain(
       'The change for Codex waits for your OK. Until then the old setting applies.',
+    );
+  });
+
+  it('the last sentence is only "Next goes on." when every tool left is held; with anything refused, silent or unread it stays as it was', () => {
+    expect(wordsOf([item('Codex', ok('auto'), PENDING, { oldStands: true })], 'note', HELD)).toBe(
+      'The change for Codex waits for your OK. Until then Codex stays within limits. THE SHARED WORDS. Next goes on.',
+    );
+    const refused = item('Claude Code', ok('skip'), ok('skip'), { outcome: 'unchanged', reason: 'no', retry: false });
+    expect(wordsOf([refused, item('Codex', ok('skip'), PENDING, { oldStands: true })], 'note', HELD)).toBe(
+      'Claude Code was not changed: no. The change for Codex waits for your OK. Until then Codex keeps acting without asking. THE SHARED WORDS. Next goes on; until then nothing changes for your ferrets.',
     );
   });
 

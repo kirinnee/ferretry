@@ -222,11 +222,15 @@ export function wordsOf(items: readonly Item[], verdict: Verdict, heldWords: str
   );
   const unread = items.some(item => item.outcome === 'unknown');
   if (verdict === 'note') {
-    const left = items.filter(item => item.outcome !== 'applied').map(item => item.label);
+    const notApplied = items.filter(item => item.outcome !== 'applied');
+    const left = notApplied.map(item => item.label);
+    // Every tool left is held: each already said "Until then …", so this sentence only says what Next does.
     parts.push(
-      changed
-        ? `Next goes on; until then ${names(left)} ${left.length === 1 ? 'keeps its old setting' : 'keep their old settings'}.`
-        : 'Next goes on; until then nothing changes for your ferrets.',
+      notApplied.every(item => item.outcome === 'held')
+        ? 'Next goes on.'
+        : changed
+          ? `Next goes on; until then ${names(left)} ${left.length === 1 ? 'keeps its old setting' : 'keep their old settings'}.`
+          : 'Next goes on; until then nothing changes for your ferrets.',
     );
   }
   const silent = items.some(item => item.unanswered === true);
