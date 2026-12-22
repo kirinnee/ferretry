@@ -96,11 +96,12 @@ describe('browsers manifest', () => {
       expect(loosens(undefined, { mode: 'headless' })).toEqual([]);
     });
   });
-  test('takes the page input target, the %browser reference menu and the launch parts hook', () => {
+  test('takes the page input target, the %browser reference menu, the launch parts hook and the ferret change', () => {
     expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : ''}`)).toEqual([
       'input.targets:page',
       'reference.catalog:%browser',
       'launch.parts:',
+      'ferret.changed:',
     ]);
   });
   test('testing the proxy asks to test the browser proxy', () => {

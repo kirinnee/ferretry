@@ -5,6 +5,13 @@
  */
 export const HOOK_SIGNAL_LIMIT = { reports: 30, windowMs: 60_000 } as const;
 
+/**
+ * How often one ferret's conversation reports may come (Claude's `SessionStart` and `UserPromptSubmit`: one per prompt a
+ * person or a ferret sends it). A window of their OWN, so a ferret that is spoken to often can never push a `turn-done` or a
+ * permission prompt out of {@link HOOK_SIGNAL_LIMIT}'s: the Warden would then wait for its timer.
+ */
+export const HOOK_CONVERSATION_LIMIT = { reports: 60, windowMs: 60_000 } as const;
+
 /** Past this many ferrets held, a report first drops the windows that have ended (a ferret that stopped leaves one behind). */
 const PRUNE_ABOVE = 64;
 

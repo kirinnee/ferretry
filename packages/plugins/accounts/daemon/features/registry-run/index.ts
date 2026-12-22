@@ -1,18 +1,22 @@
 import { readArchive } from './adapters/archive.ts';
 import { npmTransportGuard } from './adapters/transport.ts';
-import type { FerretId, PathsPort } from '@ferretry/kernel/contract';
+import type { FerretId, PathsPort, ScratchDirectory } from '@ferretry/kernel/contract';
 import type { AccountList } from '../../../contract/routes/index.ts';
 import type { AccountsContext, AccountsCore } from '../../accounts.ts';
 import { stampedProjectOfFerret } from '../../adapters/pending-reads.ts';
 import type { AuditSink } from '../../lib/local-ports.ts';
 import type { JustInTimeGrants } from '../../lib/just-in-time/service.ts';
 import type { SignInRuleService } from '../../lib/sign-in-rules/service.ts';
-import { locateProgram } from './adapters/program.ts';
+import { locateDocker, locateProgram } from './adapters/program.ts';
+import { agentToolDetail } from './lib/audit-detail.ts';
 import { RegistryAuthority } from './lib/authority.ts';
 import { RegistryRunService } from './lib/service.ts';
 import { registryRunRoutes } from './routes.ts';
 
-/** Compose the npm policy over Vault's one use executor. Docker stays refused until its helper channel is attested. */
+/** `DOCKER_HOST` for every docker run: the local Engine socket only. */
+const DOCKER_ENGINE = 'unix:///var/run/docker.sock';
+
+/** Compose the npm policy over Vault's one use executor. Docker runs through the kernel's attested helper channel. */
 export function buildRegistryRun(
   ctx: AccountsContext,
   core: AccountsCore,
@@ -45,10 +49,28 @@ export function buildRegistryRun(
       if (core.vault === undefined) throw new Error('no vault');
       return await core.vault.fill(account, 'password', kernel.clock.nowMs());
     },
-    program: async tool => await locateProgram(tool, ports),
+    program: async tool => (tool === 'docker' ? await locateDocker(ports) : await locateProgram(tool, ports)),
     archive: async absolute => await readArchive(kernel.roots, absolute),
     transport: npmTransportGuard,
     folder: async () => await kernel.scratch.open(),
+    docker: {
+      // The one Engine this build runs against (decision D3): the local socket, never a TCP, SSH or context address.
+      engine: DOCKER_ENGINE,
+      client: kernel.identity.binaries.client,
+      helper: async () => {
+        const client = await kernel.paths.which(kernel.identity.binaries.client);
+        if (client === undefined || !client.startsWith('/') || (await ports.stateHomeHolding(client)) !== undefined)
+          return undefined;
+        return await ports.bindProgram(client);
+      },
+      username: async account => {
+        if (core.vault === undefined) throw new Error('no vault');
+        return await core.vault.fill(account, 'username', kernel.clock.nowMs());
+      },
+      channel: async (folder, spec) => await kernel.helperChannel.open(folder as ScratchDirectory, spec),
+      enabled: () => core.dockerSignIn(),
+      log: code => kernel.log.warn('accounts: a docker run could not finish closing its helper channel', { code }),
+    },
     use: async (ferret, command, boundary) => {
       const result = await ctx.needs.vault.run(command, ferret as FerretId, boundary);
       return result.ok ? result.value : undefined;
@@ -60,12 +82,7 @@ export function buildRegistryRun(
         cause: 'daemon',
         subject: 'account run',
         outcome: entry.outcome,
-        detail: {
-          session: entry.ferret.slice(0, 64),
-          account: entry.account,
-          tool: entry.tool,
-          registry: entry.registry,
-        },
+        detail: agentToolDetail(entry),
       });
     },
   });
