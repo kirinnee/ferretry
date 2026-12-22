@@ -110,6 +110,43 @@ async function claimed(extra: unknown[] = []) {
 }
 
 describe('a helper’s `fy signal done` reaches the board over the real signal route', () => {
+  test('a late done after the owner stopped the helper leaves its focused quick task untouched', async () => {
+    const { host, task } = await claimed();
+    const signalled = spyOn(FerretTasks.prototype, 'signalled');
+    try {
+      const before = await task();
+      expect((await host.request('POST', '/v1/ferrets/helper/stop', { body: {}, headers: as('owner') })).status).toBe(
+        200,
+      );
+      const doneCount = () => host.published.filter(event => event.event === FerretDone.name).length;
+      const beforeDone = doneCount();
+      expect(
+        (
+          await host.request('POST', '/v1/ferrets/helper/signal', {
+            body: { kind: 'done', message: 'too late' },
+            headers: as('ferret:helper'),
+          })
+        ).status,
+      ).toBe(200);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const summary = (await host.request('GET', '/v1/ferrets/helper', { headers: as('owner') })).json<{
+        finishedAt?: string;
+      }>();
+      expect(summary.finishedAt).toBeUndefined();
+      const history = (host.state('ferrets').raw(FerretHistoryFiles, 'helper') ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as { type: string });
+      expect(history.filter(event => event.type === 'session.completed')).toHaveLength(0);
+      expect(doneCount()).toBe(beforeDone);
+      expect(signalled.mock.calls).toEqual([]);
+      expect(await task()).toEqual(before);
+    } finally {
+      signalled.mockRestore();
+      await host.stop();
+    }
+  });
+
   test('a stopped pane whose finishedAt write failed completes on retry and tells Board exactly once', async () => {
     const heard: FerretDonePayload[] = [];
     const listener = implementDaemon(

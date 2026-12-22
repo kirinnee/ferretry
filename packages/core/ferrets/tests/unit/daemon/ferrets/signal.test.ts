@@ -286,6 +286,24 @@ describe('signal done tells `ferret.done` once per launch', () => {
     await h.stop();
   });
 
+  test('an owner stop followed by a late done for that launch never certifies completion, even after restart', async () => {
+    const { heard, plugin } = doneListener();
+    let h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    try {
+      const id = await started(h);
+      expect((await h.request('POST', `/v1/ferrets/${id}/stop`, { body: {} })).status).toBe(200);
+      h = await h.restart();
+      expect((await say(h, id, { kind: 'done', message: 'late completion' }, id)).status).toBe(200);
+      await settle();
+      expect((await summary(h, id)).finishedAt).toBeUndefined();
+      expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(0);
+      expect(heard).toEqual([]);
+      expect(await h.provided(FerretsPort).summary(ferretId(id))).toBeUndefined();
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('a failed finishedAt write after stop can be retried, then a duplicate tells nobody twice', async () => {
     const { heard, plugin } = doneListener();
     const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });

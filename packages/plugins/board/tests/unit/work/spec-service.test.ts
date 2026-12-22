@@ -220,6 +220,21 @@ describe('SpecService.write', () => {
     }
   });
 
+  it('should ask the owner when two marker tabs put the step and its Undo in a code block', async () => {
+    const record = triage({ kind: 'act' });
+    const world = workWorld([atSpec(record, { askedBy: 'agent' })], {
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+    });
+    const answer = await world.spec.write(
+      F1,
+      { markdown: spec(record, { Steps: '1.\t\tMove the marker.\n\n        Undo: Move the marker back.' }) },
+      LEAD,
+    );
+    should(answer.approval.state).equal('waiting-owner');
+    should(answer.approval.approver).equal('owner');
+    should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['step-without-undo']);
+  });
+
   it('should send an act step with no undo clause to the owner on a topic left to run on its own', async () => {
     const record = triage({ kind: 'act' });
     const world = workWorld([atSpec(record, { askedBy: 'agent' })], {
