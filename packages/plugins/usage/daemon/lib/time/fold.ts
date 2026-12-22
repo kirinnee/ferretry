@@ -6,7 +6,7 @@ import { groupOf } from '../context/command-cost.ts';
 import { isQuestionTool } from '../context/tool-kind.ts';
 import { ownRun } from '../run-rule.ts';
 import { type Breakdown, addStretch } from './breakdown.ts';
-import { emptyRuns, recordRun, type RunsFold } from './calls.ts';
+import { copyRuns, emptyRuns, recordRun, type RunsFold } from './calls.ts';
 import { boundSpans, isWaitingKind, type Span } from './spans.ts';
 
 /**
@@ -641,13 +641,28 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
 }
 
 /**
- * The fold as an answer would see it: a COPY carried to its end, the original untouched (the next page resumes from it). A
+ * The fold as an answer would see it: carried to its end on a COPY, the original untouched (the next page resumes from it). A
  * live ferret runs to `now`; an ended one stops at its last event. A call still open then is shown as running to that end, and a
  * command beside whose end nobody recorded ends at the last event, flagged.
+ *
+ * COPY ON WRITE: only what carrying it to the end writes to is copied (the span list and its last span, the totals, the cells,
+ * the longest and the closed rows, and the runs only when a call or a command is still open); the rest is shared with the
+ * original, so a reader of the copy never changes it. The answer reads the copy and builds its own objects.
  */
 export function finishedTime(fold: TimeFold, now: number | undefined, working: boolean): TimeFold {
-  const copy = structuredClone(fold);
-  if (copy.clock === undefined || copy.cursor === undefined) return copy;
+  if (fold.clock === undefined || fold.cursor === undefined) return { ...fold };
+  const spans = [...fold.spans];
+  const newest = spans.at(-1);
+  if (newest !== undefined) spans[spans.length - 1] = { ...newest };
+  const copy: TimeFold = {
+    ...fold,
+    spans,
+    totals: { ...fold.totals },
+    breakdown: new Map([...fold.breakdown].map(([key, cell]) => [key, { ...cell }])),
+    longest: [...fold.longest],
+    closedBeside: [...fold.closedBeside],
+    runs: fold.calls.length > 0 || fold.openBeside.size > 0 ? copyRuns(fold.runs) : fold.runs,
+  };
   const lastEvent = copy.clock;
   const end = now === undefined ? lastEvent : Math.max(lastEvent, now);
   const head = copy.calls[0];
