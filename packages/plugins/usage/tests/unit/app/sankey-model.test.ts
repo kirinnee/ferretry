@@ -937,7 +937,6 @@ describe('following a path', () => {
       const random = buildSankey(
         lanes.map(lane => ({ ...lane, ferret: lanes.length === 1 ? undefined : lane.ferret })),
         all,
-        new Set(round % 2 === 0 ? [] : [1, 2, 3]),
       );
       for (const [index, column] of random.columns.entries())
         for (const pickNode of column) {

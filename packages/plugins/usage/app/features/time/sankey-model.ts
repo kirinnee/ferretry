@@ -33,9 +33,9 @@ export const duration = (ms: number): string =>
 export const MAX_NODES = 8;
 
 /** A node under this share of all the time is too thin to carry a label: it joins "N more" (a lone one stays, it is not worth a "1 more"). */
-export const MIN_SHARE = 0.03;
+const MIN_SHARE = 0.03;
 
-export const COLUMN_WORDS = ['Ferrets', 'Kind of work', 'Type of command', 'Program or tool'] as const;
+const COLUMN_WORDS = ['Ferrets', 'Kind of work', 'Type of command', 'Program or tool'] as const;
 
 export interface SankeyNode {
   readonly id: string;
@@ -71,7 +71,7 @@ export interface SankeyLink {
 }
 
 /** One kind of cell: the nodes it passes through (as drawn) and its time. What a followed node or flow lights is added up from these. */
-export interface SankeyCell {
+interface SankeyCell {
   readonly path: readonly string[];
   readonly ms: number;
   /** The program (never a tool, never "Other names") the cell ended in, even when it is folded into a "N more" node. */
@@ -1011,7 +1011,7 @@ export function pickSentence(graph: SankeyGraph, pick: Picked): string | undefin
 }
 
 /** How strongly a node is drawn, so neighbours in a column differ in every theme: four wide steps, by place among its neighbours. */
-export const SHADES = [92, 56, 76, 40] as const;
+const SHADES = [92, 56, 76, 40] as const;
 export const shadeOf = (index: number): number => SHADES[index % SHADES.length] as number;
 
 /**

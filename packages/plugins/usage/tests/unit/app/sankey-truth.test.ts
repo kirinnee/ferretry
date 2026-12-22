@@ -6,7 +6,6 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { TimeBreakdownRow, TimeKind } from '../../../contract/index.ts';
-import { startFilters } from '../../../app/features/time/flame-model.ts';
 import { buildSankey, linkSentence, nodeSentence, type SankeyInput } from '../../../app/features/time/sankey-model.ts';
 import { addStretch, type Breakdown, breakdownRows } from '../../../daemon/lib/time/breakdown.ts';
 
