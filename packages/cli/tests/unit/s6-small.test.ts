@@ -97,7 +97,7 @@ describe('fy login budget <login> (V-0211, F6)', () => {
   const FILE = {
     'GET /v1/config/file': { status: 200, body: { path: 'usage.yaml', exists: false, text: '', etag: 'e' } },
   };
-  const BUDGETS = { 'GET /v1/usage/budgets': { status: 200, body: { budgets: [] } } };
+  const BUDGETS = { 'GET /v1/usage/budgets': { status: 200, body: { budgets: [], limits: {}, etag: 'e' } } };
 
   it('V-0211 should refuse a login this machine does not have, as v4 did: exit 1, `No login "nope" on this machine.`', async () => {
     const { world: w, io, transport } = world({ ...LOGINS, ...FILE, ...BUDGETS });

@@ -109,12 +109,53 @@ export const budgetScopeNote = (budget: LoginBudget, machineName: string): strin
  * Where a budget's days are counted, and where THAT comes from: the zone `usage.yaml` names, or
  * this machine's own — which is what saving from here replaces with `deviceZone` (docs/budgets.md).
  */
-export const budgetZoneWords = (budget: LoginBudget | undefined, deviceZone: string): string => {
+export const budgetZoneWords = (
+  budget: LoginBudget | undefined,
+  deviceZone: string,
+  /** The zone `usage.yaml` names IN EFFECT (never the meter's): `undefined` when it names none. */
+  zoneNamed?: string,
+  /** A time zone already waits for the owner: a save from here would not send this device's, so it is not promised. */
+  zoneWaiting = false,
+): string => {
+  if (zoneNamed !== undefined)
+    return `Days reset at midnight, weeks on Monday, in ${zoneNamed} (written in usage.yaml).`;
+  if (zoneWaiting)
+    return budget === undefined
+      ? 'Days reset at midnight, weeks on Monday. A time zone is waiting for you.'
+      : `Days reset at midnight, weeks on Monday, in ${budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`}. A time zone is waiting for you.`;
   if (budget === undefined)
     return `Days reset at midnight, weeks on Monday — counted in your zone (${zoneWords(deviceZone)}) once you save; it is written to usage.yaml.`;
-  return budget.timeZoneSet
-    ? `Days reset at midnight, weeks on Monday, in ${budget.timeZone} (written in usage.yaml).`
-    : `Days reset at midnight, weeks on Monday, in ${budget.timeZone} — this machine’s own zone. Saving here writes yours (${zoneWords(deviceZone)}).`;
+  // The file names none: the meter's zone is the machine's own, unless it was measured under a zone that has just gone (then it is not named).
+  const own = budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`;
+  return `Days reset at midnight, weeks on Monday, in ${own}. Saving here writes yours (${zoneWords(deviceZone)}).`;
+};
+
+/**
+ * What a login's meter draws: the SPEND, the reset times and the level from the last measurement, but the LIMITS from what is in
+ * effect (the measurement lags a save, so its limits can be the ones just replaced). A period the measurement has not seen yet is
+ * not drawn; a period no longer in effect is not drawn either.
+ */
+export const budgetInEffectView = (
+  measured: LoginBudget | undefined,
+  limits: BudgetLimits | undefined,
+): LoginBudget | undefined => {
+  if (measured === undefined || limits === undefined) return undefined;
+  const period = (key: BudgetPeriodKey): Partial<LoginBudget> => {
+    const wanted = limits[key];
+    const seen = measured[key];
+    if (wanted === undefined || seen === undefined) return {};
+    const { trigger: _t, hard: _h, ...rest } = seen;
+    return {
+      [key]: {
+        ...rest,
+        ...(wanted.trigger === undefined ? {} : { trigger: wanted.trigger }),
+        ...(wanted.hard === undefined ? {} : { hard: wanted.hard }),
+      },
+    };
+  };
+  const { daily: _d, weekly: _w, ...rest } = measured;
+  const view: LoginBudget = { ...rest, ...period('daily'), ...period('weekly') };
+  return view.daily === undefined && view.weekly === undefined ? undefined : view;
 };
 
 /** One level of the editor: the text of a dollar amount, empty for no limit. */
@@ -133,13 +174,23 @@ export interface BudgetLimits {
 
 const amountText = (amount: number | undefined): string => (amount === undefined ? '' : String(amount));
 
-/** The editor's fields from the budget the daemon last reported; all empty when there is none. */
-export const budgetDraft = (budget: LoginBudget | undefined): BudgetDraft => ({
-  dailyTrigger: amountText(budget?.daily?.trigger),
-  dailyHard: amountText(budget?.daily?.hard),
-  weeklyTrigger: amountText(budget?.weekly?.trigger),
-  weeklyHard: amountText(budget?.weekly?.hard),
+/** The editor's fields from a login's limits (the version IN EFFECT, or a waiting one); all empty when there are none. */
+export const limitsDraft = (limits: BudgetLimits | undefined): BudgetDraft => ({
+  dailyTrigger: amountText(limits?.daily?.trigger),
+  dailyHard: amountText(limits?.daily?.hard),
+  weeklyTrigger: amountText(limits?.weekly?.trigger),
+  weeklyHard: amountText(limits?.weekly?.hard),
 });
+
+/** The four fields, in the order the editor draws them. */
+export const DRAFT_KEYS: readonly (keyof BudgetDraft)[] = ['dailyTrigger', 'dailyHard', 'weeklyTrigger', 'weeklyHard'];
+
+/** Said BEFORE the press, only when something waits for THIS login: the save replaces it (the person's newer word wins). */
+export const REPLACES_WAITING_WORDS = 'A change is waiting for this login. Saving replaces it.';
+
+/** What stands beside a field whose waiting value differs from the one in effect. */
+export const waitingLimitWords = (value: string): string =>
+  value === '' ? 'Waiting for you: no limit' : `Waiting for you: $${value}`;
 
 /** A field's dollars: `undefined` when empty, `NaN` when it is not a positive amount. Takes a `$`. */
 const parseBudgetAmount = (text: string): number | undefined => {
@@ -186,10 +237,6 @@ export const budgetOfDraft = (draft: BudgetDraft): BudgetLimits | undefined => {
     : { ...(empty(daily) ? {} : { daily }), ...(empty(weekly) ? {} : { weekly }) };
 };
 
-/** A budget view as `budgetOfDraft` would write it, so a draft can be compared with what is in effect. */
-const budgetLimitsOfView = (budget: LoginBudget | undefined): BudgetLimits | undefined =>
-  budget === undefined ? undefined : budgetOfDraft(budgetDraft(budget));
-
-/** Whether the draft differs from the budget the daemon last reported. */
-export const budgetDraftChanged = (draft: BudgetDraft, budget: LoginBudget | undefined): boolean =>
-  JSON.stringify(budgetOfDraft(draft) ?? null) !== JSON.stringify(budgetLimitsOfView(budget) ?? null);
+/** Whether the draft differs from the limits IN EFFECT (never from the meter's last measurement). */
+export const budgetDraftChanged = (draft: BudgetDraft, limits: BudgetLimits | undefined): boolean =>
+  JSON.stringify(budgetOfDraft(draft) ?? null) !== JSON.stringify(budgetOfDraft(limitsDraft(limits)) ?? null);

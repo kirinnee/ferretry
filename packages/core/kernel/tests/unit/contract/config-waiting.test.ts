@@ -86,13 +86,13 @@ describe('the words of a field save that IS in effect while somebody else’s ch
 
   test('what a newer word replaced is named, a ferret’s words are made safe for one line, and nothing replaced says nothing', () => {
     expect(replacedWaitingWords(['agents may now control Ferretry settings'])).toBe(
-      'Taken out of what was waiting, it never took effect: "agents may now control Ferretry settings".',
+      'Taken out of what was waiting, it never took effect: “agents may now control Ferretry settings”.',
     );
     // Several: each one quoted, so none of them reads as something that now holds.
-    expect(replacedWaitingWords(['a', 'b'])).toBe('Taken out of what was waiting, it never took effect: "a"; "b".');
+    expect(replacedWaitingWords(['a', 'b'])).toBe('Taken out of what was waiting, it never took effect: “a”; “b”.');
     expect(replacedWaitingWords([])).toBe('');
     expect(replacedWaitingWords(['a\nb\u001b[31mc'])).toBe(
-      'Taken out of what was waiting, it never took effect: "a b [31mc".',
+      'Taken out of what was waiting, it never took effect: “a b [31mc”.',
     );
   });
 });

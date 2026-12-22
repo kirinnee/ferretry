@@ -202,8 +202,20 @@ that is not there). Three rules, in order:
    switch too and whatever else loosens stays held); it refuses (422, with only a count sentence, never the file's
    own words) a raise that must wait when there is no text to hold it in. The Agents tab starts from the switches IN EFFECT
    (`GET /v1/runtimes/machine`), shows the waiting value beside them only while the file really waits, follows a change of the file made elsewhere, and sends one call per switch it changed (off first).
-   `fy machine set agent-control` sends the same call and says what is in effect from the answer. Budgets are the same idea and
-   a later change.
+   `fy machine set agent-control` sends the same call and says what is in effect from the answer.
+
+   **A login's budget is saved one login at a time.** `PATCH /v1/usage/budget` (Usage owns it) takes ONE login with its whole
+   entry (`{ login, budget }`, `budget: null` removes it) or the time zone ALONE (`{ timeZone }`), never a text, as the owner's patch of
+   `budgets` merged one level deep into BOTH versions of `usage.yaml`. So a ferret's waiting raise for one login is neither put
+   into effect nor discarded by lowering another login's budget; a change waiting for THE SAME login is replaced by the
+   person's newer word (decided by jamila: the answer lists it as `replaced`, and the form and `fy` say so before the press
+   when the file shows one waits). The zone is its own second call: any zone change loosens, so beside a lowered budget it
+   would hold that budget too. The route is a person's (a ferret and a warden are refused `owner_only`), asks
+   `fleet.configure` and the same judge as `PUT /v1/config/file`; a file that does not check is the writer's to handle
+   (a patch over it keeps its text, a loosening that must wait over a text that is no YAML is 422 with only a count of problems, never the file's words, and the answer's
+   `problem` says the file has one). The Budgets form starts from the budget IN EFFECT (`GET /v1/usage/budgets`), shows the
+   waiting value beside the field while the file really waits, puts a held raise back to the value in effect, and follows a change of the file made elsewhere (a confirm elsewhere included); `fy login budget` sends the same call
+   (its `--json` always carries `outcome`, `waiting`, `replaced` and `problem`).
 
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.

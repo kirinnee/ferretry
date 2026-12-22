@@ -43,6 +43,7 @@ export {
 } from './connect/provides.ts';
 export { CONTROL_UNREACHABLE, type DirectDial, PairingOutcomeUnknownError } from './connect/connector.ts';
 export { daemonOfClient } from './connect/daemon-of.ts';
+export { type DraftDoor, type DraftRow, draftDoorOfClient, MAX_DRAFT_BYTES } from './storage/held-drafts.ts';
 export {
   isFenceRefusal,
   PAIRING_CLEARED_REASON,

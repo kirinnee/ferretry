@@ -1293,6 +1293,13 @@ const BUDGETS_VIEW = {
       },
     },
   ],
+  // What is IN EFFECT (the limits the editor starts from) and the etag they were read with.
+  limits: {
+    personal: { daily: { trigger: 8, hard: 15 }, weekly: { trigger: 40, hard: 75 } },
+    'codex-work': { daily: { hard: 10 }, weekly: { trigger: 25, hard: 50 } },
+  },
+  timeZone: 'America/Los_Angeles',
+  etag: 'etag-usage-1',
 };
 
 // ─── audit (Settings › Audit: what this machine records about who reached it — names and ids only) ────────────────
