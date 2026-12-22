@@ -473,7 +473,7 @@ no secret (the variable must match `^FY_MCP_[A-Z0-9_]+_TOKEN$`), serves no other
 exception** to "no route returns a secret value": the Vault gives MCP the value back only through
 the Vault's `MintedValueReader` (`mintedValueOf`), for a secret MCP itself minted ([secrets.md](secrets.md#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)).
 
-**Codex and every other harness without a `headersHelper` — closed.** A signed-in server is given to such a harness (Codex, the
+**Codex and every other harness without a `headersHelper` — closed while the gateway is on.** A signed-in server is given to such a harness (Codex, the
 env-variable ones such as Kiro, every ACP one) only as its wrapper's plain address, and the wrapper renews, so nothing is read
 once at launch and no restart is needed after the token's lifetime. A legacy `/sse` server has no wrapper, Codex speaks no SSE and
 a variable cannot be renewed, so it is **left out** of those launches (Claude keeps its `/sse` helper path above). Proved with the
@@ -787,6 +787,7 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 
 - **Keeping the access token out of the agent's environment — GAP.** See the threat model.
 - **A legacy `/sse` server for a harness other than Claude** is left out, not renewed ([above](#a-ferret-that-outlives-its-token)); a Codex ferret's wrapped server needs no renewal of its own.
+- **A token's lifetime with the gateway off — GAP.** A Codex ferret, or one of a harness that reads the token from a variable, reads it once at launch: it loses that signed-in server when the token expires, until it relaunches ([above](#a-ferret-that-outlives-its-token)).
 - **Project servers across a daemon restart — GAP.** A server declared in a project file is restored only when it can still be resolved at boot
   (it is found through the sign-in service's own server list); one that cannot is not restarted and its ferrets are behind until they restart.
 - **The token helper after a failed evidence save and a daemon restart — GAP.** The in-memory fence is lost, so for five minutes an older row of the same ferret, harness and folder may answer for the replacement launch, including one on another runtime. Current scope and sign-out still apply.
