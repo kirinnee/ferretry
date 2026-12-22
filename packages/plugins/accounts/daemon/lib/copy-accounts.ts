@@ -6,8 +6,8 @@
  * - SOURCE (`seal`): {@link AccountVault.copyOut} opens the chosen accounts, the bytes go to the Vault's one-use sealer, and only
  *   its ciphertext is returned.
  * - TARGET (`file`): the opened part arrives inside the import's one-time open, is parsed against its own strict schema and
- *   filed CREATE-ONLY in one all-or-nothing change. An account the target already holds at the same site and username is left
- *   exactly as it was and listed; every new one has no switch entry, so it reads Ask first.
+ *   filed CREATE-ONLY in one all-or-nothing change. An account the target held BEFORE this import at the same site and username (never one
+ *   from this same bundle, and never two accounts that both have no username) is left exactly as it was and listed; every new one has no switch entry, so it reads Ask first.
  */
 import {
   CloneAccountsRefused,
@@ -25,6 +25,7 @@ import {
   type CopiedFactor,
   type PutAccountRequest,
   placeHosts,
+  type SignInRecord,
   type TwoFactorKeyRecord,
 } from '../../contract/routes/index.ts';
 import type { AccountVault } from './account-vault.ts';
@@ -50,16 +51,21 @@ function freeHandle(taken: Readonly<Record<string, unknown>>, wanted: string): s
   }
 }
 
-/** The handle of an account this machine already holds at one of `hosts` with the same username, if any. */
-function alreadyHere(
-  draft: AccountDraft,
-  hosts: ReadonlySet<string>,
-  username: string | undefined,
-): AccountId | undefined {
-  if (hosts.size === 0) return undefined;
-  for (const [handle, account] of Object.entries(draft.accounts)) {
+/** What this machine held BEFORE the import began: the only thing a copied account is compared with. */
+interface Held {
+  readonly accounts: readonly (readonly [string, AccountRecord])[];
+  readonly signIns: readonly SignInRecord[];
+}
+
+/**
+ * The handle of an account this machine already held, before this import, at one of `hosts` with the same username, if any.
+ * An account with NO username matches nothing: two missing usernames say nothing about whether two accounts are one.
+ */
+function alreadyHere(held: Held, hosts: ReadonlySet<string>, username: string | undefined): AccountId | undefined {
+  if (hosts.size === 0 || foldedUsername(username) === '') return undefined;
+  for (const [handle, account] of held.accounts) {
     if (foldedUsername(account.username) !== foldedUsername(username)) continue;
-    const shares = Object.values(draft.signIns).some(
+    const shares = held.signIns.some(
       signIn => signIn.account === account.key && placeHosts(signIn.place).some(host => hosts.has(host)),
     );
     if (shares) return handle;
@@ -119,9 +125,11 @@ export class AccountsClone implements SecretCloneAccounts {
   async #fileAll(draft: AccountDraft, part: CopiedAccountsPart): Promise<CopiedAccountsFiled> {
     const imported: AccountId[] = [];
     const skipped: { id: AccountId; as: AccountId; why: 'already-here' }[] = [];
+    // Taken ONCE, before the first account is filed: an account of this same bundle is never "already here" for the next one.
+    const before: Held = { accounts: Object.entries(draft.accounts), signIns: Object.values(draft.signIns) };
     for (const copied of part.accounts) {
       const hosts = new Set(copied.places.flatMap(place => placeHosts(place)));
-      const held = alreadyHere(draft, hosts, copied.username);
+      const held = alreadyHere(before, hosts, copied.username);
       if (held !== undefined) {
         skipped.push({ id: copied.id, as: held, why: 'already-here' });
         continue;
@@ -170,7 +178,9 @@ export class AccountsClone implements SecretCloneAccounts {
     } as const;
     if (factor.kind !== 'totp') return { ...base, ...factor, id: base.id } as TwoFactorKeyRecord;
     const { seed, ...facts } = factor;
-    // The passkey for a seed's save is the copy's own act (`clone-secrets`), taken once for the whole copy by the Vault's route.
+    // THE TARGET'S OWN PASSKEY covers a seed's save: the Vault's route claims `import-accounts` on this machine, bound to this import,
+    // these accounts and the seeds flag, before the import is spent. The source's passkey is no evidence here (the bundle is not signed
+    // by the source, so this machine cannot know one was ever given).
     return seed === undefined
       ? { ...base, ...facts }
       : { ...base, ...facts, seal: await directory.seal(draft, account.key, 'totp', seed.value), params: seed.params };
