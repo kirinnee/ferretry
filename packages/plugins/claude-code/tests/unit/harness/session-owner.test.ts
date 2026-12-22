@@ -4,6 +4,7 @@
  * These are the pure rules: who owns a conversation, and the copy that belongs to another account.
  */
 import { describe, expect, test } from 'bun:test';
+import { scratchFolderOf } from '../../../daemon/lib/harness/scratch-folder.ts';
 import { ownedAs, ownerState } from '../../../daemon/lib/harness/session-owner.ts';
 
 const ME = { accountUuid: 'acct-me', organizationUuid: 'org-me' };
@@ -51,5 +52,23 @@ describe('ownedAs', () => {
   });
   test('an owner record of another conversation keeps its id but still names the target', () => {
     expect(ownedAs(owner(YOU, 'elsewhere'), ME, 'old', 'new')).toEqual(owner(ME, 'elsewhere'));
+  });
+});
+
+describe('ownedAs and the scratch folder', () => {
+  test("a copied environment line is marked as copied, so the new conversation never reads the old one's scratch folder", () => {
+    const env = {
+      type: 'attachment',
+      sessionId: 'old',
+      attachment: {
+        type: 'environment',
+        snapshot: { scratchpadDirectory: '/tmp/claude-1000/s/111111111111/scratchpad' },
+      },
+    };
+    expect(scratchFolderOf(JSON.stringify(env))).toBe('/tmp/claude-1000/s/111111111111/scratchpad');
+    const copy = ownedAs(env, ME, 'old', 'new');
+    expect(copy).toMatchObject({ sessionId: 'new', forkedFrom: { sessionId: 'old' } });
+    expect(scratchFolderOf(JSON.stringify(copy))).toBeUndefined();
+    expect(ownedAs(turn, ME, 'old', 'new')).not.toHaveProperty('forkedFrom');
   });
 });

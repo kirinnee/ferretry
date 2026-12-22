@@ -53,6 +53,17 @@ export function unitOf(base: string, candidate: string): ScratchUnit | undefined
     : undefined;
 }
 
+/**
+ * The `s/<id>` folder Claude makes for a conversation: the first 16 hex digits of sha256 of the conversation id, mod 10^12,
+ * zero-padded (measured on every transcript of a month on the builder box; if Claude ever changes the formula nothing matches
+ * and every session folder is kept). A session folder is a CONVERSATION's, so a row that does not name its own conversation by
+ * this rule (a copy made by an account move or a fork, say) proves nothing.
+ */
+export const sessionNameOf = (conversation: string): string =>
+  (BigInt(`0x${createHash('sha256').update(conversation).digest('hex').slice(0, 16)}`) % 10n ** 12n)
+    .toString()
+    .padStart(12, '0');
+
 /** The hidden sibling a unit is held under: recoverable after a restart from the unit's path and its owner alone. */
 export const heldPath = (unit: string, ferret: string, conversation: string): string =>
   path.join(

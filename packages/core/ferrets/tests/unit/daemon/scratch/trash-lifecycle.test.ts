@@ -102,8 +102,31 @@ describe('the happy path', () => {
       holding.setFacts([owner(), other]);
       await holding.trash.purge(yes);
       expect(holding.state.deletes).toBe(0);
-      expect(holding.nodes.has(holding.held(SESSION))).toBe(true);
+      // Another ferret naming the conversation: the folder goes back to its name instead of staying hidden.
+      expect(holding.nodes.has(SESSION)).toBe(true);
+      expect(holding.doc.trash).toEqual([]);
     }
+  });
+
+  test('a recorded row that names another conversation than the folder is named for (a copy) proves nothing', async () => {
+    const w = world({ facts: [owner({ conversation: '99999999-2222-3333-4444-555555555555' })] });
+    w.nodes.set(SESSION, { kind: 'directory', identity: '7:200', scan: { ok: true, newestMs: T0 } });
+    w.setDoc({
+      seen: [
+        {
+          ferret: 'ended1',
+          conversation: '99999999-2222-3333-4444-555555555555',
+          path: SESSION,
+          device: '7',
+          inode: '200',
+          seenAt: new Date(T0).toISOString(),
+        },
+      ],
+      trash: [],
+    });
+    expect((await w.trash.candidates()).map(row => row.path)).not.toContain(SESSION);
+    await expect(w.trash.trash(w.request(SESSION), yes)).rejects.toThrow('is not the one this folder is named for');
+    expect(w.nodes.has(SESSION)).toBe(true);
   });
 
   test('a repeat request for a held folder reports it; it does not move it twice', async () => {
@@ -419,8 +442,14 @@ describe('purge', () => {
       expect(w.state.deletes).toBeGreaterThan(0);
       expect(w.state.deletes).toBeLessThan(10);
     });
-    test('another ferret that names the same conversation during the hold keeps it', async () => {
-      await kept(w => w.setFacts([owner(), owner({ id: 'live2', state: 'busy', endedAtMs: undefined })]));
+    test('another ferret that names the same conversation during the hold gets the folder put back, nothing deleted', async () => {
+      const w = await held();
+      w.advance(SCRATCH_TRASH_KEEP_MS);
+      w.setFacts([owner(), owner({ id: 'live2', state: 'busy', endedAtMs: undefined })]);
+      await w.trash.purge(yes);
+      expect(w.state.deletes).toBe(0);
+      expect(w.nodes.has(UNIT)).toBe(true);
+      expect(w.doc.trash).toEqual([]);
     });
     test('an owner blessed meanwhile gets its folder back, and a blessing list that cannot be read keeps everything', async () => {
       const w = await held();
@@ -547,6 +576,14 @@ describe('recording what a live ferret named', () => {
       await w.trash.record(yes);
       expect(w.doc.seen).toEqual([]);
     });
+  test('never records a session folder named for another conversation: an account move copies the old one under a new id', async () => {
+    const w = recording();
+    const moved = '99999999-2222-3333-4444-555555555555';
+    w.state.live = [{ id: 'live1', conversation: moved }];
+    w.state.named = { conversation: moved, path: `${SESSION}/scratchpad` };
+    await w.trash.record(yes);
+    expect(w.doc.seen).toEqual([]);
+  });
   test('never records a folder that is not there, or nothing named', async () => {
     const w = recording();
     w.nodes.delete(SESSION);

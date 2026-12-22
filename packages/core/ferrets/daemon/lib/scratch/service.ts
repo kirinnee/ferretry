@@ -6,6 +6,7 @@ import { WorktreeError } from '../worktrees/errors.ts';
 import {
   conversationUnit,
   heldPath,
+  sessionNameOf,
   SCRATCH_ENDED_KEEP_MS,
   SCRATCH_TRASH_KEEP_MS,
   unitOf,
@@ -131,6 +132,8 @@ export class ScratchTrash {
       return refuse('kept: the folder is not recorded for one ferret');
     // `s/<id>` belongs to a CONVERSATION (not a ferret): whoever else names the recorded conversation, live or stopped, shares it.
     const recorded = rows[0]!;
+    if (sessionNameOf(recorded.conversation) !== unit.name)
+      return refuse('kept: the recorded conversation is not the one this folder is named for');
     if (roster.facts.some(fact => fact.id !== owner.id && fact.conversation === recorded.conversation))
       return refuse('kept: another ferret names the same conversation');
     return { owner, conversation: recorded.conversation, recorded: `${recorded.device}:${recorded.inode}` };
@@ -387,7 +390,13 @@ export class ScratchTrash {
     if (owners[0]!.state !== 'stopped' || blessing.has(row.ferret) || !owners[0]!.archived) return 'back';
     const unit = unitOf(this.needs.base, row.path);
     if (unit === undefined) return refuse('kept: this is not a scratch folder');
-    this.prove(unit, row.ferret, roster, await this.needs.registry.read(), row.endedAt);
+    const doc = await this.needs.registry.read();
+    // Another ferret that now names the folder's conversation (continuing it): the folder is that ferret's too, so it goes back.
+    const named =
+      unit.kind === 'conversation' ? unit.name : doc.seen.find(entry => entry.path === unit.path)?.conversation;
+    if (named !== undefined && roster.facts.some(fact => fact.id !== row.ferret && fact.conversation === named))
+      return 'back';
+    this.prove(unit, row.ferret, roster, doc, row.endedAt);
     return 'ok';
   }
 
@@ -477,7 +486,7 @@ export class ScratchTrash {
           if (named === undefined || named.conversation !== ferret.conversation) continue;
           if (path.basename(named.path) !== 'scratchpad') continue;
           const unit = unitOf(this.needs.base, path.dirname(named.path));
-          if (unit?.kind !== 'session') continue;
+          if (unit?.kind !== 'session' || sessionNameOf(named.conversation) !== unit.name) continue;
           const look = await this.needs.disk.look(unit.path);
           if (look.kind !== 'directory' || look.identity === undefined) continue;
           const [device, inode] = look.identity.split(':') as [string, string];

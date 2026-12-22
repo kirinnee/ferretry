@@ -1,3 +1,4 @@
+import { namesScratch } from '../../lib/harness/scratch-folder.ts';
 import type { AccountingForkPlan as ForkPlan, ForkTarget, TurnRef } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES, type FencedPath, type FerretId, type RootHandle } from '@ferretry/kernel/contract';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
@@ -164,14 +165,6 @@ export function includesSubagent(lines: readonly Line[]): boolean {
     );
   });
 }
-
-/**
- * Whether a record states the environment with its scratch folder. The copy is the PARENT's statement, so it is marked `forkedFrom`,
- * as Claude marks its own forks: a scratch folder is never taken from a line the fork only copied (docs/scratch-cleanup.md).
- */
-const namesScratch = (record: Record<string, unknown>): boolean =>
-  typeof (record.attachment as { snapshot?: { scratchpadDirectory?: unknown } } | undefined)?.snapshot
-    ?.scratchpadDirectory === 'string';
 
 /** The kept lines under the new conversation id: only the records that carry the old one change, every other byte is kept. */
 function renamed(lines: readonly Line[], from: string, to: string): Uint8Array {

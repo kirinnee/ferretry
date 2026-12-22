@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { MemoryStateFolder, diskScratchRoot } from '@ferretry/kernel/testing';
 import { Harnesses, ScratchFile, type FerretSummary } from '../../../../contract/index.ts';
 import scratchFeature, { scratchPortFor } from '../../../../daemon/features/scratch.feature.ts';
-import { SCRATCH_TRASH_KEEP_MS } from '../../../../daemon/lib/scratch/policy.ts';
+import { SCRATCH_TRASH_KEEP_MS, sessionNameOf } from '../../../../daemon/lib/scratch/policy.ts';
 import type { FerretsContext } from '../../../../daemon/features/types.ts';
 import { answering } from '../../../support/daemon/trash-authorization.ts';
 
@@ -156,22 +156,20 @@ describe('the scratch feature on the real kernel root', () => {
 
   test('records the session folder a live Claude ferret named, once, with its identity', async () => {
     const f = await fresh();
-    const session = `${f.base}/s/123456789012`;
+    const session = `${f.base}/s/${sessionNameOf(LIVE)}`;
     await mkdir(`${session}/scratchpad`, { recursive: true });
     f.setScratch({ conversation: LIVE, path: `${session}/scratchpad` });
     await f.port!.recordScratch!(yes);
-    await f.port!.recordScratch!(yes);
-    f.setScratch({ conversation: ENDED, path: `${session}/scratchpad` });
     await f.port!.recordScratch!(yes);
     const seen = (
       JSON.parse(f.state.raw(ScratchFile) ?? '{}') as { seen: { ferret: string; path: string; device: string }[] }
     ).seen;
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ ferret: 'live1', path: session });
-    // Nothing more is recorded for a caller that says no.
+    // A folder that is not named for the ferret's conversation (a copy made by an account move or a fork) is never recorded.
     f.setScratch({ conversation: LIVE, path: `${f.base}/s/999999999999/scratchpad` });
     await mkdir(`${f.base}/s/999999999999/scratchpad`, { recursive: true });
-    await f.port!.recordScratch!(answering(async () => false));
+    await f.port!.recordScratch!(yes);
     expect((JSON.parse(f.state.raw(ScratchFile) ?? '{}') as { seen: unknown[] }).seen).toHaveLength(1);
   });
 });

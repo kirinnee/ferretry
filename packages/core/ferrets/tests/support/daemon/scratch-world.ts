@@ -1,5 +1,10 @@
 import { ScratchTrash } from '../../../daemon/lib/scratch/service.ts';
-import { SCRATCH_ENDED_KEEP_MS, SCRATCH_TRASH_KEEP_MS, heldPath } from '../../../daemon/lib/scratch/policy.ts';
+import {
+  SCRATCH_ENDED_KEEP_MS,
+  SCRATCH_TRASH_KEEP_MS,
+  heldPath,
+  sessionNameOf,
+} from '../../../daemon/lib/scratch/policy.ts';
 import type {
   OwnerFact,
   ScratchDisk,
@@ -13,7 +18,7 @@ export const BASE = '/tmp/claude-1000';
 export const SLUG = '-work-proj';
 export const CONVERSATION = '11111111-2222-3333-4444-555555555555';
 export const UNIT = `${BASE}/${SLUG}/${CONVERSATION}`;
-export const SESSION = `${BASE}/s/123456789012`;
+export const SESSION = `${BASE}/s/${sessionNameOf(CONVERSATION)}`;
 export const DAY = 24 * 60 * 60_000;
 export const T0 = Date.parse('2026-12-01T00:00:00.000Z');
 
