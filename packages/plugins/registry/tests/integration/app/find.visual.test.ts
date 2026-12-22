@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 setDefaultTimeout(60_000);
@@ -73,59 +73,65 @@ const CASES = [
   { name: 'phone-copy', ready: '[data-find-lines]' },
 ] as const;
 
+/** The roundest rounding first, because the default run samples phone-light and desktop-dark (FY_VISUAL_GRID=full: every cell). */
+const GRID = SIZES.flatMap(size =>
+  (['light', 'dark'] as const).flatMap(mode =>
+    (['highest', 'default'] as const).map(rounding => ({ ...size, mode, rounding, style: ROUNDING[rounding] })),
+  ),
+);
+const FIND_CELLS = cells(GRID, { sample: ['rounding', 'style'] });
+
 describe('Find', () => {
   for (const { name: kind, ready } of CASES)
-    for (const { name, width, height, scale } of SIZES)
-      for (const mode of ['light', 'dark'] as const)
-        for (const [rounding, style] of Object.entries(ROUNDING))
-          it(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
-            const context = await browser.newContext({
-              viewport: { width, height },
-              colorScheme: mode,
-              deviceScaleFactor: scale,
-              hasTouch: width < 600,
-              isMobile: width < 600,
-              reducedMotion: 'reduce',
-            });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const tab = await context.newPage();
-              const problems: string[] = [];
-              tab.on('pageerror', error => problems.push(error.message));
-              await tab.goto(`${origin}/?style=${style}&mode=${mode}&case=${kind}`);
-              await tab.waitForSelector(ready, { timeout: 20_000 });
-              if (kind === 'review') {
-                await tab.locator('[data-find-download]').first().click();
-                await tab.waitForSelector('[data-shared-install-button]', { timeout: 15_000 });
-              }
-              const shot = async (suffix = ''): Promise<void> => {
-                if (shotsDir !== '')
-                  await tab.screenshot({
-                    type: shotType,
-                    ...(shotType === 'jpeg' ? { quality: 70 } : {}),
-                    path: join(
-                      shotsDir,
-                      `find-${kind}-${name}-${mode}-${rounding}${suffix}.${shotType === 'jpeg' ? 'jpg' : 'png'}`,
-                    ),
-                  });
-              };
-              await shot();
-              // Nothing runs off the page sideways, and nothing threw.
-              expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-              expect(problems).toEqual([]);
-              if (kind === 'results') {
-                // A page of rows, signed or not, downloaded or update, each with a real button a thumb can hit.
-                expect(await tab.locator('[data-find-row]').count()).toBe(50);
-                const button = await tab.locator('[data-find-download]').first().boundingBox();
-                expect(button?.height ?? 0).toBeGreaterThanOrEqual(width < 600 ? 32 : 24);
-              }
-            } finally {
-              await context.close();
-            }
-          });
+    for (const { name, width, height, scale, mode, rounding, style } of FIND_CELLS)
+      it(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
+        const context = await browser.newContext({
+          viewport: { width, height },
+          colorScheme: mode,
+          deviceScaleFactor: scale,
+          hasTouch: width < 600,
+          isMobile: width < 600,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const tab = await context.newPage();
+          const problems: string[] = [];
+          tab.on('pageerror', error => problems.push(error.message));
+          await tab.goto(`${origin}/?style=${style}&mode=${mode}&case=${kind}`);
+          await tab.waitForSelector(ready, { timeout: 20_000 });
+          if (kind === 'review') {
+            await tab.locator('[data-find-download]').first().click();
+            await tab.waitForSelector('[data-shared-install-button]', { timeout: 15_000 });
+          }
+          const shot = async (suffix = ''): Promise<void> => {
+            if (shotsDir !== '')
+              await tab.screenshot({
+                type: shotType,
+                ...(shotType === 'jpeg' ? { quality: 70 } : {}),
+                path: join(
+                  shotsDir,
+                  `find-${kind}-${name}-${mode}-${rounding}${suffix}.${shotType === 'jpeg' ? 'jpg' : 'png'}`,
+                ),
+              });
+          };
+          await shot();
+          // Nothing runs off the page sideways, and nothing threw.
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          expect(problems).toEqual([]);
+          if (kind === 'results') {
+            // A page of rows, signed or not, downloaded or update, each with a real button a thumb can hit.
+            expect(await tab.locator('[data-find-row]').count()).toBe(50);
+            const button = await tab.locator('[data-find-download]').first().boundingBox();
+            expect(button?.height ?? 0).toBeGreaterThanOrEqual(width < 600 ? 32 : 24);
+          }
+        } finally {
+          await context.close();
+        }
+      });
 
   for (const { name, width, height } of SIZES)
     it(`loading more pages moves nothing, and thousands of rows stay quick (${name})`, async () => {

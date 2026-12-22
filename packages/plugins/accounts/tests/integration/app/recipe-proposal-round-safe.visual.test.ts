@@ -3,7 +3,9 @@
  * browser draws the REAL card (`fixtures/recipe-proposal-scene.tsx`) through the real agenda path, from an item and an account list a
  * real accounts daemon made when a ferret proposed (no hand-written ref), at a phone (390) and a desktop
  * (1440), light and dark, in the default look (Studio) and in the two roundest looks (Gen Z, Neumorphism), and asserts the
- * geometric rule of `round-safe.ts`: no content leaves the inner rounded rectangle of the box it sits in.
+ * geometric rule of `round-safe.ts`: no content leaves the inner rounded rectangle of the box it sits in. Every state below runs
+ * in the default run; its look x width x scheme grid is sampled (phone-light and desktop-dark, the roundest look first) unless
+ * `FY_VISUAL_GRID=full`.
  *
  *   ready        the change, the ferret's reason, Approve and Decline
  *   stale        the recipe moved on since: Decline only, and why
@@ -19,7 +21,14 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 import type { AccountList } from '../../../contract/routes/index.ts';
 import { proposedWorld } from '../../support/daemon/proposed-world.ts';
 
@@ -74,10 +83,11 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
+/** The roundest look first: the sample takes the first match. */
 const LOOKS = [
-  { style: 'studio', palette: 'studio' },
-  { style: 'genz', palette: 'vaporwave' },
   { style: 'neumorphism', palette: 'afterglow' },
+  { style: 'genz', palette: 'vaporwave' },
+  { style: 'studio', palette: 'studio' },
 ] as const;
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
@@ -108,51 +118,54 @@ const STATES: readonly { name: string; query: string; waitFor: string; act?: (pa
   },
 ];
 
-for (const look of LOOKS) {
-  for (const viewport of VIEWPORTS) {
-    for (const scheme of ['light', 'dark'] as const) {
-      describe(`round-safe recipe proposal card: ${look.style} ${viewport.name} ${scheme}`, () => {
-        for (const state of STATES) {
-          it(state.name, async () => {
-            const context = await browser.newContext({
-              viewport: { width: viewport.width, height: viewport.height },
-              deviceScaleFactor: viewport.phone ? 2 : 1,
-              hasTouch: viewport.phone,
-              isMobile: viewport.phone,
-              colorScheme: scheme,
-              reducedMotion: 'reduce',
+const GRID = LOOKS.flatMap(look =>
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ look, viewport, scheme, width: viewport.width })),
+  ),
+);
+
+// `look` is the only key the sample may drop.
+for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] })) {
+  describe(`round-safe recipe proposal card: ${look.style} ${viewport.name} ${scheme}`, () => {
+    for (const state of STATES) {
+      it(state.name, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const page = await context.newPage();
+          await page.goto(`${origin}/?theme=${look.palette}-${scheme}&motion=reduced&${state.query}`);
+          await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
+          const ready = state.act === undefined ? state.waitFor : '[data-recipe-proposal-approve]';
+          await page.waitForSelector(ready);
+          await page.evaluate(async () => await document.fonts.ready);
+          await state.act?.(page);
+          await page.waitForSelector(state.waitFor);
+          await settled(page);
+          if (shotsDir !== '')
+            await page.screenshot({
+              path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
+              fullPage: true,
             });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const page = await context.newPage();
-              await page.goto(`${origin}/?theme=${look.palette}-${scheme}&motion=reduced&${state.query}`);
-              await page.evaluate(style => document.documentElement.setAttribute('data-style', style), look.style);
-              const ready = state.act === undefined ? state.waitFor : '[data-recipe-proposal-approve]';
-              await page.waitForSelector(ready);
-              await page.evaluate(async () => await document.fonts.ready);
-              await state.act?.(page);
-              await page.waitForSelector(state.waitFor);
-              await page.waitForTimeout(400);
-              if (shotsDir !== '')
-                await page.screenshot({
-                  path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
-                  fullPage: true,
-                });
-              const misses = await roundSafeMisses(page);
-              expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-              const overflow = await page.evaluate(
-                () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              );
-              expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
-            } finally {
-              await context.close();
-            }
-          });
+          const misses = await roundSafeMisses(page);
+          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
+        } finally {
+          await context.close();
         }
       });
     }
-  }
+  });
 }

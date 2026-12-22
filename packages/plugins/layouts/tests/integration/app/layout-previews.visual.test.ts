@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Locator, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -69,6 +69,8 @@ const VARIANTS = [
   { name: '390-dark', width: 390, height: 900, phone: true, scheme: 'dark' },
 ] as const;
 type Variant = (typeof VARIANTS)[number];
+// The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four.
+const SAMPLE = cells(VARIANTS);
 
 const open = async (variant: Variant, query = '', settle = true) => {
   const context = await browser.newContext({
@@ -159,7 +161,7 @@ const ROWS = ['Navigation', 'Second column', 'Density', 'Navigation items'] as c
 const LOOP = 1_400;
 
 describe('the layout previews', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of SAMPLE) {
     it(`${variant.name}: every row has a 160 x 100 preview, the movement plays, and the page does not scroll sideways`, async () => {
       const { tab, problems, close } = await open(variant);
       try {
@@ -341,7 +343,7 @@ describe('the layout previews', () => {
 });
 
 describe('L281b: the Layout and Theme choosers', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of SAMPLE) {
     for (const painted of [false, true]) {
       it(`${variant.name}${painted ? ' painted theme' : ''}: plain-words labels, and a preview beside each chooser`, async () => {
         const { tab, problems, close } = await open(variant, painted ? '&painted=1' : '');

@@ -1,12 +1,13 @@
 /**
  * THE LOGINS SETTINGS TAB, in a real browser over fake data (`fixtures/logins-settings-scene.tsx`), at 1280 and 390 wide,
- * light and dark (r10 S13). Set `FY_LOGINS_SETTINGS_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
+ * light and dark (r10 S13). The default run samples that grid (phone-light and desktop-dark); `FY_VISUAL_GRID=full` runs all of it.
+ * Every state (case) always runs. Set `FY_LOGINS_SETTINGS_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 
 setDefaultTimeout(90_000);
@@ -58,6 +59,11 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+/** Width x theme, desktop first, then the phone, light then dark; the sample takes phone-light and desktop-dark. */
+const GRID = VIEWPORTS.flatMap(viewport =>
+  THEMES.map(theme => ({ ...viewport, theme, scheme: theme === 'studio-dark' ? 'dark' : 'light' })),
+);
+const CELLS = cells(GRID);
 
 interface Case {
   readonly name: string;
@@ -161,37 +167,36 @@ const CASES: readonly Case[] = [
 ];
 
 describe('the Logins settings tab, in a browser', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      for (const item of CASES)
-        it(`${item.name} (${viewport.name}, ${theme})`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          try {
-            await tab.goto(`${origin}/?theme=${theme}&view=${item.view}`);
-            await tab.locator(item.ready).first().waitFor({ state: 'visible' });
-            await item.act?.(tab);
-            await tab.waitForTimeout(300);
-            const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-            expect(overflow, 'nothing scrolls sideways').toBeLessThanOrEqual(0);
-            if (shotsDir !== '')
-              await tab.screenshot({
-                fullPage: true,
-                path: join(shotsDir, `${viewport.name}-${theme}-${item.name}.png`),
-              });
-          } finally {
-            await context.close();
-          }
+  for (const { theme, ...viewport } of CELLS)
+    for (const item of CASES)
+      it(`${item.name} (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
         });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&view=${item.view}`);
+          await tab.locator(item.ready).first().waitFor({ state: 'visible' });
+          await item.act?.(tab);
+          await settled(tab);
+          const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+          expect(overflow, 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          if (shotsDir !== '')
+            await tab.screenshot({
+              fullPage: true,
+              path: join(shotsDir, `${viewport.name}-${theme}-${item.name}.png`),
+            });
+        } finally {
+          await context.close();
+        }
+      });
 });
 
 /** Opens one view of the scene in a fresh page of the given size and runs the checks against it. */
@@ -216,7 +221,7 @@ async function inPage(
     await tab.goto(`${origin}/?${query.includes('theme=') ? '' : 'theme=studio-light&'}${query}`);
     await tab.locator(ready).first().waitFor({ state: 'visible' });
     await act?.(tab);
-    await tab.waitForTimeout(250);
+    await settled(tab);
     await check(tab);
   } finally {
     await context.close();
@@ -382,7 +387,9 @@ describe('C59 O8-1 review: the shared answer row fits the PANEL it is in, not th
   // The Codex link sign-in inside a Settings panel at a 1280 window (the panel is 604px): its "Start over" + "Cancel" row is two
   // 12rem answers (396px with the gap) in a column NARROWER than that, so a row that groups at the right edge used to overflow
   // to the left and the panel's own clipping cut "Start over".
-  for (const theme of THEMES)
+  for (const { theme } of cells(
+    THEMES.map(theme => ({ theme, width: 1_280, scheme: theme === 'studio-dark' ? 'dark' : 'light' })),
+  ))
     it(`the Codex link sign-in in a 604px panel at 1280 (${theme}): every action is whole, inside its row and the panel`, async () => {
       await inPage(
         { width: 1_280, height: 900 },
@@ -453,7 +460,7 @@ describe('C59 O8-1 review: the shared answer row fits the PANEL it is in, not th
             // The whole answer area on screen: the shot is what the owner looks at.
             await tab.locator('[data-sign-in-start-over]').scrollIntoViewIfNeeded();
             await tab.mouse.wheel(0, 300);
-            await tab.waitForTimeout(150);
+            await settled(tab);
             await tab.screenshot({ path: join(shotsDir, `1280-${theme}-codex-link-panel604.png`) });
           }
         },
@@ -463,50 +470,39 @@ describe('C59 O8-1 review: the shared answer row fits the PANEL it is in, not th
 
 describe('L195: a login no installed CLI can drive says what to install', () => {
   const hint = '[data-login-no-cli]';
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      for (const [name, query, expected] of [
-        [
-          'claude login, no CLI on the machine',
-          'view=needs&tools=none',
-          'Install Claude Code on box to use this login.',
-        ],
-        [
-          'codex login, no CLI on the machine',
-          'view=needs-codex&tools=none',
-          'Install Codex on box to use this login.',
-        ],
-        ['claude login, its CLI is installed', 'view=needs', null],
-      ] as const)
-        it(`${name} (${viewport.name}, ${theme})`, async () => {
-          await inPage(
-            viewport,
-            `theme=${theme}&${query}`,
-            '[data-login-used-by]',
-            async tab => {
-              expect(await tab.locator('[data-login-used-by]').textContent()).toContain(
-                'No runtime uses this login yet.',
-              );
-              const shown = await tab.locator(hint).allTextContents();
-              if (expected === null) expect(shown).toEqual([]);
-              else {
-                expect(shown).toEqual([expected]);
-                // It sits with the "Used by" line, inside the page, and is read at body size.
-                const box = await tab.locator(hint).evaluate(node => {
-                  const r = node.getBoundingClientRect();
-                  return { right: r.right, vw: window.innerWidth, h: r.height };
-                });
-                expect(box.right).toBeLessThanOrEqual(box.vw);
-                if (shotsDir !== '') {
-                  // The tab scrolls inside the window: bring the hint into the picture.
-                  await tab.locator(hint).scrollIntoViewIfNeeded();
-                  await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-no-cli.png`) });
-                }
+  for (const { theme, ...viewport } of CELLS)
+    for (const [name, query, expected] of [
+      ['claude login, no CLI on the machine', 'view=needs&tools=none', 'Install Claude Code on box to use this login.'],
+      ['codex login, no CLI on the machine', 'view=needs-codex&tools=none', 'Install Codex on box to use this login.'],
+      ['claude login, its CLI is installed', 'view=needs', null],
+    ] as const)
+      it(`${name} (${viewport.name}, ${theme})`, async () => {
+        await inPage(
+          viewport,
+          `theme=${theme}&${query}`,
+          '[data-login-used-by]',
+          async tab => {
+            expect(await tab.locator('[data-login-used-by]').textContent()).toContain(
+              'No runtime uses this login yet.',
+            );
+            const shown = await tab.locator(hint).allTextContents();
+            if (expected === null) expect(shown).toEqual([]);
+            else {
+              expect(shown).toEqual([expected]);
+              // It sits with the "Used by" line, inside the page, and is read at body size.
+              const box = await tab.locator(hint).evaluate(node => {
+                const r = node.getBoundingClientRect();
+                return { right: r.right, vw: window.innerWidth, h: r.height };
+              });
+              expect(box.right).toBeLessThanOrEqual(box.vw);
+              if (shotsDir !== '') {
+                // The tab scrolls inside the window: bring the hint into the picture.
+                await tab.locator(hint).scrollIntoViewIfNeeded();
+                await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-no-cli.png`) });
               }
-            },
-            async tab => {
-              await tab.waitForTimeout(150);
-            },
-          );
-        });
+            }
+          },
+          settled,
+        );
+      });
 });

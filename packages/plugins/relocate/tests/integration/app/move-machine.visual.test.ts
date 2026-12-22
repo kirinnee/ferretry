@@ -1,7 +1,8 @@
 /**
  * THE MOVE DIALOG IN A REAL BROWSER over two scripted machines (`fixtures/move-scene.tsx`): pick a machine, the review table (what
  * moves, what stays, what is left behind by name), a review the target refuses, the progress at rest (a chunk held), and the done
- * state with "Open on <machine>". At 390 and 1440 wide, light and dark, in the default look (Studio) and the roundest (Gen Z).
+ * state with "Open on <machine>". At 390 and 1440 wide, light and dark, in the default look (Studio) and the roundest (Gen Z): the
+ * default run samples that grid (phone-light and desktop-dark, Gen Z first because it rounds most); `FY_VISUAL_GRID=full` runs all of it.
  * Real presses; no network (the browser may reach nothing but the scene). Every state must fit its box: no sideways scroll, and
  * no content outside the inner rounded rectangle of a rounded box (`roundSafeMisses`).
  *
@@ -11,7 +12,14 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 
 setDefaultTimeout(90_000);
@@ -81,9 +89,12 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const WIDTHS = [390, 1440] as const;
-const SCHEMES = ['light', 'dark'] as const;
-const STYLES = ['studio', 'genz'] as const;
+/** Every width x scheme x look; the riskiest (roundest) look first, because the sample takes the first match. */
+const GRID = (['genz', 'studio'] as const).flatMap(style =>
+  ([390, 1440] as const).flatMap(width => (['light', 'dark'] as const).map(scheme => ({ width, scheme, style }))),
+);
+// `style` is the look: the sample may drop all but the first, so name it.
+const CELLS = cells(GRID, { sample: ['style'] });
 
 async function states(width: number, scheme: string, style: string): Promise<void> {
   const phone = width < 600;
@@ -112,7 +123,7 @@ async function states(width: number, scheme: string, style: string): Promise<voi
   const name = (state: string) => `${String(width)}-${scheme}-${style}-${state}`;
   const settle = async (tab: Page, state: string) => {
     await tab.mouse.move(0, 0);
-    await tab.waitForTimeout(350);
+    await settled(tab);
     if (shotsDir !== '' && (shotStates.size === 0 || shotStates.has(state)))
       await tab.screenshot({ path: join(shotsDir, `${name(state)}.png`) });
     expect(
@@ -227,7 +238,8 @@ async function states(width: number, scheme: string, style: string): Promise<voi
       );
       await abandoned.getByRole('button', { name: 'Close', exact: true }).last().click();
       await abandoned.getByRole('button', { name: 'Reopen move' }).click();
-      await abandoned.waitForTimeout(200);
+      // A release panel that wrongly came back would draw within this quiet window; settled() waits for the DOM to stop changing.
+      await settled(abandoned);
       expect(await abandoned.locator('[data-move-release]').count()).toBe(0);
     }
 
@@ -307,12 +319,10 @@ async function states(width: number, scheme: string, style: string): Promise<voi
 }
 
 describe('the move dialog', () => {
-  for (const width of WIDTHS)
-    for (const scheme of SCHEMES)
-      for (const style of STYLES)
-        it(`${String(width)} ${scheme} ${style}: pick, review, refused, moving and done each fit their box`, async () => {
-          await states(width, scheme, style);
-        });
+  for (const { width, scheme, style } of CELLS)
+    it(`${String(width)} ${scheme} ${style}: pick, review, refused, moving and done each fit their box`, async () => {
+      await states(width, scheme, style);
+    });
 });
 
 const countsOf = (tab: Page) =>
@@ -325,46 +335,42 @@ describe('recovery from real Actions', () => {
   // No other machine to move to (offline, or not paired at all): the entry only opens the recovery check, and says so.
   for (const variant of ['offline', 'alone'] as const)
     it(`keeps recovery reachable with no target (${variant}), at every size and rounding`, async () => {
-      for (const width of WIDTHS)
-        for (const scheme of SCHEMES)
-          for (const style of STYLES) {
-            const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
-            try {
-              const tab = await context.newPage();
-              await tab.goto(`${server?.url.origin}/recover?${variant}=1&scheme=${scheme}&style=${style}`);
-              const entry = tab.getByRole('button', { name: 'Check for an interrupted move…', exact: true });
-              await entry.waitFor({ timeout: 3000 });
-              expect(await tab.getByRole('button', { name: 'Move to another machine…', exact: true }).count()).toBe(0);
-              expect(await countsOf(tab)).toEqual({ held: 0, releases: 0, ceremonies: 0 });
-              const shot = async (state: string) => {
-                expect(await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(
-                  0,
-                );
-                const misses = await roundSafeMisses(tab);
-                expect(misses.length, describeRoundMisses(misses)).toBe(0);
-                if (shotsDir !== '' && shotStates.size === 0)
-                  await tab.screenshot({ path: join(shotsDir, `${width}-${scheme}-${style}-${state}.png`) });
-              };
-              await shot(`${variant}-menu`);
-              await entry.click();
-              await tab.waitForSelector('[data-move-step="pick"]');
-              expect(await tab.getByRole('button', { name: 'Check what would move' }).count()).toBe(0);
-              expect(await tab.locator('[data-move-release]').count()).toBe(0);
-              expect((await countsOf(tab)).held).toBe(0);
-              await shot(`${variant}-check`);
-              await tab.getByRole('button', { name: 'Check for an interrupted move', exact: true }).click();
-              await tab.waitForSelector('[data-move-release]');
-              await shot(`${variant}-held`);
-              await tab.getByRole('button', { name: 'Release this move on Desk' }).click();
-              await tab.waitForFunction(() =>
-                document.querySelector('[data-move-release]')?.textContent?.includes('Its move slot is free'),
-              );
-              expect((await countsOf(tab)).releases).toBe(1);
-              await shot(`${variant}-released`);
-            } finally {
-              await context.close();
-            }
-          }
+      for (const { width, scheme, style } of CELLS) {
+        const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
+        try {
+          const tab = await context.newPage();
+          await tab.goto(`${server?.url.origin}/recover?${variant}=1&scheme=${scheme}&style=${style}`);
+          const entry = tab.getByRole('button', { name: 'Check for an interrupted move…', exact: true });
+          await entry.waitFor({ timeout: 3000 });
+          expect(await tab.getByRole('button', { name: 'Move to another machine…', exact: true }).count()).toBe(0);
+          expect(await countsOf(tab)).toEqual({ held: 0, releases: 0, ceremonies: 0 });
+          const shot = async (state: string) => {
+            expect(await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+            const misses = await roundSafeMisses(tab);
+            expect(misses.length, describeRoundMisses(misses)).toBe(0);
+            if (shotsDir !== '' && shotStates.size === 0)
+              await tab.screenshot({ path: join(shotsDir, `${width}-${scheme}-${style}-${state}.png`) });
+          };
+          await shot(`${variant}-menu`);
+          await entry.click();
+          await tab.waitForSelector('[data-move-step="pick"]');
+          expect(await tab.getByRole('button', { name: 'Check what would move' }).count()).toBe(0);
+          expect(await tab.locator('[data-move-release]').count()).toBe(0);
+          expect((await countsOf(tab)).held).toBe(0);
+          await shot(`${variant}-check`);
+          await tab.getByRole('button', { name: 'Check for an interrupted move', exact: true }).click();
+          await tab.waitForSelector('[data-move-release]');
+          await shot(`${variant}-held`);
+          await tab.getByRole('button', { name: 'Release this move on Desk' }).click();
+          await tab.waitForFunction(() =>
+            document.querySelector('[data-move-release]')?.textContent?.includes('Its move slot is free'),
+          );
+          expect((await countsOf(tab)).releases).toBe(1);
+          await shot(`${variant}-released`);
+        } finally {
+          await context.close();
+        }
+      }
     });
 
   it('asks only on an explicit recovery check in a fresh session; Cancel says why, retry steps up then Releases', async () => {
