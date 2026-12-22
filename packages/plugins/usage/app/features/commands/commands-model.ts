@@ -54,8 +54,10 @@ export interface CommandLine {
   readonly first: Money;
   readonly carried: Money;
   readonly cost: Money;
-  /** Why a figure is unpriced or a floor. */
-  readonly why: string | undefined;
+  /** Why a figure is unpriced or a floor, with how many requests it is about: the line under the cost. */
+  readonly reason: string | undefined;
+  /** `3 failed`; a search that found nothing also exits with an error, so it says so. */
+  readonly failedWords: string | undefined;
 }
 
 export interface CommandSheet {
@@ -70,6 +72,18 @@ export interface CommandSheet {
   /** The sentence for a cut or unpriced whole, or `null`. */
   readonly partial: string | null;
 }
+
+const reasonOf = (row: CommandGroupRow): string | undefined => {
+  if (row.why === undefined) return undefined;
+  const n = row.unpricedRequests;
+  return n > 0 ? `${String(n)} ${n === 1 ? 'request' : 'requests'} unpriced: ${row.why}` : row.why;
+};
+
+/** rg and grep exit with an error when they find nothing, so a failed search is not necessarily a failure. */
+const failedWordsOf = (row: CommandGroupRow): string | undefined =>
+  row.failed === 0
+    ? undefined
+    : `${String(row.failed)} ${row.group === 'search' ? 'found nothing or failed' : 'failed'}`;
 
 const money = (micros: number | null, atLeast: boolean): Money => ({ micros, atLeast: micros !== null && atLeast });
 
@@ -90,7 +104,8 @@ export function commandSheet(cost: CommandCost): CommandSheet {
         first: money(row.usdFirst, floor),
         carried: money(row.usdCarried, floor),
         cost: money(commandGroupUsd(row), floor),
-        why: row.why,
+        reason: reasonOf(row),
+        failedWords: failedWordsOf(row),
       };
     }),
     inputAtLeast: inputIsFloor(cost),

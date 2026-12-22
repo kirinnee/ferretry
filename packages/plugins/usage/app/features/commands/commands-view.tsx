@@ -41,7 +41,8 @@ function Detail({ line, share }: { readonly line: CommandLine; readonly share: n
     <>
       <span className="cmd-detail">
         {line.runs} {line.runs === 1 ? 'run' : 'runs'} · output {outputText(line.outputTokens)} · first{' '}
-        <MoneyText money={line.first} why={line.why} /> · carried <MoneyText money={line.carried} why={line.why} />
+        <MoneyText money={line.first} why={line.reason} /> · carried{' '}
+        <MoneyText money={line.carried} why={line.reason} />
       </span>
       {share === null ? null : <Bar share={share} />}
     </>
@@ -125,7 +126,7 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
               <tr data-command-row={line.group} key={line.group}>
                 <td className="cmd-name">
                   {line.label}
-                  {line.failed > 0 ? <span className="cmd-err">{String(line.failed)} failed</span> : null}
+                  {line.failedWords === undefined ? null : <span className="cmd-err">{line.failedWords}</span>}
                 </td>
                 <td className="r cmd-wide" data-cell="runs">
                   {line.runs}
@@ -140,14 +141,14 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
                   {outputText(line.outputTokens)}
                 </td>
                 <td className="r cmd-wide" data-cell="first">
-                  <MoneyText money={line.first} why={line.why} />
+                  <MoneyText money={line.first} why={line.reason} />
                 </td>
                 <td className="r cmd-wide" data-cell="carried">
-                  <MoneyText money={line.carried} why={line.why} />
+                  <MoneyText money={line.carried} why={line.reason} />
                 </td>
                 <td className="r" data-cell="cost">
-                  <MoneyText money={line.cost} why={line.why} />
-                  {line.why === undefined ? null : <span className="cmd-mut cmd-sub">{line.why}</span>}
+                  <MoneyText money={line.cost} why={line.reason} />
+                  {line.reason === undefined ? null : <span className="cmd-mut cmd-sub">{line.reason}</span>}
                 </td>
                 {bars ? (
                   <td className="cmd-wide" data-cell="bar">

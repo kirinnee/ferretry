@@ -139,3 +139,49 @@ describe('usage#0 what the sentence will not claim', () => {
     expect(commandSentence(commandCost([row]))).toContain('over 41 runs and at least 1m 0s.');
   });
 });
+
+describe('usage#0 what a row says about its failures and its missing prices', () => {
+  it('says a search that "failed" may only have found nothing, and every other kind just failed', () => {
+    const sheet = commandSheet(
+      commandCost([
+        commandRow('search', { runs: 30, failed: 20 }),
+        commandRow('test', { failed: 1 }),
+        commandRow('git'),
+      ]),
+    );
+    const words = Object.fromEntries(sheet.lines.map(line => [line.group, line.failedWords]));
+    expect(words).toEqual({ search: '20 found nothing or failed', test: '1 failed', git: undefined });
+  });
+
+  it('counts the requests that had no price in front of the reason, which now comes alone', () => {
+    const rows = [
+      commandRow('test', { unpricedRequests: 2, why: 'No price is known for this model.' }),
+      commandRow('git', { usdFirst: null, usdCarried: null, why: 'A cut transcript.' }),
+      commandRow('build'),
+    ];
+    const reasons = commandSheet(commandCost(rows)).lines.map(line => line.reason);
+    expect(reasons).toEqual(['2 requests unpriced: No price is known for this model.', 'A cut transcript.', undefined]);
+    expect(commandSheet(commandCost([commandRow('test', { unpricedRequests: 1, why: 'Why.' })])).lines[0]?.reason).toBe(
+      '1 request unpriced: Why.',
+    );
+  });
+});
+
+describe('usage#0 the edges of the sentence and the ring', () => {
+  it('leaves the input out of the sentence when none was billed, and says no end was recorded for a run that has none', () => {
+    const noInput = commandCost([commandRow('git')], { inputUsdMicros: 0 });
+    expect(commandSentence(noInput)).toBe('Git costs the most: ~$3.00, over 10 runs and 1m 0s.');
+    const unended = commandCost(
+      [commandRow('test', { usdFirst: null, usdCarried: null, runs: 2, totalMs: 0, endUnknown: 2 })],
+      { other: 0 },
+    );
+    expect(commandSentence(unended)).toBe(
+      'Nothing could be priced. Tests took the longest: no end was recorded over 2 runs.',
+    );
+  });
+
+  it('draws bars, not a ring, when priced kinds sit in an input of nothing', () => {
+    const chart = commandChart(commandCost([commandRow('git')], { inputUsdMicros: 0 }));
+    expect(chart).toMatchObject({ kind: 'bars', why: 'Bars, not a ring: no input was priced, so there is no whole.' });
+  });
+});
