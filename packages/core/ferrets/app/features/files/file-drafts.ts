@@ -23,6 +23,7 @@
  */
 import { fsApi } from './files-api.ts';
 import {
+  canFollow,
   type EditEvent,
   type EditState,
   hasUnsaved,
@@ -33,11 +34,28 @@ import {
 } from './file-edit-model.ts';
 import { daemonOfClient, type DraftDoor, draftDoorOfClient } from '@ferretry/app';
 import { removedWords, restoreVerdict } from './file-draft-restore.ts';
+import type { LineRange, Splice } from './file-follow-merge.ts';
 import type { FilesScope } from './scope.ts';
 
 interface Draft {
   scope: FilesScope;
   state: EditState;
+}
+
+/** A change from disk, made ready for an editor holding the person's text: the splices to dispatch and the lines to mark. */
+export interface EditorChange {
+  readonly splices: readonly Splice[];
+  readonly lines: readonly LineRange[];
+  /** The whole text it makes, as the file's own bytes decode, for an editor that cannot take splices (the plain text box). */
+  readonly text: string;
+}
+
+/** The text area on screen for one draft, as the registry sees it: it is asked, never told. */
+export interface EditorBridge {
+  /** An IME composition is open (or anything else that means the text must not be touched now): the change waits. */
+  readonly busy: () => boolean;
+  /** Puts the change into the editor as one step the undo history does not hold; `false`: nothing was done. */
+  readonly apply: (change: EditorChange) => boolean;
 }
 
 /** A draft the device kept and the machine has confirmed may come back: what the person is offered, until they choose. */
@@ -59,6 +77,7 @@ const KEPT_AT_ONCE: ReadonlySet<EditEvent['type']> = new Set([
   'use-theirs',
   'merged',
   'merge-back',
+  'followed',
 ]);
 
 export interface DraftSnapshot {
@@ -93,6 +112,9 @@ export interface DraftRegistryOptions {
   readonly keepAfterMs?: number;
 }
 
+/** How many times a change from disk is tried again inside one question when the person typed while it was being worked out. */
+const FOLLOW_ROUNDS = 3;
+
 export class DraftRegistry {
   readonly #deadlineMs: number | undefined;
   readonly #now: () => number;
@@ -120,6 +142,7 @@ export class DraftRegistry {
   #epoch = 0;
 
   #drafts = new Map<string, Draft>();
+  #editors = new Map<string, EditorBridge>();
   #generations = new Map<string, number>();
   #listeners = new Set<() => void>();
   #snapshot: DraftSnapshot = EMPTY;
@@ -222,6 +245,90 @@ export class DraftRegistry {
     this.#drafts.set(path, { scope, state });
     this.#publish();
     return state;
+  }
+
+  /**
+   * The text area on screen for this path says so, so a change from disk can be put into it. Answers how to say it is gone (a
+   * newer one that took its place is left alone).
+   */
+  attachEditor(path: string, bridge: EditorBridge): () => void {
+    this.#editors.set(path, bridge);
+    return () => {
+      if (this.#editors.get(path) === bridge) this.#editors.delete(path);
+    };
+  }
+
+  /**
+   * ONE QUESTION TO THE MACHINE ABOUT AN OPEN DRAFT'S FILE ("has it changed?"), and what follows from the answer. It never
+   * saves, and it changes nothing the person typed except by the three-way (`file-follow-merge.ts`):
+   *  - nothing typed: the draft takes the new text and version;
+   *  - typed text on different lines: the change is merged into the text (one step the undo history does not hold) and the
+   *    draft's base and version become the disk's;
+   *  - the same or touching lines, a file whose line endings changed, or a file that cannot be merged: nothing is touched;
+   *    the draft says so and the person chooses (`see-overlap`).
+   * It waits (answers without doing anything, and is asked again) during a save, a conflict, a merge by hand and an open IME
+   * composition. A failure throws, and the caller backs off. Whatever it cannot read as text (the file is masked now, or gone) is
+   * left to the next save, which says so.
+   */
+  async follow(path: string, signal?: AbortSignal): Promise<void> {
+    const draft = this.#drafts.get(path);
+    if (draft === undefined || !canFollow(draft.state)) return;
+    // While a change on the same lines waits for a choice, the question is about THAT version: nothing new to say until it moves.
+    const known =
+      draft.state.phase === 'dirty' ? (draft.state.incoming?.version ?? draft.state.version) : draft.state.version;
+    const answer = await fsApi.follow(draft.scope, path, known, signal);
+    if (this.#drafts.get(path) !== draft || 'unchanged' in answer) return;
+    if (answer.version === undefined || answer.content === undefined || answer.redacted === true) return;
+    await this.#take(path, draft, { content: answer.content, version: answer.version });
+  }
+
+  async #take(
+    path: string,
+    draft: Draft,
+    theirs: { readonly content: string; readonly version: string },
+  ): Promise<void> {
+    for (let round = 0; round < FOLLOW_ROUNDS; round += 1) {
+      const state = draft.state;
+      if (this.#drafts.get(path) !== draft || !canFollow(state)) return;
+      if (theirs.version === state.version) {
+        // The disk went back to what the draft was made from: a change on the same lines is gone with it.
+        this.#apply(path, { type: 'overlap-gone' });
+        return;
+      }
+      if (state.incoming?.version === theirs.version) return;
+      const bridge = this.#editors.get(path);
+      if (bridge?.busy() === true) return;
+      const { mergeDiskChange } = await import('./file-follow-merge.ts');
+      // The person typed (or a save began) while the diff was being made: the answer is for text that is gone. Work it out again.
+      if (this.#drafts.get(path) !== draft || draft.state.text !== state.text || draft.state.phase !== state.phase)
+        continue;
+      const merge = mergeDiskChange(state.base, state.text, theirs.content);
+      if (merge.kind === 'overlap') {
+        // Nothing typed and still no merge: the file's line endings changed. The editor cannot join its lines the new way, so it
+        // goes, and the reading view shows the file as it is.
+        if (state.text === state.base) this.drop(path);
+        else this.#apply(path, { type: 'overlapped', theirs });
+        return;
+      }
+      if (
+        bridge !== undefined &&
+        !bridge.apply({ splices: merge.splices, lines: state.text === state.base ? [] : merge.lines, text: merge.text })
+      )
+        return;
+      this.#apply(path, {
+        type: 'followed',
+        theirs,
+        text: merge.text,
+        at: this.#now(),
+        kind: state.text === state.base ? 'updated' : 'merged',
+      });
+      return;
+    }
+  }
+
+  /** The person pressed to choose between their text and a change on the same lines: the conflict choices open. */
+  seeOverlap(path: string): void {
+    this.#apply(path, { type: 'see-overlap' });
   }
 
   /** The editor's text changed. */

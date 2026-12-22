@@ -22,9 +22,11 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { formatCodeReference, useViewPlace } from '@ferretry/app';
-import { useInputModality } from '@ferretry/app/ui';
+import { useDocumentVisible, useInputModality } from '@ferretry/app/ui';
+import { callFailure } from '../../lib/client.ts';
+import { useFerret } from '../../lib/ferret-read.ts';
 import type { DraftRegistry } from './file-drafts.ts';
-import { editOffer, GRANT_WORDS } from './file-edit-model.ts';
+import { editOffer, GRANT_WORDS, updatedWords } from './file-edit-model.ts';
 import { type DiscardAsk, EditActions, EditBody, EditButton, useDraft } from './file-edit-panel.tsx';
 import { fsApi } from './files-api.ts';
 import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
@@ -34,6 +36,7 @@ import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files
 import { FileDraftOffer } from './file-draft-notice.tsx';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
+import { type FollowTimers, useFollowing, useOnScreen } from './use-follow.ts';
 import { langFromPath } from './seams.tsx';
 import { scopeKey } from './scope.ts';
 import type { FsFile } from './wire.ts';
@@ -61,6 +64,8 @@ export interface FileInstanceSurfaceOptions {
   drafts: DraftRegistry;
   /** The question before typed text is thrown away. */
   discardAsk: DiscardAsk;
+  /** The clock the "Updated … " line and the asking use: a test hands its own, so nothing waits for real time. */
+  follow?: { readonly now?: () => number; readonly timers?: FollowTimers };
 }
 
 /**
@@ -89,6 +94,7 @@ export const useFileInstanceSurface = ({
   focusedRequest,
   drafts,
   discardAsk,
+  follow,
 }: FileInstanceSurfaceOptions): FileInstanceParts | null => {
   const key = scopeKey(scope);
   const { touchAffected } = useInputModality();
@@ -143,11 +149,58 @@ export const useFileInstanceSurface = ({
   const diffHasBody = useMemo(() => (parsedDiff ? renderableDiffLines(parsedDiff).length > 0 : false), [parsedDiff]);
 
   const draft = useDraft(drafts, tab?.path ?? '');
+
+  // ---- the open file follows what a ferret writes: asking, not watching (use-follow.ts) ----
+  const place = useViewPlace();
+  const pageVisible = useDocumentVisible();
+  const paneShown = useOnScreen(paneRef, `${filePath ?? ''}:${String(draft !== undefined)}`);
+  // Followed: a file being edited, or one read as text that has a version (a binary, a masked or a too large file has none to ask with).
+  const followed = filePath !== null && (draft !== undefined || file.data?.version !== undefined);
+  const ferret = useFerret(scope.client, followed ? scope.ferretId : undefined);
+  const [updated, setUpdated] = useState<{ readonly path: string; readonly at: number } | null>(null);
+  const now = follow?.now ?? Date.now;
+  const askAbout = async (signal: AbortSignal): Promise<void> => {
+    if (filePath === null) return;
+    if (drafts.get(filePath) !== undefined) {
+      await drafts.follow(filePath, signal);
+      return;
+    }
+    const known = file.data?.version;
+    if (known === undefined) return;
+    let answer: Awaited<ReturnType<typeof fsApi.follow>>;
+    try {
+      answer = await fsApi.follow(scope, filePath, known, signal);
+    } catch (error) {
+      const failure = callFailure(error);
+      // Gone: today's words, and the old text goes with it. Anything else is a failure, and the asking backs off.
+      if (failure?.status === 404 && failure.code !== 'unknown_route' && !signal.aborted) {
+        file.drop(error);
+        setUpdated(null);
+        return;
+      }
+      throw error;
+    }
+    if (signal.aborted || 'unchanged' in answer) return;
+    // Changed, or masked now: the new answer replaces the old quietly (the scroller stays where it was).
+    file.accept(answer);
+    setUpdated({ path: filePath, at: now() });
+  };
+  useFollowing({
+    on:
+      followed &&
+      pageVisible &&
+      paneShown &&
+      (place?.online ?? true) &&
+      place?.authority('filesystem', 'use').kind !== 'locked',
+    running: ferret.read.kind === 'ready' && ferret.read.ferret.state === 'working',
+    ask: askAbout,
+    timers: follow?.timers,
+  });
   const [whyOpen, setWhyOpen] = useState(false);
   // Why Edit did not begin: a draft the device kept for this file has not been checked with the machine yet.
   const [editHeld, setEditHeld] = useState(false);
   // A device that may read but not change files is told so BEFORE it types, not after: the grant is read the way every other change control reads it.
-  const authority = useViewPlace()?.authority('filesystem', 'configure');
+  const authority = place?.authority('filesystem', 'configure');
   const grantWhy =
     authority?.kind === 'refused' && authority.refusal !== 'undetermined' ? GRANT_WORDS[authority.refusal] : undefined;
   const fileOffer = editOffer(file.data);
@@ -252,6 +305,11 @@ export const useFileInstanceSurface = ({
           <Note tone="warn" role="status">
             A draft kept on this device for this file could not be checked with the machine just now, so Edit did not
             start a new one over it. Try Edit again in a moment.
+          </Note>
+        )}
+        {updated?.path === tab.path && !diffActive && (
+          <Note role="status">
+            <span data-follow-updated="">{updatedWords(updated.at)}</span>
           </Note>
         )}
         {whyOpen && offer.kind === 'read-only' && <Note role="status">{offer.why}</Note>}

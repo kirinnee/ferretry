@@ -67,7 +67,14 @@ export type EditEvent =
   | { readonly type: 'use-mine' }
   | { readonly type: 'use-theirs' }
   | { readonly type: 'merged'; readonly text: string }
-  | { readonly type: 'followed'; readonly theirs: Theirs; readonly text: string; readonly at: number }
+  | {
+      readonly type: 'followed';
+      readonly theirs: Theirs;
+      readonly text: string;
+      readonly at: number;
+      /** Decided BEFORE the change was put into the editor (which already counts as typing): was there typed text to merge it into? */
+      readonly kind: 'merged' | 'updated';
+    }
   | { readonly type: 'overlapped'; readonly theirs: Theirs }
   | { readonly type: 'overlap-gone' }
   | { readonly type: 'see-overlap' };
@@ -213,7 +220,7 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
         text: event.text,
         phase: event.text === event.theirs.content ? 'clean' : 'dirty',
         // An untouched draft is "updated"; typed text had the change "merged" into it.
-        followed: { kind: state.text === state.base ? 'updated' : 'merged', at: event.at },
+        followed: { kind: event.kind, at: event.at },
       };
     }
     case 'overlapped': {

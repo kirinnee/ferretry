@@ -210,7 +210,13 @@ describe('the words', () => {
 describe('a change from disk reaching an open draft', () => {
   const theirs = { content: 'c\nb\n', version: V2 };
   const followed = (state: EditState, text: string): EditState =>
-    reduceEdit(state, { type: 'followed', theirs, text, at: 1_000 });
+    reduceEdit(state, {
+      type: 'followed',
+      theirs,
+      text,
+      at: 1_000,
+      kind: state.text === state.base ? 'updated' : 'merged',
+    });
 
   it('an untouched draft takes the new text and version, says "updated", and stays clean', () => {
     const next = followed(fresh(), 'c\nb\n');

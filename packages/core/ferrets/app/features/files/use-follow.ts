@@ -10,7 +10,7 @@
  * This file is the clock only: what a question does with its answer is the caller's (`DraftRegistry.follow` for a draft, the
  * surface for a reading view).
  */
-import { useEffect, useRef } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 
 /** How often the page asks while the ferret is working: a ferret writes files all the time, and the change should show soon. */
 export const FOLLOW_RUNNING_MS = 2000;
@@ -82,15 +82,16 @@ export interface UseFollowing {
 export const useFollowing = ({ on, running, ask, timers }: UseFollowing): void => {
   const latest = useRef({ ask, running });
   latest.current = { ask, running };
-  // Whether asking was off since it last started: only then is the first question asked at once.
-  const wasOff = useRef(false);
+  // Whether asking was running and was switched off: only then does coming back ask at once. A file that has only just opened was read
+  // a moment ago, so its first question waits a turn like every other.
+  const phase = useRef<'never' | 'on' | 'off'>('never');
   useEffect(() => {
     if (!on) {
-      wasOff.current = true;
+      if (phase.current === 'on') phase.current = 'off';
       return undefined;
     }
-    const atOnce = wasOff.current;
-    wasOff.current = false;
+    const atOnce = phase.current === 'off';
+    phase.current = 'on';
     return startFollowing({
       ask: signal => latest.current.ask(signal),
       running: () => latest.current.running,
@@ -98,4 +99,27 @@ export const useFollowing = ({ on, running, ask, timers }: UseFollowing): void =
       ...(timers === undefined ? {} : { timers }),
     });
   }, [on, timers]);
+};
+
+/**
+ * Whether the element is on screen (a hidden tab or a closed sheet is not): an `IntersectionObserver` on it, re-attached when `watch`
+ * changes (the element it is on can be replaced). Where there is no observer (a test, an old browser) it is taken to be on screen.
+ */
+export const useOnScreen = (element: RefObject<Element | null>, watch: string): boolean => {
+  const [shown, setShown] = useState(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `watch` is the signal that the element behind the ref may be another one.
+  useEffect(() => {
+    const target = element.current;
+    if (target === null || typeof IntersectionObserver === 'undefined') {
+      setShown(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(entries => {
+      const last = entries.at(-1);
+      if (last !== undefined) setShown(last.isIntersecting);
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element, watch]);
+  return shown;
 };
