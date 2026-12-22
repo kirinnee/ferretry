@@ -217,3 +217,53 @@ test('N1a the VIEW alone pairs limits and etag of the SAME text: after a hand ed
   expect(view.limits['work']?.weekly?.hard).toBe(50);
   await w.host.stop();
 });
+
+// Round 5: two budget saves OVERLAP over a text that is no YAML (its etag never moves): `from` is compared in the same turn as the
+// write, so weekly stays 50 at every moment, whichever save starts first.
+for (const otherFirst of [false, true])
+  test(`N1d overlapping saves over a text that is no YAML, ${otherFirst ? 'the other' : 'fy'} first: weekly is never 100 afterwards`, async () => {
+    const bad: number[] = [];
+    for (let turns = 0; turns < 60; turns += 1) {
+      const w = await world();
+      await w.fs.writeAtomic(PATH, 'budgets: [oops\n', 0o600);
+      await w.files.reload();
+      const lower = () =>
+        w.host.request('PATCH', '/v1/usage/budget', {
+          body: { login: 'work', budget: { daily: { hard: 20 }, weekly: { hard: 50 } } },
+        });
+      const first: Promise<unknown> = otherFirst ? lower() : w.fy({ 'daily-hard': '10' });
+      for (let i = 0; i < turns; i += 1) await Promise.resolve();
+      await (otherFirst ? w.fy({ 'daily-hard': '10' }) : lower());
+      await first;
+      if (!w.eff()?.includes('"weekly":{"hard":50}')) bad.push(turns);
+      await w.host.stop();
+    }
+    expect(bad).toEqual([]);
+  }, 120000);
+
+test('a login called "constructor" with no budget is not refused for ever: the prototype is not its entry', async () => {
+  const w = await world();
+  const saved = await w.host.request('PATCH', '/v1/usage/budget', {
+    body: { login: 'constructor', budget: { daily: { hard: 5 } }, from: null },
+  });
+  expect(saved.status).toBe(200);
+  await w.host.stop();
+});
+
+test('a 409 whose read again FAILS: fy never calls the old values what is in effect, it says it could not read them', async () => {
+  const w = await world();
+  let patches = 0;
+  w.setHook(async (route: string) => {
+    if (route.startsWith('PATCH')) {
+      patches += 1;
+      await w.host.request('PATCH', '/v1/usage/budget', {
+        body: { login: 'work', budget: { daily: { hard: 20 }, weekly: { hard: 50 } } },
+      });
+    } else if (patches >= 1) throw new Error('the daemon went away');
+  });
+  expect(await w.fy({ 'daily-hard': '10' })).toBe(1);
+  const said = w.out.join('');
+  expect(said).toContain('Could not read what is in effect now.');
+  expect(said).not.toContain('STILL');
+  await w.host.stop();
+});

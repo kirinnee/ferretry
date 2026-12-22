@@ -114,9 +114,15 @@ export const budgetZoneWords = (
   deviceZone: string,
   /** The zone `usage.yaml` names IN EFFECT (never the meter's): `undefined` when it names none. */
   zoneNamed?: string,
+  /** A time zone already waits for the owner: a save from here would not send this device's, so it is not promised. */
+  zoneWaiting = false,
 ): string => {
   if (zoneNamed !== undefined)
     return `Days reset at midnight, weeks on Monday, in ${zoneNamed} (written in usage.yaml).`;
+  if (zoneWaiting)
+    return budget === undefined
+      ? 'Days reset at midnight, weeks on Monday. A time zone is waiting for you.'
+      : `Days reset at midnight, weeks on Monday, in ${budget.timeZoneSet ? 'this machine’s own zone' : `${budget.timeZone} — this machine’s own zone`}. A time zone is waiting for you.`;
   if (budget === undefined)
     return `Days reset at midnight, weeks on Monday — counted in your zone (${zoneWords(deviceZone)}) once you save; it is written to usage.yaml.`;
   // The file names none: the meter's zone is the machine's own, unless it was measured under a zone that has just gone (then it is not named).

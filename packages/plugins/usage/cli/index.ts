@@ -15,6 +15,7 @@ import {
   type LiveCost,
   isTimeZone,
   LoginIdSchema,
+  loginLimits,
   PERFORMANCE_PROFILE_DEFAULT_SECONDS,
   PERFORMANCE_PROFILE_MAX_SECONDS,
   PERFORMANCE_PROFILE_MIN_SECONDS,
@@ -160,7 +161,7 @@ export default implementCli(manifest, {
             // Never the meter's standing (`budgets`): that is the last MEASUREMENT, and a limit just lowered is not in it yet.
             let view = await client.call<BudgetsView>('GET /v1/usage/budgets');
             const standing = view.budgets.find(entry => entry.login === id);
-            let current: Budget | undefined = view.limits[loginId];
+            let current: Budget | undefined = loginLimits(view.limits, loginId);
 
             if (!setsLevel && !edit.clear && zone === undefined) {
               const waitingNow = await waitingSentences();
@@ -230,22 +231,29 @@ export default implementCli(manifest, {
                 } catch (error) {
                   if (error instanceof BudgetEditError) throw error;
                   let reason = error;
+                  /** The read again failed: what is in effect now is NOT known, so no old value is ever called current. */
+                  let unread = false;
                   if (isConflict(error) && attempt === 0) {
+                    let fresh: BudgetsView | undefined;
                     try {
-                      view = await client.call<BudgetsView>('GET /v1/usage/budgets');
+                      fresh = await client.call<BudgetsView>('GET /v1/usage/budgets');
+                    } catch (readError) {
+                      // The call that moved is said, never thrown over what was already saved.
+                      reason = readError;
+                      unread = true;
+                    }
+                    if (fresh !== undefined) {
+                      view = fresh;
                       etag = view.etag;
                       zoneNow = view.timeZone ?? "the host's own zone";
                       zoneFrom = view.timeZone ?? null;
                       again(view);
                       continue;
-                    } catch (readError) {
-                      // The read again failed: the call that moved is said, never thrown over what was already saved.
-                      reason = readError;
                     }
                   }
                   lines.push(
                     // The daemon's words are made safe for one line first: nothing a file or a ferret wrote may move the cursor.
-                    `${what} was NOT saved: ${isConflict(reason) ? `${USAGE_FILE} changed twice while it was being saved; ${isZone ? 'the zone was not saved' : 'nothing was saved'}. Run it again.` : terminalLine(reason instanceof Error ? reason.message : String(reason))}\n${isZone ? `Budgets still count days in ${zoneNow}.` : `${id}'s budget is STILL ${budgetWords(current)}.`}`,
+                    `${what} was NOT saved: ${isConflict(reason) ? `${USAGE_FILE} changed twice while it was being saved; ${isZone ? 'the zone was not saved' : 'nothing was saved'}. Run it again.` : terminalLine(reason instanceof Error ? reason.message : String(reason))}\n${unread ? 'Could not read what is in effect now.' : isZone ? `Budgets still count days in ${zoneNow}.` : `${id}'s budget is STILL ${budgetWords(current)}.`}`,
                   );
                   last.outcome = 'failed';
                   if (isZone) result.timeZoneOutcome = 'failed';
@@ -285,7 +293,7 @@ export default implementCli(manifest, {
                 const answer = await save(
                   () => ({ login: id, budget: next ?? null, from: current ?? null }),
                   fresh => {
-                    current = fresh.limits[loginId];
+                    current = loginLimits(fresh.limits, loginId);
                     next = made(current);
                   },
                   `${id}'s budget`,

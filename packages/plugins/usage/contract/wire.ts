@@ -29,6 +29,10 @@ export const BudgetsViewSchema = z.strictObject({
 });
 export type BudgetsView = z.infer<typeof BudgetsViewSchema>;
 
+/** The login's OWN entry of `limits`: a login called "constructor" has none, whatever the prototype holds. */
+export const loginLimits = (limits: BudgetsView['limits'], login: string): z.infer<typeof BudgetSchema> | undefined =>
+  Object.hasOwn(limits, login) ? (limits as Record<string, z.infer<typeof BudgetSchema>>)[login] : undefined;
+
 /**
  * `GET /v1/usage/budgets` as a FERRET reads it: for each budgeted login its own lineage runs on, whether the login is
  * paused and nothing else. A spent amount, an unpriced count or a threshold level is a figure derived from every ferret on

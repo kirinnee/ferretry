@@ -104,7 +104,7 @@ const refusedState = (cause: unknown, held: readonly HeldEdit[]): SaveState => {
 };
 
 const CONFLICT_WORDS =
-  'The budgets file changed on the machine, so nothing was saved. What is in effect now is shown, and what you typed is kept. Check it, then press Save again.';
+  'The budgets file changed on the machine, so nothing was saved. What you typed is kept. Check what is in effect now, then press Save again.';
 
 const FIELD_HINT = 'Dollars, above 0. Leave a field empty for no limit; the hard limit is never below the trigger.';
 
@@ -225,6 +225,7 @@ export function BudgetEditor({
   readonly client: LiveUsageClient;
   /** The machine's reads are made again after a save, so the meter shows what is in effect. */
   readonly onChanged: () => unknown;
+  /* `onChanged` answers `false` when the read it made failed. */
   /** Supplied in tests; the zone this device reports, written to usage.yaml on a first save. */
   readonly deviceTimeZone?: string;
 }) {
@@ -233,6 +234,8 @@ export function BudgetEditor({
   const [save, setSave] = useState<SaveState>(IDLE);
   const [confirming, setConfirming] = useState<ConfirmState>('idle');
   const [notes, setNotes] = useState<SaveNotes | null>(null);
+  /** After a 409: whether the read again is done, and whether it failed (then no old value is called current). */
+  const [conflictRead, setConflictRead] = useState<{ readonly done: boolean; readonly failed: boolean } | null>(null);
   const [disk, setDisk] = useState<DiskView | null>(null);
   const budget = credential.budget;
   /** The etags of the files this panel's own saves left: their frames are not "a change made elsewhere". */
@@ -319,7 +322,8 @@ export function BudgetEditor({
   const shown = budgetInEffectView(budget, inEffect.limits);
   /** After a 409: beside each field the person typed that differs, the value now in effect. */
   const nowInEffect: Partial<Record<keyof BudgetDraft, string>> = {};
-  if (save.status === 'conflict' && draft !== null)
+  const conflictShown = save.status === 'conflict' && conflictRead?.done === true && !conflictRead.failed;
+  if (conflictShown && draft !== null)
     for (const key of DRAFT_KEYS)
       if (draft[key] !== undefined && draft[key] !== inEffectDraft[key]) nowInEffect[key] = inEffectDraft[key];
 
@@ -340,7 +344,12 @@ export function BudgetEditor({
     } catch (cause) {
       setSave(refusedState(cause, []));
       // A 409 means the file moved: read what is in effect again (the typed fields stay), and never send by itself.
-      if (configErrorCode(cause) === 'config_conflict') await onChanged();
+      // The fields show what is in effect only after a read that SUCCEEDED: before it, and after a failed one, nothing is said to be current.
+      if (configErrorCode(cause) === 'config_conflict') {
+        setConflictRead({ done: false, failed: false });
+        const read = await onChanged();
+        setConflictRead({ done: true, failed: read === false });
+      }
       return;
     }
     let last = answer;
@@ -485,7 +494,7 @@ export function BudgetEditor({
             {FIELD_HINT}
           </p>
           <p className="m-0 text-meta leading-base text-muted" data-budget-zone="">
-            {budgetZoneWords(budget, deviceTimeZone, inEffect.timeZone)}
+            {budgetZoneWords(budget, deviceTimeZone, inEffect.timeZone, typeof disk?.zone === 'string')}
           </p>
           {thisLoginWaits ? (
             <p className="m-0 text-meta leading-base text-warn" data-budget-replaces="">
@@ -535,6 +544,11 @@ export function BudgetEditor({
             {save.status === 'conflict' ? (
               <p role="alert" className="m-0 text-cell leading-base text-warn" data-budget-save="conflict">
                 {CONFLICT_WORDS}
+              </p>
+            ) : null}
+            {save.status === 'conflict' && conflictRead?.failed === true ? (
+              <p role="alert" className="m-0 text-cell leading-base text-err" data-budget-now-unknown="">
+                Could not read what is in effect now.
               </p>
             ) : null}
             {save.status === 'failed' ? (

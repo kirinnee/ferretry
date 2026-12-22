@@ -319,6 +319,37 @@ describe('1) the new route sees the same caller as PUT /v1/config/file: never we
   });
 });
 
+describe('1b) budget saves run one at a time, and each is judged as ITS OWN caller', () => {
+  for (const [first, second, firstWants, secondWants] of [
+    ['host-admin', 'unlocked-phone', 'applied', 'held'],
+    ['unlocked-phone', 'host-admin', 'held', 'applied'],
+  ] as const)
+    test(`${first} then ${second}, started together: ${firstWants} and ${secondWants}, never the other's verdict`, async () => {
+      const m = await machineFor('unlocked-phone');
+      const [a, b] = await Promise.all([
+        m.patch(first, { login: 'beta', budget: { daily: { trigger: 5, hard: 80 } } }),
+        m.patch(second, {
+          login: 'alpha',
+          budget: { daily: { trigger: 10, hard: 90 }, weekly: { trigger: 50, hard: 100 } },
+        }),
+      ]);
+      expect([classOf(a), classOf(b)]).toEqual([firstWants, secondWants]);
+    });
+
+  for (const order of ['limited-device first', 'host-admin first'] as const)
+    test(`a limited device queued behind (or before) the host admin is refused as itself, the admin is applied: ${order}`, async () => {
+      const m = await machineFor('limited-device');
+      const limited = () => m.patch('limited-device', BETA_RAISE_BODY);
+      const admin = () => m.patch('host-admin', { login: 'alpha', budget: ALPHA_DAILY_LOWER });
+      const [x, y] =
+        order === 'limited-device first'
+          ? await Promise.all([limited(), admin()])
+          : (await Promise.all([admin(), limited()])).reverse();
+      expect(classOf(x)).toBe('refused 403 grant_device_not_granted');
+      expect(classOf(y)).toBe('applied');
+    });
+});
+
 describe('2) a ferret and a warden are refused by the route itself', () => {
   for (const who of ['ferret', 'warden'] as const) {
     test(`${who}: 403 owner_only, nothing written, nothing held`, async () => {

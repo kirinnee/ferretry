@@ -11,7 +11,7 @@ import { Loading } from '@ferretry/app/ui';
 import { waitingValueWords } from '@ferretry/kernel/contract';
 import { type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type BudgetsView, BudgetsViewSchema } from '../../../contract/index.ts';
+import { type BudgetsView, BudgetsViewSchema, loginLimits } from '../../../contract/index.ts';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
 import { readConfigFile } from '../../lib/config-files-client.ts';
 import { readMachineTimeZone, readPublicFeed } from '../../lib/usage-file.ts';
@@ -85,12 +85,14 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   // Only the NEWEST read counts (two frames close together start two), and a read made in the background that fails never empties the
   // panel: the editors stay, with what was typed in them, until a read succeeds. Only the first read may show "could not load".
   const newest = useRef(0);
-  const reload = useCallback(async (): Promise<void> => {
+  /** `false` when THIS read failed (what is shown is then the older read): a caller that must not call it current says so. */
+  const reload = useCallback(async (): Promise<boolean> => {
     newest.current += 1;
     const mine = newest.current;
     const next = await read();
-    if (mine !== newest.current) return;
+    if (mine !== newest.current) return true;
     setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
+    return next.status !== 'failed';
   }, [read]);
 
   return (
@@ -138,7 +140,7 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
                 }}
                 // What is IN EFFECT (the kernel's version of usage.yaml) and the etag it was read with: what a save is built on.
                 inEffect={{
-                  limits: state.standing.limits[login.id],
+                  limits: loginLimits(state.standing.limits, login.id),
                   timeZone: state.standing.timeZone,
                   etag: state.standing.etag,
                 }}

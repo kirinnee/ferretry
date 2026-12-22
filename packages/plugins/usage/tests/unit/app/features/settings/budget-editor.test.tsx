@@ -63,7 +63,11 @@ const DEFAULT_STANDING = standing(
  */
 const viewOf = (
   budgets: readonly BudgetStanding[],
-  inEffect: { readonly limits?: Record<string, unknown>; readonly etag?: string; readonly timeZone?: string } = {},
+  inEffect: {
+    readonly limits?: Record<string, unknown>;
+    readonly etag?: string;
+    readonly timeZone?: string | null;
+  } = {},
 ) => ({
   budgets,
   limits:
@@ -82,7 +86,7 @@ const viewOf = (
       ]),
     ),
   // A machine with no budget yet names no zone in usage.yaml (the first save sends this device's).
-  ...(inEffect.timeZone === undefined && budgets.length === 0
+  ...(inEffect.timeZone === null || (inEffect.timeZone === undefined && budgets.length === 0)
     ? {}
     : { timeZone: inEffect.timeZone ?? 'America/New_York' }),
   etag: inEffect.etag ?? 'etag-usage-1',
@@ -124,7 +128,7 @@ interface Options {
   /** What is IN EFFECT per login, when it must differ from what the meter last measured (a lowering the meter has not seen yet). */
   readonly limitsNow?: () => Record<string, unknown>;
   /** The zone usage.yaml names IN EFFECT, read every time; the default is the standing's. */
-  readonly zoneNow?: () => string | undefined;
+  readonly zoneNow?: () => string | null | undefined;
   /** The file state the disk read answers, read every time. */
   readonly fileNow?: () => Promisable<{ readonly text?: string; readonly state?: string; readonly etag?: string }>;
 }
@@ -740,6 +744,66 @@ describe('BudgetEditor · saving', () => {
     await type(input(c, 'weeklyHard'), '251');
     expect(editorOf(c).querySelector('[data-budget-now]')).toBeNull();
     await view.unmount();
+  });
+
+  it('after a 409 no old value is called current: not before the new read is there, and not at all when it FAILS', async () => {
+    let moved = false;
+    let failReads = false;
+    let release: () => void = () => undefined;
+    let gate: Promise<void> | undefined;
+    const { view } = await open({
+      patch: refusal(409, 'config_conflict', 'usage.yaml changed since it was read'),
+      standingNow: async () => {
+        if (gate !== undefined) await gate;
+        if (failReads) throw new Error('the daemon went away');
+        return DEFAULT_STANDING;
+      },
+      limitsNow: () =>
+        moved
+          ? { 'claude-personal': { daily: { trigger: 40, hard: 60 }, weekly: { trigger: 100, hard: 120 } } }
+          : { 'claude-personal': { daily: { trigger: 40, hard: 60 }, weekly: { trigger: 200, hard: 300 } } },
+    });
+    const c = view.container;
+    await type(input(c, 'weeklyHard'), '250');
+    // The read again is SLOW: while it is not there nothing is said to be "now in effect".
+    moved = true;
+    gate = new Promise<void>(resolve => (release = resolve));
+    await interact(() => button(c, 'Save budget').click());
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')).not.toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-now]')).toBeNull();
+    release();
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-now="weeklyHard"]')?.textContent).toBe('Now in effect: $120');
+    // A read that FAILS after a conflict: the old value is never called current, the page says it could not read.
+    await type(input(c, 'weeklyHard'), '251');
+    failReads = true;
+    gate = undefined;
+    await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-now]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-now-unknown]')?.textContent).toContain(
+      'Could not read what is in effect now.',
+    );
+    await view.unmount();
+  });
+
+  it('"Saving here writes yours" is not said while another zone waits for the owner', async () => {
+    const { view } = await open({
+      zoneNow: () => null,
+      standing: standing(['claude-personal', budget({ timeZoneSet: false })]),
+      waitingFile: true,
+      fileText: USAGE_TEXT.replace('America/New_York', 'Asia/Tokyo'),
+    });
+    const line = editorOf(view.container).querySelector('[data-budget-zone]')?.textContent ?? '';
+    expect(line).toContain('A time zone is waiting for you.');
+    expect(line).not.toContain('Saving here writes yours');
+    await view.unmount();
+  });
+
+  it('a login called "constructor" has no entry of limits, whatever the prototype holds', async () => {
+    const { loginLimits } = await import('../../../../../contract/index.ts');
+    expect(loginLimits({}, 'constructor')).toBeUndefined();
+    expect(loginLimits({ work: { daily: { hard: 5 } } }, 'work')).toEqual({ daily: { hard: 5 } });
   });
 
   it('F) a REMOVAL of the zone that waits is shown on the tab from the start', async () => {
