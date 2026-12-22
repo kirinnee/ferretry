@@ -64,7 +64,9 @@ const ended = (id: string, extra: Partial<AnalyticsIngestCandidate> = {}): LiveF
   running: false,
 });
 
-const read = (extra: Partial<Extract<SessionSpend, { status: 'read' }>> = {}): SessionSpend => ({
+type Counted = Extract<SessionSpend, { turns: number }>;
+
+const read = (extra: Partial<Counted> = {}): SessionSpend => ({
   status: 'read',
   turns: 3,
   calls: 7,
@@ -111,8 +113,7 @@ describe('a running ferret in an Insights answer', () => {
   });
 
   it('says the split of its input is unknown when the fold cannot make it, never a guess', () => {
-    const noWrite = read();
-    const { cacheWriteInputTokens: _write, ...withoutWrite } = noWrite as Extract<SessionSpend, { status: 'read' }>;
+    const { cacheWriteInputTokens: _write, ...withoutWrite } = read() as Counted;
     const { rows } = join({ ferrets: [running('r1')], spend: new Map([['r1', withoutWrite as SessionSpend]]) });
 
     expect(rows[0]).toMatchObject({

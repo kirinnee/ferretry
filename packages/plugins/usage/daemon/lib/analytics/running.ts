@@ -143,23 +143,19 @@ export function joinRunning(input: JoinRunningInput): JoinedRunning {
         finishedAt: input.now,
         status: 'completed',
       });
-      if (
-        gate.kind === 'refused' ||
-        spend === undefined ||
-        spend.status === 'pending' ||
-        spend.status === 'unreadable'
-      ) {
+      const stated = spend !== undefined && (spend.status === 'read' || spend.status === 'partial') ? spend : undefined;
+      if (gate.kind === 'refused' || stated === undefined) {
         counts.notCounted += 1;
         continue;
       }
       const at = { createdAt: gate.createdAt, finishedAt: input.now, status: 'running' };
-      if (spend.status === 'partial') {
+      if (stated.status === 'partial') {
         counts.partlyRead += 1;
         rows.push(rowOf(entry, at, {}, 'running', input.catalog));
         continue;
       }
       counts.counted += 1;
-      rows.push(rowOf(entry, at, figuresOf(spend), 'running', input.catalog));
+      rows.push(rowOf(entry, at, figuresOf(stated), 'running', input.catalog));
       continue;
     }
     if (indexed.has(id)) continue;
