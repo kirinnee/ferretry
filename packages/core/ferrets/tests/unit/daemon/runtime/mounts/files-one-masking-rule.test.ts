@@ -141,3 +141,12 @@ describe('a sealed field name in front of another assignment', () => {
     expect(body.readOnly).toBe('masked');
   });
 });
+
+describe('a quoted value of a sealed field is a literal', () => {
+  for (const line of ['iv: "initializationVector"', "ciphertext: 'InitializationVector'"])
+    test(`the read of ${line} is masked as a value`, async () => {
+      const body = await mount(`${line}\n`).read();
+      expect(JSON.stringify(body).includes('nitializationVector')).toBe(false);
+      expect(body.readOnly).toBe('masked');
+    });
+});

@@ -236,6 +236,8 @@ describe('a cut value still written elsewhere withholds the file (the net under 
     'a password with a blank is repeated': `env:\n  DB_PASSWORD: ${quoted(`${L.slice(0, 20)} ${R}`)}\nother: ${quoted(`it is ${L.slice(0, 20)} ${R} ok`)}\n`,
     'a URL password is repeated': `url: ${quoted(`https://u:${L}.${R}@example.org/x`)}\nother: ${quoted(`use ${L}.${R} here`)}\n`,
     'a list flag value is repeated': `args: [--token, ${L}.${R}]\nother: ${quoted(`use ${L}.${R} here`)}\n`,
+    // Only the second net can see this one: the cutter cut nothing, the one predicate cut the run, and the comment holds it.
+    'only the comment holds a run the predicate cut': `note: ${R} # ${R}\n`,
     // A value the write rule still calls a raw flag secret after the one predicate cut the run in it.
     'a glued value is cut short': `note: ${quoted(`srv API_KEY=a,Qx7!${R} x`)}\n`,
     'a value with a low-entropy part is cut short': `note: ${quoted(`srv API_KEY=a,hunterhunter22,${R} x`)}\n`,
@@ -245,4 +247,22 @@ describe('a cut value still written elsewhere withholds the file (the net under 
       const result = shownConfigText(openDef, 'open.yaml', text, 'fy');
       expect([which, result]).toEqual([which, { kind: 'withheld', reason: 'unmaskable' }]);
     });
+});
+
+describe('a text with blanks that the rule hides for more than its run is hidden whole', () => {
+  test('a private key block with a blank and a short piece beside the run shows none of it', () => {
+    const block = '-----BEGIN PRIVATE KEY-----';
+    const piece = 'Qx7mK2pL9';
+    const result = shownConfigText(
+      openDef,
+      'open.yaml',
+      `note: ${JSON.stringify(`${block} ${PLANTS.first} ${piece}`)}\n`,
+      'fy',
+    );
+    expect(result.kind).toBe('shown');
+    if (result.kind === 'shown') {
+      expect(result.text.includes(piece)).toBe(false);
+      expect(result.text).toContain(`note: "${HIDDEN}"`);
+    }
+  });
 });
