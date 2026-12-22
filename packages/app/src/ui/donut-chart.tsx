@@ -13,8 +13,8 @@ export interface DonutSlice {
   readonly value: number;
   /** The exact words for the value, so a `~` or an "at least" survives. */
   readonly text: string;
-  /** The share as the caller wants it written, when the caller has made the shares add up to exactly 100; else it is worked out from the values. */
-  readonly share?: number;
+  /** The share as the page already states it elsewhere; computed from the values when left out. */
+  readonly share?: string;
   /** A CSS colour; defaults to the theme's chart colour for its place. */
   readonly tone?: string;
 }
@@ -44,8 +44,8 @@ export function DonutChart({ title, slices, format, centre, note }: DonutChartPr
     const at = slices.findIndex(slice => slice.key === key);
     return slices[at]?.tone ?? vizTone(at);
   };
-  const share = (slice: DonutSlice): number =>
-    slice.share ?? (total > 0 && slice.value > 0 ? (slice.value / total) * 100 : 0);
+  const share = (slice: DonutSlice): string =>
+    slice.share ?? shareText(total > 0 && slice.value > 0 ? (slice.value / total) * 100 : 0);
   const focused = slices.find(slice => slice.key === lit);
   let offset = 0;
   return (
@@ -106,7 +106,7 @@ export function DonutChart({ title, slices, format, centre, note }: DonutChartPr
                 />
                 <span className="min-w-0 break-words">{slice.label}</span>
                 <span className="tabular-nums">{slice.text}</span>
-                <span className="text-right tabular-nums text-muted">{shareText(share(slice))}</span>
+                <span className="text-right tabular-nums text-muted">{share(slice)}</span>
               </button>
             </li>
           ))}

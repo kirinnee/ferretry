@@ -39,7 +39,7 @@ export function WhereItWent({
             key: row.key,
             label: row.word,
             value: row.value,
-            share: row.share,
+            share: `${String(row.share)}%`,
             text: spell(row.value),
             tone: row.tone,
           }))}

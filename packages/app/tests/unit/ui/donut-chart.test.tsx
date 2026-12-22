@@ -31,9 +31,9 @@ describe('DonutChart', () => {
   it('writes the share a caller worked out, so a list can add up to exactly 100', async () => {
     const view = await mount(
       show([
-        { ...slice('a', 1), share: 34 },
-        { ...slice('b', 1), share: 33 },
-        { ...slice('c', 1), share: 33 },
+        { ...slice('a', 1), share: '34%' },
+        { ...slice('b', 1), share: '33%' },
+        { ...slice('c', 1), share: '33%' },
       ]),
     );
     expect(rows(view.container)).toEqual(['A1 tokens34%', 'B1 tokens33%', 'C1 tokens33%']);
