@@ -28,9 +28,14 @@ const dataUri = async (file: string): Promise<string> =>
 const css = async (variant: string): Promise<string> => {
   const text = await readFile(join(here, `zz-paint-trial-${variant}.css`), 'utf8');
   if (variant === 'today') return text;
-  return text
-    .replaceAll('__TOOTH__', await dataUri(`zz-paint-tooth-${variant}.png`))
-    .replaceAll('__GRANULE__', await dataUri(`zz-paint-granule-${variant}.png`));
+  let out = text;
+  for (const [tag, kind] of [
+    ['TOOTH', 'tooth'],
+    ['GRANULE', 'granule'],
+  ] as const)
+    for (const side of ['L', 'D'] as const)
+      out = out.replaceAll(`__${tag}_${side}__`, await dataUri(`zz-paint-${kind}-${variant}-${side}.png`));
+  return out;
 };
 const only = (name: string, fallback: readonly string[]): readonly string[] =>
   (process.env[`FY_PAINTSHEET_${name}`] ?? fallback.join(',')).split(',');
