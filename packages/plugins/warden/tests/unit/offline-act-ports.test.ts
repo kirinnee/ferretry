@@ -137,6 +137,25 @@ describe('no outward call is made outside the gate', () => {
       }
     });
 
+  /** Every caller of a gated port must read a refusal as "nothing happened": it names OfflineRefusedError within the call's try. */
+  const callers: readonly [string, RegExp][] = [
+    ['lib/sweep.ts', /remedies\.(nudge|closeLeftoverBrowsers)\(/u],
+    ['lib/stuck-ladder-sweep.ts', /remedies\.nudge\(/u],
+    ['lib/lead-teller.ts', /ports\.nudge\(/u],
+  ];
+  for (const [file, pattern] of callers)
+    it(`should have every gated-port caller of ${file} treat OfflineRefusedError as nothing-happened`, () => {
+      const lines = readFileSync(join(root, file), 'utf8').split('\n');
+      const hits = lines.map((line, index) => [line, index] as const).filter(([line]) => pattern.test(line));
+      should(hits.length).be.greaterThan(0);
+      for (const [line, index] of hits) {
+        const window = lines.slice(index, index + (/closeLeftoverBrowsers/u.test(line) ? 60 : 14)).join('\n');
+        // The one send that the sweep's own act path (carryOut) handles in its outer catch is the verdict nudge.
+        if (/act\.action === 'nudge'/u.test(line)) continue;
+        should(/OfflineRefusedError/u.test(window)).be.true(`${file}:${index + 1} ${line.trim()}`);
+      }
+    });
+
   it('should hold the revive start while the internet is known to be down (030 wires it into startsHeld)', () => {
     const source = readFileSync(join(root, 'features/030-revive.feature.ts'), 'utf8');
     should(source).match(/startsHeld:[^\n]*offlineKnown\(\)/u);
