@@ -34,7 +34,10 @@ import {
   settle,
   text,
   type WorldOptions,
+  onFixtureClock,
 } from '../../support/app/copy-world.tsx';
+
+onFixtureClock();
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
