@@ -111,8 +111,8 @@ describe('the call meter: what it writes for a call', () => {
     meter.setRoot('f', { pid: 1, start: 5 });
     await meter.start('f', 'a', FILE, 1, m.t, 'stamped');
     meter.setRoot('f', { pid: 9, start: 6 }); // relaunched
-    await meter.start('f', 'b', FILE, 2, m.t, 'background');
-    await meter.start('f', 'b', FILE, 2, m.t, 'background'); // heard twice: one call
+    await meter.start('f', 'b', FILE, 2, m.t, 'stamped');
+    await meter.start('f', 'b', FILE, 2, m.t, 'stamped'); // heard twice: one call
     meter.forget('f');
     expect(meter.drain().map(r => [r.offset, r.how, r.end])).toEqual([
       [1, 'none', null],
