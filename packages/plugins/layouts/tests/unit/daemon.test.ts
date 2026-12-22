@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import type { ApiRequest, CallContext, ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import { device, ferret, testHost } from '@ferretry/kernel/testing';
 import {
-  COMPACT_LAYOUT,
   DEFAULT_LAYOUT,
   LAYOUT_CODES,
   LayoutListSchema,
@@ -36,25 +35,12 @@ describe('layouts routes', () => {
     expect(ThemeListSchema.safeParse(json(await r['GET /v1/layouts/themes'](call()))).success).toBe(true);
   });
 
-  test('GET /v1/layouts/:layoutId serves an installed layout and answers 404 for another, or a bad id', async () => {
-    const { routes: r } = routes();
-    const route = r['GET /v1/layouts/:layoutId'];
-    expect(json(await route(call(undefined, { layoutId: 'compact' })))).toEqual(COMPACT_LAYOUT);
-    const gone = await route(call(undefined, { layoutId: 'nope' }));
-    expect([gone.status, json(gone).code]).toEqual([404, LAYOUT_CODES.unknown]);
-    expect((await route(call(undefined, { layoutId: 'A..' }))).status).toBe(404);
-    await expect(route(call(undefined, { layoutId: '..%2Fetc' }))).rejects.toMatchObject({
-      status: 400,
-      code: 'invalid_layout_id',
-    });
-  });
-
   test('PATCH /v1/layouts/current applies the change and answers the layout now in force', async () => {
     const { routes: r, tree } = routes();
-    const response = await r['PATCH /v1/layouts/current'](call({ changes: [{ path: 'nav.side', value: 'right' }] }));
+    const response = await r['PATCH /v1/layouts/current'](call({ changes: [{ path: 'nav.side', value: 'bottom' }] }));
     expect(response.status).toBe(200);
-    expect(json(response).current.nav.side).toBe('right');
-    expect(tree.documents.get('layout.yaml')).toEqual({ overrides: { nav: { side: 'right' } } });
+    expect(json(response).current.nav.side).toBe('bottom');
+    expect(tree.documents.get('layout.yaml')).toEqual({ overrides: { nav: { side: 'bottom' } } });
   });
 
   test('a change that cannot be a layout is 422 layout_invalid with the issues, and writes nothing', async () => {
@@ -102,6 +88,10 @@ describe('layouts routes', () => {
     expect([builtIn.status, json(builtIn).code]).toEqual([409, LAYOUT_CODES.builtIn]);
     expect((await del(call(undefined, { layoutId: 'mine' }))).status).toBe(404);
     expect((await del(call(undefined, { layoutId: 'A..' }))).status).toBe(404);
+    await expect(del(call(undefined, { layoutId: '..%2Fetc' }))).rejects.toMatchObject({
+      status: 400,
+      code: 'invalid_layout_id',
+    });
   });
 
   test('a write the kernel refuses is a 422, not a crash', async () => {
@@ -155,7 +145,7 @@ describe('layouts on the test host', () => {
   test('any change to the layout files, ours or a hand edit, tells every open app once per change', async () => {
     const host = await testHost({ plugins: [daemon] });
     host.setConfig('layout.yaml', { layout: 'compact' });
-    host.setConfig('themes', { dusk: { id: 'dusk', label: 'Dusk', base: 'neo' } });
+    host.setConfig('themes', { dusk: { id: 'dusk', label: 'Dusk', style: 'neo' } });
     await host.settle();
     expect(host.published.map(event => [event.event, event.payload])).toEqual([
       ['layouts.changed', { layout: 'compact' }],

@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { PublicWebLimits } from '@ferretry/kernel/contract';
-import { buildGitHubRoutes } from '../../../daemon/features/share/index.ts';
+import { PublicGitHubReader } from '../../../daemon/adapters/public-github-reader.ts';
+import { GitHubIntake } from '../../../daemon/lib/share/github.ts';
+import { GitHubPinLedger } from '../../../daemon/lib/share/github-pins.ts';
 
 test('browse, resolve and folder reads all use the guarded port, with no plain fetch fallback', async () => {
   const commit = 'a'.repeat(40);
@@ -33,17 +35,16 @@ test('browse, resolve and folder reads all use the guarded port, with no plain f
       },
     },
   };
-  const routes = buildGitHubRoutes(kernel);
-  for (const [path, body] of [
-    ['resolve', { repository: 'friend/skills' }],
-    ['list', { repository: 'friend/skills', commit, kind: 'skills' }],
-    ['read', { repository: 'friend/skills', commit, kind: 'skill', path: 'helper' }],
-  ] as const) {
-    const route = routes.find(route => route.path.endsWith('/' + path));
-    if (route === undefined) throw new Error('missing route');
-    const response = await route.handle({ request: { text: async () => JSON.stringify(body) } } as never);
-    expect(response.status).toBe(200);
-  }
+  const intake = new GitHubIntake(
+    new PublicGitHubReader(kernel.publicWeb, () => kernel.clock.nowMs()),
+    () => kernel.clock.nowMs(),
+    new GitHubPinLedger(),
+  );
+  expect((await intake.resolve('friend/skills')).commit).toBe(commit);
+  expect((await intake.list({ repository: 'friend/skills', commit, kind: 'skills' })).entries).toHaveLength(1);
+  expect(
+    (await intake.read({ repository: 'friend/skills', commit, kind: 'skill', path: 'helper' })).files,
+  ).toHaveLength(1);
   expect(plain).toBe(0);
   expect(calls.every(call => call.limits.allowedHosts?.join(',') === 'api.github.com,raw.githubusercontent.com')).toBe(
     true,

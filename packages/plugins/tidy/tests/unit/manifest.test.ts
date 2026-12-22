@@ -10,7 +10,6 @@ describe('tidy manifest', () => {
       'POST /v1/tidy/close',
       'POST /v1/tidy/plan',
       'POST /v1/tidy/worktrees/:project/clean-merged',
-      'POST /v1/tidy/worktrees/:project/remove',
     ]);
   });
   test('the plan is a fleet read and the sweep is ungoverned, as today', () => {

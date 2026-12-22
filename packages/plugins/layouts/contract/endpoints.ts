@@ -6,7 +6,6 @@ import {
   LayoutListSchema,
   LayoutRemovedSchema,
   LayoutSaveRequestSchema,
-  LayoutSchema,
   LayoutSetRequestSchema,
   LayoutSummarySchema,
   LayoutUseRequestSchema,
@@ -25,7 +24,6 @@ export const LayoutsEndpoints = endpoints({
   /** The layout with the owner's changes applied, and the theme, ready to draw. */
   current: endpoint('GET /v1/layouts/current', { response: CurrentLayoutSchema }),
   themes: endpoint('GET /v1/layouts/themes', { response: ThemeListSchema }),
-  layout: endpoint('GET /v1/layouts/:layoutId', { response: LayoutSchema, names }),
   /** `fy layout set nav.side right`: one or several keys, saved whole or not at all. */
   set: endpoint('PATCH /v1/layouts/current', { ...body(LayoutSetRequestSchema), response: LayoutAppliedSchema }),
   choose: endpoint('PUT /v1/layouts/current', { ...body(LayoutUseRequestSchema), response: LayoutAppliedSchema }),

@@ -128,6 +128,7 @@ describe('a place and the keys it is matched on (invariant 9)', () => {
 
 const account = (n: number, extra: object = {}) => ({
   key: KEY(n),
+  kind: 'login',
   label: `Account ${String(n)}`,
   seals: {},
   createdAt: AT,
@@ -566,6 +567,7 @@ describe('which sign-in a card offers first (invariants 10 and 11)', () => {
 });
 
 const summary = (id: string, label: string, signIns: string[], fields = { password: true }) => ({
+  kind: 'login',
   id,
   label,
   username: 'kirin@example.com',

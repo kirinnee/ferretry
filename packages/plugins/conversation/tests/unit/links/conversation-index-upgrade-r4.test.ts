@@ -37,8 +37,8 @@ function fixture() {
   return { sqlite, history, make };
 }
 
-/** A cached /rename in the middle of a long transcript, and an index made before the title rule changed. */
-async function upgraded() {
+/** A cached /rename in the middle of a long transcript, and an index waiting for a complete read. */
+async function incomplete() {
   const f = fixture();
   const seed = f.make();
   f.history.set(path, talk('Why do Mac builds fail after upgrading Xcode?') + pad + talk('Check this build'));
@@ -48,7 +48,7 @@ async function upgraded() {
   f.history.append(path, pad + talk('Follow up on this build', later));
   await seed.refresh();
   expect(seed.get('claude-code', id)?.row.title).toBe(custom);
-  f.sqlite.run("DELETE FROM meta WHERE k = 'title_rule'");
+  f.sqlite.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
   return f;
 }
 
@@ -57,7 +57,7 @@ const stamp = (f: ReturnType<typeof fixture>) =>
 
 for (const fault of ['undefined read', 'thrown read', 'mtime change'] as const) {
   test(`the long full scan preserves and retries a cached /rename after ${fault}`, async () => {
-    const f = await upgraded();
+    const f = await incomplete();
     const file = f.history.files.get(path)!;
     const size = file.bytes.length;
     const real = f.history.read.bind(f.history);
@@ -85,7 +85,7 @@ for (const fault of ['undefined read', 'thrown read', 'mtime change'] as const) 
   });
 }
 
-async function upgradedWidenedTail() {
+async function incompleteWidenedTail() {
   const f = fixture();
   const seed = f.make();
   const quiet = (claudeRecord('assistant', 'Padding '.repeat(1000), at) + '\n').repeat(50);
@@ -94,13 +94,13 @@ async function upgradedWidenedTail() {
   f.history.append(path, quiet);
   await seed.refresh();
   expect(seed.get('claude-code', id)?.row.title).toBe(custom);
-  f.sqlite.run("DELETE FROM meta WHERE k = 'title_rule'");
+  f.sqlite.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
   return f;
 }
 
 for (const fault of ['none', 'early EOF', 'mtime change'] as const) {
   test(`the widened tail whole-file read preserves the cached /rename with ${fault}`, async () => {
-    const f = await upgradedWidenedTail();
+    const f = await incompleteWidenedTail();
     const file = f.history.files.get(path)!;
     const size = file.bytes.length;
     const real = f.history.read.bind(f.history);

@@ -399,8 +399,8 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
 ## Parent and child
 
 - A sub-ferret records `parent` (the session document's existing field) and inherits its parent's folder.
-- `fy wait <id>` blocks until it settles and **prints its result** — the `signal done` message, from
-  `GET /v1/ferrets/:ferretId/result` (`--json` adds it as `result`).
+- `fy wait <id>` blocks until it settles and reports its lifecycle state (`--json` prints the ferret summary).
+  Pack mode reads `signal done` summaries internally through `PacksApi.result`.
 - A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when the ferret
   asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
   a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,

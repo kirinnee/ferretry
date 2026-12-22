@@ -30,7 +30,7 @@ import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insight
 import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './runtime-records.ts';
 import { lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
 import { endOfExit } from './exit-cause.ts';
-import { ENDED_ON_PURPOSE, FAILED_ENDS, endedOnPurpose, tellCarried } from './end-rules.ts';
+import { FAILED_ENDS, tellCarried } from './end-rules.ts';
 import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActorOf } from './causes.ts';
 import type { CauseActor } from '../../../contract/causes.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
@@ -51,7 +51,6 @@ import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
 import {
   type FerretBirth,
-  DAEMON_ORIGIN,
   FerretTitleSchema,
   hasLocalFolder,
   LaunchRefusal,
@@ -531,6 +530,8 @@ export interface FerretSessionPort extends SessionLaunchReads {
    * modification time; `undefined` when absent, unreadable or over the bound. Reads only. Unbound: no question is seen.
    */
   askedQuestion?(ferret: FerretId): Promise<{ readonly payload: string; readonly writtenAt: Instant } | undefined>;
+  /** A failed stop fences runtime input until a later stop confirms the pane is gone. Written while the mutation queue is held. */
+  recordStop?(ferret: FerretId, outcome: 'failed' | 'confirmed', reason: string): Promise<void>;
   /**
    * Port-only (not on the contract): whether a ferret started under `parent` would be stamped into the Warden's
    * lineage, decided from the SAME source and rule the start's stamp uses (the session documents, `resolveWardenLineage`),
@@ -1344,18 +1345,32 @@ export class FerretsService
     }
     this.ports.stopping?.(ferret);
     this.stopListeners.tell(ferret, 'stop', record.handle);
-    const harness = this.ports.harness(record.harness);
-    const runner = this.ports.runner(ferret);
-    if (record.handle !== undefined && (harness === undefined || runner === undefined))
-      throw new ApiError(503, 'the harness or runner needed to stop this ferret is unavailable', 'plugin_unavailable');
-    if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
-      // Its own terminal already gone: the handle the record kept names nobody (or, after a server restart, another
-      // ferret's pane), so there is nothing to read or stop.
-      if (!(await this.terminalGone(ferret, runner))) {
-        await this.keepLastScreen(ferret, runner, record.handle as RunnerHandle);
-        await harness.stop(ferret, record.handle as RunnerHandle, runner, how);
+    try {
+      const harness = this.ports.harness(record.harness);
+      const runner = this.ports.runner(ferret);
+      if (record.handle !== undefined && (harness === undefined || runner === undefined))
+        throw new ApiError(
+          503,
+          'the harness or runner needed to stop this ferret is unavailable',
+          'plugin_unavailable',
+        );
+      if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
+        // Its own terminal already gone: the handle the record kept names nobody (or, after a server restart, another
+        // ferret's pane), so there is nothing to read or stop.
+        if (!(await this.terminalGone(ferret, runner))) {
+          await this.keepLastScreen(ferret, runner, record.handle as RunnerHandle);
+          await harness.stop(ferret, record.handle as RunnerHandle, runner, how);
+        }
       }
+    } catch (error) {
+      await this.ports.session?.recordStop?.(
+        ferret,
+        'failed',
+        `${said}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
     }
+    await this.ports.session?.recordStop?.(ferret, 'confirmed', said);
     await this.settle(record, 'stopped', 'stopped', cause);
     // Today's `session.stopped` journal event, with the reason the caller gave or the lifecycle default.
     await this.ports.history?.(ferret, 'session.stopped', { reason: reason?.trim() || DEFAULT_STOP_REASON });
@@ -1411,6 +1426,8 @@ export class FerretsService
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
+      // This observation proves shutdown under the same queue as stop; a generic registry edge cannot clear its fence.
+      await this.ports.session?.recordStop?.(ferret, 'confirmed', exited.reason);
       this.ports.stopping?.(ferret);
       this.stopListeners.tell(ferret, 'ended', handle);
       await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone', explained: exited.explained });
@@ -1451,6 +1468,7 @@ export class FerretsService
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (!(await stillExited().catch(() => false))) return false;
+      await this.ports.session?.recordStop?.(ferret, 'confirmed', end.reason);
       this.ports.stopping?.(ferret);
       this.stopListeners.tell(ferret, 'ended', handle);
       // What the pane still shows is kept as the stored last screen (0600, its own folder, masked again on every read),
@@ -1549,48 +1567,6 @@ export class FerretsService
         throw error;
       }
     });
-  }
-
-  /**
-   * A launch for a caller that ALREADY HOLDS this ferret's key on the shared queue (the lifecycle's start does): the
-   * relaunch {@link resume} makes with NO turn (the lifecycle types its own), as the DAEMON (so the fence follows the
-   * record's own birth), and with NO restore authority. A ferret the owner cut off is refused here, whatever else says it may launch; only a confirmed
-   * owner {@link resume} clears a cut-off. A ferret the registry does not hold is refused, never made.
-   */
-  async launchHeld(ferret: FerretId): Promise<Result<FerretId, StartFailure>> {
-    await this.ports.ready?.();
-    this.requireTokens();
-    if (await this.isCutOff(ferret))
-      return failed('refused', 'the owner cut off this ferret; a confirmed owner resume is required');
-    // The launch is the DAEMON's, with no `expect` to judge the ferret's standing, so a stop its owner chose, or an end
-    // that finished its work, is checked here: this method never revives what somebody ended on purpose.
-    const held = this.registry.get(ferret);
-    const kept = await this.ports.causes?.refusal(ferret, DAEMON_ACTOR);
-    if (kept !== undefined) return failed('refused', kept);
-    if (held !== undefined && endedOnPurpose(held)) return failed('refused', ENDED_ON_PURPOSE);
-    return await this.resumeHeld(ferret, undefined, { origin: DAEMON_ORIGIN, noTurn: true });
-  }
-
-  /**
-   * Why a lifecycle start of this ferret must be refused BEFORE it changes anything (its record, its credential, its
-   * conversation lease), or `undefined` when {@link launchHeld} will open a pane. The lifecycle asks it ahead of the
-   * launch because the launch would otherwise do nothing AFTER the credential was re-issued: a ferret the registry
-   * calls live but whose terminal this daemon cannot see (no handle, or the runner is off) answers "already running"
-   * without launching, and a hash rotated over a pane that still runs cuts that pane off from Ferretry.
-   */
-  async heldLaunchRefusal(ferret: FerretId): Promise<string | undefined> {
-    await this.ports.ready?.();
-    this.requireTokens();
-    const held = this.registry.get(ferret);
-    if (held === undefined) return `no ferret ${ferret}`;
-    if (await this.isCutOff(ferret)) return 'the owner cut off this ferret; a confirmed owner resume is required';
-    const kept = await this.ports.causes?.refusal(ferret, DAEMON_ACTOR);
-    if (kept !== undefined) return kept;
-    if (endedOnPurpose(held)) return ENDED_ON_PURPOSE;
-    if (held.state !== 'stopped')
-      return `ferret ${ferret} is recorded as ${held.state}, so a launch would open no pane and only re-issue its credential: stop it first`;
-    if (this.ports.runner(ferret) === undefined) return 'no runner plugin is on';
-    return undefined;
   }
 
   /** Why a resume is refused over a stop nobody confirmed (`restart-guards.ts`), or `undefined`: a read that fails refuses too. */
@@ -1711,16 +1687,14 @@ export class FerretsService
           undefined,
           record.harnessConversation,
           'resume',
-          options.noTurn === true
-            ? undefined
-            : {
-                ...(message === undefined ? {} : { message }),
-                mode: launchMode(starting.mode),
-                ...(author === undefined ? {} : { by: author }),
-              },
+          {
+            ...(message === undefined ? {} : { message }),
+            mode: launchMode(starting.mode),
+            ...(author === undefined ? {} : { by: author }),
+          },
           { carried: options.onCarried, bound: bound.value, fast: { value: fast }, prepared },
         );
-        if (resumed.ok && options.noTurn !== true) {
+        if (resumed.ok) {
           const text = message?.trim();
           await this.ports.history?.(ferret, 'session.resumed', {
             ...(text === undefined || text === '' ? {} : { message: text }),
@@ -1843,7 +1817,7 @@ export class FerretsService
     if (!parsed.success) return 'kept';
     // The owner check and the write are one step on the details queue: a Rename that started first has landed by now.
     const written = await this.updateDetails(ferret, details => {
-      if (details?.title !== undefined && (details.titleSource ?? 'owner') === 'owner') return undefined;
+      if (details?.title !== undefined && details.titleSource === 'owner') return undefined;
       if (parsed.data === details?.title) return undefined;
       return { ...details, title: parsed.data, titleSource: 'auto' };
     });

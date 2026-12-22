@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootsPort } from '@ferretry/kernel/contract';
-import { diskPaths, diskSessionsRoots } from '@ferretry/kernel/testing';
+import { diskSessionsRoots } from '@ferretry/kernel/testing';
 import { SessionFiles } from '../../../../../daemon/modules/session-files.ts';
 import { ferretId } from '../../../../../contract/testing/index.ts';
 import { memoryStorage } from '../../../../support/daemon/storage.ts';
@@ -32,7 +32,6 @@ async function world(options: { readonly daemonUid?: number | null } = {}) {
     storage,
     clock: { now: () => NOW },
     sleep: async () => undefined,
-    paths: diskPaths(),
     fleet: () => [],
     log: { warn: () => undefined },
   });

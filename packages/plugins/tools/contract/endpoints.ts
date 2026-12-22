@@ -20,7 +20,6 @@ import {
   ToolPackageFilesSchema,
   ToolRemoveAnswerSchema,
   ToolShowAnswerSchema,
-  ToolSignInsAnswerSchema,
   ToolUseAnswerSchema,
   ToolUseRequestSchema,
 } from './wire.ts';
@@ -40,7 +39,6 @@ export const ToolsEndpoints = endpoints({
   }),
   undo: endpoint('POST /v1/tools/undo', { ...body(ToolUndoRequestSchema), response: orHeld(ToolMovedAnswerSchema) }),
   needs: endpoint('GET /v1/tools/needs', { response: ToolNeedsAnswerSchema }),
-  signIns: endpoint('GET /v1/tools/sign-ins', { response: ToolSignInsAnswerSchema }),
   package: endpoint('GET /v1/tools/:tool/package', { response: ToolPackageFilesSchema }),
   show: endpoint('GET /v1/tools/:tool', { response: ToolShowAnswerSchema }),
   // A package can carry 200 skill files of 128 KiB each: retain the existing daemon ceiling.

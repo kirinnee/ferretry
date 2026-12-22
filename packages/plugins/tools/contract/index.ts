@@ -10,7 +10,7 @@ import { PROJECT_FILE_NAME, type ProjectToolsFile, ProjectToolsFileSchema } from
 import { AskedUpdatesSchema, KeptBuildsSchema, pinLoosens } from './update.ts';
 import type { ToolCommand, ToolCommandResult } from './run.ts';
 import type { ToolSearchAnswer, ToolSearchQuery } from './search.ts';
-import type { ToolListAnswer, ToolSignInRow } from './wire.ts';
+import type { ToolListAnswer } from './wire.ts';
 
 export * from './install.ts';
 export * from './endpoints.ts';
@@ -29,8 +29,6 @@ export const TOOLS_WORDS: readonly Word[] = [
 export interface ToolsApi {
   /** Every package, and every install of it (of one project when named: an id, a name or a folder). */
   list(project?: string): Promise<ToolListAnswer>;
-  /** One row per install for the sign-in list (the seam wave 3's list reads). */
-  signInRows(): Promise<readonly ToolSignInRow[]>;
   /**
    * Runs a command of one install of a tool with that install's secret slots in the child's environment (REG-W4b). The ONE
    * way anything starts a tool with secrets: the wrapper on a ferret's path and the time-left runner both call it. The value

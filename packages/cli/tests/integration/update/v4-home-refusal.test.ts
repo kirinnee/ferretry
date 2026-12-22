@@ -1,6 +1,6 @@
 /**
  * Ferretry 5's `fy daemon install`, `restart` and `update` (the update machine's restart and install) on a Ferretry 4
- * home that was never carried over: each refuses with the daemon's own sentence (prompt + the way back to 4.291.10),
+ * home that was never carried over: each refuses with the daemon's own sentence (Ferretry 5 starts empty),
  * writes no unit and no plist, starts no service manager command, and leaves the home byte-for-byte as it was.
  * The service manager is a pair of fake `systemctl`/`launchctl` scripts on PATH that record every call.
  */
@@ -30,7 +30,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(async dir => await rm(dir, { recursive: true, force: true })));
 });
 
-const PROMPT = 'docs/migration/v4-to-v5-prompt.md';
+const PROMPT = 'Ferretry 5 does not read an older Ferretry';
 const reads: DaemonControlReads = {
   resetInventory: { count: async () => await Promise.resolve(undefined) },
   turns: { midTurn: async () => await Promise.resolve(0) },
@@ -67,7 +67,7 @@ async function setup() {
 
 describe('Ferretry 5 on a Ferretry 4 home that was not carried over', () => {
   for (const platform of ['linux', 'darwin']) {
-    it(`should refuse install and restart on ${platform}: the carry-over sentence, no unit, no plist, home untouched`, async () => {
+    it(`should refuse install and restart on ${platform}: the older-home sentence, no unit, no plist, home untouched`, async () => {
       const h = await setup();
       const before = snapshotTree(h.home);
       const { controller } = buildDaemonController(
@@ -93,10 +93,7 @@ describe('Ferretry 5 on a Ferretry 4 home that was not carried over', () => {
           () => '',
           (error: unknown) => (error instanceof Error ? error.message : String(error)),
         );
-        should(refusal)
-          .containEql(PROMPT)
-          .and.containEql('reinstall 4.291.10 or later')
-          .and.containEql('this folder is unchanged');
+        should(refusal).containEql(PROMPT).and.containEql('will not use or change it');
         should(refusal).not.containEql('creates it on its first start');
       }
       should(h.units()).be.false();
@@ -122,8 +119,10 @@ describe('Ferretry 5 on a Ferretry 4 home that was not carried over', () => {
         },
         { view: async () => await Promise.resolve(undefined) },
       );
-      await should(machine.deps.lifecycle.restart()).rejectedWith(/reinstall 4\.291\.10 or later/);
-      await should(machine.deps.lifecycle.installAt(join(h.bin, 'fyd'))).rejectedWith(/reinstall 4\.291\.10 or later/);
+      await should(machine.deps.lifecycle.restart()).rejectedWith(/Ferretry 5 does not read an older Ferretry/);
+      await should(machine.deps.lifecycle.installAt(join(h.bin, 'fyd'))).rejectedWith(
+        /Ferretry 5 does not read an older Ferretry/,
+      );
       should(h.units()).be.false();
       await h.noServiceManagerCall();
       should(snapshotTree(h.home)).eql(before);

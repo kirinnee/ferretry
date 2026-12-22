@@ -63,7 +63,6 @@ export const TerminalsEndpoints = endpoints({
     response: TerminalViewSchema,
     status: 201,
   }),
-  detail: endpoint('GET /v1/ferrets/:ferretId/terminals/:terminalId', { response: TerminalViewSchema }),
   rename: endpoint('PATCH /v1/ferrets/:ferretId/terminals/:terminalId', {
     ...body(RenameTerminalRequestSchema),
     response: TerminalViewSchema,

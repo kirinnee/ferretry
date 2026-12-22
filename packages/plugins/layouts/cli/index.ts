@@ -50,7 +50,7 @@ export default implementCli(manifest, {
         'layout set': async invocation => {
           const [path, ...rest] = invocation.args;
           if (path === undefined || rest.length === 0)
-            return usage('fy layout set <path> <value>   e.g. fy layout set nav.side right');
+            return usage('fy layout set <path> <value>   e.g. fy layout set nav.side bottom');
           if (!forEveryDevice(invocation)) return USAGE;
           const answer = await layouts.set({ body: { changes: [{ path, value: rest.join(',') }] } });
           print(answer, layoutLines(answer.current), invocation);

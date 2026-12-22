@@ -19,6 +19,7 @@ const served = (proposal: Record<string, unknown>) =>
     health: 'ready',
     accounts: [
       {
+        kind: 'login',
         id: 'GITHUB',
         label: 'GitHub',
         username: 'octo-fixture',

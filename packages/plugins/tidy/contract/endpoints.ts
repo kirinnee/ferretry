@@ -43,17 +43,11 @@ export const TidyEndpoints = endpoints({
 const names = { project: 'project id' };
 
 /**
- * A project's worktrees and their removal. Projects calls these two writes by their keys, so a body must keep the shape
- * `TidyWorktreeRemoveRequestSchema` names: exactly the rows a person reviewed. Both writes take the same body.
+ * A project's worktrees and their removal. Projects calls the write by its key, so a body must keep the shape
+ * `TidyWorktreeRemoveRequestSchema` names: exactly the rows a person reviewed.
  */
 export const TidyWorktreeEndpoints = endpoints({
   list: endpoint('GET /v1/tidy/worktrees/:project', { response: TidyWorktreesSchema, names }),
-  remove: endpoint('POST /v1/tidy/worktrees/:project/remove', {
-    request: TidyWorktreeRemoveRequestSchema,
-    maxBytes: WORKTREE_BODY_BYTES,
-    response: TidyWorktreeRemoveResultSchema,
-    names,
-  }),
   cleanMerged: endpoint('POST /v1/tidy/worktrees/:project/clean-merged', {
     request: TidyWorktreeRemoveRequestSchema,
     maxBytes: WORKTREE_BODY_BYTES,

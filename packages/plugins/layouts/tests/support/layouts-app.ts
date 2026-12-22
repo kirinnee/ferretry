@@ -50,7 +50,7 @@ interface Body {
 
 export interface ScriptedLayouts {
   readonly connection: LayoutsConnection;
-  /** Every write, as the verb it is (`set nav.side right`, `use compact`, `reset`). */
+  /** Every write, as the verb it is (`set nav.side bottom`, `use compact`, `reset`). */
   readonly calls: string[];
   readonly reads: () => number;
   /** What the next read answers. */

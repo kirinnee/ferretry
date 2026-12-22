@@ -14,7 +14,6 @@ import {
   MergeStateSchema,
 } from './merge.ts';
 import { PullPageAnswerSchema } from './page.ts';
-import { PokeAnswerSchema, PokeRequestSchema } from './poke.ts';
 import {
   PostAnswerSchema,
   PostCommentRequestSchema,
@@ -38,7 +37,7 @@ import { CiRunSchema, ReviewThreadsAnswerSchema } from './wire.ts';
  */
 const names = { project: 'project id', repo: 'repository', number: 'number', runId: 'run id', jobId: 'job id' };
 
-/** A small body: a switch, a poke, an empty request. */
+/** A small body: a switch, an empty request. */
 const SMALL = 4 * 1024;
 const TINY = 1024;
 
@@ -50,13 +49,6 @@ export const WatchPatchAnswerSchema = z.looseObject({ held: z.array(z.string().m
 export const WatchEndpoints = endpoints({
   /** Every project's watch. `?passive=1` reads without counting as an open screen. */
   overview: endpoint('GET /v1/pulls/watch', { response: WatchOverviewSchema }),
-  /** A repository was just acted on: look at it now. Answers at once; extra pokes join the look. */
-  poke: endpoint('POST /v1/pulls/poke', {
-    request: PokeRequestSchema,
-    maxBytes: SMALL,
-    response: PokeAnswerSchema,
-    status: 202,
-  }),
   /** Turns a project's watch on or off, or chooses which events notify. `202` with `held` when the owner must confirm. */
   patch: endpoint('PATCH /v1/pulls/watch/:project', {
     request: WatchPatchSchema,

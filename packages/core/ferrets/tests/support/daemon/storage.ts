@@ -7,7 +7,7 @@ import type { Log, LogFields, StatePort } from '@ferretry/kernel/contract';
 import { state as hostState } from '@ferretry/kernel/host';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { FerretHistoryFiles, FerretIndexFile, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
-import type { SessionProtocolEnvelope } from '../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
+import type { SessionConfig } from '../../../daemon/lib/protocol/session.ts';
 import { ListedSessionIndex } from '../../../daemon/adapters/storage/listed-session-index.ts';
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
 import { StateSqliteIndex } from '../../../daemon/adapters/storage/sqlite-index.ts';
@@ -163,10 +163,13 @@ export function sessionState(id: string, fields: Record<string, unknown> = {}): 
 }
 
 /**
- * The protocol half of a session configuration that a start decides and the lifecycle does not
- * (`SessionProtocolEnvelope`): handed to `StorageSessionLifecycleRepository` so the configuration it writes meets the
- * declared `SessionConfigSchema`, as every start's does.
+ * The common session configuration fields, beside the identity and working directory each fixture supplies.
  */
+type SessionProtocolEnvelope = Omit<
+  SessionConfig,
+  'id' | 'name' | 'cwd' | 'mode' | 'parent' | 'createdAt' | 'updatedAt'
+>;
+
 export function sessionEnvelope(overrides: Record<string, unknown> = {}): SessionProtocolEnvelope {
   return {
     incarnation: 'envelope-1',

@@ -86,7 +86,6 @@ export function toolRoutes(
         return await search.search(parsed.data);
       },
       needs: async () => ({ needs: [...(await waiting())] }),
-      signIns: async () => ({ rows: [...(await service.signInRows())] }),
       package: async ({ call, params }) => {
         const tool = name(params.tool, 'tool');
         return await service.packageFiles(tool, projectQuery(call));

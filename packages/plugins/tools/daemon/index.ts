@@ -134,7 +134,6 @@ export default implementDaemon(manifest, {
     });
     const api: ToolsApi = {
       list: async project => await service.list(project),
-      signInRows: async () => await service.signInRows(),
       runCommand,
       // read-scoped: none — public Nix package names and descriptions; no secret value is ever read or shown
       search: async query => await search.search(query),

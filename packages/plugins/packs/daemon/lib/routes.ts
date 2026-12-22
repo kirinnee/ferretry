@@ -5,7 +5,6 @@ import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   PacksEndpoints,
   type FerretPackPatchResult,
-  type FerretResult,
   type PackEvents,
   type PackTable,
   type PackCleanUpJobResult,
@@ -22,7 +21,7 @@ import {
 import { eventLimit } from './pack-events.ts';
 
 /**
- * PACK MODE'S ROUTES (docs/pack-mode.md): the settings page's view, a recommendation, a finished ferret's result, a
+ * PACK MODE'S ROUTES (docs/pack-mode.md): the settings page's view, a recommendation, a
  * lead's pack table and one ferret's own switch. Today's `pack` mount, handler for handler, less the helper start:
  * `fy new` is Ferrets' verb now, so Packs answers no start route.
  *
@@ -48,8 +47,6 @@ export interface PackSubsystem {
       undo(): Promise<PackRoutingWriteResult>;
     };
   };
-  /** `undefined` when there is no such ferret. The summary is already masked; a masking failure throws. */
-  result(ferret: string): Promise<FerretResult | undefined>;
   /** `caller` is the asking ferret, derived from its credential; absent for a person. */
   table(ferret: string, caller?: string): Promise<PackTable | undefined>;
   /** The pack's state-changes log, newest first, cut to `limit`; `undefined` when there is no such ferret. */
@@ -110,12 +107,6 @@ export function packRoutes(subsystem: PackSubsystem, redaction: Redaction, log: 
         return await subsystem.routing.file.undo();
       },
       recommend: async ({ body }) => await subsystem.service.recommend(body),
-      result: async ({ params: { ferretId } }) => {
-        // The subsystem masks the summary inside its one Redaction.read and withholds it when masking fails.
-        const found = await subsystem.result(ferretId);
-        if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
-        return found;
-      },
       table: async ({ call, params: { ferretId } }) => {
         // Mask excerpts WHOLE before cutting, so a secret straddling the cut remains hidden.
         const found = await subsystem.table(ferretId, ferretOf(call));

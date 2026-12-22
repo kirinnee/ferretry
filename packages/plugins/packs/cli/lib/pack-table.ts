@@ -1,4 +1,4 @@
-import { type PackRow, type PackTable, taskOfRow } from '../../contract/index.ts';
+import type { PackRow, PackTable } from '../../contract/index.ts';
 import type { EndpointsClient } from '@ferretry/kernel/manifest';
 import type { PacksEndpoints } from '../../contract/endpoints.ts';
 
@@ -24,7 +24,7 @@ const stateCell = (row: PackRow, nowMs: number): string =>
   row.state === 'ended' && row.endedAt !== undefined ? `ended ${sinceLabel(nowMs, row.endedAt)}` : row.state;
 
 const cardCell = (row: PackRow): string => {
-  const task = taskOfRow(row);
+  const task = row.task;
   return task === undefined ? '-' : [task.ref, task.lane].filter(part => part !== undefined).join(' ');
 };
 

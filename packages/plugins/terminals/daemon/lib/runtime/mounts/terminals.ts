@@ -121,7 +121,7 @@ function terminalIdOf(raw: string): string {
  */
 export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
   return serveEndpoints(
-    rowsOf(TerminalsEndpoints, 'holders', 'closeFinished', 'list', 'create', 'detail', 'rename', 'close'),
+    rowsOf(TerminalsEndpoints, 'holders', 'closeFinished', 'list', 'create', 'rename', 'close'),
     {
       /** Who holds the open terminals across every session. */
       holders: async () => await subsystem.holders(),
@@ -145,8 +145,6 @@ export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
           ? await subsystem.create(params.ferretId, body, decision.openedBy)
           : await subsystem.create(params.ferretId, body);
       },
-      /** One terminal, as it stands now. */
-      detail: async ({ params }) => await subsystem.get(params.ferretId, terminalIdOf(params.terminalId)),
       rename: async ({ params, body }) =>
         await subsystem.rename(params.ferretId, terminalIdOf(params.terminalId), body.title),
       /** Closes one terminal, killing the shell behind it. Who asked is read from Gate's standing, never the request. */
@@ -171,7 +169,7 @@ export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
  * Terminal input and output, over the socket transport the protocol always described for them.
  *
  * AUTHORIZATION AND EXISTENCE ARE BOTH PROVEN BEFORE THE SWITCH. `accept` runs on the admitted call, and it reads the
- * terminal through `get` — the same lookup the detail route serves — so an upgrade aimed at a terminal that was never
+ * terminal through `get`, so an upgrade aimed at a terminal that was never
  * opened, or at a ferret this daemon does not hold, is refused with the 404 a viewer can act on.
  */
 export function terminalStreamAccept(subsystem: TerminalSubsystem): SocketAccept {

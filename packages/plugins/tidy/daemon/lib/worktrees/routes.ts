@@ -1,5 +1,5 @@
 import { ApiError, type CallContext } from '@ferretry/kernel/contract';
-import { type EndpointHandler, serveEndpoints } from '@ferretry/kernel/manifest';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ProjectIdSchema } from '@ferretry/plugin-projects/contract';
@@ -20,18 +20,16 @@ export function worktreeRoutes(service: TidyWorktreesService, ferrets: Pick<Ferr
     if (ferret === undefined) throw new ApiError(503, 'The caller folder could not be determined', 'unavailable');
     return ferret.folder;
   };
-  const remove: EndpointHandler<typeof TidyWorktreeEndpoints.remove> = async ({ call, params, body }) => {
-    const id = project(params.project);
-    const cwd = await callerCwd(call, body.currentWorkingDirectory);
-    return await service.remove(id, body.worktrees, cwd);
-  };
   return serveEndpoints(TidyWorktreeEndpoints, {
     list: async ({ call, params }) => {
       if (call.request.query.size !== 0)
         throw new ApiError(400, 'This route takes no query parameters', 'unknown_parameter');
       return await service.list(project(params.project), await callerCwd(call));
     },
-    remove,
-    cleanMerged: remove,
+    cleanMerged: async ({ call, params, body }) => {
+      const id = project(params.project);
+      const cwd = await callerCwd(call, body.currentWorkingDirectory);
+      return await service.remove(id, body.worktrees, cwd);
+    },
   });
 }

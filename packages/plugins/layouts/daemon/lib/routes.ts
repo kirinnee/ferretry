@@ -26,11 +26,6 @@ export function layoutsRoutes(service: LayoutsService) {
     list: async () => service.list(),
     current: async () => service.current(),
     themes: async () => service.themes(),
-    layout: async ({ params }) => {
-      const id = LayoutIdSchema.safeParse(params.layoutId);
-      const layout = id.success ? service.layout(id.data) : undefined;
-      return layout ?? noSuchLayout();
-    },
     set: async ({ body }) => answer(await service.set(body.changes), current => ({ current })),
     choose: async ({ body }) => answer(await service.use(body.layout), current => ({ current })),
     chooseTheme: async ({ body }) => answer(await service.useTheme(body.theme), current => ({ current })),

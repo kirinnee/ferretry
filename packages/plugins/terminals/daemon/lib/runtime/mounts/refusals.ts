@@ -43,9 +43,7 @@ const TERMINAL_ERROR_STATUS: Readonly<Record<TerminalErrorCode, number>> = {
   upstream_failed: 502,
 };
 
-export const ATTACH_REFUSALS: Readonly<
-  Record<SessionAttachFailure, { readonly status: number; readonly code: string }>
-> = {
+const ATTACH_REFUSALS: Readonly<Record<SessionAttachFailure, { readonly status: number; readonly code: string }>> = {
   missing_registration: { status: 409, code: 'attach_registration_missing' },
   pane_unavailable: { status: 409, code: 'attach_pane_unavailable' },
   identity_mismatch: { status: 409, code: 'attach_identity_mismatch' },

@@ -41,19 +41,14 @@ const StartIdentitySchema = z.strictObject({
   detach: z.boolean().optional(),
 });
 
-/**
- * The start body names the task it takes over as `task`. `card` is its former name, still read for one release; the
- * stored option (`details.json`) keeps the key `card`, so both land there.
- */
+/** The wire names the task as `task`; the stored start option uses `card`. */
 const StartBodySchema = z
   .strictObject({
     ...StartIdentitySchema.shape,
-    ...StartOptionsSchema.shape,
+    ...StartOptionsSchema.omit({ card: true }).shape,
     task: StartOptionsSchema.shape.card,
   })
   .superRefine((value, context) => {
-    if (value.task !== undefined && value.card !== undefined && value.task !== value.card)
-      context.addIssue({ code: 'custom', message: 'name one task: `task` and its former key differ', path: ['task'] });
     // Today's start was a union on `mode`: `auto` carries a prompt, `interactive` may start bare.
     if (value.mode === 'auto' && (value.prompt === undefined || value.prompt.trim() === ''))
       context.addIssue({ code: 'custom', message: 'an auto start needs a prompt', path: ['prompt'] });
