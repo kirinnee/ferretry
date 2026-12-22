@@ -12,9 +12,9 @@
  * published under `config/.schema/`. GAP: `check` and the schema LIST still ask the daemon (any `fy` command starts
  * one), because only it holds the plugins' declarations that say which files exist and what each must contain.
  */
-import { terminalLine } from '@ferretry/kernel/contract';
 import { SCHEMA_FOLDER, SCHEMA_MANIFEST } from '@ferretry/std/yaml';
 import { z } from 'zod';
+import { terminalLine } from '@ferretry/kernel/contract';
 import { daemonUrlPinned } from '../address.ts';
 import { DaemonRefusal, EXIT } from '../errors.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
@@ -36,7 +36,6 @@ const PendingSchema = z.looseObject({
   path: NonEmpty,
   etag: NonEmpty,
   changes: z.array(NonEmpty).min(1),
-  /** The key paths that differ (the daemon's answer when it gives them; an older one does not). Never a value. */
   keys: z.array(z.string()).optional(),
   keysMore: z.number().int().positive().optional(),
 });
