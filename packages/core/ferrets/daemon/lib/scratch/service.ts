@@ -311,7 +311,14 @@ export class ScratchTrash {
         await this.drop(row, at === 'gone');
       }
     } else if (row.phase === 'restoring') {
-      if ((await this.location(row)) === 'held') await this.needs.disk.put(row.held, row.path, this.identityOf(row));
+      if ((await this.location(row)) === 'held') {
+        // A put-back that lost the race to a folder Claude made at the name: both stay, and the row is held again (never stuck).
+        if ((await this.needs.disk.look(row.path)).kind !== 'missing') {
+          await this.phase(row, 'held');
+          return;
+        }
+        await this.needs.disk.put(row.held, row.path, this.identityOf(row));
+      }
       await this.drop(row);
     }
   }
@@ -376,7 +383,8 @@ export class ScratchTrash {
     const owners = roster.facts.filter(fact => fact.id === row.ferret);
     if (owners.length !== 1) return refuse('kept: the owner is not proved');
     const blessing = blessed === undefined ? new Set<string>() : await blessed();
-    if (owners[0]!.state !== 'stopped' || blessing.has(row.ferret)) return 'back';
+    // Running again, blessed, or no longer archived (pinned, put on a task or an agenda item): its folder goes back, not into hiding.
+    if (owners[0]!.state !== 'stopped' || blessing.has(row.ferret) || !owners[0]!.archived) return 'back';
     const unit = unitOf(this.needs.base, row.path);
     if (unit === undefined) return refuse('kept: this is not a scratch folder');
     this.prove(unit, row.ferret, roster, await this.needs.registry.read(), row.endedAt);
@@ -386,7 +394,7 @@ export class ScratchTrash {
   /** Puts a held folder back for an owner that is running again or blessed: only into a free name, and never one half removed. */
   private async putBack(row: Row): Promise<void> {
     if ((await this.needs.disk.look(row.path)).kind !== 'missing' || row.phase === 'purging')
-      return refuse('kept: the owner is running again, blessed or no longer provably ended');
+      return refuse('kept: the owner is running again, blessed, kept alive or no longer provably ended');
     const restoring = await this.phase(row, 'restoring');
     await this.needs.disk.put(restoring.held, restoring.path, this.identityOf(restoring));
     await this.drop(restoring);

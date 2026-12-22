@@ -52,7 +52,7 @@ A fork never takes its parent's `s/<id>`: the environment line the fork copies i
 - A ferret that lived under an hour may not have had its `s/<id>` recorded (kept).
 - A task or agenda item attached to a ferret after it was archived does not un-archive it (see session-archive.md), so it does not stop a purge; a pin does.
 - A session folder (`s/<id>`) is a conversation's, so any other ferret naming the recorded conversation, live or stopped, keeps it (at the move and again in the purge's proof).
-- A put-back that loses the race to a folder Claude re-made at the name leaves the row in `restoring`: both folders stay, and the row is neither purged nor closed until a person looks. A ferret pinned during the hold keeps its folder, but the folder stays hidden under its held name (`restoreScratch` puts it back).
+- A put-back that loses the race to a folder Claude made at the name leaves both folders and holds the row again; a ferret pinned or put on a task during the hold gets its folder put back by the next purge pass.
 - How the `claude` binary itself treats the `forkedFrom` mark Ferretry's fork adds to a copied environment line is not tested; our own readers ignore it.
 - `restoreScratch` has no route or CLI verb yet: "restorable" means Core can put it back (a revive, a blessing), not that a person can ask.
 - A revive does not restore a held folder on its own (`restoreScratch` does); if Claude has already made a new folder at the

@@ -365,9 +365,26 @@ describe('purge', () => {
         w.setComplete(false);
       });
     });
-    test('an owner revived, run, stopped an hour ago and no longer archived keeps it, and is not put back over a free name', async () => {
-      const w = await kept(w2 => w2.setFacts([owner({ endedAtMs: T0 + 5 * DAY, archived: false })]));
-      expect(w.nodes.has(UNIT)).toBe(false);
+    test('an owner revived, run and stopped again keeps it (a changed end time is no proof)', async () => {
+      await kept(w2 => w2.setFacts([owner({ endedAtMs: T0 + 5 * DAY })]));
+    });
+    test('an owner pinned, or put on a task, during the hold gets its folder back instead of hiding', async () => {
+      const w = await held();
+      w.advance(SCRATCH_TRASH_KEEP_MS);
+      w.setFacts([owner({ archived: false })]);
+      await w.trash.purge(yes);
+      expect(w.state.deletes).toBe(0);
+      expect(w.nodes.has(UNIT)).toBe(true);
+      expect(w.doc.trash).toEqual([]);
+    });
+    test('a put-back that lost the race to a re-made original is held again, not stuck', async () => {
+      const w = await held();
+      w.setDoc({ ...w.doc, trash: w.doc.trash.map(row => ({ ...row, phase: 'restoring' as const })) });
+      w.nodes.set(UNIT, { kind: 'directory', identity: '7:42', scan: { ok: true, newestMs: T0 } });
+      await w.trash.purge(yes);
+      expect(w.doc.trash.map(row => row.phase)).toEqual(['held']);
+      expect(w.nodes.has(w.held())).toBe(true);
+      expect(w.state.deletes).toBe(0);
     });
     test('an owner stopped again at another time keeps it even when archived', async () => {
       await kept(w => w.setFacts([owner({ endedAtMs: T0 + 1000 })]));
