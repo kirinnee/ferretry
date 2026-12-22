@@ -124,6 +124,11 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
     summary: 'put into effect a change that loosens what this machine allows, or list what waits',
     args: [{ name: 'file', help: 'the file whose waiting change to confirm', optional: true }],
   },
+  {
+    verb: 'config discard',
+    summary: 'drop a change that is waiting for you: the file goes back to the version in effect',
+    args: [{ name: 'file', help: 'the file whose waiting change to drop' }],
+  },
   { verb: 'config guide', summary: 'print the built-in "Set up Ferretry" skill (a SKILL.md)', args: [] },
   {
     verb: 'daemon status',

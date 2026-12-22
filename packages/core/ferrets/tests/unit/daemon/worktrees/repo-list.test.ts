@@ -167,6 +167,31 @@ describe('RepoWorktreeLister', () => {
     should(examined.map(input => input.managed.path)).eql([MAIN, FEATURE, HAND_MADE]);
   });
 
+  it('should inspect only the named checkout, and still say which ferrets stand in it by the deepest row', async () => {
+    // Arrange
+    const nested = FEATURE + '/inner';
+    const { lister, examined } = listerOf({
+      rows: [entry(MAIN), entry(FEATURE), entry(nested), entry(HAND_MADE)],
+      sessions: [session('outer', FEATURE + '/src'), session('inner', nested)],
+    });
+
+    // Act
+    const actual = await lister.list(COMMON, FEATURE);
+
+    // Assert
+    should(examined.map(input => input.managed.path)).eql([FEATURE]);
+    should(actual.worktrees.map(row => row.path)).eql([FEATURE]);
+    should(actual.worktrees[0]?.ferrets?.map(ferret => ferret.id)).eql(['outer']);
+    should(actual).match({ total: 4, truncated: false });
+  });
+
+  it('should answer no rows when the named checkout is not one Git lists', async () => {
+    const { lister, examined } = listerOf();
+    const actual = await lister.list(COMMON, '/nowhere');
+    should(actual.worktrees).eql([]);
+    should(examined).eql([]);
+  });
+
   it('should not call a record managed once it is removed or never finished', async () => {
     // Arrange
     const { lister } = listerOf({

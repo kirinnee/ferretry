@@ -124,6 +124,7 @@ describe('wardenSummary', () => {
         failover: false,
         stop: true,
         closeLeftovers: true,
+        cleanUpWorktrees: false,
         kill: true,
       },
     });
@@ -158,6 +159,7 @@ describe('wardenSummary', () => {
         failover: false,
         stop: false,
         closeLeftovers: true,
+        cleanUpWorktrees: false,
         kill: true,
       },
     });

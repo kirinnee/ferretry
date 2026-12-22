@@ -637,6 +637,17 @@ export function parseWardenRuntimeState(value: unknown): WardenRuntimeState {
 }
 
 /**
+ * The blessings section read for destructive work. Absent means none were ever given; anything else that is not the whole,
+ * valid section throws. `parseWardenRuntimeState` keeps the keys that parse, so a damaged section reads as "no blessings":
+ * right for a sweep, wrong for a cleanup that a blessing exists to stop.
+ */
+export function strictBlessings(value: unknown): BlessingStore {
+  if (value === undefined) return {};
+  if (typeof value !== 'object' || value === null) throw new Error('the Warden state is not a document');
+  return RuntimeStateSchema.shape.blessings.parse((value as Record<string, unknown>).blessings) ?? {};
+}
+
+/**
  * The suppression key for an escalation over `fingerprint`.
  *
  * Qualified by the recovery generation so the same anomaly set before and after

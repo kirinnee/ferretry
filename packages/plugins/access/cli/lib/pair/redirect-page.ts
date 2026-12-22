@@ -17,7 +17,11 @@
  * carried `</script>` stays text. It is also refused unless it is `http` or `https`: a `javascript:`
  * URL handed to `location.replace` runs, and a page this command wrote must never be the thing that
  * ran it.
+ *
+ * It is on screen for a moment, so it is one line under the ferret mark, drawn in the page: the page loads nothing.
  */
+
+import { FERRET_MARK_SVG } from '@ferretry/std';
 
 /*
  * What could end a script element (`<`), open an HTML comment inside it (`<`, `>`), start an entity
@@ -45,7 +49,10 @@ export function renderPairingRedirectPage(link: string): string {
   return `<!doctype html>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Opening Ferretry</title>
+<style>:root{color-scheme:light dark}body{font:18px/1.5 system-ui,sans-serif;margin:20vh 1rem 0;text-align:center}svg{width:4rem;height:4rem}</style>
+${FERRET_MARK_SVG}
 <p>Opening Ferretry to pair this device&hellip;</p>
 <script>location.replace(${scriptLiteral(link)});</script>
 `;

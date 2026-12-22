@@ -570,3 +570,39 @@ describe('fy config, when the thing it needs is missing', () => {
     should(io.stdout()).equal('');
   });
 });
+
+describe('fy config discard', () => {
+  const HELD = { pending: [{ path: 'warden.yaml', etag: 'e1', changes: ['the Warden may act alone'] }] };
+
+  it('should drop the edit by the etag that was reviewed, and say the earlier version stays', async () => {
+    const {
+      world: w,
+      io,
+      transport,
+    } = world({
+      'GET /v1/config/status': STATUS(HELD),
+      'POST /v1/config/discard': { status: 200, body: { path: 'warden.yaml', discarded: true } },
+    });
+    should(await runFy(['config', 'discard', 'warden.yaml'], w)).equal(0);
+    should(io.stdout()).equal(
+      'Discarded the change to warden.yaml: the Warden may act alone. The earlier version stays in effect.\n',
+    );
+    const post = transport.sent.find(request => request.method === 'POST');
+    should(post?.body).eql({ path: 'warden.yaml', etag: 'e1' });
+  });
+
+  it('should say a file with nothing waiting, no file at all, and a change that moved again', async () => {
+    const nothing = world({ 'GET /v1/config/status': STATUS() });
+    should(await runFy(['config', 'discard', 'warden.yaml'], nothing.world)).equal(1);
+    should(nothing.io.stderr()).containEql('warden.yaml has no change waiting for you to discard');
+    const bare = world({ 'GET /v1/config/status': STATUS(HELD) });
+    should(await runFy(['config', 'discard'], bare.world)).equal(1);
+    should(bare.io.stderr()).containEql('has no change waiting for you to discard');
+    const moved = world({
+      'GET /v1/config/status': STATUS(HELD),
+      'POST /v1/config/discard': { status: 200, body: { path: 'warden.yaml', discarded: false } },
+    });
+    should(await runFy(['config', 'discard', 'warden.yaml'], moved.world)).equal(1);
+    should(moved.io.stderr()).containEql('changed again before it could be discarded; run fy config discard again');
+  });
+});

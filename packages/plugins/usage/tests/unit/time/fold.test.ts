@@ -722,6 +722,25 @@ describe('a Codex command left running goes beside, followed by all its handles'
     expect(marks(s.events)).toBe(8);
   });
 
+  test('one poll names two commands, one failed and is gone, the other still runs: the failure is marked once, on the one that failed', () => {
+    const state = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .call(1, 'c1', 'exec', { command: 'build' })
+          .result(1, 'c1', { running: 's1' })
+          .call(2, 'c2', 'exec', { command: 'ci' })
+          .result(2, 'c2', { running: 's2' })
+          .call(10, 'p1', 'write_stdin', { polls: 's1', alsoPolls: ['s2'] })
+          .result(11, 'p1', { running: 's2', exitFailed: true }).events,
+      ),
+    );
+    expect(state.closedBeside).toHaveLength(2);
+    expect(state.closedBeside.find(row => row.kind === 'build')).toMatchObject({ failed: true, endKnown: true });
+    expect(state.closedBeside.find(row => row.kind === 'ci')?.failed).toBeUndefined();
+    expect(state.spans.filter(span => span.failed === true)).toHaveLength(0);
+  });
+
   test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
     const many = Array.from({ length: 40 }, (_, n) => `h${String(n)}`);
     const one = fold(started('h0', many.slice(1)).events);
