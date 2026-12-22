@@ -28,7 +28,15 @@ const question: PendingQuestion = {
   ],
 };
 
-const api = { answer: async (): Promise<unknown> => ({ ok: true }) };
+// What the form sent, for the browser test to read: the labels picked.
+const answered: string[][] = [];
+(window as unknown as { __answered: string[][] }).__answered = answered;
+const api = {
+  answer: async (_ferretId: string, _toolUseId: string, labels: readonly string[]): Promise<unknown> => {
+    answered.push([...labels]);
+    return { ok: true };
+  },
+};
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <main

@@ -134,7 +134,8 @@ async function runPass(h: TestHost): Promise<void> {
   const pass = h.runJob(AUTO_RESUME_JOB).finally(() => {
     done = true;
   });
-  for (let step = 0; step < 120 && !done; step += 1) await advance(h, 1_000);
+  // One stagger (4 s) per step: the settle turns inside `advance` wake whatever the step woke, so a step this long skips nothing.
+  for (let step = 0; step < 30 && !done; step += 1) await advance(h, 4_000);
   await pass;
   await h.settle();
 }
@@ -748,7 +749,8 @@ describe('W2-a auto-resume, mounted', () => {
       const [first, second, third] = askedFirst as [FerretId, FerretId, FerretId];
       expect(new Set(ids)).toEqual(new Set([first, second, third]));
       expect((await view(h, third)).state).not.toBe('stopped');
-      for (let step = 0; step < 120 && !done; step += 1) await advance(h, 1_000);
+      // One stagger (4 s) per step: the settle turns inside `advance` wake whatever the step woke, so a step this long skips nothing.
+      for (let step = 0; step < 30 && !done; step += 1) await advance(h, 4_000);
       await pass;
       for (const id of [first, second]) {
         expect(runtimes.asked.filter(input => input.ask === 'runtime' && input.ferret === id)).toHaveLength(3);

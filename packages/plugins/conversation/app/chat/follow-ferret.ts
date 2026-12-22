@@ -202,8 +202,13 @@ export function followFerret(
     const cancel = live.store.subscribe(take);
     const release = live.acquire();
     const leave = live.store.follow(id);
+    // A log the machine cannot give now is asked for again, or a voice call would stay deaf to the replies for good.
+    const again = environment.setInterval(() => {
+      if (live.store.get(id)?.status === 'gone') live.store.follow(id)();
+    }, FOLLOW_POLL_MS);
     take();
     return () => {
+      environment.clearInterval(again);
       cancel();
       leave();
       release();

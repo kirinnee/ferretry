@@ -12,8 +12,8 @@ set -euo pipefail
 # WHAT IS CHECKED.
 #   1. No root `package.json` `workspaces` glob, and no root `tsconfig.json` `include`, reaches `migration/`.
 #   2. No tracked or untracked file outside the allowlist names the tool (`migration/v4-to-v5` or its package name
-#      `ferretry-v4-to-v5`). The allowlist is the tool itself, docs, this gate, the pre-commit wiring and the one CI
-#      workflow that may run the tool's own tests. A package import, a release or compile script, a Taskfile entry or
+#      `ferretry-v4-to-v5`). The allowlist is the tool itself, docs, this gate and the pre-commit wiring (the CI
+#      workflow that ran the tool's own tests was deleted 2026-12-21: 5.0 has no v4 -> v5 migration). A package import, a release or compile script, a Taskfile entry or
 #      a cask naming it is therefore a violation.
 #   3. The tool's own `package.json` is `private: true` and declares no `bin`.
 #
@@ -36,7 +36,6 @@ allowed=(
   ":(exclude)scripts/local/rename-registry.ts"                             # Rewrites converter outputs; never imports it.
   ":(exclude)packages/plugins/registry/tests/unit/registry-rename.test.ts" # Checks that v4 inputs survive the rewrite.
   ":(exclude)nix/pre-commit.nix"
-  ":(exclude).github/workflows/migration-v4-to-v5.yaml"
 )
 
 check() {

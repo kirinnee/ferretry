@@ -19,6 +19,15 @@ beforeEach(() => {
 const text = () => document.body.textContent ?? '';
 const button = (label: string) => byText(document, 'button', label);
 
+/** The seed is nowhere in the page, and the signer shows as its fingerprint head only: never the whole identifier. */
+const expectSeedAndSignerHidden = (seed: { readonly key: string; readonly publisher: string }): void => {
+  const full = seed.publisher.replace(/^fy_daemon_/u, '');
+  expect(text()).not.toContain(seed.key);
+  expect(text()).not.toContain(full);
+  expect(text()).not.toContain('fy_daemon_');
+  expect(document.querySelector('[data-fingerprint]')?.textContent).toBe(`${full.slice(0, 10)}…`);
+};
+
 async function fixture(
   options: {
     paired?: number;
@@ -181,6 +190,8 @@ test('a 429 leaves the same seed available to retry without re-peeking', async (
   await settle();
   expect(text()).toContain('Try again in 17 seconds');
   expect(r.tab.read()?.state).toBe('seed');
+  // While the store refuses, the page still carries neither the link's seed nor the signer's full identifier.
+  expectSeedAndSignerHidden(r.seed);
   await click(button('Open copy'));
   await settle();
   expect(r.tab.read()?.state).toBe('opened');
@@ -197,6 +208,8 @@ test('readiness without configure scopes leaves the link unused and explains ano
   );
   expect(text()).not.toContain('Open copy');
   expect(r.fetches).toBe(0);
+  // A device that may not install here still never sees the seed or the signer's full identifier.
+  expectSeedAndSignerHidden(r.seed);
   await r.view.unmount();
 });
 

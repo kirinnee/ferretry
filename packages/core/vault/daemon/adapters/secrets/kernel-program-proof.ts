@@ -16,7 +16,10 @@ export class KernelProgramProof implements ProgramProof {
       const absolute = program.startsWith('/') ? program : await this.paths.which(program);
       if (absolute === undefined || !absolute.startsWith('/')) return undefined;
       const bound = await this.paths.bindProgram(absolute);
-      return bound === undefined ? undefined : { path: bound.program, verify: () => bound.verify() };
+      // A script's runtime is not the caller's program: never drop its fixed entry point into a plain Node proof.
+      return bound === undefined || (bound.args?.length ?? 0) !== 0
+        ? undefined
+        : { path: bound.program, verify: () => bound.verify() };
     } catch {
       return undefined;
     }

@@ -11,6 +11,8 @@ import {
   Credentials,
   GateConfigFile,
   GatePolicyChanged,
+  OwnerValueDisclosed,
+  OwnerRevealLedgerFile,
   HostRevoked,
   GatePort,
   GrantAuditEntryViewSchema,
@@ -236,11 +238,12 @@ export default definePlugin({
       AuditKeptRotatedFile,
       GrantAuditFile,
       HostsFile,
+      OwnerRevealLedgerFile,
     ],
     // Cast: the leaf's `DataSection.config` is `ConfigDef<unknown>[]`, contravariant in `loosens`, so no typed config
     // fits it. Reported to the lead (a leaf change: `ConfigDef<any>`); drop the cast when it lands.
     config: [GateConfigFile as ConfigDef<any>],
-    publishes: [GatePolicyChanged, HostRevoked],
+    publishes: [OwnerValueDisclosed, GatePolicyChanged, HostRevoked],
   },
   hooks: {
     offers: [{ hook: Credentials }, { hook: StepUp }, { hook: Bearers }],
