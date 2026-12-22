@@ -32,6 +32,6 @@ export const byText = (root: ParentNode, selector: string, text: string): HTMLEl
 /** Lets a settled promise chain (a fake client's answer, then state updates) run inside `act`. */
 export const settle = async (): Promise<void> => {
   await interact(async () => {
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setImmediate(resolve));
   });
 };

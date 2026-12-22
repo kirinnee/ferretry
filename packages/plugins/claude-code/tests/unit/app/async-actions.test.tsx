@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installManualClock, interact, type ManualClock, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { InstalledPage } from '../../../app/features/onboarding/installed-page.tsx';
@@ -8,6 +8,14 @@ import { DialogCard, PermissionCard } from '../../../app/views/prompt-cards.tsx'
 import { HarnessCliViewSchema, type HarnessDialog, type PermissionRequest } from '../../../contract/index.ts';
 import { type Call, scripted, stepHarness } from '../../fixtures/onboarding/harness.ts';
 
+let clock: ManualClock | undefined;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 const mounted: Mounted[] = [];
 afterEach(async () => {
   for (const view of mounted.splice(0)) await view.unmount();
@@ -19,7 +27,7 @@ const open: typeof mount = async node => {
 };
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 const button = (root: ParentNode, selector: string): HTMLButtonElement =>
@@ -36,7 +44,7 @@ const press = async (target: HTMLButtonElement): Promise<void> => {
   });
   expect(target.disabled).toBe(true);
   expect(target.getAttribute('aria-busy')).toBe('true');
-  await interact(() => new Promise(resolve => setTimeout(resolve, 175)));
+  await interact(() => clock?.advance(175));
   expect(target.querySelector('[data-spinner]') !== null).toBe(true);
 };
 const REFUSED = 'This machine refused the request.';
