@@ -192,6 +192,8 @@ describe('the agent browser launcher, with the worker as a process of its own', 
       HOME: '/home/example',
       NO_PROXY: '127.0.0.1,localhost,::1',
       no_proxy: '127.0.0.1,localhost,::1',
+      // Where Chrome keeps its icons, so the worker can read them (the profile is this identity's own).
+      FY_BROWSER_PROFILE: '/fake/profile',
     });
     await browser.close();
   });

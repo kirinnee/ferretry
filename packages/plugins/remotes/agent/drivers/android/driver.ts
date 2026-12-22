@@ -1,3 +1,4 @@
+import { DRIVER_PICTURE_MAX_BYTES } from '../../../contract/index.ts';
 import {
   avdNameOf,
   done,
@@ -23,10 +24,12 @@ import { readTree, TREE_MAX_BYTES, type TreeNode } from './tree.ts';
  * serial adb itself listed the shape of, or text quoted for the phone's own shell (`input.ts`).
  */
 
-const SCREENSHOT_MAX_BYTES = 16 * 1_048_576;
+const SCREENSHOT_MAX_BYTES = DRIVER_PICTURE_MAX_BYTES;
 export const APK_MAX_BYTES = 200 * 1_048_576;
 const SHORT_MS = 10_000;
 const INSTALL_MS = 120_000;
+/** The text tree is given up on before the daemon gives up on its own wait (10 s): a try that outlives the daemon's wait would make the next try hear "already being read". */
+const TREE_MS = 9_000;
 
 export interface RunResult {
   /** The exit status; `undefined` when the program could not run (`missing`) or was stopped (`timedOut`). */
@@ -35,6 +38,8 @@ export interface RunResult {
   readonly stderr: string;
   readonly missing?: boolean;
   readonly timedOut?: boolean;
+  /** The caller's signal fired and the program was killed. */
+  readonly aborted?: boolean;
   /** More output than the cap: what is here is the start of it. */
   readonly truncated?: boolean;
 }
@@ -44,7 +49,7 @@ export interface AndroidPorts {
   readonly run: (
     tool: 'adb' | 'emulator',
     args: readonly string[],
-    limits: { readonly timeoutMs: number; readonly maxBytes: number },
+    limits: { readonly timeoutMs: number; readonly maxBytes: number; readonly signal?: AbortSignal },
   ) => Promise<RunResult>;
   /** Starts an emulator that keeps running after this call (detached, no output kept). */
   readonly launch: (args: readonly string[]) => Promise<Done<void>>;
@@ -59,6 +64,10 @@ export interface Phone {
   /** `device` is ready; anything else (`offline`, `unauthorized`) is adb's word for why it is not. */
   readonly state: string;
   readonly emulator: boolean;
+  /** adb's own `model:` word for it (`Pixel_8`), when it said one. */
+  readonly model?: string;
+  /** adb's `transport_id:`: another phone that comes to hold the same serial has another one. */
+  readonly transport?: string;
 }
 
 export interface Avd {
@@ -96,12 +105,14 @@ export function createAndroidDriver(ports: AndroidPorts) {
     tool: 'adb' | 'emulator',
     args: readonly string[],
     what: string,
-    limits: { readonly timeoutMs?: number; readonly maxBytes?: number } = {},
+    limits: { readonly timeoutMs?: number; readonly maxBytes?: number; readonly signal?: AbortSignal } = {},
   ): Promise<Done<RunResult>> => {
     const result = await ports.run(tool, args, {
       timeoutMs: limits.timeoutMs ?? SHORT_MS,
       maxBytes: limits.maxBytes ?? 65_536,
+      ...(limits.signal === undefined ? {} : { signal: limits.signal }),
     });
+    if (result.aborted === true) return refuse(`${what} was stopped.`);
     if (result.missing === true) {
       return refuse(
         tool === 'adb'
@@ -121,7 +132,7 @@ export function createAndroidDriver(ports: AndroidPorts) {
     serial: string,
     args: readonly string[],
     what: string,
-    limits?: { timeoutMs?: number; maxBytes?: number },
+    limits?: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal },
   ) => {
     const checked = serialOf(serial);
     if (!checked.ok) return checked;
@@ -129,15 +140,23 @@ export function createAndroidDriver(ports: AndroidPorts) {
   };
 
   /** `adb devices -l`: a header line, then one line per phone, serial first and state second. */
-  async function phones(): Promise<Done<readonly Phone[]>> {
-    const listed = await call('adb', ['devices', '-l'], 'Listing phones');
+  async function phones(signal?: AbortSignal): Promise<Done<readonly Phone[]>> {
+    const listed = await call('adb', ['devices', '-l'], 'Listing phones', signal === undefined ? {} : { signal });
     if (!listed.ok) return listed;
     const found: Phone[] = [];
     for (const line of text(listed.value.stdout).split('\n')) {
       if (line.startsWith('List of devices')) continue;
-      const [serial, state] = line.trim().split(/\s+/);
+      const [serial, state, ...words] = line.trim().split(/\s+/);
       if (serial === undefined || state === undefined || !serialOf(serial).ok) continue;
-      found.push({ serial, state, emulator: isEmulatorSerial(serial) });
+      const model = words.find(word => word.startsWith('model:'))?.slice(6);
+      const transport = words.find(word => word.startsWith('transport_id:'))?.slice(13);
+      found.push({
+        serial,
+        state,
+        emulator: isEmulatorSerial(serial),
+        ...(model === undefined || model === '' ? {} : { model }),
+        ...(transport === undefined || !/^\d{1,10}$/.test(transport) ? {} : { transport }),
+      });
     }
     return done(found);
   }
@@ -160,6 +179,29 @@ export function createAndroidDriver(ports: AndroidPorts) {
       }
     }
     return done(names.map(name => ({ name, ...(serialByName.has(name) ? { serial: serialByName.get(name) } : {}) })));
+  }
+
+  /** The screen's size in pixels now (`wm size`: an override wins over the physical size), or one sentence. */
+  async function size(
+    serial: string,
+    signal?: AbortSignal,
+  ): Promise<Done<{ readonly width: number; readonly height: number }>> {
+    const asked = await onPhone(
+      serial,
+      ['shell', 'wm', 'size'],
+      'Reading the screen size',
+      signal === undefined ? {} : { signal },
+    );
+    if (!asked.ok) return asked;
+    const lines = text(asked.value.stdout).split('\n');
+    const read = (word: string) =>
+      lines
+        .map(line => new RegExp(`^\\s*${word} size:\\s*(\\d{1,5})x(\\d{1,5})\\s*$`).exec(line))
+        .find(found => found !== null);
+    const found = read('Override') ?? read('Physical');
+    const width = Number(found?.[1]);
+    const height = Number(found?.[2]);
+    return width >= 1 && height >= 1 ? done({ width, height }) : refuse('The phone did not say how big its screen is.');
   }
 
   async function startAvd(name: string): Promise<Done<void>> {
@@ -186,10 +228,11 @@ export function createAndroidDriver(ports: AndroidPorts) {
     return stopped.ok ? done(undefined) : stopped;
   }
 
-  async function screenshot(serial: string): Promise<Done<Uint8Array>> {
+  async function screenshot(serial: string, signal?: AbortSignal): Promise<Done<Uint8Array>> {
     const taken = await onPhone(serial, ['exec-out', 'screencap', '-p'], 'Taking the screen picture', {
       timeoutMs: 15_000,
       maxBytes: SCREENSHOT_MAX_BYTES,
+      ...(signal === undefined ? {} : { signal }),
     });
     if (!taken.ok) return taken;
     if (taken.value.truncated === true) return refuse('The screen picture is larger than this link will carry.');
@@ -198,48 +241,61 @@ export function createAndroidDriver(ports: AndroidPorts) {
       : refuse('The phone did not give a picture: the screen may be off or locked.');
   }
 
-  const input = async (serial: string, words: Done<readonly string[]>, what: string): Promise<Done<void>> => {
+  const input = async (
+    serial: string,
+    words: Done<readonly string[]>,
+    what: string,
+    signal?: AbortSignal,
+  ): Promise<Done<void>> => {
     if (!words.ok) return words;
-    const sent = await onPhone(serial, ['shell', 'input', ...words.value], what);
+    const sent = await onPhone(
+      serial,
+      ['shell', 'input', ...words.value],
+      what,
+      signal === undefined ? {} : { signal },
+    );
     return sent.ok ? done(undefined) : sent;
   };
 
   return {
     phones,
+    size,
     avds,
     startAvd,
     stopAvd,
     screenshot,
-    tap: (serial: string, x: number, y: number) => {
+    tap: (serial: string, x: number, y: number, signal?: AbortSignal) => {
       const point = pointWords(x, y);
-      return input(serial, point.ok ? done(['tap', ...point.value]) : point, 'The tap');
+      return input(serial, point.ok ? done(['tap', ...point.value]) : point, 'The tap', signal);
     },
     swipe: (
       serial: string,
       from: readonly [number, number],
       to: readonly [number, number],
       ms: number = SWIPE_MS.usual,
+      signal?: AbortSignal,
     ) => {
       const words = swipeWords(from, to, ms);
-      return input(serial, words.ok ? done(['swipe', ...words.value]) : words, 'The swipe');
+      return input(serial, words.ok ? done(['swipe', ...words.value]) : words, 'The swipe', signal);
     },
-    type: (serial: string, typed: string) => {
+    type: (serial: string, typed: string, signal?: AbortSignal) => {
       const word = textWord(typed);
-      return input(serial, word.ok ? done(['text', word.value]) : word, 'Typing');
+      return input(serial, word.ok ? done(['text', word.value]) : word, 'Typing', signal);
     },
-    key: (serial: string, name: string) => {
+    key: (serial: string, name: string, signal?: AbortSignal) => {
       const word = keyWord(name);
-      return input(serial, word.ok ? done(['keyevent', word.value]) : word, 'The key press');
+      return input(serial, word.ok ? done(['keyevent', word.value]) : word, 'The key press', signal);
     },
     /** The screen's text tree: what an agent reads instead of a picture. */
-    async tree(serial: string): Promise<Done<readonly TreeNode[]>> {
+    async tree(serial: string, signal?: AbortSignal): Promise<Done<readonly TreeNode[]>> {
       const dumped = await onPhone(
         serial,
         ['exec-out', 'uiautomator', 'dump', '/dev/tty'],
         "Reading the screen's text",
         {
-          timeoutMs: 20_000,
+          timeoutMs: TREE_MS,
           maxBytes: TREE_MAX_BYTES,
+          ...(signal === undefined ? {} : { signal }),
         },
       );
       return dumped.ok ? readTree(text(dumped.value.stdout)) : dumped;

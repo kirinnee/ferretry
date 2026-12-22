@@ -50,6 +50,7 @@ export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
 const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set([
   'lead_prompt_stuck',
   'lead_ci_wait',
+  'lead_spend_cap',
   'lead_stop_unfinished',
   'lead_slow_start',
 ]);
@@ -300,7 +301,8 @@ const unresolvedCause = (cause: LeadCause): boolean =>
       cause.kind !== 'slow_start' &&
       cause.kind !== 'tool_loop' &&
       cause.kind !== 'prompt_stuck' &&
-      cause.kind !== 'ci_wait';
+      cause.kind !== 'ci_wait' &&
+      cause.kind !== 'spend_cap';
 
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
 const leadSendId = (key: string, lead: string): string =>
@@ -422,7 +424,8 @@ export class WardenLeadTeller {
               request.cause.kind === 'slow_start' ||
               request.cause.kind === 'tool_loop' ||
               request.cause.kind === 'prompt_stuck' ||
-              request.cause.kind === 'ci_wait'
+              request.cause.kind === 'ci_wait' ||
+              request.cause.kind === 'spend_cap'
             ? {}
             : { from: await this.ports.mask(request.cause.from) }),
       };

@@ -8216,6 +8216,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/settings",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/:ferretId/shared-draft",
       "minimum": "operator",
       "caller": "person",
@@ -12998,6 +13014,21 @@
       "caller": "any",
       "privilegedOnly": true,
       "guard": "none"
+    },
+    {
+      "table": "tool",
+      "key": "ferret_settings",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
     },
     {
       "table": "tool",

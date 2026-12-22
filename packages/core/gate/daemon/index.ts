@@ -27,6 +27,7 @@ import {
   type GateApi,
   type GateConfig,
   GateConfigFile,
+  SETTING_MOVED_CODE,
   type HostLinkAdmitter,
   type HostsApi,
   type HolderKind,
@@ -40,7 +41,11 @@ import {
 } from '../contract/index.ts';
 import manifest, { AuditKeptFile, AuditKeptRotatedFile, AuditRotatedFile, GrantAuditFile } from '../manifest.ts';
 import { StateGrantHistory } from './adapters/grants/state-grant-history.ts';
-import { GateConfigNotSaved, GateConfigWriter } from './adapters/config/gate-config-writer.ts';
+import {
+  GateConfigNotSaved,
+  GateConfigWriter,
+  GateSettingMovedMeanwhile,
+} from './adapters/config/gate-config-writer.ts';
 import { grantsNamedIn } from './lib/grants/provenance.ts';
 import { GrantService } from './lib/grants/service.ts';
 import { type GateConfigSource, policyInEffect } from './lib/policy/in-effect.ts';
@@ -198,11 +203,11 @@ export default implementDaemon(manifest, {
             ? { kind: 'damaged' }
             : { kind: 'document', settings: securitySettingsOf(current.security) };
         },
-        // The member unlock is not a `/v1/security` setting: the block is written back with it unchanged.
-        write: async settings => {
-          const current = policy();
-          if (current === undefined) throw new GateConfigNotSaved('gate.yaml could not be read, so nothing was saved');
-          await writer.write('security', { ...settings, memberUnlockDays: current.security.memberUnlockDays });
+        // Only the settings a save names are written; the member unlock is never one of them.
+        write: async (changed, widening, mayStill) => {
+          // A file that has not been read is no base to change: nothing is written.
+          if (policy() === undefined) throw new GateConfigNotSaved('gate.yaml could not be read, so nothing was saved');
+          await writer.writeSecurityChanges(changed, widening, mayStill);
         },
       },
       history: grantHistory,
@@ -214,7 +219,7 @@ export default implementDaemon(manifest, {
       document: {
         read: () => policy()?.grants,
         written: () => namedGrants,
-        write: async next => await writer.write('grants', next),
+        write: async (changes, widening) => await writer.writeGrantChanges(changes, widening),
       },
       history: grantHistory,
       clock: { now: () => kernel.clock.now() },
@@ -281,6 +286,7 @@ export default implementDaemon(manifest, {
         try {
           return await handler(call);
         } catch (error) {
+          if (error instanceof GateSettingMovedMeanwhile) throw new ApiError(409, error.message, SETTING_MOVED_CODE);
           if (error instanceof GateConfigNotSaved) throw new ApiError(503, error.message, 'config_not_saved');
           throw error;
         }

@@ -260,6 +260,7 @@ describe('ready, and the voices', () => {
       keySet: false,
       voiceId: VOICE,
       model: 'eleven_flash_v2_5',
+      provider: 'elevenlabs',
     });
   });
 
