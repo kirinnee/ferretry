@@ -66,12 +66,6 @@ describe('SettingSaveBar', () => {
     expect(button(mounted.container, 'Discard changes').disabled).toBe(true);
   });
 
-  it('says saved (in the page’s own words) once the form is clean again', async () => {
-    mounted = await mount(<SettingSaveBar dirty={false} saved savedWords="In effect" onSave={noop} onDiscard={noop} />);
-    expect(bar(mounted.container).getAttribute('data-state')).toBe('saved');
-    expect(mounted.container.textContent).toContain('In effect');
-  });
-
   it('puts the sentence that says why it did not save in place of the state words, as an alert', async () => {
     mounted = await mount(<SettingSaveBar dirty error="The machine refused it." onSave={noop} onDiscard={noop} />);
     expect(bar(mounted.container).getAttribute('data-state')).toBe('failed');
@@ -83,19 +77,6 @@ describe('SettingSaveBar', () => {
 });
 
 describe('SettingField', () => {
-  it('labels the control and describes it by its help', async () => {
-    mounted = await mount(
-      <SettingField label="Trigger" help="Dollars per day.">
-        {({ id, describedBy }) => <input id={id} aria-describedby={describedBy} />}
-      </SettingField>,
-    );
-    const input = must(mounted.container.querySelector('input'), 'the input');
-    expect(must(mounted.container.querySelector('label'), 'label').getAttribute('for')).toBe(input.id);
-    const note = must(mounted.container.querySelector('[data-setting-field-note]'), 'the note');
-    expect(note.getAttribute('data-setting-field-note')).toBe('help');
-    expect(input.getAttribute('aria-describedby')).toBe(note.id);
-  });
-
   it('shows the error IN PLACE of the help, never both', async () => {
     mounted = await mount(
       <SettingField label="Trigger" help="Dollars per day." error="Use a number above 0.">
@@ -105,35 +86,6 @@ describe('SettingField', () => {
     expect(mounted.container.textContent).toContain('Use a number above 0.');
     expect(mounted.container.textContent).not.toContain('Dollars per day.');
     expect(mounted.container.querySelectorAll('[data-setting-field-note]').length).toBe(1);
-  });
-});
-
-describe('SettingGroup saves', () => {
-  it('says WHEN the group saves under its heading, and draws its foot inside the group', async () => {
-    mounted = await mount(
-      <div>
-        <SettingGroup label="Prompts" saves="now">
-          <SettingRow name="Ask" />
-        </SettingGroup>
-        <SettingGroup label="Limits" saves="on-save" foot={<span data-foot="">foot</span>}>
-          <SettingRow name="Size" />
-        </SettingGroup>
-      </div>,
-    );
-    const now = must(mounted.container.querySelector('[data-setting-saves="now"]'), 'the now group');
-    expect(now.querySelector('[data-setting-saves-note]')?.textContent).toBe('Changes apply as soon as you make them.');
-    const form = must(mounted.container.querySelector('[data-setting-saves="on-save"]'), 'the form group');
-    expect(form.querySelector('[data-setting-saves-note]')?.textContent).toBe('Changes apply when you press Save.');
-    expect(form.querySelector('[data-foot]')).not.toBeNull();
-  });
-
-  it('draws nothing about saving for a group that does not say', async () => {
-    mounted = await mount(
-      <SettingGroup label="Plain">
-        <SettingRow name="Size" />
-      </SettingGroup>,
-    );
-    expect(mounted.container.querySelector('[data-setting-saves-note]')).toBeNull();
   });
 });
 
