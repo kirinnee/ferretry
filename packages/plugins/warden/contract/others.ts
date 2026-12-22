@@ -50,6 +50,14 @@ export const UsagePort = definePort<UsageHeadroomApi>('usage');
  */
 export interface LoginFactsApi {
   list(): Promise<{ readonly logins: readonly object[] }>;
+  /**
+   * Renew this login now, asked because `reporter` failed on it (the stray-login catcher). The outcome is a closed word:
+   * `renewed`, `no_change`, `needs_you`, `ended` or `refused`. Absent: a Logins without it, and the catcher does nothing.
+   */
+  renewNow?(
+    loginId: string,
+    options: { readonly reporter: string },
+  ): Promise<{ readonly outcome: string; readonly why?: string }>;
 }
 export const LoginsPort = definePort<LoginFactsApi>('logins');
 

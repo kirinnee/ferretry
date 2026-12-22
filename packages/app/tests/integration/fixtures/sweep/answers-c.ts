@@ -296,6 +296,13 @@ const budgets = {
       budget: budget({ level: 'over_trigger', daily: period({ level: 'over_trigger', spentUsd: 44 }) }),
     },
   ],
+  // What is IN EFFECT (the limits the editor starts from) and the etag they were read with.
+  limits: {
+    'claude-personal': { daily: { trigger: 40, hard: 60 }, weekly: { trigger: 200, hard: 300 } },
+    'claude-work': { daily: { trigger: 40, hard: 60 }, weekly: { trigger: 200, hard: 300 } },
+  },
+  timeZone: 'America/Los_Angeles',
+  etag: 'etag-usage-1',
 };
 const rate = (modelId: string, provider: 'openai' | 'anthropic', manual: boolean) => ({
   pricingKey: `${provider}:${modelId}:2026-08`,

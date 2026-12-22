@@ -74,6 +74,8 @@ export interface DeviceViewHarness {
    * is answered with this; every other machine answers `undefined`. Live: the views are told, as the shell tells them.
    */
   readonly setNoReach: (reasons: Readonly<Record<string, NoReach>>) => void;
+  /** The daemon says what its machine is called now (what a read of the machine learns): the paired list shows the new name. */
+  readonly renameMachine: (daemon: string, machine: string) => void;
   /** A link arrives on the open page (a `hashchange`): the shell reads it, and a declared part leaves the address. */
   readonly arrive: (href: string) => void;
   /** What the address bar holds now (path, query and fragment). */
@@ -185,6 +187,7 @@ export function deviceViewHarness(options: {
         });
       if (selected !== undefined) device.daemons.select(selected);
     },
+    renameMachine: (daemon, machine) => device.daemons.learnMachine(daemon, machine),
     arrive: href => {
       move(href);
       for (const listener of hashListeners) listener();

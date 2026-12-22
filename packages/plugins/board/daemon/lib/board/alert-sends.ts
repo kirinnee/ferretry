@@ -35,6 +35,13 @@ export interface BoardAlertPorts {
   mode(ferret: string): Promise<InteractionMode | undefined>;
   /** Sends the alert to the session through the ordinary send path, as the board's. */
   send(ferret: string, message: string): Promise<void>;
+  /**
+   * Sends a task's REMINDER: as {@link send}, but one key per task, so it replaces the one still waiting in the same
+   * queue instead of piling up behind it.
+   */
+  remind(ferret: string, message: string, task: TaskId): Promise<void>;
+  /** Takes back a task's reminder still waiting in the ferret's queue; never a delivered one, never another message. */
+  withdraw(ferret: string, task: TaskId): Promise<void>;
   /** Journals an alert that was held back on the session it was for. */
   withheld(ferret: string, message: string): Promise<void>;
   /** Puts a held-back alert about a task where the board shows it, without typing it anywhere. */
@@ -61,6 +68,21 @@ export class BoardAlerts {
     }
     await this.ports.send(ferret, message);
     return 'sent';
+  }
+
+  /** {@link send} for a task's reminder (replacing the one still waiting); held back from an interactive session the same way. */
+  async remind(ferret: string, message: string, task: TaskId): Promise<BoardAlertOutcome> {
+    const mode = await this.ports.mode(ferret).catch(() => undefined);
+    if (mode !== undefined && boardOnly(mode)) {
+      await this.ports.withheld(ferret, message);
+      return 'withheld';
+    }
+    await this.ports.remind(ferret, message, task);
+    return 'sent';
+  }
+
+  async withdraw(ferret: string, task: TaskId): Promise<void> {
+    await this.ports.withdraw(ferret, task);
   }
 }
 

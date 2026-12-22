@@ -210,7 +210,6 @@ describe('the Actions panel in the ferret menu', () => {
       { id: 'copy-id', label: 'Copy ferret id' },
       { id: 'move-login', label: 'Move to another login…' },
       { id: 'restart', label: 'Restart CLI' },
-      { id: 'earlier-conversation', label: 'Go back to the earlier conversation…' },
       { id: 'stop', label: 'Stop ferret…' },
     ]);
     // A destructive row asks inside the menu, and the menu stays open (no modal).

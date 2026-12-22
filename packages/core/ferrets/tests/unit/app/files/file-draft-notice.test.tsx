@@ -201,3 +201,149 @@ describe('Edit before the restore has answered', () => {
     }
   });
 });
+
+describe('what the person does while the machine is slow to answer', () => {
+  type Mode = 'ok' | 'fail' | 'hang' | 'gate';
+  const pane = async (deadlineMs = 20) => {
+    fixture = {
+      listings: {
+        '': {
+          entries: [
+            { name: 'a.ts', type: 'file', size: 4 },
+            { name: 'b.ts', type: 'file', size: 4 },
+          ],
+        },
+      },
+      files: {
+        'a.ts': { path: 'a.ts', content: 'one\n', version: V1 },
+        'b.ts': { path: 'b.ts', content: 'one\n', version: V1 },
+      },
+    };
+    const client = fsClient(() => fixture);
+    noteClientDrafts(client, door);
+    const call = client.call.bind(client);
+    const state = { mode: 'ok' as Mode, answered: 0, release: (): void => undefined };
+    const gate = new Promise<void>(resolve => {
+      state.release = resolve;
+    });
+    (client as { call: typeof call }).call = async (route, init) => {
+      const ofA = route.startsWith('GET') && route.endsWith('/fs/file') && init?.query?.path === 'a.ts';
+      if (ofA && state.mode === 'fail') throw new TypeError('Failed to fetch');
+      if (ofA && state.mode === 'hang') await new Promise(() => undefined);
+      if (ofA && state.mode === 'gate') await gate;
+      // The answer is passed on as it came (typed `never`, which fits whatever the caller asked for).
+      const out = call(route, init) as Promise<never>;
+      return ofA
+        ? out.finally(() => {
+            state.answered += 1;
+          })
+        : out;
+    };
+    const scope = scopeOf(client, 'work');
+    scopes.push(scope);
+    draftsFor(scope, { restoreDeadlineMs: deadlineMs });
+    const mounted = await mount(<FilesTab scope={scope} />);
+    const q = (selector: string) => mounted.container.querySelector<HTMLElement>(selector);
+    const press = async (selector: string) => {
+      await turns(() => q(selector) !== null);
+      await interact(() => must(q(selector), selector).click());
+    };
+    return { mounted, state, q, press, scope };
+  };
+  /** `settle`, but each turn leaves React's act scope, which is where a state change (busy) is drawn. */
+  const turns = async (ready: () => boolean): Promise<void> => {
+    for (let turn = 0; turn < 300 && !ready(); turn += 1)
+      await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
+  };
+  const comeBack = () => interact(async () => void document.dispatchEvent(new Event('visibilitychange')));
+
+  it('Discard confirmed while the page-back re-ask is on its way: the discarded draft stays gone', async () => {
+    const { mounted, state, q, press } = await pane(10_000);
+    try {
+      await settle(() => q('[data-draft-offer]') !== null);
+      state.mode = 'gate';
+      await comeBack();
+      await press('[data-draft-discard]');
+      await settle(() => document.querySelector('[data-discard-confirm]') !== null);
+      await interact(() => must(document.querySelector<HTMLElement>('[data-discard-confirm]'), 'confirm').click());
+      await settle(() => rows.size === 0);
+      const before = state.answered;
+      state.release();
+      await settle(() => state.answered > before);
+      await interact(async () => undefined);
+      expect(q('[data-draft-offer]')).toBeNull();
+      expect(rows.size).toBe(0);
+    } finally {
+      state.release();
+      await mounted.unmount();
+    }
+  });
+
+  it('Edit while the machine never answers: the control is busy, then the note names the reason, and the row stays', async () => {
+    const { mounted, state, q, press } = await pane();
+    try {
+      await settle(() => q('[data-draft-offer]') !== null);
+      state.mode = 'fail';
+      await comeBack();
+      await settle(() => q('[data-draft-offer]') === null);
+      state.mode = 'ok';
+      await press('[aria-label^="Open file a.ts"]');
+      await settle(() => q('[data-fs-edit]') !== null);
+      state.mode = 'hang';
+      await interact(() => must(q('[data-fs-edit]'), 'edit').click());
+      expect(q('[data-fs-edit]')?.getAttribute('aria-busy')).toBe('true');
+      await turns(() => q('[data-fs-edit]')?.getAttribute('aria-busy') !== 'true');
+      expect(mounted.container.textContent).toContain('could not be checked');
+      expect(rows.get('work\na.ts')?.text).toBe('one\ntwo\n');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('the “could not be checked” note stays with its own file', async () => {
+    const { mounted, state, q, press } = await pane();
+    try {
+      await turns(() => q('[data-draft-offer]') !== null);
+      state.mode = 'fail';
+      await comeBack();
+      await turns(() => q('[data-draft-offer]') === null);
+      state.mode = 'ok';
+      await press('[aria-label^="Open file a.ts"]');
+      await turns(() => q('[data-fs-edit]') !== null);
+      state.mode = 'fail';
+      await interact(() => must(q('[data-fs-edit]'), 'edit').click());
+      await turns(() => mounted.container.textContent?.includes('could not be checked') === true);
+      await press('[aria-label="Back to the file list"]');
+      await press('[aria-label^="Open file b.ts"]');
+      await turns(() => q('[data-fs-edit]') !== null);
+      expect(mounted.container.textContent).not.toContain('could not be checked');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('Edit pressed, then Back before the machine answers: nothing begins on the file left behind', async () => {
+    const { mounted, state, q, press, scope } = await pane(10_000);
+    try {
+      await settle(() => q('[data-draft-offer]') !== null);
+      state.mode = 'fail';
+      await comeBack();
+      await turns(() => q('[data-draft-offer]') === null);
+      state.mode = 'ok';
+      await press('[aria-label^="Open file a.ts"]');
+      await turns(() => q('[data-fs-edit]') !== null);
+      const before = state.answered;
+      state.mode = 'gate';
+      await interact(() => must(q('[data-fs-edit]'), 'edit').click());
+      await press('[aria-label="Back to the file list"]');
+      state.release();
+      await settle(() => state.answered > before);
+      await interact(async () => undefined);
+      expect(draftsFor(scope).get('a.ts')).toBeUndefined();
+      expect(rows.get('work\na.ts')?.text).toBe('one\ntwo\n');
+    } finally {
+      state.release();
+      await mounted.unmount();
+    }
+  });
+});

@@ -33,7 +33,7 @@ import {
   startEdit,
 } from './file-edit-model.ts';
 import { daemonOfClient, type DraftDoor, draftDoorOfClient } from '@ferretry/app';
-import { removedWords, restoreVerdict } from './file-draft-restore.ts';
+import { RESTORE_DEADLINE_MS, removedWords, restoreVerdict } from './file-draft-restore.ts';
 import type { LineRange, Splice } from './file-follow-merge.ts';
 import type { FilesScope } from './scope.ts';
 
@@ -110,6 +110,8 @@ export interface DraftRegistryOptions {
   readonly now?: () => number;
   /** How long typing must stop before the device's copy is written. */
   readonly keepAfterMs?: number;
+  /** How long the machine has to answer a restore's read of the file (no answer = wait). */
+  readonly restoreDeadlineMs?: number;
 }
 
 /** How many times a change from disk is tried again inside one question when the person typed while it was being worked out. */
@@ -119,12 +121,14 @@ export class DraftRegistry {
   readonly #deadlineMs: number | undefined;
   readonly #now: () => number;
   readonly #keepAfterMs: number;
+  readonly #restoreDeadlineMs: number;
 
   constructor(options: DraftRegistryOptions | number = {}) {
     const given = typeof options === 'number' ? { deadlineMs: options } : options;
     this.#deadlineMs = given.deadlineMs;
     this.#now = given.now ?? Date.now;
     this.#keepAfterMs = given.keepAfterMs ?? KEEP_AFTER_MS;
+    this.#restoreDeadlineMs = given.restoreDeadlineMs ?? RESTORE_DEADLINE_MS;
   }
 
   #scope: FilesScope | undefined;
@@ -140,6 +144,12 @@ export class DraftRegistry {
   #wrote = new Set<string>();
   /** Moves when the client changes: an answer still on its way from the old pairing is ignored. */
   #epoch = 0;
+  /** Moves for a path whenever the person settles its draft (Discard, Continue, the end of an edit): a restore answer begun before is ignored. */
+  #marks = new Map<string, number>();
+
+  #moved(path: string): void {
+    this.#marks.set(path, (this.#marks.get(path) ?? 0) + 1);
+  }
 
   #drafts = new Map<string, Draft>();
   #editors = new Map<string, EditorBridge>();
@@ -238,11 +248,12 @@ export class DraftRegistry {
 
   /** Starts a draft on a file read just now. A draft already there (a pane that remounted) is kept, never replaced. */
   begin(scope: FilesScope, path: string, content: string, version: string): EditState {
-    this.#scope = scope;
+    // The registry's own client wins: a press that began under an older pairing must not put it back on a dead client.
+    this.#scope ??= scope;
     const existing = this.#drafts.get(path);
     if (existing !== undefined) return existing.state;
     const state = startEdit(path, content, version);
-    this.#drafts.set(path, { scope, state });
+    this.#drafts.set(path, { scope: this.#scope, state });
     this.#publish();
     return state;
   }
@@ -434,6 +445,7 @@ export class DraftRegistry {
 
   /** Leaves the editor and forgets the draft. The caller asks first when `hasUnsaved`. */
   drop(path: string): void {
+    this.#moved(path);
     const held = this.#drafts.delete(path);
     if (held) {
       // The device's copy goes with it, and a write waiting for its turn never happens. A path with NO draft here is left alone:
@@ -563,16 +575,18 @@ export class DraftRegistry {
     path: string,
     epoch: number,
   ): Promise<void> {
+    const mark = this.#marks.get(path) ?? 0;
     const stored = await door.read(scope.ferretId, path);
-    if (epoch !== this.#epoch) return;
+    if (epoch !== this.#epoch || mark !== (this.#marks.get(path) ?? 0)) return;
     if (stored === undefined) {
       this.#unsettled.delete(path);
       if (this.#offers.delete(path)) this.#publish();
       return;
     }
-    const verdict = await restoreVerdict(scope, path, stored);
-    // The pairing changed, or a draft was started meanwhile: that wins, and nothing is replaced.
-    if (epoch !== this.#epoch || this.#drafts.has(path)) return;
+    const verdict = await restoreVerdict(scope, path, stored, this.#restoreDeadlineMs);
+    // The pairing changed, the person settled this draft (Discard, Continue, the end of an edit) or one was started meanwhile: that
+    // wins, and nothing is replaced or brought back by an answer that was already on its way.
+    if (epoch !== this.#epoch || mark !== (this.#marks.get(path) ?? 0) || this.#drafts.has(path)) return;
     switch (verdict.kind) {
       case 'wait':
         // Not answered: nothing of the draft is shown, an offer made before included.
@@ -605,11 +619,16 @@ export class DraftRegistry {
    */
   async prepareEdit(path: string): Promise<'offered' | 'unsure' | 'clear'> {
     if (this.#offers.has(path)) return 'offered';
-    if (!this.#unsettled.has(path)) return 'clear';
+    if (this.#drafts.has(path)) return 'clear';
     const held = this.#door();
     if (held === undefined) return 'clear';
-    await this.#recoverOne(held, path, this.#epoch);
-    return this.#offers.has(path) ? 'offered' : this.#unsettled.has(path) ? 'unsure' : 'clear';
+    const epoch = this.#epoch;
+    // Always asked, even before the device's list was read: with no row this is one local read.
+    await this.#recoverOne(held, path, epoch);
+    // The pairing changed while this waited: whatever was answered belongs to the old one.
+    if (epoch !== this.#epoch) return 'unsure';
+    if (this.#offers.has(path)) return 'offered';
+    return this.#drafts.has(path) ? 'clear' : this.#unsettled.has(path) ? 'unsure' : 'clear';
   }
 
   offer(path: string): DraftOffer | undefined {
@@ -623,6 +642,7 @@ export class DraftRegistry {
     if (offer === undefined || scope === undefined || this.#drafts.has(path)) return;
     this.#offers.delete(path);
     this.#unsettled.delete(path);
+    this.#moved(path);
     // The row on the device is this draft's now: its Discard, its save and its end delete it.
     this.#wrote.add(path);
     this.#drafts.set(path, { scope, state: offer.state });
@@ -632,6 +652,7 @@ export class DraftRegistry {
   /** Discard the offered draft: its text is deleted from the device. The caller asks first. */
   discardOffer(path: string): void {
     if (!this.#offers.delete(path)) return;
+    this.#moved(path);
     this.#wrote.delete(path);
     const held = this.#door();
     if (held !== undefined) void held.door.delete(held.scope.ferretId, path);
@@ -653,18 +674,18 @@ const byDaemon = new Map<string, DraftRegistry>();
  * The registry of one ferret on one daemon, in page memory. Keyed by the DAEMON the client talks to when the shell says which (a
  * device paired again gets a new client for the same daemon and must find its drafts), else by the client itself (a test's).
  */
-export const draftsFor = (scope: FilesScope): DraftRegistry => {
+export const draftsFor = (scope: FilesScope, options?: DraftRegistryOptions): DraftRegistry => {
   const daemon = daemonOfClient(scope.client);
   if (daemon !== undefined) {
     const key = `${daemon}\n${scope.ferretId}`;
-    const held = byDaemon.get(key) ?? new DraftRegistry();
+    const held = byDaemon.get(key) ?? new DraftRegistry(options);
     byDaemon.set(key, held);
     held.adopt(scope);
     return held;
   }
   const own = byClient.get(scope.client) ?? new Map<string, DraftRegistry>();
   byClient.set(scope.client, own);
-  const made = own.get(scope.ferretId) ?? new DraftRegistry();
+  const made = own.get(scope.ferretId) ?? new DraftRegistry(options);
   own.set(scope.ferretId, made);
   made.adopt(scope);
   return made;

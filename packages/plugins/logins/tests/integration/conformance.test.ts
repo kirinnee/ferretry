@@ -39,6 +39,23 @@ describe('the real Logins passes the same conformance suite as the fake', () => 
   });
 });
 
+describe('the real Logins renew-now door, through the port', () => {
+  test('answers a closed word: an unknown login, and a login Ferretry does not keep, are refused and nothing runs', async () => {
+    const host = await testHost({
+      plugins: [daemon],
+      fakes: { gate: new FakeGate(), vault: emptyVault() },
+      config: files,
+    });
+    try {
+      const api = host.provided(LoginsPort);
+      expect(await api.renewNow('ghost', { reporter: 'f1' })).toEqual({ outcome: 'refused', why: 'unknown_login' });
+      expect(await api.renewNow('work', { reporter: 'f1' })).toEqual({ outcome: 'refused', why: 'not_owned' });
+    } finally {
+      await host.stop();
+    }
+  });
+});
+
 describe('the real Logins served through the host', () => {
   test('the list, the presets and the models answer on their paths, and a sign-in for a login nobody named is refused', async () => {
     const host = await testHost({

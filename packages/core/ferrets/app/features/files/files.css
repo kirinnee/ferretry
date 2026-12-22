@@ -1213,3 +1213,9 @@ button.kt-fs-row:active {
 .kt-fs-draft-actions .kt-btn {
   min-height: 44px;
 }
+
+/* Edit while the machine is asked about a draft kept on the device: held, and said so. */
+.kt-fs-icon-button[data-busy='true'] {
+  opacity: 0.5;
+  cursor: progress;
+}

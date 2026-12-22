@@ -138,7 +138,7 @@ describe('usage parity · the app half', () => {
         machine: 'studio-mac',
         logins: [sampleLogin('claude-personal', { label: 'personal' })],
       },
-      'GET /v1/usage/budgets': { budgets: [] },
+      'GET /v1/usage/budgets': { budgets: [], limits: {}, etag: 'etag-usage-1' },
     });
     const view = await mount(asElement(half.settings.budgets({})));
     await settle();
