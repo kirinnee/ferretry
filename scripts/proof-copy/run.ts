@@ -61,6 +61,8 @@ interface Daemon {
   readonly child: ChildProcess;
   readonly logs: string;
   daemonId: string;
+  /** A non-loopback name for the page (the app treats a loopback address as not dialable from a hosted page). */
+  alias: string;
 }
 
 async function startDaemon(name: string): Promise<Daemon> {
@@ -221,7 +223,7 @@ async function mint(d: Daemon): Promise<string> {
   SENSITIVE.push(body.code);
   const fragment = new URL(body.pairUrl).hash.slice(1);
   const fp = new Map(fragment.split(';').slice(1).map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)])).get('fp') ?? '';
-  return `v1;url=${encodeURIComponent(d.url)};code=${body.code};fp=${fp}`;
+  return `v1;url=${encodeURIComponent(d.alias)};code=${body.code};fp=${fp}`;
 }
 
 async function nudge(p: Phone): Promise<void> {
@@ -234,7 +236,7 @@ async function nudge(p: Phone): Promise<void> {
 
 async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
   const fragment = await mint(d);
-  const probe = await (async () => { await p.page.goto(`${APP}/manifest.webmanifest`).catch(() => undefined); return await p.page.evaluate(async url => { const out: string[] = []; try { const r = await fetch(`${url}/v1/health`); out.push(`health ${r.status}`); } catch (e) { out.push(`health failed: ${String(e)}`); } try { const w = new WebSocket(url.replace("http", "ws") + "/v1/rendezvous/x/client"); await new Promise(res => { w.onopen = () => { out.push("ws open"); res(0); }; w.onerror = () => { out.push("ws error"); res(0); }; w.onclose = e => { out.push(`ws close ${e.code}`); res(0); }; setTimeout(() => res(0), 4000); }); } catch (e) { out.push(`ws threw ${String(e)}`); } return out.join("; "); }, d.url); })();
+  const probe = await (async () => { await p.page.goto(`${APP}/manifest.webmanifest`).catch(() => undefined); return await p.page.evaluate(async url => { const out: string[] = []; try { const r = await fetch(`${url}/v1/health`); out.push(`health ${r.status}`); } catch (e) { out.push(`health failed: ${String(e)}`); } try { const w = new WebSocket(url.replace("http", "ws") + "/v1/rendezvous/x/client"); await new Promise(res => { w.onopen = () => { out.push("ws open"); res(0); }; w.onerror = () => { out.push("ws error"); res(0); }; w.onclose = e => { out.push(`ws close ${e.code}`); res(0); }; setTimeout(() => res(0), 4000); }); } catch (e) { out.push(`ws threw ${String(e)}`); } return out.join("; "); }, d.alias); })();
   log(`[${p.tag}] page-to-daemon probe: ${probe}`);
   await p.page.goto(`${APP}/pair`, { waitUntil: 'domcontentloaded' });
   await p.page.evaluate(f => {
@@ -395,9 +397,10 @@ async function main(): Promise<void> {
     executablePath,
     headless: true,
     args: [
-      `--host-resolver-rules=MAP ferretry.pages.dev 127.0.0.1:${tls.port}`,
+      `--host-resolver-rules=MAP ferretry.pages.dev 127.0.0.1:${tls.port}, MAP alpha.test 127.0.0.1, MAP bravo.test 127.0.0.1`,
+      "--allow-running-insecure-content",
       '--ignore-certificate-errors',
-      '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
+      '--disable-features=HttpsUpgrades,AutoupgradeMixedContent,MixedContentAutoupgrade,LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
     ],
   });
   log(`Chrome ${browser.version()}`);
