@@ -12,7 +12,6 @@ import {
   RoundRoles,
   WorkDispatch,
   type TaskRef,
-  CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   type TaskView,
 } from '../contract/index.ts';
@@ -267,17 +266,11 @@ export default implementDaemon(manifest, {
 
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);
-      const asOld = asked.success ? undefined : CardProgressToolInputSchema.safeParse(input);
-      const wanted = asked.success
-        ? { id: asked.data.task, ...progressParts(asked.data) }
-        : asOld?.success === true
-          ? { id: asOld.data.card, ...progressParts(asOld.data) }
-          : undefined;
-      if (wanted === undefined)
-        return { text: 'task_progress takes a task and any of now, doneSoFar, next', isError: true };
+      if (!asked.success) return { text: 'task_progress takes a task and any of now, doneSoFar, next', isError: true };
       if (call.credential?.tokenClass !== 'ferret')
         return { text: 'only a ferret writes a task’s progress', isError: true };
-      const { id, ...parts } = wanted;
+      const id = asked.data.task;
+      const parts = progressParts(asked.data);
       const result = await api.progress(call.credential.ferret, id, parts);
       return result.ok ? { text: `${id} progress written` } : { text: result.error.message, isError: true };
     };
@@ -302,8 +295,6 @@ export default implementDaemon(manifest, {
       },
       tools: {
         task_progress: writeProgress,
-        // The old name of `task_progress`, on the same handler: it takes the input an old instruction hands it.
-        card_progress: writeProgress,
       },
       provides: { board: api },
       hooks: {

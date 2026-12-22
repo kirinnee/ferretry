@@ -17,6 +17,7 @@ const signIn = SignInSummarySchema.parse({
 });
 const account = AccountSummarySchema.parse({
   id: 'REVIEW',
+  kind: 'login',
   label: 'Review',
   fields: { password: true },
   factors: [],

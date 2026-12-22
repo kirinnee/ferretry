@@ -1,0 +1,217 @@
+import { describe, expect, test } from 'bun:test';
+import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { ContextEvent, ContextEventPage } from '@ferretry/plugin-conversation/contract';
+import { err, ok } from '@ferretry/std';
+import { TimeAnalysisSchema, TIME_LIMITS } from '../../../contract/index.ts';
+import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
+import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
+import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
+import { estimatedTimeBytes, TIME_CACHE_LIMITS, TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
+import { emptyTime, foldTime } from '../../../daemon/lib/time/fold.ts';
+import { CATALOG, T0 } from '../../support/context-fixtures.ts';
+import { Scenario } from '../../support/time-fixtures.ts';
+
+const lead = 'lead' as FerretId;
+const summary = (state: FerretSummary['state']): FerretSummary =>
+  ({ id: lead, name: 'lead', harness: 'claude-code', createdAt: new Date(T0).toISOString(), state }) as FerretSummary;
+
+/** A ferret whose transcript is one page; the analyzer and Context's own reader both read it. */
+function rig(events: readonly ContextEvent[], state: FerretSummary['state'] = 'stopped', now = T0 + 10_000_000) {
+  const end = events.length * 100;
+  const asked: { from?: number }[] = [];
+  const read = async (_ferret: string, options: { from?: number } = {}) => {
+    asked.push(options);
+    const from = options.from ?? 0;
+    const page: ContextEventPage = {
+      v: 1,
+      spendFromOffset: 0,
+      file: 'file-1',
+      checkpoint: 'c',
+      from,
+      end,
+      size: end,
+      events: from >= end ? [] : events,
+    };
+    return ok(page);
+  };
+  const store = new MemoryFoldCache();
+  const clock = { nowMs: () => now, yieldToLoop: async () => undefined };
+  const costs = new FoldReads({
+    events: read,
+    store,
+    nowMs: clock.nowMs,
+    yieldToLoop: clock.yieldToLoop,
+    pageBytes: 1 << 20,
+  });
+  const cache = new TimeFoldCache();
+  const analyzer = new TimeAnalyzer({
+    events: read,
+    costs,
+    cache,
+    get: async () => summary(state),
+    rates: async () => CATALOG,
+    ...clock,
+  });
+  return { analyzer, asked, costs, cache };
+}
+
+const cacheWrite = { cacheWrite: 5_000, cacheWrite5m: 5_000, input: 20, cacheRead: 0 };
+
+/** Two requests ten minutes apart: the second pays to write the cache again. */
+const costly = (): ContextEvent[] =>
+  new Scenario()
+    .person(0)
+    .reply(2, cacheWrite)
+    .call(3, 'a', 'Bash', { command: 'sleep' })
+    .result(600, 'a')
+    .reply(603, cacheWrite)
+    .reply(605, { cacheWrite: 0, cacheWrite5m: 0, cacheRead: 5_000, input: 20 })
+    .person(2_000).events;
+
+describe('the answer for one ferret', () => {
+  test('is the contract, adds up to the wall, and names the wait that made the next request pay again', async () => {
+    const { analyzer } = rig(costly());
+    const answer = await analyzer.analyze(lead, {});
+    expect(TimeAnalysisSchema.parse(answer)).toEqual(answer);
+    expect(answer.status).toBe('read');
+    expect(answer.live).toBe(false);
+    expect(answer.wallMs).toBe(2_000_000);
+    expect(answer.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(answer.wallMs);
+    expect(answer.totals[0]).toMatchObject({ kind: 'idle', waiting: true });
+    expect(answer.longestWaits[0]).toMatchObject({ kind: 'idle', from: 605_000, to: 2_000_000 });
+    expect(answer.cost.parts.rebuilt).toBeGreaterThan(0);
+    expect(answer.turnsTotal).toBe(2);
+  });
+
+  test('takes its cost from Context’s fold: the same number to the micro, and the four parts add up exactly', async () => {
+    const { analyzer, costs } = rig(costly());
+    const answer = await analyzer.analyze(lead, {});
+    const context = await costs.read(lead, CATALOG, false, { bytes: 1 << 30, deadline: Number.MAX_SAFE_INTEGER });
+    expect(answer.cost.usdMicros).toBe(context.fold.totals.costMicros);
+    expect(answer.cost.usdMicros).toBeGreaterThan(0);
+    const sum = (parts: { cached: number; rebuilt: number; fresh: number; output: number }): number =>
+      parts.cached + parts.rebuilt + parts.fresh + parts.output;
+    expect(sum(answer.cost.parts)).toBe(answer.cost.usdMicros);
+    for (const turn of answer.turns)
+      expect(sum(turn.parts ?? { cached: 0, rebuilt: 0, fresh: 0, output: 0 })).toBe(turn.usdMicros ?? 0);
+  });
+
+  test('says "unpriced" with Context’s own sentence, never a made-up 0', async () => {
+    const events = new Scenario().person(0).reply(2, { model: 'mystery-model' }).events;
+    const answer = await rig(events).analyzer.analyze(lead, {});
+    expect(answer.turns[0]).toMatchObject({
+      usdMicros: null,
+      parts: null,
+      why: expect.stringContaining('mystery-model'),
+    });
+    expect(answer.cost).toMatchObject({
+      usdMicros: 0,
+      unpricedCalls: 1,
+      why: expect.stringContaining('mystery-model'),
+    });
+  });
+
+  test('a live ferret runs to now and says so; one that stopped ends at its last event', async () => {
+    const events = new Scenario().person(0).reply(2).events;
+    const live = await rig(events, 'working', T0 + 60_000).analyzer.analyze(lead, {});
+    expect(live).toMatchObject({ live: true, wallMs: 60_000 });
+    const stopped = await rig(events, 'stopped', T0 + 60_000).analyzer.analyze(lead, {});
+    expect(stopped).toMatchObject({ live: false, wallMs: 2_000 });
+  });
+
+  test('reads on from where it stopped, and starts over when the file is not the one its offsets name', async () => {
+    const { analyzer, asked } = rig(costly());
+    await analyzer.analyze(lead, {});
+    await analyzer.analyze(lead, {});
+    expect(asked.map(options => options.from ?? 0)).toContain(costly().length * 100);
+    const stale = new TimeAnalyzer({
+      events: async (_ferret, options) =>
+        options.from === 0 || options.from === undefined
+          ? ok({ v: 1, file: 'f', from: 0, end: 100, size: 100, spendFromOffset: 0, events: [] } as ContextEventPage)
+          : err({ code: 'log_cursor_stale', message: 'replaced' }),
+      costs: {
+        read: async () => {
+          throw new Error('no cost');
+        },
+      },
+      cache: new TimeFoldCache(),
+      get: async () => summary('stopped'),
+      rates: async () => CATALOG,
+      nowMs: () => T0,
+      yieldToLoop: async () => undefined,
+    });
+    expect((await stale.analyze(lead, {})).status).toBe('partial');
+  });
+
+  test('a transcript that cannot be read is said so, not shown empty', async () => {
+    const analyzer = new TimeAnalyzer({
+      events: async () => err({ code: 'not_found', message: 'none' }),
+      costs: {
+        read: async () => {
+          throw new Error('none');
+        },
+      },
+      cache: new TimeFoldCache(),
+      get: async () => summary('stopped'),
+      rates: async () => CATALOG,
+      nowMs: () => T0,
+      yieldToLoop: async () => undefined,
+    });
+    expect(await analyzer.analyze(lead, {})).toMatchObject({
+      status: 'unreadable',
+      wallMs: 0,
+      note: expect.stringContaining('no timeline'),
+    });
+  });
+});
+
+describe('the window', () => {
+  const many = (): ContextEvent[] => {
+    const s = new Scenario().person(0);
+    for (let n = 0; n < 2_500; n += 1)
+      s.call(1 + n * 2, `c${String(n)}`, 'Bash', { command: n % 3 === 0 ? 'test' : 'git' }).result(
+        2 + n * 2,
+        `c${String(n)}`,
+      );
+    return s.events;
+  };
+
+  test('folds what is narrower than 1/1500 of it, keeps the totals whole, and cuts to a part on request', async () => {
+    const { analyzer } = rig(many());
+    const whole = await analyzer.analyze(lead, {});
+    expect(whole.main.length).toBeLessThanOrEqual(TIME_LIMITS.spans);
+    expect(whole.main.some(span => span.folded !== undefined)).toBe(true);
+    expect(whole.main.reduce((sum, span) => sum + span.to - span.from, 0)).toBe(whole.wallMs);
+    const part = await analyzer.analyze(lead, { from: 1_000_000, to: 1_010_000 });
+    expect(part.window).toEqual({ from: 1_000_000, to: 1_010_000 });
+    expect(part.main.every(span => span.from >= 1_000_000 && span.to <= 1_010_000)).toBe(true);
+    expect(part.main.some(span => span.tool !== undefined)).toBe(true);
+    expect(part.totals).toEqual(whole.totals);
+  });
+});
+
+describe('the cache', () => {
+  test('keeps at most 16 ferrets and 32 MB, the least recently read going first', () => {
+    const cache = new TimeFoldCache();
+    for (let n = 0; n < 40; n += 1) cache.set(`f${String(n)}`, emptyTime());
+    expect(cache.size).toBe(TIME_CACHE_LIMITS.ferrets);
+    expect(cache.get('f0')).toBeUndefined();
+    expect(cache.get('f39')).toBeDefined();
+    // A fold at its limits still fits sixteen times over, by the estimate.
+    const full = emptyTime();
+    full.spans = Array.from(
+      { length: 6_000 },
+      (_, n) => ({ kind: 'model', waiting: false, from: n, to: n + 1, tool: 'Bash', target: 'x.ts' }) as never,
+    );
+    full.closedBeside = Array.from({ length: 1_200 }, () => ({}) as never);
+    expect(estimatedTimeBytes(full) * TIME_CACHE_LIMITS.ferrets).toBeLessThan(TIME_CACHE_LIMITS.bytes);
+    // …and the estimate is not below what the fold really holds (two bytes a character, as a string).
+    expect(estimatedTimeBytes(full)).toBeGreaterThan(2 * JSON.stringify(full.spans).length);
+  });
+
+  test('folds nothing it was not given', () => {
+    const state = emptyTime();
+    foldTime(state, []);
+    expect(state.startedAt).toBeUndefined();
+  });
+});

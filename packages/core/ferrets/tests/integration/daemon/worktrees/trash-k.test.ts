@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdir, readFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';

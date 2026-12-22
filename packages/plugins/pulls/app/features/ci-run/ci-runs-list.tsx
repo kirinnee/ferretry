@@ -9,7 +9,8 @@ import { useCallback } from 'react';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { CiRun } from '../../../contract/wire.ts';
 import { CiFailedPanel } from './ci-failed.tsx';
-import { type CiClient, type CiScope, type CiTarget, fetchRuns } from './ci-api.ts';
+import { type PullsClient, pullsApi, repoParams } from '../../lib/client.ts';
+import type { CiScope, CiTarget } from './ci-api.ts';
 import {
   barMs,
   checkHref,
@@ -26,7 +27,7 @@ import { RerunButton } from '../rerun/rerun-button.tsx';
 import { runsLive, useAttemptWatch, useLiveRead, useSecondClock } from './use-ci.ts';
 
 export interface CiTabProps {
-  readonly client: CiClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   readonly scope: CiScope;
   readonly target: CiTarget;
@@ -57,7 +58,7 @@ function RunRow({
 }: {
   readonly run: CiRun;
   /** What re-runs a red run: its own button sits under the row, outside the link. */
-  readonly rerun: { readonly client: CiClient; readonly scope: CiScope; readonly onSent: () => void };
+  readonly rerun: { readonly client: PullsClient; readonly scope: CiScope; readonly onSent: () => void };
   /** The run screen for an Actions run; `undefined` for a check from another CI (it has no run screen). */
   readonly href: string | undefined;
   readonly nowMs: number;
@@ -121,7 +122,15 @@ export function CiTab({ client, daemon, scope, target, nowMs: fixedNow }: CiTabP
   const { watch, watching } = useAttemptWatch();
   const { state, reload, refresh } = useLiveRead(
     key,
-    (signal, press) => fetchRuns(client, scope, target, signal, press),
+    (signal, press) =>
+      pullsApi(client).runs({
+        params: repoParams(scope),
+        query: 'pr' in target ? { pr: String(target.pr) } : { branch: target.branch },
+        // A poll the page makes on its own never raises a passkey prompt; a Try again's `press` (`quiet: false`) may.
+        quiet: true,
+        signal,
+        ...press,
+      }),
     value => runsLive(value) || watching(),
   );
   const onSent = useCallback(() => {

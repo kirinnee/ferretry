@@ -63,6 +63,7 @@ import {
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
 import { buildContext } from './routes/context.ts';
+import { buildTime } from './routes/time.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
@@ -470,6 +471,14 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
 
+    const time = buildTime({
+      kernel,
+      ferrets: needs.ferrets,
+      conversation: needs.conversation,
+      rates: effectiveRates,
+      costs: context.reads,
+    });
+
     const publicFeed = (): boolean => kernel.config.file(USAGE_CONFIG)?.publicFeed === true;
     const unrouted = (method: string, path: string): ApiResponse =>
       errorResponse(404, `There is no ${method} ${path}.`, 'not_found');
@@ -477,6 +486,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         'GET /v1/ferrets/:ferretId/context': context.handler,
+        'GET /v1/ferrets/:ferretId/time': time,
         'GET /v1/usage/cost': context.cost,
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>

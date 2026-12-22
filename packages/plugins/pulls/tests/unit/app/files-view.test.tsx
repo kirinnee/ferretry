@@ -3,7 +3,7 @@ import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { FIRST_LINES } from '../../../app/features/diff/diff-file.tsx';
 import { FILES_PER_PAGE } from '../../../app/features/diff/files-view.tsx';
 import { PullFilesView } from '../../../app/features/diff/index.ts';
-import type { PullsClient } from '../../../app/features/diff/use-pull-files.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { MAX_PATCH_LINES } from '../../../contract/diff-hunks.ts';
 import type { PullFilesAnswer } from '../../../contract/index.ts';
 

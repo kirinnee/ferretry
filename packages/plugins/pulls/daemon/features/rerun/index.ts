@@ -1,1 +1,1 @@
-export { rerunRoutes } from './routes.ts';
+export { rerunHandler } from './routes.ts';

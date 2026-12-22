@@ -1,7 +1,7 @@
 /**
  * "Keep in sync" (Settings › Agents › Conversations) THROUGH THE KERNEL'S CONFIG FILE SERVICE: whether Continue also
  * lists the conversations in the computer's own Claude Code and Codex. It is `keepInSync` in `conversation.yaml`
- * (docs/migration/clean-slate-prompt.md §4b: today's `machine.yaml` `conversations` moved there), ON when the file
+ * (4.x kept it in `machine.yaml` `conversations`), ON when the file
  * says nothing, and it is read and edited as TEXT so the owner's comments and key order stay. The routes are the
  * kernel's (`GET`/`PUT /v1/config/file`); the etag travels in the body, and the daemon refuses a file that moved.
  */

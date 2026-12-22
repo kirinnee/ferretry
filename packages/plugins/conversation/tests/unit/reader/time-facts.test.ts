@@ -1,0 +1,216 @@
+import { describe, expect, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { registerReader } from '../../../daemon/reader/index.ts';
+import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
+import { messageFrom } from '../../../daemon/reader/lib/time-facts.ts';
+import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
+
+/**
+ * What the reader says about time beyond tokens: what a shell command is for, which command was left running and how it
+ * ended, and who wrote a message. Everything here is read off invented records shaped like Claude's and Codex's own.
+ */
+
+describe('what a shell command is for', () => {
+  const table: readonly (readonly [string, string | undefined])[] = [
+    ['bun test packages/a', 'test'],
+    ['cd /work/app && nice -n 15 direnv exec . bun test --timeout 120000 x.test.ts', 'test'],
+    ['FOO=bar env A=b timeout 60 vitest run', 'test'],
+    ['bun run test:coverage', 'test'],
+    ['cargo nextest run', 'test'],
+    ['tsc -p tsconfig.json --noEmit', 'typecheck'],
+    ['npm run typecheck', 'typecheck'],
+    ['eslint . && prettier --check .', 'lint'],
+    ['bun run build', 'build'],
+    ['docker build -t x .', 'build'],
+    ['bun install --frozen-lockfile', 'install'],
+    ['git push origin HEAD', 'git'],
+    ['cd x && git status', 'git'],
+    ['sleep 90', 'sleep'],
+    ['gh run watch 123 --exit-status', 'ci'],
+    ['gh pr checks 42 --watch', 'ci'],
+    ['until gh pr checks 42 | grep -q pass; do sleep 30; done', 'ci'],
+    ['for i in 1 2 3; do gh run view 9; sleep 20; done', 'ci'],
+    ['gh pr view 42', undefined],
+    ['fy wait mxy7cmyl --yes', 'ferret'],
+    ['fy5 wait abc', 'ferret'],
+    ['fy send brent "hello"', undefined],
+    ['rg -n foo src', 'search'],
+    ['find . -name "*.ts" | grep x', 'search'],
+    ['git grep -n foo', 'search'],
+    ['git status && rg foo', 'git'],
+    ['bun test | grep fail', 'test'],
+    // the most waiting kind of a chain wins: ci > ferret > test > build > typecheck > lint > install > git > sleep
+    ['bun test && git push && sleep 1', 'test'],
+    ['bun run build; bun run typecheck; git status', 'build'],
+    ['git pull && bun install && sleep 5 && gh run watch 1', 'ci'],
+    ['bash -lc "cd x && bun test"', 'test'],
+    ["direnv exec . bash -c 'tsc --noEmit'", 'typecheck'],
+    // quoted text, heredocs and substitutions are data, not commands
+    ['echo "bun test passed"', undefined],
+    ['git commit -m "fix: bun test and gh run watch"', 'git'],
+    ["cat > notes.md <<'EOF'\nbun test\ngh run watch 1\nEOF", undefined],
+    ['echo $(bun test)', undefined],
+    ['ls -la && pwd', undefined],
+    ['', undefined],
+  ];
+  test.each(table)('%j is %j', (command, kind) => {
+    expect(commandKindOf(command)).toBe(kind as never);
+  });
+
+  test('a very long line is read to a bound and still answers', () => {
+    expect(commandKindOf(`${'echo x; '.repeat(10_000)}bun test`)).toBeUndefined();
+    expect(commandKindOf(`bun test; ${'echo x; '.repeat(10_000)}`)).toBe('test');
+  });
+});
+
+describe('who wrote a user message', () => {
+  const banner = peerEnvelopePreamble({ name: 'brent', sessionId: 's1', kind: 'message', clientName: 'fy' });
+  test('a person, a ferret by its banner, and the harness by its own record or notice', () => {
+    expect(messageFrom({ text: 'please run the tests', harness: false })).toBe('person');
+    expect(messageFrom({ text: `${banner}the build is green`, harness: false })).toBe('ferret');
+    expect(messageFrom({ text: `${banner}the build is green`, harness: true })).toBe('harness');
+    expect(messageFrom({ text: '[ferretry] your login moved', harness: false })).toBe('harness');
+  });
+});
+
+const stamp = (n: number): string => new Date(Date.UTC(2026, 1, 1) + n * 1_000).toISOString();
+const encode = (lines: readonly string[]): Uint8Array => new TextEncoder().encode(`${lines.join('\n')}\n`);
+
+/** A transcript file as one harness's bytes, behind the reader's own door. */
+const readerOver = (format: 'claude' | 'codex', lines: readonly string[]) => {
+  const bytes = encode(lines);
+  return registerReader({
+    bytes: async () => ({
+      format,
+      file: 'file-1',
+      size: bytes.byteLength,
+      mtimeMs: 1,
+      read: async (offset: number, length: number) => bytes.slice(offset, offset + length),
+      stat: async () => ({ size: bytes.byteLength, mtimeMs: 1 }),
+      close: async () => undefined,
+    }),
+    transcripts: async () => undefined,
+    exists: async () => true,
+    codec: {
+      tag: async input => new Uint8Array(createHmac('sha256', 'k').update(input).digest()),
+      matches: async () => true,
+    },
+    redactor: {
+      redact: async text => text,
+      batch: async work => work({ text: async value => value, data: async value => value }),
+    },
+    now: () => 0,
+  }).contextEvents;
+};
+
+describe('through the real reader', () => {
+  test('Claude: a command left running, its end report and a ferret’s message', async () => {
+    const line = (n: number, type: string, message: object, extra: object = {}): string =>
+      JSON.stringify({ type, uuid: `${type}-${String(n)}`, timestamp: stamp(n), sessionId: 's1', message, ...extra });
+    const banner = peerEnvelopePreamble({ name: 'brent', sessionId: 's1', kind: 'message', clientName: 'fy' });
+    const page = await readerOver('claude', [
+      line(1, 'user', { role: 'user', content: 'run the build in the background' }),
+      line(2, 'assistant', {
+        id: 'm-1',
+        role: 'assistant',
+        model: 'claude-sonnet-5-5',
+        content: [
+          {
+            type: 'tool_use',
+            id: 't1',
+            name: 'Bash',
+            input: { command: 'cd x && bun run build', run_in_background: true },
+          },
+        ],
+      }),
+      line(3, 'user', {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 't1',
+            content: 'Command running in background with ID: bx9f. Output is being written to: /tmp/o',
+          },
+        ],
+      }),
+      line(
+        40,
+        'user',
+        {
+          role: 'user',
+          content:
+            '<task-notification>\n<task-id>bx9f</task-id>\n<status>completed</status>\n<summary>Background command "build" completed (exit code 0)</summary>\n</task-notification>',
+        },
+        { origin: { kind: 'task-notification' } },
+      ),
+      line(50, 'user', { role: 'user', content: `${banner}done on my side` }),
+    ]).page('lead', {});
+
+    const call = page.events.find(event => event.kind === 'tool-call');
+    expect(call).toMatchObject({ command: 'build' });
+    const started = page.events.find(event => event.kind === 'tool-result');
+    const finished = page.events.find(event => event.kind === 'message' && event.ended !== undefined);
+    expect(started?.kind === 'tool-result' && started.background).toEqual(expect.any(String));
+    // the same handle on both ends, and never the task id itself
+    expect(finished).toMatchObject({ from: 'harness', ended: { failed: false } });
+    expect(finished?.kind === 'message' && finished.ended?.task).toBe(
+      started?.kind === 'tool-result' ? started.background : '',
+    );
+    expect(JSON.stringify(page)).not.toContain('bx9f');
+    const messages = page.events.filter(event => event.kind === 'message' && event.role === 'user');
+    expect(messages.map(event => (event.kind === 'message' ? event.from : undefined))).toEqual([
+      'person',
+      'harness',
+      'ferret',
+    ]);
+  });
+
+  test('Codex: one command from its first call to the poll that ended it', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const item = (n: number, payload: object): string =>
+      JSON.stringify({ timestamp: stamp(100 + n), ordinal: 100 + n, type: 'response_item', payload });
+    const page = await readerOver('codex', [
+      ...fixture,
+      item(1, {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'c1',
+        name: 'exec',
+        input:
+          'const r = await tools.exec_command({"cmd":"cd /w && bun run build","workdir":"/w","yield_time_ms":10000});\ntext(r.output);\n',
+      }),
+      item(2, {
+        type: 'custom_tool_call_output',
+        call_id: 'c1',
+        output: 'Script running with cell ID 133\nWall time 11.0 seconds\nOutput:\n',
+      }),
+      item(3, {
+        type: 'function_call',
+        call_id: 'c2',
+        name: 'wait',
+        arguments: '{"cell_id":"133","yield_time_ms":1000}',
+      }),
+      item(4, {
+        type: 'function_call_output',
+        call_id: 'c2',
+        output: 'Script completed\nWall time 40.0 seconds\nOutput:\n',
+      }),
+    ]).page('lead', {});
+
+    const calls = page.events.filter(event => event.kind === 'tool-call');
+    const results = page.events.filter(event => event.kind === 'tool-result');
+    expect(calls[0]).toMatchObject({ command: 'build' });
+    expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toEqual(expect.any(String));
+    expect(results[0]?.kind === 'tool-result' && results[0].running).toBe(
+      calls[1]?.kind === 'tool-call' ? calls[1].polls : '',
+    );
+    expect(results[1]).toMatchObject({ ended: { failed: false } });
+  });
+});

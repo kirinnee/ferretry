@@ -8,7 +8,7 @@ import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/servi
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
 import { FerretFolderGuard } from '../../../../daemon/lib/worktrees/ferret-folders.ts';
 
-export const IGNORED = 'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n';
+const IGNORED = 'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n';
 
 export async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   const w = await worktreeRouteWorld('retained-trash', undefined, undefined, {

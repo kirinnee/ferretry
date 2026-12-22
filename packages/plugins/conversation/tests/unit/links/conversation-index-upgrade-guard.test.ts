@@ -36,7 +36,7 @@ function fixture() {
   return { sqlite, history, make };
 }
 
-async function upgradedSmall() {
+async function incompleteSmall() {
   const f = fixture();
   const seed = f.make();
   f.history.set(
@@ -48,16 +48,38 @@ async function upgradedSmall() {
   );
   await seed.refresh();
   expect(seed.get('claude-code', id)?.row.title).toBe(custom);
-  f.sqlite.run("DELETE FROM meta WHERE k = 'title_rule'");
+  f.sqlite.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
   return f;
 }
 
 const stale = (f: ReturnType<typeof fixture>) =>
   f.sqlite.query<{ size: number }>('SELECT size FROM conv').map(row => row.size === -1);
 
+test('a truncated current read keeps the cached title until the next complete read', async () => {
+  const f = fixture();
+  const transcript =
+    claudeRecord('user', 'Why do Mac builds fail after upgrading Xcode?', at) +
+    '\n' +
+    JSON.stringify({ type: 'custom-title', customTitle: custom }) +
+    '\n';
+  f.history.set(path, transcript);
+  const index = f.make();
+  await index.refresh();
+  f.history.set(path, transcript);
+  const real = f.history.read.bind(f.history);
+  f.history.read = async (p, offset, length) => real(p, offset, Math.min(length, transcript.indexOf('\n') + 1));
+  await index.refresh();
+  expect(index.get('claude-code', id)?.row.title).toBe(custom);
+  expect(stale(f)).toEqual([true]);
+  f.history.read = real;
+  await index.refresh();
+  expect(index.get('claude-code', id)?.row.title).toBe(custom);
+  expect(stale(f)).toEqual([false]);
+});
+
 for (const fault of ['empty read', 'mtime change'] as const) {
   test(`a small whole read with ${fault} keeps the cached title and the row stale; the next refresh finishes`, async () => {
-    const f = await upgradedSmall();
+    const f = await incompleteSmall();
     const file = f.history.files.get(path)!;
     const real = f.history.read.bind(f.history);
     f.history.read = async (p, offset, length) => {

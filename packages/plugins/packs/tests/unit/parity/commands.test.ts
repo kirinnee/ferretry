@@ -209,7 +209,7 @@ describe('command parity', () => {
     const run = harness({ 'POST /v1/pack/routing/undo': { outcome: 'applied', message: 'Undone.' } });
 
     expect(await run.run('guide undo')).toBe(0);
-    expect(run.calls).toEqual([{ route: 'POST /v1/pack/routing/undo', init: { body: {} } }]);
+    expect(run.calls).toEqual([{ route: 'POST /v1/pack/routing/undo' }]);
   });
 
   test('V-0278 guide write starts the builder in generate mode with the idea trimmed', async () => {

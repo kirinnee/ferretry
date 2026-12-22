@@ -27,10 +27,7 @@ export function ferretConversationNames(
           {
             ferret: summary.id,
             name: summary.name,
-            // A title stored before the source existed is the owner's, as Ferrets reads it.
-            ...(titled
-              ? { title: summary.title as string, titleSource: summary.titleSource ?? ('owner' as const) }
-              : {}),
+            ...(titled ? { title: summary.title as string, titleSource: summary.titleSource } : {}),
           },
         ] as const,
       ];
@@ -51,7 +48,7 @@ export function titleWatch(
       if (summary.harnessConversation === undefined || summary.state === 'stopped') return [];
       const placeholder = summary.title?.trim().toLowerCase() === START_PLACEHOLDER && summary.titleSource !== 'owner';
       const titled = summary.title !== undefined && summary.title.trim() !== '' && !placeholder;
-      return titled && (summary.titleSource ?? 'owner') === 'owner' ? [] : [summary.id];
+      return titled && summary.titleSource === 'owner' ? [] : [summary.id];
     }),
   );
 }
