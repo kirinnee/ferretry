@@ -25,6 +25,7 @@ import {
   blockCentred,
   onePrimary,
   sceneBuilder,
+  settled,
   sharedChromium,
   textContrast,
   walkFocusRings,
@@ -173,7 +174,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
       await tab.locator('[data-sign-in-way="sign-in"]').click();
       await tab.waitForSelector('[data-sign-in-detail="codex"] [data-sign-in-steps]');
     }
-    await tab.waitForTimeout(300);
+    await settled(tab);
   };
 
   /** What the page itself says, read off the DOM. */
@@ -349,7 +350,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
       await tab.locator('[data-antigravity-start]').click();
       await tab.waitForSelector('[data-antigravity-sign-in="awaiting-code"]');
     }
-    await tab.waitForTimeout(300);
+    await settled(tab);
   };
 
   /** One Antigravity look through every hard and soft check. */
@@ -556,7 +557,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
       await tab.locator('[data-sign-in-detail="ferretry"] [data-sign-in-way="key"]').click();
       await tab.waitForSelector('[data-sign-in-builtin-keys]');
     }
-    await tab.waitForTimeout(300);
+    await settled(tab);
   };
 
   /** One built-in-row look through every hard and soft check. */

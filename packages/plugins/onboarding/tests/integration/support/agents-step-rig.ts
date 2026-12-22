@@ -27,6 +27,7 @@ import {
   blockCentred,
   onePrimary,
   sceneBuilder,
+  settled,
   sharedChromium,
   textContrast,
   walkFocusRings,
@@ -153,7 +154,7 @@ export function registerAgentsStep(options: AgentsStepOptions): void {
     if (scene !== 'checking')
       await tab.waitForFunction(() => document.querySelector('[data-agent-status]')?.textContent !== '');
     // Fonts and the first paint settle before anything is measured (and well inside the page's one re-read at 1.5 s).
-    await tab.waitForTimeout(250);
+    await settled(tab);
     // A colour or opacity transition the style switch started is still running at 250 ms in some looks (a Next at 1.1:1 was
     // sampled mid-fade): measure only once every finite animation and transition has ended. The check itself is unchanged.
     await tab.waitForFunction(() =>
@@ -334,7 +335,9 @@ export function registerAgentsStep(options: AgentsStepOptions): void {
               .first()
               .click();
             await tab.waitForSelector('[data-install-item="opencode"]');
-            await tab.waitForTimeout(900);
+            // The install is drawn once a step is under way or it has failed: wait for that, not for a fixed time.
+            await tab.waitForSelector('[data-install-step][data-step-state="now"], [data-install-failed]');
+            await settled(tab);
             const seen = await tab.evaluate(() => ({
               how: document.querySelector('[data-install-how]')?.textContent ?? '',
               steps: [...document.querySelectorAll('[data-install-step]')].map(step =>
