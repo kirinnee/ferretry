@@ -643,6 +643,57 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 
+  it('“was not saved: reason” stays until the next save starts or a field is typed in: a fresh read after a 409 does not wipe it', async () => {
+    const { view, live } = await open({
+      patch: refusal(409, 'config_conflict', 'usage.yaml changed since it was read'),
+    });
+    const c = view.container;
+    await type(input(c, 'dailyTrigger'), '30');
+    await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')).not.toBeNull();
+    // The file moved (that is why it was a conflict): its frame comes and the page reads again.
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'etag-from-elsewhere' }));
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')).not.toBeNull();
+    // The person's typed value is still theirs, and typing in a field is what ends the message.
+    expect(input(c, 'dailyTrigger').value).toBe('30');
+    await type(input(c, 'dailyTrigger'), '31');
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('a refusal of another kind (the daemon’s own words) and a zone that was not saved are kept the same way', async () => {
+    const refused = await open({ patch: refusal(503, 'daemon_unreachable', 'the studio daemon is offline') });
+    await type(input(refused.view.container, 'dailyTrigger'), '30');
+    await press(refused.view.container, 'Save budget');
+    await interact(() =>
+      refused.live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'etag-from-elsewhere' }),
+    );
+    await settle();
+    expect(editorOf(refused.view.container).querySelector('[data-budget-save="failed"]')?.textContent).toContain(
+      'the studio daemon is offline',
+    );
+    await refused.view.unmount();
+
+    const zone = await open({
+      standing: [],
+      fileText: '# usage\n',
+      patch: (call: RecordedCall) => {
+        if ('timeZone' in (call.body as object))
+          throw new DaemonCallError(409, 'config_conflict', 'usage.yaml changed since it was read');
+        return applied('etag-usage-2', { timeZone: undefined });
+      },
+    });
+    await type(input(zone.view.container, 'dailyTrigger'), '10');
+    await press(zone.view.container, 'Save budget');
+    await interact(() =>
+      zone.live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'etag-from-elsewhere' }),
+    );
+    await settle();
+    expect(editorOf(zone.view.container).querySelector('[data-budget-zone-failed]')).not.toBeNull();
+    await zone.view.unmount();
+  });
+
   it('the Confirm button lists EVERYTHING that waits and confirms exactly the etag of the answer it was drawn from', async () => {
     const { view, client } = await open({
       patch: held(

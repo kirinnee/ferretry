@@ -264,8 +264,15 @@ export function BudgetEditor({
         (file.state === 'pending') === said.waiting.length > 0 &&
         (file.state === 'invalid') === said.problem;
       if (agrees) return;
-      setNotes(null);
-      setSave(previous => (previous.status === 'saving' ? previous : IDLE));
+      // "was not saved: reason" (a refusal, a conflict, a zone that did not go through) is kept until the next save starts or a
+      // field is typed in: a fresh read of the file, after a 409 above all, does not wipe it. Only what a read can make UNTRUE goes:
+      // the notes of a save that said something waits or was replaced, and a "waiting" state with its Confirm button.
+      setNotes(previous =>
+        previous?.zoneNotSaved === undefined
+          ? null
+          : { waiting: [], replaced: [], problem: false, zoneNotSaved: previous.zoneNotSaved },
+      );
+      setSave(previous => (previous.status === 'applied' || previous.status === 'pending' ? IDLE : previous));
       setConfirming('idle');
     });
   });
