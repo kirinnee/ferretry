@@ -63,6 +63,7 @@
   flex: 0 0 auto;
   align-items: center;
   margin-inline-start: auto;
+  padding-inline-end: var(--gap-xs);
 }
 
 .kt-fs-icon-button {
@@ -1055,7 +1056,7 @@ button.kt-fs-row:active {
   min-height: 44px;
 }
 
-/* Both versions: side by side, and stacked on a phone. Each says which it is, above its text. */
+/* Both versions: side by side (a phone gets one column, see file-merge.tsx). Each says which it is, above its text. */
 .kt-fs-merge .cm-mergeViewEditors {
   flex-direction: row;
 }
@@ -1070,19 +1071,6 @@ button.kt-fs-row:active {
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
   font-weight: var(--weight-strong);
-}
-
-@media (max-width: 767px) {
-  .kt-fs-merge .cm-mergeViewEditors {
-    flex-direction: column;
-  }
-
-  /* CodeMirror gives each side `flex: 1 1 0`: side by side that is half the row, stacked it is a height of NOTHING (the view showed
-     only its labels, and the editors measuring a zero-high box redrew without end). Each side takes the height of its own text. */
-  .kt-fs-merge .cm-mergeViewEditor {
-    flex: 0 0 auto;
-    overflow: visible;
-  }
 }
 
 /* The plain-text fallbacks (the editor or the merge view could not be loaded): the same font and ground as the code. */
@@ -1126,12 +1114,6 @@ button.kt-fs-row:active {
   .kt-fs-plain-pair {
     flex-direction: column;
   }
-
-  /* Stacked, the per-block "pull this in" strip has no height of its own and its buttons land over the other text: on a phone the
-     person edits their side directly instead (Use theirs still takes theirs whole). */
-  .kt-fs-merge .cm-merge-revert {
-    display: none;
-  }
 }
 
 /* The conflict view's "N unchanged lines" bar, from our own tokens: CodeMirror's default is a light grey that glares in a dark theme,
@@ -1146,4 +1128,20 @@ button.kt-fs-row:active {
 .kt-fs-merge .cm-collapsedLines::before,
 .kt-fs-merge .cm-collapsedLines::after {
   content: none;
+}
+
+/* The phone's one-column conflict view: a line saying what the colours mean, and the accept / reject buttons of each changed block at a
+   thumb's size. */
+.kt-fs-merge-legend {
+  margin: 0;
+  padding: var(--gap-xs) var(--gap-md);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.kt-fs-merge[data-phone] .cm-chunkButtons button {
+  min-height: 36px;
+  min-width: 36px;
 }

@@ -366,6 +366,36 @@ describe('what the review found', () => {
     }
   });
 
+  it('draws the conflict as one column on a phone, with the same buttons and the same text kept', async () => {
+    const real = globalThis.matchMedia;
+    globalThis.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width: 767px'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as never;
+    fixture.save = input => {
+      sent.push(input);
+      return new DaemonCallError(409, 'changed', 'changed', { current: { content: 'ferret\n', version: V2 } });
+    };
+    const view = scope();
+    const mounted = await openA(view);
+    try {
+      await press(mounted.container, '[data-fs-edit]');
+      await keystroke(mounted.container, 'mine\n');
+      await press(mounted.container, '[data-fs-save]');
+      expect(mounted.container.querySelector('[data-phone]')).not.toBeNull();
+      expect(mounted.container.querySelector('.cm-mergeViewEditors')).toBeNull();
+      expect(mounted.container.querySelector('.cm-content')?.textContent).toContain('mine');
+      await press(mounted.container, '[data-conflict-merge]');
+      await interact(() => viewOf(mounted.container).dispatch({ changes: { from: 0, insert: 'x' } }));
+      expect(draftsFor(view).get('a.ts')?.text).toBe('xmine\n');
+    } finally {
+      globalThis.matchMedia = real;
+      await mounted.unmount();
+    }
+  });
+
   it('keeps Merge by hand and its Back across a remount of the pane', async () => {
     fixture.save = input => {
       sent.push(input);
