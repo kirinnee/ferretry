@@ -10,7 +10,12 @@ import { RuntimeNameSchema } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import { RoundTaskSchema } from './rounds.ts';
 
-export const ROUND_RUN_STATES = ['active', 'passed', 'tripped', 'stopped'] as const;
+/**
+ * `passed` is written ONLY by the judge, in the transaction that ends its round (and it is the only state a merge proof reads). `completed`
+ * is a run that ended because the Board says the task is built by someone else's hand (a lead's move, the GitHub watcher): an external
+ * completion, which proves nothing about the rounds.
+ */
+export const ROUND_RUN_STATES = ['active', 'passed', 'completed', 'tripped', 'stopped'] as const;
 export const RoundRunStateSchema = z.enum(ROUND_RUN_STATES);
 export type RoundRunState = z.infer<typeof RoundRunStateSchema>;
 

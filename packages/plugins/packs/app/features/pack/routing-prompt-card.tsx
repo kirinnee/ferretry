@@ -315,7 +315,7 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
             disabled={busy}
             problem={saveProblem}
             describedBy={counterId}
-            placeholder="For example: planning or review → claude-opus-5-5 at max; chores → claude-haiku-4-5 low."
+            placeholder="For example: planning or review → claude-opus-5-6 at max; chores → claude-haiku-4-5 low."
           />
           <div className="-mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-meta">
             <span className="min-w-0 text-faint">

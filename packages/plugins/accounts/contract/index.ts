@@ -2,6 +2,7 @@
 export * from './account-switch.ts';
 export * from './git-view.ts';
 export * from './policy.ts';
+export * from './registry-run.ts';
 export * from './port.ts';
 export * from './sign-in-approval-keys.ts';
 export * from './sign-in-strength.ts';

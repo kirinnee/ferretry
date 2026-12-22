@@ -4,8 +4,6 @@
  * declaration, and every unknown field.
  */
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { RENDER_PALETTE_TOKENS, RENDER_STYLE_TOKENS } from '../../src/theme/render-contract.ts';
 import {
   AccentRgbSchema,
@@ -174,18 +172,6 @@ describe('the token partition: a pack writes only what its kind owns', () => {
     expect(PALETTE_TOKENS).toContain('accent-rgb');
     expect(STYLE_TOKENS).toContain('motion-fast');
   });
-
-  it("matches the base token files' partition until the packs replace them", () => {
-    const declared = (file: string): string[] => {
-      const css = readFileSync(join(import.meta.dir, '../../src/styles/tokens', file), 'utf8').replace(
-        /\/\*[\s\S]*?\*\//gu,
-        '',
-      );
-      return [...new Set([...css.matchAll(/(?<![\w-])--([a-z0-9-]+)\s*:/gu)].map(match => match[1] as string))].sort();
-    };
-    expect([...PALETTE_TOKENS].sort() as string[]).toEqual(declared('base-palette.css'));
-    expect([...STYLE_TOKENS].sort() as string[]).toEqual(declared('base-style.css'));
-  });
 });
 
 describe('the accent-rgb channel triplet', () => {
@@ -240,15 +226,5 @@ describe('the accent-rgb channel triplet', () => {
       'rgb(var(--accent-rgb) 0.5)',
     ])
       expect(PalettePackSchema.safeParse(palette({ 'texture-ink': bad })).success).toBe(false);
-  });
-
-  it("validates today's accent palette values", () => {
-    const today = {
-      'accent-rgb': [79, 82, 214],
-      'texture-ink': 'rgb(var(--accent-rgb) / 0.05)',
-      'grid-ink-major': 'rgb(var(--accent-rgb) / 0.1)',
-      'grid-ink-minor': 'rgb(var(--accent-rgb) / 0.05)',
-    };
-    expect(PalettePackSchema.safeParse({ ...palette(), light: today, dark: today }).success).toBe(true);
   });
 });

@@ -1,8 +1,3 @@
 {
-  "entry": ["daemon/lib/attempts/*.ts", "daemon/adapters/attempt-store.ts"],
-  "project": ["**/*.{ts,tsx}", "!tests/**"],
-  "allowed": {
-    "entry:daemon/lib/attempts/*.ts": "the send ledger (one owner per attempt, the proof and fate rules, the order per channel): the delivery coordinator that calls it lands in the next pull requests of the ferret tail (FT-13), so no production entry reaches these files yet. The line goes with that wiring. Not a pending-port gap.",
-    "entry:daemon/adapters/attempt-store.ts": "the file store of the send ledger: the delivery coordinator that opens it lands in the next pull requests of the ferret tail (FT-13), so no production entry reaches it yet. The line goes with that wiring. Not a pending-port gap."
-  }
+  "project": ["**/*.{ts,tsx}", "!tests/**"]
 }

@@ -1,4 +1,5 @@
 import type { SubtreeRow, SubtreeView } from '../../../contract/index.ts';
+import { type SpendRead, subtreeSpendCell, subtreeSpendNote } from './spend.ts';
 
 const HEADER: readonly string[] = ['FERRET', 'MODEL', 'STATE', 'TASK', 'PR', 'LAST'];
 
@@ -34,7 +35,7 @@ const taskCell = (row: SubtreeRow): string => {
 };
 
 /** The table a lead reads: one line per descendant, a helper's own helpers indented beneath it. */
-export function renderSubtreeTable(view: SubtreeView, nowMs: number | undefined): string[] {
+export function renderSubtreeTable(view: SubtreeView, nowMs: number | undefined, spend?: SpendRead): string[] {
   const count = view.rows.length;
   const title = `${view.root.name} (${view.root.id}): ${count} ${count === 1 ? 'descendant' : 'descendants'}`;
   if (count === 0) return [`${title}; ended ones show for ${Math.round(view.endedWindowMs / 60_000)}m`];
@@ -44,12 +45,15 @@ export function renderSubtreeTable(view: SubtreeView, nowMs: number | undefined)
     stateCell(row, nowMs),
     taskCell(row),
     prCell(row.pr),
+    // The spend sits before LAST (free text, never padded): only when Usage answered.
+    ...(spend === undefined ? [] : [subtreeSpendCell(spend, row.id)]),
     row.last === undefined ? '-' : `[${sinceLabel(nowMs ?? Date.parse(view.at), row.last.at)}] ${row.last.text}`,
   ]);
-  const widths = HEADER.map((title, column) =>
+  const header = spend === undefined ? HEADER : [...HEADER.slice(0, -1), 'SPEND 1H / 24H', 'LAST'];
+  const widths = header.map((title, column) =>
     Math.max(title.length, ...rows.map(cells => (cells[column] ?? '').length)),
   );
   const render = (cells: readonly string[]): string =>
     cells.map((cell, column) => (column === cells.length - 1 ? cell : cell.padEnd(widths[column] ?? 0))).join('  ');
-  return [title, render(HEADER), ...rows.map(render)];
+  return [title, render(header), ...rows.map(render), ...(spend === undefined ? [] : [subtreeSpendNote(spend)])];
 }

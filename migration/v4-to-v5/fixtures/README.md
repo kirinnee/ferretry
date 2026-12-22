@@ -47,9 +47,8 @@ until it lands. It stops the daemon with SIGTERM and kills the tmux server on th
 
 ## CI only on shared boxes
 
-The builder runs a daemon and a tmux server. On a shared developer box, do not run it: the workflow
-`.github/workflows/migration-v4-to-v5.yaml` does, on every push to a `rebuild/**` branch that touches
-`migration/v4-to-v5/**`, and uploads `made.json` and the conversion reports. `bash -n`, `shellcheck`, and
+The builder runs a daemon and a tmux server. On a shared developer box, do not run it: it was run in CI by
+`.github/workflows/migration-v4-to-v5.yaml`, deleted 2026-12-21 (5.0 has no v4 -> v5 migration), so nothing runs it now. `bash -n`, `shellcheck`, and
 `tsc --noEmit -p fixtures` are safe anywhere.
 
 ## What is copied from v4

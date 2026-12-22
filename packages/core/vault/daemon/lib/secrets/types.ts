@@ -14,7 +14,7 @@
  */
 
 import type { ChildEnvironment } from '@ferretry/kernel/contract';
-import type { SecretName } from '../../../contract/index.ts';
+import type { SecretName, SecretUseBoundary } from '../../../contract/index.ts';
 
 /** How the store failed. Each is a DIFFERENT operator action, so none of them collapses into one. */
 export type SecretStoreFailure =
@@ -128,6 +128,7 @@ export interface SecretReferenceSource {
 
 /** What a use child is asked to do, once every reference has been resolved. */
 export interface SecretChildSpec {
+  readonly boundary?: SecretUseBoundary;
   readonly command: readonly string[];
   readonly cwd: string;
   /**

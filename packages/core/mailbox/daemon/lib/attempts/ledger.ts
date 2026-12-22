@@ -8,16 +8,17 @@ import {
   type SendState,
   type StoredAttempt,
   lastAttempt,
+  attemptText,
   moveAttempt,
   newEntry,
   nextChannel,
-  startAttempt,
   stateOf,
 } from './rules.ts';
 import { ambiguousReason, cohortsOf, wordKey } from './words.ts';
 import { exactCohorts, type PossibleRecord } from './exact-cohorts.ts';
 import { compatibleProcess, withIdleFence } from './process-proof.ts';
 import { EventRetry } from './event-retry.ts';
+import { prepareEntry } from './entry-storage.ts';
 
 /** Arrival order is local evidence: a record cached before hand-over cannot prove a later typed send. */
 export interface BufferedProof extends SendProof {
@@ -50,6 +51,7 @@ export interface AttemptStore {
     readonly wordsUntrusted: number | null;
     readonly wordBarrier?: WordBarrier | null;
     readonly proofGapUntil?: Instant | null;
+    readonly sourceGapThrough?: number;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords?: readonly string[];
   }>;
@@ -59,6 +61,7 @@ export interface AttemptStore {
     wordsUntrusted?: number | null,
     wordBarrier?: WordBarrier | null,
     proofGapUntil?: Instant | null,
+    sourceGapThrough?: number,
   ): Promise<void>;
   updateProofs(add: readonly BufferedProof[], remove: readonly string[]): Promise<void>;
 }
@@ -101,6 +104,8 @@ export interface AttemptLedgerDeps {
   readonly gate?: { open(): boolean };
   /** Ownership/order is checked in this ledger's own lane, immediately before the durable handed move. */
   readonly beforeHand?: (sendId: string) => Promise<boolean>;
+  /** A native attempt keeps the full prose; only a prepared typed attempt reserves its real pointer. */
+  readonly prepareTyped?: (entry: SendEntry) => Promise<{ readonly text: string; readonly matchWords: string }>;
   /** Absent only for callers without process fencing. An unreadable current process leaves the send prepared. */
   readonly processIdentity?: () => Promise<string | undefined>;
   /** Positive own-words idle looks, before the new hand; a failed or busy look never withholds that hand. */
@@ -111,6 +116,13 @@ export interface AttemptLedgerDeps {
   /** Told of a result or proof the ledger cannot place. Never an error and never a reason to send again. */
   readonly onAnomaly?: (note: string) => void;
   readonly cohortLimit?: number;
+  /**
+   * How long a handed attempt waits for its channel's settlement before the ledger runs the same recovery a restart runs
+   * (the evidence rules: proven, proven absent, or not confirmed; never a blind retry). Defaults to 60 s.
+   */
+  readonly settleWindowMs?: number;
+  /** Native composition requires exact keys; unresolved native words still reserve compatible typed records. */
+  readonly nativeKeysOnly?: true;
   /** FIFO may be enabled only for a harness whose typed transcript ordering was verified. */
   readonly process?: { readonly id: string; readonly orderedTyped: boolean };
 }
@@ -142,6 +154,9 @@ const COULD_NOT_TELL = 'could not tell whether the message left';
 const PROVEN_ABSENT = 'proven absent';
 const WORDS_UNTRUSTED = 'too many unanswered messages to tell which one this is';
 const COHORT_LIMIT = 256;
+/** Twice the Tail send lane's own 30 s deadline: a settlement later than this is lost, not slow. */
+const SETTLE_WINDOW_MS = 60_000;
+const NO_SETTLEMENT = 'the channel did not report back whether it took the message';
 const DRAINED_SOURCE = 'the harness stopped and its transcript was read to the end';
 
 /**
@@ -156,6 +171,10 @@ const DRAINED_SOURCE = 'the harness stopped and its transcript was read to the e
  */
 export class AttemptLedger {
   private readonly timers = new Map<string, Cancel>();
+  /** One settlement deadline per handed attempt; its recovery is the restart's recovery. */
+  private readonly handedTimers = new Map<string, Cancel>();
+  /** The gate was seen closed since the last time handed attempts were recovered. */
+  private gateWasDown = false;
   /** Proofs that came before the ack that makes them matchable, oldest first. */
   private readonly seen: CachedProof[] = [];
   /** Acked sends waiting for the harness to show them, oldest first. */
@@ -171,12 +190,16 @@ export class AttemptLedger {
   private wordBarrier: WordBarrier | null = null;
   /** An evicted unidentified receipt forbids negative ordering evidence for its remaining window, also after restart. */
   private proofGapUntil: Instant | null = null;
+  /** Source loss permanently blocks negative proof for earlier hands, without copying their prose. */
+  private sourceGapThrough = 0;
   private dirty = false;
   private readonly persistedProofs = new Map<string, BufferedProof>();
   private readonly unsubscribe: readonly (() => void)[];
   private readonly events: EventRetry;
   private insideEvent = false;
   private readonly deferredOvertaking = new Map<string, BufferedProof>();
+  private readonly lateConflicts = new Set<string>();
+  private pendingSourceGap: { readonly through: number; readonly beforeReplay: boolean } | undefined;
 
   constructor(private readonly deps: AttemptLedgerDeps) {
     this.events = new EventRetry(
@@ -211,6 +234,8 @@ export class AttemptLedger {
     for (const stop of this.unsubscribe) stop();
     for (const cancel of this.timers.values()) cancel();
     this.timers.clear();
+    for (const cancel of this.handedTimers.values()) cancel();
+    this.handedTimers.clear();
   }
 
   /** Makes a send, or says where an earlier one with the same id stands: the same id is never a second message. */
@@ -232,11 +257,57 @@ export class AttemptLedger {
 
   /** Hands over every send held while the gate was closed. Call it when the gate opens. */
   async release(): Promise<void> {
-    await this.run(() =>
-      this.eachPending(async entry => {
+    await this.run(async () => {
+      // A host link that went away and came back cannot be trusted to still owe a settlement: recover like a restart.
+      const open = this.deps.gate?.open() !== false;
+      const cycled = open && this.gateWasDown;
+      if (cycled) await this.eachPending(entry => this.recoverHanded(entry));
+      this.gateWasDown = !open;
+      await this.eachPending(async entry => {
         if (lastAttempt(entry)?.phase === 'prepared') await this.hand(entry);
-      }),
+      });
+    });
+  }
+
+  /** The same recovery an explicit `recover()` gives a handed attempt. A settlement that came meanwhile is left alone. */
+  private async recoverHanded(entry: SendEntry): Promise<void> {
+    const last = lastAttempt(entry);
+    // An unknown append may have committed before its compaction failed; finish that recovery on retry.
+    if (last?.phase === 'unknown') return await this.unknown(entry);
+    if (last?.phase !== 'handed') return;
+    await this.unknown(await this.move(entry, last.n, 'unknown', { reason: NO_SETTLEMENT }));
+  }
+
+  private armHanded(sendId: string, n: number, afterMs: number): void {
+    this.cancelHanded(sendId);
+    this.handedTimers.set(
+      sendId,
+      this.deps.clock.after(milliseconds(Math.max(0, afterMs)), () =>
+        this.events.enqueue(() => this.settlementDue(sendId, n)),
+      ),
     );
+  }
+
+  private cancelHanded(sendId: string): void {
+    this.handedTimers.get(sendId)?.();
+    this.handedTimers.delete(sendId);
+  }
+
+  private async settlementDue(sendId: string, n: number): Promise<void> {
+    await this.run(async () => {
+      const entry = await this.deps.store.get(sendId);
+      if (entry !== undefined && lastAttempt(entry)?.n === n) await this.recoverHanded(entry);
+    }, true);
+  }
+
+  /** A handed attempt found on disk (a restart, or a write that failed after its append) gets its deadline from its own time. */
+  private async armHandedFromDisk(): Promise<void> {
+    for (const entry of await this.deps.store.pending()) {
+      const last = lastAttempt(entry);
+      if (last?.phase !== 'handed' || this.handedTimers.has(entry.sendId)) continue;
+      const due = epochMs(last.handedAt ?? last.at) + (this.deps.settleWindowMs ?? SETTLE_WINDOW_MS);
+      this.armHanded(entry.sendId, last.n, Number.isFinite(due) ? due - this.deps.clock.nowMs() : 0);
+    }
   }
 
   /** After a restart: carries every unfinished send on from what is on disk, never from a guess (S-2, S-6). */
@@ -251,6 +322,35 @@ export class AttemptLedger {
     });
   }
 
+  /** A followed source lost records. Keep this fact through failed writes and event overflow until it is durable. */
+  sourceGap(): void {
+    this.pendingSourceGap = { through: ++this.sequence, beforeReplay: this.sequenceBase === undefined };
+    this.events.enqueue(() => this.run(async () => undefined, true));
+  }
+
+  private async flushSourceGap(): Promise<void> {
+    const fact = this.pendingSourceGap;
+    if (fact === undefined) return;
+    const through = fact.through + (fact.beforeReplay ? (this.sequenceBase ?? 0) : 0);
+    const affected = (await this.deps.store.pending()).some(entry => {
+      const last = lastAttempt(entry);
+      return (
+        last?.channel === 'typed' &&
+        ['handed', 'acked', 'unknown', 'unconfirmed'].includes(last.phase) &&
+        (last.handedOrder ?? 0) <= through
+      );
+    });
+    if (affected && through > this.sourceGapThrough) {
+      await this.deps.store.putGroup([], undefined, undefined, undefined, through);
+      this.sourceGapThrough = through;
+    }
+    if (this.pendingSourceGap === fact) this.pendingSourceGap = undefined;
+  }
+
+  private negativeBlocked(attempt: StoredAttempt | undefined): boolean {
+    return this.sourceGapThrough > 0 && (attempt?.handedOrder ?? 0) <= this.sourceGapThrough;
+  }
+
   /** The caller proved this process gone, detach acknowledged and its final transcript read empty. */
   drained(processId: string): Promise<void> {
     return this.run(async () => {
@@ -259,6 +359,7 @@ export class AttemptLedger {
         .filter(
           entry =>
             lastAttempt(entry)?.sourceDrained !== true &&
+            !this.negativeBlocked(lastAttempt(entry)) &&
             lastAttempt(entry)?.channel === 'typed' &&
             ['handed', 'acked', 'unknown', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? '') &&
             lastAttempt(entry)?.processId === processId,
@@ -270,7 +371,7 @@ export class AttemptLedger {
           ),
         }));
       if (marked.length > 0) {
-        await this.deps.store.putGroup(marked);
+        await this.putMetadata(marked);
         this.dirty = true;
       }
     });
@@ -291,6 +392,7 @@ export class AttemptLedger {
         return (
           last?.processId === source &&
           last.sourceDrained === true &&
+          !this.negativeBlocked(last) &&
           (last.phase === 'acked' ||
             last.phase === 'unknown' ||
             (last.phase === 'unconfirmed' && last.reason !== DRAINED_SOURCE))
@@ -359,7 +461,15 @@ export class AttemptLedger {
       ];
     });
     if (updated.length > 0) {
-      await this.deps.store.putGroup(updated);
+      await this.putMetadata(updated);
+      this.dirty = true;
+    }
+  }
+
+  /** Independent facts/reasons need no cohort commit. Keep each original in its own bounded state record. */
+  private async putMetadata(entries: readonly SendEntry[]): Promise<void> {
+    for (const entry of entries) {
+      await this.deps.store.put(entry);
       this.dirty = true;
     }
   }
@@ -397,9 +507,9 @@ export class AttemptLedger {
   // ---- handing over ----------------------------------------------------------------------------------------------
 
   private async begin(entry: SendEntry): Promise<SendEntry> {
-    const started = startAttempt(entry, this.now());
+    const started = prepareEntry(entry, this.now());
     if (!started.ok) return entry;
-    const prepared = { ...started.value, words: entry.matchWords ?? wordKey(entry.text ?? '') };
+    const prepared = started.value;
     await this.deps.store.put(prepared); // S-2: prepared is on disk before any byte leaves.
     this.dirty = true;
     return this.hand(prepared);
@@ -408,13 +518,32 @@ export class AttemptLedger {
   private async hand(entry: SendEntry): Promise<SendEntry> {
     if (this.deps.gate?.open() === false) return entry;
     if ((await this.deps.beforeHand?.(entry.sendId)) === false) return entry;
+    const prepared = lastAttempt(entry);
+    let payloadChanged = false;
+    if (prepared?.channel === 'typed' && prepared.typedText === undefined && this.deps.prepareTyped !== undefined) {
+      const payload = await this.deps.prepareTyped(entry);
+      entry = {
+        ...entry,
+        words: payload.matchWords,
+        attempts: entry.attempts.map(attempt =>
+          attempt === prepared ? { ...attempt, typedText: payload.text, typedWords: payload.matchWords } : attempt,
+        ),
+      };
+      payloadChanged = true;
+    }
     const processIdentity = await this.deps.processIdentity?.();
-    if (this.deps.processIdentity !== undefined && processIdentity === undefined) return entry;
+    if (this.deps.processIdentity !== undefined && processIdentity === undefined) {
+      if (payloadChanged) {
+        await this.deps.store.put(entry);
+        this.dirty = true;
+      }
+      return entry;
+    }
     const n = (lastAttempt(entry) as StoredAttempt).n;
     // `handed` is on disk too, so a restart that finds it knows bytes MAY have left, and looks (S-6).
     const order = ++this.sequence;
     const processId = this.deps.process?.id ?? 'unscoped';
-    const words = entry.words ?? wordKey(entry.text ?? '');
+    const words = lastAttempt(entry)?.typedWords ?? entry.words ?? wordKey(entry.text ?? '');
     const pending = await this.deps.store.pending();
     if (processIdentity !== undefined && this.deps.idleBeforeHand !== undefined) {
       const older = pending.filter(item => {
@@ -458,19 +587,27 @@ export class AttemptLedger {
       this.wordBarrier = { at: this.now(), ...(processIdentity === undefined ? {} : { processIdentity }) };
       await this.deps.store.putGroup([], order, this.wordBarrier); // Persist loss of word attribution BEFORE bytes may leave.
     }
-    const handed = await this.move(entry, n, 'handed', {
-      handedOrder: order,
-      processId,
-      ...(processIdentity === undefined ? {} : { processIdentity }),
-      handedAt: this.now(),
-      orderedTyped: this.deps.process?.orderedTyped ?? false,
-      words: this.wordsUntrusted === null ? words : null,
-    });
+    // The deadline is armed BEFORE the append: a write that fails after it committed still leaves a handed attempt on disk.
+    this.armHanded(entry.sendId, n, this.deps.settleWindowMs ?? SETTLE_WINDOW_MS);
+    let handed: SendEntry;
+    try {
+      handed = await this.move(entry, n, 'handed', {
+        handedOrder: order,
+        processId,
+        ...(processIdentity === undefined ? {} : { processIdentity }),
+        handedAt: this.now(),
+        orderedTyped: this.deps.process?.orderedTyped ?? false,
+        words: this.wordsUntrusted === null ? words : null,
+      });
+    } catch (error) {
+      this.armHanded(entry.sendId, n, 0); // no bytes left; the recovery tick asks the evidence whether the append stood.
+      throw error;
+    }
     try {
       await this.deps.port.deliver({
         sendId: entry.sendId,
         attempt: lastAttempt(handed) as StoredAttempt,
-        text: entry.text ?? '',
+        text: attemptText(entry),
       });
     } catch {
       await this.unknown(await this.move(handed, n, 'unknown'));
@@ -484,6 +621,17 @@ export class AttemptLedger {
     return this.run(async () => {
       const entry = await this.deps.store.get(settled.sendId);
       const last = entry === undefined ? undefined : lastAttempt(entry);
+      const { result } = settled;
+      if (
+        entry !== undefined &&
+        last?.n === settled.n &&
+        last.phase === 'unconfirmed' &&
+        (result.result === 'acked' || result.result === 'unknown') &&
+        result.key !== undefined
+      ) {
+        await this.lateKey(entry, last, result.key);
+        return;
+      }
       if (retrying && entry !== undefined && last !== undefined && last.n >= settled.n && last.phase !== 'handed') {
         // A previous write may have committed before later bookkeeping failed. Resume from disk, never replay bytes.
         if (last.phase === 'acked') await this.afterAck(entry);
@@ -496,7 +644,6 @@ export class AttemptLedger {
         this.deps.onAnomaly?.(`an answer for ${settled.sendId} attempt ${settled.n} was not for a handed attempt`);
         return;
       }
-      const { result } = settled;
       if (result.result === 'acked') await this.acked(entry, result.key);
       else if (result.result === 'refused')
         await this.refused(await this.move(entry, last.n, 'refused', { reason: result.reason }));
@@ -508,6 +655,33 @@ export class AttemptLedger {
           }),
         );
     }, true);
+  }
+
+  /** A late answer adds only an exact name: uncertainty stays until the harness supplies its canonical receipt. */
+  private async lateKey(entry: SendEntry, last: StoredAttempt, key: string): Promise<void> {
+    const owner = this.keys.get(key);
+    if ((last.key !== undefined && last.key !== key) || (owner !== undefined && owner !== entry.sendId)) {
+      const id = JSON.stringify([entry.sendId, last.n]);
+      if (!this.lateConflicts.has(id)) {
+        this.lateConflicts.add(id);
+        if (this.lateConflicts.size > KEYS_LIMIT) this.lateConflicts.delete(this.lateConflicts.values().next().value!);
+        this.deps.onAnomaly?.(`a late answer for ${entry.sendId} attempt ${last.n} carried a conflicting key`);
+      }
+      return;
+    }
+    let updated = entry;
+    if (last.key === undefined) {
+      const { words: _words, ...rest } = entry;
+      updated = {
+        ...(this.nativeReservation(entry) ? entry : rest),
+        attempts: [...entry.attempts.slice(0, -1), { ...last, key }],
+      };
+      await this.deps.store.put(updated);
+      this.dirty = true;
+    }
+    this.note(key, entry.sendId);
+    const found = await this.look(updated, lastAttempt(updated)!);
+    if (found.kind === 'found' && found.proof?.key === key) await this.cache(found.proof);
   }
 
   /** S-4: the next channel, same send. When none is left the send is refused and nothing is kept of its words. */
@@ -714,7 +888,10 @@ export class AttemptLedger {
     const groups = exactCohorts(
       entries.map(entry => ({
         sendId: entry.sendId,
-        ready: !unansweredWords.has(entry.words) && ['acked', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? ''),
+        ready:
+          !unansweredWords.has(entry.words) &&
+          ['acked', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? '') &&
+          (this.deps.nativeKeysOnly !== true || lastAttempt(entry)?.channel === 'typed'),
       })),
       [...possible].map(([recordId, sendIds]): PossibleRecord => ({ recordId, sendIds })),
     );
@@ -737,7 +914,7 @@ export class AttemptLedger {
               lastAttempt(entry)?.reason !== reason,
           )
           .map(entry => this.withReason(entry, reason));
-        if (revised.length > 0) await this.deps.store.putGroup(revised);
+        if (revised.length > 0) await this.putMetadata(revised);
       }
     }
   }
@@ -815,6 +992,7 @@ export class AttemptLedger {
         older.words !== undefined &&
         attempt?.channel === 'typed' &&
         attempt.sourceDrained !== true &&
+        !this.negativeBlocked(attempt) &&
         attempt?.processId === source.processId &&
         attempt.ackedOrder !== undefined &&
         attempt.ackedOrder < (last.handedOrder ?? 0)
@@ -849,14 +1027,18 @@ export class AttemptLedger {
     position: number,
     reason: string,
   ): Promise<void> {
-    const closed = entries.flatMap(entry => {
+    await this.flushSourceGap();
+    const closed: SendEntry[] = [];
+    for (const listed of entries) {
+      const entry = await this.deps.store.get(listed.sendId);
+      if (entry === undefined || this.negativeBlocked(lastAttempt(entry))) continue;
       const last = lastAttempt(entry) as StoredAttempt;
       const sourceClosedAfter =
         Number.isFinite(position) && last.processId === processId
           ? Math.min(last.sourceClosedAfter ?? position, position)
           : last.sourceClosedAfter;
       if (last.phase === 'unconfirmed' && last.reason === reason && sourceClosedAfter === last.sourceClosedAfter)
-        return [];
+        continue;
       const marked = {
         ...entry,
         attempts: entry.attempts.map(attempt =>
@@ -865,13 +1047,16 @@ export class AttemptLedger {
             : attempt,
         ),
       };
-      if (last.phase === 'unconfirmed') return [this.withReason(marked, reason)];
+      if (last.phase === 'unconfirmed') {
+        closed.push(this.withReason(marked, reason));
+        continue;
+      }
       const result = moveAttempt(marked, last.n, 'unconfirmed', this.now(), { reason });
       if (!result.ok) throw new Error(result.error);
-      return [result.value];
-    });
+      closed.push(result.value);
+    }
     if (closed.length > 0) {
-      await this.deps.store.putGroup(closed);
+      await this.putMetadata(closed);
       this.dirty = true;
     }
     for (const entry of closed) {
@@ -947,13 +1132,20 @@ export class AttemptLedger {
         this.wordsUntrusted = snapshot.wordsUntrusted;
         this.wordBarrier = snapshot.wordBarrier ?? null;
         this.proofGapUntil = snapshot.proofGapUntil ?? null;
+        this.sourceGapThrough = snapshot.sourceGapThrough ?? 0;
         for (const recordId of snapshot.consumedRecords ?? []) this.noteRecord(recordId);
-        let replaySequence = 0;
+        let replaySequence = this.sourceGapThrough;
         for (const entry of snapshot.entries) {
           for (const recordId of entry.discardedRecords ?? []) this.noteRecord(recordId);
           for (const attempt of entry.attempts) {
             replaySequence = Math.max(replaySequence, attempt.handedOrder ?? 0, attempt.ackedOrder ?? 0);
-            if (attempt.key !== undefined && attempt.reason !== SHARED_TURN) this.note(attempt.key, entry.sendId);
+            // Retry replay must not replace the owner reserved before a later shared-key write failed.
+            if (
+              attempt.key !== undefined &&
+              attempt.reason !== SHARED_TURN &&
+              (this.sequenceBase === undefined || !this.keys.has(attempt.key))
+            )
+              this.note(attempt.key, entry.sendId);
             if (attempt.phase === 'proven' && attempt.recordId !== undefined) this.noteRecord(attempt.recordId);
           }
         }
@@ -963,6 +1155,8 @@ export class AttemptLedger {
             replaySequence,
           );
           this.sequence += this.sequenceBase;
+        } else {
+          this.sequence = Math.max(this.sequence, replaySequence);
         }
         for (const proof of snapshot.proofs) {
           this.persistedProofs.set(proof.recordId, proof);
@@ -970,14 +1164,20 @@ export class AttemptLedger {
         }
         this.dirty = snapshot.proofs.length > 0;
         this.restored = true;
+        await this.armHandedFromDisk();
       }
       this.insideEvent = event;
       try {
+        await this.flushSourceGap();
         const result = await work();
         await this.drainProofs();
         await this.finishDrained();
         if (this.dirty) await this.syncProofs();
         return result;
+      } catch (error) {
+        // An append may have committed before compaction failed. Replay its consumed facts before another assignment.
+        this.restored = false;
+        throw error;
       } finally {
         this.insideEvent = false;
       }
@@ -1021,13 +1221,31 @@ export class AttemptLedger {
   private async move(entry: SendEntry, n: number, to: StoredAttempt['phase'], move: Move = {}): Promise<SendEntry> {
     const moved = moveAttempt(entry, n, to, this.now(), move);
     if (!moved.ok) throw new Error(moved.error);
-    await this.deps.store.put(moved.value);
+    const value =
+      this.nativeReservation(entry) && to !== 'proven' && to !== 'refused' && move.words !== null
+        ? {
+            ...moved.value,
+            words: entry.words,
+            ...(entry.text === undefined ? {} : { text: entry.text }),
+            ...(entry.matchWords === undefined ? {} : { matchWords: entry.matchWords }),
+          }
+        : moved.value;
+    await this.deps.store.put(value);
     this.dirty = true;
+    if (to !== 'handed') this.cancelHanded(entry.sendId);
     if (to === 'unconfirmed') {
       this.awaited.delete(entry.sendId);
       this.cancel(entry.sendId);
     }
-    return moved.value;
+    return value;
+  }
+
+  /** Learning a native key does not yet identify its canonical record. Keep its compatibility reservation until proof. */
+  private nativeReservation(entry: SendEntry): entry is SendEntry & { readonly words: string } {
+    const channel = lastAttempt(entry)?.channel;
+    return (
+      this.deps.nativeKeysOnly === true && entry.words !== undefined && channel !== undefined && channel !== 'typed'
+    );
   }
 }
 

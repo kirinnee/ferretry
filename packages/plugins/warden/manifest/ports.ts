@@ -8,6 +8,7 @@ import {
   WARDEN_EPISODE_KEY,
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
@@ -27,6 +28,7 @@ export const needs = { ferrets: FerretsPort, conversation: ConversationPort, ask
  * hold); Board as before; Terminals for the liveness look at each ferret's own pane (off:
  * `dead_monitor`, `sus_*` and `agent_frozen` do not run), Browsers to close the browsers left under it (off: that
  * check does not run).
+ * Pulls gives the CI waits the timing of every check on a pull request a ferret holds (off: no CI wait is judged).
  * Runtimes and Voice are read by the settings tab only (britnee, optional uses): the runtime list for the
  * investigation login and model field (off: the model field is a plain text box) and whether the Jev key is set
  * (off: the key line is hidden). Gate (core, always on) is declared because the app half parses its `GET /v1/grants`
@@ -38,6 +40,8 @@ export const uses = {
   accounts: AccountsPort,
   board: BoardPort,
   projects: ProjectsPort,
+  // The done check asks GitHub afresh (through Pulls' one client) before it stops a reviewer (off: a reviewer is never stopped).
+  pulls: PullsPort,
   terminals: TerminalsPort,
   browsers: BrowsersPort,
   runtimes: RuntimesPort,

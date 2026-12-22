@@ -126,3 +126,56 @@ describe('effectiveAnalyticsPricing', () => {
     expect(effective.map(rate => rate.modelId).sort()).toEqual(['claude-haiku-fake', 'claude-opus-fake', 'gpt-fake-1']);
   });
 });
+
+describe('a catalog price with a long-context tier', () => {
+  it('should carry the long-context rates, in micros, on the rate’s catalog source', () => {
+    // Arrange
+    const catalogs: readonly ModelPriceCatalog[] = [
+      {
+        id: 'openai',
+        codex: {
+          models: [
+            {
+              id: 'gpt-long-1',
+              price: {
+                provider: 'openai',
+                input: 8,
+                output: 40,
+                cacheRead: 0.4,
+                cacheWrite: 10,
+                longContext: { above: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
+                source: SOURCE,
+                verified: '2026-12-21',
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    // Act
+    const [rate] = modelCatalogPricingRates(catalogs);
+
+    // Assert
+    expect(rate?.rates.input).toBe(8_000_000);
+    expect(rate?.source).toEqual({
+      kind: 'model_catalog',
+      catalog: 'openai',
+      sourceUrl: SOURCE,
+      longContext: {
+        aboveInputTokens: 272_000,
+        rates: {
+          input: 16_000_000,
+          output: 60_000_000,
+          cachedInput: 800_000,
+          cacheWrite: 20_000_000,
+          cacheWrite5m: null,
+          cacheWrite1h: null,
+          reasoning: 60_000_000,
+          image: null,
+          tool: null,
+        },
+      },
+    });
+  });
+});

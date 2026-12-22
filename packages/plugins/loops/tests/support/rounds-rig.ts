@@ -68,8 +68,8 @@ export class Fakes {
       this.moved.push({ task, sha });
       return this.moveResult;
     },
-    stage: async (task, stage, reason) => {
-      this.staged.push({ task, stage, reason });
+    stage: async (task, trip) => {
+      this.staged.push({ task, stage: trip.stage, reason: trip.words, ask: trip.ask });
       return this.stageResult;
     },
     note: async (_task, _by, text) => {
@@ -77,7 +77,7 @@ export class Fakes {
     },
   };
   /** The Board's stage moves a breaker trip asked for, and what the Board answers (E2 is not merged: the real adapter says no). */
-  staged: { task: string; stage: 'stalled' | 'failed'; reason: string }[] = [];
+  staged: { task: string; stage: 'stalled' | 'failed'; reason: string; ask: string }[] = [];
   stageResult: { moved: true } | { moved: false; reason: string } = { moved: true };
   /** The owner's Inbox items raised, by key (one per key, however often it is raised). */
   asked = new Map<string, TripAsk>();

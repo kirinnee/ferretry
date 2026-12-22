@@ -21,6 +21,11 @@ export interface ConversationSourceDeps {
   readonly tail: (ferret: string) => HeldTail | undefined;
   /** Whether this caller may read this ferret's conversation now. */
   readonly mayRead: (ferret: string, request: ApiRequest) => boolean;
+  /**
+   * Whether the Tail host is down. A tail that holds nothing while it is down is NOT an empty conversation: the object is gone (the
+   * chat says so and asks again), never a page that reads "the beginning". Rows already held stay readable.
+   */
+  readonly host?: { down(): boolean; onDown(listener: () => void): () => void };
 }
 
 /** A tail that holds nothing yet. No record has epoch 0, so the first one to arrive makes a follower take a fresh page. */
@@ -35,7 +40,10 @@ function changeOf(record: TailRecord, held: readonly TailRecord[]): SyncChange {
 }
 
 export function conversationSource(deps: ConversationSourceDeps): SyncSource {
-  const tailOf = (id: string): HeldTail | undefined => deps.tail(ferretOf(id));
+  const tailOf = (id: string): HeldTail | undefined => {
+    const tail = deps.tail(ferretOf(id));
+    return deps.host?.down() === true && tail?.all().length === 0 ? undefined : tail;
+  };
   const headOf = (records: readonly TailRecord[]): SyncVersion => records.at(-1)?.version ?? NOTHING;
 
   return {
@@ -67,11 +75,20 @@ export function conversationSource(deps: ConversationSourceDeps): SyncSource {
     follow: (id, listener) => {
       const tail = tailOf(id);
       if (tail === undefined) return () => undefined;
-      return tail.subscribe(event => {
+      const cancel = tail.subscribe(event => {
         // A `reset` is not told on: the records after it carry a version that makes the follower take a fresh page.
         if (event.type === 'record')
           listener({ version: event.record.version, change: changeOf(event.record, tail.all()) });
       });
+      // The host went down under an empty chat: a version out of line makes the follower ask for a page, and there is none.
+      const cancelDown = deps.host?.onDown(() => {
+        if (tailOf(id) === undefined)
+          listener({ version: { ...NOTHING, seq: NOTHING.seq + 2 }, change: { op: 'append', items: [] } });
+      });
+      return () => {
+        cancel();
+        cancelDown?.();
+      };
     },
   };
 }

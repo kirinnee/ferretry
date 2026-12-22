@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { WindowEmbedder, type EmbeddedWindow } from '../../../daemon/lib/speaker/window-embedder.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const RATE = 16_000;
 /** Audio whose value is its own index in seconds, so a window's contents say where it was cut. */
@@ -32,7 +33,7 @@ function fake(options: { manual?: boolean } = {}) {
 }
 
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 8; round += 1) await nextTurn();
 };
 
 describe('a turn is embedded in sliding windows while the person talks', () => {

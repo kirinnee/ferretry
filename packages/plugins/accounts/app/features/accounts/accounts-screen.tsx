@@ -1,3 +1,4 @@
+import { AccountExportSheet } from './account-export.tsx';
 /**
  * SETTINGS › ACCOUNTS: the sign-ins and 2FA keys a machine holds, grouped by the site they sign in at.
  *
@@ -33,6 +34,7 @@ import { SettingGroup } from '@ferretry/app';
 import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { AccountDetail, type AccountTab } from './account-detail.tsx';
 import { type AccountOps, INPUT as FULL_INPUT, Refusal, SelectField, useSubmitAction } from './accounts-parts.tsx';
+import { ImportPanel } from './import-panel.tsx';
 import { SiteDetail, type SiteTab } from './site-detail.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
 
@@ -166,6 +168,7 @@ function Frame({
 // ── The list ─────────────────────────────────────────────────────────────────────────────────────────
 
 function ListView({
+  client,
   list,
   git,
   lookAlike,
@@ -173,6 +176,7 @@ function ListView({
   ops,
   busy,
   error,
+  onRefresh,
   onOpen,
 }: AccountsScreenProps & { readonly onOpen: (view: AccountsView) => void }): ReactNode {
   const [filter, setFilter] = useState<ListFilter>({ view: 'all', query: '' });
@@ -231,6 +235,7 @@ function ListView({
       {similar.map(group => (
         <LookAlikeBanner key={group.map(each => each.id).join('|')} accounts={group} busy={busy} ops={ops} />
       ))}
+      {list.accounts.length === 0 || damaged ? null : <AccountExportSheet accounts={list.accounts} client={client} />}
       {list.accounts.length === 0 && gitHeld === 0 ? null : (
         <AccountsToolbar filter={filter} list={list} onChange={setFilter} />
       )}
@@ -285,6 +290,7 @@ function ListView({
       )}
       <Refusal error={error} />
       <AddAccountForm accounts={list.accounts} busy={busy} ops={ops} onOpen={onOpen} />
+      <ImportPanel client={client} onSaved={onRefresh} />
     </div>
   );
 }

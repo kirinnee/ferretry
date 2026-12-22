@@ -3,7 +3,7 @@ import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contra
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
-import { decideAccountForFolder, type CommonDirectory, unlistedInProject } from '../../lib/account-for-folder.ts';
+import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
 
@@ -11,6 +11,8 @@ const GIT_ACCOUNTS_PLUGIN = 'git-accounts';
 
 export interface AccountLaunchDeps {
   readonly commonDirectory: CommonDirectory;
+  /** The owner's home folder: a project there or above is the home project, whose scan ranks last (the ownership table). */
+  readonly home?: () => Promise<string>;
   /** The registered projects; empty when Projects is not there (a ferret then gets nothing). */
   projects(): Promise<readonly ProjectInfo[]>;
   accounts(): Promise<readonly GitAccount[]>;
@@ -50,10 +52,13 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
         projects,
         id => accounts.some(account => account.id === id),
         deps.commonDirectory,
+        await deps.home?.(),
       );
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
       if (found !== undefined && 'conflict' in found) throw new LaunchRefusal(claimedBy(found.conflict));
-      if (found === undefined) return await unlisted(spec.folder, projects, deps.commonDirectory);
+      if (found !== undefined && 'unlisted' in found) return unlisted();
+      // No account (a known owner with none, or a folder no project names): the owner's own Git setup, owner Q7.
+      if (found === undefined) return [];
       const account = accounts.find(each => each.id === found?.account);
       if (account === undefined) return unavailable();
       // The two capabilities are asked separately: a project key that cannot be served must not take the account's GPG signer
@@ -115,16 +120,10 @@ const KEY_UNLISTED =
   "This folder is inside a Ferretry project whose list of repository checkouts is cut short, and it matches none of the listed ones, so Ferretry cannot say which Git account it belongs to. `git push` over ssh here is given no identity at all (not this machine's own). Do not push; tell the person to open the project's repositories and rescan it, then start again.";
 
 /**
- * A folder that matched no repository but sits inside a project whose repository list was cut short (more clones of one
- * repository than the row names) is most likely one of the unlisted clones: it is NOT given the machine's own identity.
- * A folder with no repository at all, or one outside every project, launches as it always did.
+ * Table line 7 (`decideFolder`): a checkout NO project names, inside a project whose repository list was cut short, is most likely
+ * one of the unlisted clones: it is NOT given the machine's own identity. A known owner with no account never comes here (Q7).
  */
-async function unlisted(
-  folder: string,
-  projects: readonly ProjectInfo[],
-  commonDirectory: CommonDirectory,
-): Promise<readonly LaunchPart[]> {
-  if (unlistedInProject(folder, projects) === undefined || (await commonDirectory(folder)) === undefined) return [];
+function unlisted(): readonly LaunchPart[] {
   return [
     { kind: 'instruction', id: 'git-accounts-folder-unlisted', text: KEY_UNLISTED },
     { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: noIdentityEnvironment() },

@@ -14,6 +14,15 @@ const DroppedCodesSchema = z.strictObject({ account: z.string(), codes: z.litera
 import {
   type AccountHistoryView,
   AccountHistoryViewSchema,
+  CommitImportRequestSchema,
+  type CommitImportRequest,
+  type ImportId,
+  type ImportPreview,
+  ImportPreviewSchema,
+  ImportListSchema,
+  type ImportResult,
+  ImportResultSchema,
+  StageImportRequestSchema,
   type AccountId,
   type AccountList,
   AccountListSchema,
@@ -297,6 +306,36 @@ export async function generatePassword(
 /** When each old password was replaced and who used the account: names and times. */
 export async function readAccountHistory(client: AccountsClient, id: AccountId): Promise<AccountHistoryView> {
   return await ask(client, 'GET /v1/accounts/:id/history', AccountHistoryViewSchema, { params: { id } });
+}
+
+/** Sends the export file's text to the daemon (held in its memory only) and reads the preview: names, hosts and flags. */
+export async function stageImport(client: AccountsClient, text: string): Promise<ImportPreview> {
+  return await ask(client, 'POST /v1/accounts/imports', ImportPreviewSchema, {
+    body: StageImportRequestSchema.parse({ text }),
+  });
+}
+
+/** Waiting imports include files staged on the host by fy; a paired phone needs no second copy of the file. */
+export async function listImports(client: AccountsClient): Promise<readonly ImportPreview[]> {
+  return (await ask(client, 'GET /v1/accounts/imports', ImportListSchema)).imports;
+}
+
+export async function cancelImport(client: AccountsClient, id: ImportId): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/imports/:id', z.object({ cancelled: z.boolean() }).passthrough(), {
+    params: { id },
+  });
+}
+
+/** Saves the picked rows. The daemon asks for the passkey bound to exactly this selection; the client runs it and sends this again. */
+export async function commitImport(
+  client: AccountsClient,
+  id: ImportId,
+  body: CommitImportRequest,
+): Promise<ImportResult> {
+  return await ask(client, 'POST /v1/accounts/imports/:id/commit', ImportResultSchema, {
+    params: { id },
+    body: CommitImportRequestSchema.parse(body),
+  });
 }
 
 /** Seals a pasted key in the daemon's memory until a passkey commits it (S89); the value goes in once, never back. */

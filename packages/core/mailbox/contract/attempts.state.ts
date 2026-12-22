@@ -8,6 +8,7 @@ const PHASES = ['prepared', 'handed', 'acked', 'refused', 'unknown', 'proven', '
 /** One line of the attempt ledger: a whole send as it stood after one move. The last line of a send wins. */
 const SendEntrySchema = z.object({
   sendId: z.string().min(1),
+  projectionPending: z.literal(true).optional(),
   text: z.string().optional(),
   matchWords: z.string().optional(),
   words: z.string().optional(),
@@ -18,6 +19,8 @@ const SendEntrySchema = z.object({
       z.object({
         n: z.number().int().positive(),
         channel: z.enum(CHANNELS),
+        typedText: z.string().optional(),
+        typedWords: z.string().optional(),
         key: z.string().optional(),
         phase: z.enum(PHASES),
         at: InstantSchema,
@@ -61,6 +64,7 @@ const AttemptLineSchema = z.union([
     wordsUntrusted: z.number().int().positive().nullable().optional(),
     wordBarrier: z.object({ processIdentity: z.string().optional(), at: InstantSchema }).nullable().optional(),
     proofGapUntil: InstantSchema.nullable().optional(),
+    sourceGapThrough: z.number().int().nonnegative().optional(),
     /** Only compaction writes the snapshot; live proof writes are deltas. */
     proofs: z.array(BufferedProofSchema).readonly().optional(),
     addProofs: z.array(BufferedProofSchema).readonly().optional(),

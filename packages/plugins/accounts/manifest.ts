@@ -1,5 +1,5 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountSwitchDifferences } from './contract/account-switch.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
@@ -91,6 +91,26 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('POST /v1/accounts/export', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+        noStore: true,
+        audit: { skip: 'the owner-value service records selected account names, included parts and outcome' },
+        guard: { none: 'only the governed paired owner receives CSV after the exact selection passkey' },
+        naturallyIdempotent: 'a single-use export proof admits one response; no response or receipt is retained',
+      }),
+      route('POST /v1/accounts/:id/reveal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+        noStore: true,
+        audit: { skip: 'the reveal service records names and outcome only' },
+        guard: {
+          none: 'the governed owner receives one value after its subject-bound passkey; every other caller is refused',
+        },
+        naturallyIdempotent: 'every reveal requires a fresh one-use passkey; no response or receipt is retained',
+      }),
       route('GET /v1/accounts', {
         minimum: 'operator',
         caller: 'person',
@@ -274,6 +294,40 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent:
           'an account signs in at a place once; a repeat is refused as already there and adds nothing',
+      }),
+      route('POST /v1/accounts/imports', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/imports', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('DELETE /v1/accounts/imports/:id', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
+      route('POST /v1/accounts/imports/:id/commit', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
       }),
       route('PUT /v1/accounts/defaults', {
         minimum: 'operator',
@@ -584,6 +638,16 @@ export default definePlugin({
         capability: USE.secrets,
         noStore: true,
         audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // Constrained npm uses return only Vault-masked output; Docker is refused until its helper channel is attested.
+      route('POST /v1/account-run', {
+        minimum: 'operator',
+        caller: 'any',
+        consultsGrants: true,
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
       }),
       route('POST /v1/sign-in-grants/:ask/answer', {
@@ -929,6 +993,19 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
+      verb('account run', {
+        summary: 'use an API-key account for npm queries or publish /absolute/prepared.tgz (docker unavailable)',
+        args: [
+          { name: 'tool', help: 'npm or docker' },
+          { name: 'args', help: "the program's own arguments, after --", variadic: true },
+        ],
+        options: [
+          {
+            flag: '--registry <host>',
+            help: "the registry host, one of the account's sites (default: the tool's own)",
+          },
+        ],
+      }),
       verb('account ls', {
         default: true,
         summary: 'list the accounts, with their 2FA keys and sign-ins',
@@ -951,6 +1028,11 @@ export default definePlugin({
           { flag: '--sso-name <text>', help: 'with --method sso: the provider as its button says it, e.g. Okta' },
           { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_KIRIN" },
         ],
+      }),
+      verb('account import', {
+        summary:
+          'read logins from a 1Password, Bitwarden, Chrome, Apple or KeePass CSV export and list them; you save them in the app',
+        args: [{ name: 'file', help: 'the CSV export; read on this machine' }],
       }),
       verb('account edit', {
         summary: 'change the fields named; the rest are kept',
@@ -1170,6 +1252,16 @@ export default definePlugin({
       // "Signed-in accounts" under each browser identity in Settings › Browser (Browsers' contract/slots.ts): the graph's edges.
       panel(BROWSER_IDENTITY_ACCOUNTS_SLOT, { id: 'identity-accounts', order: 10 }),
     ],
+  },
+
+  // Only the constrained npm phase runs; tarballs are snapshotted through the fenced read-only imports root.
+  permissions: {
+    spawn: ['npm', 'node'],
+    roots: ['imports'],
+    hostFacts: true,
+    which: true,
+    checkDirectory: true,
+    cliEnvReads: ['PWD'],
   },
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */

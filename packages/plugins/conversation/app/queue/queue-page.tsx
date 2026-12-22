@@ -433,7 +433,7 @@ export function QueuePageView({
 
 export const POLL_MS = 5000;
 
-export interface QueueTabViewProps {
+interface QueueTabViewProps {
   readonly sections: QueueSections;
   readonly handlers: QueueRowHandlers;
   /** The first read of the machine's queue has not answered yet. */
@@ -499,13 +499,7 @@ function QueueSection({
  * THE QUEUE TAB: exactly two sections, the browser's Outbox and the ferret's Inbox (`queueSections`). A message that has
  * been typed, read, failed or cancelled is a send's history and is in the chat, so nothing here lists it.
  */
-export function QueueTabView({
-  sections,
-  handlers,
-  loading,
-  inboxUnread = false,
-  now = Date.now(),
-}: QueueTabViewProps) {
+function QueueTabView({ sections, handlers, loading, inboxUnread = false, now = Date.now() }: QueueTabViewProps) {
   return (
     <section aria-label="Queue" className="fy-queue-page scroll-thin" data-queue-page="" data-queue-tab="">
       <div className="fy-queue-column">

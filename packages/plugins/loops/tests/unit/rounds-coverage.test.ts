@@ -169,7 +169,7 @@ describe('the runner on rows that are not what it wrote', () => {
 
   test('a pass the Board could not move is said, with the reason, and code reading is listed as unverified', async () => {
     const r = await rig();
-    r.fakes.moveResult = { moved: false, reason: 'the Board has no stage move yet' };
+    r.fakes.moveResult = { moved: false, reason: 'the Board refused: its deadline has passed' };
     r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
     const reviewer = await toReviewing(r);
     await review(r, reviewer, 1, HEAD_A, 'ready', [
@@ -179,7 +179,7 @@ describe('the runner on rows that are not what it wrote', () => {
     r.fakes.end(r.fakes.ferretOf(1, 'verify-fnd-1')); // and ends with no proof: the finding stays a note
     await r.ticks(3);
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
-    expect(told?.message).toContain('was NOT moved to built (the Board has no stage move yet)');
+    expect(told?.message).toContain('was NOT moved to built (the Board refused: its deadline has passed)');
     expect(told?.message).toContain('1 finding(s) were code reading only and a verifier could not turn them');
   });
 
@@ -295,7 +295,8 @@ describe('the adapters over the plugins', () => {
     const adapter = boardAdapter(() => api as never);
     expect((await adapter.facts('F12'))?.holder).toBe('fy-lead');
     expect(await adapter.facts('F99')).toBeUndefined();
-    expect(await adapter.built('F12', HEAD_A, 'digest')).toMatchObject({ moved: false });
+    // a Board with no Work operations is not answering: the pass is owed again, never read as a refusal
+    await expect(adapter.built('F12', HEAD_A, '1:digest')).rejects.toThrow('not running');
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);

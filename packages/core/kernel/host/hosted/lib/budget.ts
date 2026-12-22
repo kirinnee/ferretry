@@ -31,6 +31,9 @@ export function exitSentence(end: RunEnd): string {
     case 'asked':
       return 'The process was stopped on request.';
     case 'exit':
+      // The child's own code for "not started" (`CHILD_EXIT.notStarted`): the program refused, it did not crash.
+      if (end.code === 64)
+        return 'The process refused to start (64): it could not open what it needs, such as its own saved state.';
       return `The process exited (${end.code}) without being asked to.`;
     case 'missed-beats':
       return 'The process stopped answering and was ended.';
@@ -57,6 +60,9 @@ export const counts = (end: RunEnd): boolean => end.cause !== 'asked';
 
 /** How long to wait before the next start: 1 s, then doubling, never past 30 s. Waiting for the old process to exit comes first. */
 const BACKOFF = { firstMs: 1_000, maxMs: 30_000 } as const;
+
+/** How long a parked process rests before the host tries it again by itself, with a clean slate: slow, and never for good. */
+export const PARKED_RETRY_MS = 5 * 60_000;
 
 export const backoffMs = (crashes: number): number =>
   Math.min(BACKOFF.maxMs, BACKOFF.firstMs * 2 ** Math.max(0, crashes - 1));
