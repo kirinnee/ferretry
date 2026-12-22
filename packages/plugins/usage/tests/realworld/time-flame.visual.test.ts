@@ -15,6 +15,29 @@ const LOOKS = [
 ];
 const WIDTHS = [390, 1280];
 
+/** The few parts of a browser page the pictures use (the browser library is the app package's, not this one's). */
+interface Page {
+  evaluate<T>(run: () => T): Promise<T>;
+  viewportSize(): { width: number; height: number } | null;
+  setViewportSize(size: { width: number; height: number }): Promise<void>;
+}
+
+/** The whole page in one picture: the window is made as tall as the page, so nothing below the first screen is left unpainted. */
+const tall = async (
+  run: { readonly shot: (page: never, name: string) => Promise<void> },
+  page: Page & Parameters<typeof settled>[0],
+  name: string,
+): Promise<void> => {
+  const height = await page.evaluate(() =>
+    Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)),
+  );
+  const size = page.viewportSize();
+  if (size !== null) await page.setViewportSize({ width: size.width, height: Math.min(height + 8, 6000) });
+  await settled(page);
+  await run.shot(page as never, name);
+  if (size !== null) await page.setViewportSize(size);
+};
+
 describe('Time flame chart', () => {
   for (const width of WIDTHS)
     for (const look of LOOKS)
@@ -52,25 +75,36 @@ describe('Time flame chart', () => {
                 }),
               ),
             );
-          await run.shot(page, `${String(width)}-${look.name}-order`, { fullPage: true });
+          await tall(run, page, `${String(width)}-${look.name}-order`);
           // idle starts left out: the thin mark is there
           expect(await page.locator('.fy-fl-cut').count()).toBeGreaterThan(0);
           // a filter: leave out waiting for CI
           await page.locator('[data-flame-kind="ci"]').click();
           await settled(page);
-          await run.shot(page, `${String(width)}-${look.name}-no-ci`, { fullPage: true });
+          await tall(run, page, `${String(width)}-${look.name}-no-ci`);
           // a tap zooms to the frame, and the crumbs say where we are
           await page.locator('[data-frame]').nth(3).click();
           await settled(page);
           expect(await page.locator('[data-flame-crumbs] button').count()).toBeGreaterThan(1);
-          await run.shot(page, `${String(width)}-${look.name}-zoom`, { fullPage: true });
+          await tall(run, page, `${String(width)}-${look.name}-zoom`);
           await page.locator('[data-flame-crumbs] button').first().click();
           // the exact sum
           await page.locator('[data-segment="added"]').click();
           await page.waitForSelector('[data-flame-whole]');
           await settled(page);
           expect(await fits()).toBe(0);
-          await run.shot(page, `${String(width)}-${look.name}-added`, { fullPage: true });
+          await tall(run, page, `${String(width)}-${look.name}-added`);
+          // the Sankey: a section that starts closed; open, it reads the exact sum
+          await page.locator('[data-fold="sankey"] [data-fold-toggle]').click();
+          await page.waitForSelector('[data-sankey]');
+          await settled(page);
+          expect(await fits()).toBe(0);
+          await tall(run, page, `${String(width)}-${look.name}-sankey`);
+          if (width < 560) {
+            await page.locator('[data-sankey] .fy-fl-modes button').nth(1).click();
+            await settled(page);
+            await tall(run, page, `${String(width)}-${look.name}-sankey-list`);
+          }
           expect(run.errors).toEqual([]);
         }));
 });

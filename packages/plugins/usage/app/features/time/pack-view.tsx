@@ -10,6 +10,7 @@ import {
   TimelineChart,
   type TimelineWindow,
   useDataView,
+  useFoldDrawn,
 } from '@ferretry/app/ui';
 import { useCallback, useMemo, useState } from 'react';
 import type { TimeKind, TimePack } from '../../../contract/index.ts';
@@ -18,6 +19,8 @@ import { usdText } from '../context/format.ts';
 import type { UsageClient } from '../../shell.ts';
 import { FlameChart, type FlameView } from './flame-chart.tsx';
 import { FlameFilters } from './flame-filters.tsx';
+import { SankeySection, TIME_FOLD_PAGE } from './sankey-section.tsx';
+import { packInputs } from './sankey-model.ts';
 import { buildPackAddedUp, commandsPresent, type Filters } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import {
@@ -162,7 +165,14 @@ export function PackView({
   const [how, setHow] = useState<'lanes' | 'added'>('lanes');
   const [zoomId, setZoomId] = useState<string | undefined>(undefined);
   // Each lane's exact sum is the biggest part of the answer: asked for only while "Added up" is chosen.
-  const { read, reload } = usePackAnalysis(client, subject, shown, pollMs, unit === 'time' && how === 'added');
+  const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'pack-sankey');
+  const { read, reload } = usePackAnalysis(
+    client,
+    subject,
+    shown,
+    pollMs,
+    unit === 'time' && (how === 'added' || sankeyDrawn),
+  );
   const pack = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const cool = useDataView() === 'cool';
   const { zone } = useInsightsTimeZone();
@@ -331,6 +341,16 @@ export function PackView({
         <Section title="Who handed what to whom">
           <Handoffs clock={offset => clock(offset)} pack={pack} />
         </Section>
+      ) : null}
+      {unit === 'time' ? (
+        <SankeySection
+          id="pack-sankey"
+          inputs={pack.lanes.every(lane => lane.breakdown !== undefined) ? packInputs(pack.lanes) : undefined}
+          left={left}
+          scope="Covers the whole time, not the part you zoomed to. Ferrets run side by side, so this is ferret time, longer than the clock."
+          summary={`${String(pack.lanes.length)} ferrets, side by side`}
+          title="Where the pack's time flows"
+        />
       ) : null}
       <Section title="As a table">
         <PackTable open={open} pack={pack} />

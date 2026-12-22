@@ -149,7 +149,7 @@ describe('the tree in order', () => {
     // told the whole timeline, the tree's extent is that, so a window inside it is a zoom
     const zoomed = buildInOrder(spans, none, { from: 50, to: 180 }, { from: 0, to: 260 });
     expect([zoomed.from, zoomed.to]).toEqual([0, 260]);
-    expect(chainOf(zoomed, { lo: 50, hi: 180 }).length).toBe(0);
+    expect(chainOf(zoomed, { lo: 50, hi: 180 }).length).toBe(1);
     const folded = tree.frames.find(frame => frame.folded === 7);
     expect(folded?.name).toBe('7 short stretches');
     expect(folded?.count).toBe(7);

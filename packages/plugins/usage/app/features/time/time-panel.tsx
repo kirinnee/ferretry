@@ -6,7 +6,15 @@
  *
  * Every state has a sentence: reading, partial, unreadable, no events yet, refused. Nothing is drawn for a number that is not known.
  */
-import { DataViewSwitch, isWhole, SegmentedChoice, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
+import {
+  DataViewSwitch,
+  FoldPage,
+  isWhole,
+  SegmentedChoice,
+  type TimelineWindow,
+  useFoldDrawn,
+  windowOnBar,
+} from '@ferretry/app/ui';
 import { useFerretWorkspace } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CallRow, TimeAnalysis, TimeSpan, TimeTurn } from '../../../contract/index.ts';
@@ -32,6 +40,7 @@ import {
 } from './time-model.ts';
 import { covers, TimeTimeline } from './time-timeline.tsx';
 import { notCountedLine } from './left-out.ts';
+import { SankeySection, TIME_FOLD_PAGE } from './sankey-section.tsx';
 import { type FlameMode, type Filters, startFilters } from './flame-model.ts';
 import { useTimeAnalysis, useWindowRead } from './use-time.ts';
 import { WhereItWent } from './where-it-went.tsx';
@@ -72,6 +81,8 @@ export function TimePanel({
   // How the time is drawn and what is ticked off; the same for the flame chart and the Sankey.
   const [mode, setMode] = useState<FlameMode>('order');
   const [left, setLeft] = useState<Filters>(startFilters);
+  // The Sankey is a section that starts closed: the exact sum is asked for only while it is open.
+  const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'sankey');
   // A ferret of the pack whose own Time was opened from a lane's name; the pack stays the subject's.
   const [focus, setFocus] = useState<{ readonly ferret: string; readonly name: string } | undefined>(undefined);
   const [helpers, setHelpers] = useState(0);
@@ -83,7 +94,7 @@ export function TimePanel({
     shown && scope === 'self',
     pollMs,
     // The exact sum is the biggest part of an answer: asked for only while the page draws it.
-    mode === 'added',
+    mode === 'added' || sankeyDrawn,
   );
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const { zone } = useInsightsTimeZone();
@@ -192,153 +203,176 @@ export function TimePanel({
   const busy = read.kind === 'loading';
 
   return (
-    <div className="tm" data-time-panel="" ref={ref}>
-      {subject !== undefined ? (
-        <div className="tm-vt">
-          <SegmentedChoice
-            label="Scope"
-            layout="fit"
-            onChange={choosePack}
-            options={helpers > 0 ? SCOPES : SCOPES.filter(option => option.value !== 'pack')}
-            size="sm"
-            value={scope}
-          />
-          {focus === undefined ? null : (
-            <span className="tm-mut" data-time-focus="">
-              Time of {focus.name}.{' '}
-              <button className="tm-link" onClick={() => choosePack('pack')} type="button">
-                Back to the pack
-              </button>
-            </span>
-          )}
-        </div>
-      ) : null}
-      {scope === 'calls' ? null : (
-        <div className="tm-vt">
-          {/* Token cost of a pack is one picture: Cool changes nothing there, so the choice is not offered. */}
-          {scope === 'pack' && unit === 'cost' ? null : (
-            <span className="tm-view">
-              <DataViewSwitch />
-            </span>
-          )}
-          <SegmentedChoice
-            label="What to show"
-            layout="fit"
-            onChange={changeUnit}
-            options={UNITS}
-            size="sm"
-            value={unit}
-          />
-          {scope === 'self' && busy && analysis !== undefined ? <span className="tm-mut">reading…</span> : null}
-          {scope === 'self' && read.kind === 'ready' && read.since !== undefined ? (
-            <span className="tm-mut" data-time-stale="">
-              Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
-            </span>
-          ) : null}
-        </div>
-      )}
-      {scope === 'calls' && subject !== undefined ? (
-        <CallsView
-          client={client}
-          onShow={showCall}
-          onWaits={() => choosePack('self')}
-          shown={shown}
-          subject={subject}
-          {...(openContext === undefined ? {} : { openContext })}
-          {...(pollMs === undefined ? {} : { pollMs })}
-        />
-      ) : scope === 'pack' && subject !== undefined ? (
-        <PackView
-          client={client}
-          open={openFerret}
-          shown={shown}
-          subject={subject}
-          left={left}
-          onLeft={setLeft}
-          unit={unit}
-          {...(pollMs === undefined ? {} : { pollMs })}
-        />
-      ) : read.kind === 'refused' ? (
-        <div className="tm-refused" role="alert">
-          <p>{read.why}</p>
-          <button className="tm-btn" onClick={reload} type="button">
-            Try again
-          </button>
-        </div>
-      ) : analysis === undefined || headline === undefined ? (
-        <p className="tm-cap" role="status">
-          Reading the transcript…
-        </p>
-      ) : sentence !== undefined ? (
-        <p className="tm-cap" data-time-state="">
-          {sentence}
-        </p>
-      ) : (
-        <>
-          {/* Only a timeline whose end was not read says so here; a cut price speaks at the cost, a cut turn list at the list. */}
-          {analysis.cut.includes('time') ? (
-            <p className="tm-warn" data-time-state="">
-              Only the first {formatDuration(analysis.wallMs)} were read. The rest is not counted yet.
-              {analysis.note === undefined ? null : <span className="tm-block">{analysis.note}</span>}
-            </p>
-          ) : null}
-          <p className="tm-say" data-time-say="">
-            {headline.say}
-          </p>
-          {headline.sub === '' ? null : <p className="tm-sub">{headline.sub}</p>}
-          {unit === 'cost' && analysis.cut.includes('cost') && analysis.cost.usdMicros > 0 ? (
-            <p className="tm-warn" data-time-state="">
-              {analysis.cost.why ?? 'This price covers only part of the ferret, so the real cost is higher.'}
-            </p>
-          ) : null}
-          {notCounted === undefined ? null : (
-            <p className="tm-cap" data-time-not-counted="">
-              {notCounted}
-            </p>
-          )}
-          <Section title="Where it went">
-            <WhereItWent
-              elsewhere={backgroundFailures(analysis, rows, left.kinds)}
-              chosen={chosen}
-              onChoose={setChosen}
-              rows={rows}
-              spell={unit === 'time' ? formatDuration : usdText}
-              total={unit === 'time' ? wall : analysis.cost.usdMicros}
+    <FoldPage page={TIME_FOLD_PAGE}>
+      <div className="tm" data-time-panel="" ref={ref}>
+        {subject !== undefined ? (
+          <div className="tm-vt">
+            <SegmentedChoice
+              label="Scope"
+              layout="fit"
+              onChange={choosePack}
+              options={helpers > 0 ? SCOPES : SCOPES.filter(option => option.value !== 'pack')}
+              size="sm"
+              value={scope}
             />
-          </Section>
-          <Section title="Timeline">
-            <div ref={chart}>
-              <TimeTimeline
-                analysis={analysis}
-                dimGroup={chosen}
-                onWindow={onWindow}
-                left={left}
-                mode={mode}
-                onLeft={setLeft}
-                onMode={setMode}
-                partial={analysis.cut.includes('time')}
-                picture={picture ?? analysis}
-                reveal={reveal}
-                unit={unit}
-                window={window}
-                zone={zone}
-              />
-            </div>
-          </Section>
-          <Section title={unit === 'time' ? 'Longest waits' : 'Dearest turns'}>
-            {unit === 'time' ? (
-              <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />
-            ) : (
-              <>
-                <DearestTurns clock={offset => clockAt(offset)} onShow={showTurn} turns={dearestTurns(analysis, 10)} />
-                {analysis.cut.includes('turns') ? (
-                  <p className="tm-cap">From the newest {analysis.turns.length} turns.</p>
-                ) : null}
-              </>
+            {focus === undefined ? null : (
+              <span className="tm-mut" data-time-focus="">
+                Time of {focus.name}.{' '}
+                <button className="tm-link" onClick={() => choosePack('pack')} type="button">
+                  Back to the pack
+                </button>
+              </span>
             )}
-          </Section>
-        </>
-      )}
-    </div>
+          </div>
+        ) : null}
+        {scope === 'calls' ? null : (
+          <div className="tm-vt">
+            {/* Token cost of a pack is one picture: Cool changes nothing there, so the choice is not offered. */}
+            {scope === 'pack' && unit === 'cost' ? null : (
+              <span className="tm-view">
+                <DataViewSwitch />
+              </span>
+            )}
+            <SegmentedChoice
+              label="What to show"
+              layout="fit"
+              onChange={changeUnit}
+              options={UNITS}
+              size="sm"
+              value={unit}
+            />
+            {scope === 'self' && busy && analysis !== undefined ? <span className="tm-mut">reading…</span> : null}
+            {scope === 'self' && read.kind === 'ready' && read.since !== undefined ? (
+              <span className="tm-mut" data-time-stale="">
+                Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+              </span>
+            ) : null}
+          </div>
+        )}
+        {scope === 'calls' && subject !== undefined ? (
+          <CallsView
+            client={client}
+            onShow={showCall}
+            onWaits={() => choosePack('self')}
+            shown={shown}
+            subject={subject}
+            {...(openContext === undefined ? {} : { openContext })}
+            {...(pollMs === undefined ? {} : { pollMs })}
+          />
+        ) : scope === 'pack' && subject !== undefined ? (
+          <PackView
+            client={client}
+            open={openFerret}
+            shown={shown}
+            subject={subject}
+            left={left}
+            onLeft={setLeft}
+            unit={unit}
+            {...(pollMs === undefined ? {} : { pollMs })}
+          />
+        ) : read.kind === 'refused' ? (
+          <div className="tm-refused" role="alert">
+            <p>{read.why}</p>
+            <button className="tm-btn" onClick={reload} type="button">
+              Try again
+            </button>
+          </div>
+        ) : analysis === undefined || headline === undefined ? (
+          <p className="tm-cap" role="status">
+            Reading the transcript…
+          </p>
+        ) : sentence !== undefined ? (
+          <p className="tm-cap" data-time-state="">
+            {sentence}
+          </p>
+        ) : (
+          <>
+            {/* Only a timeline whose end was not read says so here; a cut price speaks at the cost, a cut turn list at the list. */}
+            {analysis.cut.includes('time') ? (
+              <p className="tm-warn" data-time-state="">
+                Only the first {formatDuration(analysis.wallMs)} were read. The rest is not counted yet.
+                {analysis.note === undefined ? null : <span className="tm-block">{analysis.note}</span>}
+              </p>
+            ) : null}
+            <p className="tm-say" data-time-say="">
+              {headline.say}
+            </p>
+            {headline.sub === '' ? null : <p className="tm-sub">{headline.sub}</p>}
+            {unit === 'cost' && analysis.cut.includes('cost') && analysis.cost.usdMicros > 0 ? (
+              <p className="tm-warn" data-time-state="">
+                {analysis.cost.why ?? 'This price covers only part of the ferret, so the real cost is higher.'}
+              </p>
+            ) : null}
+            {notCounted === undefined ? null : (
+              <p className="tm-cap" data-time-not-counted="">
+                {notCounted}
+              </p>
+            )}
+            <Section title="Where it went">
+              <WhereItWent
+                elsewhere={backgroundFailures(analysis, rows, left.kinds)}
+                chosen={chosen}
+                onChoose={setChosen}
+                rows={rows}
+                spell={unit === 'time' ? formatDuration : usdText}
+                total={unit === 'time' ? wall : analysis.cost.usdMicros}
+              />
+            </Section>
+            <Section title="Timeline">
+              <div ref={chart}>
+                <TimeTimeline
+                  analysis={analysis}
+                  dimGroup={chosen}
+                  onWindow={onWindow}
+                  left={left}
+                  mode={mode}
+                  onLeft={setLeft}
+                  onMode={setMode}
+                  partial={analysis.cut.includes('time')}
+                  picture={picture ?? analysis}
+                  reveal={reveal}
+                  unit={unit}
+                  window={window}
+                  zone={zone}
+                />
+              </div>
+            </Section>
+            {unit === 'time' ? (
+              <SankeySection
+                id="sankey"
+                inputs={
+                  analysis.breakdown === undefined
+                    ? undefined
+                    : [{ ferret: undefined, name: 'This ferret', rows: analysis.breakdown }]
+                }
+                left={left}
+                scope="Covers the whole time, not the part you zoomed to."
+                summary={rows
+                  .slice(0, 2)
+                  .map(row => `${row.word} ${String(row.share)}%`)
+                  .join(', ')}
+                title="Where the time flows"
+              />
+            ) : null}
+            <Section title={unit === 'time' ? 'Longest waits' : 'Dearest turns'}>
+              {unit === 'time' ? (
+                <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />
+              ) : (
+                <>
+                  <DearestTurns
+                    clock={offset => clockAt(offset)}
+                    onShow={showTurn}
+                    turns={dearestTurns(analysis, 10)}
+                  />
+                  {analysis.cut.includes('turns') ? (
+                    <p className="tm-cap">From the newest {analysis.turns.length} turns.</p>
+                  ) : null}
+                </>
+              )}
+            </Section>
+          </>
+        )}
+      </div>
+    </FoldPage>
   );
 }
