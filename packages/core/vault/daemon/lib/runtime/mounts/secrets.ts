@@ -107,6 +107,7 @@ const CLONE_STATUS: Readonly<Record<SecretCloneRefusal, number>> = {
   accounts_unavailable: 409,
   accounts_refused: 400,
   unknown_account: 404,
+  copy_incomplete: 500,
 };
 
 /** Re-raises a domain failure as its HTTP answer, and anything else as itself so a genuine bug is still a 500. */

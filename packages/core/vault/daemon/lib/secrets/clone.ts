@@ -46,7 +46,7 @@ import {
   publicKeyMatchesDaemonId,
   X25519_PUBLIC_KEY_BYTES,
 } from '@ferretry/std/sealing';
-import { UnknownSecretError } from './types.ts';
+import { SecretStoreError, UnknownSecretError } from './types.ts';
 import { lookupFor } from './resolve.ts';
 import type { SecretDirectory, SecretVault } from './vault.ts';
 import {
@@ -241,6 +241,10 @@ export interface CloneAuditRecord {
   readonly accountsSkipped?: number;
   /** Import only: the accounts' seeds travelled with them. */
   readonly seeds?: boolean;
+  /** Import only: the secrets that were NOT filed because the second write failed after the accounts were (by name). */
+  readonly secretsNotFiled?: readonly string[];
+  /** Import only: the copy stopped part-way: `accounts` are here and `secretsNotFiled` are not. */
+  readonly incomplete?: true;
 }
 export type CloneAudit = (record: CloneAuditRecord) => void;
 
@@ -348,10 +352,15 @@ export class SecretImportService {
     if (open.expiresAtMs <= nowMs)
       throw new SecretCloneError('offer_expired', 'this import timed out before the secrets arrived; open a new one');
     const { entries, accounts } = await this.#openBundle(open, bundle);
-    // Both parts are OPEN and every check that can refuse has passed before anything is filed. The accounts part goes first: it is
-    // the larger, all-or-nothing change, so a refusal there leaves the secrets unfiled too.
+    // Both parts are OPEN. The accounts part goes first: it is the larger, all-or-nothing change, so a refusal there leaves the
+    // secrets unfiled too. BEFORE it, the secrets are checked to fit, so the one refusal a copy can still meet afterwards is a
+    // store that fails on its own (and that is said exactly, `#fileSecretsAfter`).
+    if (accounts !== undefined) await this.#checkRoom(entries);
     const filed = accounts === undefined ? undefined : await this.#fileAccounts(accounts);
-    const result = await this.#file(importId, bundle.sourceDaemonId, entries);
+    const result =
+      filed === undefined
+        ? await this.#file(importId, bundle.sourceDaemonId, entries)
+        : await this.#fileSecretsAfter(importId, bundle.sourceDaemonId, entries, filed);
     this.deps.audit?.({
       direction: 'import',
       importId,
@@ -366,6 +375,51 @@ export class SecretImportService {
           }),
     });
     return filed === undefined ? result : { ...result, accounts: filed.filed };
+  }
+
+  /** Every secret fits, or nothing is filed at all. */
+  async #checkRoom(entries: readonly [CloneableSecretName, string][]): Promise<void> {
+    try {
+      await this.deps.directory.roomFor(entries.map(([name]) => name));
+    } catch (error) {
+      if (error instanceof SecretStoreError)
+        throw new SecretStoreError(error.failure, `${error.message}; nothing was copied`);
+      throw error;
+    }
+  }
+
+  /**
+   * The secrets' write AFTER the accounts were filed. If it still fails the accounts are on this machine and the import is spent, so
+   * the failure is answered (and recorded, as the import's one record) with exactly what was filed and what was not, by name,
+   * and what to do next. It is never reported as a plain failure.
+   */
+  async #fileSecretsAfter(
+    importId: SecretImportId,
+    sourceDaemonId: DaemonId,
+    entries: readonly [CloneableSecretName, string][],
+    filed: { readonly filed: CloneAccountsFiled; readonly ask: SecretCloneAccountsAsk },
+  ): Promise<SecretImportResult> {
+    try {
+      return await this.#file(importId, sourceDaemonId, entries);
+    } catch (error) {
+      if (!(error instanceof SecretStoreError)) throw error;
+      const notFiled = entries.map(([name]) => name);
+      this.deps.audit?.({
+        direction: 'import',
+        importId,
+        peer: sourceDaemonId,
+        secrets: 0,
+        accounts: filed.filed.imported,
+        accountsSkipped: filed.filed.skipped.length,
+        seeds: filed.ask.seeds,
+        secretsNotFiled: notFiled,
+        incomplete: true,
+      });
+      throw new SecretCloneError(
+        'copy_incomplete',
+        `This copy stopped part-way (${error.message}). These accounts were filed on this machine: ${filed.filed.imported.join(', ') || 'none'}. These secrets were not: ${notFiled.join(', ') || 'none'}. This import is spent: open a new import for those secrets alone to copy them; the accounts need not be copied again.`,
+      );
+    }
   }
 
   /** Files the opened accounts part through Accounts' hook; its answer is parsed, so only handles and the one reason come back. */

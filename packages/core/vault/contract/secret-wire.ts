@@ -269,6 +269,8 @@ export const SECRET_CLONE_REFUSALS = [
   /** Accounts said no to the part, in its own sentence (a handle that does not match, a part that does not read). */
   'accounts_refused',
   'unknown_account',
+  /** The accounts were filed and the secrets then could not be: the import is spent and the answer says exactly what is and is not here. */
+  'copy_incomplete',
 ] as const;
 export const SecretCloneRefusalSchema = z.enum(SECRET_CLONE_REFUSALS);
 export type SecretCloneRefusal = z.infer<typeof SecretCloneRefusalSchema>;

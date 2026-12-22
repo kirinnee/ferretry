@@ -283,13 +283,14 @@ export default implementDaemon(manifest, {
     const auditClone: CloneAudit = record => {
       const event = auditKind(record.direction === 'export' ? 'secrets.used' : 'secrets.changed');
       const action = record.direction === 'export' ? 'clone-export' : 'clone-import';
+      const names = (list: readonly string[]): string => list.join(',').slice(0, 160) || 'none';
       const note = (subject: string, detail: Record<string, string | number | boolean>): void => {
         void ctx.needs.gate
           .audit({
             event,
             actor: { kind: 'host' },
             subject,
-            outcome: 'succeeded',
+            outcome: record.incomplete === true ? 'failed' : 'succeeded',
             detail: { action, importId: record.importId, ...detail },
           })
           .catch(() => undefined);
@@ -299,6 +300,14 @@ export default implementDaemon(manifest, {
         secrets: record.secrets,
         ...(record.accounts === undefined ? {} : { accounts: record.accounts.length, seeds: record.seeds === true }),
         ...(record.accountsSkipped === undefined ? {} : { accountsSkipped: record.accountsSkipped }),
+        // A copy that stopped part-way says so, with the handles that are here and the secrets that are not (a record's text is short).
+        ...(record.incomplete === true
+          ? {
+              incomplete: true,
+              accountsFiled: names(record.accounts ?? []),
+              secretsNotFiled: names(record.secretsNotFiled ?? []),
+            }
+          : {}),
       });
       for (const id of record.accounts ?? []) note(id, { account: true });
     };
