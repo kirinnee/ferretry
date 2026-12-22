@@ -25,16 +25,17 @@ describe.skipIf(process.platform !== 'linux')('Linux', () => {
     close: { args: [FFIType.i32], returns: FFIType.i32 },
   }).symbols;
   /** The real calls, except that `fcntl` answers as the test says for one command. */
-  const lying = (command: number, answer: number) => ({
-    socket: real.socket,
-    bind: real.bind,
-    listen: real.listen,
-    accept: real.accept,
-    getsockopt: real.getsockopt,
-    close: real.close,
-    fcntl: (fd: number, asked: number, argument: number): number =>
-      asked === command ? answer : real.fcntl(fd, asked, argument),
-  });
+  const lying = (command: number, answer: number): Parameters<typeof listenPeerSocket>[1] =>
+    ({
+      socket: real.socket,
+      bind: real.bind,
+      listen: real.listen,
+      accept: real.accept,
+      getsockopt: real.getsockopt,
+      close: real.close,
+      fcntl: (fd: number, asked: number, argument: number): number =>
+        asked === command ? answer : real.fcntl(fd, asked, argument),
+    }) as unknown as Parameters<typeof listenPeerSocket>[1];
 
   test('a socket that is not close-on-exec, or that would block, is refused and leaves no file behind', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fy-ps-'));
