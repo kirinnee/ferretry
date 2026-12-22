@@ -5,7 +5,12 @@ import {
   jsonResponse,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
-import { type FerretId, type FerretSignalKind, FerretSignalRequestSchema } from '../../../../contract/index.ts';
+import {
+  CONVERSATION_SEEN_KIND,
+  type FerretId,
+  type FerretSignalKind,
+  FerretSignalRequestSchema,
+} from '../../../../contract/index.ts';
 import { parseBody } from '../../http/body.ts';
 
 /**
@@ -17,8 +22,10 @@ import { parseBody } from '../../http/body.ts';
  * - WHICH ferret comes only from the credential (`ferretOf`). The path names none and the body is strict, so a body
  *   that names a ferret is refused whole, never read past. A person's call (no ferret behind it) is refused: a person
  *   speaks for a ferret through `fy signal`, which asks the ferret's helpers' rule.
- * - It is a FACT the harness reported, a kind word and nothing more: no transcript, no command text.
- * - One ferret may report only so often ({@link HookSignalDeps.admit}); over it the answer is `429` and nothing is told.
+ * - It is a FACT the harness reported, a kind word and nothing more: no transcript, no command text. The one extra is
+ *   the harness's own conversation id, on a `conversation-seen` report alone (`FerretSignalRequestSchema`).
+ * - One ferret may report only so often ({@link HookSignalDeps.admit}), a `conversation-seen` report counting in its own
+ *   window; over it the answer is `429` and nothing is told.
  * - A ferret the registry does not hold is `404`.
  *
  * The answer carries nothing the hook reads: the script never waits for it.
@@ -28,10 +35,12 @@ export interface HookSignalDeps {
   readonly ferretOf: (call: CallContext) => FerretId | undefined;
   /** Whether the daemon holds this ferret. */
   readonly knows: (ferret: FerretId) => boolean;
-  /** Whether this ferret's report is inside its rate limit (counts it when it is). */
-  readonly admit: (ferret: FerretId) => boolean;
+  /** Whether this ferret's report is inside its rate limit (counts it when it is; a conversation report has a window of its own). */
+  readonly admit: (ferret: FerretId, conversationReport: boolean) => boolean;
   /** Tells whoever listens (the `ferret.signal` hook). */
   readonly report: (ferret: FerretId, kind: FerretSignalKind) => void;
+  /** The conversation id the ferret's harness says it is in now: judged by Ferrets, told to no hook. */
+  readonly conversation: (ferret: FerretId, conversation: string) => void;
 }
 
 /** The answer to a report taken in: nothing the hook script needs to read. */
@@ -41,11 +50,13 @@ async function hookSignal(deps: HookSignalDeps, call: CallContext): Promise<ApiR
   const ferret = deps.ferretOf(call);
   if (ferret === undefined)
     throw new ApiError(403, 'only a ferret reports its own harness hook events', 'not_a_ferret');
-  if (!deps.admit(ferret))
-    throw new ApiError(429, 'this ferret’s hooks are reporting too often; try again in a minute', 'hook_rate_limited');
   const request = await parseBody(call.request, FerretSignalRequestSchema);
+  if (!deps.admit(ferret, request.kind === CONVERSATION_SEEN_KIND))
+    throw new ApiError(429, 'this ferret’s hooks are reporting too often; try again in a minute', 'hook_rate_limited');
   if (!deps.knows(ferret)) throw new ApiError(404, 'the daemon holds no such ferret', 'not-found');
-  deps.report(ferret, request.kind);
+  if (request.kind === CONVERSATION_SEEN_KIND) {
+    if (request.conversation !== undefined) deps.conversation(ferret, request.conversation);
+  } else deps.report(ferret, request.kind);
   return jsonResponse(TAKEN, 202);
 }
 

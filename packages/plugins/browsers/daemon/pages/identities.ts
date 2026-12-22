@@ -276,9 +276,15 @@ export class IdentityBrowsers implements BrowserSubsystem {
     await this.pageService(sessionId, key).closePage(sessionId, key, guard);
   }
 
-  async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
-    for (const service of [...this.services.values()]) await service.releaseSession(sessionId, guard);
-    this.last.delete(sessionId);
+  async releaseSession(
+    sessionId: string,
+    guard?: BrowserPageGuard,
+    keep?: (pageId: string) => Promise<boolean>,
+  ): Promise<number> {
+    let kept = 0;
+    for (const service of [...this.services.values()]) kept += await service.releaseSession(sessionId, guard, keep);
+    if (kept === 0) this.last.delete(sessionId);
+    return kept;
   }
 
   async closeAll(): Promise<void> {

@@ -6,6 +6,11 @@
  * Nothing is cached at module scope, because an account belongs to a machine. Every answer is parsed by its schema, as
  * today's `request(path, schema)` did.
  */
+import {
+  type DockerSignInView,
+  DockerSignInViewSchema,
+  PutDockerSignInRequestSchema,
+} from '../../../contract/docker-sign-in.ts';
 import { type GitAccountsView, GitAccountsViewSchema } from '../../../contract/git-view.ts';
 import { AccountsHealthSchema, type AccountsHealth } from '../../../contract/routes/health.ts';
 import { z } from 'zod';
@@ -283,6 +288,18 @@ export async function putAccountDefault(
 /** Every account's switch in effect (W1-10), by handle: the owner's entry, else the upgrade reading. */
 export async function readAccountSwitches(client: AccountsClient): Promise<AccountSwitchesView> {
   return await ask(client, 'GET /v1/accounts/switches', AccountSwitchesViewSchema);
+}
+
+/** Docker sign-in: whether it is on, and whether this machine can have it on at all. */
+export async function readDockerSignIn(client: AccountsClient): Promise<DockerSignInView> {
+  return await ask(client, 'GET /v1/accounts/docker-sign-in', DockerSignInViewSchema);
+}
+
+/** Turns docker sign-in on or off. Off is written at once; on waits for the owner (`held_for_owner`) and is refused off Linux. */
+export async function putDockerSignIn(client: AccountsClient, enabled: boolean): Promise<DockerSignInView> {
+  return await ask(client, 'PUT /v1/accounts/docker-sign-in', DockerSignInViewSchema, {
+    body: PutDockerSignInRequestSchema.parse({ enabled }),
+  });
 }
 
 /** Turns "codes made here" off for an account on Use automatically: it only takes away, so no passkey (W1-19). */
