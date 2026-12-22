@@ -86,7 +86,14 @@ fail() {
 }
 
 workflows=(.github/workflows/*.yaml)
-json() { yq -o=json '.' "$1"; }
+json_dir="$(mktemp -d)"
+trap 'rm -rf "${json_dir}"' EXIT
+# Each workflow is converted once per run, not once per question (the gate asks about 140).
+json() {
+  local converted="${json_dir}/${1//\//_}"
+  [[ -f ${converted} ]] || { yq -o=json '.' "$1" >"${converted}.part" && mv "${converted}.part" "${converted}"; } || return 1
+  cat "${converted}"
+}
 
 # `on` as JSON; YAML 1.1 reads a bare `on` key as the boolean true, which yq keeps as "on".
 triggers() { json "$1" | jq -c '.on // .["true"] // {}'; }
