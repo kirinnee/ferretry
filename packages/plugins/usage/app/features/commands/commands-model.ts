@@ -1,0 +1,218 @@
+/**
+ * WHAT EACH KIND OF COMMAND COST, in words and in rows: pure and total. The Context page (one ferret or a pack) and Insights (a
+ * period, several machines) both hand a `CommandCost` here and draw what comes back, so the two never say it two ways.
+ *
+ * Dollars are the cost of a command's OUTPUT as input: once when it first arrived, again on every later request that still
+ * carried it. All of it is estimated (`~`); runs, failures and times are measured. A kind that could not be priced is "unpriced",
+ * never $0, and a figure with an unpriced request or a cut transcript behind it is "at least".
+ */
+import { type CommandCost, type CommandGroup, type CommandGroupRow, commandGroupUsd } from '../../../contract/index.ts';
+import { tokensText, usdText } from '../context/format.ts';
+
+/** The words for each group; the contract carries only the fixed ids. */
+export const GROUP_LABELS: Readonly<Record<CommandGroup, string>> = {
+  test: 'Tests',
+  typecheck: 'Type checks',
+  lint: 'Lint and format',
+  build: 'Builds',
+  install: 'Installs',
+  git: 'Git',
+  search: 'Searching',
+  read: 'Reading files',
+  ci: 'Waiting for CI',
+  sleep: 'Waiting in a sleep',
+  ferret: 'Waiting for another ferret',
+  'other-command': 'Other commands',
+  tool: 'Other tools',
+  mcp: 'MCP tools',
+};
+
+/** Labels that read as one thing: "Git costs", "Tests cost". */
+const SINGULAR: ReadonlySet<CommandGroup> = new Set(['lint', 'git', 'search', 'ci', 'sleep', 'ferret']);
+
+/** The most slices a ring carries before the rest are one. */
+const RING_KINDS = 5;
+
+export const estimatedUsd = (micros: number): string => `~${usdText(micros)}`;
+
+/** `under 1 s`, `45 s`, `4 min 10 s`, `1 h 12 min`: the words the sentence uses. */
+export function durationWords(ms: number): string {
+  const seconds = Math.round(ms / 1_000);
+  if (seconds < 1) return 'under 1 s';
+  if (seconds < 60) return `${String(seconds)} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60)
+    return seconds % 60 === 0 ? `${String(minutes)} min` : `${String(minutes)} min ${String(seconds % 60)} s`;
+  return minutes % 60 === 0
+    ? `${String(minutes / 60)} h`
+    : `${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} min`;
+}
+
+const runsText = (runs: number): string => `${String(runs)} ${runs === 1 ? 'run' : 'runs'}`;
+
+/** A dollar figure that may be unknown (`micros: null`, unpriced) or a floor (`atLeast`). */
+export interface Money {
+  readonly micros: number | null;
+  readonly atLeast: boolean;
+}
+
+export interface CommandLine {
+  readonly group: CommandGroup;
+  readonly label: string;
+  readonly runs: number;
+  readonly failed: number;
+  readonly totalMs: number;
+  readonly endUnknown: number;
+  readonly outputTokens: number;
+  readonly first: Money;
+  readonly carried: Money;
+  readonly cost: Money;
+  /** Why a figure is unpriced or a floor. */
+  readonly why: string | undefined;
+}
+
+export interface CommandSheet {
+  readonly lines: readonly CommandLine[];
+  /** The input no command explains. */
+  readonly elseMicros: number;
+  readonly inputMicros: number;
+  /** The sentence for a cut or unpriced whole, or `null`. */
+  readonly partial: string | null;
+}
+
+const money = (micros: number | null, atLeast: boolean): Money => ({ micros, atLeast: micros !== null && atLeast });
+
+/** The rows as the page lists them: the contract's own order (dearest first), each with its floors named. */
+export function commandSheet(cost: CommandCost): CommandSheet {
+  const cut = cost.partial !== null;
+  return {
+    lines: cost.rows.map(row => {
+      const floor = cut || row.unpricedRequests > 0;
+      return {
+        group: row.group,
+        label: GROUP_LABELS[row.group],
+        runs: row.runs,
+        failed: row.failed,
+        totalMs: row.totalMs,
+        endUnknown: row.endUnknown,
+        outputTokens: row.outputTokens.tokens,
+        first: money(row.usdFirst, floor),
+        carried: money(row.usdCarried, floor),
+        cost: money(commandGroupUsd(row), floor),
+        why: row.why,
+      };
+    }),
+    elseMicros: cost.otherInputUsdMicros,
+    inputMicros: cost.inputUsdMicros,
+    partial: cost.partial?.why ?? null,
+  };
+}
+
+const isFloor = (cost: CommandCost, row: CommandGroupRow): boolean => cost.partial !== null || row.unpricedRequests > 0;
+
+const listed = (labels: readonly string[]): string =>
+  labels.length < 2 ? (labels[0] ?? '') : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1] ?? ''}`;
+
+/** `over 41 runs and 1 h 12 min`; says so when the end of a run was not recorded. */
+function overText(row: CommandGroupRow): string {
+  if (row.totalMs === 0 && row.endUnknown > 0)
+    return `over ${runsText(row.runs)} (no end recorded for ${String(row.endUnknown)})`;
+  return `over ${runsText(row.runs)} and ${durationWords(row.totalMs)}`;
+}
+
+/**
+ * THE ANSWER, one sentence: which kind cost the most, of how much input, over how many runs and how long. A tie names every
+ * kind that shares the top; a floor says "at least"; when nothing is priced it names what took the longest instead.
+ */
+export function commandSentence(cost: CommandCost): string {
+  const rows = cost.rows;
+  const priced = rows.flatMap(row => {
+    const usd = commandGroupUsd(row);
+    return usd === null ? [] : [{ row, usd }];
+  });
+  const top = Math.max(0, ...priced.map(entry => entry.usd));
+  if (top > 0) {
+    const leaders = priced.filter(entry => entry.usd === top);
+    const first = leaders[0]!;
+    const amount = `${isFloor(cost, first.row) ? 'at least ' : ''}${estimatedUsd(top)}`;
+    const input = cost.inputUsdMicros > 0 ? ` of ${estimatedUsd(cost.inputUsdMicros)} input` : '';
+    if (leaders.length > 1)
+      return `${listed(leaders.map(entry => GROUP_LABELS[entry.row.group]))} tie for the most: ${amount} each${input}.`;
+    const verb = SINGULAR.has(first.row.group) ? 'costs' : 'cost';
+    return `${GROUP_LABELS[first.row.group]} ${verb} the most: ${amount}${input}, ${overText(first.row)}.`;
+  }
+  const longest = rows.reduce<CommandGroupRow | undefined>(
+    (best, row) => (best === undefined || row.totalMs > best.totalMs ? row : best),
+    undefined,
+  );
+  if (longest === undefined) return 'No command was run in the transcripts read.';
+  const took = longest.totalMs === 0 ? 'no end was recorded' : `${durationWords(longest.totalMs)}`;
+  return `Nothing could be priced. ${GROUP_LABELS[longest.group]} took the longest: ${took} over ${runsText(longest.runs)}.`;
+}
+
+export interface CommandSlice {
+  readonly key: string;
+  readonly label: string;
+  readonly value: number;
+  readonly text: string;
+  readonly tone: string;
+}
+
+export type CommandChart =
+  | { readonly kind: 'donut'; readonly slices: readonly CommandSlice[]; readonly centre: number }
+  | { readonly kind: 'bars'; readonly why: string };
+
+const NEUTRAL_REST = 'var(--fg-soft)';
+const NEUTRAL_ELSE = 'var(--border-strong)';
+
+/**
+ * A ring only for parts of one whole that add up: the 5 dearest kinds, the rest as one, and what no command explains. A kind
+ * with no price, a floor or a cut figure means the parts are not a whole, so the answer is bars, with the reason in words.
+ */
+export function commandChart(cost: CommandCost, tone: (index: number) => string = () => ''): CommandChart {
+  const unpriced = cost.rows.filter(row => commandGroupUsd(row) === null);
+  const floors = cost.rows.filter(row => row.unpricedRequests > 0);
+  if (cost.partial !== null)
+    return {
+      kind: 'bars',
+      why: `Bars, not a ring: ${cost.partial.why} Every figure is at least what is shown, so the parts are not a whole.`,
+    };
+  if (unpriced.length > 0 || floors.length > 0) {
+    const named = listed(
+      [...unpriced, ...floors.filter(row => !unpriced.includes(row))].map(row => GROUP_LABELS[row.group]),
+    );
+    return {
+      kind: 'bars',
+      why: `Bars, not a ring: ${named} could not be fully priced, so the parts do not add up to the input.`,
+    };
+  }
+  if (cost.inputUsdMicros <= 0)
+    return { kind: 'bars', why: 'Bars, not a ring: no input was priced, so there is no whole.' };
+  const dearest = cost.rows.slice(0, RING_KINDS);
+  const rest = cost.rows.slice(RING_KINDS);
+  const slices: CommandSlice[] = dearest.map((row, index) => {
+    const value = commandGroupUsd(row) ?? 0;
+    return { key: row.group, label: GROUP_LABELS[row.group], value, text: estimatedUsd(value), tone: tone(index) };
+  });
+  if (rest.length > 0) {
+    const value = rest.reduce((sum, row) => sum + (commandGroupUsd(row) ?? 0), 0);
+    slices.push({
+      key: 'rest',
+      label: `Other kinds (${String(rest.length)})`,
+      value,
+      text: estimatedUsd(value),
+      tone: NEUTRAL_REST,
+    });
+  }
+  slices.push({
+    key: 'everything-else',
+    label: 'Everything else',
+    value: cost.otherInputUsdMicros,
+    text: estimatedUsd(cost.otherInputUsdMicros),
+    tone: NEUTRAL_ELSE,
+  });
+  return { kind: 'donut', slices, centre: cost.inputUsdMicros };
+}
+
+/** `~12.4k` for an output size. */
+export const outputText = (tokens: number): string => `~${tokensText(tokens)}`;
