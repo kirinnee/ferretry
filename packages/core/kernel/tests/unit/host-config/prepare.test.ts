@@ -1,6 +1,47 @@
 import { expect, test } from 'bun:test';
 import { configHarness, updatesDef } from './support.ts';
 
+test.each(['success', 'fingerprint-rejected', 'load-failed'] as const)(
+  'the first explicit reload after an effective write begins before fingerprint IO and always ends (%s)',
+  async mode => {
+    const h = configHarness();
+    await h.files.write('updates', updatesDef, undefined, 'limit: 5\n');
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const seen: string[] = [];
+    h.files.port('updates').prepare(updatesDef, {
+      begin: () => void seen.push('begin'),
+      change: () => void seen.push('change'),
+      end: () => void seen.push('end'),
+      unconfirmed: () => void seen.push('unconfirmed'),
+    });
+    const info = h.fs.info;
+    h.fs.info = async path => {
+      seen.push('info');
+      entered.resolve();
+      await release.promise;
+      if (mode === 'fingerprint-rejected') throw new Error('fingerprint unavailable');
+      return await info(path);
+    };
+    if (mode === 'load-failed') {
+      h.fs.seed(h.path('updates.yaml'), 'limit: 4\n');
+      h.fs.writeAtomic = async () => {
+        throw new Error('disk write failed');
+      };
+    }
+    const reload = h.files.reload().catch(() => undefined);
+    await entered.promise;
+    try {
+      expect(seen).toEqual(['begin', 'info']);
+    } finally {
+      release.resolve();
+      await reload;
+    }
+    expect(seen.filter(step => step !== 'info')).toEqual(['begin', 'end']);
+    expect(h.files.port('updates').file(updatesDef)?.limit).toBe(5);
+  },
+);
+
 test('prepare holds publication, starts before IO, and serializes two quick reloads', async () => {
   const h = configHarness();
   await h.files.write('updates', updatesDef, undefined, 'limit: 5\n');

@@ -147,6 +147,41 @@ async function world() {
   return { fs, clock, files, grants, def, effective: () => files.port('accounts').file(def) };
 }
 
+test.each(['unchanged', 'rejected', 'failed', 'fingerprint-rejected'] as const)(
+  'the first explicit reload after a write blocks grants during its boot fingerprint (%s)',
+  async mode => {
+    const w = await world();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const info = w.fs.info;
+    w.fs.info = async path => {
+      if (path === '/home/fy/config/accounts.yaml') {
+        entered.resolve();
+        await release.promise;
+        if (mode === 'fingerprint-rejected') throw new Error('fingerprint unavailable');
+      }
+      return await info(path);
+    };
+    if (mode === 'rejected') w.fs.seed('/home/fy/config/accounts.yaml', 'switches: [');
+    if (mode === 'failed') {
+      w.fs.seed('/home/fy/config/accounts.yaml', 'switches:\n  DEPLOY: never\n');
+      w.fs.writeAtomic = async () => {
+        throw new Error('disk write failed');
+      };
+    }
+    const reload = w.files.reload().catch(() => undefined);
+    await entered.promise;
+    try {
+      expect(await w.grants.need(need)).toMatchObject({ kind: 'unavailable' });
+    } finally {
+      release.resolve();
+      await reload;
+    }
+    expect(w.effective()).toMatchObject({ switches: { DEPLOY: 'ask-first' } });
+    expect(await w.grants.need(need)).toMatchObject({ kind: 'asked' });
+  },
+);
+
 test.each(['unchanged', 'rejected', 'failed'] as const)(
   'reload %s freezes grants before the first file read and releases them under the surviving policy',
   async mode => {
