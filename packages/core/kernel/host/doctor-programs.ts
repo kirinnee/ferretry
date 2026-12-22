@@ -1,5 +1,6 @@
 import type { DoctorFinding } from '../contract/kernel.ts';
 import { type CoreDumpState, readCoreDumpState } from './adapters/core-dumps.ts';
+import { readLinger } from './adapters/linger.ts';
 import { coreDumpLine } from './core-dump-line.ts';
 import type { DoctorLine } from './host.ts';
 
@@ -20,6 +21,8 @@ export interface ProgramFacts {
   readonly binary: string;
   /** What the kernel says about core dumps now (adapters/core-dumps.ts); absent: the real read of this process. */
   readonly coreDumps?: () => CoreDumpState;
+  /** Whether systemd keeps this user's services running after a logout (adapters/linger.ts); absent: the real read of this host. */
+  readonly linger?: () => Promise<boolean | undefined>;
 }
 
 type Requirement = NonNullable<DoctorFinding['requirement']>;
@@ -45,6 +48,43 @@ const notUsed = (name: string): DoctorLine => ({
   detail: 'not used on this operating system',
   fix: 'This service manager is not used on this operating system.',
 });
+
+/**
+ * Linux only: whether the daemon's user unit survives a logout and starts at boot. Off is a warning that names the one
+ * command (setup does not run it: it may ask for a password). A host that cannot say adds no worry.
+ */
+async function lingerLine(facts: ProgramFacts): Promise<DoctorLine> {
+  const base = { plugin: 'kernel', name: 'linger', requirement: 'capability' } as const;
+  if (facts.platform !== 'linux')
+    return {
+      ...base,
+      state: 'ok',
+      notApplicable: true,
+      detail: 'not used on this operating system',
+      fix: 'Only systemd hosts have a linger setting.',
+    };
+  const on = await (facts.linger ?? readLinger)();
+  if (on === undefined)
+    return {
+      ...base,
+      state: 'ok',
+      detail: 'could not be read on this host',
+      fix: 'Run `loginctl show-user $USER -p Linger` to see it.',
+    };
+  if (on)
+    return {
+      ...base,
+      state: 'ok',
+      detail: 'on: the service survives a logout and starts at boot',
+      fix: 'Nothing to do.',
+    };
+  return {
+    ...base,
+    state: 'warn',
+    detail: 'off',
+    fix: "Without linger, systemd normally stops the daemon's user service when you log out (unless logind is set to keep user services) and does not start it at boot. Run `loginctl enable-linger $USER` once.",
+  };
+}
 
 export async function hostProgramLines(facts: ProgramFacts): Promise<readonly DoctorLine[]> {
   const { binary } = facts;
@@ -104,6 +144,7 @@ export async function hostProgramLines(facts: ProgramFacts): Promise<readonly Do
       'optional',
       "The board's GitHub watcher cannot read PR state, link PRs or find releases; tasks keep their PR state unknown.",
     ),
+    await lingerLine(facts),
     coreDumpLine((facts.coreDumps ?? readCoreDumpState)()),
   ];
 }
