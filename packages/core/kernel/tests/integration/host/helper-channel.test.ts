@@ -1087,4 +1087,17 @@ describe('ROUND 3', () => {
     expect([...bytes].every(byte => byte === 0)).toBe(true);
     await run.got;
   });
+
+  test('an answer that arrives AFTER the limit is wiped and never written', async () => {
+    const bytes = new TextEncoder().encode(REPLY);
+    const r = await rig({ connectionMs: 400 }, async () => {
+      await Bun.sleep(900);
+      return bytes;
+    });
+    expect(await dockerWith(r).got).toBe('');
+    await eventually(() => bytes.every(byte => byte === 0), 4000);
+    expect([...bytes].every(byte => byte === 0)).toBe(true);
+    expect(r.answered).toEqual([SERVER]);
+    expect(r.refused).toEqual(['timeout']);
+  });
 });
