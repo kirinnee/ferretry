@@ -815,6 +815,8 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'fleet.configured',
     detail: { action: 'agent-control-save' },
   },
+  // A login's budget (or the time zone), saved one login at a time (Usage's route): told like the file write it replaces, no body.
+  { method: 'PATCH', path: '/v1/usage/budget', event: 'fleet.configured', detail: { action: 'budget-save' } },
   // Each rewrites models-guide.yaml, as an edit through the configuration routes would.
   { method: 'POST', path: '/v1/pack/routing/accept', event: 'fleet.configured', detail: { action: 'routing-accept' } },
   { method: 'POST', path: '/v1/pack/routing/undo', event: 'fleet.configured', detail: { action: 'routing-undo' } },

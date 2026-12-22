@@ -50,6 +50,7 @@ export function budgetSave(config: BudgetSaveConfig): (request: ApiRequest) => P
         'config_invalid',
       );
     }
+    const cameIntoEffect = outcome.kind === 'written' ? outcome.loosened : [];
     const after = config.fileState(USAGE_CONFIG);
     const waiting = after.state === 'held' ? after.sentences : [];
     const inEffect = config.file(USAGE_CONFIG);
@@ -59,8 +60,12 @@ export function budgetSave(config: BudgetSaveConfig): (request: ApiRequest) => P
       budgets: inEffect?.budgets ?? {},
       ...(inEffect?.timeZone === undefined ? {} : { timeZone: inEffect.timeZone }),
       waiting: [...waiting],
-      // What the person's word took out of a waiting change: its sentences that no longer wait.
-      replaced: before.state === 'held' ? before.sentences.filter(sentence => !waiting.includes(sentence)) : [],
+      // What the person's word TOOK OUT of a waiting change: its sentences that no longer wait, minus what came INTO effect with this
+      // very save (the person saved the same raise and the judge let it in: the writer names it in `loosened`). Never a value.
+      replaced:
+        before.state === 'held'
+          ? before.sentences.filter(sentence => !waiting.includes(sentence) && !cameIntoEffect.includes(sentence))
+          : [],
       problem: after.state === 'invalid',
     };
     return jsonResponse(answer);

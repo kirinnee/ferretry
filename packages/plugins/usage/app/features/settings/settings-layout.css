@@ -92,6 +92,11 @@
   [data-usage-stack] [data-setting-controls] > [aria-hidden='true'] {
     display: none;
   }
+  /* The row keeps 4px on the right for the (i) button's slot; stacked, that slot is dropped, so the control line ends where the
+     name, the hint and the texts above it end: the same panel padding on both sides. */
+  [data-usage-stack] > div {
+    padding-right: var(--pad-panel);
+  }
 }
 [data-usage-stack] [data-setting-controls] > :first-child {
   min-width: 0;

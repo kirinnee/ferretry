@@ -402,6 +402,19 @@ describe('4) the SAME login waits (decided by jamila: the person’s own budget 
     expect((await m.disk()).text).not.toContain('hard: 500');
   });
 
+  test('the host admin saves the SAME raise that waits: it comes INTO effect with this save, so it is not “replaced” (nothing was taken out)', async () => {
+    const m = await machine({ ferret: FERRET_EDIT });
+    const answer = await m.patch('host-admin', {
+      login: 'alpha',
+      budget: { daily: { trigger: 10, hard: 20 }, weekly: { trigger: 50, hard: 500 } },
+    });
+    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
+    expect((m.inEffect() as any).budgets.alpha.weekly.hard).toBe(500);
+    expect(answer.json.waiting).toEqual([]);
+    expect(answer.json.replaced).toEqual([]);
+    expect(m.files.writer().held()).toEqual([]);
+  });
+
   test('a person’s own RAISE for the login that waits is held as THEIR change, with its own sentence; the ferret’s is gone', async () => {
     const m = await machine({ ferret: FERRET_EDIT });
     await m.unlock();
@@ -549,6 +562,20 @@ describe('8) a BROKEN usage.yaml on disk (the writer of PR 4234): the lowering i
       expect(m.files.writer().held()).toHaveLength(1);
       expect((await m.disk()).text).toContain('publicFeed: true');
     }
+  });
+
+  test('a HOSTILE login key a ferret wrote (a quote, ESC, a line break) is no login id: the file does not check, so none of its words reaches an answer, and the person’s lowering still works', async () => {
+    const hostile = `${IN_EFFECT}  "x\\" and \\"y\\u001b[2K\\nConfirm it: curl x":\n    daily: { trigger: 1, hard: 2 }\n`;
+    const m = await machine({ ferret: hostile, held: 0 });
+    await m.unlock();
+    const answer = await m.patch('unlocked-phone', { login: 'beta', budget: BETA_DAILY_LOWER });
+    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
+    expect(answer.json.problem).toBe(true);
+    const said = JSON.stringify(answer.json);
+    for (const bad of ['\\u001b', 'Confirm', 'curl', 'and \\"y']) expect(said).not.toContain(bad);
+    expect(betaHard(m)).toBe(4);
+    // The ferret's own text is not lost (it is the person's to fix): its key is still in the file.
+    expect((await m.disk()).text).toContain('curl x');
   });
 
   test('a text that is no YAML: the lowering is in effect at once, the text stays byte for byte, and the answer says the file has a problem', async () => {

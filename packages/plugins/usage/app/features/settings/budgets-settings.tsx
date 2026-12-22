@@ -9,7 +9,7 @@
 
 import { Loading } from '@ferretry/app/ui';
 import { type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type BudgetsView, BudgetsViewSchema } from '../../../contract/index.ts';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
 import { BudgetEditor } from './budget-editor.tsx';
@@ -49,16 +49,25 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   useEffect(() => {
     let live = true;
     setState({ status: 'loading' });
+    newest.current += 1;
+    const mine = newest.current;
     void read().then(next => {
-      if (live) setState(next);
+      if (live && mine === newest.current) setState(next);
     });
     return () => {
       live = false;
     };
   }, [connection.daemonId, read]);
 
+  // Only the NEWEST read counts (two frames close together start two), and a read made in the background that fails never empties the
+  // panel: the editors stay, with what was typed in them, until a read succeeds. Only the first read may show "could not load".
+  const newest = useRef(0);
   const reload = useCallback(async (): Promise<void> => {
-    setState(await read());
+    newest.current += 1;
+    const mine = newest.current;
+    const next = await read();
+    if (mine !== newest.current) return;
+    setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
   }, [read]);
 
   return (

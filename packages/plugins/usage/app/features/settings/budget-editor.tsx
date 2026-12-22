@@ -33,7 +33,13 @@ import {
   REPLACES_WAITING_WORDS,
   waitingLimitWords,
 } from '../../lib/budget-model.ts';
-import { configErrorCode, confirmHeld, readConfigFile, reasonOf } from '../../lib/config-files-client.ts';
+import {
+  type ConfigFileView,
+  configErrorCode,
+  confirmHeld,
+  readConfigFile,
+  reasonOf,
+} from '../../lib/config-files-client.ts';
 import { readLoginBudget, readMachineTimeZone } from '../../lib/usage-file.ts';
 import { BudgetMeter } from './budget-meter.tsx';
 
@@ -206,37 +212,59 @@ export function BudgetEditor({
   const own = useRef(new Set<string>());
   // What waits on disk is read to SAY so; the fields start from what is in effect and a save never sends this text.
   // A value is "waiting" only when the file's state is `pending`, and the problem line shows only when it is `invalid`.
-  const readDisk = useCallback((): (() => void) => {
-    let stale = false;
-    readConfigFile(client, USAGE_FILE).then(
-      file => {
-        if (stale) return;
-        const waiting = file.state === 'pending';
-        const login = waiting ? readLoginBudget(file.text, credential.id) : undefined;
-        setDisk({
-          waiting,
-          invalid: file.state === 'invalid',
-          draft: waiting && login !== null ? limitsDraft(login) : null,
-          zone: waiting ? readMachineTimeZone(file.text) : undefined,
-        });
-      },
-      () => !stale && setDisk(null),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [client, credential.id]);
+  const applyDisk = useCallback(
+    (file: ConfigFileView): void => {
+      const waiting = file.state === 'pending';
+      const login = waiting ? readLoginBudget(file.text, credential.id) : undefined;
+      setDisk({
+        waiting,
+        invalid: file.state === 'invalid',
+        draft: waiting && login !== null ? limitsDraft(login) : null,
+        zone: waiting ? readMachineTimeZone(file.text) : undefined,
+      });
+    },
+    [credential.id],
+  );
+  // Only the NEWEST read counts (two frames close together start two); a read that fails keeps what the page already shows.
+  const newestRead = useRef(0);
+  const readFile = useCallback(
+    (then: (file: ConfigFileView) => void): (() => void) => {
+      newestRead.current += 1;
+      const mine = newestRead.current;
+      let stale = false;
+      readConfigFile(client, USAGE_FILE).then(
+        file => {
+          if (!stale && mine === newestRead.current) then(file);
+        },
+        () => undefined,
+      );
+      return () => {
+        stale = true;
+      };
+    },
+    [client],
+  );
+  const readDisk = useCallback((): (() => void) => readFile(applyDisk), [readFile, applyDisk]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `budget` is read nowhere inside, on purpose: when the machine's reads are made again (after a save) the disk is read again with them.
   useEffect(readDisk, [readDisk, budget]);
-  // The file moved somewhere else (another device, `fy`, a confirm, a hand edit): read what is in effect and what waits again and
-  // drop the notes of an old save. What this panel's own save wrote is not that. A draft the person typed stays theirs.
-  useConfigFileChanges(client, USAGE_FILE, etag => {
-    if (own.current.has(etag)) return;
+  // The file moved (this panel's own save, another device, `fy`, a confirm, a hand edit): ALWAYS read what is in effect and what waits
+  // again. A confirm does not change the text, so its frame carries the SAME etag as a held save of this panel: an etag alone proves
+  // nothing. The notes of the last save stay only while what is read still agrees with them (the same etag AND the file is still
+  // pending exactly when they say something waits); otherwise they and the Confirm button go. A draft the person typed stays theirs.
+  const notesNow = useRef<SaveNotes | null>(null);
+  notesNow.current = notes;
+  useConfigFileChanges(client, USAGE_FILE, () => {
     void onChanged();
-    readDisk();
-    setNotes(null);
-    setSave(previous => (previous.status === 'saving' ? previous : IDLE));
-    setConfirming('idle');
+    readFile(file => {
+      applyDisk(file);
+      const said = notesNow.current;
+      const agrees =
+        said !== null && own.current.has(file.etag) && (file.state === 'pending') === said.waiting.length > 0;
+      if (agrees) return;
+      setNotes(null);
+      setSave(previous => (previous.status === 'saving' ? previous : IDLE));
+      setConfirming('idle');
+    });
   });
   const inEffectDraft = budgetDraft(budget);
   /** The value waiting beside each field whose waiting value differs from the one in effect. */

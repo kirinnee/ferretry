@@ -72,6 +72,8 @@ const answer = (
 const applied = (etag: string, over: Record<string, unknown> = {}): unknown => answer('applied', etag, over);
 const held = (etag: string, ...waiting: string[]): unknown => answer('pending', etag, { waiting });
 
+type Promisable<T> = T | Promise<T>;
+
 interface Options {
   readonly standing?: readonly BudgetStanding[];
   readonly fileText?: string;
@@ -81,9 +83,9 @@ interface Options {
   readonly confirm?: unknown;
   readonly deviceTimeZone?: string;
   /** The version in effect, read every time (a test changes it between reads); `standing` is its first value. */
-  readonly standingNow?: () => readonly BudgetStanding[];
+  readonly standingNow?: () => readonly BudgetStanding[] | Promise<readonly BudgetStanding[]>;
   /** The file state the disk read answers, read every time. */
-  readonly fileNow?: () => { readonly text?: string; readonly state?: string };
+  readonly fileNow?: () => Promisable<{ readonly text?: string; readonly state?: string; readonly etag?: string }>;
 }
 
 /** The frames the kernel would send: `emit` calls every listener of `kernel.config-changed`. */
@@ -111,14 +113,14 @@ const open = async (options: Options = {}) => {
         sampleLogin('claude-work', { label: 'work' }),
       ],
     },
-    [STANDING]: () => ({ budgets: options.standingNow?.() ?? options.standing ?? DEFAULT_STANDING }),
-    [GET_FILE]: () => ({
+    [STANDING]: async () => ({ budgets: (await options.standingNow?.()) ?? options.standing ?? DEFAULT_STANDING }),
+    [GET_FILE]: async () => ({
       path: USAGE_FILE,
       exists: true,
       text: options.fileText ?? USAGE_TEXT,
       etag: 'etag-usage-1',
       ...(options.waitingFile === true ? { state: 'pending' } : {}),
-      ...(options.fileNow?.() ?? {}),
+      ...((await options.fileNow?.()) ?? {}),
     }),
     [PATCH]: options.patch ?? applied('etag-usage-2'),
     [CONFIRM]: options.confirm ?? { path: USAGE_FILE, confirmed: true },
@@ -571,8 +573,80 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 
+  it('a CONFIRM elsewhere sends a frame with the SAME etag as this panel’s own held save: the page reads again, shows the value in effect, no waiting mark, no Confirm', async () => {
+    let inEffect = DEFAULT_STANDING;
+    let file: { text?: string; state?: string; etag?: string } = {
+      text: USAGE_TEXT.replace('hard: 60', 'hard: 90'),
+      state: 'pending',
+      etag: 'etag-usage-2',
+    };
+    const { view, live } = await open({
+      patch: held('etag-usage-2', 'this login may spend more each day'),
+      standingNow: () => inEffect,
+      fileNow: () => file,
+    });
+    const c = view.container;
+    await type(input(c, 'dailyHard'), '90');
+    await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-save="pending"]')).not.toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-waiting="dailyHard"]')?.textContent).toBe('Waiting for you: $90');
+    expect(input(c, 'dailyHard').value).toBe('60');
+    // The phone confirms it: the text does not change, so the frame carries the same etag and the file is no longer pending.
+    inEffect = standing(
+      ['claude-personal', budget({ daily: period({ trigger: 40, hard: 90 }) })],
+      ['claude-work', WORK_BUDGET],
+      ['codex', CODEX_BUDGET],
+    );
+    file = { text: USAGE_TEXT.replace('hard: 60', 'hard: 90'), state: 'ok', etag: 'etag-usage-2' };
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'etag-usage-2' }));
+    await settle();
+    expect(input(c, 'dailyHard').value).toBe('90');
+    expect(editorOf(c).querySelector('[data-budget-waiting]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-save="pending"]')).toBeNull();
+    expect(() => button(c, 'Confirm')).toThrow();
+    await view.unmount();
+  });
+
+  it('the frame of this panel’s own HELD save, read again, still agrees: the waiting mark and the Confirm button stay', async () => {
+    const { view, live } = await open({
+      patch: held('etag-usage-2', 'this login may spend more each day'),
+      fileNow: () => ({ text: USAGE_TEXT.replace('hard: 60', 'hard: 90'), state: 'pending', etag: 'etag-usage-2' }),
+    });
+    const c = view.container;
+    await type(input(c, 'dailyHard'), '90');
+    await press(c, 'Save budget');
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'held', etag: 'etag-usage-2' }));
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-save="pending"]')).not.toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-waiting="dailyHard"]')?.textContent).toBe('Waiting for you: $90');
+    expect(button(c, 'Confirm')).toBeDefined();
+    await view.unmount();
+  });
+
+  it('the Confirm button lists EVERYTHING that waits and confirms exactly the etag of the answer it was drawn from', async () => {
+    const { view, client } = await open({
+      patch: held(
+        'etag-usage-2',
+        'login "claude-personal"’s daily hard limit in dollars goes up from 60 to 90',
+        'login "claude-work"’s weekly hard limit in dollars goes up from 120 to 500',
+      ),
+    });
+    const c = view.container;
+    await type(input(c, 'dailyHard'), '90');
+    await press(c, 'Save budget');
+    const said = editorOf(c).querySelector('[data-budget-save="pending"]')?.textContent ?? '';
+    expect(said).toContain('claude-personal');
+    expect(said).toContain('claude-work');
+    await press(c, 'Confirm');
+    expect(client.calls.filter(call => call.route === CONFIRM).map(call => call.body)).toEqual([
+      { path: USAGE_FILE, etag: 'etag-usage-2' },
+    ]);
+    await view.unmount();
+  });
+
   it('what this panel’s own save wrote is not “a change made elsewhere”: its notes stay', async () => {
     const { view, live } = await open({
+      fileNow: () => ({ etag: 'etag-usage-2' }),
       patch: applied('etag-usage-2', {
         replaced: ['login "claude-personal"’s weekly hard limit in dollars goes up from 300 to 500'],
       }),
@@ -597,6 +671,126 @@ describe('BudgetEditor · saving', () => {
     expect(editorOf(ok.view.container).querySelector('[data-budget-waiting]')).toBeNull();
     expect(editorOf(ok.view.container).querySelector('[data-budget-file-problem]')).toBeNull();
     await ok.view.unmount();
+  });
+
+  it('on the real host view: two frames close together, and a background read that fails, never empty the panel or lose what was typed; only the newest read counts', async () => {
+    let inEffect = DEFAULT_STANDING;
+    let failing = false;
+    const { view, live } = await open({
+      standingNow: () => {
+        if (failing) throw new DaemonCallError(503, 'daemon_unreachable', 'the studio daemon is offline');
+        return inEffect;
+      },
+    });
+    const c = view.container;
+    await type(input(c, 'dailyTrigger', 'claude-work'), '7');
+    await type(input(c, 'weeklyHard'), '250');
+    const frame = () => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'etag-from-elsewhere' });
+    // 1) the background read fails twice in a row: the editors stay, the typed fields stay, no "could not load".
+    failing = true;
+    await interact(async () => {
+      frame();
+      frame();
+    });
+    await settle();
+    expect(c.querySelector('[data-budgets-failed]')).toBeNull();
+    expect(input(c, 'dailyTrigger', 'claude-work').value).toBe('7');
+    expect(input(c, 'weeklyHard').value).toBe('250');
+    // 2) the next two frames read what is in effect NOW; the page shows the newest answer, and the typed fields are still theirs.
+    failing = false;
+    inEffect = standing(
+      ['claude-personal', budget({ daily: period({ trigger: 40, hard: 55 }) })],
+      ['claude-work', WORK_BUDGET],
+      ['codex', CODEX_BUDGET],
+    );
+    await interact(async () => {
+      frame();
+      frame();
+    });
+    await settle();
+    expect(input(c, 'dailyHard').value).toBe('55');
+    expect(input(c, 'dailyTrigger', 'claude-work').value).toBe('7');
+    expect(input(c, 'weeklyHard').value).toBe('250');
+    await view.unmount();
+  });
+
+  it('only the NEWEST read counts: an older answer that arrives last does not put old values back', async () => {
+    const held: (() => void)[] = [];
+    let slow = false;
+    let current = DEFAULT_STANDING;
+    const { view, live } = await open({
+      standingNow: async () => {
+        if (!slow) return current;
+        // A read that STARTED before the change: it answers with the old standing, but only when it is let go.
+        const old = current;
+        await new Promise<void>(resolve => held.push(resolve));
+        return old;
+      },
+    });
+    const c = view.container;
+    const frame = (etag: string) => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag });
+    slow = true;
+    await interact(async () => frame('e-first'));
+    // The file then moves again and a read started now is fast and answers with the new standing.
+    slow = false;
+    current = standing(
+      ['claude-personal', budget({ daily: period({ trigger: 40, hard: 55 }) })],
+      ['claude-work', WORK_BUDGET],
+      ['codex', CODEX_BUDGET],
+    );
+    await interact(async () => frame('e-second'));
+    await settle();
+    expect(input(c, 'dailyHard').value).toBe('55');
+    // The old reads finish LAST: their answers are older than what is shown and are dropped.
+    expect(held.length).toBeGreaterThan(0);
+    for (const release of held) await interact(async () => release());
+    await settle();
+    expect(input(c, 'dailyHard').value).toBe('55');
+    await view.unmount();
+  });
+
+  it('only the newest read of the FILE counts too: an older read that says “waiting” and lands last does not bring the mark back', async () => {
+    const held: (() => void)[] = [];
+    let slow = false;
+    const waitingText = USAGE_TEXT.replace('hard: 300', 'hard: 500');
+    const { view, live } = await open({
+      fileNow: async () => {
+        if (!slow) return { text: USAGE_TEXT, state: 'ok' };
+        await new Promise<void>(resolve => held.push(resolve));
+        return { text: waitingText, state: 'pending' };
+      },
+    });
+    const c = view.container;
+    slow = true;
+    await interact(async () => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'held', etag: 'e-first' }));
+    slow = false;
+    await interact(async () => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'e-second' }));
+    await settle();
+    for (const release of held) await interact(async () => release());
+    await settle();
+    expect(held.length).toBeGreaterThan(0);
+    expect(editorOf(c).querySelector('[data-budget-waiting]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('while a save runs the fields and the buttons are off', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(resolve => (release = resolve));
+    const { view } = await open({
+      patch: async () => {
+        await hold;
+        return applied('etag-usage-2');
+      },
+    });
+    const c = view.container;
+    await type(input(c, 'dailyTrigger'), '30');
+    await interact(() => button(c, 'Save budget').click());
+    expect(input(c, 'dailyTrigger').disabled).toBe(true);
+    expect(input(c, 'weeklyHard').disabled).toBe(true);
+    await interact(async () => release());
+    await settle();
+    expect(input(c, 'dailyTrigger').disabled).toBe(false);
+    await view.unmount();
   });
 
   it('one login’s save does not throw away what was typed for another login', async () => {
