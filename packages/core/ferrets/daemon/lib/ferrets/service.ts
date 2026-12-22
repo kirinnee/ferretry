@@ -1378,12 +1378,11 @@ export class FerretsService
           'stop_unconfirmed',
         );
     } catch (error) {
-      await this.ports.session?.recordStop?.(
-        ferret,
-        'failed',
-        `${said}: ${error instanceof Error ? error.message : String(error)}`,
-        handle,
-      );
+      // The stop's own failure is what the caller hears: a fence that cannot be written (no session document yet)
+      // never replaces it.
+      await this.ports.session
+        ?.recordStop?.(ferret, 'failed', `${said}: ${error instanceof Error ? error.message : String(error)}`, handle)
+        .catch(() => undefined);
       throw error;
     }
     // Best effort: a fence that cannot be lifted (an unreadable document) stays and refuses a resume, but it never keeps
