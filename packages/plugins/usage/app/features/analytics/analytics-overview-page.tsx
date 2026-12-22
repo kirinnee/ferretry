@@ -198,15 +198,22 @@ export function AnalyticsOverviewPage({
   const { reads, days } = loaded;
 
   const readWindow = useCallback(
-    (window: readonly string[], onOutcome?: (outcome: MachineReads[number]) => void) =>
+    (window: readonly string[], onOutcome?: (outcome: MachineReads[number]) => void, beforeRequest?: () => void) =>
       readEveryMachine(
         machines,
         connection => {
           const machine = machines.find(candidate => candidate.connection === connection)!;
-          return readMachineWindow(query => requestAnalytics(connection, query), window, {
-            daemonId: connection.daemonId,
-            name: machine.name,
-          });
+          return readMachineWindow(
+            query => {
+              beforeRequest?.();
+              return requestAnalytics(connection, query);
+            },
+            window,
+            {
+              daemonId: connection.daemonId,
+              name: machine.name,
+            },
+          );
         },
         onOutcome,
       ),
@@ -242,31 +249,63 @@ export function AnalyticsOverviewPage({
   }, [seen, range, readWindow, readCosts, timeZone]);
 
   // Then again while the page is looked at and its period ends today: the old numbers stay until the new ones are all there.
+  // ONE read at a time: a read still out when the page is hidden is kept, and coming back waits for it instead of starting a second
+  // beside it; while hidden it starts no further request (a month is read day by day), and what it brings is dropped.
   const ready = loaded.at !== undefined;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const inflight = useRef<{ readonly key: string; readonly done: Promise<void> } | null>(null);
+  const refreshKey = `${String(range)}|${timeZone ?? ''}|${machines.map(machine => machine.connection.daemonId).join(',')}`;
+  const refreshKeyRef = useRef(refreshKey);
+  refreshKeyRef.current = refreshKey;
+  const refreshNow = useCallback((): Promise<void> => {
+    if (inflight.current?.key === refreshKey) return inflight.current.done;
+    const at = nowRef.current();
+    const window = analyticsRangeDays(range, at, timeZone);
+    if (!periodIncludesToday(window, at, timeZone)) return Promise.resolve();
+    let dropped = false;
+    const stopWhileHidden = (): void => {
+      if (visibleRef.current) return;
+      dropped = true;
+      throw new Error('the page is hidden');
+    };
+    const done = Promise.all([readWindow(window, undefined, stopWhileHidden), readCosts()])
+      .then(([outcomes, read]) => {
+        // What was read for a page that was hidden, or for another period, is not shown.
+        if (dropped || !visibleRef.current || refreshKeyRef.current !== refreshKey) return;
+        // The time is kept now, not at the next render: what waits for this read counts its delay from it.
+        loadedAt.current = nowRef.current().getTime();
+        setLoaded(previous => applyRefresh(previous, window, outcomes, nowRef.current().getTime()));
+        setCosts(read);
+      })
+      .finally(() => {
+        if (inflight.current?.done === done) inflight.current = null;
+      });
+    inflight.current = { key: refreshKey, done };
+    return done;
+  }, [range, readCosts, readWindow, refreshKey, timeZone]);
   useEffect(() => {
     if (!ready || !visible) return;
-    let current = true;
+    let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = (): void => {
-      const at = nowRef.current();
-      const window = analyticsRangeDays(range, at, timeZone);
-      if (!periodIncludesToday(window, at, timeZone)) return;
-      void Promise.all([readWindow(window), readCosts()])
-        .then(([outcomes, read]) => {
-          if (!current) return;
-          setLoaded(previous => applyRefresh(previous, window, outcomes, nowRef.current().getTime()));
-          setCosts(read);
-        })
-        .finally(() => {
-          if (current) timer = setTimeout(tick, OVERVIEW_REFRESH_MS);
+    const arm = (delay: number): void => {
+      timer = setTimeout(() => {
+        void refreshNow().then(() => {
+          if (!stopped) arm(OVERVIEW_REFRESH_MS);
         });
+      }, delay);
     };
-    timer = setTimeout(tick, refreshDelay(loadedAt.current, nowRef.current().getTime()));
+    const waiting = inflight.current;
+    if (waiting === null) arm(refreshDelay(loadedAt.current, nowRef.current().getTime()));
+    else
+      void waiting.done.then(() => {
+        if (!stopped) arm(refreshDelay(loadedAt.current, nowRef.current().getTime()));
+      });
     return () => {
-      current = false;
+      stopped = true;
       clearTimeout(timer);
     };
-  }, [ready, visible, range, readWindow, readCosts, timeZone]);
+  }, [ready, visible, refreshNow]);
 
   const answered = useMemo(
     () => reads.flatMap(outcome => (outcome.status === 'answered' ? [outcome.value] : [])),
@@ -335,7 +374,8 @@ export function AnalyticsOverviewPage({
         </ul>
       )}
 
-      <div aria-live="polite" aria-busy={pending > 0} className="grid min-w-0 gap-5">
+      {/* Not a live region: a refresh changes numbers every minute, and opening a section adds a whole picture; only the state sentences speak. */}
+      <div aria-busy={pending > 0} className="grid min-w-0 gap-5">
         {reads.length === 0 ? (
           <p role="status" className="m-0 py-6 text-cell text-muted">
             Reading this period's sessions…
@@ -359,6 +399,7 @@ export function AnalyticsOverviewPage({
                   request={requestCommands}
                   days={days}
                   {...(loaded.at === undefined ? {} : { refreshedAt: loaded.at })}
+                  {...(timeZone === undefined ? {} : { zone: timeZone })}
                 />
               )
             }
@@ -503,6 +544,17 @@ function OverviewSections({
         </p>
       )}
 
+      {/* The measure decides what Over time and every split show, so it is never behind a fold or a hidden section. */}
+      <div className="min-w-0 sm:w-fit sm:min-w-[24rem]" data-analytics-measure="">
+        <Segmented<OverviewMetric>
+          fit
+          label="Measure"
+          name="analytics-metric"
+          options={OVERVIEW_METRICS.map(option => ({ id: option, label: METRIC_LABELS[option] }))}
+          value={metric}
+          onChoose={setMetric}
+        />
+      </div>
       <FoldControls />
 
       <Fold
@@ -512,16 +564,6 @@ function OverviewSections({
         title="Over time"
       >
         <section aria-label="Over time" className="grid min-w-0 gap-sm pb-md">
-          <div className="min-w-0 sm:w-fit sm:min-w-[24rem]">
-            <Segmented<OverviewMetric>
-              fit
-              label="Measure"
-              name="analytics-metric"
-              options={OVERVIEW_METRICS.map(option => ({ id: option, label: METRIC_LABELS[option] }))}
-              value={metric}
-              onChoose={setMetric}
-            />
-          </div>
           <AnalyticsMetricChart
             title={`${METRIC_TITLES[metric]} per ${bucketing}`}
             series={

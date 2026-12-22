@@ -59,6 +59,9 @@ const SPLIT_NOUN: Readonly<Record<OverviewSplit, readonly [string, string]>> = {
 /** The closed line of "Over time": the whole period's figure of the chosen measure, and what is unknown in it. */
 export function overTimeSummary(totals: OverviewTotals, metric: OverviewMetric, days: number): string {
   const reading = metricReading(totals, metric);
+  // Every session lacks the figure: there is no total, and $0.00 would say the opposite of what is known.
+  if (totals.sessions > 0 && reading.unknown >= totals.sessions)
+    return `${METRIC_TITLES[metric]} not known: all ${String(totals.sessions)} ${totals.sessions === 1 ? 'session is' : 'sessions are'} ${UNKNOWN_WORDS[metric]}`;
   const unknown = reading.unknown > 0 ? `, ${String(reading.unknown)} ${UNKNOWN_WORDS[metric]}` : '';
   return `${METRIC_TITLES[metric]} ${formatMetric(metric, reading.value)} in ${String(days)} days${unknown}`;
 }
@@ -68,10 +71,21 @@ export function splitSummary(rows: readonly OverviewRow[], split: OverviewSplit,
   const groups = overviewGroups(rows, split, metric).map(group => ({
     key: group.key,
     value: metricReading(group.totals, metric).value,
+    unknown: metricReading(group.totals, metric).unknown,
+    sessions: group.totals.sessions,
   }));
   const total = groups.reduce((sum, group) => sum + group.value, 0);
   const top = groups[0];
-  if (top === undefined || !(total > 0)) return 'Nothing in this period.';
+  if (top === undefined) return 'Nothing in this period.';
+  if (!(total > 0)) {
+    // There are sessions, just none with a figure: say that, not that the period is empty.
+    const sessions = groups.reduce((sum, group) => sum + group.sessions, 0);
+    const lacking = groups.reduce((sum, group) => sum + group.unknown, 0);
+    const count = `${String(sessions)} ${sessions === 1 ? 'session' : 'sessions'}`;
+    return lacking >= sessions
+      ? `${count}, all ${UNKNOWN_WORDS[metric]}`
+      : `${count}, no ${METRIC_LABELS[metric].toLowerCase()}`;
+  }
   const [one, many] = SPLIT_NOUN[split];
   return `${top.key} ${String(Math.round((top.value / total) * 100))}% of ${METRIC_LABELS[metric].toLowerCase()} · ${String(groups.length)} ${groups.length === 1 ? one : many}`;
 }
@@ -88,6 +102,7 @@ export function topSessionsSummary(sessions: readonly OverviewTopSession[]): str
   const order: TopSessionOrder = TOP_SESSION_ORDERS[0];
   const first = rankTopSessions(sessions, order)[0];
   const value = first === undefined ? null : topSessionValue(first, order);
-  const count = `${String(sessions.length)} ${sessions.length === 1 ? 'session' : 'sessions'}`;
+  // A top session is a whole tree (the lead and its sub-ferrets), not one session of the figure strip above.
+  const count = `${String(sessions.length)} ${sessions.length === 1 ? 'session' : 'sessions'} with their sub-ferrets`;
   return first === undefined || value === null ? count : `${count}, the most tokens: ${first.label ?? first.id}`;
 }

@@ -203,6 +203,17 @@ const LARGEST_SENTENCE: Readonly<Record<Exclude<TimeKind, 'build' | 'ci'>, (spen
   none: (spent, wall) => `No record explains ${spent} of ${wall}.`,
 };
 
+/** What the builds-and-CI group is called when one of its two kinds is left out: only what is counted is named. */
+const buildsGroup = (
+  leftOut: LeftOut,
+): { readonly name: string; readonly went: (spent: string, wall: string) => string } => {
+  if (leftOut.has('ci'))
+    return { name: 'Builds and tests', went: (spent, wall) => `${spent} of ${wall} went on builds and tests.` };
+  if (leftOut.has('build'))
+    return { name: 'Waiting for CI', went: (spent, wall) => `${spent} of ${wall} was spent waiting for CI.` };
+  return { name: 'Builds, tests and CI', went: (spent, wall) => `${spent} of ${wall} went on builds, tests and CI.` };
+};
+
 /** The one sentence over the page for a duration: builds, tests and CI when they are the largest group, else the honest largest. */
 export function durationHeadline(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT_OUT): Headline {
   if (analysis.wallMs <= 0) return { say: 'No time has been recorded yet.', sub: '' };
@@ -218,15 +229,17 @@ export function durationHeadline(analysis: TimeAnalysis, leftOut: LeftOut = NOTH
   const top = others[0];
   const wallText = formatDuration(wall);
   const eachOnce = 'Each minute is counted once.';
+  const group = buildsGroup(leftOut);
   if (builds > 0 && (top === undefined || builds >= top.ms))
     return {
-      say: `${formatDuration(builds)} of ${wallText} went on builds, tests and CI.`,
-      sub: `The model itself worked for ${formatDuration(model)}. ${eachOnce}`,
+      say: group.went(formatDuration(builds), wallText),
+      // A kind left out is not told as 0: its sentence is simply not said.
+      sub: leftOut.has('model') ? eachOnce : `The model itself worked for ${formatDuration(model)}. ${eachOnce}`,
     };
   if (top === undefined) return { say: `${wallText} was recorded.`, sub: eachOnce };
   return {
     say: LARGEST_SENTENCE[top.kind](formatDuration(top.ms), wallText),
-    sub: builds > 0 ? `Builds, tests and CI took ${formatDuration(builds)}. ${eachOnce}` : eachOnce,
+    sub: builds > 0 ? `${group.name} took ${formatDuration(builds)}. ${eachOnce}` : eachOnce,
   };
 }
 
@@ -457,12 +470,18 @@ export function whereSummary(rows: readonly BreakdownRow[], leftOutOnly: boolean
 /** The closed line of the timeline: how long it is (or what it cost) and how many pieces it has. */
 export function timelineSummary(analysis: TimeAnalysis, unit: TimeUnit, leftOut: LeftOut = NOTHING_LEFT_OUT): string {
   if (unit === 'cost') {
-    const turns = analysis.turnsTotal;
-    return `${usdText(analysis.cost.usdMicros)} over ${String(turns)} ${turns === 1 ? 'turn' : 'turns'}`;
+    const turns = `${String(analysis.turnsTotal)} ${analysis.turnsTotal === 1 ? 'turn' : 'turns'}`;
+    // A cost that is not known is said so, as the headline over the page does: never $0.00.
+    const { cost } = analysis;
+    if (cost.usdMicros === 0 && (cost.why !== undefined || cost.unpricedCalls > 0)) return `Cost not known, ${turns}`;
+    return `${usdText(cost.usdMicros)} over ${turns}`;
   }
   // With a kind left out the line speaks of what is counted, as the shares and the sentence over the page do.
   const out = notCounted(analysis, leftOut).length > 0;
-  const stretches = out ? analysis.main.filter(span => !leftOut.has(span.kind)).length : analysis.main.length;
+  // The daemon folds short neighbours into one span that says how many it holds: a stretch is each of them, not each drawn piece.
+  const stretches = analysis.main
+    .filter(span => !out || !leftOut.has(span.kind))
+    .reduce((sum, span) => sum + (span.folded ?? 1), 0);
   const length = out ? countedMs(analysis, leftOut) : analysis.wallMs;
   return `${formatDuration(length)} ${out ? 'counted' : 'in all'}, ${String(stretches)} ${stretches === 1 ? 'stretch' : 'stretches'}`;
 }

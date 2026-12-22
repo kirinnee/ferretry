@@ -111,6 +111,7 @@ export function TimePanel({
   const [leftOut, setLeftOut] = useState<LeftOut>(START_LEFT_OUT);
   // A closed Timeline is not drawn and reads nothing: its finer read waits until it is open.
   const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
+  const whereDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'where');
 
   // Whether the Pack choice is offered: the subject has helpers (a number its own Time answer carries).
   const subjectHelpers = analysis !== undefined && analysis.ferret === subject ? analysis.helpers : undefined;
@@ -214,6 +215,8 @@ export function TimePanel({
   const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis, leftOutNow) : costRows(analysis);
   const notCounted = analysis === undefined || unit !== 'time' ? undefined : notCountedLine(analysis, leftOutNow);
   const busy = read.kind === 'loading';
+  // A chosen row dims the other bars only while its row can be seen and undone: its section is drawn and its kind is counted.
+  const dimGroup = whereDrawn && chosen !== null && !leftOutNow.has(chosen as TimeKind) ? chosen : null;
   const elsewhere = analysis === undefined ? [] : backgroundFailures(analysis, rows, leftOutNow);
   // A command that failed is a problem the closed line says in words, not by colour alone.
   const failed = rows.reduce((sum, row) => sum + row.failed, 0) + elsewhere.reduce((sum, each) => sum + each.failed, 0);
@@ -358,7 +361,7 @@ export function TimePanel({
             <div ref={chart}>
               <TimeTimeline
                 analysis={analysis}
-                dimGroup={chosen}
+                dimGroup={dimGroup}
                 leftOut={leftOutNow}
                 onWindow={onWindow}
                 partial={analysis.cut.includes('time')}

@@ -5,7 +5,7 @@
  * Pure and total. A figure that is not known is said, never shown as 0: a running ferret whose transcript has not been read has no
  * cost yet, a list that was cut may hold more running ferrets than it names, and a machine that did not answer is named.
  */
-import type { LiveCost } from '../../../contract/index.ts';
+import { figureKind, type LiveCost } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 
 /** One machine's answer, or why there is none. */
@@ -44,7 +44,10 @@ export function runningNow(reads: readonly CostRead[]): RunningNow {
     for (const session of read.cost.sessions) {
       if (!running(session.state)) continue;
       ferrets += 1;
-      if (session.total === null) atLeastCost = true;
+      // A cost is known only from a call that was priced: no calls yet, a read that stopped before one, or calls none of which has a
+      // price are no figure at all (printing them as ~$0.00 would say the opposite of what is known).
+      const kind = session.total === null ? 'none' : figureKind(session.total);
+      if (session.total === null || kind === 'none' || kind === 'unpriced') atLeastCost = true;
       else {
         usd += session.total.usdMicros;
         known += 1;

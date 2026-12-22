@@ -205,6 +205,8 @@ function QueryBody({
         submitted.current = shown;
         setSubmittedText(shown);
         setAnswer(fleet);
+        // A good answer clears an old error: a quiet read that works must not sit under "The query failed".
+        setError(null);
         setStale(false);
         setRanAt(viewerClock(now()));
         onQueryChange?.(shown);
@@ -322,7 +324,8 @@ function QueryBody({
         </span>
       </label>
 
-      <div aria-live="polite" aria-busy={querying} className="grid min-w-0 gap-4" data-analytics-query-result="">
+      {/* Not a live region: "Ran at" changes on every quiet read. The state sentences below carry role=status or alert themselves. */}
+      <div aria-busy={querying} className="grid min-w-0 gap-4" data-analytics-query-result="">
         {querying && (
           <p role="status" className="m-0 py-3 text-cell text-muted">
             Running the query…

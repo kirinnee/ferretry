@@ -10,76 +10,88 @@ export type CommandRequest = (daemon: DaemonConnection, from: string, to: string
 /**
  * WHAT EACH KIND OF COMMAND COST IN THE PERIOD the Insights overview shows (`days`, counted in the reader's zone), asked of
  * every machine on its own: one that is slow or silent is named and the others are shown.
+ *
+ * ONE effect decides what to read and how. A new period or new machines is a FIRST read: the rows are cleared to "reading". The
+ * page finishing a read again (`refreshedAt` moves on) is a QUIET read, even when the days moved on with it at midnight: the rows
+ * on screen stay until a machine answers, and one that does not answer keeps its old rows and says since when. The page's own
+ * first stamp is not a refresh. A read that is no longer the latest is dropped, never shown.
  */
 export function CommandInsightsSection({
   machines,
   request,
   days,
   refreshedAt,
+  zone = 'UTC',
 }: {
   readonly machines: readonly AnalyticsMachine[];
   readonly request: CommandRequest;
   readonly days: readonly string[];
-  /**
-   * When the page last finished reading its sessions again (epoch ms). A change reads the commands again too, on the page's own
-   * rhythm; the numbers on screen stay until a machine answers, and a machine that does not answer keeps its old ones.
-   */
+  /** When the page last finished reading its sessions again (epoch ms). */
   readonly refreshedAt?: number;
+  /** The zone the "since" time is told in. */
+  readonly zone?: string;
 }) {
   const [reads, setReads] = useState<readonly CommandMachine[]>([]);
   const from = days[0];
   const to = days[days.length - 1];
+  const period = `${String(from)}|${String(to)}`;
+  const last = useRef<{
+    readonly period: string;
+    readonly stamp: number | undefined;
+    readonly machines: unknown;
+    readonly request: unknown;
+  } | null>(null);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
   useEffect(() => {
     if (from === undefined || to === undefined) return;
-    let current = true;
-    const settle = (id: string, name: string, read: CommandMachine['read']): void => {
-      if (current) setReads(previous => [...previous.filter(machine => machine.id !== id), { id, name, read }]);
+    const before = last.current;
+    last.current = { period, stamp: refreshedAt, machines, request };
+    const sameInputs = before !== null && before.machines === machines && before.request === request;
+    // The first stamp is the page finishing its own first read, not a refresh: the read in hand goes on.
+    if (sameInputs && before.period === period && before.stamp === undefined && refreshedAt !== undefined) return;
+    const quiet = sameInputs && before.stamp !== undefined && refreshedAt !== undefined && before.stamp !== refreshedAt;
+    if (sameInputs && !quiet && before.period === period) return;
+    generation.current += 1;
+    const mine = generation.current;
+    const settle = (machine: AnalyticsMachine, read: CommandMachine['read'] | 'keep-stale'): void => {
+      if (mine !== generation.current) return;
+      const id = machine.connection.daemonId;
+      setReads(previous => {
+        const old = previous.find(each => each.id === id);
+        const next: CommandMachine =
+          read === 'keep-stale'
+            ? old?.read.kind === 'ready'
+              ? { ...old, read: { ...old.read, staleSince: old.read.staleSince ?? old.read.at } }
+              : { id, name: machine.name, read: { kind: 'refused', why: 'it did not answer' } }
+            : { id, name: machine.name, read };
+        return [...previous.filter(each => each.id !== id), next];
+      });
     };
-    setReads(
-      machines.map(machine => ({ id: machine.connection.daemonId, name: machine.name, read: { kind: 'loading' } })),
-    );
+    if (!quiet)
+      setReads(
+        machines.map(machine => ({ id: machine.connection.daemonId, name: machine.name, read: { kind: 'loading' } })),
+      );
     void readEveryMachine(
       machines,
       connection => request(connection, from, to),
       outcome =>
         settle(
-          outcome.machine.connection.daemonId,
-          outcome.machine.name,
+          outcome.machine,
           outcome.status === 'answered'
-            ? { kind: 'ready', insights: outcome.value }
-            : { kind: 'refused', why: outcome.error },
+            ? { kind: 'ready', insights: outcome.value, at: refreshedAt ?? 0 }
+            : quiet
+              ? 'keep-stale'
+              : { kind: 'refused', why: outcome.error },
         ),
     );
-    return () => {
-      current = false;
-    };
-  }, [from, machines, request, to]);
-  const seen = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (from === undefined || to === undefined || refreshedAt === undefined) return;
-    const before = seen.current;
-    seen.current = refreshedAt;
-    // The first stamp is the page finishing its own first read, not a refresh.
-    if (before === undefined || before === refreshedAt) return;
-    let current = true;
-    void readEveryMachine(
-      machines,
-      connection => request(connection, from, to),
-      outcome => {
-        if (!current || outcome.status !== 'answered') return;
-        const id = outcome.machine.connection.daemonId;
-        const name = outcome.machine.name;
-        setReads(previous => [
-          ...previous.filter(machine => machine.id !== id),
-          { id, name, read: { kind: 'ready', insights: outcome.value } },
-        ]);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [refreshedAt, from, to, machines, request]);
+  }, [period, from, to, machines, request, refreshedAt]);
   const order = (machine: CommandMachine): number =>
     machines.findIndex(known => known.connection.daemonId === machine.id);
-  return <CommandInsightsView machines={[...reads].sort((left, right) => order(left) - order(right))} />;
+  return <CommandInsightsView machines={[...reads].sort((left, right) => order(left) - order(right))} zone={zone} />;
 }
