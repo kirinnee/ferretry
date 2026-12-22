@@ -124,15 +124,14 @@ describe.concurrent('scripts/validate/release-guards.sh', () => {
 
     test('a sign job that runs for a pre-release is refused', async () => {
       const result = await refusal(
-        checkout(
-          p =>
-            edit(
-              p('.github/workflows/cd.yaml'),
-              /(nothing was cancelled\)\.\n    if: [^\n]*?) && !contains\(github\.ref_name, '-'\)/u,
-              '$1',
-            ),
-          ['sign job must skip a pre-release'],
+        checkout(p =>
+          edit(
+            p('.github/workflows/cd.yaml'),
+            /(nothing was cancelled\)\.\n    if: [^\n]*?) && !contains\(github\.ref_name, '-'\)/u,
+            '$1',
+          ),
         ),
+        ['sign job must skip a pre-release'],
       );
       expect(result.status).toBe(1);
       expect(result.err).toContain('sign job must skip a pre-release');
@@ -1272,9 +1271,9 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
   });
 
   test('a token secret read in no job at all fails the check instead of passing it vacuously', async () => {
-    const result = await refusal(
+    // Every job of the file changes at once, so this fixture has a gate run of its own.
+    const result = await gate(
       checkout(p => edit(p('.github/workflows/pwa-pages.yaml'), /secrets\.CLOUDFLARE_/gu, 'secrets.RENAMED_')),
-      ['no job reads a CLOUDFLARE secret'],
     );
     expect(result.status).toBe(1);
     expect(result.err).toContain('no job reads a CLOUDFLARE secret');
