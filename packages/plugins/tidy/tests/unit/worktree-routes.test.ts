@@ -46,7 +46,7 @@ describe('worktree routes and optional ports', () => {
         { worktrees: [reviewed('/synthetic')], overrides: ['discard_worktree_changes'] },
         { worktrees: [reviewed('/synthetic')], confirmations: ['delete_unpushed_branch'] },
       ])
-        expect((await h.request('POST', `${base}/clean-merged`, { body })).status).toBe(422);
+        expect((await h.request('POST', `${base}/clean-merged`, { body })).status).toBe(400);
     } finally {
       await h.stop();
     }
