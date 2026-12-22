@@ -232,6 +232,8 @@ describe('a ferret that stops while idle', () => {
 
     // The stop is announced the way Ferrets announces it, and 30 s pass: no turn ended, no job was run by hand.
     w.h.emit(FerretsChanged, { ferret: 'run-0', generation: 2, state: 'stopped' });
+    // The announcement is delivered first: the 30 s are counted from when Usage hears it.
+    await w.h.settle();
     await w.h.clock.advance(30_000);
     await w.h.settle();
 
