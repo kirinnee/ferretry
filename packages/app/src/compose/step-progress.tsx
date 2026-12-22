@@ -1,18 +1,19 @@
 /**
- * STEP PROGRESS: one segment per stage of a stepper, the current one lit, and "<stage> · n of m" under the bar.
+ * STEP PROGRESS (the bar at the top of every stepper page): the ‹ Back icon at the start, one segment per stage with the
+ * current one lit, and "n of m" at the end, in ONE row.
  *
  *   <StepProgress segments={[{ id: 'machine', label: 'Machine' }, { id: 'claude', label: 'Claude Code' }]}
- *     current="claude" step={3} of={7} />
+ *     current="claude" step={3} of={7} back={{ onClick: back }} />
  *
- * The bar is decorative; the one text line is what a screen reader hears (`role="progressbar"` carries `n of m`).
- * Segments before the current one are filled, so the bar reads left to right. Colour comes from theme tokens.
- * With `pages` the segments ARE the pages (one each), so the words "Step n of m · <label> — next: <label>" and the bar are one
- * reading, and the bar also carries the stepper's two exits (onboarding O3): the ‹ Back icon at the start and one quiet
- * *Finish later* at the end. They are the only place either lives, never the action row. The segments span exactly the column.
+ * The bar is always drawn by the frame, so the heading under it starts at the same height on every page: a page with no progress
+ * (pairing) draws just the Back place. The segments are decorative; the whole sentence (`stepProgressText`) is the progressbar's
+ * `aria-valuetext`, and the eye reads only "n of m". Segments before the current one are filled, so the bar reads left to right.
+ * With `pages` the segments ARE the pages (one each), so the words "Step n of m · <label> — next: <label>" and the bar are one reading.
+ * Back lives here and nowhere else; the skip lives in the frame's actions. Colour comes from theme tokens.
  */
 import { ChevronLeft } from 'lucide-react';
 import { Button } from '../ui/primitives.tsx';
-import type { StepPageBack, StepPageLater } from './step-page-frame.tsx';
+import type { StepPageBack } from './step-page-frame.tsx';
 
 export interface StepSegment {
   readonly id: string;
@@ -32,8 +33,6 @@ export interface StepProgressProps {
   readonly nextLabel?: string;
   /** The ‹ icon at the start of the bar (44 x 44, "Back"); absent on the first page. */
   readonly back?: StepPageBack;
-  /** The one quiet *Finish later* at the end of the bar. */
-  readonly later?: StepPageLater;
 }
 
 /**
@@ -57,71 +56,62 @@ export function stepProgressText(
   return label === '' ? count : `${label} · ${count}`;
 }
 
-export function StepProgress({ segments, current, step, of, pages, nextLabel, back, later }: StepProgressProps) {
+export function StepProgress({
+  segments = [],
+  current = '',
+  step = 1,
+  of = 1,
+  pages,
+  nextLabel,
+  back,
+}: Partial<StepProgressProps>) {
   const at = segments.findIndex(segment => segment.id === current);
   const text = stepProgressText(segments, current, step, of, pages, nextLabel);
   return (
     <div className="fy-sp-progress" data-step-progress="">
-      {back === undefined && later === undefined && pages !== true ? null : (
-        <div className="fy-sp-progress__head">
-          <span className="fy-sp-progress__side">
-            {back === undefined ? null : (
-              <Button
-                variant="quiet"
-                className="fy-sp-progress__back"
-                aria-label={back.label ?? 'Back'}
-                title={back.label ?? 'Back'}
-                disabled={back.disabled === true}
-                onClick={back.onClick}
-                data-step-back=""
-              >
-                <ChevronLeft size={22} aria-hidden="true" />
-              </Button>
-            )}
-          </span>
-          <p className="fy-sp-progress__text" data-step-progress-text="">
-            {text}
-          </p>
-          <span className="fy-sp-progress__side" data-end="">
-            {later === undefined ? null : (
-              <Button
-                variant="quiet"
-                className="fy-sp-progress__later"
-                disabled={later.disabled === true}
-                onClick={later.onClick}
-                {...(later.title === undefined ? {} : { title: later.title })}
-                {...later.marks}
-                data-step-later=""
-              >
-                {later.label ?? 'Finish later'}
-              </Button>
-            )}
-          </span>
-        </div>
-      )}
-      <div
-        className="fy-sp-progress__bar"
-        role="progressbar"
-        aria-label="Progress"
-        aria-valuemin={1}
-        aria-valuemax={Math.max(1, of)}
-        aria-valuenow={Math.min(Math.max(1, step), Math.max(1, of))}
-        aria-valuetext={text}
-      >
-        {segments.map((segment, index) => (
-          <span
-            key={segment.id}
-            className="fy-sp-progress__segment"
-            data-state={index < at ? 'done' : index === at ? 'current' : 'ahead'}
-            data-segment={segment.id}
+      <span className="fy-sp-progress__side">
+        {back === undefined ? null : (
+          <Button
+            variant="quiet"
+            className="fy-sp-progress__back"
+            aria-label={back.label ?? 'Back'}
+            title={back.label ?? 'Back'}
+            disabled={back.disabled === true}
+            onClick={back.onClick}
+            data-step-back=""
           >
-            <span className="fy-sp-progress__label">{segment.label}</span>
-          </span>
-        ))}
-      </div>
-      {back === undefined && later === undefined && pages !== true ? (
-        <p className="fy-sp-progress__text">{text}</p>
-      ) : null}
+            <ChevronLeft size={22} aria-hidden="true" />
+          </Button>
+        )}
+      </span>
+      {segments.length === 0 ? null : (
+        <>
+          <div
+            className="fy-sp-progress__bar"
+            role="progressbar"
+            aria-label="Progress"
+            aria-valuemin={1}
+            aria-valuemax={Math.max(1, of)}
+            aria-valuenow={Math.min(Math.max(1, step), Math.max(1, of))}
+            aria-valuetext={text}
+          >
+            {segments.map((segment, index) => (
+              <span
+                key={segment.id}
+                className="fy-sp-progress__segment"
+                data-state={index < at ? 'done' : index === at ? 'current' : 'ahead'}
+                data-segment={segment.id}
+              >
+                <span className="fy-sp-progress__label">{segment.label}</span>
+              </span>
+            ))}
+          </div>
+          {/* The bar already says the whole sentence to a screen reader; the eye needs only how far. */}
+          <p className="fy-sp-progress__count" aria-hidden="true" data-step-progress-text={text}>
+            {step} of {of}
+          </p>
+        </>
+      )}
     </div>
   );
 }

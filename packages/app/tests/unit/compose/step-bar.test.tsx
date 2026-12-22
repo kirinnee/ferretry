@@ -1,7 +1,8 @@
 /**
- * THE STEP BAR (onboarding O3): the ‹ Back icon at the start, the words "Step n of m · <label> — next: <label>", one quiet
- * *Finish later* at the end, and a footer that holds ONE primary. Back and Finish later live in the bar and nowhere else; a frame with
- * no bar keeps them in its footer. What is asserted is the document: which controls exist, where, and in what order.
+ * THE STEP BAR AND THE FRAME'S EXITS: the bar at the top of every page holds the ‹ Back icon and how far ("n of m"), and is drawn even
+ * with no progress (then it is just the Back place), so the heading under it starts at one height on every page. *Skip for now* is
+ * ONE quiet button in the actions under the primary, with a line saying what skipping means; a page that has its own quiet answer
+ * ("Not now") draws no second one. What is asserted is the document: which controls exist, where, and in what order.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { StepPageFrame } from '../../../src/compose/step-page-frame.tsx';
@@ -30,14 +31,14 @@ afterEach(async () => {
   mounted = undefined;
 });
 
-const frame = async (options: { readonly bar?: boolean; readonly quiet?: boolean } = {}) => {
+const frame = async (options: { readonly bar?: boolean; readonly quiet?: boolean; readonly back?: boolean } = {}) => {
   const calls: string[] = [];
   mounted = await mount(
     <StepPageFrame
       title="Sign in"
       {...(options.bar === false ? {} : { progress: progress('b', 'Passkey') })}
-      back={{ onClick: () => calls.push('back') }}
-      later={{ onClick: () => calls.push('later') }}
+      {...(options.back === false ? {} : { back: { onClick: () => calls.push('back') } })}
+      later={{ onClick: () => calls.push('later'), means: 'You can do this later in Settings.' }}
       {...(options.quiet === true ? { quiet: { label: 'Not now', onClick: () => calls.push('quiet') } } : {})}
       next={{ label: 'Sign in to Codex', onClick: () => calls.push('next') }}
     >
@@ -61,46 +62,109 @@ describe('the step bar', () => {
     expect(calls).toEqual(['back']);
   });
 
-  it('has Finish later ONCE, quiet, at the end of the bar and never beside the primary', async () => {
-    const { c, calls } = await frame({ quiet: true });
+  it('says how far as "n of m" to the eye and the whole sentence to a screen reader', async () => {
+    const { c } = await frame();
+    const bar = must(c.querySelector('[role="progressbar"]'), 'the progress bar');
+    expect(bar.getAttribute('aria-valuetext')).toBe('Step 2 of 3 · Sign in — next: Passkey');
+    const count = must(c.querySelector('.fy-sp-progress__count'), 'the count');
+    expect(count.textContent).toBe('2 of 3');
+    expect(count.getAttribute('aria-hidden')).toBe('true');
+    expect(c.querySelectorAll('[data-segment]')).toHaveLength(3);
+  });
+
+  it('is drawn with no progress too, as just the Back place, so the heading never moves', async () => {
+    const { c } = await frame({ bar: false });
+    const bar = must(c.querySelector('.fy-spf__bar [data-step-progress]'), 'the bar');
+    expect(bar.querySelector('[role="progressbar"]')).toBeNull();
+    expect(bar.querySelectorAll('[data-step-back]')).toHaveLength(1);
+    const first = must(c.querySelector('.fy-spf__stage')?.previousElementSibling, 'what is above the stage');
+    expect(first.className).toContain('fy-spf__bar');
+  });
+
+  it('has no Back at all on the first page (nothing to go back to), and still keeps its place', async () => {
+    const { c } = await frame({ back: false });
+    expect(c.querySelector('[data-step-back]')).toBeNull();
+    expect(c.querySelector('[data-step-progress]')).not.toBeNull();
+  });
+});
+
+describe('Skip for now', () => {
+  it('is ONE quiet button in the actions, before the primary, with the line about what skipping means under them', async () => {
+    const { c, calls } = await frame();
     const later = c.querySelectorAll<HTMLButtonElement>('[data-step-later]');
     expect(later).toHaveLength(1);
-    expect(later[0]?.textContent).toBe('Finish later');
+    expect(later[0]?.textContent).toBe('Skip for now');
     expect(later[0]?.getAttribute('data-variant')).toBe('quiet');
-    expect(must(later[0], 'later').closest('[data-step-progress]')).not.toBeNull();
-    expect(c.querySelector('.fy-spf__actions [data-step-later]')).toBeNull();
-    // The page's own quiet action ("Not now") is a different button and the only other thing in the row.
-    const row = [...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent);
-    expect(row).toEqual(['Not now', 'Sign in to Codex']);
+    expect(must(later[0], 'later').closest('.fy-spf__actions')).not.toBeNull();
+    expect(c.querySelector('[data-step-progress] [data-step-later]')).toBeNull();
+    expect([...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent)).toEqual([
+      'Skip for now',
+      'Sign in to Codex',
+    ]);
+    const means = must(c.querySelector('.fy-spf__footer [data-step-later-means]'), 'the line under the buttons');
+    expect(means.textContent).toBe('You can do this later in Settings.');
     await interact(() => later[0]?.click());
     expect(calls).toEqual(['later']);
   });
 
+  it('is not drawn when the page has its own quiet answer, and the line goes with it', async () => {
+    const { c, calls } = await frame({ quiet: true });
+    expect(c.querySelector('[data-step-later]')).toBeNull();
+    expect(c.querySelector('[data-step-later-means]')).toBeNull();
+    expect([...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent)).toEqual([
+      'Not now',
+      'Sign in to Codex',
+    ]);
+    await interact(() => c.querySelector<HTMLButtonElement>('[data-step-quiet]')?.click());
+    expect(calls).toEqual(['quiet']);
+  });
+
   it('puts the keyboard order bar -> content -> actions', async () => {
-    const { c } = await frame({ quiet: true });
-    const order = [
-      '[data-step-back]',
-      '[data-step-later]',
-      '[data-body-field]',
-      '[data-step-quiet]',
-      '[data-step-next]',
-    ].map(selector => must(c.querySelector(selector), selector));
+    const { c } = await frame();
+    const order = ['[data-step-back]', '[data-body-field]', '[data-step-later]', '[data-step-next]'].map(selector =>
+      must(c.querySelector(selector), selector),
+    );
     for (let index = 1; index < order.length; index += 1)
       expect(order[index - 1]?.compareDocumentPosition(must(order[index], 'next')) ?? 0).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
   });
+});
 
-  it('keeps Back and Later in the footer of a frame with no bar', async () => {
-    const { c } = await frame({ bar: false });
-    expect(c.querySelectorAll('.fy-spf__actions [data-step-back]')).toHaveLength(1);
-    expect(c.querySelectorAll('.fy-spf__actions [data-step-later]')).toHaveLength(1);
-    expect(c.querySelector('[data-step-progress]')).toBeNull();
+describe('the ferret on the ledge', () => {
+  it('is drawn beside the heading only when the page names a pose, and never adds a row', async () => {
+    mounted = await mount(
+      <StepPageFrame title="Hello" pose="wave" next={{ label: 'Next' }}>
+        <p>body</p>
+      </StepPageFrame>,
+    );
+    const head = must(mounted.container.querySelector('.fy-spf__head'), 'the heading row');
+    expect(head.querySelector('h1')?.textContent).toBe('Hello');
+    expect(head.querySelector('.fy-spf__ferret')).not.toBeNull();
+    await mounted.unmount();
+    mounted = await mount(
+      <StepPageFrame title="Hello" next={{ label: 'Next' }}>
+        <p>body</p>
+      </StepPageFrame>,
+    );
+    expect(mounted.container.querySelector('.fy-spf__ferret')).toBeNull();
   });
 
-  it('has no Back on the first page (nothing to go back to)', async () => {
-    mounted = await mount(<StepProgress {...progress('a', 'Sign in')} later={{ onClick: () => undefined }} />);
+  it('thinks while the primary is working', async () => {
+    mounted = await mount(
+      <StepPageFrame title="Working" pose="sit" next={{ label: 'Next', busy: true }}>
+        <p>body</p>
+      </StepPageFrame>,
+    );
+    await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(mounted.container.querySelector('.fy-spf__ferret')?.getAttribute('data-pose')).toBe('think');
+  });
+});
+
+describe('the bar alone', () => {
+  it('draws the segments and the count with no Back when none is given', async () => {
+    mounted = await mount(<StepProgress {...progress('a', 'Sign in')} />);
     expect(mounted.container.querySelector('[data-step-back]')).toBeNull();
-    expect(mounted.container.querySelectorAll('[data-step-later]')).toHaveLength(1);
+    expect(mounted.container.querySelector('.fy-sp-progress__count')?.textContent).toBe('1 of 3');
   });
 });

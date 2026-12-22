@@ -532,7 +532,7 @@ const next = () => press('[data-step-next]');
 const pageKey = (): string | null | undefined =>
   view?.container.querySelector('[data-flow-page]')?.getAttribute('data-flow-page');
 const progressText = (): string | null | undefined =>
-  view?.container.querySelector('.fy-sp-progress__text')?.textContent;
+  view?.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext');
 const buttonText = (label: string): HTMLElement | undefined =>
   [...(view?.container.querySelectorAll<HTMLElement>('button') ?? [])].find(
     button => button.textContent?.trim() === label,
@@ -605,7 +605,7 @@ describe('the setup flow', () => {
     await next(); // name: Next is "done"
     await settle();
     await next(); // welcome
-    await click('Finish later'); // choose: later
+    await click('Skip for now'); // choose: later
     await settle();
     expect(run.answers).toEqual([
       { daemon: A, plugin: 'onboarding', step: 'name', state: 'done' },
@@ -620,7 +620,7 @@ describe('the setup flow', () => {
     await settle();
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
-    await click('Finish later');
+    await click('Skip for now');
     await settle();
     expect(run.answers).toEqual([]); // client steps are never recorded on the machine
     const ledger = JSON.parse(run.store.get(CLIENT_LEDGER_KEY) ?? '{}') as { steps: Record<string, unknown> };
@@ -687,7 +687,7 @@ describe('the setup flow', () => {
     view = await mount(setup({}).tree);
     await settle();
     await next(); // name: done
-    await click('Finish later'); // welcome: later
+    await click('Skip for now'); // welcome: later
     await next(); // choose (skips itself only with mode everything: here it shows) -> done via Next
     await next(); // finish
     await next(); // appearance
@@ -724,7 +724,7 @@ describe('the setup flow', () => {
   it('sends a skipped device page, and the closing Settings link of a device-only run, INSIDE the machine’s Settings', async () => {
     view = await mount(setup({ search: '?phase=client' }).tree);
     await settle();
-    await click('Finish later'); // appearance: later
+    await click('Skip for now'); // appearance: later
     await next(); // look
     await next(); // finish
     await settle();
@@ -785,7 +785,7 @@ describe('Later is not final', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later
+    await click('Skip for now'); // welcome: later
     await settle();
     expect(pageKey()).toBe('fake-pack.choose');
     await press('[data-step-back]');
@@ -805,7 +805,7 @@ describe('Later is not final', () => {
     const run = setup({ search: '?phase=client' });
     view = await mount(run.tree);
     await settle();
-    await click('Finish later'); // appearance: later
+    await click('Skip for now'); // appearance: later
     await settle();
     expect(pageKey()).toBe('fake-pack.look');
     expect(Object.keys((JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object }).steps)).toEqual([
@@ -1010,7 +1010,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later is held in flight
+    await click('Skip for now'); // welcome: later is held in flight
     await settle();
     await press('[data-step-back]');
     await next(); // welcome: done is queued behind it
@@ -1033,7 +1033,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Finish later'); // welcome: later is refused
+    await click('Skip for now'); // welcome: later is refused
     await settle();
     expect(view.container.querySelector('[data-flow-unsaved]')).not.toBeNull();
     failSteps.delete('welcome');
@@ -1721,7 +1721,7 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
     await walkTo('claude-code.ready');
     expect(headline()).toBe('Claude Code is ready');
     await walkTo('codex.sign-in');
-    await click('Finish later');
+    await click('Skip for now');
     await settle();
     await walkTo('codex.ready');
     expect(headline()).toBe('No runtime was made for Codex');

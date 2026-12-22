@@ -25,6 +25,7 @@
 .fy-pair-main {
   display: flex;
   flex-direction: column;
+  isolation: isolate;
   min-height: 100%;
 }
 .fy-pair-main > .fy-spf {

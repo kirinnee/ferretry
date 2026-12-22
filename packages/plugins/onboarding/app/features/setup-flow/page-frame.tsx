@@ -21,7 +21,7 @@
  */
 import { PanelSlot, StepPageFrame, useSlotPanels } from '@ferretry/app';
 import { Badge, Button, Loading, useHeldLoading, useMotionAllowed } from '@ferretry/app/ui';
-import type { StepAct, StepHost } from '@ferretry/kernel/contract';
+import type { StepAct, StepHost, StepWords } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
@@ -112,6 +112,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   const [held, setHeld] = useState(false);
   // The page's own act is the footer's primary (`act`): it replaces Next, so the page draws no primary of its own.
   const [act, setAct] = useState<StepAct | null>(null);
+  const [words, setWords] = useState<StepWords | null>(null);
   const [silent, setSilent] = useState(false);
   // The loader is drawn only once the cover has waited COVER_DELAY_MS; before that the cover only holds the page's room.
   const [loaderDue, setLoaderDue] = useState(false);
@@ -196,6 +197,11 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         flagless('act');
         setAct(spec);
       },
+      // The same words again change nothing: a page may say them on every render without drawing the frame again.
+      say: next =>
+        setWords(now =>
+          now?.title === next?.title && now?.line === next?.line && now?.pose === next?.pose ? now : next,
+        ),
       busy: label => {
         flagless('busy');
         if (label !== null) {
@@ -255,7 +261,15 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   }, []);
   return (
     <StepPageFrame
-      title={step.title}
+      title={words?.title ?? step.title}
+      {...(words?.line === undefined ? {} : { line: words.line })}
+      pose={
+        saveError !== null
+          ? 'worried'
+          : covered || act?.busy === true
+            ? 'think'
+            : (words?.pose ?? (canBack ? 'sit' : 'wave'))
+      }
       {...(progress === undefined ? {} : { progress })}
       {...(canBack ? { back: { onClick: pressBack, disabled: busy !== null } } : {})}
       next={
@@ -290,7 +304,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         ? {
             later: {
               ...(props.laterLabel === undefined ? {} : { label: props.laterLabel }),
-              title: 'Come back to this from Settings',
+              means: 'You can do this later in Settings.',
               disabled: busy !== null,
               onClick: props.onLater,
               marks: { 'data-flow-later': '' },
