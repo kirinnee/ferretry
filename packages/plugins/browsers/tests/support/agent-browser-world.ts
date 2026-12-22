@@ -227,11 +227,6 @@ async function stop(w: World): Promise<void> {
   if (w.root !== '') await rm(w.root, { recursive: true, force: true });
 }
 
-/** Registers one world for the file: started before its tests, taken down after them. */
-export function agentBrowserWorld(sessions: ReadonlySet<string>): World {
-  return agentBrowserWorlds(1, sessions)[0] as World;
-}
-
 /** Registers `count` worlds, each a Chrome and a worker of its own, started side by side. */
 export function agentBrowserWorlds(count: number, sessions: ReadonlySet<string>): readonly World[] {
   const worlds = Array.from({ length: count }, newWorld);
