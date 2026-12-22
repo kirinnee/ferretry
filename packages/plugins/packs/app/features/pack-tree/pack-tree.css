@@ -1,8 +1,7 @@
-/* THE PACK VIEW (docs/pack-mode.md): a ferret and its sub-ferrets as a tree, a ledger, what each last reported and the state
+/* THE PACK VIEW (docs/pack-mode.md): the page around the family cards (`features/pack-graph`): the summary, a ledger, what each last reported and the state
    changes. Dense and flat: hairlines, no boxes around sections, tabular figures. Every colour, size and corner is a design-system
    token (the type scale scales itself on a phone), so it reads in every style and in light and dark; state colour appears only
    where it means something (needs you, CI failing, done). Local classes, `fy-pk-*`; nothing here touches the app shell. */
-
 .fy-pk {
   --pk-line: 26px;
   display: flex;
@@ -123,15 +122,11 @@
   flex: 1;
 }
 .fy-pk-note,
-.fy-pk-empty,
-.fy-pk-hint {
+.fy-pk-empty {
   color: var(--muted);
   font-size: var(--text-xs);
   line-height: 1.5;
   margin: 6px 12px;
-}
-.fy-pk-hint {
-  color: var(--chrome-fg);
 }
 .fy-pk-cols {
   display: grid;
@@ -170,10 +165,6 @@
 .fy-pk:not([data-layout='wide']) .fy-pk-sec-ledger {
   order: 4;
 }
-.fy-pk-ask .kt-btn.fy-pk-reply {
-  color: var(--accent-strong);
-  font-weight: 600;
-}
 .fy-pk-h {
   align-items: baseline;
   color: var(--chrome-fg);
@@ -192,7 +183,6 @@
   letter-spacing: 0;
   text-transform: none;
 }
-
 /* ── state: a dot, a word, a chip ── */
 .fy-pk-dot {
   background: var(--pend);
@@ -286,8 +276,6 @@
    the control's accessible name) while the state, model, price and buttons beside it keep their size. */
 .fy-pk-feed-h .fy-pk-name,
 .fy-pk-sheet-h b,
-.fy-pk-prow-a b,
-.fy-pk-l1 b,
 .fy-pk-ledger .fy-pk-name,
 .fy-pk-ledger .fy-pk-link {
   display: inline-block;
@@ -306,27 +294,8 @@
   max-width: 16ch;
 }
 .fy-pk-feed-h > :not(.fy-pk-name),
-.fy-pk-sheet-h > :not(b),
-.fy-pk-prow-a > :not(b),
-.fy-pk-l1 > :not(b) {
+.fy-pk-sheet-h > :not(b) {
   flex: none;
-}
-/* On a card the model gives way first and the name last: a short name is never cut because a long model sits beside it. */
-.fy-pk-l1 b {
-  flex: 0 0 auto;
-  max-width: 16ch;
-}
-.fy-pk-l1 .fy-pk-word {
-  flex: 0 2 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fy-pk-l1 .fy-pk-model {
-  flex: 0 4 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* The reasons under a cost: one line per sentence, the ferrets it is about named first. */
 /* The ledger's note reads as lines: the verdict, then the marks, then one line per reason. */
@@ -360,134 +329,6 @@
   margin-left: auto;
   white-space: nowrap;
 }
-
-/* ── the canvas ── */
-.fy-pk-canvas-wrap {
-  margin-top: 8px;
-}
-.fy-pk-canvas {
-  background-image: radial-gradient(var(--border) 1px, transparent 1px);
-  background-size: 16px 16px;
-  border-bottom: 1px solid var(--border);
-  border-top: 1px solid var(--border);
-  cursor: grab;
-  overflow: hidden;
-  position: relative;
-  /* One finger scrolls the page over the tree; two fingers are the tree's (a touchmove listener claims them). */
-  touch-action: pan-x pan-y;
-}
-.fy-pk-canvas:active {
-  cursor: grabbing;
-}
-.fy-pk-canvas:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.fy-pk-layer {
-  left: 0;
-  position: absolute;
-  top: 0;
-  transform-origin: 0 0;
-}
-.fy-pk-links {
-  left: 0;
-  position: absolute;
-  top: 0;
-}
-.fy-pk-links path {
-  fill: none;
-  opacity: 0.7;
-  stroke: var(--border-strong);
-  stroke-width: 1;
-}
-.fy-pk-node {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  color: var(--fg);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  font: inherit;
-  justify-content: space-between;
-  overflow: hidden;
-  padding: 6px 9px;
-  position: absolute;
-  text-align: left;
-}
-.fy-pk-node[data-here] {
-  border-color: var(--accent);
-}
-.fy-pk-node[data-tone='needs'] {
-  border-color: var(--warn);
-}
-.fy-pk-node[data-tone='done'] {
-  background: var(--surface-2);
-}
-.fy-pk-node:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.fy-pk-l1,
-.fy-pk-l2 {
-  align-items: center;
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-  white-space: nowrap;
-}
-.fy-pk-l1 b {
-  font-size: var(--text-base);
-  font-weight: 600;
-}
-.fy-pk-l1 .fy-pk-word {
-  font-size: var(--text-xs);
-  margin-left: auto;
-}
-.fy-pk-l2 {
-  font-size: var(--text-xs);
-}
-.fy-pk-cost {
-  color: var(--fg);
-  margin-left: auto;
-}
-.fy-pk-ctx {
-  background: var(--accent);
-  bottom: 0;
-  height: 2px;
-  left: 0;
-  opacity: 0.55;
-  position: absolute;
-}
-.fy-pk-tip {
-  width: max-content;
-  background: var(--fg);
-  border-radius: var(--radius-control);
-  box-shadow: var(--shadow-lg, 0 8px 24px rgb(0 0 0 / 0.2));
-  color: var(--bg);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  max-width: 260px;
-  padding: 7px 9px;
-  pointer-events: none;
-  position: absolute;
-  z-index: 2;
-}
-.fy-pk-tip-h {
-  font-size: var(--text-2xs);
-  letter-spacing: 0.06em;
-  opacity: 0.7;
-  text-transform: uppercase;
-}
-.fy-pk-controls {
-  display: flex;
-  gap: 2px;
-  position: absolute;
-  right: 6px;
-  top: 6px;
-  z-index: 3;
-}
-
 /* ── the ledger: one dense table, hairlines only ── */
 .fy-pk-ledger {
   overflow-x: auto;
@@ -543,11 +384,9 @@
   color: var(--chrome-fg);
   margin-right: 3px;
 }
-
 /* ── last reported and state changes: plain lists ── */
 .fy-pk-feed ul,
-.fy-pk-log ul,
-.fy-pk-plist {
+.fy-pk-log ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -583,75 +422,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-
-/* ── the indented list (a phone, a narrow column) ── */
-.fy-pk-plist {
-  margin-top: 4px;
-}
-.fy-pk-prow {
-  border-bottom: 1px solid var(--border-soft);
-  padding-bottom: 7px;
-  padding-top: 7px;
-}
-.fy-pk-prow-main {
-  background: none;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  font: inherit;
-  gap: 2px;
-  padding: 0;
-  text-align: left;
-  width: 100%;
-}
-.fy-pk-prow-main:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.fy-pk-prow-a,
-.fy-pk-prow-m {
-  align-items: center;
-  display: flex;
-  gap: 7px;
-  min-width: 0;
-  white-space: nowrap;
-}
-.fy-pk-prow-a b {
-  font-size: var(--text-md);
-  font-weight: 600;
-}
-.fy-pk-prow-cost {
-  margin-left: auto;
-}
-/* The second line (state, task, PR) may wrap instead of being cut: it is what a person acts on. */
-.fy-pk-prow-m {
-  color: var(--muted);
-  flex-wrap: wrap;
-  padding-left: 14px;
-  row-gap: 2px;
-  white-space: normal;
-}
-.fy-pk-prow-m > * {
-  white-space: nowrap;
-}
-.fy-pk-ask .kt-btn {
-  flex: none;
-}
-.fy-pk-ask {
-  align-items: flex-end;
-  display: flex;
-  gap: 8px;
-  justify-content: space-between;
-  padding: 4px 0 0 14px;
-}
-.fy-pk-ask q {
-  color: var(--fg-soft);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
 /* ── the last-report sheet ── */
 .fy-pk-sheet {
   display: flex;
@@ -679,93 +449,10 @@
   display: flex;
   gap: 8px;
 }
-
 /* "Right now" over the dated changes: a small heading, not a box. */
 .fy-pk-log-h {
   color: var(--muted);
   font-size: var(--text-xs);
   font-weight: 500;
   margin: 6px 0 2px;
-}
-
-/* ── parent → child: the arrowhead, the figures lines and "You are here" ── */
-.fy-pk-links .fy-pk-arrow {
-  fill: var(--border-strong);
-  opacity: 0.9;
-  stroke: none;
-}
-.fy-pk-links path[marker-end] {
-  opacity: 0.9;
-  stroke-width: 1.5;
-}
-.fy-pk-l3,
-.fy-pk-l4 {
-  align-items: center;
-  color: var(--muted);
-  display: flex;
-  font-size: var(--text-xs);
-  gap: 8px;
-  min-width: 0;
-  white-space: nowrap;
-}
-.fy-pk-l3 > span,
-.fy-pk-l4 > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fy-pk-by {
-  margin-left: auto;
-}
-.fy-pk-node[data-here] {
-  overflow: visible;
-}
-.fy-pk-here {
-  background: var(--accent);
-  border-radius: var(--radius-control);
-  color: var(--bg);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  line-height: 1;
-  padding: 2px 6px;
-  position: absolute;
-  right: 10px;
-  top: -9px;
-}
-.fy-pk-node[data-here] {
-  border-width: 2px;
-}
-.fy-pk-by-line {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  padding-left: 14px;
-}
-
-/* The Fit and zoom buttons sit over the canvas, and over a card when the tree is tall: they carry their own ground. */
-.fy-pk-controls {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  padding: 2px;
-}
-/* One more line per row of the list: turns, tokens and context, and the "You are here" badge beside "started by". */
-.fy-pk-prow-f {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1.4;
-  padding-left: 14px;
-}
-.fy-pk-by-line {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.fy-pk-here-chip {
-  background: var(--accent);
-  border-radius: var(--radius-control);
-  color: var(--bg);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  line-height: 1;
-  padding: 2px 6px;
 }

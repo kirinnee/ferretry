@@ -52,3 +52,7 @@ export const helperModel = (row: PackRow): string => row.model;
 /** The rows of a pack table that are `parentId`'s own children, in tree order. */
 export const helpersOf = (parentId: string, rows: readonly PackRow[]): readonly PackRow[] =>
   rows.filter(row => row.parent === parentId && row.id !== parentId);
+
+/** The word for a ferret in a pack's cards, from the same table as every helper surface (`Working`, `Waiting`, `Needs you`, `Ended`). */
+export const helperWord = (member: Pick<PackRow, 'state' | 'ferretState'>): string =>
+  WORD[member.state === 'running' && member.ferretState === 'starting' ? 'starting' : member.state];

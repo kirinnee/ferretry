@@ -1,16 +1,17 @@
 import { type AppComponent, type PanelProps, endpointsClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PackTable, PacksEndpoints } from '../../contract/index.ts';
+import { CardActionsContext, type CardActions } from '../features/pack-graph/helper-card.tsx';
+import { PackGraph } from '../features/pack-graph/pack-graph.tsx';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
-import { PackLedger } from '../features/pack-tree/pack-ledger.tsx';
-import { HideEndedButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
-import { PhoneList } from '../features/pack-tree/phone-list.tsx';
+import { CostNote, costLegend, PackLedger } from '../features/pack-tree/pack-ledger.tsx';
+import { HideEndedButton, OpenAllButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
 import { ReportSheet } from '../features/pack-tree/report-sheet.tsx';
 import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
-import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
 import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
 import { type PacksClient, refusalSentence } from '../lib/client.ts';
+import { branchesOf, openAll, withToggled } from '../lib/pack-fold.ts';
 import {
   ancestorsOf,
   CANVAS_NODE_LIMIT,
@@ -19,11 +20,9 @@ import {
   formatTotalCost,
   hiddenNote,
   totalWhy,
-  MANY_MEMBERS,
   membersOf,
   totalIsFloor,
   totalsOf,
-  treeWithAbove,
   type ViewMode,
   visibleMembers,
 } from '../lib/pack-model.ts';
@@ -33,12 +32,10 @@ import { daemonOfClient, Loading, requestSidePanel, useDocumentVisible, useShell
 
 /** How long after one read finishes the next starts, while the panel is on screen, in milliseconds. */
 const REFRESH_MS = 10_000;
-/** Below this width the pack is an indented list; at or above it the tree can be drawn. */
+/** Below this width the pack is the List; at or above it the Graph can be drawn. */
 const TREE_MIN_WIDTH = 560;
 /** At or above this width the feed and the log sit beside the tree instead of under it. */
 const WIDE_MIN_WIDTH = 900;
-/** A pack of more than this many drawn members opens as a list; the tree is one tap away. */
-const TREE_DEFAULT_MAX = 30;
 
 type Read =
   | { readonly kind: 'loading' }
@@ -46,9 +43,10 @@ type Read =
   | { readonly kind: 'failed'; readonly message: string };
 
 /**
- * THE PACK VIEW (`ferret.side`, id `pack`): one ferret and its sub-ferrets as a tree — node cards on a pannable, zoomable canvas,
- * a ledger of what each spent, what each last reported and the state changes — or, in a narrow column, the same as an
- * indented list. It is an instance tab: it opens from "+" and from the ferret's menu, never from a fixed tab.
+ * THE PACK VIEW (`ferret.side`, id `pack`): one ferret and its family as one page — who started it above, "You are here", and the
+ * ferrets it started as cards, each folding the ones it started — with a ledger of what each spent, what each last reported
+ * and the state changes. The page is a Graph (lines between the cards) or the same cards as a List; a narrow column is always
+ * the List. It is an instance tab: it opens from "+" and from the ferret's menu, never from a fixed tab.
  *
  * It makes two reads for the whole pack (the table and the state-changes log), never one per ferret, and re-reads both every
  * ten seconds. A pack with many members starts with its ended ferrets hidden and says how many; every long list is paged.
@@ -66,6 +64,8 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const [mode, setMode] = useState<ViewMode | undefined>(undefined);
     const [report, setReport] = useState<string | undefined>(undefined);
     const [unlinked, setUnlinked] = useState(false);
+    /** Which branches the reader opened. It lives here, not in the table, so a branch stays open when the pack is read again. */
+    const [openSet, setOpenSet] = useState<ReadonlySet<string>>(() => new Set());
     const daemon = daemonOfClient(client);
     const link = useFerretLink(daemon);
     /** Opens a ferret's chat on THIS machine through the shell's own route table; says so when the shell has no such page. */
@@ -130,14 +130,28 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const { shown, hidden } = useMemo(() => visibleMembers(members, hide), [members, hide]);
     // The ferrets above the asked one hang above it as a chain; they are drawn and listed, never counted in the pack's totals.
     const above = useMemo(() => (table === undefined ? [] : ancestorsOf(table)), [table]);
-    const tree = useMemo(() => treeWithAbove(above, shown), [above, shown]);
+    const folded = useMemo(() => branchesOf(shown, openSet, CANVAS_NODE_LIMIT), [shown, openSet]);
+    const everyBranch = useMemo(() => openAll(shown), [shown]);
+    const allOpen = everyBranch.size > 0 && [...everyBranch].every(id => openSet.has(id));
     const depths = useMemo(() => depthsOf(shown), [shown]);
     const totals = useMemo(() => totalsOf(shown), [shown]);
     const cost = formatTotalCost(totals);
     const wide = width >= WIDE_MIN_WIDTH;
     const canDrawTree = width >= TREE_MIN_WIDTH;
-    const chosen: ViewMode = mode ?? (shown.length <= TREE_DEFAULT_MAX ? 'tree' : 'list');
-    const asTree = canDrawTree && chosen === 'tree';
+    const chosen: ViewMode = mode ?? 'graph';
+    const asGraph = canDrawTree && chosen === 'graph';
+    // The cards ask the page for a link, an open, a fold and a report through one stable value, so a read draws none of them again.
+    const latest = useRef({ link, openChat });
+    latest.current = { link, openChat };
+    const actions = useMemo<CardActions>(
+      () => ({
+        hrefOf: id => latest.current.link.hrefOf(id),
+        open: id => latest.current.openChat(id),
+        toggle: id => setOpenSet(current => withToggled(current, id)),
+        report: setReport,
+      }),
+      [],
+    );
     const reported = report === undefined ? undefined : [...above, ...members].find(member => member.id === report);
 
     if (subject === undefined) return null;
@@ -193,25 +207,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 {totals.needsYou > 0 ? (
                   <span className="fy-pk-needs">
                     <i className="fy-pk-dot" data-tone="needs" />
-                    {totals.needsYou} needs you
-                  </span>
-                ) : null}
-                {totals.working + totals.starting > 0 ? (
-                  <span>
-                    <i className="fy-pk-dot" data-tone="working" />
-                    {totals.working + totals.starting} working
-                  </span>
-                ) : null}
-                {totals.idle > 0 ? (
-                  <span>
-                    <i className="fy-pk-dot" data-tone="idle" />
-                    {totals.idle} at prompt
-                  </span>
-                ) : null}
-                {totals.done > 0 ? (
-                  <span>
-                    <i className="fy-pk-dot" data-tone="done" />
-                    {totals.done} done
+                    {totals.needsYou} {totals.needsYou === 1 ? 'needs' : 'need'} you
                   </span>
                 ) : null}
               </span>
@@ -219,6 +215,9 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
               {table.rows.some(row => row.state === 'ended') ? (
                 <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
               ) : null}
+              {everyBranch.size === 0 ? null : (
+                <OpenAllButton allOpen={allOpen} onToggle={() => setOpenSet(allOpen ? new Set() : everyBranch)} />
+              )}
               {canDrawTree ? <ViewSwitch onChange={setMode} value={chosen} /> : null}
             </div>
             {read.kind === 'ready' && read.stale !== undefined ? (
@@ -231,28 +230,30 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 This machine has no chat page to open, so the chat could not be opened from here.
               </p>
             ) : null}
-            {table.rows.length === 0 ? (
-              <p className="fy-pk-empty" data-pack-empty="">
-                {above.length === 0
-                  ? `${table.root.name} has no sub-ferrets yet. When it starts one, the tree appears here and fills in as they work.`
-                  : `${table.root.name} has no sub-ferrets yet. When it starts one, it appears to its right and fills in as they work.`}
-              </p>
-            ) : null}
             <div className="fy-pk-cols">
               <div className="fy-pk-main">
                 <div className="fy-pk-overview">
-                  {table.rows.length === 0 && above.length === 0 ? null : asTree ? (
-                    <TreeCanvas
-                      height={shown.length > MANY_MEMBERS ? 520 : 340}
-                      limit={CANVAS_NODE_LIMIT}
-                      nodes={tree.nodes}
-                      here={tree.here}
-                      nowMs={nowMs}
-                      onOpen={openChat}
-                      root={tree.root}
-                    />
-                  ) : (
-                    <PhoneList above={above} depths={depths} members={shown} onOpen={openChat} onReport={setReport} />
+                  {folded.here === undefined ? null : (
+                    <CardActionsContext.Provider value={actions}>
+                      <PackGraph
+                        above={above}
+                        empty={<NoHelpers />}
+                        first={folded.first}
+                        here={folded.here}
+                        view={asGraph ? 'graph' : 'list'}
+                      />
+                    </CardActionsContext.Provider>
+                  )}
+                  {asGraph || costLegend(totals) === '' ? null : (
+                    <div className="fy-pk-note" data-pack-price-note="">
+                      <CostNote members={shown} totals={totals} />
+                    </div>
+                  )}
+                  {folded.held === 0 ? null : (
+                    <p className="fy-pk-note" data-pack-held="" role="status">
+                      {folded.held === 1 ? '1 more ferret is' : `${folded.held} more ferrets are`} not drawn here: fold
+                      a branch to see the rest, or find it in the ledger below.
+                    </p>
                   )}
                 </div>
                 <section className="fy-pk-sec fy-pk-sec-ledger">
@@ -261,7 +262,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                   </h2>
                   <PackLedger
                     compact={!canDrawTree}
-                    explained={!asTree}
+                    explained={!asGraph}
                     depths={depths}
                     hiddenEnded={hidden}
                     members={shown}
@@ -290,3 +291,15 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     );
   };
 };
+
+/** What a Pack is for, in the band where the ferrets it started would be. */
+function NoHelpers() {
+  return (
+    <div className="fy-pg-empty" data-pack-empty="">
+      <b>No helpers yet</b>
+      <p>Pack shows this ferret’s family: who started it, and the helpers it starts for parts of its work.</p>
+      <p>Each helper shows here with what it last said, how it is doing and what it costs.</p>
+      <p>Ask the ferret to split the work. Pack mode, in its Modes menu, must be on.</p>
+    </div>
+  );
+}

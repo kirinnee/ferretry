@@ -1,0 +1,260 @@
+/**
+ * THE ONE PACK PAGE as a person meets it: who is above, "You are here", the ferrets it started as cards, and the fold under each.
+ * These replace the tests of the pan-and-zoom canvas and of the phone list, rule for rule (see the pull request).
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { act, type ComponentType } from 'react';
+import type { PackRow, PackTable } from '../../../../contract/index.ts';
+import { ChatShell } from '../../support/chat-shell.tsx';
+import { type Mounted, mount } from '../../support/dom.ts';
+import { abovePack, bigPack, mockupEvents, mockupPack, PACK_NOW, usageOffPack } from '../../support/pack-fixtures.ts';
+import { steeredClock } from '../../support/timers.ts';
+import { mockUi, testClock, uiDoubles } from '../../support/ui-doubles.tsx';
+
+/** Which cards drew, by ferret, so a test can say that ONE card drew again and the others did not. */
+const drew: string[] = [];
+mockUi({
+  ...uiDoubles,
+  RouteLink: (props: Record<string, unknown>) => {
+    const id = props['data-pack-open'];
+    if (typeof id === 'string') drew.push(id);
+    return (uiDoubles.RouteLink as (props: Record<string, unknown>) => unknown)(props);
+  },
+});
+const { createPanel } = await import('../../../../app/views/pack-panel.tsx');
+
+const draw = (component: unknown) => component as ComponentType<{ subject?: string }>;
+const state: { table: PackTable } = { table: mockupPack() };
+const client = () => ({
+  daemon: 'laptop',
+  call: async (route: string) => (route.endsWith('/pack/events') ? mockupEvents() : state.table),
+});
+const settle = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise<void>(done => setTimeout(done, 5));
+  });
+};
+const click = async (element: Element | null | undefined): Promise<void> => {
+  if (element === null || element === undefined) throw new Error('nothing to press');
+  await act(async () => {
+    (element as HTMLElement).click();
+  });
+};
+const reread = async (): Promise<void> => {
+  await act(async () => {
+    (testClock.impl as ReturnType<typeof steeredClock>).advance(10_000);
+  });
+  await settle();
+};
+const withWidth = async (width: number, run: () => Promise<void>): Promise<void> => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = () =>
+    ({ width, height: 400, top: 0, left: 0, right: width, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+  try {
+    await run();
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original;
+  }
+};
+
+let view: Mounted | null = null;
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+});
+beforeEach(() => {
+  testClock.impl = steeredClock(PACK_NOW);
+  state.table = mockupPack();
+  drew.length = 0;
+});
+const page = async (): Promise<Mounted> => {
+  const Panel = draw(createPanel(client() as never));
+  view = await mount(
+    <ChatShell>
+      <Panel subject="f-mara" />
+    </ChatShell>,
+  );
+  await settle();
+  return view;
+};
+const text = (selector: string): string => view?.container.querySelector(selector)?.textContent ?? '';
+const ids = (selector: string): (string | null)[] =>
+  [...(view?.container.querySelectorAll(selector) ?? [])].map(node => node.getAttribute('data-node'));
+
+describe('who is above, and you are here', () => {
+  it('names this ferret once, and the two nearest ferrets above it as small cards that say who they started', async () => {
+    state.table = abovePack();
+    await page();
+    expect(view?.container.querySelectorAll('[data-pack-here]')).toHaveLength(1);
+    expect(text('[data-node="here"]')).toContain('mara');
+    expect(text('[data-node="f-ada"]')).toContain('started bea');
+    expect(text('[data-node="f-bea"]')).toContain('started this ferret');
+  });
+  it('shows a ferret above whose figures this device may not read as "not shown", never a zero', async () => {
+    state.table = abovePack();
+    await page();
+    // The ferrets above are not counted in the pack, and a ferret with nothing to show has no card of figures.
+    expect(text('[data-pack-summary]')).toContain('not counted');
+  });
+});
+
+describe('the cards of the ferrets it started', () => {
+  it('lists them needs-you first, then working, waiting, ended, each with its name as a link, state, model and last words', async () => {
+    await page();
+    expect(ids('.fy-pg-card')).toEqual(['f-tobi', 'f-odo']);
+    const tobi = text('.fy-pg-card[data-node="f-tobi"]');
+    expect(tobi).toContain('tobi');
+    expect(tobi).toContain('Working');
+    expect(tobi).toContain('Sonnet 5.5');
+    expect(tobi).toContain('Fixed 2 of 3 failing webhook tests');
+    expect(text('.fy-pg-card[data-node="f-odo"]')).toContain('Ended');
+    expect(view?.container.querySelector('.fy-pg-card[data-node="f-tobi"] a[data-pack-open="f-tobi"]')).not.toBeNull();
+  });
+  it('writes turns · tokens · context · cost in one line, with the cost marked while the ferret works', async () => {
+    await page();
+    const facts = text('.fy-pg-card[data-node="f-tobi"] [data-pack-figures]');
+    expect(facts).toContain('turns 9');
+    expect(facts).toContain('context 84%');
+    expect(facts).toContain('~$5.98');
+    expect(text('.fy-pg-card[data-node="f-odo"] [data-pack-figures]')).toContain('$0.70');
+  });
+  it('says "not measured" where Usage is off, and the reason where it hovers: never a zero', async () => {
+    state.table = usageOffPack();
+    await page();
+    const first = view?.container.querySelector('.fy-pg-card [data-pack-figures]') as HTMLElement;
+    expect(first.textContent).toContain('turns not measured');
+    expect(first.textContent).toContain('tokens not measured');
+    expect(first.getAttribute('title')).toContain('Usage is off');
+  });
+  it('a ferret that needs you has the warm state word and a Reply that opens its chat', async () => {
+    await page();
+    await click(view?.container.querySelector('[data-pack-fold="f-tobi"]'));
+    const wren = view?.container.querySelector('.fy-pg-mini[data-node="f-wren"]') as HTMLElement;
+    expect(wren.getAttribute('data-tone')).toBe('needs');
+    expect(wren.textContent).toContain('Needs you');
+    expect([...wren.querySelectorAll('button')].some(button => button.textContent === 'Reply')).toBe(true);
+  });
+  it('the quoted last words are a button for the whole report', async () => {
+    await page();
+    await click(view?.container.querySelector('[data-pack-said="f-tobi"]'));
+    expect(view?.container.querySelector('[data-pack-sheet="f-tobi"]')).not.toBeNull();
+  });
+});
+
+describe('folding', () => {
+  it('starts folded: a card says how many it started and shows a dot when one of them needs you', async () => {
+    await page();
+    const fold = view?.container.querySelector('[data-pack-fold="f-tobi"]') as HTMLElement;
+    expect(fold.textContent).toContain('2 more below');
+    expect(fold.querySelector('.fy-pg-flag')).not.toBeNull();
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(view?.container.querySelectorAll('.fy-pg-mini')).toHaveLength(0);
+  });
+  it('opens on a press, in the same order, and says Hide 2; a second press folds it again', async () => {
+    await page();
+    await click(view?.container.querySelector('[data-pack-fold="f-tobi"]'));
+    const fold = view?.container.querySelector('[data-pack-fold="f-tobi"]') as HTMLElement;
+    expect(fold.textContent).toContain('Hide 2');
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    expect(ids('.fy-pg-mini')).toEqual(['f-wren', 'f-ines']);
+    // The controlled list is the one the button names.
+    expect(view?.container.querySelector(`#${fold.getAttribute('aria-controls')}`)).not.toBeNull();
+    await click(fold);
+    expect(view?.container.querySelectorAll('.fy-pg-mini')).toHaveLength(0);
+  });
+  it('an open branch stays open, and keeps the focus on its button, when the pack is read again', async () => {
+    await page();
+    const fold = view?.container.querySelector('[data-pack-fold="f-tobi"]') as HTMLElement;
+    await click(fold);
+    await act(async () => fold.focus());
+    state.table = { ...mockupPack(), rows: mockupPack().rows.map(row => ({ ...row, name: `${row.name}` })) };
+    await reread();
+    expect(view?.container.querySelector('[data-pack-fold="f-tobi"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(ids('.fy-pg-mini')).toEqual(['f-wren', 'f-ines']);
+    expect(document.activeElement).toBe(view?.container.querySelector('[data-pack-fold="f-tobi"]') ?? null);
+  });
+  it('a read that changes one ferret draws that one card again, not the others', async () => {
+    await page();
+    drew.length = 0;
+    const table = mockupPack();
+    state.table = {
+      ...table,
+      rows: table.rows.map(row =>
+        row.id === 'f-tobi'
+          ? ({ ...row, spend: { ...(row.spend as NonNullable<PackRow['spend']>), turns: 10 } } as PackRow)
+          : row,
+      ),
+    };
+    await reread();
+    expect(drew).toContain('f-tobi');
+    expect(drew).not.toContain('f-odo');
+    expect(text('.fy-pg-card[data-node="f-tobi"] [data-pack-figures]')).toContain('turns 10');
+  });
+  it('a third level folds the same way inside the small card', async () => {
+    const deep = (id: string, parent: string): PackRow => ({
+      id,
+      name: id,
+      depth: 1,
+      parent,
+      model: 'claude-haiku-5-5',
+      state: 'running',
+      ferretState: 'working',
+    });
+    state.table = { ...mockupPack(), rows: [deep('a', 'f-mara'), deep('b', 'a'), deep('c', 'b'), deep('d', 'b')] };
+    await page();
+    await click(view?.container.querySelector('[data-pack-fold="a"]'));
+    expect(view?.container.querySelector('.fy-pg-mini[data-node="b"] [data-pack-fold="b"]')?.textContent).toContain(
+      '2 more below',
+    );
+    expect(view?.container.querySelectorAll('.fy-pg-mini[data-node="c"]')).toHaveLength(0);
+    await click(view?.container.querySelector('[data-pack-fold="b"]'));
+    expect(ids('.fy-pg-mini')).toEqual(['b', 'c', 'd']);
+  });
+  it('Open all opens every branch and says Fold all; Fold all closes them', async () => {
+    await page();
+    const button = () => view?.container.querySelector('[data-pack-open-all]') as HTMLElement;
+    expect(button().textContent).toBe('Open all');
+    await click(button());
+    expect(ids('.fy-pg-mini')).toEqual(['f-wren', 'f-ines']);
+    expect(button().textContent).toBe('Fold all');
+    await click(button());
+    expect(view?.container.querySelectorAll('.fy-pg-mini')).toHaveLength(0);
+  });
+  it('draws at most 150 cards and says how many it left out', async () => {
+    state.table = bigPack(60, 300);
+    await page();
+    await click(view?.container.querySelector('[data-pack-hide-ended]'));
+    await click(view?.container.querySelector('[data-pack-open-all]'));
+    const cards = view?.container.querySelectorAll('.fy-pg-card, .fy-pg-mini').length ?? 0;
+    expect(cards).toBe(150);
+    expect(text('[data-pack-held]')).toContain('210 more ferrets are not drawn here');
+  });
+});
+
+describe('the Graph and the List', () => {
+  it('has lines in the Graph and none in the List; both are the same real nested list', async () => {
+    await page();
+    expect(view?.container.querySelector('[data-pack-graph="graph"] svg.fy-pg-lines')).not.toBeNull();
+    expect(view?.container.querySelector('[data-pack-graph="graph"] ul.fy-pg-cards > li.fy-pg-card')).not.toBeNull();
+    await click(
+      [...(view?.container.querySelectorAll('[data-pack-switch] button') ?? [])].find(b => b.textContent === 'List'),
+    );
+    expect(view?.container.querySelector('svg.fy-pg-lines')).toBeNull();
+    expect(view?.container.querySelector('[data-pack-graph="list"] ul.fy-pg-cards > li.fy-pg-card')).not.toBeNull();
+  });
+  it('is the List with no switch in a narrow column', async () => {
+    await withWidth(390, async () => {
+      await page();
+      expect(view?.container.querySelector('[data-pack-graph="list"]')).not.toBeNull();
+      expect(view?.container.querySelector('[data-pack-switch]')).toBeNull();
+    });
+  });
+  it('says what a Pack is for, in the band, when the ferret has started none', async () => {
+    state.table = { ...mockupPack(), rows: [] };
+    await page();
+    expect(text('[data-pack-empty]')).toContain('No helpers yet');
+    expect(view?.container.querySelector('[data-pack-open-all]')).toBeNull();
+    expect(text('[data-pack-summary]')).toContain('1 ferret');
+    expect(text('[data-pack-summary]')).not.toContain('need you');
+  });
+});

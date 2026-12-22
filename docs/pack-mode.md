@@ -56,19 +56,26 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   read its lead's own pack, context and last report included). The walk stops at a parent no longer held and at a loop. Absent when there are none.
 - **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens
   from "+" and the ferret menu's "Open Pack", never from a fixed tab. It makes the two reads above for the whole pack, never one per
-  ferret. In a column of 560 px or more it draws a pannable, zoomable tree, a ledger, "Last reported" and "State changes"; in a
-  narrower one an indented list whose rows open the ferret's chat on a tap and its last report (Open chat, Reply) on a long press.
-  A pack of more than 12 members opens with its ended ferrets hidden and says how many; every long list is paged and says how many
-  it holds back. The column is 400 px by default (the list) and at most 720 (the tree, the feed and log below); the shell's **Expand**
-  button in every side tab's row (wide screens, "Back to chat" / Esc to return, never remembered) gives the column the whole row, and
-  with it the 900 px desktop layout. Hiding and showing the panel never puts a second request out beside one still in flight.
-  Nothing in it is estimated: a figure the daemon did not measure is a dash whose reason is on screen.
-  **Parent and child are drawn, not implied** (owner, 22 Dec). The tree runs left to right and the ferrets above the asked one hang to
-  its LEFT as a chain, so every line is an arrow from the ferret that started a ferret to the one it started; the asked ferret says
-  "You are here". Each node shows four lines: who (name, model, state), its task, PR and price, its turns and tokens (in and out), and
-  its context (a number and the underline); a node that says "started by <name>" says it in words. A figure that was not measured says
-  "not measured" and its reason is the node’s tooltip. A narrow column lists the same ferrets indented, each with a "started by <name>"
-  line. In a ferret's own header a helper says "started by <name>" as a link (and "Auto ferret" first when nobody typed to it), and in the
+  ferret. It is ONE page, the family as cards that flow and scroll (it does not pan or zoom): the one or two ferrets nearest above, in small
+  cards that say who they started; this ferret, marked "You are here"; and, in one band named "Started by this ferret", the ferrets it
+  started itself, as full cards. A card is the name (a real link to its chat), the model, how it is doing (Working, Waiting, Needs you,
+  Ended: the words of `lib/helper-state.ts`), what it last said in one line (a button for the whole report), `turns · tokens · context ·
+cost`, and — when it started ferrets of its own — a button "3 more below" (a dot when one of them, at any depth, needs you) that opens
+  them as small cards inside it; a small card folds its own the same way, at the same text size. **Order, everywhere: needs you, working,
+  waiting, ended.** Which branches are open belongs to the panel, so an open branch stays open when the pack is read again; "Open all" /
+  "Fold all" opens or folds every branch. A folded branch is not drawn at all; at most 150 cards are drawn and a sentence says how many
+  were left out. The page is a **Graph** (a line from each starter down to the next and from "You are here" to each card of the band, or
+  to the band's frame when there are many or they wrap, never through a word) or the same cards as a **List** (no lines, the ferrets a
+  card started indented beneath it, one real nested list with `aria-expanded` on the fold). A column under 560 px is always the List.
+  It reads the same two tables as before and, below the page, draws the ledger, "Last reported" and "State changes". A pack of more
+  than 12 members opens with its ended ferrets hidden and says how many. The column is 400 px by default and at most 720; the
+  shell's **Expand** button in every side tab's row (wide screens, "Back to chat" / Esc to return, never remembered) gives the column the
+  whole row, and with it the 900 px desktop layout. Hiding and showing the panel never puts a second request out beside one still in
+  flight. Nothing in it is estimated: a figure the daemon did not measure says "not measured" (or "not shown" when this device may not
+  read it), never a zero, and its reason is the card's tooltip. An old saved layout or link that names the Helpers tab (`helpers`) lands
+  on the Pack page: one alias (`currentPanelId` in `packages/app/src/layout/layout.ts`), no migration.
+  **Parent and child are drawn, not implied** (owner, 22 Dec): every line runs from the ferret that started a ferret to the one it
+  started. In a ferret's own header a helper says "started by <name>" as a link (and "Auto ferret" first when nobody typed to it), and in the
   ferret list a nested helper says "helper of <name>" (or "auto helper of <name>") beside the rail that joins it to its starter.
 - `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
   log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR

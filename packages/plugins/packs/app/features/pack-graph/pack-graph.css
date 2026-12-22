@@ -1,0 +1,363 @@
+/*
+ * THE ONE PACK PAGE (features/pack-graph): the family as cards. Our tokens only: no colour, size or radius is written here.
+ * The graph and the list are the same markup; only the lines and the layout of the band differ. Text is 12 px on a wide
+ * screen and 12.5 px in a narrow column or on a phone, and a small card has the same text size as a full one.
+ * No coloured bar on a card's side: a card that needs you is the warm ground, a heavier border and the words.
+ */
+.fy-pg {
+  container-type: inline-size;
+  font-size: var(--text-sm);
+}
+.fy-pg * {
+  box-sizing: border-box;
+}
+.fy-pg-flow {
+  display: grid;
+  gap: 22px;
+  justify-items: center;
+  padding: 6px;
+  position: relative;
+}
+.fy-pg-flow > :not(.fy-pg-lines) {
+  position: relative;
+  z-index: 1;
+}
+.fy-pg-lines {
+  height: 100%;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  position: absolute;
+  width: 100%;
+  z-index: 0;
+}
+.fy-pg-lines path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--fg) 38%, transparent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+.fy-pg-lines .fy-pg-tip {
+  fill: color-mix(in srgb, var(--fg) 38%, transparent);
+  stroke: none;
+}
+.fy-pg-ancestors {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+}
+.fy-pg-above {
+  align-items: baseline;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  display: inline-flex;
+  font-size: 12px;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 12px;
+}
+.fy-pg-name {
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+.fy-pg-link {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.fy-pg-above .fy-pg-name,
+.fy-pg-mini .fy-pg-name {
+  font-size: var(--text-sm);
+}
+.fy-pg-model {
+  color: var(--fg-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.fy-pg-me {
+  background: var(--surface);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-panel);
+  display: grid;
+  gap: 5px;
+  padding: 10px 14px;
+  width: min(100%, 520px);
+}
+.fy-pg-me-top {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.fy-pg-tag {
+  background: var(--accent);
+  border-radius: var(--radius-badge);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 8px;
+}
+.fy-pg-state {
+  align-items: center;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 6px;
+  white-space: nowrap;
+}
+.fy-pg-dot {
+  background: var(--accent);
+  border-radius: var(--radius-dot);
+  display: inline-block;
+  flex: none;
+  height: 9px;
+  width: 9px;
+}
+.fy-pg-state[data-tone='needs'] {
+  color: var(--warn);
+  font-weight: 700;
+}
+.fy-pg-state[data-tone='needs'] .fy-pg-dot {
+  background: var(--warn);
+}
+.fy-pg-state[data-tone='idle'] .fy-pg-dot {
+  background: transparent;
+  border: 2px solid var(--accent);
+}
+.fy-pg-state[data-tone='done'] .fy-pg-dot {
+  background: var(--ok);
+}
+.fy-pg-facts {
+  color: var(--fg-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  margin: 0;
+}
+.fy-pg-facts b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.fy-pg-band {
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  border-radius: var(--radius-panel);
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 14px;
+  width: 100%;
+}
+.fy-pg-band-title {
+  align-items: center;
+  color: var(--accent-strong);
+  display: flex;
+  font-size: 12px;
+  font-weight: 700;
+  gap: 8px;
+  letter-spacing: 0.04em;
+  margin: 0 0 14px;
+  text-transform: uppercase;
+}
+.fy-pg-band-title span {
+  background: var(--accent);
+  border-radius: var(--radius-badge);
+  color: var(--bg);
+  letter-spacing: 0;
+  padding: 0 7px;
+}
+.fy-pg-cards {
+  align-items: start;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(236px, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+}
+.fy-pg-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+.fy-pg-top {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  justify-content: space-between;
+}
+.fy-pg-said {
+  all: unset;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  box-sizing: border-box;
+  color: var(--fg);
+  cursor: pointer;
+  display: -webkit-box;
+  line-height: 1.35;
+  min-height: 24px;
+  overflow: hidden;
+}
+.fy-pg-said:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.fy-pg-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.fy-pg-card[data-tone='needs'],
+.fy-pg-mini[data-tone='needs'] {
+  background: var(--warn-bg);
+  border: 2px solid var(--warn);
+}
+.fy-pg-card[data-tone='done'],
+.fy-pg-mini[data-tone='done'] {
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+}
+.fy-pg-fold {
+  align-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-badge);
+  color: var(--fg);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 6px;
+  justify-self: start;
+  min-height: 32px;
+  padding: 2px 12px 2px 9px;
+}
+.fy-pg-fold svg {
+  transition: transform 0.15s;
+}
+.fy-pg-fold[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.fy-pg-flag {
+  background: var(--warn);
+  border-radius: var(--radius-dot);
+  display: inline-block;
+  height: 8px;
+  width: 8px;
+}
+.fy-pg-sub {
+  border-left: 1px solid color-mix(in srgb, var(--fg) 38%, transparent);
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 8px 0 0 16px;
+  padding: 0 0 0 26px;
+}
+.fy-pg-sub > .fy-pg-mini::before {
+  border-top: 1px solid color-mix(in srgb, var(--fg) 38%, transparent);
+  content: '';
+  left: -27px;
+  position: absolute;
+  top: 18px;
+  width: 26px;
+}
+.fy-pg-mini {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  display: grid;
+  gap: 4px;
+  padding: 6px 10px;
+  position: relative;
+}
+/* The price stays on the name's line, as in a list row: the name gives way, never the price. */
+.fy-pg-mini-top {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px 10px;
+}
+.fy-pg-mini-top .fy-pg-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-pg-mini-cost {
+  color: var(--fg-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.fy-pg-mini .fy-pg-said {
+  -webkit-line-clamp: 1;
+  font-size: 12px;
+}
+.fy-pg-empty {
+  color: var(--fg-soft);
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  padding: 16px 8px 8px;
+  text-align: center;
+}
+.fy-pg-empty p {
+  margin: 0;
+  max-width: 46ch;
+}
+.fy-pg-empty b {
+  color: var(--fg);
+  font-size: var(--text-md);
+}
+/* The List: the same cards, no lines, one under the other; what a card started is indented under it. */
+.fy-pg[data-view='list'] .fy-pg-flow {
+  gap: 8px;
+  justify-items: stretch;
+  padding: 0;
+}
+.fy-pg[data-view='list'] .fy-pg-ancestors {
+  gap: 6px;
+  justify-items: start;
+}
+.fy-pg[data-view='list'] .fy-pg-me {
+  width: 100%;
+}
+.fy-pg[data-view='list'] .fy-pg-band {
+  background: none;
+  max-width: 760px;
+  padding: 8px 0 0 18px;
+}
+.fy-pg[data-view='list'] .fy-pg-cards {
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+}
+.fy-pg[data-view='list'] .fy-pg-sub {
+  border-left: 0;
+  margin-left: 6px;
+  padding-left: 14px;
+}
+.fy-pg[data-view='list'] .fy-pg-sub > .fy-pg-mini::before {
+  display: none;
+}
+@container (max-width: 520px) {
+  .fy-pg-facts,
+  .fy-pg-state,
+  .fy-pg-model,
+  .fy-pg-said,
+  .fy-pg-mini .fy-pg-said,
+  .fy-pg-above,
+  .fy-pg-mini-cost {
+    font-size: 12.5px;
+  }
+  .fy-pg[data-view='list'] .fy-pg-band {
+    padding-left: 10px;
+  }
+}

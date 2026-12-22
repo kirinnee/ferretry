@@ -4054,8 +4054,6 @@ unit	0.002	packages/plugins/packs/tests/unit/app/pack-view/one-at-a-time.test.ts
 unit	0.167	packages/plugins/packs/tests/unit/app/pack-view/pack-links.test.tsx
 unit	0.003	packages/plugins/packs/tests/unit/app/pack-view/pack-model.test.ts
 unit	0.280	packages/plugins/packs/tests/unit/app/pack-view/pack-polling.test.tsx
-unit	0.005	packages/plugins/packs/tests/unit/app/pack-view/tree-layout.test.ts
-unit	0.038	packages/plugins/packs/tests/unit/app/pack-view/tree-touch.test.tsx
 unit	0.015	packages/plugins/packs/tests/unit/app/pack/pack-files.test.ts
 unit	0.001	packages/plugins/packs/tests/unit/app/pack/routing-prompt.test.ts
 unit	0.002	packages/plugins/packs/tests/unit/app/shell-words.test.ts
