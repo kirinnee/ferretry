@@ -323,7 +323,7 @@ describe('useStuckMessageActions', () => {
       if (sendId === 'b') throw new Error('busy');
       return undefined;
     });
-    const justNow = new Date().toISOString();
+    const justNow = new Date(Date.now()).toISOString();
     const sends = [
       record({ sendId: 'a', acceptedAt: justNow }),
       record({ sendId: 'b', fate: 'queued', acceptedAt: justNow }),
