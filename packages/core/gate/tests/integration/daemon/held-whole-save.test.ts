@@ -619,11 +619,11 @@ describe('what `fy machine set agent-control` says about a held switch is TRUE: 
         {
           gateway,
           out: {
-            success: text => lines.push(text),
-            report: text => lines.push(text),
-            warn: text => lines.push(text),
-            error: text => lines.push(text),
-            setExitCode: code => {
+            success: (text: string) => lines.push(text),
+            report: (text: string) => lines.push(text),
+            warn: (text: string) => lines.push(text),
+            error: (text: string) => lines.push(text),
+            setExitCode: (code: number) => {
               exit = code;
             },
           },
