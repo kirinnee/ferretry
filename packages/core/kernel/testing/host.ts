@@ -719,11 +719,14 @@ async function start(world: World): Promise<TestHost> {
     if (subject !== undefined)
       for (const [path, stamped] of before)
         if (path !== subject.path && stamped.stamp.state === 'held') after.set(path, stamped);
-    if (subject?.held !== undefined)
+    if (subject?.held !== undefined) {
+      // As the real service: a held removal is marked by what it would end, the value still in effect.
+      const ends = subject.held === ABSENT_STAMP.etag ? after.get(subject.path)?.stamp.etag : undefined;
       after.set(subject.path, {
         ...(subject.name === undefined ? {} : { name: subject.name }),
-        stamp: { state: 'held', etag: subject.held },
+        stamp: { state: 'held', etag: subject.held, ...(ends === undefined ? {} : { removal: ends }) },
       });
+    }
     configStamps.set(key, after);
     for (const move of configFileMoves(before, after)) {
       configChanges.push(configChangedPayload(owner.plugin, move));
@@ -1180,13 +1183,17 @@ async function start(world: World): Promise<TestHost> {
       // ones the caller's edit introduces. One that only an edit already held on the disk names keeps the write held.
       const byCaller =
         added.length === 0 ? [] : addedSecretReferenceSentences([priorValue, onDisk.value], checked.data);
+      // As the real writer (docs/config-files.md rule 3): a whole text over a file with an edit WAITING that still loosens is
+      // held whole, whoever the judge would say yes for, and nobody is asked.
+      const overWaiting = typeof edit === 'string' && onDisk.held && sentences.length > 0;
       const ownerAdds =
+        !overWaiting &&
         asCaller === true &&
         byCaller.length > 0 &&
         byCaller.length === added.length &&
         judged(manifest.id, path, false, byCaller, true);
       const heldAdds = added.length > 0 && !ownerAdds;
-      if (heldAdds || (other.length > 0 && !judged(manifest.id, path, false, other))) {
+      if (overWaiting || heldAdds || (other.length > 0 && !judged(manifest.id, path, false, other))) {
         heldValues.set(path, { etag, value: next });
         restamp(key, { ...subject, held: etag });
         return { kind: 'held', etag, id: `${path}@held`, sentences };

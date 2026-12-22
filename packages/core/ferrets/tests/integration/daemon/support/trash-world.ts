@@ -2,12 +2,14 @@
 import { expect } from 'bun:test';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import { buildWorktrees } from '../../../../daemon/modules/worktrees.ts';
+import { answering } from '../../../support/daemon/trash-authorization.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
 import { setupGit, tempRepositoryWithOrigin } from './repository.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
 import { FerretFolderGuard } from '../../../../daemon/lib/worktrees/ferret-folders.ts';
 
+const yes = answering(async () => true);
 const IGNORED = 'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n';
 
 export async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
@@ -34,6 +36,7 @@ export async function fixture(monotonic?: { elapsedMs(): number }, withLease = t
   let processUse: boolean | undefined = false;
   let terminals: readonly string[] | undefined = [];
   const terminalSamples: number[] = [];
+  let onTerminals: (read: number) => void = () => {};
   const kept: string[] = [];
   const folders = new FerretFolderGuard();
   const build = () =>
@@ -45,6 +48,7 @@ export async function fixture(monotonic?: { elapsedMs(): number }, withLease = t
       monotonic,
       terminalRoots: async () => {
         terminalSamples.push(monotonic?.elapsedMs() ?? 0);
+        onTerminals(terminalSamples.length);
         return terminals;
       },
       trashKept: (_path, reason) => kept.push(reason),
@@ -61,7 +65,7 @@ export async function fixture(monotonic?: { elapsedMs(): number }, withLease = t
     expect(verdict.reviewedIdentity).toBeDefined();
     return { path: target, expectedHead: verdict.head!, expectedIdentity: verdict.reviewedIdentity! };
   };
-  const trash = async () => await built.trash!.trash(await request());
+  const trash = async () => await built.trash!.trash(await request(), yes);
   return {
     ...w,
     row,
@@ -78,6 +82,9 @@ export async function fixture(monotonic?: { elapsedMs(): number }, withLease = t
     folders,
     setTerminals: (value: typeof terminals) => {
       terminals = value;
+    },
+    atTerminalRead: (act: typeof onTerminals) => {
+      onTerminals = act;
     },
     setProcess: (value: typeof processUse) => {
       processUse = value;

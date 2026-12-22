@@ -268,6 +268,8 @@ describe('what an archive keeps (CORE-20b)', () => {
     index.setPurge('p' as FerretId, 'started');
     expect(index.archivedRows().map(row => row.id)).toEqual(['c', 'a', 'b'] as FerretId[]);
     expect(index.archivedCount()).toBe(3);
+    // The id list Insights reads: the one archived last first (ties by id), a begun purge left out.
+    expect(index.archivedIdsNewestFirst()).toEqual(['a', 'b', 'c'] as FerretId[]);
     index.setPurge('b' as FerretId, 'done');
     expect(index.archivedRows().map(row => row.id)).toEqual(['c', 'a'] as FerretId[]);
     expect(index.archivedCount()).toBe(2);

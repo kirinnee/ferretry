@@ -21,6 +21,7 @@ import {
   must,
   noteClientDaemon,
   type PlacedPanel,
+  settleUntil,
   WithSlotPanels,
 } from '@ferretry/app/testing';
 import { WardenStepPage, type WardenStepDeps } from '../../../../app/features/onboarding/warden-step-page.tsx';
@@ -118,6 +119,16 @@ async function openFlow(declines: number, hold?: Promise<void>) {
     </harness.Harness>
   );
   view = await mount(tree);
+  // The flow screen and the onboarding views behind it are a lazy `import()`: the first one in a process is answered by the
+  // disk (and a coverage transpile), not by the event loop, so a fixed count of timer turns can end before it lands. Wait for
+  // what the person sees instead: the Warden's page drawn, uncovered, with the footer's Next.
+  await settleUntil(
+    () =>
+      root().querySelector('[data-flow-page="warden.warden"][data-ready]') !== null &&
+      root().querySelector('[data-step-next]') !== null,
+    () => `the Warden's page in the setup flow; the screen holds: ${root().innerHTML.slice(0, 300)}`,
+    interact,
+  );
   await settle();
   return gone;
 }

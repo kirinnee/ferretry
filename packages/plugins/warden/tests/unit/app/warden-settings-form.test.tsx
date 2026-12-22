@@ -166,6 +166,24 @@ describe('WardenSettingsForm', () => {
     for (const renderer of [linked, bare]) run(() => renderer.unmount());
   });
 
+  it('should offer the worktree cleanup as its own switch, off by default, apart from closing leftover browsers', () => {
+    // Arrange
+    const changes: WardenConfig[] = [];
+    const renderer = render(<Harness initial={wardenConfig(BOTH)} changes={changes} />);
+
+    // Act
+    const box = option(renderer, 'Off by default. Once an hour');
+    const before = box.props.checked;
+    run(() => box.props.onChange({ target: { checked: true } }));
+
+    // Assert
+    expect(text(renderer)).toContain('Clean up old worktrees');
+    expect(before).toBe(false);
+    expect(last(changes).mayActAlone.cleanUpWorktrees).toBe(true);
+    expect(last(changes).mayActAlone.closeLeftovers).toBe(wardenConfig(BOTH).mayActAlone.closeLeftovers);
+    run(() => renderer.unmount());
+  });
+
   it('should show the key pill for each key state and the no-key box with its links', () => {
     // Arrange
     const navigated: string[] = [];

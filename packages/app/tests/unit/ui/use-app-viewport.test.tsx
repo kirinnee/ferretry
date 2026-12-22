@@ -278,6 +278,14 @@ describe('revealInScroller', () => {
     expect(shell.scrollTop).toBe(0);
   });
 
+  it('leaves a contenteditable editor alone: it scrolls its own cursor, and its top is not where the cursor is', () => {
+    const { scroller, input, overflowY } = scene({ top: 200, bottom: 4000 });
+    input.setAttribute('contenteditable', 'true');
+    scroller.scrollTop = 900;
+    revealInScroller(input, overflowY);
+    expect(scroller.scrollTop).toBe(900);
+  });
+
   it('keeps the top of a field taller than its scroller in view', () => {
     const { scroller, input, overflowY } = scene({ top: 200, bottom: 420 });
     revealInScroller(input, overflowY);

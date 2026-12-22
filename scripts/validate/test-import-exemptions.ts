@@ -3,6 +3,7 @@ import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { heldWholeSaveExemption } from './held-whole-save-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
@@ -20,6 +21,7 @@ import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
 import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
+import { usageArchivedExemption } from './usage-archived-exemption.ts';
 
 /**
  * THE NARROW TEST-IMPORT EXEMPTIONS of `context-imports`, as a table. Each row is one named, reasoned exception: a test (or one
@@ -208,6 +210,16 @@ const ROWS: readonly Row[] = [
     toPkg.name === '@ferretry/core-mailbox' &&
     to === 'daemon',
 
+  // A copy that stopped part-way must be proved through the real audit log's fold window and kept store: a recorder cannot show
+  // that a record is folded away. Only this one Vault test may reach the Gate's audit service, and only that file.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-vault' &&
+    inside(edge) === 'tests/unit/daemon/secrets/clone-audit-log.test.ts' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/core-gate' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/audit/service.ts'),
+
   // Usage's one accounting composition proof reads real Conversation records through both Usage views (carried from PR 3902,
   // which moves this row into the table too).
   ({ edge, from, to, toPkg }) =>
@@ -377,6 +389,8 @@ const ROWS: readonly Row[] = [
   ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
   ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
+  ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
+  ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

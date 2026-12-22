@@ -156,8 +156,8 @@ describe('whether the page has anything to ask', () => {
 
   it('Next refuses with the names of every tool that is not Ready', () => {
     const rows = rowsOf(TOOLS, { agentsOn: 'claude-code,codex' }, list());
-    expect(holdWords(rows)).toBe('Sign in to Claude Code and Codex, or press Later.');
-    expect(holdWords(rowsOf(TOOLS, { agentsOn: 'codex' }, list()))).toBe('Sign in to Codex, or press Later.');
+    expect(holdWords(rows)).toBe('Sign in to Claude Code and Codex, or press Skip for now.');
+    expect(holdWords(rowsOf(TOOLS, { agentsOn: 'codex' }, list()))).toBe('Sign in to Codex, or press Skip for now.');
   });
 });
 
@@ -192,7 +192,7 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     expect(nothingToAsk(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
     expect(blocksNext(rows[0] as SignInRow)).toBe(false);
     expect(blocksNext(rows[1] as SignInRow)).toBe(true);
-    expect(holdWords(rows)).toBe('Sign in to Codex, or press Later.');
+    expect(holdWords(rows)).toBe('Sign in to Codex, or press Skip for now.');
     expect(rows.some(blocksNext)).toBe(true);
     expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
   });

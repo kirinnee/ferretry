@@ -2,7 +2,7 @@
  * Which config files MOVED between two loads (`ConfigPort.watchState`, the `kernel.config-changed` bus event): the one
  * rule the real config service and the testing host both run, so a file's transitions are the same list on both.
  *
- * A file moved when its state (`absent`, `valid`, `invalid`, `held`) or its disk etag differs from the last load: an
+ * A file moved when its state (`absent`, `valid`, `invalid`, `held`), its disk etag or the REMOVAL that waits in it differs from the last load: an
  * edit written or held, a held edit confirmed or discarded, a file broken or fixed, one created or removed. A path the
  * new load does not have is `absent` now; a path the old load did not have was `absent` then. The answer carries the
  * state and the etag only, never a value or a sentence: there is nothing here a caller could quote.
@@ -14,6 +14,11 @@ import { ABSENT_CONFIG_ETAG } from './evaluate.ts';
 export interface ConfigFileStamp {
   readonly state: ConfigFileStatus['state'];
   readonly etag: string;
+  /**
+   * What a held REMOVAL would end, as a mark to compare: the disk etag of every absent file is the same word, so without
+   * it a removal held after another would move nothing and a screen would keep the older sentence. Compared, never told.
+   */
+  readonly removal?: string;
 }
 
 /** One file at a load: its stamp and, for a collection item, its name. */
@@ -45,7 +50,7 @@ export function configFileMoves(
     const right = after.get(path);
     const was = left?.stamp ?? ABSENT_STAMP;
     const now = right?.stamp ?? ABSENT_STAMP;
-    if (was.state === now.state && was.etag === now.etag) continue;
+    if (was.state === now.state && was.etag === now.etag && was.removal === now.removal) continue;
     const name = (right ?? left)?.name;
     moves.push({ path, change: { ...(name === undefined ? {} : { name }), state: now.state, etag: now.etag } });
   }

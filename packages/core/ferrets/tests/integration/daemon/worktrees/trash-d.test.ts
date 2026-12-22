@@ -2,8 +2,11 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
+import { answering } from '../../../support/daemon/trash-authorization.ts';
 import { cleanupTempDirectories, setupGit } from '../support/repository.ts';
 import { fixture } from '../support/trash-world.ts';
+
+const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
@@ -20,10 +23,10 @@ test('purge resumes after checkout deletion and after metadata deletion without 
       }
       return await remove(...args);
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.row().trash!.identity.checkoutRemoved).toBe(true);
     f.io.fileSystem.removeTree = remove;
-    await f.build().trash!.purge();
+    await f.build().trash!.purge(yes);
     expect(f.row().removedAt).toBeString();
   }
 });
@@ -38,14 +41,14 @@ test('a reappeared quarantine after metadata deletion is preserved instead of tr
     if (args[0] === f.row().gitDir) throw new Error('metadata removed before final save');
     return result;
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   f.io.fileSystem.removeTree = remove;
   await mkdir(quarantinePath(f.row()));
   await Bun.write(path.join(quarantinePath(f.row()), 'new-owner'), 'keep');
   expect(f.row().trash!.phase).toBe('purging');
   expect(f.row().trash!.identity.metadataCleanupStarted).toBe(true);
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(await readFile(path.join(quarantinePath(f.row()), 'new-owner'), 'utf8')).toBe('keep');
 });
 
@@ -73,7 +76,7 @@ test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained tr
     await setupGit(trash, 'commit', '-qm', 'work after quarantine');
   } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
   f.clock.advance(7 * 24 * 60 * 60_000);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(await f.io.fileSystem.type(trash)).toBe('directory');
   expect(f.row().removedAt).toBeUndefined();
 });
