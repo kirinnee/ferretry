@@ -7,10 +7,25 @@
  * direction, zero-width and word-joiner marks are dropped; runs of spaces collapse; the ends are trimmed. Pure and
  * total: any string in, one plain line out. Never throws, never returns a newline.
  */
-export const terminalLine = (text: string): string =>
-  text
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, ' ')
-    .replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '')
-    .replace(/ {2,}/gu, ' ')
-    .trim();
+
+/** A character that would move the cursor, start a line or run a terminal command: shown as a space instead. */
+const isControl = (code: number): boolean =>
+  code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+
+/** An invisible mark that bends how text reads (direction, zero width, word joiner, byte-order mark): dropped. */
+const isInvisible = (code: number): boolean =>
+  code === 0x061c ||
+  (code >= 0x200b && code <= 0x200f) ||
+  (code >= 0x202a && code <= 0x202e) ||
+  (code >= 0x2060 && code <= 0x2069) ||
+  code === 0xfeff;
+
+export const terminalLine = (text: string): string => {
+  let out = '';
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (isInvisible(code)) continue;
+    out += isControl(code) ? ' ' : char;
+  }
+  return out.replace(/ {2,}/gu, ' ').trim();
+};
