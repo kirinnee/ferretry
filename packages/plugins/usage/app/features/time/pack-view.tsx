@@ -24,8 +24,6 @@ import { FlameChart, type FlameView } from './flame-chart.tsx';
 import { FlameFilters } from './flame-filters.tsx';
 import { buildPackAddedUp, commandsPresent, type Filters } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
-import { packInputs } from './sankey-model.ts';
-import { SankeySection } from './sankey-section.tsx';
 import { packHow } from './time-preferences.ts';
 import {
   costHeadline,
@@ -174,15 +172,14 @@ export function PackView({
   const how = packHow.use();
   const setHow = packHow.write;
   const [zoomId, setZoomId] = useState<string | undefined>(undefined);
-  // Each lane's exact sum is the biggest part of the answer: asked for only while a section that draws it is open.
+  // Each lane's exact sum is the biggest part of the answer: asked for only while the section that draws it is open.
   const lanesDrawn = useFoldDrawn(PACK_FOLD_PAGE, 'lanes');
-  const sankeyDrawn = useFoldDrawn(PACK_FOLD_PAGE, 'pack-sankey');
   const { read, reload } = usePackAnalysis(
     client,
     subject,
     shown,
     pollMs,
-    unit === 'time' && ((how === 'added' && lanesDrawn) || sankeyDrawn),
+    unit === 'time' && how === 'added' && lanesDrawn,
   );
   const pack = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const cool = useDataView() === 'cool';
@@ -362,16 +359,6 @@ export function PackView({
             />
           )}
         </Fold>
-        {unit === 'time' ? (
-          <SankeySection
-            id="pack-sankey"
-            inputs={pack.lanes.every(lane => lane.breakdown !== undefined) ? packInputs(pack.lanes) : undefined}
-            left={left}
-            scope="Covers the whole time, not the part you zoomed to. Ferrets run side by side, so this is ferret time, longer than the clock."
-            summary={`${String(pack.lanes.length)} ferrets, side by side`}
-            title="Where the pack's time flows"
-          />
-        ) : null}
         {cool && unit === 'time' ? (
           <Fold
             className="mt-2 border-t border-border"

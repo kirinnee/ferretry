@@ -73,17 +73,6 @@ describe('Time flame chart', () => {
           expect(await page.locator('[data-flame-crumbs] button').count()).toBeGreaterThan(1);
           await tall(run, page, `${String(width)}-${look.name}-zoom`);
           await page.locator('[data-flame-crumbs] button').first().click();
-          // the Sankey: a section that starts closed; open, it reads the exact sum
-          await page.locator('[data-fold="sankey"] [data-fold-toggle]').click();
-          await page.waitForSelector('[data-sankey]');
-          await settled(page);
-          expect(await fits()).toBe(0);
-          await tall(run, page, `${String(width)}-${look.name}-sankey`);
-          if (width < 560) {
-            await page.locator('[data-sankey] [data-segment="diagram"]').click();
-            await settled(page);
-            await tall(run, page, `${String(width)}-${look.name}-sankey-diagram`);
-          }
           expect(run.errors).toEqual([]);
         }));
 
@@ -103,15 +92,6 @@ describe('Time flame chart', () => {
             await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           ).toBe(0);
           await tall(run, page, `pack-${String(width)}-${look.name}-added`);
-          await page.locator('[data-fold="pack-sankey"] [data-fold-toggle]').click();
-          await page.waitForSelector('[data-sankey]');
-          await settled(page);
-          await tall(run, page, `pack-${String(width)}-${look.name}-sankey`);
-          if (width < 560) {
-            await page.locator('[data-sankey] [data-segment="diagram"]').click();
-            await settled(page);
-            await tall(run, page, `pack-${String(width)}-${look.name}-sankey-diagram`);
-          }
           expect(run.errors).toEqual([]);
         }));
 });
