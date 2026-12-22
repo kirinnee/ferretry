@@ -144,6 +144,8 @@ export const useFileInstanceSurface = ({
 
   const draft = useDraft(drafts, tab?.path ?? '');
   const [whyOpen, setWhyOpen] = useState(false);
+  // Why Edit did not begin: a draft the device kept for this file has not been checked with the machine yet.
+  const [editHeld, setEditHeld] = useState(false);
   // A device that may read but not change files is told so BEFORE it types, not after: the grant is read the way every other change control reads it.
   const authority = useViewPlace()?.authority('filesystem', 'configure');
   const grantWhy =
@@ -161,13 +163,17 @@ export const useFileInstanceSurface = ({
   const title = formatCodeReference({ path: tab.path, ...tab.selection });
 
   const startEdit = (): void => {
-    // A draft the device kept for this file comes first: Edit continues it instead of starting over it.
-    if (drafts.offer(tab.path) !== undefined) {
-      drafts.continueEditing(tab.path);
-      return;
-    }
     if (offer.kind !== 'edit') return;
-    drafts.begin(scope, tab.path, offer.content, offer.version);
+    const { path } = tab;
+    const { content, version } = offer;
+    setEditHeld(false);
+    // A draft the device kept for this file comes first, and a kept draft the machine has not answered for is asked about again
+    // before anything begins: Edit never starts a new draft over text this device holds.
+    void drafts.prepareEdit(path).then(next => {
+      if (next === 'offered') drafts.continueEditing(path);
+      else if (next === 'clear') drafts.begin(scope, path, content, version);
+      else setEditHeld(true);
+    });
   };
 
   const bar = (
@@ -242,6 +248,12 @@ export const useFileInstanceSurface = ({
     draft !== undefined ? null : (
       <>
         <FileDraftOffer registry={drafts} path={tab.path} discardAsk={discardAsk} />
+        {editHeld && (
+          <Note tone="warn" role="status">
+            A draft kept on this device for this file could not be checked with the machine just now, so Edit did not
+            start a new one over it. Try Edit again in a moment.
+          </Note>
+        )}
         {whyOpen && offer.kind === 'read-only' && <Note role="status">{offer.why}</Note>}
         <StaleNotice
           dismissible

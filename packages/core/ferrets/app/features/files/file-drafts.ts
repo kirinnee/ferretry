@@ -112,6 +112,12 @@ export class DraftRegistry {
   #timers = new Map<string, ReturnType<typeof setTimeout>>();
   #hiding: (() => void) | null = null;
   #recovering: Promise<void> | null = null;
+  /** Paths the device listed that the machine has not yet answered for: Edit asks again before it begins, and no write touches their row. */
+  #unsettled = new Set<string>();
+  /** Paths whose row THIS registry wrote or resumed: only those it may delete (another tab's, or a not yet offered one, is not its to). */
+  #wrote = new Set<string>();
+  /** Moves when the client changes: an answer still on its way from the old pairing is ignored. */
+  #epoch = 0;
 
   #drafts = new Map<string, Draft>();
   #generations = new Map<string, number>();
@@ -130,8 +136,21 @@ export class DraftRegistry {
 
   /** The client of this daemon changed (the device was paired again): a save goes through the CURRENT one. */
   adopt(scope: FilesScope): void {
+    const changed = this.#scope !== undefined && this.#scope.client !== scope.client;
     this.#scope = scope;
     for (const draft of this.#drafts.values()) draft.scope = scope;
+    if (!changed) return;
+    // A new pairing (or a new connection): what was offered or judged under the old one is not drawn again, an answer still on its way
+    // from the old client is ignored, and what is still unsaved on screen is written again, because the rows the wipe took are gone.
+    this.#epoch += 1;
+    this.#offers.clear();
+    this.#removed = [];
+    this.#unsettled.clear();
+    this.#wrote.clear();
+    this.#unkept.clear();
+    this.#recovering = null;
+    for (const [path, draft] of this.#drafts) if (hasUnsaved(draft.state)) this.#keepSoon(path);
+    this.#publish();
   }
 
   /** The device's door for this ferret's daemon, or `undefined` where the shell made none (a test's client, no storage). */
@@ -371,11 +390,20 @@ export class DraftRegistry {
     const { door, scope } = held;
     const state = this.#drafts.get(path)?.state;
     try {
-      if (state === undefined || state.text === state.base) {
-        await door.delete(scope.ferretId, path);
+      // "Not saved" is the model's word (`hasUnsaved`), not "differs from the file": text typed back to the file's own is still
+      // unsaved while a save is on its way, after a lost connection and once the file is gone.
+      if (state === undefined || !hasUnsaved(state)) {
+        // Only a row this registry wrote or resumed is its to delete.
+        if (this.#wrote.delete(path)) await door.delete(scope.ferretId, path);
         this.#markKept(path, true);
         return;
       }
+      // A kept draft the machine has not yet answered for is never overwritten: the person is told this one lives only while the page is open.
+      if (this.#unsettled.has(path)) {
+        this.#markKept(path, false);
+        return;
+      }
+      this.#wrote.add(path);
       const kept = await door.keep(scope.ferretId, path, {
         baseVersion: state.version,
         baseText: state.base,
@@ -404,18 +432,19 @@ export class DraftRegistry {
   /**
    * Looks for drafts this device kept for this ferret and, for each, reads the file from the machine FIRST. A draft is offered
    * only once the machine has answered; one the device may no longer read is deleted and named in one line; offline or locked
-   * leaves it kept and unsaid (the next call asks again). Never throws.
+   * leaves it kept and unsaid (the next call asks again). A path already offered is asked about again: an offer the machine no
+   * longer vouches for is taken away. Never throws.
    */
   recover(): Promise<void> {
     const held = this.#door();
     if (held === undefined) return Promise.resolve();
     this.#recovering ??= (async () => {
+      const epoch = this.#epoch;
       const paths = await held.door.paths(held.scope.ferretId).catch(() => [] as readonly string[]);
-      await Promise.all(
-        paths
-          .filter(path => !this.#drafts.has(path) && !this.#offers.has(path))
-          .map(path => this.#recoverOne(held, path)),
-      );
+      if (epoch !== this.#epoch) return;
+      const todo = paths.filter(path => !this.#drafts.has(path));
+      for (const path of todo) if (!this.#offers.has(path)) this.#unsettled.add(path);
+      await Promise.all(todo.map(path => this.#recoverOne(held, path, epoch)));
     })().finally(() => {
       this.#recovering = null;
     });
@@ -425,28 +454,55 @@ export class DraftRegistry {
   async #recoverOne(
     { door, scope }: { readonly door: DraftDoor; readonly scope: FilesScope },
     path: string,
+    epoch: number,
   ): Promise<void> {
     const stored = await door.read(scope.ferretId, path);
-    if (stored === undefined) return;
+    if (epoch !== this.#epoch) return;
+    if (stored === undefined) {
+      this.#unsettled.delete(path);
+      if (this.#offers.delete(path)) this.#publish();
+      return;
+    }
     const verdict = await restoreVerdict(scope, path, stored);
-    // Whatever happened while the machine was answering wins: a draft started or an offer settled meanwhile is not replaced.
-    if (this.#drafts.has(path) || this.#offers.has(path)) return;
+    // The pairing changed, or a draft was started meanwhile: that wins, and nothing is replaced.
+    if (epoch !== this.#epoch || this.#drafts.has(path)) return;
     switch (verdict.kind) {
       case 'wait':
+        // Not answered: nothing of the draft is shown, an offer made before included.
+        this.#unsettled.add(path);
+        if (this.#offers.delete(path)) this.#publish();
         return;
       case 'already-saved':
+        this.#unsettled.delete(path);
         await door.delete(scope.ferretId, path);
+        if (this.#offers.delete(path)) this.#publish();
         return;
       case 'removed':
+        this.#unsettled.delete(path);
+        this.#offers.delete(path);
         await door.delete(scope.ferretId, path);
-        this.#removed = [...this.#removed, removedWords(path, verdict.why)];
+        this.#removed = [...this.#removed.filter(line => line !== removedWords(path)), removedWords(path)];
         this.#publish();
         return;
       case 'offer':
+        this.#unsettled.delete(path);
         this.#offers.set(path, { path, at: stored.at, state: resumeEdit(path, stored, verdict.answer) });
         this.#publish();
         return;
     }
+  }
+
+  /**
+   * Before Edit begins a NEW draft of a file: whether a draft the device kept for it must come first. `offered`: continue it.
+   * `unsure`: the device holds one and the machine has not answered about it, so no new draft is begun over it. `clear`: begin.
+   */
+  async prepareEdit(path: string): Promise<'offered' | 'unsure' | 'clear'> {
+    if (this.#offers.has(path)) return 'offered';
+    if (!this.#unsettled.has(path)) return 'clear';
+    const held = this.#door();
+    if (held === undefined) return 'clear';
+    await this.#recoverOne(held, path, this.#epoch);
+    return this.#offers.has(path) ? 'offered' : this.#unsettled.has(path) ? 'unsure' : 'clear';
   }
 
   offer(path: string): DraftOffer | undefined {
@@ -459,6 +515,9 @@ export class DraftRegistry {
     const scope = this.#scope;
     if (offer === undefined || scope === undefined || this.#drafts.has(path)) return;
     this.#offers.delete(path);
+    this.#unsettled.delete(path);
+    // The row on the device is this draft's now: its Discard, its save and its end delete it.
+    this.#wrote.add(path);
     this.#drafts.set(path, { scope, state: offer.state });
     this.#publish();
   }
@@ -466,6 +525,7 @@ export class DraftRegistry {
   /** Discard the offered draft: its text is deleted from the device. The caller asks first. */
   discardOffer(path: string): void {
     if (!this.#offers.delete(path)) return;
+    this.#wrote.delete(path);
     const held = this.#door();
     if (held !== undefined) void held.door.delete(held.scope.ferretId, path);
     this.#publish();

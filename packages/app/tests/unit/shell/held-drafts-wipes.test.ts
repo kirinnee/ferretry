@@ -1,7 +1,8 @@
 /**
  * WHEN THE DEVICE'S UNSAVED FILE DRAFTS ARE WIPED (`docs/security/held-drafts.md`): with the pairing's ends — unpair, forget,
- * re-pair, `4403`, a different daemon at the address — and NOT when a plugin's standing changes (a locked device refuses the
- * plugin list) or the connection is lost: typed text outlives both.
+ * re-pair, a different daemon at the address — and NOT on a `4403` (a cleartext word a relay can forge), when a plugin's standing
+ * changes (a locked device refuses the plugin list) or when the connection is lost: typed text outlives all of them. Only Ferrets
+ * is handed the door.
  */
 import { describe, expect, test } from 'bun:test';
 import type { TransportRequest } from '../../../src/client/transport.ts';
@@ -67,18 +68,6 @@ describe('the device wipes the drafts when the pairing ends', () => {
     expect(await r.holds('other')).toBe(true);
   });
 
-  test('on 4403', async () => {
-    const r = rig(() => {
-      throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
-    });
-    await r.seed();
-    r.runtime.connection('d1');
-    await settle();
-    expect(r.runtime.isRefused('d1')).toBe(true);
-    expect(await r.holds('d1')).toBe(false);
-    expect(await r.holds('other')).toBe(true);
-  });
-
   test('when the daemon at the address is not the one paired', async () => {
     const r = rig(() => {
       throw new DaemonReplacedError('not the daemon paired', false);
@@ -91,7 +80,22 @@ describe('the device wipes the drafts when the pairing ends', () => {
   });
 });
 
-describe('and keeps them through a lock or a lost connection', () => {
+describe('and keeps them through a lock, a lost connection or a 4403', () => {
+  test('a 4403 (which a relay can forge) deletes nothing; the unpair that follows does', async () => {
+    const r = rig(() => {
+      throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
+    });
+    await r.seed();
+    r.runtime.connection('d1');
+    await settle();
+    expect(r.runtime.isRefused('d1')).toBe(true);
+    expect(await r.holds('d1')).toBe(true);
+    r.daemons.remove('d1');
+    await settle();
+    expect(await r.holds('d1')).toBe(false);
+    expect(await r.holds('other')).toBe(true);
+  });
+
   test("a plugin's standing changing (what a locked device's refused plugin list does) wipes no draft", async () => {
     let off = false;
     const r = rig(request =>
@@ -126,7 +130,10 @@ describe('the door a half is handed', () => {
     const r = rig(live);
     r.runtime.connection('d1');
     await settle();
-    const client = r.runtime.client('d1', 'board');
+    const board = r.runtime.client('d1', 'board');
+    // No other plugin is handed the door: it is Ferrets' own (a guard against mistakes; plugins share the origin).
+    expect(board === undefined ? 'no client' : draftDoorOfClient(board)).toBeUndefined();
+    const client = r.runtime.client('d1', 'ferrets');
     const door = client === undefined ? undefined : draftDoorOfClient(client);
     expect(await door?.keep('f1', 'a.ts', ROW)).toBe(true);
     expect(await r.drafts.door('d1').read('f1', 'a.ts')).toEqual(ROW);
@@ -145,7 +152,7 @@ describe('the door a half is handed', () => {
     });
     runtime.connection('d1');
     await settle();
-    const client = runtime.client('d1', 'board');
+    const client = runtime.client('d1', 'ferrets');
     expect(await (client === undefined ? undefined : draftDoorOfClient(client))?.keep('f1', 'a.ts', ROW)).toBe(false);
   });
 });
