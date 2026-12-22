@@ -38,3 +38,10 @@ const SHELL_TOOLS = new Set([
 
 /** Whether a tool runs a shell command line (its own list: Conversation's reader keeps the same one, and plugins share no code). */
 export const isShellTool = (tool: string): boolean => SHELL_TOOLS.has(tool.toLowerCase());
+
+/**
+ * The tools whose open call is a question or an approval waiting for a person: Command cost counts no run for them. Time's own
+ * list (`time/fold.ts`) names the same three; the two meet in one place after the Time branches have merged.
+ */
+const QUESTION_TOOLS = new Set(['askuserquestion', 'request_user_input', 'exitplanmode']);
+export const isQuestionTool = (tool: string): boolean => QUESTION_TOOLS.has(tool.toLowerCase());

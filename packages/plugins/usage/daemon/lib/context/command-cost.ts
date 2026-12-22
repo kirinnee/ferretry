@@ -6,8 +6,8 @@ import {
   type CommandGroupRow,
   mergeCommandCosts,
 } from '../../../contract/index.ts';
-import type { FerretFold, FoldSnapshot, PendingCall } from './fold-state.ts';
-import { isFileRead, isShellTool, serverOf } from './tool-kind.ts';
+import { type FerretFold, type FoldSnapshot, INCOMPLETE_USAGE_NOTE, type PendingCall } from './fold-state.ts';
+import { isFileRead, isQuestionTool, isShellTool, serverOf } from './tool-kind.ts';
 
 /**
  * WHAT EACH KIND OF COMMAND'S OUTPUT COST ONE FERRET, riding on the Context fold: it reads nothing itself, the fold calls it as
@@ -25,10 +25,19 @@ import { isFileRead, isShellTool, serverOf } from './tool-kind.ts';
  */
 
 /**
+ * THE RULES VERSION of what this file (and Conversation's reader, which says when a command ended) counts. Raise it whenever a
+ * change of the rules, here or in the reader, can change a number: stored Insights rows of an older version are counted again.
+ * It is 1 because nothing was shipped before it.
+ */
+export const COMMAND_COST_RULES_VERSION = 1;
+
+/**
  * Background commands whose end is still awaited, the last that ended (a poll that comes after the end still brings that command's
  * output), and requests whose share is remembered for a repeated record (it follows within a few requests).
  */
-const KEPT_OPEN_COMMANDS = 64;
+const KEPT_OPEN_RUNS = 64;
+/** The most handles one run is followed on (one script can start several commands). */
+const KEPT_HANDLES = 16;
 const KEPT_ENDED_COMMANDS = 64;
 const KEPT_RECENT_REQUESTS = 16;
 
@@ -74,10 +83,18 @@ interface RequestShare {
 /** A command that ended, by its handle: only so what a later poll returns is still its output. */
 type EndedCommand = readonly [handle: string, group: number];
 
+/** A handle a command left running is known by: several handles can belong to ONE run (one script can start several commands). */
 interface OpenCommand {
   readonly handle: string;
+  readonly run: number;
+}
+
+/** A run still open: it ends when the last of its handles has ended; it failed if any command of it did. */
+interface OpenRun {
+  readonly run: number;
   readonly g: number;
   readonly at: number | null;
+  failed: boolean;
 }
 
 export interface CommandState {
@@ -90,6 +107,8 @@ export interface CommandState {
   /** Calls made and not yet answered, by group. */
   awaiting: number[];
   open: OpenCommand[];
+  runs: OpenRun[];
+  nextRun: number;
   ended: EndedCommand[];
   recent: RequestShare[];
   /** A table was full and something was let go: some figure is a floor. */
@@ -117,6 +136,8 @@ export const emptyCommands = (): CommandState => ({
   since: 0,
   awaiting: Array.from({ length: GROUPS }, () => 0),
   open: [],
+  runs: [],
+  nextRun: 0,
   ended: [],
   recent: [],
   overflow: false,
@@ -135,6 +156,27 @@ function statsOf(state: CommandState, g: number): GroupStats {
 function ended(state: CommandState, handle: string, g: number): void {
   state.ended.push([handle, g]);
   if (state.ended.length > KEPT_ENDED_COMMANDS) state.ended.shift();
+}
+
+/** The open run a handle belongs to. */
+function runOf(state: CommandState, handle: string): OpenRun | undefined {
+  const at = openAt(state, handle);
+  const entry = at < 0 ? undefined : state.open[at];
+  return entry === undefined ? undefined : state.runs.find(row => row.run === entry.run);
+}
+
+/** The newest open entry of a handle (a handle can be used again after a restart), or -1. */
+function openAt(state: CommandState, handle: string): number {
+  for (let at = state.open.length - 1; at >= 0; at -= 1)
+    if ((state.open[at] as OpenCommand).handle === handle) return at;
+  return -1;
+}
+
+/** The group of the newest command that ended under a handle. */
+function endedGroup(state: CommandState, handle: string): number | undefined {
+  for (let at = state.ended.length - 1; at >= 0; at -= 1)
+    if ((state.ended[at] as EndedCommand)[0] === handle) return (state.ended[at] as EndedCommand)[1];
+  return undefined;
 }
 
 /** The group a tool call belongs to: its command word, `other-command`, `mcp`, `read` for a built-in file read, else `tool`. */
@@ -181,15 +223,22 @@ export function callStarted(
   own: boolean,
   at: number | undefined,
   stored: boolean,
-): Pick<PendingCall, 'group' | 'at' | 'polls'> {
+): Pick<PendingCall, 'group' | 'at' | 'polls' | 'alsoPolls'> {
   if (!own) return {};
-  if (event.polls !== undefined) return { polls: event.polls };
+  // A call that only asks a person (a question, a plan to approve) is no command: it waits for them, it runs nothing.
+  if (isQuestionTool(event.tool)) return {};
+  // A poll is no run, unless its script also starts commands (then it is both).
+  const polled =
+    event.polls === undefined
+      ? {}
+      : { polls: event.polls, ...(event.alsoPolls === undefined ? {} : { alsoPolls: event.alsoPolls }) };
+  if (event.polls !== undefined && event.starts !== true) return polled;
   const state = fold.commands;
   const g = indexOf(groupOf(event.tool, event.command));
   statsOf(state, g).runs += 1;
   if (stored) state.awaiting[g] = (state.awaiting[g] as number) + 1;
   else statsOf(state, g).endUnknown += 1;
-  return { group: g, at: at ?? null };
+  return { group: g, at: at ?? null, ...polled };
 }
 
 /** A pending call fell out of its full table: it will never be matched, so its end is unknown. */
@@ -201,9 +250,60 @@ export function callForgotten(fold: Pick<FerretFold, 'commands'>, call: PendingC
   state.overflow = true;
 }
 
+/** Ends an open run: one run, however many handles it held; failed if any command of it did. */
+function finishRun(state: CommandState, run: OpenRun, end: number | null, failed: boolean): void {
+  state.runs.splice(state.runs.indexOf(run), 1);
+  endRun(state, run.g, run.at, end, failed || run.failed);
+}
+
+/** Takes an entry out of the open handles; when it was its run's last, the run is over and is finished the way the caller says. */
+function closeEntry(state: CommandState, index: number, finish: (run: OpenRun) => void): OpenRun | undefined {
+  const [entry] = state.open.splice(index, 1) as [OpenCommand];
+  const run = state.runs.find(row => row.run === entry.run);
+  if (run !== undefined && !state.open.some(open => open.run === run.run)) finish(run);
+  return run;
+}
+
 /**
- * A result arrived: it ends its run, or leaves a command running (Claude's `background`, Codex's `running`), or, for a poll,
- * ends the command it polled. Its output belongs to the group of the command it came from, never to a group of its own.
+ * Opens a run that left commands running, under every handle it was given (at most {@link KEPT_HANDLES}). A handle that is still
+ * open from an earlier run (a restarted harness uses its numbers again) belongs to the new one from now: the old run ends with no
+ * end known if that was its last.
+ */
+function openRun(state: CommandState, g: number, at: number | null, handles: readonly string[], failed: boolean): void {
+  const run: OpenRun = { run: state.nextRun, g, at, failed };
+  state.nextRun += 1;
+  state.runs.push(run);
+  for (const handle of handles.slice(0, KEPT_HANDLES)) {
+    const old = openAt(state, handle);
+    if (old >= 0) closeEntry(state, old, stale => finishRun(state, stale, null, false));
+    state.open.push({ handle, run: run.run });
+  }
+  while (state.runs.length > KEPT_OPEN_RUNS) {
+    const oldest = state.runs[0] as OpenRun;
+    state.open = state.open.filter(open => open.run !== oldest.run);
+    finishRun(state, oldest, null, false);
+    state.overflow = true;
+  }
+}
+
+/** The handles a result leaves running: Claude's background task, or Codex's sessions (one script can leave several). */
+const runningOf = (event: ToolResult): readonly string[] => {
+  const first = event.background ?? event.running;
+  return first === undefined ? [] : [first, ...(event.alsoRunning ?? [])];
+};
+
+/**
+ * A result arrived. L is what it leaves running (Claude's `background`, Codex's sessions; one script can leave several).
+ *  - A call that ran a command: it stays open on L; with L empty it ends here (as unknown when the result was cut short).
+ *  - A poll of H, run R, that starts nothing: H is replaced by L (H may be in L), so `wait(cell 5)` answered with session 9 is
+ *    the SAME command going on, neither a new run nor an end. R ends when no handle is left, or as unknown when the result was
+ *    cut. A result that says nothing of it (no L, no end, not cut) changes nothing.
+ *  - A poll of H that also starts commands: with H in L, R goes on and the rest of L is the new run's; without H, R ends and all
+ *    of L is the new run's. The new run is one run of the call's own command word.
+ *  - Failure sticks to its run. With a polling script that starts commands it goes to R when R ended, else to the new run: a
+ *    CHOICE, since the result cannot say which command it was.
+ *  - The output of a poll goes to R's group, also when the script starts commands: one text, two commands, it cannot be split.
+ * A run holds at most {@link KEPT_HANDLES} handles and {@link KEPT_OPEN_RUNS} runs are open; ended handles keep their group.
  */
 export function resultSeen(
   fold: Pick<FerretFold, 'commands'>,
@@ -214,30 +314,58 @@ export function resultSeen(
 ): void {
   const state = fold.commands;
   const end = at ?? null;
+  const left = runningOf(event);
+  const cut = event.endUnrecorded === true;
+  const failedNow = event.exitFailed === true || event.ended?.failed === true;
   let g: number | undefined;
+  // What the call's own run gets: for a poll that starts commands, the sessions that are not the polled runs'.
+  let mine = left;
+  let mineFailed = failedNow;
   if (call?.polls !== undefined) {
-    const found = state.open.findIndex(open => open.handle === call.polls);
-    const target = found < 0 ? undefined : state.open[found];
-    // A poll after the end (the usual order of a background run) finds the command among those that ended: its output still
-    // belongs to it, and it is neither a second run nor any more time.
-    g = target?.g ?? state.ended.find(([handle]) => handle === call.polls)?.[1];
-    if (target !== undefined && event.ended !== undefined) {
-      state.open.splice(found, 1);
-      ended(state, target.handle, target.g);
-      endRun(state, target.g, target.at, end, event.ended.failed);
-    }
-  } else if (call?.group !== undefined) {
-    g = call.group;
-    state.awaiting[g] = Math.max(0, (state.awaiting[g] as number) - 1);
-    const handle = event.background ?? event.running;
-    if (handle !== undefined && !event.isError) {
-      state.open.push({ handle, g, at: call.at ?? null });
-      if (state.open.length > KEPT_OPEN_COMMANDS) {
-        const gone = state.open.shift() as OpenCommand;
-        statsOf(state, gone.g).endUnknown += 1;
-        state.overflow = true;
+    const polled = [call.polls, ...(call.alsoPolls ?? [])];
+    g = runOf(state, call.polls)?.g ?? endedGroup(state, call.polls);
+    const unknown = left.filter(handle => openAt(state, handle) < 0);
+    // Each polled command is judged by itself: still among the running ones, or over. A result that says nothing (no running
+    // session, no end, not cut) changes nothing.
+    const said = left.length > 0 || event.ended !== undefined || cut;
+    const touched: OpenRun[] = [];
+    const over: OpenRun[] = [];
+    if (said)
+      for (const handle of polled) {
+        const index = openAt(state, handle);
+        const run = runOf(state, handle);
+        if (run === undefined) continue;
+        if (!touched.includes(run)) touched.push(run);
+        if (left.includes(handle)) continue;
+        ended(state, handle, run.g);
+        state.open.splice(index, 1);
+        if (!over.includes(run)) over.push(run);
       }
-    } else endRun(state, g, call.at ?? null, end, event.isError || event.ended?.failed === true);
+    const first = touched[0];
+    // A failure sticks to the first polled run that ended here, else to the first polled run; with a script that also starts
+    // commands and ended none, it goes to the new run (a CHOICE: the result cannot say which command failed).
+    const owner = over[0] ?? (call.group === undefined ? first : undefined);
+    if (failedNow && owner !== undefined) {
+      owner.failed = true;
+      mineFailed = false;
+    }
+    if (call.group === undefined) {
+      if (first !== undefined)
+        for (const handle of unknown) {
+          if (state.open.filter(open => open.run === first.run).length >= KEPT_HANDLES) break;
+          state.open.push({ handle, run: first.run });
+        }
+    } else mine = unknown;
+    for (const run of over) {
+      if (state.open.some(open => open.run === run.run)) continue;
+      finishRun(state, run, cut ? null : end, false);
+    }
+  }
+  if (call?.group !== undefined) {
+    g ??= call.group;
+    state.awaiting[call.group] = Math.max(0, (state.awaiting[call.group] as number) - 1);
+    if (mine.length > 0 && !event.isError) openRun(state, call.group, call.at ?? null, mine, mineFailed);
+    else endRun(state, call.group, call.at ?? null, cut ? null : end, event.isError || mineFailed);
   }
   if (g !== undefined) state.fresh[g] = (state.fresh[g] as number) + tokens;
 }
@@ -249,12 +377,14 @@ export function endReported(
   at: number | undefined,
 ): void {
   const state = fold.commands;
-  const found = state.open.findIndex(open => open.handle === report.task);
-  const target = found < 0 ? undefined : state.open[found];
-  if (target === undefined) return;
-  state.open.splice(found, 1);
-  ended(state, target.handle, target.g);
-  endRun(state, target.g, target.at, at ?? null, report.failed);
+  const found = openAt(state, report.task);
+  if (found < 0) return;
+  const run = state.runs.find(row => row.run === (state.open[found] as OpenCommand).run);
+  if (run !== undefined) {
+    ended(state, report.task, run.g);
+    if (report.failed) run.failed = true;
+  }
+  closeEntry(state, found, last => finishRun(state, last, at ?? null, false));
 }
 
 /** What one model request was billed and what its input cost, apart by cache read, write and uncached. */
@@ -376,8 +506,7 @@ export function summarizeCommands(state: CommandState): CommandSummary {
         ? null
         : {
             ...kept,
-            endUnknown:
-              kept.endUnknown + (state.awaiting[g] as number) + state.open.filter(open => open.g === g).length,
+            endUnknown: kept.endUnknown + (state.awaiting[g] as number) + state.runs.filter(run => run.g === g).length,
           },
     ),
     overflow: state.overflow,
@@ -402,6 +531,23 @@ function apportion(exact: readonly number[], total: number): number[] {
 }
 
 const clean = (value: number): number => (value > 1e-9 ? value : 0);
+
+/**
+ * WHY A FERRET'S COMMAND FIGURES ARE A FLOOR, one sentence each (none: they are whole). A request without a price counts here
+ * whether or not a command's output was in it: the input total it is a share of is short by that request.
+ */
+export function commandFloorReasons(
+  fold: Pick<FoldSnapshot, 'totals' | 'commands' | 'incompleteUsage' | 'launchesWhy'>,
+): string[] {
+  return [
+    ...(fold.commands.overflow
+      ? ['A table of running commands was full, so some commands were not followed to their end.']
+      : []),
+    ...(fold.totals.unpricedCalls > 0 ? ['Some requests have no price, so dollars are a floor.'] : []),
+    ...(fold.incompleteUsage ? [INCOMPLETE_USAGE_NOTE] : []),
+    ...(fold.launchesWhy === undefined ? [] : [fold.launchesWhy]),
+  ];
+}
 
 /**
  * What each kind of command's output cost one ferret, from its folded snapshot. `inputUsdMicros` is the input part of the cost
@@ -435,21 +581,10 @@ export function commandCostOf(
       usdFirst: first,
       usdCarried: carried,
       unpricedRequests: group.unpriced,
-      ...(group.unpriced === 0
-        ? {}
-        : {
-            why: `${String(group.unpriced)} of ${String(group.requests)} requests have no price: ${group.why ?? 'unknown'}`,
-          }),
+      ...(group.unpriced === 0 ? {} : { why: group.why ?? 'unknown' }),
     };
   });
-  const why = [
-    ...(fold.commands.overflow
-      ? ['A table of running commands was full, so some commands were not followed to their end.']
-      : []),
-    ...(rows.some(row => row.unpricedRequests > 0) ? ['Some requests have no price, so dollars are a floor.'] : []),
-    ...(fold.incompleteUsage ? ['Some requests have incomplete usage records, so figures are a floor.'] : []),
-    ...(fold.launchesWhy === undefined ? [] : [fold.launchesWhy]),
-  ];
+  const why = commandFloorReasons(fold);
   return mergeCommandCosts([
     {
       rows,

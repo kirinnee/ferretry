@@ -271,7 +271,8 @@ describe('requests', () => {
   test('a request with no price gives its groups no dollars and says so; the floor is partial', () => {
     const cost = costOf(body({ model: 'mystery-x' }));
     expect(row(cost, 'test')).toMatchObject({ usdFirst: null, usdCarried: null, unpricedRequests: 1 });
-    expect(row(cost, 'test').why).toContain('no price');
+    // the reason alone: a pack adds counts up, and a sentence with one ferret's count cannot be added
+    expect(row(cost, 'test').why).toBe('no price for mystery-x in the rate catalog at that time');
     expect(cost).toMatchObject({ inputUsdMicros: 0, otherInputUsdMicros: 0 });
     expect(cost.partial).not.toBeNull();
   });
@@ -285,6 +286,17 @@ describe('requests', () => {
     ]);
     expect(row(cost, 'test').usdFirst).toBeGreaterThan(0);
     expect(row(cost, 'test').unpricedRequests).toBe(1);
+  });
+
+  test('a request with no price is said to make the input a floor even before any command ran', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      usage(1, { messageId: 'x', model: 'mystery-x', input: 900_000 }),
+      usage(2, { messageId: 'y', input: 1_000, cacheRead: 0 }),
+    ]);
+    expect(cost.rows).toEqual([]);
+    expect(cost).toMatchObject({ inputUsdMicros: 3_000, otherInputUsdMicros: 3_000 });
+    expect(cost.partial?.why).toContain('no price');
   });
 });
 
@@ -306,6 +318,140 @@ describe('bounds', () => {
     expect(row(cost, 'build')).toMatchObject({ runs: 100, endUnknown: 100 });
     expect(cost.partial?.why).toContain('not followed to their end');
     expect(JSON.stringify(state.commands).length).toBeLessThan(40_000);
+  });
+});
+
+describe('commands that start several commands, and handles used again', () => {
+  const polling = (seconds: number, id: string, handle: string, starts = false): ContextEvent =>
+    ({
+      ...call(seconds, id, 'exec', undefined, 0),
+      polls: handle,
+      ...(starts ? { starts: true, command: 'test' } : {}),
+    }) as ContextEvent;
+
+  test('one script that left two sessions running is ONE run: it ends with the last, and it failed if any command did', () => {
+    const cost = costOf([
+      shell(1, 'x', 'test', 'exec'),
+      finished(2, 'x', { running: 'session:1', alsoRunning: ['session:2'] }),
+      polling(5, 'p1', 'session:1'),
+      finished(6, 'p1', { running: 'session:2', exitFailed: true }),
+      polling(9, 'p2', 'session:2'),
+      finished(12, 'p2', { ended: { failed: false } }),
+    ]);
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, failed: 1, totalMs: 11_000, endUnknown: 0 });
+  });
+
+  test('a poll that still finds its command running only ends itself', () => {
+    const cost = costOf([
+      shell(1, 'x', 'build', 'exec'),
+      finished(2, 'x', { running: 'session:1' }),
+      polling(5, 'p1', 'session:1'),
+      finished(6, 'p1', { running: 'session:1' }),
+    ]);
+    expect(row(cost, 'build')).toMatchObject({ runs: 1, totalMs: 0, endUnknown: 1 });
+  });
+
+  test('a script that polls AND starts is a poll and a run; the command it started is followed to its own end', () => {
+    const cost = costOf([
+      shell(1, 'x', 'build', 'exec'),
+      finished(2, 'x', { running: 'session:1' }),
+      polling(5, 'p', 'session:1', true),
+      finished(6, 'p', { running: 'session:9', exitFailed: true }),
+      polling(20, 'q', 'session:9'),
+      finished(30, 'q', { ended: { failed: false } }),
+    ]);
+    // the build ended in the poll (its session is gone from the running ones, one exit was non-zero); the test it started ran 5 → 30
+    expect(row(cost, 'build')).toMatchObject({ runs: 1, failed: 1, totalMs: 5_000, endUnknown: 0 });
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, failed: 0, totalMs: 25_000, endUnknown: 0 });
+  });
+
+  test('wait(cell 5) answered with session 9 is the SAME command going on: not a new run, not an end', () => {
+    const cost = costOf([
+      shell(1, 'x', 'test', 'exec'),
+      finished(2, 'x', { running: 'cell:5' }),
+      polling(10, 'w', 'cell:5'),
+      finished(11, 'w', { running: 'session:9' }),
+      polling(20, 'q', 'session:9'),
+      finished(41, 'q', { ended: { failed: false } }),
+    ]);
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, failed: 0, totalMs: 40_000, endUnknown: 0 });
+  });
+
+  test('a call that polls two sessions judges each by itself: the run of the one that ended is over, the other goes on', () => {
+    const both = { ...polling(10, 'p', 'session:1'), alsoPolls: ['session:2'] } as ContextEvent;
+    const cost = costOf([
+      shell(1, 'a', 'test', 'exec'),
+      finished(2, 'a', { running: 'session:1' }),
+      shell(3, 'b', 'build', 'exec'),
+      finished(4, 'b', { running: 'session:2' }),
+      both,
+      // session 1 is gone from the running ones, session 2 still runs
+      finished(14, 'p', { running: 'session:2', exitFailed: true }),
+    ]);
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, failed: 1, totalMs: 13_000, endUnknown: 0 });
+    expect(row(cost, 'build')).toMatchObject({ runs: 1, failed: 0, totalMs: 0, endUnknown: 1 });
+  });
+
+  test('a poll of a command never seen (it started before this transcript) is nobody’s run and keeps no output', () => {
+    const cost = costOf([polling(1, 'p', 'session:77'), finished(2, 'p', { running: 'session:77' })]);
+    expect(cost.rows).toEqual([]);
+  });
+
+  test('a result that was cut short is a run whose end is not recorded, never a guess', () => {
+    const cost = costOf([shell(1, 'x', 'test', 'exec'), finished(9, 'x', { endUnrecorded: true })]);
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, totalMs: 0, endUnknown: 1 });
+  });
+
+  test('a handle used again while the old run is still open: the old run ends unknown, the new one takes it', () => {
+    const cost = costOf([
+      shell(1, 'a', 'sleep', 'exec'),
+      finished(2, 'a', { running: 'cell:3' }),
+      shell(36_000, 'b', 'test', 'exec'),
+      finished(36_001, 'b', { running: 'cell:3' }),
+      polling(36_010, 'p', 'cell:3'),
+      finished(36_020, 'p', { ended: { failed: true } }),
+    ]);
+    expect(row(cost, 'sleep')).toMatchObject({ runs: 1, failed: 0, totalMs: 0, endUnknown: 1 });
+    expect(row(cost, 'test')).toMatchObject({
+      runs: 1,
+      failed: 1,
+      totalMs: 36_019_000 - 36_000_000 + 1_000,
+      endUnknown: 0,
+    });
+  });
+
+  test('a handle that ended and was used again: a later poll belongs to the NEWEST command', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      shell(1, 'a', 'build', 'exec', 0),
+      finished(2, 'a', { running: 'cell:9' }),
+      polling(3, 'p1', 'cell:9'),
+      finished(4, 'p1', { ended: { failed: false } }),
+      shell(5, 'b', 'test', 'exec', 0),
+      finished(6, 'b', { running: 'cell:9' }),
+      polling(7, 'p2', 'cell:9'),
+      finished(8, 'p2', { ended: { failed: false } }),
+      { ...call(9, 'late', 'write_stdin', undefined, 0), polls: 'cell:9' } as ContextEvent,
+      result(10, 'late', 4_000),
+      usage(11, { messageId: 'a' }),
+    ]);
+    expect(row(cost, 'test').outputTokens.tokens).toBe(10 + 10 + 1_000);
+    expect(row(cost, 'build').outputTokens.tokens).toBe(10 + 10); // its own result and the poll that saw it end
+  });
+});
+
+describe('calls that only ask a person', () => {
+  test('are no command: no run, no time, no row; their answer stays in everything else', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      { ...call(1, 'q', 'AskUserQuestion', undefined, 0) } as ContextEvent,
+      result(36_001, 'q', 4_000),
+      call(36_002, 'p', 'ExitPlanMode', undefined, 0),
+      result(72_000, 'p', 400),
+      usage(72_001, { messageId: 'a' }),
+    ]);
+    expect(cost.rows).toEqual([]);
+    expect(cost.otherInputUsdMicros).toBe(cost.inputUsdMicros);
   });
 });
 
@@ -338,6 +484,31 @@ describe('what cannot be followed', () => {
     expect(cost.inputUsdMicros).toBe(0);
     expect(row(cost, 'test')).toMatchObject({ usdFirst: 0, usdCarried: 0, outputTokens: { tokens: 0 } });
     expect(cost.partial).not.toBeNull();
+  });
+});
+
+describe('an expired cache', () => {
+  /**
+   * Prices (micros per token): uncached 3, 5-minute write 3.75. A: input 1200, no cache: in = 3600, price 3, the 1000-token test
+   * result pays 3000 (all new). The ferret waits; the cache is gone. B reads nothing from the cache: input 100 + write 1400 =
+   * 1500 billed, in = 300 + 5250 = 5550, so every token pays 5550 / 1500 = 3.7, the OLD tokens too. B adds a 200-token test result.
+   *   test first   = 3000 + 200 * 3.7 = 3740
+   *   test carried = 1000 * 3.7        = 3700   (the old result, paid again in full because the cache had expired)
+   *   input        = 3600 + 5550       = 9150;  other = 9150 - 7440 = 1710
+   */
+  test('the old output pays the full price again: usdCarried is 3700, not the cache price', () => {
+    const cost = costOf([
+      message(0, 'user', 400),
+      shell(1, 'c1', 'test', 'Bash', 0),
+      result(2, 'c1', 4_000),
+      usage(3, { messageId: 'a', input: 1_200, cacheRead: 0, cacheWrite: 0 }),
+      shell(4_000, 'c2', 'test', 'Bash', 0),
+      result(4_001, 'c2', 800),
+      usage(4_002, { messageId: 'b', input: 100, cacheRead: 0, cacheWrite: 1_400, cacheWrite5m: 1_400 }),
+    ]);
+    expect(cost.inputUsdMicros).toBe(9_150);
+    expect(row(cost, 'test')).toMatchObject({ usdFirst: 3_740, usdCarried: 3_700 });
+    expect(cost.otherInputUsdMicros).toBe(1_710);
   });
 });
 

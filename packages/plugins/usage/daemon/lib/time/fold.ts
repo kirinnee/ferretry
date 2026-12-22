@@ -29,7 +29,7 @@ interface OpenCall {
   readonly kind: TimeKind;
   readonly tool: string;
   readonly target?: string;
-  readonly command?: ContextCommandKind;
+  readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
   /** The handle of the command this call polls, when it is a poll. */
@@ -43,7 +43,7 @@ export interface BesideRow {
   readonly kind: TimeKind;
   readonly tool: string;
   readonly target?: string;
-  readonly command?: ContextCommandKind;
+  readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
   failed?: true;
