@@ -33,7 +33,7 @@ function portWithDoor(options: { readonly fileHeld?: boolean } = {}): {
       options.fileHeld === true
         ? { state: 'held', inEffect: true, sentences: ['the warden is switched on'] }
         : { state: 'valid', inEffect: true, sentences: [] },
-    write: async (_def: unknown, _name: unknown, _edit: ConfigEdit): Promise<ConfigWriteOutcome> =>
+    writeAsOwner: async (_def: unknown, _name: unknown, _edit: ConfigEdit): Promise<ConfigWriteOutcome> =>
       await new Promise<ConfigWriteOutcome>(resolve => {
         pending.push(resolve);
       }),
@@ -46,7 +46,8 @@ function portWithDoor(options: { readonly fileHeld?: boolean } = {}): {
   };
 }
 
-const anyConfig = {} as WardenConfig;
+const anyConfig = DEFAULT_WARDEN_CONFIG as WardenConfig;
+const withCap = { ...DEFAULT_WARDEN_CONFIG, caps: { ...DEFAULT_WARDEN_CONFIG.caps, llmDaily: 50 } } as WardenConfig;
 
 describe('warden.yaml changes in flight', () => {
   it('should answer two overlapping changes each with its own held sentences', async () => {
@@ -55,7 +56,7 @@ describe('warden.yaml changes in flight', () => {
     const store = new ConfigWardenConfigStore(port);
 
     // Act: the loosening is written first and answered last; the plain change finishes in between
-    const loosening = store.write(anyConfig, { caps: { llmDaily: 50 } } as WardenConfigPatch);
+    const loosening = store.write(withCap, { caps: { llmDaily: 50 } } as WardenConfigPatch);
     const plain = store.write(anyConfig, { enabled: false } as WardenConfigPatch);
     await Promise.resolve();
     answer(1, written);
@@ -74,7 +75,7 @@ describe('warden.yaml changes in flight', () => {
     const store = new ConfigWardenConfigStore(port);
 
     // Act: the held change finishes FIRST, then a plain one; the first caller still reads its own answer
-    const loosening = store.write(anyConfig, { caps: { llmDaily: 50 } } as WardenConfigPatch);
+    const loosening = store.write(withCap, { caps: { llmDaily: 50 } } as WardenConfigPatch);
     await Promise.resolve();
     answer(0, held('a bigger daily cap waits for you'));
     const plain = store.write(anyConfig, { enabled: false } as WardenConfigPatch);
@@ -113,7 +114,7 @@ describe('warden.yaml refused or moved by the kernel', () => {
     const port = {
       file: () => undefined,
       fileState: () => ({ state: 'valid', inEffect: true, sentences: [] }),
-      write: async () => result,
+      writeAsOwner: async () => result,
     } as unknown as ConfigPort;
     return new ConfigWardenConfigStore(port);
   };
@@ -122,14 +123,14 @@ describe('warden.yaml refused or moved by the kernel', () => {
     const issues = storeAnswering({ kind: 'refused', reason: 'invalid', issues: [{ message: 'a' }, { message: 'b' }] });
     const bare = storeAnswering({ kind: 'refused', reason: 'a raw secret', issues: [] });
 
-    await issues.write(anyConfig, {} as WardenConfigPatch).then(
+    await issues.write(anyConfig, { enabled: false } as WardenConfigPatch).then(
       () => should.fail('', '', 'should have been refused'),
       (error: unknown) => {
         should(error).be.instanceOf(WardenConfigRefused);
         should((error as Error).message).equal('a; b');
       },
     );
-    await bare.write(anyConfig, {} as WardenConfigPatch).then(
+    await bare.write(anyConfig, { enabled: false } as WardenConfigPatch).then(
       () => should.fail('', '', 'should have been refused'),
       (error: unknown) => should((error as Error).message).equal('a raw secret'),
     );
@@ -137,33 +138,37 @@ describe('warden.yaml refused or moved by the kernel', () => {
 
   it('should tell the owner to save again when the file moved since the kernel last read it', async () => {
     await storeAnswering({ kind: 'conflict' })
-      .write(anyConfig, {} as WardenConfigPatch)
+      .write(anyConfig, { enabled: false } as WardenConfigPatch)
       .then(
         () => should.fail('', '', 'should have been refused'),
         (error: unknown) => should(error).be.instanceOf(WardenConfigMoved),
       );
   });
 
-  it('should write the whole settings, naming only a key the owner changed from its default', async () => {
+  it('should send only the keys the person named, the settings in effect untouched, when nothing is held', async () => {
     const sent: unknown[] = [];
     const port = {
       file: () => undefined,
       fileState: () => ({ state: 'valid', inEffect: true, sentences: [] }),
-      write: async (_def: unknown, _name: unknown, edit: { patch: unknown }) => {
-        sent.push(edit.patch);
+      writeAsOwner: async (_def: unknown, _name: unknown, edit: unknown) => {
+        sent.push(edit);
         return written;
       },
     } as unknown as ConfigPort;
 
     await new ConfigWardenConfigStore(port).write(
-      { ...DEFAULT_WARDEN_CONFIG, enabled: false, accounts: [{ agent: 'a' }] },
-      {} as WardenConfigPatch,
+      { ...DEFAULT_WARDEN_CONFIG, enabled: false, accounts: [{ agent: 'a' }], intervalMinutes: 9 },
+      { enabled: false, accounts: [{ agent: 'a' }] } as WardenConfigPatch,
     );
 
-    const patch = sent[0] as Record<string, unknown>;
-    should(patch.enabled).equal(false);
-    should(patch.accounts).eql([{ agent: 'a' }]);
-    should(patch.intervalMinutes).be.undefined();
+    should(sent).eql([{ patch: { enabled: false, accounts: [{ agent: 'a' }] } }]);
+  });
+
+  it('should write nothing for a save that names no key when nothing is held', async () => {
+    const { port, writes } = portWithDoor();
+
+    should(await new ConfigWardenConfigStore(port).write(anyConfig, {} as WardenConfigPatch)).eql([]);
+    should(writes()).equal(0);
   });
 });
 
