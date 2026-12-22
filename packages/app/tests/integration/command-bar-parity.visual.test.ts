@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -112,7 +112,7 @@ const options = async (tab: Page): Promise<string[]> =>
     .evaluateAll(nodes => nodes.map(node => (node.querySelector('span.font-semibold')?.textContent ?? '').trim()));
 
 describe('the command bar at v4 parity', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: opens on v4's places, each once with its sentence, then the recent ferrets`, async () => {
       const { tab, close } = await open(variant);
       try {
@@ -182,7 +182,7 @@ describe('the command bar ranks the best match first (E114, E159, E216, E231)', 
     return { tab, close };
   };
 
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: puts the ferret named "shivam" above every fuzzy destination, and Enter opens it`, async () => {
       const { tab, close } = await typed(variant, 'shivam');
       try {
@@ -240,7 +240,7 @@ describe('the work search says what it is doing, beside its rows (the notice lin
   const INDEXING = 'Still indexing, showing what is ready…';
   const INCOMPLETE = 'Search is incomplete, results may be missing. Change the words to search again.';
 
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: an index still being made says so and is never "Nothing matches"`, async () => {
       const { tab, close } = await typedWork(variant, 'building');
       try {

@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -187,7 +187,10 @@ declare global {
   }
 }
 
-for (const variant of [DESKTOP, DESKTOP_DARK]) {
+/** The sample: one phone-light and one desktop-dark by default (the 500px dialog width always runs), every variant under FY_VISUAL_GRID=full. */
+const SAMPLE = cells([DESKTOP_DARK, DESKTOP, PHONE, PHONE_DARK]);
+
+for (const variant of SAMPLE.filter(each => !each.phone)) {
   describe(`SelectBox with a mouse (${variant.name})`, () => {
     it('should open a listbox directly under the button, as wide as the button at least', async () => {
       const { tab, close } = await open(variant, '&n=8');
@@ -492,7 +495,7 @@ for (const variant of [DESKTOP, DESKTOP_DARK]) {
   });
 }
 
-for (const variant of [PHONE, PHONE_DARK, NARROW]) {
+for (const variant of [...SAMPLE.filter(each => each.phone), NARROW]) {
   describe(`SelectBox as a dialog (${variant.name})`, () => {
     it('should open a CENTRED dialog (within 8px of the viewport centre, both axes) with the search focused', async () => {
       const { tab, close } = await open(variant, '&n=60');

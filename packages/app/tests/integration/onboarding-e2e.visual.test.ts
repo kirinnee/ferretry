@@ -21,14 +21,21 @@
  *   FY_ONBOARDING_E2E_VARIANTS   comma list of `<width>-<light|dark>` (default `1280-light,390-dark`)
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { cpus, loadavg } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS } from '../../src/ui/loading-gate.ts';
-import { NEXT_SPINNER_LOG, type NextSpinnerRun, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import {
+  fullGrid,
+  NEXT_SPINNER_LOG,
+  type NextSpinnerRun,
+  settled,
+  sharedChromium,
+  visualScene,
+} from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
 import { FAKE_CODE, MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
@@ -42,29 +49,30 @@ const gapRoot = async (tab: Page): Promise<string> =>
     : '.fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
-const VARIANTS = (process.env.FY_ONBOARDING_E2E_VARIANTS ?? '1280-light,390-dark').split(',').map(name => {
-  const [width = '1280', scheme = 'light'] = name.trim().split('-');
-  return { name: name.trim(), width: Number(width), height: Number(width) < 600 ? 844 : 800, dark: scheme === 'dark' };
-});
+const VARIANTS = (
+  process.env.FY_ONBOARDING_E2E_VARIANTS ??
+  (fullGrid() ? '1280-light,390-dark,1280-dark,390-light' : '1280-light,390-dark')
+)
+  .split(',')
+  .map(name => {
+    const [width = '1280', scheme = 'light'] = name.trim().split('-');
+    return {
+      name: name.trim(),
+      width: Number(width),
+      height: Number(width) < 600 ? 844 : 800,
+      dark: scheme === 'dark',
+    };
+  });
 
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
+
 beforeAll(async () => {
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = sceneHost.origin();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 120_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 // ─── what the run saw (read by the gap tests below) ────────────────────────────────────────────────────────
 interface Observed {
@@ -148,7 +156,7 @@ const reach = async (tab: Page, key: string): Promise<void> => {
     throw new Error(`expected the flow on ${key} but it is on ${await keyOf(tab)}`);
   }
   // The slide-in finishes before anything is measured or shot.
-  await tab.waitForTimeout(350);
+  await settled(tab);
 };
 
 /** Every Next press: where it was, where it went and how long (page clock) until the target was ready. */
@@ -757,7 +765,7 @@ const endMascot = async (tab: Page, variant: Variant, key: string): Promise<void
   const ferret = tab.locator(`${END_SLOT} .fy-ferret[data-pose="cheer"]`);
   expect(await ferret.count(), `${key}: the panel draws the cheering ferret`).toBe(1);
   await ferret.evaluate(node => node.scrollIntoView({ block: 'center' }));
-  await tab.waitForTimeout(100);
+  await settled(tab);
   const box = (await ferret.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
   expect(box.width, `${key}: the ferret has a size`).toBeGreaterThan(40);
   if (!phone)
@@ -766,7 +774,7 @@ const endMascot = async (tab: Page, variant: Variant, key: string): Promise<void
     );
   // The pointer starts far from the ferret, so the move below is what the pupils answer.
   await tab.mouse.move(2, 2);
-  await tab.waitForTimeout(200);
+  await settled(tab);
   const rest = await pupilLook(tab);
   expect(rest, `${key}: at rest the pupils look straight ahead`).toEqual({ x: 0, y: 0 });
   const aim = { x: box.x + box.width * 0.9, y: box.y + box.height * 0.5 };
@@ -817,10 +825,10 @@ const endMascot = async (tab: Page, variant: Variant, key: string): Promise<void
   );
   await tab.emulateMedia({ reducedMotion: 'reduce' });
   await tab.mouse.move(2, 2);
-  await tab.waitForTimeout(150);
+  await settled(tab);
   if (phone) await tab.touchscreen.tap(aim.x, aim.y);
   else await tab.mouse.move(aim.x, aim.y);
-  await tab.waitForTimeout(200);
+  await settled(tab);
   const moving = (await ferretAnimations(tab)).filter(name => !name.endsWith('@data-mascot-blink'));
   await tab.emulateMedia({ reducedMotion: 'no-preference' });
   expect(moving, `${key}: under reduced motion nothing but the blink runs`).toEqual([]);
@@ -1018,7 +1026,7 @@ describe('the first run, end to end', () => {
         await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
         await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
-        await tab.waitForTimeout(200);
+        await settled(tab);
         await tab.evaluate(() => {
           (window as unknown as { __nextSpinner: unknown[] }).__nextSpinner.length = 0;
         });
@@ -1207,7 +1215,7 @@ describe('the first run, end to end', () => {
         // This machine has no passkey and its first window is open, so the pairing page offers one before it returns.
         await tab.locator('[data-first-passkey-offer]').waitFor();
         seen.pairConnectedChrome = await tab.locator(CHROME).count();
-        await tab.waitForTimeout(1_000); // the page's entrance settles before it is shot
+        await settled(tab); // the page's entrance settles before it is shot
         await shot(tab, variant, 'pair-connected-passkey-offer');
         await tab.getByRole('button', { name: 'Not now' }).click();
         // A machine that is already set up opens no setup flow by itself (it lands on its home); the Pair journey is opened for
@@ -1394,7 +1402,7 @@ describe('the End page of a Pair journey', () => {
                 )
                   if (el.scrollHeight > el.clientHeight + 1) el.scrollTop = el.scrollHeight;
               });
-              await tab.waitForTimeout(150);
+              await settled(tab);
               await tab.screenshot({ path: join(shotsDir, `${variant.name}-short-end-bottom.png`) });
             }
             expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);

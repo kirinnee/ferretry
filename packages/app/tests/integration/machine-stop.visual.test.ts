@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -61,6 +61,12 @@ const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all four under FY_VISUAL_GRID=full). Every STATE keeps its case. */
+const GRID = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
+  ),
+);
 
 const STATES = [
   { state: 'refused', headline: "This browser isn't connected to pebox any more", main: 'Pair again', other: true },
@@ -103,48 +109,47 @@ const open = async (
 };
 
 describe('every machine the browser cannot use at all is one full page', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      for (const { state, headline, main, other } of STATES)
-        it(`${state}: one page, no chrome, focus on the headline (${viewport.name}, ${scheme})`, async () => {
-          const { tab, close } = await open(viewport, scheme, state);
-          try {
-            expect(await tab.locator('h1').allTextContents()).toEqual([headline]);
-            // The shell's chrome is gone: no drawer, find box, nav icons or title bar.
+  for (const { viewport, scheme } of GRID)
+    for (const { state, headline, main, other } of STATES)
+      it(`${state}: one page, no chrome, focus on the headline (${viewport.name}, ${scheme})`, async () => {
+        const { tab, close } = await open(viewport, scheme, state);
+        try {
+          expect(await tab.locator('h1').allTextContents()).toEqual([headline]);
+          // The shell's chrome is gone: no drawer, find box, nav icons or title bar.
+          expect(
+            await tab
+              .locator('.fy-drawer, [data-slot="bottom"], [data-slot="phone-title"], [data-drawer-find], nav')
+              .count(),
+          ).toBe(0);
+          expect(await tab.evaluate(() => document.activeElement?.tagName)).toBe('H1');
+          expect(await tab.locator('button.kt-btn').allTextContents()).toEqual([main]);
+          expect(await tab.getByText('Use another machine').count()).toBe(other ? 1 : 0);
+          expect(await tab.getByText('Connection settings').count()).toBe(1);
+          // No sideways scroll, and the headline and the main button are fully on screen.
+          expect(
+            await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          ).toBeLessThanOrEqual(0);
+          for (const selector of ['h1', 'button.kt-btn']) {
+            const box = await tab.locator(selector).boundingBox();
+            expect(box, selector).not.toBeNull();
             expect(
-              await tab
-                .locator('.fy-drawer, [data-slot="bottom"], [data-slot="phone-title"], [data-drawer-find], nav')
-                .count(),
-            ).toBe(0);
-            expect(await tab.evaluate(() => document.activeElement?.tagName)).toBe('H1');
-            expect(await tab.locator('button.kt-btn').allTextContents()).toEqual([main]);
-            expect(await tab.getByText('Use another machine').count()).toBe(other ? 1 : 0);
-            expect(await tab.getByText('Connection settings').count()).toBe(1);
-            // No sideways scroll, and the headline and the main button are fully on screen.
+              (box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width,
+              `${selector} inside`,
+            ).toBe(true);
             expect(
-              await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-            ).toBeLessThanOrEqual(0);
-            for (const selector of ['h1', 'button.kt-btn']) {
-              const box = await tab.locator(selector).boundingBox();
-              expect(box, selector).not.toBeNull();
-              expect(
-                (box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width,
-                `${selector} inside`,
-              ).toBe(true);
-              expect(
-                (box?.y ?? -1) >= 0 && (box?.y ?? 0) + (box?.height ?? 0) <= viewport.height,
-                `${selector} above the fold`,
-              ).toBe(true);
-            }
-            if (shotsDir !== '')
-              await tab.screenshot({
-                path: join(shotsDir, `${state}-${viewport.name}-${scheme}${style === 'studio' ? '' : `-${style}`}.png`),
-                fullPage: true,
-              });
-          } finally {
-            await close();
+              (box?.y ?? -1) >= 0 && (box?.y ?? 0) + (box?.height ?? 0) <= viewport.height,
+              `${selector} above the fold`,
+            ).toBe(true);
           }
-        });
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: join(shotsDir, `${state}-${viewport.name}-${scheme}${style === 'studio' ? '' : `-${style}`}.png`),
+              fullPage: true,
+            });
+        } finally {
+          await close();
+        }
+      });
 });
 
 describe('"Connection settings" always lands on This device, whichever machine is selected', () => {

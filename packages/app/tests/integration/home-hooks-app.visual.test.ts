@@ -15,7 +15,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -139,7 +139,7 @@ async function openMenuIfPhone(tab: Page, variant: Variant): Promise<void> {
 const SETTINGS = 'a[href$="/settings"]';
 
 describe('P3 in the real shell: a hostile plugin cannot cover the app', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: overlays are clamped, confined to the main area, attributed, and every protected control answers a tap`, async () => {
       const { tab, close } = await open(variant, 'overlays', '[data-plugin-overlay]');
       try {

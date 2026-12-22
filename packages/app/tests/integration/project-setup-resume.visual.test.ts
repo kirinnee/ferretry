@@ -10,9 +10,9 @@
  *   (a) Skip for now, relaunch          -> not asked again: the machine's home
  *   a device that was never shown project setup is not taken to it; neither is a deep link
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { BrowserContext, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
 
@@ -20,23 +20,14 @@ const scene = new URL('./fixtures/project-setup-scene.tsx', import.meta.url).pat
 const MACHINE = `fy_daemon_${'c'.repeat(43)}`;
 const FLOW = `/d/${MACHINE}/onboarding/setup?phase=daemon&journey=add-daemon`;
 
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
-beforeAll(async () => {
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
-}, 120_000);
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
 
-afterAll(() => {
-  server?.kill();
-});
+beforeAll(async () => {
+  origin = sceneHost.origin();
+}, 120_000);
 
 /** The two looks the journey is walked in: a desktop in light, a phone in dark. */
 const LOOKS = [
@@ -141,8 +132,9 @@ describe('project setup, driven from the last machine step', () => {
     const relaunch = await context.newPage();
     await relaunch.goto(`${origin}/`);
     await relaunch.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-    // Give a wrong redirect the time it would need, then read where the relaunch is.
-    await relaunch.waitForTimeout(1_500);
+    // A wrong redirect would follow an answer the app is still waiting for: read where the relaunch is once every request has answered and the page has settled (no fixed wait).
+    await relaunch.waitForLoadState('networkidle');
+    await settled(relaunch);
     expect(pathOf(relaunch), 'the relaunch opens the machine, not the setup flow').toBe(`/d/${MACHINE}`);
     expect(await relaunch.locator('[data-flow-page], [data-flow-end]').count()).toBe(0);
     await context.close();
@@ -153,7 +145,8 @@ describe('project setup, driven from the last machine step', () => {
     const fresh = await context.newPage();
     await fresh.goto(`${origin}/`);
     await fresh.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-    await fresh.waitForTimeout(1_500);
+    await fresh.waitForLoadState('networkidle');
+    await settled(fresh);
     expect(pathOf(fresh)).toBe(`/d/${MACHINE}`);
     await fresh.close();
 
@@ -163,7 +156,8 @@ describe('project setup, driven from the last machine step', () => {
     await tab.close();
     const deep = await context.newPage();
     await deep.goto(`${origin}/d/${MACHINE}/settings`);
-    await deep.waitForTimeout(2_000);
+    await deep.waitForLoadState('networkidle');
+    await settled(deep);
     expect(pathOf(deep)).toBe(`/d/${MACHINE}/settings`);
     await context.close();
   });
@@ -215,7 +209,8 @@ describe('the first ferret, from the last machine step to its conversation', () 
       const relaunch = await context.newPage();
       await relaunch.goto(`${origin}/`);
       await relaunch.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
-      await relaunch.waitForTimeout(1_500);
+      await relaunch.waitForLoadState('networkidle');
+      await settled(relaunch);
       expect(await relaunch.locator('[data-flow-page], [data-flow-end]').count()).toBe(0);
       await context.close();
     });

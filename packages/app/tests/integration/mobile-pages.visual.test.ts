@@ -18,8 +18,8 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -27,35 +27,19 @@ const shotsDir = process.env.FY_MOBILE_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
+
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  // The server's one stdout line, once it listens.
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
-  // The scene server is Vite's dev server: it transforms the app's module graph on the FIRST page load (~15 s idle, far more on a
-  // loaded runner, where a case's own 20 s goto timed out), so that cost is paid here, inside this hook's budget, not by the first case.
-  const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
-  try {
-    const page = await warm.newPage();
-    await page.goto(`${origin}/d/ws/projects?theme=studio-light`, { timeout: 180_000 });
-    await page.waitForSelector('.fy-main', { timeout: 180_000 });
-  } finally {
-    await warm.close();
-  }
+  origin = sceneHost.origin();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 400_000);
 
-afterAll(() => {
-  server?.kill();
+afterAll(async () => {
+  for (const live of lives.values()) await live.context.close();
 });
 
 /** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). */
@@ -74,8 +58,18 @@ const PAGES = [
 
 const WIDTHS = [390, 360] as const;
 const THEMES = ['light', 'dark'] as const;
+/** Every width x theme row; `cells` runs one phone-light and one phone-dark here (every row under FY_VISUAL_GRID=full). 360 is a spot check in light only. */
+const SIDEWAYS = WIDTHS.flatMap(width => THEMES.map(scheme => ({ width, scheme }))).filter(
+  row => !(row.width === 360 && row.scheme === 'dark'),
+);
+const LIGHT_ROWS = WIDTHS.map(width => ({ width, scheme: 'light' as const }));
 
-const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
+/** One context and page per width x theme for the whole file: a case loads its route on it (a real load of that page), it does not open a new context. */
+const lives = new Map<string, { context: BrowserContext; tab: Page; problems: string[] }>();
+const live = async (width: number, theme: 'light' | 'dark') => {
+  const key = `${width}-${theme}`;
+  const kept = lives.get(key);
+  if (kept !== undefined) return kept;
   const context = await browser.newContext({
     viewport: { width, height: 844 },
     deviceScaleFactor: 2,
@@ -87,6 +81,14 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   tab.setDefaultTimeout(20_000);
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
+  const made = { context, tab, problems };
+  lives.set(key, made);
+  return made;
+};
+
+const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
+  const { tab, problems } = await live(width, theme);
+  problems.length = 0;
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);
   try {
@@ -95,8 +97,8 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
     throw new Error(`${path} did not draw ${ready}: ${String(error)}\n${problems.join('\n')}`);
   }
   // Lazily loaded views and the first reads settle.
-  await tab.waitForTimeout(1_500);
-  return { tab, problems, close: async () => await context.close() };
+  await settled(tab);
+  return { tab, problems, close: async () => undefined };
 };
 
 const shot = async (tab: Page, width: number, theme: string, name: string): Promise<void> => {
@@ -104,30 +106,27 @@ const shot = async (tab: Page, width: number, theme: string, name: string): Prom
 };
 
 describe('no page scrolls sideways at a phone width', () => {
-  // 360 is a spot check: one theme is enough to see a width go wrong.
-  for (const width of WIDTHS)
-    for (const theme of THEMES)
-      for (const page of PAGES)
-        if (!(width === 360 && theme === 'dark'))
-          it(`${page.name} at ${width}, ${theme}`, async () => {
-            const { tab, problems, close } = await open(width, theme, page.path, page.ready);
-            try {
-              await shot(tab, width, theme, page.name);
-              const sizes = await tab.evaluate(() => ({
-                page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
-                body: [document.body.scrollWidth, document.body.clientWidth],
-              }));
-              expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
-              expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
-              expect(problems, 'the page threw').toEqual([]);
-            } finally {
-              await close();
-            }
-          });
+  for (const { width, scheme: theme } of cells(SIDEWAYS))
+    for (const page of PAGES)
+      it(`${page.name} at ${width}, ${theme}`, async () => {
+        const { tab, problems, close } = await open(width, theme, page.path, page.ready);
+        try {
+          await shot(tab, width, theme, page.name);
+          const sizes = await tab.evaluate(() => ({
+            page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+            body: [document.body.scrollWidth, document.body.clientWidth],
+          }));
+          expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
+          expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
+          expect(problems, 'the page threw').toEqual([]);
+        } finally {
+          await close();
+        }
+      });
 });
 
 describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
-  for (const width of WIDTHS)
+  for (const { width } of cells(LIGHT_ROWS))
     it(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {
       const { tab, close } = await open(width, 'light', '/d/ws/agenda', '.fy-main');
       try {
@@ -175,7 +174,7 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
 });
 
 describe('the composer on a phone', () => {
-  for (const width of WIDTHS)
+  for (const { width } of cells(LIGHT_ROWS))
     it(`at ${width}: the longest model readout is cut short, the thinking and speed readouts, the ring and quota stay on screen on one line`, async () => {
       const { tab, close } = await open(
         width,
@@ -208,7 +207,7 @@ describe('the composer on a phone', () => {
 });
 
 describe('a ferret row', () => {
-  for (const width of WIDTHS)
+  for (const { width } of cells(LIGHT_ROWS))
     it(`at ${width}: the title ends before the pin and ⋯ buttons`, async () => {
       const { tab, close } = await open(width, 'light', '/d/ws/ferrets', '[data-sbar-session]');
       try {
