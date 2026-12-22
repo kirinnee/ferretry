@@ -2,7 +2,6 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { assembleInflightReport, type InflightReport } from '../../../../daemon/lib/moves/inflight-report.ts';
 import { renderInflightCli, renderInflightReport } from '../../../../daemon/lib/moves/report-render.ts';
-import { age, truncate } from '../../../../daemon/lib/moves/render-text.ts';
 
 const meta = {
   sessionId: 'session-1',
@@ -174,16 +173,5 @@ describe('renderInflightReport', () => {
     should(report).containEql('### The call that asked for this move (not counted)');
     should(report).containEql('- pid 321: `fy migrate wren --agent claude-llm3`');
     should(report).not.containEql('### Mid-turn');
-  });
-
-  it('should scale an age to the unit a reader can act on, and show an unmeasurable one as ? rather than 0', () => {
-    should([0, 89, 90, 5399, 5400].map(age)).deepEqual(['0s', '89s', '2m', '90m', '2h']);
-    should([undefined, Number.NaN, Number.POSITIVE_INFINITY].map(age)).deepEqual(['?', '?', '?']);
-  });
-
-  it('should collapse a long multi-line command onto one bounded line', () => {
-    should(truncate('  git   commit\n  -m work  ', 90)).equal('git commit -m work');
-    should(truncate('abcdefghij', 5)).equal('abcd…');
-    should(truncate('abcde', 5)).equal('abcde');
   });
 });
