@@ -159,11 +159,13 @@ async function measure(mib: number): Promise<unknown> {
       login: 'work',
       createdAt: stamp(0),
     });
-  const opened = new Map<string, Awaited<ReturnType<typeof open>>>();
+  // One handle per file, opened once even when two reads ask at the same moment (a promise is kept, not the handle).
+  const opened = new Map<string, ReturnType<typeof open>>();
   const handleOf = async (ferret: string): Promise<HarnessTranscriptBytes> => {
     const path = ferret === 'lead' ? bigPath : smallPath;
-    const fd = opened.get(path) ?? (await open(path, 'r'));
-    opened.set(path, fd);
+    const pending = opened.get(path) ?? open(path, 'r');
+    opened.set(path, pending);
+    const fd = await pending;
     const info = await stat(path);
     return {
       file: `invented-${ferret === 'lead' ? 'big' : 'small'}`,
@@ -185,7 +187,7 @@ async function measure(mib: number): Promise<unknown> {
     };
   };
   const ferrets = Object.assign(fake, {
-    harness: async () => ({ transcriptBytes: async (ferret: string) => await handleOf(ferret) }) as never,
+    harness: async (ferret: string) => ({ transcriptBytes: async () => await handleOf(ferret) }) as never,
   });
   const h = await testHost({
     plugins: [conversation, usage],
@@ -272,7 +274,7 @@ async function measure(mib: number): Promise<unknown> {
     }
   } finally {
     await h.stop();
-    for (const fd of opened.values()) await fd.close();
+    for (const pending of opened.values()) await (await pending).close();
     await rm(root, { recursive: true, force: true });
   }
   return { transcriptMiB: mib, cycles: bigCycles, pages: result };
