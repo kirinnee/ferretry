@@ -11,7 +11,6 @@ import { RadarChart, type RadarAxis, type RadarItem, vizTone } from '@ferretry/a
 import { useState } from 'react';
 import { Segmented } from '../../shell/segmented.tsx';
 import {
-  formatCount,
   formatDollars,
   formatDuration,
   formatTokens,
@@ -57,7 +56,8 @@ const MEASURES: readonly Measure[] = [
     label: 'Turns',
     unknownWord: 'not counted',
     known: totals => ({ sessions: totals.sessions - totals.turnsUnknown, sum: totals.turns }),
-    text: value => formatCount(Math.round(value * 10) / 10),
+    // One decimal: 1.3 and 0.6 turns a session would both print as "1".
+    text: value => value.toLocaleString('en-US', { maximumFractionDigits: 1 }),
   },
   {
     key: 'active',

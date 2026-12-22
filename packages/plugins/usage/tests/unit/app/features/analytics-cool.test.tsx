@@ -105,6 +105,19 @@ describe('usage#0 the ferret panel, Cool', () => {
   });
 });
 
+describe('usage#0 the ferret panel with an unsure total', () => {
+  it('keeps the unpriced count when nothing is priced, and says "at least" when some children were not listed', async () => {
+    const none = await mount(<CostDonut label="cost" shares={[]} unpriced={2} />);
+    expect(none.container.textContent).toContain('unpriced2 sess.');
+    await none.unmount();
+    const some = await mount(
+      <CostDonut childrenPartial label="cost" shares={[{ model: 'opus', costMicros: 2_000_000, sessions: 1 }]} />,
+    );
+    expect(some.container.querySelector('[data-donut-total]')?.textContent).toContain('≥ $2.00');
+    await some.unmount();
+  });
+});
+
 describe('usage#0 the ferret panel folds a long list', () => {
   it('keeps at most six colours: the rest are one neutral "other N"', async () => {
     const shares = Array.from({ length: 8 }, (_, index) => ({
@@ -210,6 +223,11 @@ describe('usage#0 Side by side', () => {
     } finally {
       await view.unmount();
     }
+    const few = await mount(
+      <SideBySide rows={[session('a', 'x', 1, 1), session('b', 'x', 1, 0), session('c', 'y', 1, 2)]} />,
+    );
+    expect(few.container.querySelector('tbody')?.textContent).toContain('0.5');
+    await few.unmount();
     const one = await mount(<SideBySide rows={rows.slice(0, 2)} />);
     expect(one.container.querySelector('[data-analytics-side-by-side]')).toBeNull();
     await one.unmount();

@@ -225,7 +225,12 @@ function SessionCostFigures({ cost }: { readonly cost: SessionCost }) {
       </div>
       {cool ? (
         <>
-          <CostDonut label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
+          <CostDonut
+            childrenPartial={cost.childrenPartial}
+            label="Equivalent cost by model"
+            shares={cost.models}
+            unpriced={cost.unpriced}
+          />
           <TokensDonut
             parts={[
               { key: 'input', label: 'Input', value: cost.session.inputTokens },

@@ -7,7 +7,7 @@
  */
 
 import { DonutChart, type DonutSlice } from '@ferretry/app/ui';
-import { foldRows, MetricSplit, type MetricSplitProps, splitReading } from './analytics-cost-rows.tsx';
+import { CostSplit, foldRows, MetricSplit, type MetricSplitProps, splitReading } from './analytics-cost-rows.tsx';
 import { formatUsd, type AnalyticsModelShare } from './analytics-overview.ts';
 
 /** The colour of "other N" and of a part with no figure: neutral, so no chart colour stands for them. */
@@ -62,13 +62,17 @@ export function SplitDonut({ label, rows, format, unknownWord, limit, total }: S
 export function CostDonut({
   shares,
   unpriced = 0,
+  childrenPartial = false,
   label,
 }: {
   readonly shares: readonly AnalyticsModelShare[];
   readonly unpriced?: number;
+  /** The daemon listed only some of the children, so the total is a lower bound even when all of those are priced. */
+  readonly childrenPartial?: boolean;
   readonly label: string;
 }) {
-  if (shares.length === 0) return null;
+  // Nothing priced: the rows already say how many sessions are unpriced.
+  if (shares.length === 0) return <CostSplit label={label} shares={shares} unpriced={unpriced} />;
   const folded = shares.length > MAX_PARTS ? shares.slice(MAX_PARTS - 1) : [];
   const parts = [
     ...shares.slice(0, folded.length > 0 ? MAX_PARTS - 1 : shares.length).map(share => ({ ...share, other: false })),
@@ -107,9 +111,13 @@ export function CostDonut({
   return (
     <DonutChart
       centre={{ value: shares.reduce((sum, share) => sum + share.costMicros, 0), label: 'Equivalent cost' }}
-      format={micros => `${unpriced > 0 ? '≥ ' : ''}${formatUsd(micros)}`}
+      format={micros => `${unpriced > 0 || childrenPartial ? '≥ ' : ''}${formatUsd(micros)}`}
       note={
-        unpriced > 0 ? 'Unpriced sessions are left out of the ring, so the total is at least this much.' : undefined
+        unpriced > 0
+          ? 'Unpriced sessions are left out of the ring, so the total is at least this much.'
+          : childrenPartial
+            ? 'Not every child was listed, so the total is at least this much.'
+            : undefined
       }
       slices={slices}
       title={label}
@@ -142,7 +150,7 @@ export function TokensDonut({ parts }: { readonly parts: readonly TokenPart[] })
         text: part.value === null ? 'not recorded' : count.format(part.value),
         ...(part.value === null ? { share: '—', unknown: true } : {}),
       }))}
-      title="Tokens by kind"
+      title="Tokens by kind, this session only"
     />
   );
 }

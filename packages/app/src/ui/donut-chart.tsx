@@ -138,7 +138,12 @@ export function DonutChart({ title, slices, format, centre, note, hideTitle }: D
           )}
         </ul>
       </div>
-      {total > 0 ? null : <p className="m-0 text-meta text-muted">Every part is zero, so there is no ring to draw.</p>}
+      {total > 0 ? null : (
+        <p className="m-0 text-meta text-muted">
+          {slices.some(slice => slice.unknown === true) ? 'Every known part is zero' : 'Every part is zero'}, so there
+          is no ring to draw.
+        </p>
+      )}
       {note === undefined ? null : <p className="m-0 text-meta text-muted">{note}</p>}
     </figure>
   );
