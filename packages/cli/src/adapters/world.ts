@@ -151,7 +151,10 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       await new DaemonUpdater(machine.deps).update(options);
       return machine.exitCode();
     },
-    async connect({ asOwner }): Promise<Connection> {
+    async connect({ asOwner, ferretBearer }): Promise<Connection> {
+      // A verb that acts only as its ferret presents that credential and nothing else: no `FY_TOKEN`, no `--as-owner`, no admin token.
+      if (ferretBearer !== undefined)
+        return await openFerretConnection({ environment, addressing, restart, fetcher, bearer: ferretBearer });
       const plan = credentialPlan(environment, { asOwner });
       if (plan.kind === 'admin' && plan.why === 'as-owner') io.err(`${identity.binary}: ${AS_OWNER_NOTE}\n`);
       // A ferret never starts a daemon: it exists because one ran. Its connection is the same one the slim `mcp serve` opens.

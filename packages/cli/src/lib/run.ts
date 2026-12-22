@@ -7,7 +7,7 @@ import { declaredSwitches, parseArgs } from './argv.ts';
 import { runAddedCommand } from './added-commands.ts';
 import { renamedPointer } from './renamed-verbs.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
-import { AS_OWNER_NOTE, inPane } from './credential.ts';
+import { actsOnlyAsFerret, AS_OWNER_NOTE, FERRET_ONLY_REFUSAL, inPane, paneCredential } from './credential.ts';
 import { leadingFlags } from './entry/leading.ts';
 import { EXIT, reportFailure, ShellError } from './errors.ts';
 import { lazyClient } from './lazy-client.ts';
@@ -249,11 +249,21 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     return EXIT.failure;
   }
 
+  // A verb that acts only as its ferret needs that ferret's `fys_` credential, and without one it says so and sends nothing.
+  const ferretBearer = actsOnlyAsFerret(entry.line) ? paneCredential(world.environment) : undefined;
+  if (actsOnlyAsFerret(entry.line) && ferretBearer === undefined) {
+    io.err(`${FERRET_ONLY_REFUSAL(identity.binary, entry.line)}\n`);
+    return EXIT.usage;
+  }
+
   let opened: Promise<ClientDeps> | undefined;
   const deps = (): Promise<ClientDeps> => {
     opened ??= (async () => {
-      if (leading.asOwner && inPane(world.environment)) io.err(`${identity.binary}: ${AS_OWNER_NOTE}\n`);
-      const connection = await world.connect({ asOwner: leading.asOwner });
+      if (ferretBearer === undefined && leading.asOwner && inPane(world.environment))
+        io.err(`${identity.binary}: ${AS_OWNER_NOTE}\n`);
+      const connection = await world.connect(
+        ferretBearer === undefined ? { asOwner: leading.asOwner } : { asOwner: false, ferretBearer },
+      );
       return {
         transport: connection.transport,
         inventory: connection.inventory,
