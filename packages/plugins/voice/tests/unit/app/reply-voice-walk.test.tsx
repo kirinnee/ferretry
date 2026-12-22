@@ -48,7 +48,9 @@ interface Luck {
   readonly failedReads: number;
 }
 
-function machine(start: string, next: () => number, luck: Luck) {
+function machine(start: string, next: () => number, luck: Luck, gateReads = false) {
+  /** Reads that wait until the test lets them through (slow reads, no clock): released in any order. */
+  const queue: (() => void)[] = [];
   const file = { text: start, held: [] as string[], etag: 1, invalid: false };
   let inEffect = start;
   /** True when the page may be out of date: a frame was lost or a read failed since the last good read. */
@@ -74,6 +76,7 @@ function machine(start: string, next: () => number, luck: Luck) {
     },
     call: async (route: string, init?: { body?: { text?: string } }) => {
       if (route === 'GET /v1/config/file') {
+        if (gateReads) await new Promise<void>(resolve => queue.push(resolve));
         if (next() < luck.failedReads) {
           dirty = true;
           throw new Error('network');
@@ -116,6 +119,16 @@ function machine(start: string, next: () => number, luck: Luck) {
   };
   return {
     client: apiClientOver(pluginClient as never),
+    /** Lets some of the slow reads through, in a random order; `all` lets every one through. */
+    release: (all: boolean) => {
+      const waiting = queue.splice(0);
+      while (waiting.length > 0) {
+        const one = waiting.splice(Math.floor(next() * waiting.length), 1)[0];
+        if (all || next() < 0.5) one?.();
+        else queue.push(one as () => void);
+      }
+    },
+    queued: () => queue.length,
     file,
     effective: () => providerOf(inEffect),
     dirty: () => dirty,
@@ -308,6 +321,77 @@ describe('a random walk over the clean-up form', () => {
         const label = `seed ${String(seed)} step ${String(count)} (${step})`;
         const says = (latest?.waiting ?? '') !== '';
         if (!world.dirty()) expect({ label, says }).toEqual({ label, says: world.file.held.length > 0 });
+      }
+    });
+  }
+});
+
+describe('a random walk of presses that do not wait for the one before (slow reads)', () => {
+  for (const seed of seeds) {
+    test(`seed ${String(seed)}: after everything settles, what is spoken with is what the LAST press asked for, or the free phone voice, never ElevenLabs without the last press being its yes`, async () => {
+      const next = random(seed + 5000);
+      const world = machine(next() < 0.5 ? ELEVEN : KOKORO, next, { lostFrames: 0.3, failedReads: 0.2 }, true);
+      const store = new LiveVoiceSettingsStore(null);
+      // The device starts on the phone's own voice (the case that costs money) or already on the machine's source.
+      store.update({ replyOnPhone: world.effective() === 'elevenlabs' || next() < 0.5 });
+      // Every time the device LEAVES the phone voice is recorded with what the machine uses and what the LAST press was at that moment.
+      const leaves: { readonly effective: string; readonly last: string }[] = [];
+      const update = store.update.bind(store);
+      store.update = patch => {
+        if (store.get().replyOnPhone && patch.replyOnPhone === false)
+          leaves.push({ effective: world.effective(), last });
+        update(patch);
+      };
+      let last = 'none';
+      mounted = await mount(<Walk client={world.client as never} store={store} />);
+      const drain = async () => {
+        for (let round = 0; round < 12; round += 1) {
+          world.release(true);
+          await settle();
+          if (world.queued() === 0) return;
+        }
+      };
+      await drain();
+      for (let count = 0; count < Math.ceil(STEPS / 3); count += 1) {
+        // A burst of presses with nothing awaited between them: each reads slowly and is answered whenever the test lets it.
+        const burst = 1 + Math.floor(next() * 4);
+        for (let one = 0; one < burst; one += 1) {
+          const move = (['phone', 'machine', 'eleven', 'yes', 'no', 'release', 'confirm', 'adminEleven'] as const)[
+            Math.floor(next() * 8)
+          ] as string;
+          if (move === 'phone') {
+            await interact(() => (radio("Phone's own voice") as HTMLInputElement | undefined)?.click());
+            last = 'phone';
+          } else if (move === 'machine') {
+            await interact(() => (radio('On this machine') as HTMLInputElement | undefined)?.click());
+            last = 'machine';
+          } else if (move === 'eleven') {
+            await interact(() => (radio('ElevenLabs') as HTMLInputElement | undefined)?.click());
+            last = 'eleven';
+          } else if (move === 'yes') {
+            const yes = mounted.container.querySelector('[data-voice-eleven-yes]');
+            if (yes !== null) {
+              await interact(() => (yes as HTMLElement).click());
+              last = 'yes';
+            }
+          } else if (move === 'no') {
+            const no = mounted.container.querySelector('[data-voice-eleven-no]');
+            if (no !== null) {
+              await interact(() => (no as HTMLElement).click());
+              last = 'no';
+            }
+          } else if (move === 'release') world.release(false);
+          else if (move === 'confirm') world.confirm();
+          else world.admin(ELEVEN);
+          await interact(() => Promise.resolve());
+        }
+        await drain();
+        const label = `seed ${String(seed)} burst ${String(count)} (last press: ${last})`;
+        // The last press was the phone voice: it is spoken with, whatever older presses were still reading.
+        if (last === 'phone') expect({ label, phone: store.get().replyOnPhone }).toEqual({ label, phone: true });
+        // The phone voice is left while the machine uses paid ElevenLabs only when the press that leaves it is the LAST press and a yes.
+        for (const leave of leaves.splice(0))
+          if (leave.effective === 'elevenlabs') expect({ label, last: leave.last }).toEqual({ label, last: 'yes' });
       }
     });
   }

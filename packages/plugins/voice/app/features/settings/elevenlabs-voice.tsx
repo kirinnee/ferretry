@@ -313,6 +313,16 @@ export function ReplyVoiceSourceRow({
   const eleven = !onPhone && fileKnown && choice.provider === 'elevenlabs';
   // Said when "Use ElevenLabs" was pressed and nothing could be written because something already waits.
   const [joinedNote, setJoinedNote] = useState(false);
+  // The press number of this row, and whether the latest press is still reading voice.yaml.
+  const press = useRef(0);
+  const [checking, setChecking] = useState(false);
+  // Leaving the row or the page while a press reads: it stops too, nothing is saved behind the person's back.
+  useEffect(
+    () => () => {
+      press.current += 1;
+    },
+    [],
+  );
   // Said again for somebody else's change: it goes when the file stops waiting.
   useEffect(() => {
     if (!filePending) setJoinedNote(false);
@@ -322,17 +332,30 @@ export function ReplyVoiceSourceRow({
    * `applied`, or a read of voice.yaml made after the press worked, is in effect (not waiting, not invalid) and already says the voice
    * pressed. What the page believes may be out of date (a frame lost, a read that failed): it is never the ground. Anything else: stay.
    */
-  const reach = async (next: ReplyProvider): Promise<void> => {
+  const reach = async (next: ReplyProvider, mine: number): Promise<void> => {
+    setChecking(true);
     const fresh = await state.refresh();
+    // THE LAST PRESS WINS: a newer press (or leaving the row) took the number while this one read, so this one stops here, says
+    // nothing and saves nothing. The check and the start of the save below share one turn (no await between), so no press slips in.
+    if (press.current !== mine) return;
+    setChecking(false);
     if (!fresh.known) return;
     if (fresh.provider === next) {
       if (!fresh.pending) device.update({ replyOnPhone: false });
       else if (next === 'elevenlabs') setJoinedNote(true);
       return;
     }
-    if ((await state.save({ provider: next })) === 'applied') device.update({ replyOnPhone: false });
+    const outcome = await state.save({ provider: next });
+    if (outcome === 'applied' && press.current === mine) device.update({ replyOnPhone: false });
+  };
+  /** EVERY press takes a new number (a choice, "Not now", the question opening again, "Use ElevenLabs"); an older press stops at its next turn. */
+  const takePress = (): number => {
+    press.current += 1;
+    setChecking(false);
+    return press.current;
   };
   const choose = (next: SourceId): void => {
+    const mine = takePress();
     if (next === 'elevenlabs' && (onPhone || choice.provider !== 'elevenlabs')) {
       setAsking(true);
       return;
@@ -343,13 +366,17 @@ export function ReplyVoiceSourceRow({
       device.update({ replyOnPhone: true });
       return;
     }
-    void reach(next);
+    void reach(next, mine);
   };
   const accept = (): void => {
+    const mine = takePress();
     setAsking(false);
-    void reach('elevenlabs');
+    void reach('elevenlabs', mine);
   };
-  const decline = (): void => setAsking(false);
+  const decline = (): void => {
+    takePress();
+    setAsking(false);
+  };
   const askId = useId();
   const noButton = useRef<HTMLButtonElement>(null);
   const group = useRef<HTMLDivElement>(null);
@@ -395,7 +422,18 @@ export function ReplyVoiceSourceRow({
       }
     >
       <div className="fy-vs-body">
-        <div ref={group} tabIndex={-1} className="outline-none" data-voice-reply-source-group="">
+        <div
+          ref={group}
+          tabIndex={-1}
+          className="outline-none"
+          data-voice-reply-source-group=""
+          // Pressing the choice that is ALREADY selected changes nothing and raises no event of its own, but it is still a press: it
+          // overtakes an older press that is reading ("Phone's own voice" must work at once, whatever is still out).
+          onClickCapture={() => void takePress()}
+          onKeyDownCapture={event => {
+            if (event.key === 'Enter' || event.key === ' ') takePress();
+          }}
+        >
           <Segmented<SourceId | ''>
             label="Reply voice source"
             value={source}
@@ -480,6 +518,11 @@ export function ReplyVoiceSourceRow({
             {ready && speechReady && <HearIt machine={machine} maker="ElevenLabs" {...hear} />}
             {ready && !speechReady && <p className="fy-vs-note">Install speech on {machine} above to hear it.</p>}
           </>
+        )}
+        {checking && (
+          <p className="fy-vs-note m-0" role="status" data-voice-reply-checking="">
+            Checking…
+          </p>
         )}
         {readProblem !== null && (
           <div className="flex flex-wrap items-center gap-2">

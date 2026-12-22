@@ -61,7 +61,6 @@ const source = (
     error: null,
     pending: null,
     readProblem: null,
-    ...over,
     refresh: async () => {
       reads.push(reads.length);
       return (
@@ -76,6 +75,7 @@ const source = (
       return outcome;
     },
     loadVoices: async () => undefined,
+    ...over,
   };
   return { state, saved, reads };
 };
@@ -372,6 +372,115 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
       await mountRow(new LiveVoiceSettingsStore(null), state);
       await interact(() => (q('[data-voice-reply-retry]') as HTMLButtonElement).click());
       expect(reads.length).toBe(1);
+    });
+  });
+
+  describe('THE LAST PRESS WINS: an older press that reads slowly never acts after a newer press', () => {
+    /** A read made by a press that ends only when the test lets it. */
+    const slowRead = (fresh: FreshRead) => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return { refresh: async (): Promise<FreshRead> => (await gate, fresh), release };
+    };
+    const tick = () => interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    const idle = async () => {
+      for (let step = 0; step < 4; step += 1) await tick();
+    };
+
+    test('"Use ElevenLabs", then the phone voice before the read ends: nothing is saved and the phone voice stays', async () => {
+      const slow = slowRead({ known: true, provider: 'kokoro', pending: false });
+      const { state, saved } = source('kokoro', 'applied', { refresh: slow.refresh });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: false });
+      await mountRow(store, state);
+      await interact(() => radio('ElevenLabs').click());
+      await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+      expect(q('[data-voice-reply-checking]')?.textContent).toBe('Checking…');
+      await interact(() => radio("Phone's own voice").click());
+      expect(q('[data-voice-reply-checking]')).toBeNull();
+      slow.release();
+      await idle();
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('"On this machine", then the phone voice before the read ends: the phone voice is what is spoken with, the older press says and saves nothing', async () => {
+      const slow = slowRead({ known: true, provider: 'elevenlabs', pending: false });
+      const { state, saved } = source('elevenlabs', 'applied', { refresh: slow.refresh });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: false });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      await interact(() => radio("Phone's own voice").click());
+      slow.release();
+      await idle();
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('"Use ElevenLabs", then "Not now" before the read ends: the yes is withdrawn, nothing is saved', async () => {
+      const slow = slowRead({ known: true, provider: 'kokoro', pending: false });
+      const { state, saved } = source('kokoro', 'applied', { refresh: slow.refresh });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('ElevenLabs').click());
+      await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+      // The question opens again and is answered "Not now" while the first read is still out.
+      await interact(() => radio('ElevenLabs').click());
+      await interact(() => (q('[data-voice-eleven-no]') as HTMLButtonElement).click());
+      slow.release();
+      await idle();
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test("leaving the row while a press reads: it stops too, nothing is saved behind the person's back", async () => {
+      const slow = slowRead({ known: true, provider: 'elevenlabs', pending: false });
+      const { state, saved } = source('elevenlabs', 'applied', { refresh: slow.refresh });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      await mounted?.unmount();
+      mounted = null;
+      slow.release();
+      await idle();
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('"On this machine" is reading and the person presses "Phone\'s own voice" while it is ALREADY the selected one (no change event): it still overtakes the older press', async () => {
+      const slow = slowRead({ known: true, provider: 'kokoro', pending: false });
+      const { state, saved } = source('kokoro', 'applied', { refresh: slow.refresh });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      expect(q('[data-voice-reply-checking]')).not.toBeNull();
+      await interact(() => radio("Phone's own voice").click());
+      expect(q('[data-voice-reply-checking]')).toBeNull();
+      slow.release();
+      await idle();
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('a press that is not overtaken still works after a slow read, and "Checking…" is gone', async () => {
+      const slow = slowRead({ known: true, provider: 'kokoro', pending: false });
+      const { state, saved } = source('kokoro', 'applied', { refresh: slow.refresh });
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      expect(q('[data-voice-reply-checking]')).not.toBeNull();
+      slow.release();
+      await idle();
+      expect(q('[data-voice-reply-checking]')).toBeNull();
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(false);
     });
   });
 

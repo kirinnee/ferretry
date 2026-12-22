@@ -27,6 +27,7 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
   const listeners = new Set<(frame: unknown) => void>();
   const calls: string[] = [];
   let failReads = false;
+  let invalid = false;
   const pluginClient = {
     subscribe: (_event: unknown, listener: (frame: unknown) => void) => {
       listeners.add(listener);
@@ -41,7 +42,7 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
           exists: true,
           text: file.text,
           etag: `e${String(file.etag)}`,
-          ...(file.held.length > 0 ? { state: 'pending' } : {}),
+          ...(invalid ? { state: 'invalid' } : file.held.length > 0 ? { state: 'pending' } : {}),
         };
       }
       if (route === 'PUT /v1/config/file') {
@@ -78,6 +79,9 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
       for (const listener of listeners)
         listener({ plugin: 'voice', path: 'voice.yaml', state: 'valid', etag: `e${String(file.etag)}` });
     },
+    breakFile: (on: boolean) => {
+      invalid = on;
+    },
     failReads: (on: boolean) => {
       failReads = on;
     },
@@ -96,6 +100,7 @@ function Probe({ client, onOutcome }: { readonly client: never; readonly onOutco
       </button>
       <p data-provider>{state.choice.provider}</p>
       <p data-file-pending>{String(state.filePending)}</p>
+      <p data-file-known>{String(state.fileKnown)}</p>
       <p data-pending>{state.pending}</p>
       <p data-read-problem>{state.readProblem}</p>
     </div>
@@ -120,6 +125,19 @@ const settle = async () => {
 };
 
 describe('the reply-voice form over the real client and the real route list', () => {
+  test('a file the daemon reads as INVALID (the last good version stays in effect) is not known: no source, the shared words, and the same words after a read made by a press', async () => {
+    const world = machine({ text: ELEVEN });
+    world.breakFile(true);
+    await mountProbe(world);
+    expect(q('[data-file-known]')).toBe('false');
+    expect(q('[data-read-problem]')).toBe('voice.yaml has a problem; fix it in the Files panel first.');
+    world.breakFile(false);
+    world.confirmElsewhere();
+    await settle();
+    expect(q('[data-file-known]')).toBe('true');
+    expect(q('[data-read-problem]')).toBe('');
+  });
+
   test('a file read as waiting says so with the shared held words, also after a reload; nothing is called on', async () => {
     const world = machine({ text: ELEVEN, waiting: [ELEVENLABS_HELD_CHANGE] });
     await mountProbe(world);

@@ -250,7 +250,7 @@ function VoiceModePanel({
         state={reply}
         speechReady={view.state === 'ready'}
         hear={hear}
-        provider={source.pending === null ? source.choice.provider : 'kokoro'}
+        provider={source.pending === null && source.fileKnown ? source.choice.provider : 'kokoro'}
       />
       <ReplyVoiceSourceRow
         state={source}
