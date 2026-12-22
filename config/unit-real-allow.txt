@@ -47,8 +47,6 @@ process	packages/core/ferrets/tests/unit/daemon/ferrets/launch-login-env.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/moves/jobs-move.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/registry/roster-load.test.ts
 process	packages/core/ferrets/tests/unit/daemon/session/filesystem/redacted-diff.test.ts
-wait	packages/core/ferrets/tests/unit/parity/jobs.test.ts
-process	packages/core/ferrets/tests/unit/parity/routes-write.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
 wait	packages/core/kernel/tests/unit/app/plugins/plugins-settings.test.tsx
 process	packages/core/kernel/tests/unit/contract/test-build-skips-passkey.test.ts
@@ -75,7 +73,6 @@ process	packages/core/kernel/tests/unit/host/private-files-move-out.test.ts
 wait	packages/core/kernel/tests/unit/host/root-copytree-link.test.ts
 process	packages/core/kernel/tests/unit/host/try-boot.test.ts
 process	packages/core/kernel/tests/unit/host/update-host.test.ts
-process,wait	packages/core/kernel/tests/unit/parity/jobs.test.ts
 wait	packages/core/kernel/tests/unit/testing/private-files-parity.test.ts
 process	packages/core/kernel/tests/unit/worker-db-local.test.ts
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules-press.test.tsx
@@ -287,5 +284,4 @@ process,wait	packages/plugins/voice/tests/unit/daemon/voice-host-bulk.test.ts
 wait	packages/plugins/warden/tests/unit/app/use-warden-statuses.test.tsx
 wait	packages/plugins/warden/tests/unit/app/warden-lib.test.tsx
 wait	packages/plugins/warden/tests/unit/ferret-signal-sweep.test.ts
-wait	packages/plugins/warden/tests/unit/parity/jobs.test.ts
 wait	packages/plugins/warden/tests/unit/parity/liveness.test.ts
