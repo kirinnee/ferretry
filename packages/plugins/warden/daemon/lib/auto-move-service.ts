@@ -9,6 +9,7 @@ import {
   settle,
   observeStay,
 } from './auto-move-memory.ts';
+import { OfflineRefusedError } from './offline-guard.ts';
 import type {
   Wave,
   Considered,
@@ -330,6 +331,8 @@ export class WardenAutoMoveService {
           `Ferretry's Warden: the usage limit on ${subject.agent} has reset (${pacificOf(resetAt)}). Re-read your last turn, then continue from where you stopped.`,
         );
       } catch (error) {
+        // The internet was down at the call: nothing was asked of Ferrets, so this reset is NOT marked used and is tried again.
+        if (error instanceof OfflineRefusedError) return none;
         // Counted either way: a resume Ferrets refused is not asked again every sweep, and the flag stays for Jev.
         const detail = `Tried to resume it because the ${subject.agent} limit reset at ${pacificOf(resetAt)}, and it did not start: ${failureMessage(error)}.`;
         await this.toLead(
@@ -1257,6 +1260,8 @@ export class WardenAutoMoveService {
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
       await this.ports.move(subject.id, { agent: target.wrapper, from: subject.agent, note, keep: gate.keep });
     } catch (error) {
+      // The internet was down at the call: nothing moved and nothing failed, so nothing is held, listed, told or counted.
+      if (error instanceof OfflineRefusedError) return { memory, moved: false };
       const retry = retryableMoveRefusal(error);
       const next = retry
         ? retryLater(memory, subject, nowMs, config)

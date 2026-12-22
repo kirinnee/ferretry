@@ -257,6 +257,7 @@ import { changedFields, type WardenSaveOptions } from './save-options.ts';
 import { secondLook } from './second-look.ts';
 import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
 import { instantMs } from './time.ts';
+import { OfflineRefusedError } from './offline-guard.ts';
 import {
   capPaced,
   collapseUnwatchedFleet,
@@ -2507,6 +2508,8 @@ export class WardenSweepService {
             async next => await this.ports.state.write(next),
           );
           state = pass?.state ?? state;
+          // The ladder found the internet down BEFORE its stop: nothing was stopped or started, and the investigation stays open.
+          if (pass?.offline === true) return { state, done: false, offline: true };
           if (pass?.act?.outcome !== 'done')
             return {
               state: this.recordAction(state, {
@@ -2521,6 +2524,8 @@ export class WardenSweepService {
         }
       } else await this.ports.remedies.stop(targetId, words.stopReason);
     } catch (error) {
+      // Refused at the call itself: nothing was done, nothing failed. The investigation stays open for the next online sweep.
+      if (error instanceof OfflineRefusedError) return { state, done: false, offline: true };
       const message = failureMessage(error);
       this.ports.journal.record('fleet.warden_action_failed', {
         targetId,
@@ -3867,6 +3872,7 @@ export class WardenSweepService {
     try {
       return { facts: await this.ports.spawner.spawn(request) };
     } catch (error) {
+      if (error instanceof OfflineRefusedError) return { offline: true };
       // A launch that failed says nothing of the login if the network went with it, and the cached verdict cannot know: ask afresh.
       if (await this.down(true)) return { offline: true };
       return { error };

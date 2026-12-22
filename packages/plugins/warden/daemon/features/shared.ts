@@ -169,6 +169,8 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
+    // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
+    gate: () => late.outage,
   });
   const fleetNow = async () => {
     const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
