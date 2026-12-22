@@ -29,12 +29,13 @@ import {
   type SecuritySettingsPatch,
   type SecuritySettingsView,
   type SecuritySwitchField,
+  SETTING_MOVED_CODE,
   widensSecurity,
   widensWithPasskey,
 } from '@ferretry/core-gate/contract';
 import { SettingGroup, SettingRow, SettingSaveBar, SettingStatus, Segmented } from '@ferretry/app';
 import { useEffect, useId, useState } from 'react';
-import type { DaemonConnection } from '../../shell-grants.ts';
+import { type DaemonConnection, FyHttpError } from '../../shell-grants.ts';
 import { AccessTab, LabelledSwitch, Notice, StateBlock } from './access-kit.tsx';
 import {
   boundsLabel,
@@ -354,6 +355,19 @@ export function SecuritySettingsBlock({ connection, createClient }: SecuritySett
       const sentence = securityFailureSentence(reason, view.widenCommand, { field, value: asked ?? '' });
       if (from === 'form') setFormFailure(sentence);
       else setSwitchStatus({ field: field as SecuritySwitchField, tone: 'err', text: sentence });
+      // The setting changed: read it again, so the page shows what holds before Save is pressed.
+      if (reason instanceof FyHttpError && reason.code === SETTING_MOVED_CODE)
+        await fetchSecuritySettings(client).then(
+          fresh => {
+            setLoaded({ kind: 'ready', client, view: fresh });
+            setDrafts(current =>
+              Object.fromEntries(
+                Object.entries(current).filter(([key]) => !fields.includes(key as SecuritySettingField)),
+              ),
+            );
+          },
+          () => undefined,
+        );
     }
     setBusy(false);
   };

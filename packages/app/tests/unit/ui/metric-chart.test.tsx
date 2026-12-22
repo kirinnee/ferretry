@@ -111,3 +111,16 @@ describe('axis and formatting', () => {
     expect(analyticsAxisTicks(0)).toEqual([0, 1]);
   });
 });
+
+describe('AnalyticsMetricChart: the caller picks the axis labels', () => {
+  it('names only the points that carry an axis label, and keeps every point named for the table', async () => {
+    const many = Array.from({ length: 9 }, (_, i) =>
+      point(`2026-10-1${i}`, [i + 1], i % 4 === 0 ? { axis: `A${i}` } : {}),
+    );
+    const view = await mount(<AnalyticsMetricChart {...COST} points={many} />);
+    const axis = [...view.container.querySelectorAll('[data-chart-xlabel]')].map(node => node.textContent ?? '');
+    // Each of the phone's and the wide axis prints the same three, and nothing else.
+    expect(axis.filter(text => text !== '').sort()).toEqual(['A0', 'A0', 'A4', 'A4', 'A8', 'A8']);
+    expect(view.container.querySelectorAll('table tbody tr')).toHaveLength(9);
+  });
+});

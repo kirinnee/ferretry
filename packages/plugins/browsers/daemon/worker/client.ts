@@ -131,6 +131,9 @@ export const STEALTH_WORKER_ENVIRONMENT = { FY_BROWSER_WORKER_STEALTH: '1' } as 
 /** What gives a worker's page ids a prefix of its own, so two identities' Chromes can never mint the same id (`worker/main.ts`). */
 export const PAGE_PREFIX_ENVIRONMENT = 'FY_BROWSER_PAGE_PREFIX';
 
+/** Where this identity's Chrome keeps its profile, so the worker can read the icons Chrome already stores there (`worker/adapters/favicon-store.ts`). */
+export const PROFILE_ENVIRONMENT = 'FY_BROWSER_PROFILE';
+
 /**
  * Starts the worker PROCESS with these arguments and exactly this environment: `kernel.spawn.start` of the worker
  * program (Node over the source entry, or the compiled worker), bound by the daemon half. A test hands in its own.
@@ -157,6 +160,8 @@ export interface WorkerClientOptions {
   readonly stealth?: boolean;
   /** Put before every page id this worker mints (a non-default identity's), so page ids are unique across identities. */
   readonly pagePrefix?: string;
+  /** Chrome's user data directory on the machine the worker runs on, for its icon store. */
+  readonly profile?: string;
   /** This identity's memory of page icons: a page of the profile gets the icon its origin was last shown with, and an icon the worker sends is added to it. */
   readonly icons?: IconMemory;
   /** What a request waiting on the worker is told when the worker is lost, instead of the generic line (a worker on another machine). */
@@ -364,6 +369,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
         ...workerEnvironment(options.environment ?? {}),
         ...(options.stealth === true ? STEALTH_WORKER_ENVIRONMENT : {}),
         ...(options.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: options.pagePrefix }),
+        ...(options.profile === undefined ? {} : { [PROFILE_ENVIRONMENT]: options.profile }),
       }),
     );
     const client = new BrowserWorkerClient(child, options);

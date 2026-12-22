@@ -17,6 +17,11 @@ export function callerFerret(call: CallContext): FerretId | undefined {
   return ferretOf(call);
 }
 
+/** Whether the Warden's own token made the call: it acts as no ferret, so it must never be read as a person. */
+export function callerIsWarden(call: CallContext): boolean {
+  return call.credential?.tokenClass === 'warden';
+}
+
 /**
  * Who asked for a resume, for the author recorded beside its turn document (today's `resumeTurnAuthor` input):
  * ATTRIBUTION only, never authority, which the route has already decided. The warden is the Warden; a ferret's token,

@@ -86,6 +86,11 @@ export const ElevenLabsStatusSchema = z.strictObject({
   /** The voice the owner chose and the model it speaks with. */
   voiceId: ElevenLabsVoiceIdSchema.optional(),
   model: z.string().min(1).max(64),
+  /**
+   * The reply voice provider IN EFFECT now: the version of voice.yaml the voice stream itself speaks with (a change that waits for the
+   * owner is not in it). Absent = not known (a daemon that does not say it): a surface never names a voice it has not read as in effect.
+   */
+  provider: ReplyProviderSchema.optional(),
 });
 export type ElevenLabsStatus = z.infer<typeof ElevenLabsStatusSchema>;
 

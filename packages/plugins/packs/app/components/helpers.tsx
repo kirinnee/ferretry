@@ -12,6 +12,7 @@
 import { useState } from 'react';
 import type { PackRow } from '../../contract/index.ts';
 import { type HelperReading, helperLive, helperModel, helperName, helperState } from '../lib/helper-state.ts';
+import { RouteLink } from '../ui.ts';
 
 /** One helper as a row shows it. */
 export interface HelperItem {
@@ -21,18 +22,30 @@ export interface HelperItem {
   readonly model?: string;
   /** Goes to it. Absent: this host cannot navigate, and the name is plain text. */
   readonly onOpen?: () => void;
+  /** Its address, so the name is a real link (new tab, copy address). Absent: the name is a button, or plain text. */
+  readonly href?: string;
 }
 
-/** The rows for `rows`, each opening through `open` when the host can navigate. */
-export const helperItems = (rows: readonly PackRow[], open?: (ferretId: string) => void): readonly HelperItem[] =>
+/**
+ * The rows for `rows`, each opening through `open` when the host can navigate. With `hrefOf` the name is a link where the host
+ * has an address for that ferret, and plain text where it has none (a press that opens nothing is worse than no press).
+ */
+export const helperItems = (
+  rows: readonly PackRow[],
+  open?: (ferretId: string) => void,
+  hrefOf?: (ferretId: string) => string | undefined,
+): readonly HelperItem[] =>
   rows.map(row => {
     const model = helperModel(row);
+    const href = hrefOf?.(row.id);
+    const canOpen = open !== undefined && (hrefOf === undefined || href !== undefined);
     return {
       id: row.id,
       name: helperName(row),
       reading: helperState(row),
       ...(model === '' ? {} : { model }),
-      ...(open === undefined ? {} : { onOpen: () => open(row.id) }),
+      ...(canOpen ? { onOpen: () => open(row.id) } : {}),
+      ...(canOpen && href !== undefined ? { href } : {}),
     };
   });
 
@@ -53,6 +66,15 @@ function HelperRow({ item }: { readonly item: HelperItem }) {
     <li className="fy-helper-row" data-helper={item.id}>
       {item.onOpen === undefined ? (
         <span className="fy-helper-name">{item.name}</span>
+      ) : item.href !== undefined ? (
+        <RouteLink
+          className="fy-helper-name fy-helper-link"
+          data-helper-open={item.id}
+          onNavigate={item.onOpen}
+          to={item.href}
+        >
+          {item.name}
+        </RouteLink>
       ) : (
         <button
           className="fy-helper-name fy-helper-link"
@@ -90,9 +112,11 @@ export function HelperList({ items }: { readonly items: readonly HelperItem[] })
 export function HelpersPack({
   rows,
   onOpenFerret,
+  hrefOf,
 }: {
   readonly rows: readonly PackRow[];
   readonly onOpenFerret?: (ferretId: string) => void;
+  readonly hrefOf?: (ferretId: string) => string | undefined;
 }) {
   const [showFinished, setShowFinished] = useState(false);
   const active = activeHelpers(rows);
@@ -100,7 +124,7 @@ export function HelpersPack({
   return (
     <div className="fy-helper-pack" data-helper-pack="">
       {active.length === 0 ? <span className="fy-info-muted">None active</span> : null}
-      {active.length === 0 ? null : <HelperList items={helperItems(active, onOpenFerret)} />}
+      {active.length === 0 ? null : <HelperList items={helperItems(active, onOpenFerret, hrefOf)} />}
       {finished.length === 0 ? null : (
         <>
           <button
@@ -112,7 +136,7 @@ export function HelpersPack({
           >
             {showFinished ? 'Hide' : 'Show'} finished ({finished.length})
           </button>
-          {showFinished ? <HelperList items={helperItems(finished, onOpenFerret)} /> : null}
+          {showFinished ? <HelperList items={helperItems(finished, onOpenFerret, hrefOf)} /> : null}
         </>
       )}
     </div>

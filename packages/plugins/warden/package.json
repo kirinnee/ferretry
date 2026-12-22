@@ -36,7 +36,8 @@
     "@ferretry/plugin-browsers": "workspace:*",
     "@ferretry/plugin-runtimes": "workspace:*",
     "@ferretry/plugin-voice": "workspace:*",
-    "@ferretry/plugin-projects": "workspace:*"
+    "@ferretry/plugin-projects": "workspace:*",
+    "@ferretry/plugin-usage": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {
