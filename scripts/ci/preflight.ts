@@ -25,7 +25,8 @@
  * guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
  *
  * FY_PREFLIGHT_KEEP=<folder> (read once at the start, then removed from the environment): the WHOLE log of every red group, hook and part is copied
- * there the moment it is red (int-<group>.log, gate-<hook>.log, ..., and its junit.xml), the gap names that file, and the last line says how many were kept.
+ * there the moment it is red (a group when it ends; the hooks when their pool ends) as int-<group>.log, gate-<hook>.log, ... and its junit.xml;
+ * the gap names that file, and the last line says how many logs were kept.
  *
  * Which groups: a file reaches 100% in ONE group, so the groups run are the owners (config/test-groups.json, the CI owner rule) of every
  * test of that tier that lives in the file's package or imports it by name. A file only a test in another package reaches is the one gap
@@ -337,6 +338,12 @@ export const makeKeeper = (
   };
 };
 
+/**
+ * The environment a child is started with. Bun hands a child started WITHOUT `env` the environment the process began with, so a variable
+ * deleted from `process.env` (FY_PREFLIGHT_KEEP) would still reach it: every spawn passes this.
+ */
+export const childEnv = (): Record<string, string | undefined> => ({ ...process.env });
+
 /** A group's gap: "see <local file>" as before, or "full log: <kept copy>" when one was kept. */
 export const logWords = (local: string, kept: string | undefined): string =>
   kept === undefined ? `see ${local}` : `full log: ${kept}`;
@@ -605,7 +612,8 @@ const main = async (): Promise<number> => {
           const fd = openSync(log, 'w');
           let code: number;
           try {
-            code = await Bun.spawn(['./scripts/ci/test.sh', tier, g], { stdout: fd, stderr: fd }).exited;
+            code = await Bun.spawn(['./scripts/ci/test.sh', tier, g], { env: childEnv(), stdout: fd, stderr: fd })
+              .exited;
           } finally {
             closeSync(fd);
           }

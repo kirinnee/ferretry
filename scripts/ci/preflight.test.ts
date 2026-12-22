@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   type Finder,
   gateGaps,
+  childEnv,
   keepRed,
   logIs,
   logWords,
@@ -389,4 +390,11 @@ test('makeKeeper counts logs only, not the junit files beside them', () => {
   } finally {
     rmSync(work, { force: true, recursive: true });
   }
+});
+
+test('a child started with childEnv() never sees a variable deleted from the environment (Bun would hand it the original otherwise)', () => {
+  process.env.FY_PREFLIGHT_KEEP_TEST = '/tmp/nowhere';
+  delete process.env.FY_PREFLIGHT_KEEP_TEST;
+  const run = Bun.spawnSync(['sh', '-c', 'echo "${FY_PREFLIGHT_KEEP_TEST:-unset}"'], { env: childEnv() });
+  expect(run.stdout.toString().trim()).toBe('unset');
 });
