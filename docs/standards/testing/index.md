@@ -125,7 +125,8 @@ the unit config ignores `src/adapters/**`, the integration config ignores `src/l
 every config ignores `bin/**` and `tests/**`. This means a number cannot be inflated by
 accident — you cannot reach 100% on the domain by exercising it through an adapter test, and an
 adapter cannot borrow coverage from the domain. If a line is uncovered in its own ledger, it is
-genuinely untested.
+genuinely untested. For the same reason, an adapter's cases live in the integration tier only; never
+copy them to unit.
 
 **CI runs the unit and integration tiers in test groups, judged per file.** `config/test-groups.json`
 splits each tier into shares that run as isolated parallel processes in one job (`./scripts/ci/test.sh <unit|int> <group>`); each test
