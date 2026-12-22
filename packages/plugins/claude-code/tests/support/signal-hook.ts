@@ -48,12 +48,17 @@ export async function runHook(
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  child.stdin.write(options.stdin ?? DEFAULT_PAYLOAD);
-  if (options.keepOpen === true) await child.stdin.flush();
-  else await child.stdin.end();
+  // A state report never reads stdin and may be gone before the write: a write to a closed pipe is not the test's failure.
+  try {
+    child.stdin.write(options.stdin ?? DEFAULT_PAYLOAD);
+    if (options.keepOpen === true) await child.stdin.flush();
+    else await child.stdin.end();
+  } catch {
+    // The command was already gone: it did not need its stdin.
+  }
   const code = await child.exited;
   const result = { code, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
   // A stream held open is closed only now, so a background read of it ends with the test.
-  if (options.keepOpen === true) await child.stdin.end();
+  if (options.keepOpen === true) await Promise.resolve(child.stdin.end()).catch(() => undefined);
   return result;
 }
