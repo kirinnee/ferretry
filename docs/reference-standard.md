@@ -384,7 +384,7 @@ alike. A kind nobody provides stays prose. Two cost rules hold, and each has a t
   kinds in it are watched once however many texts hold them, and the last to leave gives the read back. A chat with no `&F12`,
   `^A3`, `/skill`, `%terminal:` or `%browser:` in it asks its daemon nothing for them.
 - **A message draws again only when an answer it uses changed.** The surface keeps one identity, and each reader subscribes to the
-  answers of its own tokens (a key made of them), so one card moving draws the messages that name it and no other.
+  answers of its own tokens (a key made of them), so one task moving draws the messages that name it and no other.
 
 Every click proves again first (an owner's `open` asks its daemon once more where the thing can move without telling anyone: a
 skill, a shell, a page), and a thing that went away opens nothing. The skills catalog has no change event, so a skill added or
