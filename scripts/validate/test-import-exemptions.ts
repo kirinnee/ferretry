@@ -184,6 +184,7 @@ const ROWS: readonly Row[] = [
       edge.from === `${edge.fromPkg.dir}/tests/perf/time/fold-60mb.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/integration/budget/budget-counts-real-shapes.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/budget/first-read.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/pages/page-read-cost.test.ts`) &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'daemon' &&
