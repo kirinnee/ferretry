@@ -1,6 +1,6 @@
 /**
- * The entry for "who wrote to whom" on the Pack page: the REAL `PackPanel` under the REAL stylesheet and design system, over a
- * scripted daemon that answers the pack table, its state changes and its messages (invented names, no real data).
+ * The entry for "who wrote to whom": the REAL `MessagesSection` under the REAL stylesheet and design system, over a scripted
+ * daemon that answers the pack's messages (invented names, no real data). The Pack page hosts it as one element.
  *
  *   ?theme=<family>-<mode>          the shell's own look (`studio-light`)
  *   ?style=paint&palette=watercolour&mode=light   one of the three axes by hand (the paint look)
@@ -9,14 +9,13 @@
  *   ?many=1                         a long run: 120 messages between the five ferrets
  *   window.__calls                  every route the panel asked for, with its query
  */
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { ComponentType } from 'react';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { createRoot } from 'react-dom/client';
 import '../../../../app/styles.css';
-import { messagesOpenPreference } from '../../../../app/features/pack-tree/message-diagram.tsx';
-import { createPanel } from '../../../../app/views/pack-panel.tsx';
-import type { PackMessage } from '../../../../contract/index.ts';
-import { mockupEvents, mockupMessages, mockupPack } from '../../../unit/support/pack-fixtures.ts';
+import { messagesOpenPreference } from '../../../../app/features/pack-messages/message-diagram.tsx';
+import { MessagesSection } from '../../../../app/features/pack-messages/messages-section.tsx';
+import { type PackMessage, PacksEndpoints } from '../../../../contract/index.ts';
+import { mockupMessages } from '../../../unit/support/pack-fixtures.ts';
 
 const params = new URLSearchParams(window.location.search);
 const root = document.documentElement;
@@ -63,15 +62,14 @@ const client = {
       }
       return base;
     }
-    if (route.endsWith('/pack/events')) return mockupEvents();
-    return mockupPack();
+    throw new Error(`nothing here: ${route}`);
   },
   subscribe: () => () => undefined,
 } as unknown as PluginClient;
 
-const Panel = createPanel(client as never) as unknown as ComponentType<{ subject?: string }>;
+const api = endpointsClient(PacksEndpoints, client as never);
+/** Under 560 px the section draws its list, as the Pack page does in a narrow column. */
+const phone = window.innerWidth < 560;
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <div style={{ margin: '0 auto', maxWidth: params.get('width') ?? '100%' }}>
-    <Panel subject="f-mara" />
-  </div>,
+  <MessagesSection api={api} live phone={phone} subject="f-mara" />,
 );

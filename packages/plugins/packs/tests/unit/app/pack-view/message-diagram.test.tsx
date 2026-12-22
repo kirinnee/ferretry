@@ -8,7 +8,7 @@ import { steeredClock } from '../../support/timers.ts';
 
 mockUi();
 const model = await import('../../../../app/lib/message-diagram.ts');
-const { MessageDiagram } = await import('../../../../app/features/pack-tree/message-diagram.tsx');
+const { MessageDiagram } = await import('../../../../app/features/pack-messages/message-diagram.tsx');
 
 let view: Mounted | null = null;
 beforeEach(() => {

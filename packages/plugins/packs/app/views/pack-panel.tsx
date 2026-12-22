@@ -2,7 +2,6 @@ import { type AppComponent, type PanelProps, endpointsClient } from '@ferretry/k
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PackTable, PacksEndpoints } from '../../contract/index.ts';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
-import { MessageDiagram, type MessagesRead, messagesOpenPreference } from '../features/pack-tree/message-diagram.tsx';
 import { PackLedger } from '../features/pack-tree/pack-ledger.tsx';
 import { HideEndedButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
 import { PhoneList } from '../features/pack-tree/phone-list.tsx';
@@ -45,8 +44,6 @@ const REFRESH_MS = 10_000;
 const TREE_MIN_WIDTH = 560;
 /** At or above this width the feed and the log sit beside the tree instead of under it. */
 const WIDE_MIN_WIDTH = 900;
-/** How many messages the diagram asks for (the daemon cuts to the newest and says how many it left out). */
-const MESSAGES_ASKED = 200;
 /** A pack of more than this many drawn members opens as a list; the tree is one tap away. */
 const TREE_DEFAULT_MAX = 30;
 
@@ -73,9 +70,6 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const [events, setEvents] = useState<EventsRead>({ kind: 'loading' });
     const [nowMs, setNowMs] = useState(() => clock.now());
     const [hideEnded, setHideEnded] = useState<boolean | undefined>(undefined);
-    const [messages, setMessages] = useState<MessagesRead>({ kind: 'loading' });
-    const [showFerretry, setShowFerretry] = useState(false);
-    const messagesOpen = messagesOpenPreference.use() === 'open';
     const [mode, setMode] = useState<ViewMode | undefined>(undefined);
     const [report, setReport] = useState<string | undefined>(undefined);
     const [unlinked, setUnlinked] = useState(false);
@@ -141,40 +135,6 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
         cancel();
       };
     }, [live, subject, clock, oneRequest]);
-
-    // The message diagram reads only while it is OPEN and the panel is on screen, on its own one-at-a-time loop: a closed section costs the machine nothing.
-    const readMessages = live && messagesOpen;
-    const messageRequest = useRef(oneAtATime()).current;
-    useEffect(() => {
-      if (!readMessages || subject === undefined) return undefined;
-      let stopped = false;
-      let cancel: () => void = () => {};
-      const refresh = async (): Promise<void> => {
-        const answer = await messageRequest(
-          () =>
-            api.messages({
-              params: { ferretId: subject },
-              query: { limit: String(MESSAGES_ASKED), ...(showFerretry ? { ferretry: '1' } : {}) },
-            }),
-          () => stopped,
-        );
-        if (stopped || answer === undefined) return;
-        setNowMs(clock.now());
-        setMessages(previous =>
-          answer.ok
-            ? { kind: 'ready', messages: answer.value }
-            : previous.kind === 'ready'
-              ? previous
-              : { kind: 'failed', message: refusalSentence(answer.reason) },
-        );
-        cancel = clock.after(REFRESH_MS, () => void refresh());
-      };
-      void refresh();
-      return () => {
-        stopped = true;
-        cancel();
-      };
-    }, [readMessages, subject, clock, messageRequest, showFerretry]);
 
     const table = read.kind === 'ready' ? read.table : undefined;
     const members = useMemo(() => (table === undefined ? [] : membersOf(table)), [table]);
@@ -312,15 +272,6 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                     totals={totals}
                   />
                 </section>
-                <MessageDiagram
-                  nowMs={nowMs}
-                  onFerretry={setShowFerretry}
-                  onToggle={open => messagesOpenPreference.write(open ? 'open' : 'closed')}
-                  open={messagesOpen}
-                  phone={!canDrawTree}
-                  read={messages}
-                  showFerretry={showFerretry}
-                />
               </div>
               <aside className="fy-pk-side">
                 <section className="fy-pk-sec fy-pk-sec-feed">

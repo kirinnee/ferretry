@@ -1,5 +1,5 @@
 /**
- * "Who wrote to whom" on the Pack page, in a real browser: closed until opened and remembered, a lifeline per ferret with
+ * "Who wrote to whom" as the Pack page hosts it, in a real browser: closed until opened and remembered, a lifeline per ferret with
  * neighbouring colours that differ, arrows (dashed when they did not arrive) with the outcome in words, a list on a phone, the
  * honest cap and limits on screen, and nothing wider than the screen. Screenshots: `FY_PACK_MESSAGES_SHOTS_DIR`.
  */
@@ -27,7 +27,7 @@ describe('Who wrote to whom on the Pack page', () => {
         expect(await page.evaluate(() => window.__calls.some(call => call.route.endsWith('/pack/messages')))).toBe(
           false,
         );
-        await run.shot(page, `${cell.width}-${cell.scheme}-closed`);
+        await run.shot(page, `${cell.width}-${cell.scheme}-closed`, { fullPage: true });
         await page.click('[data-pack-messages-toggle]');
         await page.waitForSelector(phone ? '[data-pack-messages-list]' : '[data-pack-messages-board]');
         await settled(page);
@@ -59,7 +59,7 @@ describe('Who wrote to whom on the Pack page', () => {
           const board = await page.locator('[data-pack-messages-board]').boundingBox();
           expect((board?.x ?? 0) + (board?.width ?? 0)).toBeLessThanOrEqual(cell.width + 1);
         }
-        await run.shot(page, `${cell.width}-${cell.scheme}-open`);
+        await run.shot(page, `${cell.width}-${cell.scheme}-open`, { fullPage: true });
         expect(run.errors).toEqual([]);
       }));
   }
@@ -79,7 +79,7 @@ describe('Who wrote to whom on the Pack page', () => {
       await settled(page);
       expect(await page.locator('[data-pack-message]').count()).toBe(2);
       expect(await page.locator('[data-pack-messages-line]').count()).toBe(2);
-      await run.shot(page, '1280-light-filtered');
+      await run.shot(page, '1280-light-filtered', { fullPage: true });
       await page.reload();
       await page.waitForSelector('[data-pack-messages-board]');
       expect(await page.getAttribute('[data-pack-messages-toggle]', 'aria-expanded')).toBe('true');
@@ -88,7 +88,7 @@ describe('Who wrote to whom on the Pack page', () => {
       await run.goto('/?theme=studio-light&open=1&empty=1');
       await page.waitForSelector('[data-pack-messages-empty]');
       expect(await page.locator('[data-pack-messages-empty]').innerText()).toContain('fy send <name>');
-      await run.shot(page, '1280-light-empty');
+      await run.shot(page, '1280-light-empty', { fullPage: true });
     });
     await scene.open({ width: 1280, scheme: 'light' }, async (page, run) => {
       await run.goto('/?theme=studio-light&open=1&many=1');
@@ -98,7 +98,7 @@ describe('Who wrote to whom on the Pack page', () => {
       );
       await page.click('[aria-label="Zoom in"]');
       await settled(page);
-      await run.shot(page, '1280-light-long');
+      await run.shot(page, '1280-light-long', { fullPage: true });
     });
     for (const width of [390, 1280]) {
       await scene.open({ width, scheme: 'light' }, async (page, run) => {
@@ -107,7 +107,7 @@ describe('Who wrote to whom on the Pack page', () => {
         await page.waitForSelector(width < 600 ? '[data-pack-messages-list]' : '[data-pack-messages-board]');
         await settled(page);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await run.shot(page, `${width}-paint-open`);
+        await run.shot(page, `${width}-paint-open`, { fullPage: true });
         expect(run.errors).toEqual([]);
       });
     }

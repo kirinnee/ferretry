@@ -74,8 +74,9 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   `unreadable` (a member whose store would not open), `notRead` (members past the 64) and `fromOutsideTotal` (sent to the pack by
   a ferret outside it, not drawn). It does **not** count messages from a pack member to someone outside the pack — they sit in
   that other ferret's store, which is never opened — and a send refused at the route (a name nobody has, a ferret out of reach)
-  was never accepted, so it has no record at all. The page says both in words. The diagram (a section of the Pack view, **closed
-  until opened, and remembered on this device**; nothing is read while it is closed) has a lifeline per ferret (the lead first,
+  was never accepted, so it has no record at all. The page says both in words. The diagram (`MessagesSection` in `packages/plugins/packs/app/features/pack-messages/`, one self-contained element
+  the Pack page hosts: it owns its read, its styles (`fy-pm-*`) and its state, **closed until opened and remembered on this device**;
+  nothing is read while it is closed) has a lifeline per ferret (the lead first,
   then helpers in tree order, then You and Ferretry), time running down, an arrow per message (dashed when it did not arrive or
   may not have, with the outcome in words beside it), a filter by ferret and "only between these two", zoom and a scrolling
   board, and says "Showing the newest N of M messages". In a narrow column it is a list: "A → B, 10:42" and the outcome. No

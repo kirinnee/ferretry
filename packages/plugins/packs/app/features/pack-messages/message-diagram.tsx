@@ -64,8 +64,8 @@ function Controls({
   readonly zoomable: boolean;
 }) {
   return (
-    <div className="fy-pk-msg-tools" data-pack-messages-tools="">
-      <div className="fy-pk-msg-pick" data-pack-messages-first="">
+    <div className="fy-pm-tools" data-pack-messages-tools="">
+      <div className="fy-pm-pick" data-pack-messages-first="">
         <span aria-hidden="true">Ferret</span>
         <SelectBox
           label="Ferret"
@@ -78,7 +78,7 @@ function Controls({
           value={filter.first ?? ''}
         />
       </div>
-      <div className="fy-pk-msg-pick" data-pack-messages-second="">
+      <div className="fy-pm-pick" data-pack-messages-second="">
         <span aria-hidden="true">Only between these two</span>
         <SelectBox
           disabled={filter.first === undefined || filter.first === ''}
@@ -96,7 +96,7 @@ function Controls({
       </div>
       <button
         aria-pressed={showFerretry}
-        className="fy-pk-tool"
+        className="fy-pm-tool"
         data-pack-messages-ferretry=""
         onClick={() => onFerretry(!showFerretry)}
         type="button"
@@ -104,10 +104,10 @@ function Controls({
         {showFerretry ? 'Hide Ferretry’s notices' : 'Show Ferretry’s notices'}
       </button>
       {zoomable ? (
-        <fieldset aria-label="Zoom" className="fy-pk-switch">
+        <fieldset aria-label="Zoom" className="fy-pm-switch">
           <button
             aria-label="Zoom out"
-            className="fy-pk-tool"
+            className="fy-pm-tool"
             disabled={zoom <= 0}
             onClick={() => onZoom(zoom - 1)}
             type="button"
@@ -116,7 +116,7 @@ function Controls({
           </button>
           <button
             aria-label="Zoom in"
-            className="fy-pk-tool"
+            className="fy-pm-tool"
             disabled={zoom >= ZOOM_STEPS.length - 1}
             onClick={() => onZoom(zoom + 1)}
             type="button"
@@ -145,12 +145,12 @@ function Sequence({
 }) {
   const { width, height } = sizeOf(lines.length, rows, scale);
   return (
-    <div className="fy-pk-msg-board" data-pack-messages-board="">
+    <div className="fy-pm-board" data-pack-messages-board="">
       <svg aria-label="Messages between the pack's ferrets, oldest at the top" height={height} role="img" width={width}>
         <defs>
           {lines.map(line => (
             <marker
-              id={`fy-pk-arrow-${line.index}`}
+              id={`fy-pm-arrow-${line.index}`}
               key={line.id}
               markerHeight="7"
               markerWidth="7"
@@ -166,7 +166,7 @@ function Sequence({
           const x = line.index * scale.column + scale.column / 2;
           return (
             <g data-pack-messages-line={line.id} key={line.id}>
-              <text className="fy-pk-msg-name" fill="currentColor" textAnchor="middle" x={x} y={HEADER_HEIGHT / 2 - 4}>
+              <text className="fy-pm-name" fill="currentColor" textAnchor="middle" x={x} y={HEADER_HEIGHT / 2 - 4}>
                 {line.name.length > 14 ? `${line.name.slice(0, 13)}…` : line.name}
                 <title>{line.name}</title>
               </text>
@@ -187,7 +187,7 @@ function Sequence({
             >
               <title>{`${lineWords(message, nowMs)} — ${outcomeWord(message.outcome)}`}</title>
               <line
-                markerEnd={`url(#fy-pk-arrow-${from.index})`}
+                markerEnd={`url(#fy-pm-arrow-${from.index})`}
                 stroke={from.colour}
                 strokeDasharray={dashed ? '5 4' : undefined}
                 strokeWidth="2"
@@ -196,7 +196,7 @@ function Sequence({
                 y1={y}
                 y2={y}
               />
-              <text className="fy-pk-msg-time" fill="currentColor" textAnchor="middle" x={(x1 + x2) / 2} y={y - 5}>
+              <text className="fy-pm-time" fill="currentColor" textAnchor="middle" x={(x1 + x2) / 2} y={y - 5}>
                 {label}
               </text>
             </g>
@@ -210,13 +210,11 @@ function Sequence({
 /** The phone's list: newest first, one line each, the outcome in words. */
 function MessageList({ messages, nowMs }: { readonly messages: readonly PackMessage[]; readonly nowMs: number }) {
   return (
-    <ul className="fy-pk-msg-list" data-pack-messages-list="">
+    <ul className="fy-pm-list" data-pack-messages-list="">
       {messages.map(message => (
         <li data-outcome={message.outcome} key={message.id}>
-          <span className="fy-pk-msg-words">{lineWords(message, nowMs)}</span>
-          {message.outcome === 'delivered' ? null : (
-            <span className="fy-pk-msg-state">{outcomeWord(message.outcome)}</span>
-          )}
+          <span className="fy-pm-words">{lineWords(message, nowMs)}</span>
+          {message.outcome === 'delivered' ? null : <span className="fy-pm-state">{outcomeWord(message.outcome)}</span>}
         </li>
       ))}
     </ul>
@@ -256,11 +254,11 @@ export function MessageDiagram({
   }, [messages, filter, zoom]);
   const cap = messages === undefined ? undefined : capWords(messages.messages.length, messages.total);
   return (
-    <section className="fy-pk-sec fy-pk-sec-messages" data-pack-messages="" data-open={open ? '' : undefined}>
-      <h2 className="fy-pk-h">
+    <section className="fy-pm" data-pack-messages="" data-open={open ? '' : undefined}>
+      <h2 className="fy-pm-h">
         <button
           aria-expanded={open}
-          className="fy-pk-fold"
+          className="fy-pm-fold"
           data-pack-messages-toggle=""
           onClick={() => onToggle(!open)}
           type="button"
@@ -270,9 +268,9 @@ export function MessageDiagram({
         </button>
       </h2>
       {!open ? null : read.kind === 'loading' ? (
-        <p className="fy-pk-empty">Reading the messages…</p>
+        <p className="fy-pm-empty">Reading the messages…</p>
       ) : read.kind === 'failed' ? (
-        <p className="fy-pk-empty" data-pack-messages-failed="" role="alert">
+        <p className="fy-pm-empty" data-pack-messages-failed="" role="alert">
           The messages could not be read: {read.message}
         </p>
       ) : messages === undefined || view === undefined ? null : (
@@ -288,14 +286,14 @@ export function MessageDiagram({
             zoomable={!phone}
           />
           {messages.messages.length === 0 ? (
-            <p className="fy-pk-empty" data-pack-messages-empty="">
+            <p className="fy-pm-empty" data-pack-messages-empty="">
               {EMPTY}
               {messages.ferretryTotal > 0
                 ? ` Ferretry itself sent ${messages.ferretryTotal} notices; “Show Ferretry’s notices” lists them.`
                 : ''}
             </p>
           ) : view.kept.length === 0 ? (
-            <p className="fy-pk-empty" data-pack-messages-none="">
+            <p className="fy-pm-empty" data-pack-messages-none="">
               No message matches this choice.
             </p>
           ) : phone ? (
@@ -304,12 +302,12 @@ export function MessageDiagram({
             <Sequence arrows={view.arrows} lines={view.lines} nowMs={nowMs} rows={view.rows} scale={view.scale} />
           )}
           {cap === undefined ? null : (
-            <p className="fy-pk-note" data-pack-messages-cap="">
+            <p className="fy-pm-note" data-pack-messages-cap="">
               {cap}.
             </p>
           )}
           {limitNotes(messages).map(note => (
-            <p className="fy-pk-note" data-pack-messages-limit="" key={note}>
+            <p className="fy-pm-note" data-pack-messages-limit="" key={note}>
               {note}
             </p>
           ))}
