@@ -1125,6 +1125,8 @@ export class McpOAuthService {
       const saved = document.connections[server.component];
       const record =
         saved !== undefined && mcpServerAddress(saved.serverUrl) === mcpServerAddress(server.url) ? saved : undefined;
+      // Repository addresses are optional sign-in targets: their mere declaration is no evidence they require OAuth.
+      if (server.optional === true && record === undefined) return [];
       const refused = record?.needsSignIn === true;
       const renewable = record?.renewable === true && held.has(names.refresh);
       if (!refused && (held.has(names.access) || renewable)) return [];

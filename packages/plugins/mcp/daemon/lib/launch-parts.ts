@@ -337,7 +337,7 @@ export class McpLaunchParts implements LaunchPartSource {
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
       const server = repoSignedIn.get(entry.name);
-      if (gatewayOff && !bindsSignIn && server !== undefined) continue;
+      if (gatewayOff && !bindsSignIn && server !== undefined && held.has(server.names.access)) continue;
       if (server !== undefined && held.has(server.names.access) && throughWrapper(server.url)) {
         // Through its wrapper, as a machine server is: the repository's own headers and bearer variable are not written,
         // for the wrapper adds the token and nothing the repository declared crosses to the server.

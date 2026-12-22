@@ -25,7 +25,7 @@ export function tokenBindingsFeature(
     write: file => state.write(MCP_TOKEN_BINDINGS_STATE, file),
   });
   return {
-    prepared: (ferret, received, attempt) => bindings.prepared(ferret, received, attempt, true),
+    prepared: (ferret, received, attempt) => bindings.prepared(ferret, received, attempt, received.size > 0),
     commit: async (ferret, attempt, launchId) => {
       return await bindings.commit(ferret, attempt, launchId).catch(() => {
         log.warn('The MCP token helper cannot serve this launch until its binding history is saved.');

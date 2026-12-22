@@ -60,7 +60,8 @@ describe('McpOAuthService', () => {
     it('derives only bound current-generation needs, including missing access with no possible refresh', async () => {
       const w = world({ expiresIn: 10 });
       should(await w.service.signInNeeds(new Set())).eql([]);
-      const initial = await w.service.signInNeeds(new Set(['linear', 'plain', 'local']));
+      w.servers.push({ component: 'public', url: 'https://public.example.test/mcp', auth: 'oauth', optional: true });
+      const initial = await w.service.signInNeeds(new Set(['linear', 'plain', 'local', 'public']));
       should(initial).have.length(1);
       should(initial[0]?.reason).equal('no-token');
       await signIn(w);

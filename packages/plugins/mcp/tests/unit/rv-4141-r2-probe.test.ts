@@ -160,11 +160,12 @@ test('a later refusal cannot erase a successful sign-in whose withdrawal failed'
 test('gateway off omits signed-in repository servers for ACP', async () => {
   const subject = 'grafana..0123456789ab';
   const repoAccess = mcpOAuthSecretNames(subject, FIRST).access;
+  const held = new Set([repoAccess]);
   const [declaration] = claudeServers({ mcpServers: { grafana: { type: 'http', url: FIRST } } }).servers;
   const launch = new McpLaunchParts({
     client: 'fy',
     items: () => new Map(),
-    held: async () => new Set([repoAccess]),
+    held: async () => held,
     renewal: { refreshForLaunch: async () => undefined },
     layered: async () => new Set(),
     mcpFormat: () => undefined,
@@ -194,6 +195,12 @@ test('gateway off omits signed-in repository servers for ACP', async () => {
   });
   const parts = await launch.parts({ ferret: ferretId('f1'), harness: 'dsh' } as never);
   expect(parts.find(part => part.kind === 'mcp' && part.name === 'grafana')).toBeUndefined();
+  held.clear();
+  expect(
+    (await launch.parts({ ferret: ferretId('f1'), harness: 'dsh' } as never)).find(
+      part => part.kind === 'mcp' && part.name === 'grafana',
+    ),
+  ).toMatchObject({ kind: 'mcp', config: { url: FIRST } });
 });
 
 test('a failed post-commit helper write can be retried from the committed launch receipt', async () => {
