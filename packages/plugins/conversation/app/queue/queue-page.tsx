@@ -544,9 +544,9 @@ function QueueSection({
       </h2>
       <p className="fy-queue-section-hint">{hint}</p>
       {rows.length === 0 ? (
-        <p className="fy-queue-empty-line" data-queue-empty={id}>
+        <div className="fy-queue-empty-line" data-queue-empty={id}>
           {empty}
-        </p>
+        </div>
       ) : (
         <ul className="fy-queue-list">
           {rows.map(row => (
