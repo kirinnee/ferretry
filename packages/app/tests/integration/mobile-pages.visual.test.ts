@@ -192,10 +192,17 @@ describe('the composer on a phone', () => {
           const tops = [...document.querySelectorAll('[data-runtime-chip]')].map(node =>
             Math.round(node.getBoundingClientRect().top),
           );
-          const targets = [...document.querySelectorAll('[data-runtime-chip]')].map(node => {
-            const box = node.getBoundingClientRect();
-            return { width: box.width, height: box.height };
-          });
+          const targets = [
+            ...document.querySelectorAll('[data-runtime-chip], [data-ferret-header] button, .fy-chat-menu'),
+          ]
+            .filter(node => {
+              const box = node.getBoundingClientRect();
+              return box.width > 0 && box.height > 0;
+            })
+            .map(node => {
+              const box = node.getBoundingClientRect();
+              return { width: box.width, height: box.height };
+            });
           return { actions, quota, chip, tops, targets, wide: document.documentElement.clientWidth };
         });
         expect(line.quota?.right ?? Number.POSITIVE_INFINITY, 'the quota is on screen').toBeLessThanOrEqual(line.wide);
@@ -205,9 +212,10 @@ describe('the composer on a phone', () => {
           (line.quota?.left ?? 0) + 1,
         );
         expect(line.actions?.height ?? 0, 'the status line is one thumb-height line').toBe(44);
+        expect(line.targets.length, 'runtime selectors and a visible chat header control').toBeGreaterThan(3);
         for (const target of line.targets) {
-          expect(target.width, 'each runtime selector is a finger wide').toBeGreaterThanOrEqual(44);
-          expect(target.height, 'each runtime selector is a finger tall').toBeGreaterThanOrEqual(44);
+          expect(target.width, 'each chat control is a finger wide').toBeGreaterThanOrEqual(44);
+          expect(target.height, 'each chat control is a finger tall').toBeGreaterThanOrEqual(44);
         }
       } finally {
         await close();
