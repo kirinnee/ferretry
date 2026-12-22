@@ -38,7 +38,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { importsAndOpaqueOf, parser } from '../gen/lib/imports.ts';
+import { hashOfSource, importsAndOpaqueOf, parser } from '../gen/lib/imports.ts';
 import type { Workspace } from '../gen/lib/workspace.ts';
 
 type Node = { type: string; [key: string]: unknown };
@@ -239,12 +239,43 @@ const lineOf = (source: string, offset: unknown): number => {
   return line;
 };
 
+const escaped = (names: Iterable<string>): string =>
+  [...names].map(name => name.replace(/[$/.*+?^{}()|[\]\\]/g, '\\$&')).join('|');
+
+/**
+ * THE TEXT GATE. Building the syntax tree of a file in JavaScript costs far more than parsing it (the parser hands the tree
+ * over lazily), and most test files can read nothing. A reason needs one of these spellings IN THE TEXT, whatever the local
+ * names are, so a file with none of them has no reason and its tree is never built:
+ *   - a call named by READ_APIS (the name, then `(`, `<` or `?.(`, with only blanks or comments between);
+ *   - a call named by FS_ONLY_APIS on a chain that starts at an FS_OBJECTS name (`Bun.file(`, `fs.promises.open(`): any
+ *     other FS_ONLY_APIS callee is a read only when it is bound from a file-system module, which the next line names;
+ *   - the quoted name of a file-system module (FS_MODULES): every binding of a file-system callee comes from one;
+ *   - an anchor: `import.meta`, `__dirname`, `__filename`, `process.cwd` or `Bun.main`. A spawn is a reason only when an
+ *     argument holds an anchor, so SPAWN_APIS need no spelling of their own.
+ * A match proves nothing: it only sends the file on to the full analysis, so a word in a comment costs time and never a
+ * wrong answer. (A spelling made of escapes, such as `'\x66s'`, is not text the gate sees; no source here writes one.)
+ * `scope-readers.test.ts` holds a case for every name and spelling above, and `scope.test.ts` the real workspace.
+ */
+// Blanks and comments (`/* .. */`, `// ..`) may sit anywhere between the tokens of a call.
+const GAP = '(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*';
+const CALL_END = `\\b${GAP}(?:\\?\\.${GAP})?[<(]`;
+export const MAY_READ = new RegExp(
+  [
+    `\\b(?:${escaped(READ_APIS)})${CALL_END}`,
+    `\\b(?:${escaped(FS_OBJECTS)})\\b${GAP}\\??${GAP}\\.(?:[\\w$.?\\s]|/\\*[\\s\\S]*?\\*/)*?\\b(?:${escaped(FS_ONLY_APIS)})${CALL_END}`,
+    `['"\`](?:${escaped(FS_MODULES)})['"\`]`,
+    `import${GAP}\\.${GAP}meta|__dirname|__filename|\\bprocess${GAP}\\??${GAP}\\.${GAP}cwd\\b|\\bBun\\W{0,8}main\\b`,
+  ].join('|'),
+);
+
 /** One file on its own: its anchors and its read calls, without its helpers. */
-export function readsOf(file: string, source: string, isTest: boolean): string[] {
+/** `gated: false` skips the text gate, so a test can prove the gate never changes an answer. */
+export function readsOf(file: string, source: string, isTest: boolean, gated = true): string[] {
   let program: Node;
   try {
     const parsed = parser()(file, source, { sourceType: 'module' });
     if (parsed.errors.length > 0) return [`the file could not be parsed (${parsed.errors[0]?.message ?? 'error'})`];
+    if (gated && !MAY_READ.test(source)) return [];
     program = parsed.program as unknown as Node;
   } catch (error) {
     return [`the file could not be parsed (${error instanceof Error ? error.message : String(error)})`];
@@ -512,7 +543,13 @@ function helpersOf(ws: Workspace, file: string, root: string): { files: string[]
 }
 
 /** The reasons a test file (and its helpers, transitively) may read outside its own temp folders; empty when none. */
-export function readersOf(ws: Workspace, testFile: string, cache = new Map<string, FileReads>()): string[] {
+export function readersOf(
+  ws: Workspace,
+  testFile: string,
+  cache = new Map<string, FileReads>(),
+  /** What a worker already found in test files (scope-pool.ts): used for a file only while its bytes still hash to it. */
+  found: ReadonlyMap<string, { readonly hash: string; readonly reasons: string[] }> = new Map(),
+): string[] {
   const reasons: string[] = [];
   const seen = new Set<string>();
   const visit = (file: string, isTest: boolean): void => {
@@ -520,9 +557,18 @@ export function readersOf(ws: Workspace, testFile: string, cache = new Map<strin
     seen.add(file);
     let entry = cache.get(file);
     if (entry === undefined) {
-      const own = readsOf(file, readFileSync(file, 'utf8'), isTest);
-      const found = helpersOf(ws, file, ws.root);
-      entry = { reasons: [...own, ...found.reasons], helpers: found.files };
+      const source = readFileSync(file, 'utf8');
+      // The imports first: they are the same parse the graph already did (remembered by imports.ts), and a file they read
+      // whole has no syntax error, so a file the text gate clears has nothing else to say and its tree is never built.
+      const helped = helpersOf(ws, file, ws.root);
+      const early = isTest ? found.get(file) : undefined;
+      const own =
+        early !== undefined && early.hash === hashOfSource(source)
+          ? early.reasons
+          : helped.reasons.length === 0 && !MAY_READ.test(source)
+            ? []
+            : readsOf(file, source, isTest);
+      entry = { reasons: [...own, ...helped.reasons], helpers: helped.files };
       cache.set(file, entry);
     }
     const where = relative(ws.root, file);
