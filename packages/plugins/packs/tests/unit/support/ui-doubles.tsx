@@ -77,6 +77,14 @@ class FakeIntersectionObserver {
 /** Every side-panel request the doubles were asked for, newest last. */
 export const sidePanelRequests: { daemon?: string | undefined; ferret: string; panelId: string }[] = [];
 
+interface SelectDoubleProps {
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly options: readonly { readonly value: string; readonly label: string }[];
+  readonly disabled?: boolean | undefined;
+}
+
 export const uiDoubles = {
   Loading: ({ label }: { label?: string }): ReactNode => <p role="status">{label}</p>,
   BottomSheet: ({ open, ariaLabel, closeLabel, onClose, children }: Props): ReactNode =>
@@ -86,6 +94,16 @@ export const uiDoubles = {
         {children}
       </div>
     ) : null,
+  /** The app's select box, as a plain select with the same label: the unit DOM has no popover to open. */
+  SelectBox: ({ label, value, onChange, options, disabled }: SelectDoubleProps): ReactNode => (
+    <select aria-label={label} disabled={disabled} onChange={event => onChange(event.target.value)} value={value}>
+      {options.map(option => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  ),
   relativeTime: realUiModule.relativeTime,
   /** The machine a client talks to: a test names it on the client (`daemon`); a bare one is the first machine. */
   daemonOfClient: (client?: { daemon?: string }): string => client?.daemon ?? 'daemon-1',

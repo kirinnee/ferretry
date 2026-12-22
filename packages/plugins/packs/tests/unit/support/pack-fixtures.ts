@@ -1,6 +1,6 @@
 /** FAKE PACKS for the Pack view's tests and screenshots: invented names, no real data. The five-ferret pack is the mockup's. */
 import type { Instant } from '@ferretry/std';
-import type { PackEvents, PackRow, PackSelfRow, PackTable } from '../../../contract/index.ts';
+import type { PackEvents, PackMessages, PackRow, PackSelfRow, PackTable } from '../../../contract/index.ts';
 
 export const PACK_NOW = Date.parse('2026-12-20T12:00:00.000Z');
 export const instantAgo = (minutes: number): Instant => new Date(PACK_NOW - minutes * 60_000).toISOString() as Instant;
@@ -160,6 +160,73 @@ export const mockupEvents = (): PackEvents => ({
     { at: instantAgo(182), ferret: 'f-tobi', kind: 'started', text: 'mara started tobi' },
   ],
 });
+
+/** Who wrote to whom in the mockup pack: a lead briefing its helpers, a sibling note, a person, and two that did not arrive. */
+export const mockupMessages = (): PackMessages => {
+  const ferret = (id: string, name: string) => ({ kind: 'ferret' as const, id, name });
+  const to = (id: string, name: string) => ({ id, name });
+  return {
+    root: base.root,
+    at: instantAgo(0),
+    members: [
+      { id: 'f-mara', name: 'mara' },
+      { id: 'f-tobi', name: 'tobi' },
+      { id: 'f-ines', name: 'ines' },
+      { id: 'f-wren', name: 'wren' },
+      { id: 'f-odo', name: 'odo' },
+    ],
+    total: 7,
+    messages: [
+      {
+        id: 'f-wren/m7',
+        at: instantAgo(5),
+        from: ferret('f-ines', 'ines'),
+        to: to('f-wren', 'wren'),
+        outcome: 'waiting',
+      },
+      {
+        id: 'f-mara/m6',
+        at: instantAgo(12),
+        from: ferret('f-tobi', 'tobi'),
+        to: to('f-mara', 'mara'),
+        outcome: 'delivered',
+      },
+      {
+        id: 'f-ines/m5',
+        at: instantAgo(40),
+        from: ferret('f-wren', 'wren'),
+        to: to('f-ines', 'ines'),
+        outcome: 'unsure',
+      },
+      {
+        id: 'f-odo/m4',
+        at: instantAgo(90),
+        from: ferret('f-mara', 'mara'),
+        to: to('f-odo', 'odo'),
+        outcome: 'not-delivered',
+      },
+      {
+        id: 'f-tobi/m3',
+        at: instantAgo(120),
+        from: ferret('f-mara', 'mara'),
+        to: to('f-tobi', 'tobi'),
+        outcome: 'delivered',
+      },
+      { id: 'f-mara/m2', at: instantAgo(150), from: { kind: 'owner' }, to: to('f-mara', 'mara'), outcome: 'delivered' },
+      {
+        id: 'f-odo/m1',
+        at: instantAgo(170),
+        from: ferret('f-mara', 'mara'),
+        to: to('f-odo', 'odo'),
+        outcome: 'delivered',
+      },
+    ],
+    ferretryTotal: 3,
+    fromOutsideTotal: 0,
+    unreadable: 0,
+    notRead: 0,
+  };
+};
 
 /**
  * A big pack, as the owner's real lead is: `live` working ferrets (a few leads, the rest their helpers) and `ended`

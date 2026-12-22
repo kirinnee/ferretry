@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
 import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { MailboxApi } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { isSupportedHarnessKey, RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -8,12 +9,14 @@ import {
   DEFAULT_ROUTING_FILE,
   type FerretPackPatchResult,
   type FerretResult,
+  PACK_MESSAGES_MEMBERS_MAX,
   PACKS_CONFIG,
   type PackCleanUpRequest,
   type PackConfig,
   type PacksFile,
   packConfigFromFile,
   type PackEvents,
+  type PackMessages,
   type PackTable,
   type PackView,
 } from '../contract/index.ts';
@@ -41,8 +44,10 @@ import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
 import { shareInFlight } from './lib/in-flight.ts';
 import { buildPackEvents, type PackEventFact } from './lib/pack-events.ts';
+import { buildPackMessages, type MemberMail } from './lib/pack-messages.ts';
 import { memoFigures, readFigures } from './lib/figures.ts';
-import { packRowState, prOf, readPackFacts, readPackTable } from './lib/table.ts';
+import { mapBounded } from './lib/bounded.ts';
+import { packMembers, packRowState, prOf, readPackFacts, readPackTable } from './lib/table.ts';
 
 /** The shipped command name every printed command uses. */
 const BIN = 'fy';
@@ -296,6 +301,53 @@ export default implementDaemon(manifest, {
       return buildPackEvents(root, facts.members, limit, kernel.clock.nowMs());
     };
 
+    /**
+     * Who wrote to whom in the pack. Each member's Mailbox stores (the delivery queue and the send ledger) are read once, four at a
+     * time, for at most {@link PACK_MESSAGES_MEMBERS_MAX} members, and the answer is shared for 30 s between viewers of one
+     * pack (the figure it costs is a whole store per member). Only names, times and outcomes leave this function.
+     */
+    const mailRead = shareInFlight<readonly MemberMail[]>();
+    const mailKept = new Map<string, { readonly at: number; readonly mail: readonly MemberMail[] }>();
+    const MAIL_KEEP_MS = 30_000;
+    const messages = async (
+      ferret: string,
+      caller: string | undefined,
+      options: { readonly limit: number; readonly includeFerretry: boolean },
+    ): Promise<PackMessages | undefined> => {
+      const root = await rootOf(ferret, caller);
+      if (root === undefined) return undefined;
+      const nowMs = kernel.clock.nowMs();
+      const below = packMembers(await ferrets().list(), root.id.trim(), nowMs).map(({ ferret: member }) => member);
+      const all = [root, ...below];
+      const read = all.slice(0, PACK_MESSAGES_MEMBERS_MAX);
+      const kept = mailKept.get(root.id);
+      const mail =
+        kept !== undefined && nowMs - kept.at < MAIL_KEEP_MS
+          ? kept.mail
+          : await mailRead(root.id, async () => {
+              const mailbox: MailboxApi | undefined = uses.mailbox.current();
+              const got = await mapBounded(read, 4, async (member): Promise<MemberMail> => {
+                if (mailbox === undefined)
+                  return { id: member.id, name: member.name, queue: undefined, sends: undefined };
+                const id = member.id as FerretId;
+                const [queue, sends] = await Promise.all([
+                  mailbox.queue(id).then(
+                    found => found.messages,
+                    () => undefined,
+                  ),
+                  mailbox.sends(id).then(
+                    found => found.sends,
+                    () => undefined,
+                  ),
+                ]);
+                return { id: member.id, name: member.name, queue, sends };
+              });
+              mailKept.set(root.id, { at: kernel.clock.nowMs(), mail: got });
+              return got;
+            });
+      return buildPackMessages(root, mail, { ...options, notRead: all.length - read.length, nowMs });
+    };
+
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {
       const summary = await ferrets().get(ferret as FerretId);
       if (summary === undefined) return undefined;
@@ -330,6 +382,7 @@ export default implementDaemon(manifest, {
           },
           table,
           events,
+          messages,
           setSwitch,
         },
         kernel.redaction,

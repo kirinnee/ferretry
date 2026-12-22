@@ -1,0 +1,149 @@
+/**
+ * `GET /v1/ferrets/:ferretId/pack/messages` over the daemon's own composition: real route, real pack tree, Ferrets' and
+ * Mailbox's in-memory stand-ins. The answer names who wrote to whom and whether it arrived, and never carries the words.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { QueuedMessage, SendRecord } from '@ferretry/core-mailbox/contract';
+import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
+import { testHost } from '@ferretry/kernel/testing';
+import type { Instant } from '@ferretry/std';
+import { PackMessagesSchema } from '../../../contract/index.ts';
+import daemon from '../../../daemon/index.ts';
+
+const iso = (minutesAgo: number): Instant => new Date(Date.now() - minutesAgo * 60_000).toISOString() as Instant;
+
+function pack() {
+  const ferrets = new FakeFerrets();
+  const base = { harness: 'claude-code', runner: 'tmux', folder: '/work', createdAt: iso(200) } as const;
+  ferrets.add({ ...base, id: ferretId('lead'), name: 'lead', role: 'lead', state: 'working', stateAt: iso(1) });
+  for (const name of ['tobi', 'odo'])
+    ferrets.add({ ...base, id: ferretId(name), name, parent: ferretId('lead'), state: 'working', stateAt: iso(5) });
+  return ferrets;
+}
+
+const queued = (id: string, minutesAgo: number, extra: Partial<QueuedMessage>): QueuedMessage =>
+  ({
+    v: 1,
+    id,
+    sender: 'agent',
+    text: 'PRIVATE WORDS',
+    attachmentIds: [],
+    enqueuedAt: iso(minutesAgo),
+    state: 'delivered',
+    stateAt: iso(minutesAgo),
+    revision: 1,
+    ...extra,
+  }) as QueuedMessage;
+
+/** A mailbox whose ledgers a test can fill. */
+class LedgerMailbox extends FakeMailbox {
+  readonly ledgers = new Map<string, SendRecord[]>();
+  reads = 0;
+  override async sends(ferret: FerretId) {
+    this.reads += 1;
+    if (this.failure !== undefined) throw this.failure;
+    return { sends: [...(this.ledgers.get(ferret) ?? [])] } as never;
+  }
+}
+
+describe('the pack messages route', () => {
+  test('lists who wrote to whom, siblings included, newest first, with no words', async () => {
+    const mailbox = new LedgerMailbox();
+    mailbox.seed(
+      ferretId('tobi'),
+      queued('a', 30, { from: 'lead', fromName: 'lead' }),
+      queued('b', 10, { from: 'odo', fromName: 'odo', state: 'queued' }),
+    );
+    mailbox.seed(
+      ferretId('lead'),
+      queued('c', 20, { from: 'tobi', state: 'failed' }),
+      queued('n', 5, { sender: 'daemon' }),
+    );
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: { mailbox } });
+    try {
+      const response = await h.request('GET', '/v1/ferrets/lead/pack/messages');
+      expect(response.status).toBe(200);
+      const read = PackMessagesSchema.parse(response.json());
+      expect(read.members.map(member => member.name)).toEqual(['lead', 'odo', 'tobi']);
+      expect(
+        read.messages.map(m => [m.from.kind === 'ferret' ? m.from.name : m.from.kind, m.to.name, m.outcome]),
+      ).toEqual([
+        ['odo', 'tobi', 'waiting'],
+        ['tobi', 'lead', 'not-delivered'],
+        ['lead', 'tobi', 'delivered'],
+      ]);
+      expect(read.ferretryTotal).toBe(1);
+      expect(JSON.stringify(response.json())).not.toContain('PRIVATE');
+      const withNotices = PackMessagesSchema.parse(
+        (await h.request('GET', '/v1/ferrets/lead/pack/messages', { query: { ferretry: '1' } })).json(),
+      );
+      expect(withNotices.messages.map(m => m.from.kind)).toContain('ferretry');
+      expect(withNotices.ferretryTotal).toBe(0);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('honours limit and keeps the whole count', async () => {
+    const mailbox = new LedgerMailbox();
+    mailbox.seed(ferretId('tobi'), ...[1, 2, 3, 4].map(n => queued(`m${n}`, n, { from: 'lead' })));
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: { mailbox } });
+    try {
+      const read = PackMessagesSchema.parse(
+        (await h.request('GET', '/v1/ferrets/lead/pack/messages', { query: { limit: '2' } })).json(),
+      );
+      expect(read.messages).toHaveLength(2);
+      expect(read.total).toBe(4);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('two viewers at once share one read of every member’s stores', async () => {
+    const mailbox = new LedgerMailbox();
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: { mailbox } });
+    try {
+      await Promise.all([
+        h.request('GET', '/v1/ferrets/lead/pack/messages'),
+        h.request('GET', '/v1/ferrets/lead/pack/messages'),
+      ]);
+      expect(mailbox.reads).toBe(3);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('with Mailbox off every member is counted unreadable and the answer still arrives', async () => {
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: {} });
+    try {
+      const read = PackMessagesSchema.parse((await h.request('GET', '/v1/ferrets/lead/pack/messages')).json());
+      expect(read.messages).toEqual([]);
+      expect(read.unreadable).toBe(3);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('a store that will not open is counted, not fatal', async () => {
+    const mailbox = new LedgerMailbox();
+    mailbox.failure = new Error('disk');
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: { mailbox } });
+    try {
+      const read = PackMessagesSchema.parse((await h.request('GET', '/v1/ferrets/lead/pack/messages')).json());
+      expect(read.unreadable).toBe(3);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('an unknown ferret has no messages', async () => {
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: {} });
+    try {
+      expect((await h.request('GET', '/v1/ferrets/nobody/pack/messages')).status).toBe(404);
+    } finally {
+      await h.stop();
+    }
+  });
+});
