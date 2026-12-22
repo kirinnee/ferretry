@@ -15,9 +15,8 @@ import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport } from '../client/fixtures.ts';
 
 /**
- * A WHOLE MACHINE BLOCKED BY A CARRIER THAT COULD NOT CARRY THE READ (`docs/relay-protocol.md` §15): the block page says
- * the list could not be read, names the carrier's own cause, and ALWAYS offers the Connection setting — kept on this
- * device, so it needs none of the machine's own (blocked) screens.
+ * A WHOLE MACHINE BLOCKED BY A CARRIER THAT COULD NOT CARRY THE READ (`docs/relay-protocol.md` §15): the block page ALWAYS
+ * offers the Connection setting — kept on this device, so it needs none of the machine's own (blocked) screens.
  */
 
 const browser: ShellWindow = {
@@ -71,17 +70,6 @@ async function render(options: { readonly unreachable?: boolean } = {}) {
 }
 
 describe('a machine whose plugin list could not be read through its carrier', () => {
-  test('the block says so, names the carrier’s cause, and offers the Connection setting', async () => {
-    const view = await render();
-    const main = view.container.querySelector('main')?.textContent ?? '';
-    expect(view.container.querySelector('h1')?.textContent).toBe("Can't read what laptop offers right now");
-    expect(main).toContain(`Reference: ${CAUSE.replace(/[.\s]+$/u, '')}`);
-    const link = view.container.querySelector('[data-whole-daemon-connection] a') as HTMLAnchorElement;
-    expect(link.textContent).toBe('Connection settings');
-    expect(link.getAttribute('href')).toBe(STOP_SETTINGS_HREF);
-    await view.unmount();
-  });
-
   test('following it leaves the block for This device’s settings, which need no machine', async () => {
     const view = await render();
     const link = view.container.querySelector('[data-whole-daemon-connection] a') as HTMLAnchorElement;

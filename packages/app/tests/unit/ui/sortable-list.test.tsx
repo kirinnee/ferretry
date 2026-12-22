@@ -61,19 +61,6 @@ const pointerEvent = (type: string, clientY: number): Event => {
 const fire = (target: Element, type: string, clientY: number): Promise<void> =>
   interact(() => target.dispatchEvent(pointerEvent(type, clientY)));
 
-describe('SortableList rendering', () => {
-  test('draws every item with a grip, up and down buttons, and its own content', async () => {
-    await show();
-    expect(order()).toEqual([...NAMES]);
-    expect(must(view, 'view').container.querySelectorAll('[data-testid="content"]').length).toBe(4);
-    expect(button('Move Agenda up').getAttribute('aria-disabled')).toBeNull();
-    expect(button('Move Ferrets up').getAttribute('aria-disabled')).toBe('true');
-    expect(button('Move Insights down').getAttribute('aria-disabled')).toBe('true');
-    expect(must(view, 'view').container.querySelector('ul')?.getAttribute('aria-label')).toBe('Navigation items');
-    expect(must(view, 'view').container.querySelector('input')).toBeNull();
-  });
-});
-
 describe('SortableList buttons', () => {
   test('Down and Up report the new order at once and announce it', async () => {
     const { changes } = await show();

@@ -133,7 +133,7 @@ function More({ entries, daemon }: { readonly entries: readonly Entry[]; readonl
 }
 
 /** The strip for a list of logins already read. `now` is injected, so the reset times are output a test can pin. */
-export function LoginStrip({
+function LoginStrip({
   logins,
   daemon,
   now = Date.now(),
