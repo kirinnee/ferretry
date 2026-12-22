@@ -80,6 +80,7 @@ function ProjectDetailView({
         client={client}
         daemon={daemon}
         project={project}
+        projects={projects}
         runtime={runtime}
         boardOffered={offered.boardOffered}
         folder={folder.presence}

@@ -14,6 +14,7 @@
  * is not the plugin that provides it (`scripts/validate/app-hooks.ts`).
  */
 
+import { CONVERSATION_REFERENCE_PROOF_HOOKS } from './reference-proof.ts';
 import type { ConversationAboveComposerProps } from './slots.ts';
 
 /** Add a proved reference to a ferret's message box. */
@@ -225,6 +226,8 @@ export const CONVERSATION_APP_HOOKS = {
   [CONVERSATION_WORK_PROJECT_NAMES_HOOK]: isConversationNameList,
   [CONVERSATION_ASK_OWNERS_HOOK]: isConversationNameList,
   [CONVERSATION_READING_MARK_HOOK]: isConversationReadingMark,
+  // One name per reference kind (`reference-proof.ts`): the proof of a `+project`, `&task`, … token, given by its owner.
+  ...CONVERSATION_REFERENCE_PROOF_HOOKS,
 } as const;
 
 /** The hooks Conversation provides, by name, each with the narrowing that says a value has the hook's shape. */

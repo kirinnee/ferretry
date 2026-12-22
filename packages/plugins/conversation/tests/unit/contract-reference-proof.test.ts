@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { isReferenceProof, referenceProofHookName } from '@ferretry/app';
-import { CONVERSATION_REFERENCE_PROOF_HOOKS, CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK } from '../../contract/index.ts';
+import {
+  CONVERSATION_APP_HOOKS,
+  CONVERSATION_REFERENCE_PROOF_HOOKS,
+  CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK,
+} from '../../contract/index.ts';
 
 const noop = (): undefined => undefined;
 const whole = { scope: 'machine', subscribe: () => noop, watch: () => noop, prove: noop, href: noop };
@@ -13,6 +17,11 @@ describe('the reference-proof hooks Conversation offers and the shape @ferretry/
         .map(kind => referenceProofHookName(kind as 'project'))
         .sort(),
     );
+  });
+
+  test('every declared hook is part of the one declaration the app-hooks check reads', () => {
+    for (const name of Object.keys(CONVERSATION_REFERENCE_PROOF_HOOKS))
+      expect(name in CONVERSATION_APP_HOOKS).toBe(true);
   });
 
   test('the contract’s narrowing and the app’s agree on a corpus', () => {
