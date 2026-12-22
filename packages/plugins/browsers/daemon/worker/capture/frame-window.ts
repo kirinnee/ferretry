@@ -64,13 +64,14 @@ export class CaptureFrameWindow {
     return { before, completedAt };
   }
 
-  async check(renderedAt: unknown, scan: () => Promise<void>): Promise<void> {
+  /** `lead` is how much later than its drawing the frame may be stamped (ms): the clean scan before it must be older than that too. */
+  async check(renderedAt: unknown, scan: () => Promise<void>, lead = 0): Promise<void> {
     const { before, completedAt } = await this.prime(scan);
     if (
       before === undefined ||
       typeof renderedAt !== 'number' ||
       !Number.isFinite(renderedAt) ||
-      renderedAt <= before ||
+      renderedAt - lead / 1000 <= before ||
       renderedAt > completedAt
     )
       throw new Error('native frame has no clean inspection before its render timestamp');

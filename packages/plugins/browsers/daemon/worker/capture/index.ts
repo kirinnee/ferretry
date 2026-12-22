@@ -32,6 +32,11 @@ export function withheldPageStatus(
   };
 }
 
+/** Chrome stamps a frame up to one display interval after it drew it (measured on 154 and 156: 5 to 15 ms). */
+const STAMP_LEAD_MS = 20;
+/** The furthest ahead of the clock a frame's stamp is waited for: a few display intervals, on a slow machine. */
+const STAMP_AHEAD_MAX_MS = 100;
+
 /** One capture boundary for the worker's tools, live stream and recording stream. */
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
@@ -82,6 +87,8 @@ export class BrowserCapture {
     private readonly now: () => number,
     /** The scale a page is drawn at (1 unless a screen watches it sharply): an agent's clipped screenshot is asked for at CSS size regardless. */
     private readonly scaleOf: (page: Page) => number = () => 1,
+    private readonly wait: (milliseconds: number) => Promise<void> = milliseconds =>
+      new Promise(resolve => setTimeout(resolve, milliseconds)),
   ) {
     this.pixels = new CapturePixels(makeCompositor);
   }
@@ -373,12 +380,14 @@ export class BrowserCapture {
   async prepareFrames(page: Page): Promise<void> {
     if (this.sensitiveContexts.has(page.context()) || this.protectedContexts.has(page.context())) return;
     await this.cleanFrame(page);
+    // The first frame must be stamped a full lead after this scan, or the guard cannot tell that it was drawn after it.
+    await this.wait(STAMP_LEAD_MS);
   }
 
   /** `shoot`, when given, runs INSIDE the turn after the epoch is read and before the scan: the picture and its guard share one turn, so no input write interleaves. */
   private async cleanFrame<T = undefined>(
     page: Page,
-    event?: { renderedAt: unknown },
+    event?: { renderedAt: unknown; lead?: number },
     shoot?: () => Promise<T>,
   ): Promise<T | undefined> {
     const context = page.context();
@@ -404,7 +413,7 @@ export class BrowserCapture {
       };
       const taken = await shoot?.();
       if (event === undefined) await window.prime(scan);
-      else await window.check(event.renderedAt, scan);
+      else await window.check(event.renderedAt, scan, event.lead);
       return taken;
     });
   }
@@ -434,10 +443,20 @@ export class BrowserCapture {
     return shot.data;
   }
 
+  /**
+   * Chrome 156 stamps a frame with the time it plans to SHOW it, some 10 ms after handing it over (154 stamped the past). The guard wants a
+   * clean scan that ends after the stamp, so the scan starts once the stamp has passed: the rule stays as strict, and the wait holds no
+   * pixel turn, so it delays no input. A stamp further ahead than any display plan is not waited for, and the guard withholds it.
+   */
+  private async reached(renderedAt: unknown): Promise<void> {
+    const ahead = typeof renderedAt === 'number' ? Math.ceil(renderedAt * 1000 - this.now()) : 0;
+    if (ahead > 0 && ahead <= STAMP_AHEAD_MAX_MS) await this.wait(ahead);
+  }
+
   async frame(page: Page, nativePixels: string, renderedAt?: unknown): Promise<string> {
-    const context = page.context();
-    if (!this.sensitiveContexts.has(context) && !this.protectedContexts.has(context)) {
-      await this.cleanFrame(page, { renderedAt });
+    if (!this.paintsOwnPixels(page)) await this.reached(renderedAt);
+    if (!this.paintsOwnPixels(page)) {
+      await this.cleanFrame(page, { renderedAt, lead: STAMP_LEAD_MS });
       return nativePixels;
     }
     // Native pixels have old geometry. A protected frame owns one frozen context scan and a fresh image.
