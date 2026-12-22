@@ -33,6 +33,20 @@ const SINGULAR: ReadonlySet<CommandGroup> = new Set(['lint', 'git', 'search', 'c
 /** The most slices a ring carries before the rest are one. */
 const RING_KINDS = 5;
 
+/** How many decimals a dollar column prints: 3 when any figure in it is under a cent, so one column reads at one precision. */
+export type Places = 2 | 3;
+
+/**
+ * Dollars in a table column. A real amount under a tenth of a cent is "<$0.001", never "$0.00"; an exact zero is "$0".
+ */
+export function usdColumnText(micros: number, places: Places): string {
+  if (micros === 0) return '$0';
+  if (places === 3) return micros < 1_000 ? '<$0.001' : `$${(micros / 1_000_000).toFixed(3)}`;
+  return usdText(micros);
+}
+
+const placesOf = (micros: readonly number[]): Places => (micros.some(value => value > 0 && value < 10_000) ? 3 : 2);
+
 export const estimatedUsd = (micros: number): string => `~${usdText(micros)}`;
 
 const runsText = (runs: number): string => `${String(runs)} ${runs === 1 ? 'run' : 'runs'}`;
@@ -64,6 +78,8 @@ export interface CommandSheet {
   readonly lines: readonly CommandLine[];
   /** The billed input is a floor too: a request had no price, or a figure was cut short. */
   readonly inputAtLeast: boolean;
+  /** Decimals of each dollar column. */
+  readonly places: { readonly first: Places; readonly carried: Places; readonly cost: Places };
   /** Nothing of the input could be priced: the total is unknown, never $0.00. */
   readonly inputUnpriced: boolean;
   /** The input no command explains. */
@@ -90,7 +106,16 @@ const money = (micros: number | null, atLeast: boolean): Money => ({ micros, atL
 /** The rows as the page lists them: the contract's own order (dearest first), each with its floors named. */
 export function commandSheet(cost: CommandCost): CommandSheet {
   const cut = cost.partial !== null;
+  const known = (pick: (row: CommandGroupRow) => number | null, ...more: number[]): number[] => [
+    ...cost.rows.flatMap(row => pick(row) ?? []),
+    ...more,
+  ];
   return {
+    places: {
+      first: placesOf(known(row => row.usdFirst)),
+      carried: placesOf(known(row => row.usdCarried)),
+      cost: placesOf(known(commandGroupUsd, cost.otherInputUsdMicros, cost.inputUsdMicros)),
+    },
     lines: cost.rows.map(row => {
       const floor = cut || row.unpricedRequests > 0;
       return {
@@ -169,10 +194,17 @@ export function commandSentence(cost: CommandCost): string {
   );
   if (longest === undefined) return 'No command was run in the transcripts read.';
   const took =
-    longest.totalMs === 0
+    longest.totalMs === 0 && longest.endUnknown > 0
       ? 'no end was recorded'
       : `${longest.endUnknown > 0 ? 'at least ' : ''}${durationText(longest.totalMs)}`;
-  const unbilled = priced.length > 0 ? 'No command output has been billed yet.' : 'Nothing could be priced.';
+  const incomplete = rows.some(row => commandGroupUsd(row) === null || row.unpricedRequests > 0);
+  // "Billed yet" is only true when nothing is unpriced; a row of zero beside an unpriced one proves nothing.
+  const unbilled =
+    priced.length === 0
+      ? 'Nothing could be priced.'
+      : incomplete
+        ? 'Of what could be priced, nothing has been billed yet.'
+        : 'No command output has been billed yet.';
   return `${unbilled} ${GROUP_LABELS[longest.group]} took the longest: ${took} over ${runsText(longest.runs)}.`;
 }
 

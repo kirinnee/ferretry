@@ -5,6 +5,7 @@ import {
   commandSentence,
   commandSheet,
   GROUP_LABELS,
+  usdColumnText,
 } from '../../../../app/features/commands/commands-model.ts';
 import { commandCost, commandRow, KNOWN_GROUPS, SEVEN_KINDS } from '../support/command-cost.ts';
 
@@ -183,5 +184,57 @@ describe('usage#0 the edges of the sentence and the ring', () => {
   it('draws bars, not a ring, when priced kinds sit in an input of nothing', () => {
     const chart = commandChart(commandCost([commandRow('git')], { inputUsdMicros: 0 }));
     expect(chart).toMatchObject({ kind: 'bars', why: 'Bars, not a ring: no input was priced, so there is no whole.' });
+  });
+});
+
+describe('usage#0 dollars in a column', () => {
+  it('prints one number of decimals per column, "<$0.001" for a real sliver and "$0" for an exact zero', () => {
+    const sheet = commandSheet(
+      commandCost([
+        commandRow('test', { usdFirst: 120_000, usdCarried: 0 }),
+        commandRow('git', { usdFirst: 9_000, usdCarried: 400 }),
+        commandRow('read', { usdFirst: 20_000, usdCarried: 0 }),
+      ]),
+    );
+    expect(sheet.places).toEqual({ first: 3, carried: 3, cost: 3 });
+    expect([120_000, 9_000, 20_000].map(micros => usdColumnText(micros, sheet.places.first))).toEqual([
+      '$0.120',
+      '$0.009',
+      '$0.020',
+    ]);
+    expect(usdColumnText(400, 3)).toBe('<$0.001');
+    expect(usdColumnText(0, 3)).toBe('$0');
+    const dollars = commandSheet(commandCost([commandRow('test'), commandRow('git')]));
+    expect(dollars.places).toEqual({ first: 2, carried: 2, cost: 2 });
+    expect(usdColumnText(1_234_000, 2)).toBe('$1.23');
+  });
+});
+
+describe('usage#0 "billed yet" only when it is true', () => {
+  const zero = { usdFirst: 0, usdCarried: 0 };
+
+  it('says nothing was billed yet only when no row and no request is unpriced', () => {
+    const sentence = commandSentence(commandCost([commandRow('git', zero), commandRow('test', zero)]));
+    expect(sentence).toStartWith('No command output has been billed yet.');
+  });
+
+  it('does not say it when a row is unpriced, or a request was: it says of what could be priced', () => {
+    const unpricedRow = [
+      commandRow('git', zero),
+      commandRow('test', { usdFirst: null, usdCarried: null, unpricedRequests: 3, totalMs: 9_000 }),
+    ];
+    expect(commandSentence(commandCost(unpricedRow))).toStartWith(
+      'Of what could be priced, nothing has been billed yet.',
+    );
+    const floorRow = [commandRow('git', { ...zero, unpricedRequests: 9 })];
+    expect(commandSentence(commandCost(floorRow))).toStartWith('Of what could be priced, nothing has been billed yet.');
+    expect(commandSentence(commandCost(unpricedRow))).not.toContain('No command output has been billed');
+  });
+
+  it('says "no end was recorded" only for runs with no recorded end, not for a run that ended in under a millisecond', () => {
+    const ended = commandCost([commandRow('test', { ...zero, totalMs: 0, endUnknown: 0, runs: 2 })]);
+    expect(commandSentence(ended)).toContain('took the longest: <1s over 2 runs.');
+    const unended = commandCost([commandRow('test', { ...zero, totalMs: 0, endUnknown: 2, runs: 2 })]);
+    expect(commandSentence(unended)).toContain('took the longest: no end was recorded over 2 runs.');
   });
 });

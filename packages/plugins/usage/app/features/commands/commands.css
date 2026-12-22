@@ -30,12 +30,8 @@
   color: var(--err);
   font-size: var(--text-xs);
 }
-.cmd-sub {
-  display: block;
-  font-size: var(--text-xs);
-}
 .cmd-fig {
-  margin: var(--gap-sm) 0 var(--gap-md);
+  margin: var(--gap-sm) 0 var(--flow-4);
 }
 .cmd-t {
   width: 100%;
@@ -73,7 +69,7 @@
 }
 .cmd-t td.cmd-name {
   white-space: normal;
-  overflow-wrap: anywhere;
+  min-width: 6.5rem;
   line-height: 1.3;
 }
 .cmd-t tr.tot td {
@@ -83,10 +79,6 @@
 }
 /* Phone: Command, Time and Cost stay; the rest is the second line of the row, so nothing is only on a laptop. */
 .cmd-wide {
-  display: none;
-}
-/* The reason sits under the cost on a wide row, and as its own line of the second row on a phone. */
-.cmd-reason-wide {
   display: none;
 }
 .cmd-t tr.cmd-more td {
@@ -119,13 +111,12 @@
   .cmd-t td.cmd-wide {
     display: table-cell;
   }
-  .cmd-t tr.cmd-more {
+  .cmd-t tr.cmd-bare,
+  .cmd-t .cmd-phone-only,
+  .cmd-t tr.cmd-more .cmd-share {
     display: none;
   }
-  .cmd-t .cmd-reason-wide {
-    display: block;
-  }
-  .cmd-t tr[data-command-row]:has(+ tr.cmd-more) td {
+  .cmd-t tr[data-command-row]:has(+ tr.cmd-bare) td {
     border-bottom: 1px solid var(--divider-color);
   }
   .cmd-t td {
