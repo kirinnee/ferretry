@@ -140,7 +140,7 @@
         "packages/core/ferrets/tests/integration/daemon/session-journal-stream.test.ts",
         "packages/core/ferrets/tests/integration/daemon/ferrets/routes.test.ts",
         "packages/core/ferrets/tests/integration/daemon/boot-budget.test.ts",
-        "packages/core/ferrets/tests/integration/daemon/worktrees/tidy-safety-b.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/tidy-safety.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-b.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-g.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts",
