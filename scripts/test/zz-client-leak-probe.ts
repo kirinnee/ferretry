@@ -32,3 +32,18 @@ globalThis.setTimeout = ((fn: unknown, ms?: number, ...rest: unknown[]) => {
 process.on('exit', () => {
   for (const [client, file] of born) if (!stopped.has(client)) appendFileSync(out, `unstopped\t${file}\n`);
 });
+
+import { afterEach } from 'bun:test';
+const said = new Set<string>();
+afterEach(() => {
+  const here = running();
+  const counts = new Map<string, number>();
+  for (const [client, file] of born)
+    if (!stopped.has(client) && file !== here) counts.set(file, (counts.get(file) ?? 0) + 1);
+  for (const [file, n] of counts) {
+    const key = `${here}\t${file}`;
+    if (said.has(key)) continue;
+    said.add(key);
+    appendFileSync(out, `alive-in\t${here}\tborn-in\t${file}\t${String(n)}\n`);
+  }
+});
