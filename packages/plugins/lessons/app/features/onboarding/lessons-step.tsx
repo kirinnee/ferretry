@@ -25,7 +25,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChoiceList, StepDemo } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
-import { fetchLessonsConfig, type LessonsConnection, lessonsErrorMessage, patchLessonsConfig } from '../../src/api.ts';
+import { type LessonsConnection, lessonsErrorMessage } from '../../src/api.ts';
 import { LessonDemo } from './lessons-step-demo.tsx';
 import './lessons-step.css';
 
@@ -58,7 +58,7 @@ export function LessonsStep({ connection, step }: LessonsStepProps) {
       lifted.current = true;
       host.current?.ready();
     };
-    fetchLessonsConfig(connection).then(
+    connection.api.config().then(
       () => {
         setRead(true);
         setProblem(null);
@@ -83,7 +83,7 @@ export function LessonsStep({ connection, step }: LessonsStepProps) {
       host.current?.commit(async () => {
         setSaving(true);
         try {
-          await patchLessonsConfig(connection, { passiveDefault: chosen === 'on' });
+          await connection.api.configure({ body: { passiveDefault: chosen === 'on' } });
         } catch (reason: unknown) {
           throw new Error(lessonsErrorMessage(reason));
         } finally {

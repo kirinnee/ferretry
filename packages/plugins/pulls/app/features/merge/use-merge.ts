@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { ExpectedAccount, MergeMethod } from '../../../contract/index.ts';
-import { failureOf, isAccountChanged, isReceiptUnsure, type PullAddress } from '../compose/api.ts';
-import { type MergeClient, sendEnqueue, sendMerge } from './api.ts';
+import { type PullAddress, type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
+import { failureOf, isAccountChanged, isReceiptUnsure } from '../compose/api.ts';
 
 /** One phase at a time: the screen draws exactly this. */
 export type MergePhase =
@@ -34,7 +34,7 @@ function mintRequestId(): string {
  * "failed".
  */
 export function useMerge(
-  client: MergeClient,
+  client: PullsClient,
   address: PullAddress,
   account: ExpectedAccount | null | undefined,
   hooks: { readonly onChanged: () => void; readonly onAccountChanged: () => void },
@@ -53,21 +53,14 @@ export function useMerge(
       if (held.current?.key !== key) held.current = { key, id: mintRequestId() };
       try {
         const requestId = held.current.id;
+        const api = pullsApi(client);
+        const params = pullParams(address);
+        const headers = { 'x-fy-request-id': requestId };
+        const anyway = action.anyway === true ? { anyway: true } : {};
         const answer =
           action.kind === 'queue'
-            ? await sendEnqueue(client, address, {
-                requestId,
-                sha,
-                account,
-                ...(action.anyway === true ? { anyway: true } : {}),
-              })
-            : await sendMerge(client, address, {
-                requestId,
-                method: action.method,
-                sha,
-                account,
-                ...(action.anyway === true ? { anyway: true } : {}),
-              });
+            ? await api.enqueue({ params, headers, body: { sha, account, ...anyway } })
+            : await api.merge({ params, headers, body: { method: action.method, sha, account, ...anyway } });
         if (answer.kind === 'merged') {
           held.current = undefined;
           setPhase({ status: 'merged' });

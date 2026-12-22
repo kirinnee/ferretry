@@ -2,7 +2,7 @@ import { Button, SelectBox } from '@ferretry/app/ui';
 import { Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FerretChoicesAnswer } from '../../../contract/index.ts';
-import { readFerretChoices } from './api.ts';
+import { pullParams, pullsApi } from '../../lib/client.ts';
 import { useCompose } from './context.tsx';
 import { chosenFerret, ferretNote, MAX_FERRET_MESSAGE } from './ferret-message.ts';
 import { mintRequestId } from './use-post.ts';
@@ -66,15 +66,17 @@ export function FerretComposer({
 
   useEffect(() => {
     let live = true;
-    readFerretChoices(client, address).then(
-      answer => live && setChoices({ status: 'ready', answer }),
-      (cause: unknown) =>
-        live &&
-        setChoices({
-          status: 'failed',
-          message: cause instanceof Error ? cause.message : 'The ferrets could not be read.',
-        }),
-    );
+    pullsApi(client)
+      .ferrets({ params: pullParams(address) })
+      .then(
+        answer => live && setChoices({ status: 'ready', answer }),
+        (cause: unknown) =>
+          live &&
+          setChoices({
+            status: 'failed',
+            message: cause instanceof Error ? cause.message : 'The ferrets could not be read.',
+          }),
+      );
     return () => {
       live = false;
     };

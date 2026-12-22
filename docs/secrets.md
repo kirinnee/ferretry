@@ -1118,70 +1118,19 @@ per-document plan (one refused document writes nothing of the set).
 
 ## Accounts and sign-ins: the store
 
-The saved logins became **accounts** (one identity: label, plain username, password, 2FA keys) and
-**sign-ins** (how one account signs in at one place, a website or a terminal tool). The model, and how a saved
-login maps onto it, is in [input requests](input-requests.md#accounts-and-sign-ins-data-model); this is the store.
-The code is `packages/daemon/src/lib/secrets/accounts.ts`.
+**Accounts** hold one identity (label, plain username, password and 2FA keys); **sign-ins** describe how one
+account signs in at one place, a website or a terminal tool. The model is in
+[input requests](input-requests.md#accounts-and-sign-ins-data-model); this is the store.
+The code is `packages/plugins/accounts/daemon/lib/accounts.ts`.
 
-| File (`state/`, all `0600`) | Holds                                                                       | Written by                      |
-| --------------------------- | --------------------------------------------------------------------------- | ------------------------------- |
-| `login-entries.json`        | the index, `v: 2`: accounts by handle, sign-ins by id. Nothing secret.      | every change (the commit point) |
-| `login-secrets.json`        | the secret fields, sealed under the vault's key, filed under account keys   | a change that seals a value     |
-| `login-entries.v1.json`     | the saved-login index exactly as it was before the migration (`v: 1` bytes) | the migration, once, if absent  |
-
-**The migration runs once, at boot, before any route mounts**, under the store's one lock:
-
-1. Read the index. Absent: nothing to do. It parses as neither version: **damaged** — nothing is migrated,
-   written or swept ([damaged is not empty](#damaged-is-not-empty)). Already `v: 2`: nothing to migrate.
-2. A `v: 1` index: read the sealed document. Every sealed name the saved logins point at must be in it, and the
-   accounts must point at every one of them. Otherwise **damaged**: nothing is migrated, nothing swept.
-3. Keep the `v: 1` bytes as `login-entries.v1.json`, **only if no such file exists**.
-4. Write the `v: 2` index. **This is the one commit point.**
-5. **The sealed document is not written at all.** An account keeps its saved login's key, so every sealed name is
-   the one it always was; only the index moves where it names a value from. The sweep then runs against `v: 2`.
-
-A stop before 4 leaves `v: 1` in place, and the next boot does the same again, to the same ids. A stop after 4 is
-committed. A reader before the commit migrates `v: 1` in memory with the same pure function, so it sees exactly
-what the commit will write; a change made before the commit (there is none at boot, but the rule holds) keeps the
-`v: 1` copy first and checks the sealed document the same way.
+| File                                                    | Holds                                                                       | Written by                      |
+| ------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------- |
+| `state/accounts/accounts.json`                          | the index, `format: 1`: accounts by handle, sign-ins by id. Nothing secret. | every change (the commit point) |
+| Accounts' sealed `login-secrets.json` document in Vault | secret fields, sealed under the vault's key, filed under account keys       | a change that seals a value     |
 
 **The sweep keeps every seal an account points at: its password AND each 2FA key's seed.** The list it keeps is
 built from one function in the protocol (`sealedNamesOf`); a sweep that walked only the password would delete
 every saved 2FA seed at the next boot, and a test fails if it does.
-
-**The migration is one kept `security.changed` record** (`kind: accounts-migrated`), in counts only: saved
-logins, accounts, sign-ins, facts dropped (seen at a place that is none of the login's), places dropped, via
-links dropped, 2FA seeds moved, and providers left without a link. The boot log names those providers: a login
-went **via** them (Sign in with Google), the provider signs in on no site, so the link was dropped and nothing
-ties them to that site's page any more. Give such an account its site in Settings › Accounts.
-
-### Going back to an older daemon
-
-An older daemon reads `login-entries.json` with its `v: 1` schema, so a `v: 2` index is **damaged** to it, never
-empty: its list says so, every change to a saved login refuses, its boot sweep keeps everything, saved values stay
-masked, and no input offers a saved login. To go back:
-
-1. Stop the daemon.
-2. `mv ~/.ferretry/state/login-entries.v1.json ~/.ferretry/state/login-entries.json`
-3. Start the older daemon.
-
-Every change made to accounts after the upgrade is lost: the older daemon sees the saved logins as they were. A
-value sealed after the upgrade stays in `login-secrets.json`, masked, until the older daemon's sweep removes it.
-
-**A password or seed you changed or deleted after the upgrade is gone from the restored index too.** The new daemon
-swept the old value once nothing pointed at it, but the restored `v: 1` index still names it. Both daemons then read
-the store as **damaged** — it fails closed, never empty:
-
-- the older daemon types nothing for that login ("lost its password") and its boot sweep keeps everything;
-- upgrading again, the migration finds a saved login naming a value that is not there, so it migrates nothing and
-  **every change refuses**, including the delete that would fix it.
-
-To repair it, in the **older** daemon, before upgrading again:
-
-1. Find the login the older daemon says has lost its password or 2FA seed.
-2. Type its password (or seed) again, or delete that login: `fy account edit <NAME> --password` (or `--totp` in
-   that older `fy`), or `fy account rm <NAME>`; Settings › Accounts does the same.
-3. Upgrade. The index now names only values that are there, so it migrates.
 
 ### Routes
 
@@ -1269,16 +1218,8 @@ takes its password and seeds only when the kept one has none (resealed under the
 vault), and is refused, with nothing changed, when both keep a different password or a different seed (the one not kept would be swept and lost), when both sign in at one place, or
 when a via link would point an account at itself; via links and `[[FROM]]` in recipes follow to the kept account.
 
-**The saved-login routes keep working for one release, as a projection.** `GET /v1/secrets/logins` (and its hint)
-answer one saved login per account: `match` is every place it signs in, `domains` its websites' login domains,
-and method, recipe and auto-apply its primary sign-in's (its website, else its first terminal). A change to the
-account (label, username, password, removing its seed, rename, delete) always works; a seed is saved only with a
-passkey ([2FA keys](#2fa-keys)), so a `totp` seed sent there is `403 add_2fa_key_needs_passkey`. A change to **where or how** it
-signs in (`match`, `domains`, `method`, `recipe`, `autoApplyRecipe`) maps 1:1 onto the account's one sign-in,
-and for an account that signs in at several places it is `409 account_has_sign_ins`: an older app's or CLI's body
-cannot say which sign-in it means, and guessing would be a lossy write. A fact the daemon sees is filed on the
-sign-in it was typed at (`AccountDirectory.observeSignIn`, the input service's only writer), and only at one of
-that sign-in's own places; anything else is not kept.
+A fact the daemon sees is filed on the sign-in it was typed at (`AccountDirectory.observeSignIn`, the input
+service's only writer), and only at one of that sign-in's own places; anything else is not kept.
 
 **Advertised.** The input is sign-in aware on the daemon's side ([one tap](input-requests.md#the-next-time-one-tap)):
 its offers name the sign-in, and a deliver's `signIn` must be one of the account's. The daemon reports

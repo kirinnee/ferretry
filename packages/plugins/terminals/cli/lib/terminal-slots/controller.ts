@@ -1,16 +1,10 @@
-import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { CloseFinishedTerminalsResponseSchema, TerminalHoldersViewSchema } from '../../../contract/index.ts';
-import type { ITerminalSlotsGateway } from './ports.ts';
+import type { EndpointsClient, TerminalIo } from '@ferretry/kernel/manifest';
+import type { TerminalsEndpoints } from '../../../contract/index.ts';
 import { renderCloseFinished, renderTerminalHolders } from './render.ts';
 
 export interface TerminalSlotsOptions {
   readonly json?: boolean;
 }
-
-const SLOT_ROUTES = {
-  holders: 'GET /v1/terminals',
-  closeFinished: 'POST /v1/terminals/close-finished',
-} as const;
 
 /**
  * The owner's view of the terminal limit: who holds the slots, and closing what finished ferrets left
@@ -19,13 +13,13 @@ const SLOT_ROUTES = {
  */
 export class TerminalSlotsController {
   constructor(
-    private readonly gateway: ITerminalSlotsGateway,
+    private readonly api: Pick<EndpointsClient<typeof TerminalsEndpoints>, 'holders' | 'closeFinished'>,
     private readonly io: TerminalIo,
   ) {}
 
   async slots(options: TerminalSlotsOptions): Promise<number> {
     return await this.guard(async () => {
-      const view = TerminalHoldersViewSchema.parse(await this.gateway.call(SLOT_ROUTES.holders));
+      const view = await this.api.holders();
       this.print(options, view, renderTerminalHolders(view));
       return 0;
     });
@@ -33,7 +27,7 @@ export class TerminalSlotsController {
 
   async closeFinished(options: TerminalSlotsOptions): Promise<number> {
     return await this.guard(async () => {
-      const result = CloseFinishedTerminalsResponseSchema.parse(await this.gateway.call(SLOT_ROUTES.closeFinished));
+      const result = await this.api.closeFinished();
       this.print(options, result, renderCloseFinished(result));
       if (result.failed === 0) return 0;
       this.io.err(`${result.failed} terminal(s) could not be closed\n`);

@@ -2,7 +2,7 @@ import type {
   SessionProcessKind,
   SessionProcessOutputAvailability,
   SessionProcessState,
-} from '../../protocol/session-processes.ts';
+} from '../../../../contract/index.ts';
 import { classifyPaneProcesses, type PaneProcess, type PaneProcessRole } from './pane-processes.ts';
 import { commandLabel } from '@ferretry/std';
 import { claudeTaskId, liveOutputAvailability, outputFileOf } from './commands.ts';

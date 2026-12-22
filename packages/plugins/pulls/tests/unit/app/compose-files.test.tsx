@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PullDetail, ReviewThread } from '../../../contract/index.ts';
-import type { PullAddress, PullsClient } from '../../../app/features/compose/api.ts';
+import type { PullAddress, PullsClient } from '../../../app/lib/client.ts';
 import { ComposeDock, ReviewableFiles } from '../../../app/features/compose/index.ts';
 
 const ADDRESS: PullAddress = {

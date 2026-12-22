@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BodyTooLargeError, type Log, MAX_REQUEST_BODY_BYTES, type Redaction } from '@ferretry/kernel/contract';
+import { BodyTooLargeError, type Log, MAX_TEXT_BODY_BYTES, type Redaction } from '@ferretry/kernel/contract';
 import { packRoutes, type PackSubsystem } from '../../../daemon/lib/routes.ts';
 
 const silentLog: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => silentLog };
@@ -79,7 +79,7 @@ const ROUTES: readonly [Name, unknown][] = [
 
 /** Packs reads its bodies the way today's `pack` mount does: through the shared bounded parser, refused with its codes. */
 describe.each(ROUTES)('%s reads its body as today', (name, wrong) => {
-  test('a body over the transport bound is 413 body_too_large, read with that bound', async () => {
+  test('a body over the 512 KiB text bound is 413 body_too_large, read with that bound', async () => {
     const { reached, routes } = stand();
     const limits: (number | undefined)[] = [];
     const oversize = {
@@ -95,7 +95,7 @@ describe.each(ROUTES)('%s reads its body as today', (name, wrong) => {
     const error = await refused(routes[name](oversize));
 
     expect(error).toMatchObject({ status: 413, code: 'body_too_large' });
-    expect(limits).toEqual([MAX_REQUEST_BODY_BYTES]);
+    expect(limits).toEqual([MAX_TEXT_BODY_BYTES]);
     expect(reached).toEqual([]);
   });
 
@@ -166,7 +166,11 @@ describe('the routes that answer from the subsystem', () => {
   const bodyOf = async (promise: Promise<unknown>) => JSON.parse(((await promise) as { body: string }).body);
 
   test('GET /v1/pack/inventory answers the inventory the service read', async () => {
-    expect(await bodyOf(routes['GET /v1/pack/inventory']())).toMatchObject({ runtimes: [], models: [], routing });
+    expect(await bodyOf(routes['GET /v1/pack/inventory']({} as never))).toMatchObject({
+      runtimes: [],
+      models: [],
+      routing,
+    });
   });
 
   test('POST /v1/pack/recommend answers the recommendation for a request body it takes', async () => {
@@ -191,7 +195,7 @@ describe('the routes that answer from the subsystem', () => {
   test('a ferret id in the path that is empty or cannot be decoded is 400 invalid_ferret_id', async () => {
     for (const id of ['', '%E0%A4%A'])
       expect(
-        await refused(routes['GET /v1/ferrets/:ferretId/result']({ params: new Map([['ferretId', id]]) } as never)),
+        await refused(routes['GET /v1/ferrets/:ferretId/pack']({ params: new Map([['ferretId', id]]) } as never)),
       ).toMatchObject({ status: 400, code: 'invalid_ferret_id' });
   });
 });
@@ -221,5 +225,39 @@ describe('the pack events route', () => {
       status: 404,
       code: 'not-found',
     });
+  });
+});
+
+describe('Packs route exceptions', () => {
+  test('a routing job with an unusable id is still a 404, without looking it up', async () => {
+    const { routes } = stand();
+    for (const jobId of ['', '%', '..%2Fsecret']) {
+      const error = await refused(
+        routes['GET /v1/pack/routing/jobs/:jobId']({ params: new Map([['jobId', jobId]]) } as never),
+      );
+      expect(error).toMatchObject({ status: 404, code: 'not-found', message: 'no such routing prompt clean-up' });
+    }
+  });
+
+  test('an unexpected failure logs its route and cause, while the refusal keeps the cause private', async () => {
+    const entries: unknown[] = [];
+    const log: Log = { ...silentLog, error: (...args) => void entries.push(args) };
+    const routes = packRoutes(
+      {
+        service: {
+          inventory: async () => {
+            throw new Error('private provider detail');
+          },
+        },
+      } as unknown as PackSubsystem,
+      {} as Redaction,
+      log,
+    );
+    const error = await refused(routes['GET /v1/pack/inventory']({} as never));
+    expect(error).toMatchObject({ status: 503, code: 'pack_unavailable' });
+    expect(error.message).not.toContain('private provider detail');
+    expect(entries).toEqual([
+      ['GET /v1/pack/inventory failed: private provider detail', { route: 'GET /v1/pack/inventory' }],
+    ]);
   });
 });

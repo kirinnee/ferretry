@@ -567,13 +567,6 @@ describe('agenda brief card kinds and answers', () => {
     should(add(['x'], {}).kind).equal('reply');
   });
 
-  it('should still accept the older kind names', () => {
-    // Act + Assert
-    should(add(['x'], { kind: 'open' }).kind).equal('reply');
-    should(add(['x'], { kind: 'answer-review' }).kind).equal('review');
-    should(add(['x'], { kind: 'multiple-choice', option: ['A', 'B'] }).kind).equal('choice');
-  });
-
   it('should refuse a kind it does not know, listing the ones it does', () => {
     // Act + Assert
     should(() => add(['x'], { kind: 'maybe' })).throw(/unknown --kind "maybe" — use todo, yesno, permission/u);

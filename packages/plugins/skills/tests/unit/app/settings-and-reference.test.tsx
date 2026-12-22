@@ -33,7 +33,10 @@ describe('DOM tests: Settings › Skills', () => {
     await settle(() => q('[data-skills-open]') !== null, 'Open');
     await click(document.querySelectorAll('[data-skills-open]')[1] ?? null, 'Open deploy');
     await settle(() => pageText().includes('Deploy it'), 'the SKILL.md');
-    expect(calls.at(-1)?.init).toEqual({ query: { path: '/work/dojo/.claude/skills/deploy/SKILL.md' } });
+    expect(calls.at(-1)?.init).toEqual({
+      query: { path: '/work/dojo/.claude/skills/deploy/SKILL.md' },
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('says a failed read in plain words', async () => {

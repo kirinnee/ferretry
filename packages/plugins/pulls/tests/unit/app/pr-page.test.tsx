@@ -109,7 +109,10 @@ describe('PullPageView', () => {
     expect(calls.filter(call => (call as { route: string }).route === 'GET /v1/pulls/:project/:repo/:number')).toEqual([
       {
         route: 'GET /v1/pulls/:project/:repo/:number',
-        init: { params: { project: PROJECT, repo: 'octo~demo', number: '7' } },
+        init: {
+          params: { project: PROJECT, repo: 'octo~demo', number: '7' },
+          signal: expect.any(AbortSignal),
+        },
       },
     ]);
     await mounted.unmount();

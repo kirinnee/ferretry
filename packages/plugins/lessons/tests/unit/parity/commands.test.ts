@@ -4,57 +4,8 @@
  * and what it printed. `fy learning …` is `fy lesson …` (design §1.4).
  */
 import { describe, expect, test } from 'bun:test';
-import cli from '../../../cli/index.ts';
 import manifest from '../../../manifest.ts';
-import { must } from '../../support/app/dom.ts';
-import {
-  applyPreview,
-  learningConfig,
-  learningStatus,
-  patchResponse,
-  proposal,
-  runManifest,
-  scanEstimate,
-  scanProgress,
-} from '../cli/fixtures.ts';
-
-const ANSWERS: Readonly<Record<string, unknown>> = {
-  'GET /v1/lessons/proposals': [proposal('p1')],
-  'POST /v1/lessons/proposals/:id': proposal('p1', { state: 'accepted' }),
-  'GET /v1/lessons/proposals/:id/apply-preview': applyPreview(),
-  'POST /v1/lessons/proposals/:id/apply': proposal('p1', { state: 'applied' }),
-  'GET /v1/lessons/proposals/:id/patch': patchResponse(),
-  'GET /v1/lessons/config': learningConfig(),
-  'GET /v1/lessons/status': learningStatus(),
-  'POST /v1/lessons/run': runManifest(),
-  'POST /v1/lessons/scan/estimate': scanEstimate(),
-  'POST /v1/lessons/scan': scanProgress(),
-  'POST /v1/lessons/suggest': { summary: 'Filed a new Global lesson for the owner to review.', outcome: 'filed' },
-};
-
-async function run(verb: string, args: string[] = [], options: Record<string, string | boolean> = {}) {
-  const calls: { route: string; init: { params?: Record<string, string>; body?: unknown; query?: unknown } }[] = [];
-  const out: string[] = [];
-  const err: string[] = [];
-  const half = must(
-    cli.build,
-    'the CLI half builder',
-  )({
-    manifest,
-    client: {
-      call: async (route: string, init = {}) => {
-        calls.push({ route, init: init as never });
-        if (!(route in ANSWERS)) throw new Error(`unscripted ${route}`);
-        return ANSWERS[route];
-      },
-    } as never,
-    io: { out: text => out.push(text), err: text => err.push(text), isTty: false },
-  });
-  const handler = (half.verbs as Record<string, (invocation: unknown) => Promise<number>>)[verb];
-  if (handler === undefined) throw new Error(`no verb ${verb}`);
-  const code = await handler({ args, options });
-  return { code, calls, out: out.join(''), err: err.join('') };
-}
+import { applyPreview, patchResponse, run } from '../cli/fixtures.ts';
 
 const declared = new Set<string>(manifest.actions.cli.map(entry => entry.verb));
 

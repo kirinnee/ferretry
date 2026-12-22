@@ -1,5 +1,5 @@
 import type { TerminalKey } from '../../../contract/index.ts';
-import type { SurfaceKind } from '../protocol/surface-control.ts';
+import type { SurfaceKind } from '../../../contract/index.ts';
 
 /**
  * The pure decisions of the terminal tools (today's `lib/agent-tools/policy.ts`, the terminal part): the bytes a
