@@ -46,16 +46,24 @@ export class SessionInput {
         const form = this.form;
         if (!(form instanceof HTMLFormElement) || !form.isConnected || form.ownerDocument !== doc || typeof HTMLFormElement.prototype.requestSubmit !== 'function') return 'refused';
         ${inserting ? "if (typeof Document.prototype.execCommand !== 'function' || !Document.prototype.queryCommandSupported.call(doc, 'insertText')) return 'refused';" : ''}
+        // The browser's own Enter rule: the form's first submit button in tree order, from the field's own root.
+        const root = this.getRootNode();
+        const scope = root instanceof ShadowRoot || root instanceof Document ? root : doc;
+        const submitter = [...scope.querySelectorAll('button, input')].find(element => element.form === form &&
+          ((element instanceof HTMLButtonElement && element.type === 'submit') ||
+          (element instanceof HTMLInputElement && (element.type === 'submit' || element.type === 'image'))));
+        // No button, or a disabled one (its own or a fieldset's): Enter does nothing, so nothing may submit.
+        if (!submitter || submitter.matches(':disabled')) return 'refused';
+        // A GET the page asked for in words (a form with no method at all may be a script-handled page form) would put the old and the new password in the URL.
+        const stated = submitter.hasAttribute('formmethod') ? submitter.formMethod : form.hasAttribute('method') ? form.method : 'unstated';
+        if (String(stated).toLowerCase() === 'get') return 'refused';
         const accounts = (${loginEvidenceSource([this.expected.sessionAccount])})().accounts;
         if (!Array.isArray(accounts) || accounts.length !== 1 || accounts[0] !== 0) return 'refused';
         began = true;
         ${
           inserting
             ? "if (!Document.prototype.execCommand.call(doc, 'insertText', false, value)) return 'refused';"
-            : `const submitter = [...doc.querySelectorAll('button, input')].find(element => element.form === form &&
-                ((element instanceof HTMLButtonElement && element.type === 'submit') ||
-                (element instanceof HTMLInputElement && (element.type === 'submit' || element.type === 'image'))));
-              HTMLFormElement.prototype.requestSubmit.call(form, submitter);`
+            : 'HTMLFormElement.prototype.requestSubmit.call(form, submitter);'
         }
         return 'acted';
       } catch { return began ? 'uncertain' : 'refused'; }
