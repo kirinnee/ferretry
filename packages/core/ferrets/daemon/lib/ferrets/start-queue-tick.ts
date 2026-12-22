@@ -1,7 +1,7 @@
 import type { Log, MachineHold } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import type { FerretId, StartFailure } from '../../../contract/index.ts';
-import type { LeftLine, StartLine } from './start-line.ts';
+import { type LeftLine, type StartLine, waitingForWords } from './start-line.ts';
 
 /** What a release answers the tick: who left the line, and how its start went. */
 export interface Released {
@@ -36,17 +36,6 @@ export function startedNotice(name: string, left: LeftLine, nowMs: number): stri
   const what = waitingForWords(left.waitingFor);
   return `${name} started after waiting ${minutes < 1 ? 'under a minute' : `${String(minutes)} min`} for ${what}.`;
 }
-
-const waitingForWords = (waitingFor: LeftLine['waitingFor']): string =>
-  waitingFor === 'disk'
-    ? 'disk space'
-    : waitingFor === 'load'
-      ? 'the machine to be less busy'
-      : waitingFor === 'daemon'
-        ? 'Ferretry to free its memory'
-        : waitingFor === 'delay'
-          ? 'the machine to catch up'
-          : 'memory';
 
 /**
  * One look at the line. It never measures: it reads the machine's own hold, and

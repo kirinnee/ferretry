@@ -1344,8 +1344,16 @@ export class FerretsService
               throw error;
             }
             recordedOk();
-            if (admission.queue !== undefined)
-              return await this.holdInLine(record, request, origin, admission, decided.notice);
+            if (admission.queue !== undefined && this.line !== undefined)
+              return await this.holdInLine(
+                this.line,
+                admission.queue,
+                record,
+                request,
+                origin,
+                admission,
+                decided.notice,
+              );
             return await launchHere(record);
           });
           if (request.detach !== true) return await launched;
@@ -1368,23 +1376,23 @@ export class FerretsService
    * cannot take it settles the ferret failed rather than leaving a ferret nothing will ever start.
    */
   private async holdInLine(
+    line: StartLine,
+    waitingFor: NonNullable<StartAdmission['queue']>,
     record: FerretRecord,
     request: StartRequest,
     origin: LaunchOrigin,
     admission: StartAdmission,
     notice: string | undefined,
   ): Promise<Result<FerretId, StartFailure>> {
-    const waitingFor = admission.queue;
-    if (this.line === undefined || waitingFor === undefined) return failed('failed', QUEUE_UNAVAILABLE);
     try {
-      await this.line.hold(
+      await line.hold(
         record.id,
         queuedOf(record.name, request, origin, admission, waitingFor, this.ports.now(), notice),
       );
       await this.ports.history?.(record.id, 'start.queued', { waitingFor });
       return ok(record.id);
     } catch {
-      await this.line.finish(record.id);
+      await line.finish(record.id);
       await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed' }).catch(() => undefined);
       return failed('failed', QUEUE_UNAVAILABLE);
     }

@@ -15,6 +15,9 @@ const WAITING_FOR_WORDS: Readonly<Record<QueueWaitingFor, string>> = {
   delay: 'the machine to catch up',
 };
 
+/** What a start waits for, in a person's words (the one place the words live). */
+export const waitingForWords = (waitingFor: QueueWaitingFor): string => WAITING_FOR_WORDS[waitingFor];
+
 /** The words a queued ferret shows everywhere: what it waits for and where it stands. Pure. */
 export function lineWords(waitingFor: QueueWaitingFor, ahead: number): string {
   const place = ahead <= 0 ? 'you are next' : `${String(ahead)} ahead of you`;
@@ -168,8 +171,7 @@ export class StartLine {
   leave(ferret: FerretId): LeftLine | undefined {
     const at = this.order.findIndex(each => each.id === ferret);
     if (at < 0) return undefined;
-    const [left] = this.order.splice(at, 1);
-    if (left === undefined) return undefined;
+    const left = this.order.splice(at, 1)[0] as Waiting;
     this.ports.show(ferret, undefined);
     this.reshowFrom(at);
     return {

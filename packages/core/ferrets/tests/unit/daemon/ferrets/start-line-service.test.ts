@@ -140,6 +140,52 @@ describe('its turn comes', () => {
     expect(f.runner.starts).toBe(0);
   });
 
+  test('a start whose request cannot be written is settled stopped, never left starting with nothing to start it', async () => {
+    const { f, line } = lineFixture();
+    f.service.bindStartLine(
+      new StartLine({
+        save: async () => {
+          throw new Error('disk full');
+        },
+        read: async () => undefined,
+        remove: async () => {},
+        show: () => {},
+        now: () => T0,
+      }),
+    );
+    expect(await f.service.start(ASK, AGENT_ORIGIN)).toMatchObject({ ok: false, error: { code: 'failed' } });
+    expect(f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(f.runner.starts).toBe(0);
+    expect(line.size()).toBe(0);
+  });
+
+  test('a request that cannot be read back at its turn, or a start that throws, settles the ferret stopped', async () => {
+    const unread = lineFixture();
+    await unread.f.service.start(ASK, AGENT_ORIGIN);
+    unread.files.clear();
+    unread.machine.now = OPEN;
+    const lost = await unread.f.service.releaseQueued(ferretId('kid1'));
+    expect(lost?.result).toMatchObject({ ok: false, error: { code: 'failed' } });
+    expect(unread.f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(unread.line.size()).toBe(0);
+
+    const thrown = lineFixture();
+    await thrown.f.service.start(ASK, AGENT_ORIGIN);
+    thrown.machine.now = OPEN;
+    thrown.f.ports.harness = () => {
+      throw new Error('the harness plugin broke');
+    };
+    const broke = await thrown.f.service.releaseQueued(ferretId('kid1'));
+    expect(broke?.result).toMatchObject({ ok: false, error: { code: 'failed' } });
+    expect(thrown.f.registry.get(ferretId('kid1'))?.state).toBe('stopped');
+    expect(thrown.f.runner.starts).toBe(0);
+  });
+
+  test('with no start line bound there is nothing to release', async () => {
+    const bare = additivesFixture({ state: 'working' });
+    expect(await bare.service.releaseQueued(ferretId('kid1'))).toBeUndefined();
+  });
+
   test('a stop that came first stands: it launches nothing and the release finds nothing waiting', async () => {
     const { f, line, files } = lineFixture();
     await f.service.start(ASK, AGENT_ORIGIN);

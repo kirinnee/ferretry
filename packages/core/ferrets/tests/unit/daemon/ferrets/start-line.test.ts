@@ -140,6 +140,10 @@ describe('what a waiting start keeps', () => {
 });
 
 describe('the line itself', () => {
+  test('an empty line says nothing waits', () => {
+    expect(lineOver().line.summary()).toEqual({ count: 0 });
+  });
+
   test('first come, first served, with the words and the place of each', async () => {
     const { line, shown, files } = lineOver();
     await line.hold(ferretId('a'), queued('2026-12-22T10:00:00.000Z'));

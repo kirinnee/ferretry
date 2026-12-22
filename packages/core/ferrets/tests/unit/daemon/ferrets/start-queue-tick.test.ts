@@ -149,6 +149,16 @@ describe('one look at the line', () => {
 });
 
 describe('the notice to the asker', () => {
+  test.each([
+    ['load', 'the machine to be less busy'],
+    ['daemon', 'Ferretry to free its memory'],
+    ['delay', 'the machine to catch up'],
+  ] as const)('says what a %s wait was for', (waitingFor, what) => {
+    expect(
+      startedNotice('nova', { since: '2026-12-22T10:00:00.000Z', waitingFor }, Date.parse('2026-12-22T10:02:00.000Z')),
+    ).toBe(`nova started after waiting 2 min for ${what}.`);
+  });
+
   const left = { since: '2026-12-22T10:00:00.000Z', waitingFor: 'memory' as const };
   test('says how long and for what, in plain words', () => {
     expect(startedNotice('nova', left, Date.parse('2026-12-22T10:06:00.000Z'))).toBe(
