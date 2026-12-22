@@ -6438,6 +6438,7 @@ int	0.0	packages/core/kernel/tests/integration/host-config/config-on-disk.test.t
 int	0.1	packages/core/kernel/tests/integration/host-config/config-unreadable-write.test.ts
 int	0.0	packages/core/kernel/tests/integration/host-pinned/directory-syscalls.test.ts
 int	0.0	packages/core/kernel/tests/integration/host-pinned/file-probe.test.ts
+int	0.0	packages/core/kernel/tests/integration/host-pinned/pin-file-calls.test.ts
 int	0.0	packages/core/kernel/tests/integration/host-pinned/session-root-pinner-faults.test.ts
 int	0.1	packages/core/kernel/tests/integration/host-pinned/target-reads.test.ts
 int	0.0	packages/core/kernel/tests/integration/host-session/web-crypto.test.ts
