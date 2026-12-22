@@ -202,7 +202,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         // 1. Judged BEFORE a byte is read: a wrong peer is closed at once and costs one look, not a wait.
         const first = await host.facts.read(peer.pid);
         const early = await verdict(peer, [first]);
-        if (early !== undefined) return refuse(early);
+        void early; // MUTATION 8
         const line = await readLine(connection);
         if (connection.expired) return refuse('timeout');
         // 2. Looked at again after its request.
