@@ -9,6 +9,7 @@ import {
   figuresOf,
   fitLabel,
   introLine,
+  scopeWords,
   layoutSankey,
   leftOutLine,
   linkKey,
@@ -233,6 +234,13 @@ describe('the sankey graph', () => {
     expect(introLine({ ...pack, leftOut: [{ name: 'idle', ms: 52 * 60 * MIN }] })).toBe(
       '1 h 5 min of work and waiting, 2 ferrets side by side. Left out: idle 52 h.',
     );
+  });
+
+  it('says what it covers: the whole time, or only what was read so far, and how many ferrets of a pack are shown', () => {
+    expect(scopeWords(false)).toBe('Covers the whole time, not the part you zoomed to.');
+    expect(scopeWords(true)).toBe('Read so far, not the whole time.');
+    expect(scopeWords(false, 6, 6)).toBe('Covers the whole time, not the part you zoomed to.');
+    expect(scopeWords(true, 6, 9)).toBe('Read so far, not the whole time. Of the 9 ferrets, 6 are shown.');
   });
 
   it('joins what is too thin for a label into "N more", and keeps a lone thin node', () => {

@@ -30,6 +30,7 @@ import { CallsView } from './calls-view.tsx';
 import { type Filters, startFilters, withKind } from './flame-model.ts';
 import { PackView } from './pack-view.tsx';
 import { countedMs, NOTHING_LEFT_OUT, notCountedLine } from './left-out.ts';
+import { scopeWords } from './sankey-model.ts';
 import { SankeySection } from './sankey-section.tsx';
 import { timeHow } from './time-preferences.ts';
 import { allWaitsLeftOutLine, waitsLeftOutLine } from './waits-left-out.ts';
@@ -406,7 +407,7 @@ export function TimePanel({
               }
               left={left}
               onLeft={setLeft}
-              scope="Covers the whole time, not the part you zoomed to."
+              scope={scopeWords(analysis.cut.includes('time'))}
               summary={rows
                 .slice(0, 2)
                 .map(row => `${row.word} ${String(row.share)}%`)

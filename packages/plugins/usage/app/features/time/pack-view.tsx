@@ -24,7 +24,7 @@ import { FlameChart, type FlameView } from './flame-chart.tsx';
 import { FlameFilters } from './flame-filters.tsx';
 import { buildPackAddedUp, commandsPresent, type Filters } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
-import { packInputs } from './sankey-model.ts';
+import { packInputs, scopeWords } from './sankey-model.ts';
 import { SankeySection } from './sankey-section.tsx';
 import { packHow } from './time-preferences.ts';
 import {
@@ -368,7 +368,7 @@ export function PackView({
             inputs={pack.lanes.every(lane => lane.breakdown !== undefined) ? packInputs(pack.lanes) : undefined}
             left={left}
             onLeft={onLeft}
-            scope="Covers the whole time, not the part you zoomed to."
+            scope={scopeWords(pack.cut.includes('time'), pack.lanes.length, pack.lanesTotal)}
             summary={`${String(pack.lanes.length)} ferrets, side by side`}
             title="Where the pack's time flows"
           />

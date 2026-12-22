@@ -42,15 +42,23 @@ describe('Time Sankey', () => {
                 const count = Math.max(1, Math.ceil((box.height - 2) / piece));
                 for (let at = 0; at < count; at += 1) {
                   const top = at * piece;
-                  await run.shot(page, `${prefix}-${step}${count > 1 ? `-${String(at + 1)}` : ''}`, {
-                    fullPage: true,
-                    clip: {
-                      x: box.x,
-                      y: box.y + top,
-                      width: Math.min(box.width, MAX_SIDE_PX / scale),
-                      height: at === count - 1 ? box.height - top : piece,
-                    },
-                  } as never);
+                  await (async () => {
+                    try {
+                      await run.shot(page, `${prefix}-${step}${count > 1 ? `-${String(at + 1)}` : ''}`, {
+                        fullPage: true,
+                        clip: {
+                          x: box.x,
+                          y: box.y + top,
+                          width: Math.min(box.width, MAX_SIDE_PX / scale),
+                          height: at === count - 1 ? box.height - top : piece,
+                        },
+                      } as never);
+                    } catch (error) {
+                      throw new Error(
+                        `${step} piece ${String(at + 1)} of ${String(count)} box ${JSON.stringify(box)}: ${String(error)}`,
+                      );
+                    }
+                  })();
                 }
               };
               await page.waitForSelector(SECTION);

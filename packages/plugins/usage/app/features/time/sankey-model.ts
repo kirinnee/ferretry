@@ -793,6 +793,17 @@ export function pickSentence(graph: SankeyGraph, pick: Picked): string | undefin
 export const SHADES = [92, 56, 76, 40] as const;
 export const shadeOf = (index: number): number => SHADES[index % SHADES.length] as number;
 
+/**
+ * What the picture says it covers: the whole time (not the part zoomed to), or only what has been read so far when the read was cut
+ * short, and, over a pack that shows only some of its ferrets, how many of how many.
+ */
+export const scopeWords = (readSoFar: boolean, shown?: number, total?: number): string => {
+  const time = readSoFar ? 'Read so far, not the whole time.' : 'Covers the whole time, not the part you zoomed to.';
+  return shown !== undefined && total !== undefined && shown < total
+    ? `${time} Of the ${String(total)} ferrets, ${String(shown)} are shown.`
+    : time;
+};
+
 /** "Left out: idle 43 h, nothing recorded 1 h." — or nothing to say. */
 export const leftOutLine = (graph: Pick<SankeyGraph, 'leftOut'>): string | undefined =>
   graph.leftOut.length === 0
