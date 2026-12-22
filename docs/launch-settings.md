@@ -122,6 +122,23 @@ shows in its own row and here only after the next launch. It holds section names
 prompt text. A ferret last launched before the field existed has none, and the row says "Recorded from the
 next launch".
 
+**A Claude ferret that goes on in another conversation by itself is followed.** The ferret's reader opens the conversation
+its home names, and only a launch writes that name, so a ferret whose Claude moves to another conversation while it runs
+used to be read at the old file for good: a sent message never counted as read and was typed again, up to four times.
+Claude does this at its screen "This session belongs to another account" > Copy and continue (a new `<new id>.jsonl` in the
+SAME project folder, every carried record marked `forkedFrom: {sessionId: <old id>}`; the first lines carry no mark) and at
+`/clear` (a new file, no mark). The ferret's own hooks now report the id Claude hands them (`SessionStart` for every source
+and `UserPromptSubmit`, below), and Ferrets follows it only on proof: the file is a plain file (never a link) in the same
+project folder, and either a carried record names the held conversation, or it has no mark at all and its first dated record
+is not older than the ferret's current launch. Only the front of the file is read, and any doubt, error or odd shape is "no".
+Then, under the ferret's own queue and only while it runs on the pane that reported, no other ferret's record may name that
+conversation and its lease must be free or the ferret's own; Ferrets writes the record (`harnessConversation` and a transcript
+provenance that named the old one), then the home, and frees the old lease, so a Restart, a resume and a revive use the new
+id. A crash between the record and the home leaves the new id in the record and is written to the home at the next report.
+The journal says `session.conversation_followed` (`from`, `to`) or, once per id, `session.conversation_not_followed`
+(`to`, `why`). **Declared gap:** `/resume` onto an OLDER conversation inside Claude is not followed, because nothing proves
+that conversation was this ferret's; its messages keep being read from the conversation Ferretry holds.
+
 ### Where a plugin's instruction words come from
 
 A plugin declares an instruction in its manifest (`instructions: [{ id, text: 'instructions/<file>.md', when }]`). The kernel
@@ -402,14 +419,14 @@ the owner's `~/.claude`, a repo's settings or the home's `settings.json`:
 | `Notification`, matcher `idle_prompt`                     | `waiting-idle`       |
 | `PreCompact` (beside the print hook)                      | `compaction-start`   |
 | `SessionStart`, matcher `compact` (beside the print hook) | `compaction-done`    |
+| `SessionStart` (every source), `UserPromptSubmit`         | `conversation-seen`  |
 
 Each runs ONE command that posts `{"kind": …}` to `POST /v1/ferrets/hook-event` on the daemon's own Unix socket
 (`$FY_HOME/run/fyd.sock`), as the ferret: `FY_SESSION_TOKEN`, handed to `curl` on its standard input so it is never on a
 command line. The `curl` runs in the background with a 1 s connect and 2 s total limit and every stream closed, and the
 command **exits 0 on every path** (no credential, no home, no `curl`, a daemon that is down, restarting or silent), so a
 daemon that is away never blocks or slows the harness; a report that does not arrive costs the Warden one minute (its
-timer) and nothing else. It never reads the hook's standard input, so a notification's message (which can quote a
-command) is not forwarded.
+timer) and nothing else. The state reports never read the hook's standard input, so a notification's message (which can quote a command) is not forwarded. The `conversation-seen` report reads ONE bounded piece of it (4 KB, in the background job, never waiting for the stream to end), takes the first real `"session_id":"…"` key, accepts only letters, digits and dashes and sends `{"kind":"conversation-seen","conversation":<id>}`: never the prompt, the transcript path or any other field. It is not a `ferret.signal` (the Warden would take it for a turn) and counts in a rate window of its own (60 per minute), so it never pushes a `turn-done` out of the 30.
 
 The daemon (Ferrets, `daemon/features/hook-signal.feature.ts`) decides WHICH ferret from the caller's own credential,
 never from the body (a strict body that names a ferret, or carries anything but `kind`, is `400`), WHEN from its own clock,

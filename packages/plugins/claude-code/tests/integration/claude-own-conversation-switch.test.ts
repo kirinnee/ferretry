@@ -6,7 +6,7 @@
  * is typed again. Synthetic transcripts only.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchSpec, Runner } from '@ferretry/core-ferrets/contract';
@@ -33,6 +33,8 @@ const B = { accountUuid: 'acct-b', organizationUuid: 'org-b' };
 const POOL = { state: CLAUDE_CODE_HISTORY_POOL.name, entries: CLAUDE_CODE_HISTORY_ENTRIES };
 let fixture: string;
 let fyHome: string;
+/** The injected clock: the reader's memory of its file (BINDING_MS) is judged on it, never on a real wait. */
+let nowMs = Date.parse('2026-11-01T10:00:00.000Z');
 
 const homeOf = (ferret: string) => join(fyHome, 'state/claude-code/agent-homes', ferret);
 const spelled = (folder: string) => folder.replaceAll(/[^a-zA-Z0-9]/gu, '-');
@@ -40,6 +42,7 @@ const poolFile = (id: string) =>
   join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER), `${id}.jsonl`);
 
 beforeEach(async () => {
+  nowMs = Date.parse('2026-11-01T10:00:00.000Z');
   fixture = await mkdtemp(join(tmpdir(), 'claude-account-move-'));
   fyHome = join(fixture, 'fy-home');
   await mkdir(join(fyHome, 'state/claude-code/agent-homes'), { recursive: true });
@@ -78,7 +81,7 @@ function build(state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS
         return { exitCode: 0, signal: null, stdout: '', stderr: '' };
       },
     } as never,
-    clock: { sleep: async () => {}, after: () => () => {}, nowMs: () => Date.now() } as never,
+    clock: { sleep: async () => {}, after: () => () => {}, nowMs: () => nowMs } as never,
     redaction: { read: async (fn: (scope: unknown) => unknown) => await fn({ text: (s: string) => s }) } as never,
     location: {
       locate: async () => ({ outcome: 'located', path: '/opt/bin/claude', rule: 'x', declaredBy: 'PATH' }),
@@ -167,25 +170,123 @@ describe('Claude switches conversation inside a running ferret', () => {
     expect(await screenAppears(resumedId() ?? '', B)).toBe(true);
   });
 
-  test('RED: after Copy and continue, a message in the new conversation is read', async () => {
+  /** The records Claude writes when it copies a conversation onto a new id and goes on in it (measured, 2.1.353). */
+  const copied = (id = NEW_ID, from = SOURCE) =>
+    owned.map(record => ({
+      ...record,
+      sessionId: id,
+      ...('uuid' in record ? { forkedFrom: { sessionId: from, messageUuid: record.uuid } } : {}),
+    }));
+  const writeConversation = async (id: string, records: readonly unknown[]) =>
+    await writeFile(poolFile(id), `${records.map(r => JSON.stringify(r)).join('\n')}\n`);
+  /** A ferret resumed in the source conversation, launched at 10:00 on the injected clock. */
+  async function resumedFerret() {
     await seed(owned);
     const harness = build();
     await harness.resume(spec(), runner(), { names: [] } as never, SOURCE).catch(() => undefined);
     await harness.resume(spec({ account: A }), runner(), { names: [] } as never, SOURCE);
-    const carried = owned.map(record => ({
-      ...record,
-      sessionId: NEW_ID,
-      ...('uuid' in record ? { forkedFrom: { sessionId: SOURCE, messageUuid: record.uuid } } : {}),
-    }));
-    const sent = { ...turn(3, 'user'), sessionId: NEW_ID };
-    await writeFile(poolFile(NEW_ID), `${[...carried, sent].map(r => JSON.stringify(r)).join('\n')}\n`);
-    await Bun.sleep(2_100); // past BINDING_MS: the reader has looked at the home's record again
+    return harness;
+  }
+  const proof = async (harness: ClaudeHarness, reported: string, launchedAt: string | null = LAUNCH) =>
+    await harness.followedConversation({
+      ferret: 'mover' as FerretId,
+      reported,
+      bound: SOURCE,
+      ...(launchedAt === null ? {} : { launchedAt }),
+    });
+  const LAUNCH = '2026-11-01T10:00:00.000Z';
+  const NEWER = '2026-11-01T10:05:00.000Z';
+  const homeRecord = async () =>
+    JSON.parse(await readFile(join(homeOf('mover'), 'conversation.json'), 'utf8').catch(() => '{}')) as {
+      id?: string;
+    };
+
+  test('after Copy and continue the proof says yes, the switch is written, and a message in the new conversation is read', async () => {
+    const harness = await resumedFerret();
+    await writeConversation(NEW_ID, [...copied(), { ...turn(3, 'user'), sessionId: NEW_ID }]);
+    expect(await said(harness)).not.toContain('user3'); // before the switch: the reader still opens the old file
+    expect(await proof(harness, NEW_ID)).toEqual({ proved: true });
+    await harness.followConversation('mover' as FerretId, NEW_ID);
+    // The same instant on the injected clock: the reader's 2 s memory of the old file was dropped, not waited out.
     expect(await said(harness)).toContain('user3');
+  });
+
+  test('the switch is the reader\u2019s only: without it nothing changes, and a second one is idempotent', async () => {
+    const harness = await resumedFerret();
+    await writeConversation(NEW_ID, [...copied(), { ...turn(3, 'user'), sessionId: NEW_ID }]);
+    nowMs += 10_000;
+    expect(await said(harness)).not.toContain('user3');
+    await harness.followConversation('mover' as FerretId, NEW_ID);
+    await harness.followConversation('mover' as FerretId, NEW_ID);
+    expect((await homeRecord()).id).toBe(NEW_ID);
+    expect(await said(harness)).toContain('user3');
+  });
+
+  test('/clear: a new file with no mark is followed only when it began after this launch', async () => {
+    const harness = await resumedFerret();
+    const fresh = (at: string) => [{ ...turn(1, 'user'), sessionId: NEW_ID, timestamp: at }];
+    await writeConversation(NEW_ID, fresh(NEWER));
+    expect(await proof(harness, NEW_ID)).toEqual({ proved: true });
+    // An older conversation of the same folder, unleased and unmarked, is not this ferret's: refused, not guessed.
+    await writeConversation(NEW_ID, fresh('2026-10-01T10:00:00.000Z'));
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false });
+    // Without a launch instant there is no proof either.
+    await writeConversation(NEW_ID, fresh(NEWER));
+    expect(await proof(harness, NEW_ID, null)).toMatchObject({ proved: false });
+  });
+
+  test('a copy that names a THIRD conversation, or a record of another conversation, is refused', async () => {
+    const harness = await resumedFerret();
+    await writeConversation(NEW_ID, copied(NEW_ID, '55555555-5555-4555-8555-555555555555'));
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false });
+    await writeConversation(NEW_ID, [
+      ...copied(),
+      { ...turn(3, 'user'), sessionId: '55555555-5555-4555-8555-555555555555' },
+    ]);
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false });
+  });
+
+  test('a link in place of the file, a file in another folder and the bound id itself are refused', async () => {
+    const harness = await resumedFerret();
+    await writeConversation('elsewhere', copied('elsewhere'));
+    await symlink(poolFile('elsewhere'), poolFile(NEW_ID));
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false });
+    expect(await proof(harness, SOURCE)).toMatchObject({ proved: false });
+    expect(await proof(harness, '../escape')).toMatchObject({ proved: false });
+    // Another project folder holds a perfectly good copy: it is not this ferret's folder, so it is not there.
+    const other = join(fyHome, 'state/claude-code/history-pool/projects', spelled('/work/other'));
+    await mkdir(other, { recursive: true });
+    await writeFile(join(other, '1f1f1f1f-1f1f-4f1f-8f1f-1f1f1f1f1f1f.jsonl'), `${JSON.stringify(copied()[1])}\n`);
+    expect(await proof(harness, '1f1f1f1f-1f1f-4f1f-8f1f-1f1f1f1f1f1f')).toMatchObject({
+      proved: false,
+      missing: true,
+    });
+  });
+
+  test('a file that is not there yet says so, and is proved once it is', async () => {
+    const harness = await resumedFerret();
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false, missing: true });
+    await writeConversation(NEW_ID, copied());
+    expect(await proof(harness, NEW_ID)).toEqual({ proved: true });
+  });
+
+  test('only the front of a very long file is read: a copy mark in it is found, an unmarked long file is refused', async () => {
+    const harness = await resumedFerret();
+    const giant = `${JSON.stringify({ type: 'assistant', sessionId: NEW_ID, text: 'x'.repeat(6 * 1024 * 1024) })}\n`;
+    const front = copied()
+      .map(r => JSON.stringify(r))
+      .join('\n');
+    await writeFile(poolFile(NEW_ID), `${front}\n${giant}`);
+    expect(await proof(harness, NEW_ID)).toEqual({ proved: true });
+    const unmarked = [{ ...turn(1, 'user'), sessionId: NEW_ID, timestamp: NEWER }];
+    await writeFile(poolFile(NEW_ID), `${unmarked.map(r => JSON.stringify(r)).join('\n')}\n${giant}`);
+    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false });
   });
 
   test("RED: Claude's hooks tell the daemon which conversation it is in", () => {
     const start = CLAUDE_SIGNAL_HOOKS.SessionStart as readonly { readonly matcher?: string }[];
     expect(start.some(group => group.matcher !== 'compact')).toBe(true);
     expect(JSON.stringify(CLAUDE_SIGNAL_HOOKS)).toContain('session_id');
+    expect(JSON.stringify(CLAUDE_SIGNAL_HOOKS.UserPromptSubmit)).toContain('session_id');
   });
 });
