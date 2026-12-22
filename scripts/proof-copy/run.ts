@@ -66,9 +66,8 @@ interface Daemon {
 async function startDaemon(name: string): Promise<Daemon> {
   const parent = join(WORK, name);
   const home = join(parent, 'h');
-  mkdirSync(join(home, 'config'), { recursive: true });
+  mkdirSync(parent, { recursive: true });
   mkdirSync(join(parent, 'user-home'), { recursive: true });
-  writeFileSync(join(home, 'config', 'host.yaml'), `name: ${name}\n`);
   const logs = join(parent, 'daemon-stdio.log');
   writeFileSync(logs, '');
   const child = spawn(process.execPath, [join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
@@ -117,6 +116,8 @@ async function startDaemon(name: string): Promise<Daemon> {
   const daemon: Daemon = { name, home, url: `http://${run.host}:${run.port}`, token, child, logs, daemonId: '' };
   const identity = JSON.parse((await call(daemon, 'GET', '/v1/pair/identity')).text) as { daemonId: string };
   daemon.daemonId = identity.daemonId;
+  const named = await call(daemon, 'PUT', '/v1/config/file', { path: 'host.yaml', text: `name: ${name}\n` });
+  log(`naming ${name}: ${named.status} ${scrub(named.text.slice(0, 120))}`);
   log(`daemon ${name} up on ${daemon.url} (pid ${child.pid}), id ${daemon.daemonId.slice(0, 12)}…`);
   return daemon;
 }
