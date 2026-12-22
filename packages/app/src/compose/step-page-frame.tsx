@@ -131,7 +131,8 @@ export function StepPageFrame({
   const footer = useRef<HTMLElement | null>(null);
   useStepFrameMarks(frame, page, footer);
   const heading = useRef<HTMLHeadingElement | null>(null);
-  const settle = usePressSettle(pageId, covered, settleOn, frame, heading);
+  // The time starts again when work ends: a button that turns into another act in place (Add 1 server, then Test 1 server) is a new page to the finger.
+  const settle = usePressSettle(pageId, covered || next.busy === true, settleOn, frame, heading);
   return (
     <StepDemoSlotContext.Provider value={slot}>
       <section
