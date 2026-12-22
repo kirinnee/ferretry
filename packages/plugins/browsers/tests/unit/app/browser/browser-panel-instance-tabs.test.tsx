@@ -71,7 +71,7 @@ const press = async (selector: string): Promise<void> => {
 };
 
 const open = async (pageState: 'ready' | 'error' = 'ready') => {
-  clock = installManualClock();
+  clock ??= installManualClock();
   let pages: readonly BrowserPageSummary[] = [KIT, MINE];
   const closed: string[] = [];
   const { client, heard } = recordingClient((route, init) => {
