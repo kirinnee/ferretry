@@ -95,7 +95,7 @@ export function addUntracked(fixture: Fixture, path: string, data: Uint8Array): 
 }
 
 /** Every file below a fixture folder (untracked, changed and committed), as `relative path → bytes`, like `snapshotOf`. */
-export function memorySnapshot(folder: string): Map<string, string> {
+function memorySnapshot(folder: string): Map<string, string> {
   const model = modelOf(folder);
   const out = new Map<string, string>();
   for (const [path, content] of model.committed) out.set(path, model.changes.get(path) ?? content);
@@ -108,7 +108,7 @@ const madeTrees = new Map<
   { readonly head: string; readonly branch: string | undefined; readonly files: Map<string, string> }
 >();
 export const memoryTreeAt = (folder: string) => madeTrees.get(folder);
-export const isMemoryFolder = (folder: string): boolean => sources.has(folder);
+const isMemoryFolder = (folder: string): boolean => sources.has(folder);
 
 const DIFF = (path: string): string =>
   `diff --git a/${path} b/${path}\nindex 0000000..1111111 100644\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,2 @@\n one\n+changed\n`;

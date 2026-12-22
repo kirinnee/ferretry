@@ -1,35 +1,11 @@
 // The benchmark harness's own proof, with no agent and no network: the matrix, the cost maths, the report, the secret mask, the
 // judge's isolation, the baseline gates and the ACP client against a stub child (including the child that dies or hangs).
 import { describe, expect, test } from 'bun:test';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { runPrompt } from '../realworld/bench/acp-client.ts';
 import { selectBaselines } from '../realworld/bench/baseline.ts';
 import { fullMatrix, parseRuntimes, select } from '../realworld/bench/matrix.ts';
 import { maskValues } from '../realworld/bench/mask.ts';
 import { costOf, readUsage } from '../realworld/bench/metrics.ts';
 import { toJson, toMarkdown, type Report } from '../realworld/bench/report.ts';
-import { createThrowawayRepo } from '../realworld/bench/task-repo.ts';
-
-const STUB = join(import.meta.dir, '..', 'fixtures', 'stub-acp-agent.ts');
-const _stub = (mode: string, timeoutMs = 20_000, extra: Record<string, string> = {}) =>
-  runPrompt({
-    argv: ['bun', STUB],
-    cwd: tmpdir(),
-    env: { PATH: process.env.PATH ?? '', STUB: mode, ...extra },
-    prompt: 'go',
-    timeoutMs,
-  });
-
-async function _withRepo<T>(use: (repo: string) => Promise<T>): Promise<T> {
-  const repo = await createThrowawayRepo();
-  try {
-    return await use(repo);
-  } finally {
-    await rm(repo, { recursive: true, force: true });
-  }
-}
 
 describe('matrix', () => {
   test('is 2 modes × 5 kinds', () => expect(fullMatrix()).toHaveLength(10));

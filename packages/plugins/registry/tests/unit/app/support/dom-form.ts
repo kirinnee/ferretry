@@ -29,9 +29,11 @@ export const byText = (root: ParentNode, selector: string, text: string): HTMLEl
     `${selector} containing "${text}"`,
   );
 
+/** The real timer, read before any test puts the page on a manual clock. */
+const realTimeout = globalThis.setTimeout;
 /** Lets a settled promise chain (a fake client's answer, then state updates) run inside `act`. */
 export const settle = async (): Promise<void> => {
   await interact(async () => {
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => realTimeout(resolve, 0));
   });
 };

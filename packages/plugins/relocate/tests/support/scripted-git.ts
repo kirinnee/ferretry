@@ -23,7 +23,7 @@ export interface Invocation {
 }
 
 /** The command from a full argument list: past `--no-optional-locks` and every `-c name=value`. */
-export function subcommand(args: readonly string[]): readonly string[] {
+function subcommand(args: readonly string[]): readonly string[] {
   let at = 0;
   while (at < args.length && (args[at] === '--no-optional-locks' || args[at] === '-c' ? true : false))
     at += args[at] === '-c' ? 2 : 1;

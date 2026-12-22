@@ -1,8 +1,10 @@
 import { describe, it } from 'bun:test';
 import { tmpdir } from 'node:os';
 import should from 'should';
+import { type JobSubsystem, jobRouteHandlers } from '../../../../../daemon/lib/runtime/mounts/jobs.ts';
 import { JobListViewSchema, JobOutputViewSchema, JobViewSchema } from '../../../../../contract/index.ts';
 import { MemoryFiles, MemoryRuntime } from '../../../../support/daemon/job-fakes.ts';
+import { answer } from './processes-support.ts';
 import { FERRET, jsonBody, type MountHalf, mountHalf } from './support.ts';
 
 /** The real half over in-memory job files and a keeper the test controls (the test host's state is not on disk). */
@@ -121,5 +123,54 @@ describe('the job mount', () => {
     should(JobViewSchema.parse(jsonBody(byOwner)).stoppedBy).deepEqual({ by: 'owner' });
     should(JobViewSchema.parse(jsonBody(byFerret)).stoppedBy).deepEqual({ by: 'ferret', sessionId: FERRET });
     should(files.stops.size).equal(2);
+  });
+});
+
+/** What a real attachment process does is `tests/integration/daemon/jobs/job-attachments.test.ts`; here, what each route asks of the keeper. */
+describe('the job attachment routes', () => {
+  const attachments = () => {
+    const asked: unknown[][] = [];
+    const jobs = {
+      listAttachments: async (...args: unknown[]) => (asked.push(['list', ...args]), { attachments: [] }),
+      registerAttachment: async (...args: unknown[]) => (asked.push(['register', ...args]), { id: 'a1' }),
+      unregisterAttachment: async (...args: unknown[]) => void asked.push(['unregister', ...args]),
+      detachAll: async (...args: unknown[]) => (asked.push(['detach', ...args]), 2),
+    } as unknown as JobSubsystem;
+    return { asked, routes: jobRouteHandlers(jobs) };
+  };
+  const AT = '/v1/ferrets/:ferretId/job-attachments' as const;
+
+  it('should list, register, remove and detach for the ferret in the path only', async () => {
+    const { asked, routes } = attachments();
+    const listed = await answer(routes[`GET ${AT}`]);
+    const plain = await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: 7 }) });
+    await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: 8, claudeTaskId: 't1' }) });
+    const gone = await answer(routes[`DELETE ${AT}/:attachmentId`], { params: { ferretId: 's1', attachmentId: 'a1' } });
+    const one = await answer(routes[`POST ${AT}/detach`], { body: JSON.stringify({ jobId: 'say' }) });
+    await answer(routes[`POST ${AT}/detach`]);
+
+    should(listed).deepEqual({ status: 200, body: { attachments: [] } });
+    should(plain).deepEqual({ status: 200, body: { id: 'a1' } });
+    should(gone).deepEqual({ status: 200, body: { ok: true } });
+    should(one).deepEqual({ status: 200, body: { detached: 2 } });
+    should(asked).deepEqual([
+      ['list', 's1'],
+      ['register', 's1', { jobId: 'j1', pid: 7 }],
+      ['register', 's1', { jobId: 'j1', pid: 8, claudeTaskId: 't1' }],
+      ['unregister', 's1', 'a1'],
+      ['detach', 's1', 'say'],
+      ['detach', 's1', undefined],
+    ]);
+  });
+
+  it('should refuse an attachment without an id, and a body it cannot read, asking the keeper nothing', async () => {
+    const { asked, routes } = attachments();
+    const nameless = await answer(routes[`DELETE ${AT}/:attachmentId`], {
+      params: { ferretId: 's1', attachmentId: '' },
+    });
+    const wrong = await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: -1 }) });
+    should(nameless).have.properties({ status: 400, code: 'invalid_attachment' });
+    should(wrong.status).equal(400);
+    should(asked).deepEqual([]);
   });
 });
