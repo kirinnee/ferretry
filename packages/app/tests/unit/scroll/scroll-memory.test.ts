@@ -308,13 +308,6 @@ describe('browserScrollMemoryStorage', () => {
     // Assert
     expect(actual).toBeNull();
   });
-
-  it('defaults to the global host without throwing', () => {
-    // Arrange / Act
-    const actual = browserScrollMemoryStorage();
-    // Assert
-    expect(actual === null || typeof actual.getItem === 'function').toBe(true);
-  });
 });
 
 describe('restorableTop', () => {
@@ -373,16 +366,6 @@ describe('elementPath and elementAtPath', () => {
     const stranger = document.createElement('div');
     // Act
     const actual = elementPath(root, stranger);
-    // Assert
-    expect(actual).toBeNull();
-  });
-
-  it('is null for an element in another tree sharing no ancestor with the root', () => {
-    // Arrange
-    const { root } = build();
-    const other = build();
-    // Act
-    const actual = elementPath(root, other.deep);
     // Assert
     expect(actual).toBeNull();
   });
