@@ -1,6 +1,19 @@
+/**
+ * How much of the last ten seconds some task spent STALLED waiting for the machine, each 0 to 100, from Linux's pressure-stall
+ * files (`/proc/pressure/{cpu,memory,io}`). A key is ABSENT when the platform or kernel gives no such reading (macOS, no PSI, a
+ * container that hides it): that signal is off, never "zero stalled". `io` is the share ALL tasks were stalled (`full`).
+ */
+export interface MachineStalls {
+  readonly cpu?: number;
+  readonly memory?: number;
+  readonly io?: number;
+}
+
 /** Numeric machine counters without process identities or paths. */
 export interface MachinePressure {
   readonly loadPerCpu: number;
+  /** The pressure-stall readings, whole machine (every project's work on it, not only this daemon's ferrets). Absent: none read. */
+  readonly stalls?: MachineStalls;
   /** Absent when the platform supplies no supported available-memory opinion. */
   readonly freeMemoryRatio?: number;
   readonly daemonRssBytes: number;

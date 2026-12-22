@@ -10,6 +10,7 @@ import { EXIT } from '../errors.ts';
 import { judgePlugin } from '../guard.ts';
 import { workFileState } from '../plugins-file.ts';
 import { readFile, waitingSentences } from './config.ts';
+import { StartLineRowsSchema, startLineWords } from './start-line-words.ts';
 import { downLines, readSupervisor, readTunnel, supervisorJson, supervisorLines } from './daemon-supervisor.ts';
 import { MidTurnUnreadableError } from '../update/mid-turn.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
@@ -35,6 +36,15 @@ async function limitsLines(ctx: ShellContext): Promise<readonly string[]> {
     const words = [...view.lines, ...view.warnings.map(warning => `warning: ${warning}`)];
     const [first, ...rest] = words;
     return first === undefined ? [] : [`limits   ${first}`, ...rest.map(line => `         ${line}`)];
+  } catch {
+    return [];
+  }
+}
+
+/** The `start line` read: NOTHING for every reason it can fail (the block is advice, never the status's exit code). */
+async function startLineLines(ctx: ShellContext): Promise<readonly string[]> {
+  try {
+    return startLineWords(StartLineRowsSchema.parse(await ctx.client('ferrets').call('GET /v1/ferrets')));
   } catch {
     return [];
   }
@@ -128,6 +138,7 @@ export const daemonStatus: ShellVerb = async ctx => {
     lines.push(`plugins  not read: ${error instanceof Error ? error.message : String(error)}`);
   }
   lines.push(...(await limitsLines(ctx)));
+  lines.push(...(await startLineLines(ctx)));
   const { lines: supervised, remedy } = supervisorLines(supervisor, identity.binary, await readTunnel(ctx));
   io.out(`${[...lines, ...supervised].join('\n')}\n`);
   // Still exit 0: an orphan serves, which is the question a script asks. The remedy is said instead, on the error stream.

@@ -4,7 +4,7 @@ import { DaemonClient } from '../../src/client/daemon-client.ts';
 import { resetInputModalityStore } from '../../src/ui/hooks/use-input-modality.ts';
 
 /**
- * A TEST LEAVES NOTHING BEHIND. Preloaded by `bunfig.unit.toml`.
+ * A TEST LEAVES NOTHING BEHIND. Preloaded by `bunfig.unit.toml` and `bunfig.perf.toml`.
  *
  * `scripts/ci/test.sh` runs every unit file in ONE `bun test` process, and happy-dom registers once per
  * process: its `document` and its replacement globals outlive the file that asked for them. Two things

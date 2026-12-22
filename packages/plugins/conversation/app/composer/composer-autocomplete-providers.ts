@@ -624,6 +624,41 @@ const agendaCandidates = (
     ];
   });
 
+/** The projects of one machine a menu shows at once; the query narrows the rest. */
+const MAX_PROJECT_RESULTS = 20;
+
+/**
+ * `+` — the machine's projects. Row: the name, then the handle that is inserted and the folder. An archived project is hidden until its
+ * handle is typed exactly (it still links when written): a shelved project is rarely the one being pointed at.
+ */
+const projectCandidates = (
+  scope: DaemonFerretScope,
+  entries: readonly ReferenceCatalogEntry[],
+  query: string,
+): ComposerAutocompleteCandidate[] => {
+  const typed = query.toLowerCase();
+  return entries
+    .filter(entry => entry.token === typed || entry.closed !== true)
+    .flatMap(entry => {
+      const reference = tokenOf({ kind: 'project', handle: entry.token });
+      if (reference === undefined) return [];
+      return [
+        {
+          id: scopedId('project', scope, entry.token),
+          kind: 'project',
+          label: entry.label || entry.token,
+          detail: [reference, entry.detail ?? ''].filter(Boolean).join(' · '),
+          keywords: entryKeywords(entry),
+          group: 'Projects',
+          rankPriority: 1,
+          ...(entry.closed === true ? { badge: 'archived' } : {}),
+          replacement: reference,
+          append: 'space',
+        } satisfies ComposerAutocompleteCandidate,
+      ];
+    });
+};
+
 /** A project holds dozens of open tasks the owner may mean; the menu shows the best of them and the query narrows it. */
 const MAX_TASK_RESULTS = 50;
 
@@ -794,12 +829,13 @@ const snapshotTracker = (scopeKey: string) => {
 
 // ─── the reference families, projected once ───────────────────────────────────────────────────────────────────────
 
-type ReferenceFamily = ':' | typeof ASK_REFERENCE_SIGIL | '&';
+type ReferenceFamily = ':' | typeof ASK_REFERENCE_SIGIL | '&' | '+';
 
 const FAMILY_LABELS: Readonly<Record<ReferenceFamily, { readonly ladder: string; readonly direct: string }>> = {
   ':': { ladder: 'Agents', direct: ': fleet agents' },
   [ASK_REFERENCE_SIGIL]: { ladder: 'Asks', direct: `${ASK_REFERENCE_SIGIL} open asks` },
   '&': { ladder: 'Tasks', direct: '& tasks' },
+  '+': { ladder: 'Projects', direct: '+ projects' },
 };
 
 const familyResult = (
@@ -814,6 +850,13 @@ const familyResult = (
     return { candidates: agentCandidates(scope, entries), filterQuery: query, limit: MAX_AGENT_RESULTS, contextLabel };
   if (family === ASK_REFERENCE_SIGIL)
     return { candidates: agendaCandidates(scope, entries), filterQuery: query, contextLabel };
+  if (family === '+')
+    return {
+      candidates: projectCandidates(scope, entries, query),
+      filterQuery: query,
+      limit: MAX_PROJECT_RESULTS,
+      contextLabel,
+    };
   return {
     candidates: taskCandidates(scope, entries, query, includeAgentTasks),
     filterQuery: query,
@@ -952,7 +995,13 @@ export function createDirectReferenceProviders(
     initialCandidates: ({ query }) => families.initial(family, query, FAMILY_LABELS[family].direct),
     candidates: ({ query, signal }) => families.read(family, query, FAMILY_LABELS[family].direct, signal),
   });
-  return [direct(':', 'agents'), direct(ASK_REFERENCE_SIGIL, 'attention'), direct('&', 'task')];
+  return [
+    direct(':', 'agents'),
+    direct(ASK_REFERENCE_SIGIL, 'attention'),
+    direct('&', 'task'),
+    // `+` opens in every mode (`composerSuggestionsAllow`), so it is a direct provider that never waits on the ladder switch.
+    direct('+', 'project'),
+  ];
 }
 
 // ─── surfaces ─────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,7 @@
 import { StorageResumeRepository } from '../adapters/session/resume/storage-resume-repository.ts';
 import { buildInterruptedLaunches, INTERRUPTED_LAUNCH_JOB } from '../modules/interrupted-launches.ts';
+import { START_QUEUE_JOB } from '../lib/ferrets/start-queue-tick.ts';
+import type { FerretId } from '../../contract/index.ts';
 import { unsettledSessions } from '../lib/ferrets/session-document.ts';
 import type { SessionId } from '../lib/session-id.ts';
 import { buildInterruptedMoves } from '../modules/interrupted-moves.ts';
@@ -14,7 +16,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   // Only a session that may be unsettled is read (`unsettledSessions`): a launch in flight is a `starting` record or a document
   // the index says is not ended, so an ended ferret's documents are never read. (The moves pass still reads every config: a crash
   // between a move's restamp and its retarget can leave the intent beside a stopped record.)
-  const live = (): readonly SessionId[] => [...unsettledSessions(registry, sessionStore.listSessions())];
+  // A ferret waiting in the start line has no launch to interrupt: it is not failed, the line's own pass keeps it.
+  const live = (): readonly SessionId[] =>
+    [...unsettledSessions(registry, sessionStore.listSessions())].filter(
+      id => f.late.startLine?.has(id as unknown as FerretId) !== true,
+    );
   const pass = buildInterruptedLaunches({
     live,
     repository: new StorageResumeRepository(sessionStore),
@@ -43,6 +49,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   kernel.jobs.add({
     id: INTERRUPTED_LAUNCH_JOB,
     schedule: { onceAfterStart: true },
+    // The start line rebuilds itself from its files first, so a waiting ferret is known to it before this pass looks.
+    after: [START_QUEUE_JOB],
     run: async () => {
       await ready();
       await storeLoaded.catch(() => undefined);

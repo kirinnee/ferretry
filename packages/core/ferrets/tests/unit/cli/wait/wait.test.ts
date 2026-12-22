@@ -48,6 +48,19 @@ describe('what a poll decides', () => {
     expect(second.outcome).toEqual({ kind: 'keep-waiting' });
   });
 
+  test('V-wait a ferret waiting in the machine’s start line is said to be in line, not to have declared a wait', () => {
+    const queued = at({
+      state: 'starting',
+      waiting: { since: '2026-11-06T09:00:00.000Z', condition: 'waiting for memory: 2 ahead of you' },
+    } as never);
+    const first = decideWait({ ferret: queued, expired: false }, fresh);
+    expect(first.outcome).toMatchObject({
+      kind: 'keep-waiting',
+      note: 'the ferret is in line (waiting for memory: 2 ahead of you); this keeps waiting until it starts and finishes',
+    });
+    expect(decideWait({ ferret: queued, expired: false }, first.notices).outcome).toEqual({ kind: 'keep-waiting' });
+  });
+
   test('V-wait the caller’s deadline times a running ferret out', () => {
     expect(decide(at({ state: 'working' }), { expired: true })).toEqual({ kind: 'timed-out', state: 'working' });
   });

@@ -1,5 +1,6 @@
 import { reserveForLogin } from './login-owned-env.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
+import { queuedOf, queueableFor, requestOf, type StartLine } from './start-line.ts';
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
@@ -614,6 +615,8 @@ const STARTUP_EXITED = "the ferret's pane exited while its harness was still sta
 
 /** What `start.failed` says when a detached launch threw: fixed words, never the port's own error text. */
 const DETACHED_LAUNCH_FAILED = 'the launch failed after the start was answered';
+/** What a start that could not be put in the start line says: the ferret is settled stopped and nothing launched. */
+const QUEUE_UNAVAILABLE = 'the machine is full and this start could not be put in line, so it did not start';
 
 /** Tells a resume's caller what it decided; a caller's own failure there never changes the resume. */
 function tellDecided(options: ServiceResumeOptions | undefined, disposition: 'running' | 'relaunching'): void {
@@ -725,6 +728,8 @@ export class FerretsService
   private readonly builtInGuards: readonly LaunchGuard[];
   /** Where a ferret that lives on another machine is stopped and restarted (FT-24); bound by its feature, never by a port. */
   private remote: BoundRemote | undefined;
+  /** The line a start waits in while the machine holds starts (bound once by the start-queue feature; absent: starts are refused as before). */
+  private line: StartLine | undefined;
 
   constructor(
     private readonly registry: FerretRegistry,
@@ -783,6 +788,46 @@ export class FerretsService
    */
   async rosterComplete(): Promise<boolean> {
     return this.ports.wholeRoster?.() ?? true;
+  }
+
+  /** The start line this service waits starts in (`StartLine`); bound once at registration. */
+  bindStartLine(line: StartLine): void {
+    this.line = line;
+  }
+
+  /**
+   * A waiting start whose turn has come: out of the line, then through the ordinary start path with its request as it was decided
+   * when it queued. `undefined`: it was not waiting any more (stopped first). A start that cannot go on settles the ferret `stopped`
+   * (`start_failed`) like a detached one. The caller says when: this never reads the machine.
+   */
+  async releaseQueued(
+    id: FerretId,
+  ): Promise<
+    | { readonly left: NonNullable<ReturnType<StartLine['leave']>>; readonly result: Result<FerretId, StartFailure> }
+    | undefined
+  > {
+    const line = this.line;
+    if (line === undefined) return undefined;
+    const queued = await line.queued(id);
+    const left = line.leave(id);
+    if (left === undefined) return undefined;
+    let result: Result<FerretId, StartFailure>;
+    try {
+      result =
+        queued === undefined
+          ? failed('failed', 'its waiting request could not be read, so it did not start')
+          : await this.startNamed(id, queued.name, requestOf(queued), queued.origin, {
+              ferret: id,
+              released: queued.notice === undefined ? {} : { notice: queued.notice },
+              ...(queued.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
+            });
+    } catch {
+      result = failed('failed', DETACHED_LAUNCH_FAILED);
+    }
+    // A start that did not go on leaves a `starting` record with no pane: settle it as a detached start's failure is.
+    if (!result.ok) await this.finishDetached(id, Promise.resolve(result));
+    await line.finish(id);
+    return { left, result };
   }
 
   bindRemote(bind: (seat: MachineSeat) => BoundRemote): void {
@@ -968,17 +1013,20 @@ export class FerretsService
     // `by` is closed by the port's type only, and a plugin's cast is not checked by it. A start that reached
     // `start.decide` as `by: 'resume'` would be answered without Packs' limits, so any other `by` is refused here.
     if (!Object.hasOwn(START_ASKERS, request.by)) return failed('refused', START_ASKER_REFUSAL);
+    // `queue` and `released` are this service's own words: a caller's are dropped, so no plugin can skip `start.decide` with them.
+    const { queue: _queue, released: _released, ...asked } = admission;
+    admission = asked;
     if (request.machine !== undefined) return await startOnMachine(this.remote, request, origin, admission);
     if (!FerretRecordSchema.shape.harnessConversation.safeParse(request.harnessConversation).success)
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
-    const busy = machineStartRefusal(
-      origin,
-      admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined,
-      this.ports.machineHold,
-    );
-    if (busy !== undefined) return err(busy);
+    const replay = admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined;
+    const busy = machineStartRefusal(origin, replay, this.ports.machineHold);
+    // A helper an agent asked for waits in the line instead of being refused; everything else keeps today's refusal.
+    // While anyone is already waiting the new start waits behind them even with room (first come, first served).
+    const waitsFor = queueableFor(request, origin, admission, replay, this.line, this.ports.machineHold);
+    if (busy !== undefined && waitsFor === undefined) return err(busy);
     // Secure browsing is decided HERE, for every caller of `FerretsApi.start`: a helper inherits it from its parent and a project's
     // default applies, whatever the request carries; the effective value is what the record persists.
     try {
@@ -1000,7 +1048,13 @@ export class FerretsService
       if (this.registry.get(id) === undefined) await this.ports.claims?.release(named.value, id).catch(() => undefined);
     };
     try {
-      const result = await this.startNamed(id, named.value, request, origin, admission);
+      const result = await this.startNamed(
+        id,
+        named.value,
+        request,
+        origin,
+        waitsFor === undefined ? admission : { ...admission, queue: waitsFor },
+      );
       if (!result.ok) await giveBack();
       return result;
     } catch (error) {
@@ -1161,28 +1215,34 @@ export class FerretsService
       async () => {
         // A parent always makes this a helper, including when the request says lead.
         const role = request.parent !== undefined ? 'helper' : (request.role ?? 'lead');
-        const decided = await decideStart(
-          this.ports.decide.bind(this.ports),
-          {
-            ferret: id,
-            name,
-            role,
-            ...(request.parent === undefined ? {} : { parent: request.parent }),
-            ...(request.pack === undefined ? {} : { pack: request.pack }),
-            harness: harnessKey,
-            ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
-            ...(login === undefined ? {} : { login }),
-            folder: folder.value,
-            ...(bound.value?.realPath === undefined ? {} : { realFolder: bound.value.realPath }),
-            by: request.by,
-            ...(request.options?.model === undefined ? {} : { model: request.options.model }),
-            ...(request.options?.fast === undefined ? {} : { fast: request.options.fast }),
-            // A start's own compaction trigger is judged by the taker that knows the model's window; a relaunch asks none.
-            ...(request.options?.compactAt === undefined ? {} : { compactAt: request.options.compactAt }),
-            ...(request.options?.allowScratch === undefined ? {} : { allowScratch: request.options.allowScratch }),
-          },
-          request,
-        );
+        // A released start was decided when it queued (its lead's limit counted it then); asking again would count it twice.
+        const decided =
+          admission.released !== undefined
+            ? { decision: { allow: true } as HookDecision, request, notice: admission.released.notice }
+            : await decideStart(
+                this.ports.decide.bind(this.ports),
+                {
+                  ferret: id,
+                  name,
+                  role,
+                  ...(request.parent === undefined ? {} : { parent: request.parent }),
+                  ...(request.pack === undefined ? {} : { pack: request.pack }),
+                  harness: harnessKey,
+                  ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
+                  ...(login === undefined ? {} : { login }),
+                  folder: folder.value,
+                  ...(bound.value?.realPath === undefined ? {} : { realFolder: bound.value.realPath }),
+                  by: request.by,
+                  ...(request.options?.model === undefined ? {} : { model: request.options.model }),
+                  ...(request.options?.fast === undefined ? {} : { fast: request.options.fast }),
+                  // A start's own compaction trigger is judged by the taker that knows the model's window; a relaunch asks none.
+                  ...(request.options?.compactAt === undefined ? {} : { compactAt: request.options.compactAt }),
+                  ...(request.options?.allowScratch === undefined
+                    ? {}
+                    : { allowScratch: request.options.allowScratch }),
+                },
+                request,
+              );
         if (!decided.decision.allow) return refusedBy(decided.decision);
         request = decided.request;
         // A start that names a past conversation REQUIRES its transcript: staged before the first write, or refused here.
@@ -1242,7 +1302,25 @@ export class FerretsService
             recordedFailed = reject;
           });
           recorded.catch(() => undefined); // read below only when detached; otherwise the start's own result carries the failure
+          const launchHere = async (running: FerretRecord) =>
+            await this.launch(running, opening.value.prompt, running.harnessConversation, 'start', undefined, {
+              attached: opening.value.files,
+              bound: bound.value,
+              ...(request.relocated === undefined ? {} : { relocated: request.relocated }),
+              ...(admission.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
+            });
           const launched = this.serial.run(id, async () => {
+            if (admission.released !== undefined) {
+              // Its turn came: the record and its cause were written when it queued. A stop that came first settled it, and that stands.
+              const waiting = this.registry.get(id);
+              if (waiting === undefined || waiting.state !== 'starting' || waiting.handle !== undefined)
+                return failed('refused', 'it was stopped while it waited, so it did not start');
+              recordedOk();
+              // Its start begins NOW: a helper that waited past the slow-start limit is not a slow start the moment it leaves the line.
+              const beginning = { ...waiting, stateAt: this.ports.now() };
+              await this.write(beginning, waiting.state, 'started');
+              return await launchHere(beginning);
+            }
             try {
               // The cause is on disk before the ferret's record: a start with no cause is an unwanted one.
               const no = await this.ports.causes?.begin(id, 'start', startActorOf(request), `started by ${request.by}`);
@@ -1266,12 +1344,17 @@ export class FerretsService
               throw error;
             }
             recordedOk();
-            return await this.launch(record, opening.value.prompt, record.harnessConversation, 'start', undefined, {
-              attached: opening.value.files,
-              bound: bound.value,
-              ...(request.relocated === undefined ? {} : { relocated: request.relocated }),
-              ...(admission.notInWardenTree === true ? { notInWardenTree: true as const } : {}),
-            });
+            if (admission.queue !== undefined && this.line !== undefined)
+              return await this.holdInLine(
+                this.line,
+                admission.queue,
+                record,
+                request,
+                origin,
+                admission,
+                decided.notice,
+              );
+            return await launchHere(record);
           });
           if (request.detach !== true) return await launched;
           // Observe before awaiting recorded: a rejected write must not leave an unhandled launch rejection.
@@ -1285,6 +1368,34 @@ export class FerretsService
         }
       },
     );
+  }
+
+  /**
+   * The start waits: its request goes to disk and into the line, and the ferret stays recorded `starting` with no pane, showing
+   * the line's words. The answer is the same `ok(id)` a started ferret gives (`fy new` reads the words off its summary). A line that
+   * cannot take it settles the ferret failed rather than leaving a ferret nothing will ever start.
+   */
+  private async holdInLine(
+    line: StartLine,
+    waitingFor: NonNullable<StartAdmission['queue']>,
+    record: FerretRecord,
+    request: StartRequest,
+    origin: LaunchOrigin,
+    admission: StartAdmission,
+    notice: string | undefined,
+  ): Promise<Result<FerretId, StartFailure>> {
+    try {
+      await line.hold(
+        record.id,
+        queuedOf(record.name, request, origin, admission, waitingFor, this.ports.now(), notice),
+      );
+      await this.ports.history?.(record.id, 'start.queued', { waitingFor });
+      return ok(record.id);
+    } catch {
+      await line.finish(record.id);
+      await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed' }).catch(() => undefined);
+      return failed('failed', QUEUE_UNAVAILABLE);
+    }
   }
 
   /**
@@ -1355,6 +1466,8 @@ export class FerretsService
     await this.ports.ready?.();
     const record = this.registry.get(ferret);
     if (record === undefined) return;
+    // A ferret still waiting in the start line leaves it first: nothing was launched, and its request is not kept.
+    if (this.line?.cancel(ferret) !== undefined) await this.line.finish(ferret);
     // The cause is on disk BEFORE anything is stopped; a stop always happens (no cause kept: the journal says so).
     const said = reason?.trim() || DEFAULT_STOP_REASON;
     if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)

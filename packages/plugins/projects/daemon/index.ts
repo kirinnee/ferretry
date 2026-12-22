@@ -35,6 +35,7 @@ import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
 import { settingsCopyFeature } from './features/settings-copy/index.ts';
 import { projectsPort } from './projects-port.ts';
+import { projectReferenceProvider } from './lib/reference-catalog.ts';
 
 /**
  * Projects' daemon half: the registry of folders Ferretry knows by name (`state/projects/projects.json`), the three
@@ -160,6 +161,8 @@ export const implementProjects = (
             folder => machine.gitCommonDirectory(folder),
             () => machine.home(),
           ),
+          // The `+` menu of a ferret's composer (reference.catalog): the machine's projects, by handle.
+          'reference.catalog:+': projectReferenceProvider(() => registry.list()),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },

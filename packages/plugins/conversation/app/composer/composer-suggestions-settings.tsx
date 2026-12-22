@@ -44,19 +44,19 @@ interface KeysCopy {
 const KEYS_COPY = {
   ladder: {
     label: '@ ladder',
-    keys: '@ @@ @@@ @@@@ %',
+    keys: '@ @@ @@@ @@@@ % +',
     detail:
-      '@ files · @@ agents · @@@ asks · @@@@ tasks · % terminals. Typing : ! or & in normal text never pops a menu.',
+      '@ files · @@ agents · @@@ asks · @@@@ tasks · % terminals · + projects (in every mode). Typing : ! or & in normal text never pops a menu.',
   },
   symbols: {
     label: 'Symbols',
-    keys: '@ : ! & %',
-    detail: '@ files · : agents · ! asks · & tasks · % terminals. Faster once you know them.',
+    keys: '@ : ! & % +',
+    detail: '@ files · : agents · ! asks · & tasks · % terminals · + projects. Faster once you know them.',
   },
   both: {
     label: 'Both',
-    keys: '@ @@ @@@ @@@@ : ! & %',
-    detail: '@ files · @@ or : agents · @@@ or ! asks · @@@@ or & tasks · % terminals. Either way works.',
+    keys: '@ @@ @@@ @@@@ : ! & % +',
+    detail: '@ files · @@ or : agents · @@@ or ! asks · @@@@ or & tasks · % terminals · + projects. Either way works.',
   },
 } as const satisfies Record<SuggestionKeys, KeysCopy>;
 

@@ -76,6 +76,30 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   Ferrets record's times, a PR's opening and merge by the times GitHub gave the board's PR cache (`openedAt`, `mergedAt` on
   the row's `pr`). What has no time of its own — a failing check, a question waiting on you, a PR whose opening time was never
   cached — is `status` ("Right now"): a present-tense line with no time, never an event dated by another clock.
+- **Who wrote to whom** (`GET /v1/ferrets/:ferretId/pack/messages?limit=&ferretry=`, `operator`, default 200, at most 500) is the
+  Pack view's message sequence diagram: newest first, each message two names, a time and what became of it (`delivered`,
+  `waiting` to be typed, `unsure` — typed but not proven, so it may have landed — or `not-delivered`), with `total` so the app
+  can say how many a limit left out. **It never carries a message's words**, not even a masked excerpt. Sibling messages are in it:
+  a helper may write to another helper with `fy send <name>` (it cannot stop or read one), and the message is recorded at the
+  receiver like any other. It reads each member's **delivery queue** (every message, one row per sender) and then the **send
+  ledger** for rows the queue lacks (a direct send to an interactive ferret); the ledger alone would keep only the first sender
+  of a combined delivery. The pack is its whole **lineage**: ended helpers count however long ago they stopped (a helper that finished three hours ago
+  is still drawn, and what it wrote is shown under its name). A member's two stores are read once for the pack (four members at a
+  time, at most 64 members — the live ones first, the longest-ended left out and counted in `notRead` — shared by concurrent
+  viewers and kept for 30 s, as rows of id, time, sender and outcome only: no message text is ever kept), so a pack of dozens
+  costs a whole store per member, not per refresh. The senders are a
+  ferret of the pack, **You** (a person writing in a ferret's chat) and **Ferretry** (the daemon's own notices: the Warden,
+  Agenda, Board…), which are left out unless `ferretry=1` and counted in `ferretryTotal`. The answer states what it cannot see:
+  `unreadable` (a member whose store would not open), `notRead` (members past the 64) and `fromOutsideTotal` (sent to the pack by
+  a ferret the registry does not list as part of it — from outside, or archived — not drawn). It does **not** count messages from a pack member to someone outside the pack — they sit in
+  that other ferret's store, which is never opened — and a send refused at the route (a name nobody has, a ferret out of reach)
+  was never accepted, so it has no record at all. The page says both in words. The diagram (`MessagesSection` in `packages/plugins/packs/app/features/pack-messages/`, one self-contained element
+  the Pack page hosts: it owns its read, its styles (`fy-pm-*`) and its state, **closed until opened and remembered on this device**;
+  nothing is read while it is closed) has a lifeline per ferret (the lead first,
+  then helpers in tree order, then You and Ferretry), time running down, an arrow per message (dashed when it did not arrive or
+  may not have, with the outcome in words beside it), a filter by ferret and "only between these two", zoom and a scrolling
+  board, and says "Showing the newest N of M messages". In a narrow column it is a list: "A → B, 10:42" and the outcome. No
+  `fy pack messages` verb: `fy pack` is the table only, and the diagram is a page for a person.
 - Switching the machine off makes every `fy new` refuse `pack_off` at once; ferrets already running keep
   their instruction until their next launch. The sub-ferret **limits** hold either way.
 
@@ -91,7 +115,7 @@ called `fy`:
 Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Prefer them to built-in subagents for real work; do small things yourself. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
 2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
-3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read the reason, try the next. limit_reached or depth_exceeded: do it yourself.
+3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
 4. `fy wait <id>` prints its result; check it, then combine. Label sends: `--kind blocker|action|fyi` (fyi rarely).
 Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.

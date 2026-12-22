@@ -8,7 +8,7 @@ import { type Mounted, mount } from '@ferretry/app/testing';
 import { boxLabelled, choose, openBox, optionLabels, shownBy } from '../../support/app/select-box.ts';
 
 describe('WardenPage', () => {
-  it('should mount the daemon-bound overview inside one labelled scroll region', () => {
+  it('should mount the daemon-bound overview inside one labelled region that scrolls with the page, not in a box of its own', () => {
     // Arrange
     const connection = daemonConnection({
       daemonId: 'daemon-a',
@@ -24,7 +24,10 @@ describe('WardenPage', () => {
 
     // Assert
     should(html).startWith('<main aria-label="Warden"');
-    should(html).containEql('overflow-y-auto');
+    // No scroll box of its own: its parent gives it no height, so it could not scroll itself, and its overscroll rule kept a finger or wheel from the shell's scroller.
+    should(html).not.containEql('overflow-y-auto');
+    should(html).not.containEql('overscroll-contain');
+    should(html).containEql('class="relative"');
     should(html).containEql('data-surface="overview"');
     should(received).have.length(1);
     should(received[0]).equal(connection);
