@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   barText,
   clampWindow,
+  crowding,
   dragOverview,
   grabOffset,
   laneSummary,
@@ -81,6 +82,9 @@ describe('timeline chart maths', () => {
     const blocks = overviewBlocks(many, 1500);
     expect(blocks).toHaveLength(2);
     expect(blocks[1]?.striped).toBe(true);
+    // Bars with width of their own stay blocks, and one that touches a block of its look is a shade apart from it.
+    const turns = overviewBlocks([bar('a', 0, 250), bar('b', 250, 500), bar('c', 500, 750)], 1000);
+    expect(turns.map(block => block.alt)).toEqual([false, true, false]);
     expect(overviewBlocks([bar('tiny', 0, 0.0001)], 1_000_000)[0]?.width).toBe(1);
   });
 
@@ -88,9 +92,18 @@ describe('timeline chart maths', () => {
     const wide = { label: 'Tests (bun)', short: 'Tests' };
     expect(barText(wide, 0)).toBe('Tests (bun)');
     expect(barText(wide, 60)).toBe('Tests');
+    // No label is cut to two letters and an ellipsis: under the floor the bar is left empty.
+    expect(barText(wide, 40)).toBe('');
     expect(barText(wide, 20)).toBe('');
     expect(barText({ ...wide, failed: true }, 60)).toBe('✕ Tests');
     expect(barText({ ...wide, failed: true }, 14)).toBe('✕');
+  });
+
+  it('says when most bars on screen are too thin to read', () => {
+    const many = Array.from({ length: 100 }, (_, i) => bar(`b${String(i)}`, i * 10, i * 10 + 5));
+    expect(crowding(many, { from: 0, to: 1000 }, 300)).toEqual({ thin: 100, all: 100 });
+    expect(crowding(many, { from: 0, to: 100 }, 300)).toEqual({ thin: 0, all: 10 });
+    expect(crowding(many, { from: 0, to: 100 }, 0)).toEqual({ thin: 0, all: 0 });
   });
 
   it('walks bars with the arrows from the first on screen, and to the ends with Home and End', () => {

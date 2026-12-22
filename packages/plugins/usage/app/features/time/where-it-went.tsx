@@ -66,7 +66,10 @@ export function WhereItWent({
               data-striped={row.striped ? '' : undefined}
               style={{ ['--c' as string]: row.tone }}
             />
-            <span className="tm-row-name">{row.word}</span>
+            <span className="tm-row-name">
+              {row.word}
+              {row.failed > 0 ? <small className="tm-failed">✕ {row.failed} failed</small> : null}
+            </span>
             <span aria-hidden="true" className="tm-track">
               <span
                 className="tm-fill"

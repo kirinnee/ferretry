@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { TimeSpan, TimeTurn } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { formatDuration } from './format.ts';
-import { KIND_TONE, KIND_WORD, spanLabel } from './time-model.ts';
+import { KIND_TONE, KIND_WORD, spanLabel, TURN_TONE } from './time-model.ts';
 
 const FIRST = 5;
 
@@ -73,7 +73,7 @@ export function DearestTurns({
         {turns.slice(0, count).map(turn => (
           <li key={turn.n}>
             <button className="tm-item" onClick={() => onShow(turn)} type="button">
-              <span aria-hidden="true" className="tm-sw" style={{ ['--c' as string]: 'var(--viz-1)' }} />
+              <span aria-hidden="true" className="tm-sw" style={{ ['--c' as string]: TURN_TONE }} />
               <span className="tm-item-text">
                 Turn {turn.n}
                 <small>

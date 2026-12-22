@@ -149,7 +149,8 @@ export function TimePanel({ client, subject }: { readonly client: UsageClient; r
         <>
           {analysis.status === 'partial' ? (
             <p className="tm-warn" data-time-state="">
-              Partial: {analysis.note ?? 'not every part of the transcript could be read.'}
+              Only {formatDuration(analysis.wallMs)} of this ferret’s time was read, and only that is counted.{' '}
+              {analysis.note ?? ''}
             </p>
           ) : null}
           <p className="tm-say" data-time-say="">

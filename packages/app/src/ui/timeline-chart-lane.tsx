@@ -129,7 +129,8 @@ function LaneView(props: TimelineLaneViewProps) {
   return (
     <div className="fy-tl-lane" data-tl-lane={lane.key}>
       <b className="fy-tl-lane-name" title={lane.label}>
-        {lane.label}
+        <span className="fy-tl-name-long">{lane.label}</span>
+        <span className="fy-tl-name-short">{lane.short ?? lane.label}</span>
       </b>
       <div
         aria-activedescendant={cursor === undefined ? undefined : idOf(chartId, cursor.key)}

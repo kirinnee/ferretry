@@ -42,7 +42,7 @@ export interface ClockStyle {
   readonly day: boolean;
 }
 
-/** `9:58 AM`, `9:58:30 AM`, `Mon 14, 9:58 AM`. */
+/** `9:58 AM`, `9:58:30 AM`, `Sun 20 Dec, 9:58 AM`. */
 export function clockText(epochMs: number, zone: string, style: ClockStyle): string {
   const time = formatterFor(zone, {
     hour: 'numeric',
@@ -50,7 +50,9 @@ export function clockText(epochMs: number, zone: string, style: ClockStyle): str
     ...(style.seconds ? { second: '2-digit' } : {}),
   }).format(epochMs);
   if (!style.day) return time;
-  return `${formatterFor(zone, { weekday: 'short', day: 'numeric' }).format(epochMs)}, ${time}`;
+  const parts = formatterFor(zone, { weekday: 'short', day: 'numeric', month: 'short' }).formatToParts(epochMs);
+  const part = (type: string): string => parts.find(entry => entry.type === type)?.value ?? '';
+  return `${part('weekday')} ${part('day')} ${part('month')}, ${time}`;
 }
 
 /** How a window's times are written: seconds under ten minutes, the day when the ferret crossed a midnight. */

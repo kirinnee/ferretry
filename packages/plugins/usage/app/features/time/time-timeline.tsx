@@ -61,6 +61,7 @@ export function TimeTimeline({
         formatAxis={axis}
         formatSpan={isTime ? formatDuration : usdText}
         lanes={isTime ? time : cost.lanes}
+        legend={isTime}
         length={isTime ? analysis.wallMs : cost.length}
         {...(isTime ? { minSpan: MIN_SPAN_MS } : {})}
         onWindow={next => onWindow(clampWindow(next, isTime ? analysis.wallMs : cost.length, isTime ? MIN_SPAN_MS : 1))}

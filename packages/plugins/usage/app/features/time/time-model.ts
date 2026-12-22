@@ -38,6 +38,9 @@ export const KIND_TONE: Readonly<Record<TimeKind, string>> = {
   none: 'var(--pend)',
 };
 
+/** A turn is no category of cost, so it has no category colour: the parts under it carry those. */
+export const TURN_TONE = 'var(--fg-soft)';
+
 /** The four parts of what a turn cost, in the order they are listed, with the words the page shows. */
 export const COST_PARTS = [
   { key: 'cached', word: 'Context sent again (from cache)', tone: 'var(--viz-1)' },
@@ -47,6 +50,8 @@ export const COST_PARTS = [
 ] as const satisfies readonly { key: keyof TimeCostParts; word: string; tone: string }[];
 
 export interface BreakdownRow {
+  /** How many of its spans failed (a build or test that exited with an error); 0 for a part of the cost. */
+  readonly failed: number;
   readonly key: string;
   readonly word: string;
   readonly tone: string;
@@ -90,6 +95,9 @@ const withShares = (rows: readonly Omit<BreakdownRow, 'share'>[]): readonly Brea
 /** Where the time went: one row per kind (waiting and working of a kind together), largest first. A row is striped when all of it was waiting. */
 export function timeRows(analysis: TimeAnalysis): readonly BreakdownRow[] {
   const kinds = new Map<TimeKind, { ms: number; working: number }>();
+  const failures = new Map<TimeKind, number>();
+  for (const span of analysis.main)
+    if (span.failed === true) failures.set(span.kind, (failures.get(span.kind) ?? 0) + 1);
   for (const total of analysis.totals) {
     const row = kinds.get(total.kind) ?? { ms: 0, working: 0 };
     row.ms += total.ms;
@@ -104,6 +112,7 @@ export function timeRows(analysis: TimeAnalysis): readonly BreakdownRow[] {
       tone: KIND_TONE[kind],
       striped: row.working === 0,
       value: row.ms,
+      failed: failures.get(kind) ?? 0,
     }))
     .sort((a, b) => b.value - a.value);
   return withShares(rows);
@@ -116,6 +125,7 @@ export function costRows(analysis: TimeAnalysis): readonly BreakdownRow[] {
     word: part.word,
     tone: part.tone,
     striped: false,
+    failed: 0,
     value: analysis.cost.parts[part.key],
   }))
     .filter(row => row.value > 0)
@@ -252,7 +262,7 @@ function spanBar(span: TimeSpan | TimeBeside, lane: string, wall: number, clock:
   const open = 'endKnown' in span && !span.endKnown;
   const first =
     span.folded === undefined
-      ? `${label} · ${formatDuration(length)}, ${when}${span.failed === true ? ' · failed' : ''}${open ? ' · end not recorded' : ''}`
+      ? `${label} · ${formatDuration(length)}, ${when}${span.failed === true ? ' · 1 failed' : ''}${open ? ' · end not recorded' : ''}`
       : `${label} of ${KIND_WORD[span.kind]} · together ${formatDuration(length)}, ${when}`;
   const second =
     span.folded === undefined
@@ -283,7 +293,8 @@ export function timeLanes(analysis: TimeAnalysis, clock: ClockFor['at']): readon
   if (analysis.beside.length > 0)
     lanes.push({
       key: 'beside',
-      label: 'In the background',
+      label: 'In the background, not in the totals',
+      short: 'Background, not in totals',
       bars: analysis.beside.map(span => spanBar(span, 'b', analysis.wallMs, clock)),
     });
   return lanes;
@@ -323,7 +334,7 @@ export function costTimeline(analysis: TimeAnalysis, clock: ClockFor['at']): Cos
       from: at,
       to: at + price,
       label: `Turn ${String(turn.n)}`,
-      tone: 'var(--viz-1)',
+      tone: TURN_TONE,
       readout: `Turn ${String(turn.n)} · ${usdText(price)}, ${String(percent(price, total))}% of the cost\n${when}${turn.model === null ? '' : ` · ${turn.model}`}`,
       group: 'turn',
     });

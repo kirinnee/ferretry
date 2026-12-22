@@ -12,7 +12,13 @@
   color: var(--muted);
 }
 .tm-warn {
+  margin: var(--gap-md) 0 0;
   color: var(--warn);
+}
+.tm-failed {
+  display: block;
+  color: var(--err);
+  font-size: var(--text-xs);
 }
 .tm-cap {
   margin: var(--gap-sm) 0 0;
@@ -182,6 +188,20 @@
 }
 .tm-cool > * {
   width: 100%;
+}
+/* Below about 480px of PANE the ring sits above full-width rows, not beside a squeezed list. */
+@container (max-width: 479px) {
+  .tm-cool [data-donut] > div {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tm-cool [data-donut] > div > div[aria-hidden='true'] {
+    margin-inline: auto;
+  }
+  .tm-cool [data-donut] ul {
+    width: 100%;
+    min-width: 0;
+  }
 }
 @container (min-width: 560px) {
   .tm-row {

@@ -37,6 +37,8 @@ export interface TimelineBar {
 export interface TimelineLane {
   readonly key: string;
   readonly label: string;
+  /** The name where the lane's name sits above its bars on a narrow chart, when the full one is too long for the width. */
+  readonly short?: string;
   readonly bars: readonly TimelineBar[];
 }
 
@@ -153,6 +155,8 @@ export interface OverviewBlock {
   readonly width: number;
   readonly tone: string;
   readonly striped: boolean;
+  /** Drawn a shade lighter: a block of the same look as the one before it, so bars that touch stay told apart. */
+  readonly alt: boolean;
 }
 
 /**
@@ -161,24 +165,27 @@ export interface OverviewBlock {
  */
 export function overviewBlocks(bars: readonly TimelineBar[], length: number): readonly OverviewBlock[] {
   if (!(length > 0)) return [];
-  const blocks: { x: number; end: number; tone: string; striped: boolean }[] = [];
+  const blocks: { x: number; end: number; tone: string; striped: boolean; alt: boolean }[] = [];
   for (const bar of bars) {
     const x = (inside(bar.from, 0, length) / length) * 1000;
     const end = (inside(bar.to, 0, length) / length) * 1000;
     if (end <= x) continue;
     const striped = bar.striped === true;
     const last = blocks.at(-1);
-    if (last !== undefined && last.tone === bar.tone && last.striped === striped && x - last.end < 1) {
+    const same = last !== undefined && last.tone === bar.tone && last.striped === striped;
+    // Only a sliver joins its neighbour; a bar with width of its own is a block, a shade apart from the one it touches.
+    if (same && end - x < 1 && x - last.end < 1) {
       last.end = Math.max(last.end, end);
       continue;
     }
-    blocks.push({ x, end, tone: bar.tone, striped });
+    blocks.push({ x, end, tone: bar.tone, striped, alt: same && !last.alt });
   }
   return blocks.map(block => ({
     x: block.x,
     width: Math.max(1, block.end - block.x),
     tone: block.tone,
     striped: block.striped,
+    alt: block.alt,
   }));
 }
 
@@ -187,8 +194,8 @@ export const axisTicks = (window: TimelineWindow, count: number): readonly numbe
   Array.from({ length: count + 1 }, (_, index) => window.from + (windowSpan(window) * index) / count);
 
 /** Below this many pixels a bar carries no words (it keeps its ✕ when it failed and there is room for one). */
-export const MIN_LABEL_PX = 36;
-const MIN_MARK_PX = 9;
+export const MIN_LABEL_PX = 44;
+const MIN_MARK_PX = 14;
 
 /** What a bar of `px` pixels says on itself: its words, a ✕ alone, or nothing. `0` means "not measured yet": the words. */
 export function barText(bar: Pick<TimelineBar, 'label' | 'short' | 'failed'>, px: number): string {
@@ -204,6 +211,29 @@ export function stepIndex(count: number, current: number, key: string, first: nu
   if (key === 'End') return count - 1;
   if (current < 0) return inside(first, 0, count - 1);
   return inside(current + (key === 'ArrowRight' ? 1 : -1), 0, count - 1);
+}
+
+/** A bar narrower than this tells a person nothing about itself. */
+const THIN_PX = 3;
+/** The chart says "too many to read" when most of at least this many bars on screen are thin. */
+export const CROWDED_FROM = 40;
+
+/** How many of the bars in the window are too thin to carry a word or be told apart, and how many are in it. */
+export function crowding(
+  bars: readonly TimelineBar[],
+  window: TimelineWindow,
+  lanePx: number,
+): { readonly thin: number; readonly all: number } {
+  const span = windowSpan(window);
+  if (!(span > 0) || !(lanePx > 0)) return { thin: 0, all: 0 };
+  let thin = 0;
+  let all = 0;
+  for (const bar of bars) {
+    if (bar.to <= window.from || bar.from >= window.to) continue;
+    all += 1;
+    if (((bar.to - bar.from) / span) * lanePx < THIN_PX) thin += 1;
+  }
+  return { thin, all };
 }
 
 /** The window moved the least that shows `bar` whole (or as much of it as fits). */

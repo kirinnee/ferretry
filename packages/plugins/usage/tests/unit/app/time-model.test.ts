@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { formatDuration } from '../../../app/features/time/format.ts';
+import { clockText, formatDuration } from '../../../app/features/time/format.ts';
 import {
   costHeadline,
   costRows,
@@ -23,6 +23,12 @@ describe('usage#0 Time page words and numbers', () => {
     expect(formatDuration(97 * 60_000)).toBe('1 h 37 min');
     expect(formatDuration(5 * 3_600_000)).toBe('5 h');
     expect(formatDuration(119.6 * 60_000)).toBe('2 h');
+  });
+
+  it('writes the day and month in the axis of a ferret that crossed a midnight', () => {
+    const at = Date.UTC(2026, 11, 20, 17, 0);
+    expect(clockText(at, 'UTC', { seconds: false, day: true })).toBe('Sun 20 Dec, 5:00 PM');
+    expect(clockText(at, 'UTC', { seconds: true, day: false })).toBe('5:00:00 PM');
   });
 
   it('makes shares that add up to 100, with no non-zero part shown as 0%', () => {
@@ -85,6 +91,9 @@ describe('usage#0 Time page words and numbers', () => {
       'Other commands and tools',
     ]);
     expect(rows.reduce((sum, row) => sum + row.share, 0)).toBe(100);
+    // A failure is told in words in its row, never only by a colour.
+    expect(rows.find(row => row.key === 'build')?.failed).toBe(1);
+    expect(rows.filter(row => row.failed > 0)).toHaveLength(1);
     expect(rows.map(row => row.striped)).toEqual([true, true, false, false, false]);
     expect(costRows(timeAnalysis()).reduce((sum, row) => sum + row.share, 0)).toBe(100);
   });
@@ -102,11 +111,12 @@ describe('usage#0 Time page words and numbers', () => {
   it('draws background commands in their own lane only when there are some, and says an unknown end', () => {
     const base = timeAnalysis();
     const lanes = timeLanes(base, clock);
-    expect(lanes.map(lane => lane.label)).toEqual(['What it was doing', 'In the background']);
+    expect(lanes.map(lane => lane.label)).toEqual(['What it was doing', 'In the background, not in the totals']);
+    expect(lanes[1]?.short).toBe('Background, not in totals');
     expect(lanes[1]?.bars[0]?.readout).toContain('end not recorded');
     expect(timeLanes({ ...base, beside: [], besideTotal: 0 }, clock)).toHaveLength(1);
     const failed = lanes[0]?.bars.find(bar => bar.failed === true);
-    expect(failed?.readout).toContain('failed');
+    expect(failed?.readout).toContain('1 failed');
     expect(failed?.readout).not.toMatch(/bun test/);
   });
 
@@ -116,6 +126,9 @@ describe('usage#0 Time page words and numbers', () => {
     expect([length, start]).toEqual([base.cost.usdMicros, 0]);
     const [turns, parts] = lanes;
     expect(turns?.bars).toHaveLength(4);
+    // A turn is no category of cost: its colour is none of the four parts'.
+    expect(new Set(turns?.bars.map(bar => bar.tone))).toEqual(new Set(['var(--fg-soft)']));
+    expect(parts?.bars.some(bar => bar.tone === 'var(--fg-soft)')).toBe(false);
     const first = turns?.bars[0];
     const own = parts?.bars.filter(bar => bar.key.startsWith('p:1:')) ?? [];
     expect(own.reduce((sum, bar) => sum + bar.to - bar.from, 0)).toBe((first?.to ?? 0) - (first?.from ?? 0));

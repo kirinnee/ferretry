@@ -125,6 +125,27 @@ describe('TimelineChart', () => {
     await view.unmount();
   });
 
+  it('names a lane in full beside its bars and in short above them, and can leave the legend off', async () => {
+    const view = await mount(
+      <TimelineChart
+        formatAxis={String}
+        formatSpan={String}
+        lanes={[
+          { key: 'main', label: 'In the background, not in the totals', short: 'Background', bars: [bar('a', 0, 10)] },
+        ]}
+        legend={false}
+        length={1000}
+        onWindow={() => undefined}
+        title="Names"
+        window={{ from: 0, to: 1000 }}
+      />,
+    );
+    expect(view.container.querySelector('.fy-tl-name-long')?.textContent).toBe('In the background, not in the totals');
+    expect(view.container.querySelector('.fy-tl-name-short')?.textContent).toBe('Background');
+    expect(view.container.querySelector('.fy-tl-legend')).toBeNull();
+    await view.unmount();
+  });
+
   it('draws only the bars near the window, so a long ferret does not lay out what is far off screen', async () => {
     const far = [bar('near', 0, 10), bar('next', 150, 160), bar('far', 500, 510), bar('end', 990, 1000)];
     const view = await mount(

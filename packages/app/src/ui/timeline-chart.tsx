@@ -21,6 +21,8 @@ import {
   overviewBlocks,
   panWindow,
   revealBar,
+  CROWDED_FROM,
+  crowding,
   type TimelineBar,
   type TimelineLane,
   type TimelineWindow,
@@ -51,6 +53,10 @@ export interface TimelineChartProps {
   readonly minSpan?: number;
   /** Bars of every other group are dimmed. */
   readonly dimGroup?: string | null;
+  /** Say what solid, striped and ✕ mean under the chart (default); a chart that draws none of them leaves it off. */
+  readonly legend?: boolean;
+  /** The line shown when most bars on screen are too thin to read. */
+  readonly crowded?: string;
   /** What the readout says before any bar is pointed at. */
   readonly idle?: string;
   /** Asked for when the person picks a bar (tap or Enter): the chart has already zoomed to it. */
@@ -124,6 +130,8 @@ export function TimelineChart(props: TimelineChartProps) {
   const shownKey = hover ?? (focusLane === undefined ? undefined : cursor[focusLane]) ?? picked;
   const shown = shownKey === undefined ? undefined : byKey.get(shownKey);
   const whole = isWhole(window, length);
+  const crowd = useMemo(() => crowding(lanes[0]?.bars ?? [], window, lanePx), [lanes, window, lanePx]);
+  const tooMany = crowd.all >= CROWDED_FROM && crowd.thin * 2 > crowd.all;
   const span = windowSpan(window);
   const ticks = axisTicks(window, lanePx > 0 && lanePx < 420 ? 3 : 6);
 
@@ -263,6 +271,7 @@ export function TimelineChart(props: TimelineChartProps) {
           <i
             aria-hidden="true"
             className="fy-tl-block"
+            data-alt={block.alt ? '' : undefined}
             data-striped={block.striped ? '' : undefined}
             key={`${String(block.x)}:${block.tone}`}
             style={{
@@ -281,6 +290,11 @@ export function TimelineChart(props: TimelineChartProps) {
           }}
         />
       </div>
+      {tooMany ? (
+        <p className="fy-tl-hint" data-timeline-crowded="">
+          {props.crowded ?? 'Too many to read. Zoom in.'}
+        </p>
+      ) : null}
       <div className="fy-tl-axis" aria-hidden="true">
         {ticks.map((tick, index) => (
           <span
@@ -333,14 +347,16 @@ export function TimelineChart(props: TimelineChartProps) {
           ))
         )}
       </p>
-      <ul aria-label="How bars are drawn" className="fy-tl-legend">
-        {LEGEND.map(item => (
-          <li data-mark={item.mark} key={item.mark}>
-            <span aria-hidden="true" className="fy-tl-swatch" />
-            {item.word}
-          </li>
-        ))}
-      </ul>
+      {props.legend === false ? null : (
+        <ul aria-label="How bars are drawn" className="fy-tl-legend">
+          {LEGEND.map(item => (
+            <li data-mark={item.mark} key={item.mark}>
+              <span aria-hidden="true" className="fy-tl-swatch" />
+              {item.word}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

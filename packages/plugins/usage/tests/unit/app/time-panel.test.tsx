@@ -117,7 +117,10 @@ describe('usage#0 Time page (ferret.side)', () => {
     await reading.unmount();
 
     const partial = await open(() => timeAnalysis({ status: 'partial', note: 'the first 3 hours were not read' }));
-    expect(text(partial.view.container)).toContain('Partial: the first 3 hours were not read');
+    expect(text(partial.view.container)).toContain(
+      'Only 2 h 5 min of this ferret’s time was read, and only that is counted.',
+    );
+    expect(text(partial.view.container)).toContain('the first 3 hours were not read');
     expect(text(partial.view.container)).toContain('went on builds');
     await partial.view.unmount();
 
