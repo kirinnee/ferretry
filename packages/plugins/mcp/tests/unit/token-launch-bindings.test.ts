@@ -162,3 +162,45 @@ test('a failed save fences older evidence from the launches that follow it, what
   await w.service.prepared({ ...row('d', 6, 'three'), bindings: {} }, [launch('three', 14)]);
   expect([...(await w.service.committed(launch('four', 15)))]).toEqual([]);
 });
+
+const none = (attempt: string, at: number, previous: string): McpTokenBindingEvidence => ({
+  ...row(attempt, at, previous),
+  bindings: {},
+});
+
+test('two failed saves in a row: the second never lifts the first fence', async () => {
+  const w = world();
+  await w.service.prepared(row('a', 10), []);
+  w.fail(true);
+  await w.service.prepared(none('b', 12, 'one'), [launch('one', 11)]).catch(() => 0);
+  expect([...(await w.service.committed(launch('two', 13)))]).toEqual([]);
+  expect([...(await w.service.committed(launch('one', 11)))]).toEqual(Object.entries(bindings));
+  await w.service.prepared(none('c', 14, 'two'), [launch('two', 13)]).catch(() => 0);
+  expect([...(await w.service.committed(launch('two', 13)))]).toEqual([]);
+  expect([...(await w.service.committed(launch('three', 15)))]).toEqual([]);
+});
+
+test('a second failure while the same launch still runs keeps what that launch was allowed', async () => {
+  const w = world();
+  await w.service.prepared(row('a', 10), []);
+  w.fail(true);
+  await w.service.prepared(none('b', 12, 'one'), [launch('one', 11)]).catch(() => 0);
+  await w.service.prepared(none('c', 13, 'one'), [launch('one', 11)]).catch(() => 0);
+  expect([...(await w.service.committed(launch('one', 11)))]).toEqual(Object.entries(bindings));
+  expect([...(await w.service.committed(launch('two', 14)))]).toEqual([]);
+});
+
+test('a row saved between two failures answers only for the launch that ran with it, never for the one whose save failed', async () => {
+  const w = world();
+  await w.service.prepared(row('a', 10), []);
+  w.fail(true);
+  await w.service.prepared(none('b', 12, 'one'), [launch('one', 11)]).catch(() => 0);
+  w.fail(false);
+  await w.service.prepared(row('c', 14, 'two'), [launch('two', 13)]);
+  expect([...(await w.service.committed(launch('two', 13)))]).toEqual([]); // two's own save (b) had failed
+  expect([...(await w.service.committed(launch('three', 15)))]).toEqual(Object.entries(bindings));
+  w.fail(true);
+  await w.service.prepared(none('d', 16, 'three'), [launch('three', 15)]).catch(() => 0);
+  expect([...(await w.service.committed(launch('three', 15)))]).toEqual(Object.entries(bindings));
+  expect([...(await w.service.committed(launch('four', 17)))]).toEqual([]);
+});

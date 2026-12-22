@@ -26,9 +26,12 @@ export function tokenBindingsOf(parts: readonly LaunchPart[]): ReadonlyMap<strin
 export const tokenBindingSubject = (subject: McpLaunchSubject): string =>
   credentialDigest(JSON.stringify([subject.ferret, subject.harness, subject.folder]));
 
-/** A save that failed: launches other than the one that was running then may not use rows saved before it. */
+/** The newest failed save of a ferret: launches other than the one that was running then may not use rows saved before it. */
 interface FailedSave {
+  /** The launch that was running when the save failed. */
   readonly previous: string | undefined;
+  /** What that launch may still use: every row (it had no earlier fence), or only these. */
+  readonly keeps: ReadonlySet<string> | 'all';
   /** Rows saved after the failure: the only ones that may answer for a launch that followed it. */
   readonly after: ReadonlySet<string>;
 }
@@ -62,16 +65,24 @@ export class TokenLaunchBindings {
         const next = [...evidence, row];
         await this.state.write({ format: 2, evidence: next });
         const failed = this.failed.get(row.ferret);
+        const kept = (attempts: Iterable<string>): Set<string> =>
+          new Set([...attempts].filter(attempt => next.some(saved => saved.attempt === attempt)));
         if (failed !== undefined)
           this.failed.set(row.ferret, {
             previous: failed.previous,
-            after: new Set(
-              [...failed.after, row.attempt].filter(attempt => next.some(saved => saved.attempt === attempt)),
-            ),
+            keeps: failed.keeps === 'all' ? 'all' : kept(failed.keeps),
+            after: kept([...failed.after, row.attempt]),
           });
       } catch (error) {
+        // A new failure starts its own fence: its `after` is empty again, and the launch running now keeps exactly what
+        // it was allowed before (everything without an earlier fence; the same set while it is still the same launch;
+        // otherwise only the rows saved after the earlier failure).
         const failed = this.failed.get(row.ferret);
-        this.failed.set(row.ferret, { previous: row.previous, after: failed?.after ?? new Set() });
+        this.failed.set(row.ferret, {
+          previous: row.previous,
+          keeps: failed === undefined ? 'all' : failed.previous === row.previous ? failed.keeps : failed.after,
+          after: new Set(),
+        });
         throw error;
       }
     });
@@ -85,12 +96,13 @@ export class TokenLaunchBindings {
     const failed = this.failed.get(current.id);
     // A failed save fences only the launches that followed it; the launch that was running keeps its own row, and a row
     // saved after the failure answers for what came later. Order and launch identity decide this, never the clock.
-    if (
-      row === undefined ||
-      (failed !== undefined && current.launchId !== failed.previous && !failed.after.has(row.attempt))
-    )
-      return new Map();
+    if (row === undefined || (failed !== undefined && !this.allowed(failed, current, row))) return new Map();
     return new Map(Object.entries(row.bindings));
+  }
+
+  private allowed(failed: FailedSave, current: WrapperLaunch, row: McpTokenBindingEvidence): boolean {
+    if (current.launchId !== failed.previous) return failed.after.has(row.attempt);
+    return failed.keeps === 'all' || failed.keeps.has(row.attempt);
   }
 
   private answer(
