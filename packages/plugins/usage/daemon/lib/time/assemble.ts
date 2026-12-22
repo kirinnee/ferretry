@@ -11,7 +11,7 @@ import { type BesideRow, splitTotalKey, type TimeFold } from './fold.ts';
 import { foldSpans, isWaitingKind, type Span } from './spans.ts';
 
 /** How many pieces the window is cut into at most: a span narrower than one of them is folded with its neighbours. */
-export const WINDOW_PIECES = 1_500;
+const WINDOW_PIECES = 1_500;
 
 /** What Context's fold says of the same ferret: the cost, and the sentence for a read that is not whole. */
 export interface CostRead {
