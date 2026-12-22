@@ -88,11 +88,15 @@ already sends reach the screen: no command line, no path, no message text.
   says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart, the other 300 too short to mark)").
 - **Thin neighbours** (under 3 px) are folded into one frame with a count, never dropped. A tap or Enter zooms (the zoom is the Time window, so the
   finer read and the jump from Calls and Longest waits keep working), the crumbs and Escape go back, search lights the matches and says their share.
-- **Sankey** (its own section, closed to start): ferrets, kind of work, command word or tool, program. Widths are time, from `breakdown`; at most 12
-  nodes a column, the rest one "N more" that opens. Over a Pack the widths add up to _ferret time_, longer than the clock, and the page says so. On
-  a phone the LIST comes first (an indented tree, one bar a row, each row under its own ferret and kind) and the diagram, top to bottom, is one tap
-  away; the list is also what a screen reader reads. Over one ferret it says what Added up says: its worth is the Pack. The layout is our own (four fixed columns need none of
-  a general graph layout), so there is no new dependency.
+- **Sankey** (its own section, closed to start): [ferrets,] kind of work, type of command, program or tool. Widths are time, from
+  `breakdown`. Over one ferret there is no ferret column. A flow with no type to say (CI, git, Edit) passes an invisible place in the type column
+  and is one unbroken band. At most 8 nodes a column, the rest one "N more" that opens and can be closed again. Over a Pack the widths add up to
+  the time of ferrets side by side, longer than the clock, and the line over the picture says so, with what is left out. The biggest band is at
+  least 150 px thick on a desktop (the picture grows up to 640 px before a band shrinks) and labels, not nodes, move apart. Where a kind has an
+  "Other names" cell, the types and programs named beside it are "at least" (the same rule as the flame chart); the kind and the ferret stay exact.
+  Tap or focus a node or a flow and only the picked share stays lit. On a phone the LIST comes first (an indented tree, one bar a row) and the
+  diagram, top to bottom, is one tap away, with the kinds' short words over their bars and one line that says the levels. The layout is our own
+  (four fixed columns need none of a general graph layout), so there is no new dependency.
 - **Asking.** `breakdown` is requested only while Added up is chosen or a Sankey section is open (`useFoldDrawn`), never while the page is hidden.
 
 ## Gaps, said out loud
