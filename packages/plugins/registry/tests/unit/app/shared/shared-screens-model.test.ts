@@ -215,6 +215,8 @@ describe('withdrawnSummary', () => {
     expect(summary.installed[0]?.itemId).toBe('a');
     expect(summary.installed[0]?.name).not.toContain('\u202E');
     expect(summary.rest).toBe("1 more item was withdrawn by the publisher. It can't be installed.");
+    expect(withdrawnInstalledLine('standup', true)).toContain('code plugin is parked');
+    expect(withdrawnInstalledLine('standup', true)).not.toContain('keeps working');
     expect(withdrawnInstalledLine('pdf-merge')).toBe(
       "pdf-merge was withdrawn by the publisher. If you installed it, it keeps working but gets no updates; it can't be installed again.",
     );

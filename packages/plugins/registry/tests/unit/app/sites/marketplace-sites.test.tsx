@@ -6,7 +6,7 @@ import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { fakeClient } from '../support/registry-client.ts';
 import { byText, click, settle, typeInto } from '../support/dom-form.ts';
 import { deferred } from '../support/shared-screens.ts';
-import { AT, SITE_ID, site } from './support.ts';
+import { AT, SITE_ID, offersOf, site } from './support.ts';
 
 beforeEach(() => document.body.replaceChildren());
 const connection = daemonConnection({ daemonId: 'alpha' });
@@ -19,6 +19,7 @@ describe('Marketplace sites', () => {
     const pending = deferred<ReturnType<typeof site>>();
     const fake = fakeClient({
       'GET /v1/registry-sites': () => ({ sites: added ? [site()] : [] }),
+      'POST /v1/registry-sites/offers': () => offersOf(),
       'POST /v1/registry-sites': () => pending.promise,
     });
     const view = await mount(<MarketplaceSites connection={connection} createClient={fake.factory} />);
@@ -28,9 +29,16 @@ describe('Marketplace sites', () => {
     expect((q('[data-site-add]') as HTMLButtonElement).disabled).toBe(true);
     await typeInto(q('[data-site-address]'), 'https://market.example.org');
     await click(q('[data-site-add]'));
+    await settle();
+    // nothing is added until the person has read what it offers
+    expect(fake.calls[1]?.path).toBe('/v1/registry-sites/offers');
+    expect(fake.calls[1]?.body).toEqual({ address: 'https://market.example.org' });
+    expect(fake.calls).toHaveLength(2);
+    expect(q('[data-will-install-line]')?.textContent).toBe('This lists what it installs, not what it does.');
+    await click(q('[data-site-confirm]'));
     await interact(() => q('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(text()).toContain('Adding…');
-    expect(fake.calls[1]?.body).toEqual({ address: 'https://market.example.org' });
+    expect(fake.calls[2]?.body).toEqual({ address: 'https://market.example.org' });
     added = true;
     pending.resolve(site());
     await settle();
@@ -38,13 +46,65 @@ describe('Marketplace sites', () => {
     expect(text()).toContain('2 servers');
     expect(text()).toContain('read ');
     expect((q('[data-site-address]') as HTMLInputElement).value).toBe('');
-    expect(fake.calls[2]?.quiet).toBe(false);
+    expect(fake.calls[3]?.quiet).toBe(false);
+    expect(q('[data-will-install]')).toBeNull();
+    await view.unmount();
+  });
+  it('shows what the address offers before adding, and a changed address clears it', async () => {
+    const fake = fakeClient({
+      'GET /v1/registry-sites': () => ({ sites: [] }),
+      'POST /v1/registry-sites/offers': () => offersOf(),
+    });
+    const view = await mount(<MarketplaceSites connection={connection} createClient={fake.factory} />);
+    await settle();
+    await typeInto(q('[data-site-address]'), 'https://market.example.org');
+    await click(q('[data-site-add]'));
+    await settle();
+    expect(q('[data-will-install]')?.textContent).toContain('It offers 2 MCP servers.');
+    // The add fetches the site again, so the preview is a sample of today's catalog and says so.
+    expect(q('[data-will-install-note]')?.textContent).toBe(
+      'A first look at what this site lists today; it can change.',
+    );
+    expect(q('[data-will-install-item="io.example/weather"]')?.textContent).toContain('MCP server · 1.2.3');
+    expect(q('[data-will-install-more]')).toBeNull();
+    await click(q('[data-site-cancel]'));
+    expect(q('[data-will-install]')).toBeNull();
+    await click(q('[data-site-add]'));
+    await settle();
+    expect(q('[data-will-install]')).not.toBeNull();
+    await typeInto(q('[data-site-address]'), 'https://market.example.org/other');
+    expect(q('[data-will-install]')).toBeNull();
+    expect(fake.calls.filter(call => call.method === 'POST' && call.path === '/v1/registry-sites')).toHaveLength(0);
+    await view.unmount();
+  });
+  it('says when the list is only the first page, counts what is not drawn, and offers no add for a site already added', async () => {
+    const many = Array.from({ length: 25 }, (_, index) => ({ name: `io.example/s${index}`, kind: 'mcp' as const }));
+    let current = offersOf({ offers: many, total: 40, more: true });
+    const fake = fakeClient({
+      'GET /v1/registry-sites': () => ({ sites: [] }),
+      'POST /v1/registry-sites/offers': () => current,
+    });
+    const view = await mount(<MarketplaceSites connection={connection} createClient={fake.factory} />);
+    await settle();
+    await typeInto(q('[data-site-address]'), 'https://market.example.org');
+    await click(q('[data-site-add]'));
+    await settle();
+    expect(q('[data-will-install]')?.textContent).toContain('It offers at least 40 MCP servers, on its first page.');
+    expect(q('[data-will-install-more]')?.textContent).toBe('And 15 more. The first 25 are shown.');
+    await click(q('[data-site-cancel]'));
+    current = offersOf({ added: true, offers: [], total: 0 });
+    await click(q('[data-site-add]'));
+    await settle();
+    expect(q('[data-will-install]')?.textContent).toContain('It lists no servers.');
+    expect(q('[data-site-already]')?.textContent).toBe('This site is already added.');
+    expect(q('[data-site-confirm]')).toBeNull();
+    expect(q('[data-site-cancel]')?.textContent).toBe('Close');
     await view.unmount();
   });
   it('shows refusal sentences below the field, preserving the address for correction', async () => {
     const fake = fakeClient({
       'GET /v1/registry-sites': () => ({ sites: [] }),
-      'POST /v1/registry-sites': () => {
+      'POST /v1/registry-sites/offers': () => {
         throw new DaemonCallError(422, 'site_refused', 'Use a public HTTPS address.');
       },
     });

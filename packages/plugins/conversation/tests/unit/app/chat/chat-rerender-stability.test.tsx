@@ -21,7 +21,9 @@ import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts
 import { chatReferenceSurface } from '../../../../app/chat/reference-surface.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fyRenderFences } from '../../../../app/render/fences.tsx';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
+import { timedRow } from '../../../support/chat-log-rows.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { inProcessReader, withDurianReader } from '../../../support/durian-reader.tsx';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
@@ -112,12 +114,14 @@ afterEach(async () => {
 const htmlFrame = (view: Mounted): Element =>
   must(view.container.querySelector('iframe[data-fy-render-frame="html"]'), 'the interactive frame');
 
-/** One log record per line, continuation lines indented the way the daemon writes them. */
-const record = (clock: string, role: 'user' | 'assistant', lines: readonly string[]): string =>
-  [`[${clock}] ${role}/message: ${lines[0] ?? ''}`, ...lines.slice(1).map(line => `    ${line}`)].join('\n');
-
-const clockAt = (second: number): string =>
-  `10:${String(Math.floor(second / 60)).padStart(2, '0')}:${String(second % 60).padStart(2, '0')}`;
+/** Current log identities survive a sliding sync window. */
+const at = (second: number): number => NOW + second * 1000;
+const record = (second: number, role: 'user' | 'assistant', lines: readonly string[]): ChatLogRow =>
+  timedRow(second, role === 'user' ? 'user' : 'assistant-text', lines.join('\n'), at(second));
+const call = (second: number, name: string): ChatLogRow =>
+  timedRow(second, 'tool-call', JSON.stringify({ path: 'a.ts' }), at(second), { tool: { id: `call:${second}`, name } });
+const result = (second: number, callSecond: number): ChatLogRow =>
+  timedRow(second, 'tool-result', 'contents', at(second), { tool: { id: `call:${callSecond}`, name: 'Read' } });
 
 describe('Markdown keeps what it drew across a re-render', () => {
   test('an interactive html block keeps its frame when its message re-renders five times', async () => {
@@ -158,19 +162,19 @@ describe('Markdown keeps what it drew across a re-render', () => {
 
 describe('the transcript keeps a settled reply mounted as new messages arrive', () => {
   /** The daemon's view of a long session: the newest `size` records of `total`, as `logs()` returns them. */
-  const window = (total: number, size: number): string => {
-    const records: string[] = [];
+  const window = (total: number, size: number): ChatLogRow[] => {
+    const records: ChatLogRow[] = [];
     for (let second = 0; second < total; second++) {
-      if (second === 15) records.push(record(clockAt(second), 'assistant', ['Here is the agenda:', '', ...HTML_BLOCK]));
-      else records.push(record(clockAt(second), second % 2 === 0 ? 'user' : 'assistant', [`message ${second}`]));
+      if (second === 15) records.push(record(second, 'assistant', ['Here is the agenda:', '', ...HTML_BLOCK]));
+      else records.push(record(second, second % 2 === 0 ? 'user' : 'assistant', [`message ${second}`]));
     }
-    return records.slice(Math.max(0, total - size)).join('\n');
+    return records.slice(Math.max(0, total - size));
   };
 
   test('settled rows keep their ids when the window slides', () => {
     // Arrange — a full window, then the same session after three more events pushed three out.
-    const before = transcriptEntriesFromLog(window(20, 12), NOW);
-    const after = transcriptEntriesFromLog(window(23, 12), NOW);
+    const before = conversationEntries(window(20, 12));
+    const after = conversationEntries(window(23, 12));
 
     // Assert — every row still on screen is the same row.
     const kept = new Set(after.map(entry => entry.id));
@@ -181,7 +185,7 @@ describe('the transcript keeps a settled reply mounted as new messages arrive', 
 
   test('an interactive block keeps its frame through eight new messages in a sliding window', async () => {
     // Arrange
-    const entriesAt = (total: number) => transcriptEntriesFromLog(window(total, 10), NOW);
+    const entriesAt = (total: number) => conversationEntries(window(total, 10));
     const view = await mountTracked(inChat(entriesAt(16)));
     const frame = htmlFrame(view);
 
@@ -195,12 +199,9 @@ describe('the transcript keeps a settled reply mounted as new messages arrive', 
 
   test('a tool group the reader opened stays open as the run grows', async () => {
     // Arrange — a run of two calls, then the same run with a third written after them.
-    const call = (clock: string, name: string) => `[${clock}] assistant/tool-call: ${name}({"path":"a.ts"})`;
-    const first = [record('10:00:00', 'user', ['go']), call('10:00:01', 'Read'), call('10:00:02', 'Grep')].join('\n');
-    const grown = [first, call('10:00:03', 'Edit')].join('\n');
-    const view = await mountTracked(
-      <Transcript daemonId="d" entries={transcriptEntriesFromLog(first, NOW)} sessionId="s" />,
-    );
+    const first = [record(0, 'user', ['go']), call(1, 'Read'), call(2, 'Grep')];
+    const grown = [...first, call(3, 'Edit')];
+    const view = await mountTracked(<Transcript daemonId="d" entries={conversationEntries(first)} sessionId="s" />);
     const toggle = must(
       view.container.querySelector<HTMLButtonElement>('[data-transcript-kind="tool"] .kt-chrome > button'),
       'the tool group toggle',
@@ -211,7 +212,7 @@ describe('the transcript keeps a settled reply mounted as new messages arrive', 
     expect(opened()).toBe(1);
 
     // Act
-    await view.render(<Transcript daemonId="d" entries={transcriptEntriesFromLog(grown, NOW)} sessionId="s" />);
+    await view.render(<Transcript daemonId="d" entries={conversationEntries(grown)} sessionId="s" />);
 
     // Assert — the same toggle, still open.
     const after = must(
@@ -226,17 +227,10 @@ describe('the transcript keeps a settled reply mounted as new messages arrive', 
 describe('a fold the reader opened stays open when its row is redrawn in a new state', () => {
   test('a lone tool line stays open as the run it starts becomes a group', async () => {
     // Arrange — one finished call and one still running: the finished one is drawn as a bare line.
-    const call = (clock: string, name: string) => `[${clock}] assistant/tool-call: ${name}({"path":"a.ts"})`;
-    const result = (clock: string) => `[${clock}] tool/tool-result: contents`;
-    const running = [
-      record('10:00:00', 'user', ['go']),
-      call('10:00:01', 'Read'),
-      result('10:00:02'),
-      call('10:00:03', 'Edit'),
-    ].join('\n');
-    const finished = [running, result('10:00:04')].join('\n');
+    const running = [record(0, 'user', ['go']), call(1, 'Read'), result(2, 1), call(3, 'Edit')];
+    const finished = [...running, result(4, 3)];
     const view = await mountTracked(
-      <Transcript busy daemonId="d" entries={transcriptEntriesFromLog(running, NOW)} sessionId="s" />,
+      <Transcript busy daemonId="d" entries={conversationEntries(running)} sessionId="s" />,
     );
     const line = must(
       view.container.querySelector<HTMLButtonElement>('[data-transcript-kind="tool"] .kt-chrome > button'),
@@ -247,7 +241,7 @@ describe('a fold the reader opened stays open when its row is redrawn in a new s
     expect(bodies()).toBe(1);
 
     // Act — the second call finishes: the run is now a group of two.
-    await view.render(<Transcript busy daemonId="d" entries={transcriptEntriesFromLog(finished, NOW)} sessionId="s" />);
+    await view.render(<Transcript busy daemonId="d" entries={conversationEntries(finished)} sessionId="s" />);
 
     // Assert — the group is open and the call the reader opened is still open inside it.
     expect(view.container.querySelector('[data-transcript-kind="tool"] .kt-chrome > button')?.textContent).toContain(

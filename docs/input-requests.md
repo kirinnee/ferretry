@@ -136,12 +136,18 @@ The dialog is one call site (`requests-host.tsx`); the full-screen variant is a 
   `save` (`{ entry, label }`, typed values only). A one-field input sends **exactly one of** `padded`
   or `entry` (a saved login's handle). An input of several sends `fields` (`[{ field, padded }]`, each
   value padded on its own) and may add `entry` for the fields it did not type.
+  A [secure copy saved onto an account](secure-copy.md#onto-an-account) raises no input request: the owner answers an
+  Accounts ask instead (Save or Decline), and no value travels in either direction.
   A paste of a [secure copy](secure-copy.md) sends `sealed: true` and no value: the daemon pastes the copy the
   request names. Into the secret store the request names the secret, its scope ("on this machine", "in project shop", "for this
   ferret only": a machine save says so too, whether the ferret asked for it or it was the default; the approval reads
   **Save secret**, or **Replace secret** when the value is replaced), the host the copy came from and its length, and is amber "replaces the value the
   secret holds now" only when the SCOPED key already holds one. The observed facts carry `scope` and `scopeId`, and a
   change of either since the owner was asked refuses the write as `target_changed`.
+  The approval's **name** box and **Machine / Project / This ferret** choice edit where it is saved: the deliver body adds
+  `place: { name?, scope? }` beside `sealed` (only those, never an id); a changed place only ADDS (a name that holds a value
+  there refuses the save, nothing written) and its action reads **Save secret**. A **Limit** row says what the new secret may be
+  sent to: the page the copy came from, "No host limit" for a command copy, or "its host limits stay" when a value is replaced.
 - **`InputAgentViewSchema`**: what the agent learns: state, whether Enter was pressed, `source`
   (`typed` or `saved`) and a redacted screen. **Never** the value, its length or a saved login's
   name.
@@ -1927,7 +1933,7 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   A grant the owner already gave does not outlive a later `never`.
 - **Use automatically is the account's ONE page rule, approved with ONE passkey; turning it down never asks one (W1-12).**
   `POST /v1/accounts/:id/switch/stage` has the daemon build the rule from the account (nothing is ticked by the caller): its username
-  and password, its code only when Ferretry already makes that account's codes, every ferret, and **no fixed end** (signed for ten years
+  and password, its code **only when the owner chose "codes made here" in the stage's body (`{ codes: true }`) and a code seed exists** (`409 no-seed` otherwise), every ferret, and **no fixed end** (signed for ten years
   because the schema needs a bound; it pauses at 60 days unused instead). It needs the account's ONE password sign-in on a web page
   (none or several: refused; one through another account is that account's own switch). **It needs no hand sign-ins** (W1-12c): the
   rule pins no form, and the first automatic fill of each form asks once, on a picture (below). Then the ordinary bind and commit take it: ONE `approve-sign-in-rule` passkey bound to the
@@ -1938,6 +1944,14 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   (`409 switch_is_never`). Turning Ask first or Never on **ends the account's page rule first, in one write, and writes nothing if that
   fails** (a repeat of the same value still ends a paused rule left behind); the machine's admin token may do it, since it only narrows. A terminal rule (sudo, su, doas) is no switch's: it keeps its
   own 7-day cap and its own rows, untouched.
+- **Codes made here (W1-19; owner ruling 17 Dec: "two factors become one").** It is a part of the staged rule, not a second setting: the
+  code factor is in the signed bytes the ONE `approve-sign-in-rule` passkey covers, so adding it is never a separate passkey act, and
+  nothing about it is stored in `accounts.yaml` (a hand edit can add nothing; the rule alone says). Turning it off is a narrowing with
+  no passkey (`DELETE /v1/accounts/:id/switch/codes`, which drops the code from the rule in force); adding it back is a new stage with the
+  choice made, or turn Use automatically off and on. `GET /v1/accounts/switches` answers `codes` from the rule. The app draws it as a
+  checkbox under the list (only beside a seed), the 2FA list says "Seed sealed on this machine" on every key whose codes Ferretry
+  makes (up to 8 keys), and the account's page shows the red line **"Codes are made here: one factor."** whenever the machine holds the
+  password AND a code seed (`codesAreMadeHere`), whatever the switch says. Saving a seed is unchanged: a fresh passkey each time.
 - **What the switch reads.** The owner's `never` wins over everything; an owner's `ask-first` entry wins over a rule (a file edited by
   hand fails closed); **`auto` is read only from an active, unpaused rule that is the switch's own** (signed for the switch's lifetime): a
   bare `auto` entry with no rule (the upgrade, or a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs

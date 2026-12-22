@@ -107,6 +107,21 @@ describe('a launch in a checkout that configured projects still claim', () => {
     expect((refusal as Error).message).toContain('Git identity');
   });
 
+  test('the source is REQUIRED, so the launch collector stops the launch with that sentence instead of dropping it', async () => {
+    // The collector (core ferrets `collectLaunchParts`, tested in launch-parts-required.test.ts) drops an OPTIONAL source's refusal and
+    // stops the launch on a REQUIRED one. A Package may not import another's internals, so what is pinned here is that this source is
+    // required and that its refusal is a LaunchRefusal carrying the sentence the collector hands the owner.
+    const one = child('Alpha', `${HOME}/aa`, { repos: [{ path: 'x', commonDirectories: [COMMON] }] });
+    const two = child('Beta', `${HOME}/bb`, { repos: [{ path: 'y', commonDirectories: [COMMON] }] });
+    const registered = source([one, two]);
+    expect(registered.required).toBe(true);
+    const refusal = await registered.parts(spec).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(LaunchRefusal);
+    expect((refusal as Error).message).toContain('“Alpha” and “Beta”');
+    // A checkout nobody claims is nothing to add: it launches, and an ordinary empty answer is not a refusal.
+    expect(await source([child('far', '/srv/far', { repos: [{ path: 'zz' }] })]).parts(spec)).toEqual([]);
+  });
+
   test('the home scan no longer hides the child’s checkout: it starts as the child project’s account', async () => {
     const parts = await source([home(), child()]).parts(spec);
     expect(parts).toHaveLength(1);

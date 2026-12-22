@@ -86,6 +86,7 @@ export const OWNER_ONLY_SUMMARY_KEYS: readonly string[] = [
   'extras',
   'recoveryCodes',
   'note',
+  'history',
   'tags',
   'favourite',
   'archived',

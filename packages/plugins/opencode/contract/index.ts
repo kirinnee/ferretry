@@ -30,3 +30,6 @@ export const OPENCODE_SESSIONS = defineState({
   format: 1,
   schema: z.strictObject({ format: z.literal(1), session: z.string().regex(/^ses_[A-Za-z0-9_-]{1,160}$/u) }),
 });
+
+/** The `format` of OpenCode's tail file: its database, read by the Tail host (the ferret's session of it), never a transcript. */
+export const OPENCODE_TAIL_FORMAT = 'opencode-db';

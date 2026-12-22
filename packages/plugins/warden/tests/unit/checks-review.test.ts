@@ -206,7 +206,7 @@ test.each(['compaction', 'hold'] as const)(
       },
       'f',
       'stop',
-      { at: iso(NOW - 1000), launch: 'L1', phase: 'pressed' },
+      { episode: iso(NOW - 1000), at: iso(NOW - 1000), launch: 'L1', phase: 'pressed' },
     );
     expect(reason).toBe(kind === 'compaction' ? 'it is compacting its conversation' : 'owner took it');
   },
@@ -217,6 +217,17 @@ test('compaction beginning after confirmed Escape queues the parent resume words
     state: WardenRuntimeState = {},
     words = 0;
   const ladder = new WardenStuckLadder({
+    stopBaseline: async () => ({ count: 0, last: 'null' }),
+    monotonicMs: () => NOW,
+    present: async () => true,
+    stop: async () => true,
+    startCheck: async () => {
+      throw Error('unexpected restart');
+    },
+    stopped: async () => ({ state: 'unknown' }),
+    start: async () => {
+      throw Error('unexpected resume');
+    },
     remedies: {
       interrupt: async () => {
         compacting = true;
@@ -245,7 +256,7 @@ test('compaction beginning after confirmed Escape queues the parent resume words
         episode,
       ),
     launch: async () => 'L1',
-    ended: async () => 'live',
+
     lead: async () => 'lead',
     journal: { record: () => {} },
     nowMs: () => NOW,
@@ -254,7 +265,7 @@ test('compaction beginning after confirmed Escape queues the parent resume words
     state = next;
   });
   expect(words).toBe(1);
-  expect(pass.state.interrupted?.f?.messaged).toBe('delivered');
+  expect(pass.state.recoveryEpisodes?.f?.messaged).toBe('delivered');
   expect(pass.acts.map(a => a.action)).toEqual(['interrupt']);
 });
 test('a starting look retains the launch mark; a one-minute setting cannot nudge before three minutes', async () => {

@@ -1,5 +1,5 @@
 import type { FerretId, FerretPrompt, FerretsApi } from '@ferretry/core-ferrets/contract';
-import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
+import { workLaneCategory } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { DoneCheckPorts, DoneFerret, DoneTask, WardenFocusTask, WardenSessionView } from './lib/index.ts';
 import { instantMs } from './lib/time.ts';
@@ -10,7 +10,7 @@ import { readSends } from './stuck-ports.ts';
 export interface DoneFactsDeps {
   readonly ferrets: Pick<FerretsApi, 'get' | 'prompt' | 'handle'>;
   readonly conversation: Pick<ConversationApi, 'queue' | 'sends' | 'passiveRead'>;
-  /** The ferret's focus task with its lanes; `undefined` when Board is off, it has none or it could not be read. */
+  /** The ferret's focus task; `undefined` when Board is off, it has none or it could not be read. */
   focusTask(sessionId: string): Promise<WardenFocusTask | undefined>;
   /** Why a person's hands are on it, or `undefined` (the stuck ladder's own check: a check that cannot be made answers a reason). */
   held(sessionId: string): Promise<string | undefined>;
@@ -36,26 +36,18 @@ export function liveHelpersOf(id: string, fleet: readonly WardenSessionView[]): 
 }
 
 /**
- * The task as the rule reads it. Board's view carries no `facts`, and a history window holds the structural events beside the
- * newest few; so "sent back" is folded from the window with Board's own `applyEvent`, and only when the window opens at the
- * task's `created` event. A window that does not, or a lane the board has no name for, is an incomplete reading: it refuses.
+ * The task as the rule reads it: its lane's category and its PRs.
  */
 export function doneTaskOf(focus: WardenFocusTask): DoneTask {
-  const { task, laneSet } = focus;
-  const category = laneSet?.lanes.find(lane => lane.id === task.laneId)?.category;
-  const opensAtCreation = task.history[0]?.type === 'created';
-  const sentBack = instantMs(task.history.reduce(applyEvent, NO_FACTS).sentBackAt ?? undefined);
+  const { task } = focus;
   return {
     id: task.id,
-    category,
+    category: workLaneCategory(task.lane),
     prs: task.links.prs.map(pr => ({
       number: pr.number,
       state: pr.state,
       mergedAtMs: instantMs(pr.mergedAt ?? undefined),
     })),
-    sentBackAtMs: sentBack,
-    docLinked: task.links.docs.length > 0,
-    complete: category !== undefined && opensAtCreation,
   };
 }
 
@@ -148,7 +140,6 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       handle,
       state: found.state,
       mode: found.mode ?? 'interactive',
-      reviewer: found.purpose === 'review',
       waiting: found.waiting !== undefined,
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,

@@ -8,6 +8,9 @@
  * that half); `CODEX_QUEUED_LOG` is what the reader's `renderTranscript` makes of them (the Conversation test proves
  * that half), and the chat reads that text. Kept as plain data so a browser scene can import it.
  */
+import { logRow } from './chat-log-rows.ts';
+import { InstantSchema } from '@ferretry/std';
+
 const TORREY_BANNER =
   '[message · action from ferret torrey (session mvtorre1-a41c8b02) — not from the owner] To reply: fy send torrey "<reply>"\n';
 
@@ -26,6 +29,12 @@ export const CODEX_QUEUED_EVENTS = [
   { ...metadata(30), role: 'user' as const, kind: 'message' as const, text: OWNER_BODY },
   { ...metadata(35), role: 'assistant' as const, kind: 'message' as const, text: 'Landing it as soon as CI is green.' },
 ];
+
+export const CODEX_QUEUED_ROWS = CODEX_QUEUED_EVENTS.map((event, index) =>
+  logRow(index + 1, event.role === 'user' ? 'user' : 'assistant-text', event.text, {
+    at: InstantSchema.parse(event.timestamp),
+  }),
+);
 
 export const CODEX_QUEUED_LOG = [
   `[10:00:00] user/message: ${TORREY_BANNER.trimEnd()}`,

@@ -75,10 +75,14 @@ beforeAll(async () => {
   };
   surfaces = generated.generated.surfaces;
   appVersion = generated.generated.appVersion;
-  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, { version: appVersion, seed: seedFerret });
+  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, {
+    version: appVersion,
+    seed: seedFerret,
+    tailHost: true,
+  });
   // The passkey unlock is the device's step-up, not what this file tests: the owner turns it off at the machine.
   await turnUnlockOffAtTheMachine(daemon);
-  session = await openApp(daemon, { surfaces, appVersion }, { grants: 'full' });
+  session = await openApp(daemon, { surfaces, appVersion }, { grants: 'full', sync: true });
   await session.ready();
 }, 60_000);
 
@@ -131,10 +135,19 @@ describe('a ferret page, in the built app, against the daemon that serves it', (
       // The page is drawn: the messages, the composer.
       expect(page.querySelector('[data-chat-messages]')).not.toBeNull();
       expect(page.querySelector('[data-session-input]')).not.toBeNull();
-      // This seeded ferret has no transcript, and the page says exactly that (an honest state, not a read failure).
-      expect(page.querySelector('[data-session-error]')?.textContent ?? '').toContain(
-        `session ${FERRET} has no transcript this daemon can prove is its own`,
+      // This seeded ferret has no conversation yet. With Device Sync as production builds it, the chat reads the machine's log, finds
+      // it empty and settles with nothing to say (no issue line): a read failure would stay drawn, so the page is given time to settle.
+      const issue = (): string => page.querySelector('[data-session-error]')?.textContent ?? '';
+      // Settled is the history marker reading "start" (the real empty log answered), never merely an empty issue line seen early.
+      const history = (): string | null => page.querySelector('[data-history]')?.getAttribute('data-history') ?? null;
+      await until(
+        () => history() === 'start',
+        'the chat to reach the beginning of the conversation',
+        () => `${said()} :: ${issue()}`,
       );
+      expect(issue()).toBe('');
+      expect(page.querySelector('[data-chat-messages]')).not.toBeNull();
+      expect(page.querySelector('[data-session-input]')).not.toBeNull();
     } finally {
       await view.unmount();
     }

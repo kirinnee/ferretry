@@ -18,7 +18,7 @@ import type { DaemonUsageStore } from './lib/usage-store.ts';
 import { type InsightsView, type UsageClient, useDaemonConnection } from './shell.ts';
 import { InsightsFrame } from './shell/insights-frame.tsx';
 import { ComposerQuota } from './shell/composer-quota.tsx';
-import { QuotaReadout } from './shell/quota-readout.tsx';
+import { QuotaReadout, quotaChip } from './shell/quota-readout.tsx';
 import { FerretUsageInfoPanel } from './shell/info-usage.tsx';
 import { SpendTodayPanel } from './shell/spend-today.tsx';
 
@@ -55,11 +55,24 @@ export function FerretInsightsPanel({ client, subject }: { readonly client: Usag
  * carry draws nothing, never the account nearest its limit and never a confident 0% (unknown is not zero, and a
  * "quota —" on every API-key row would be noise).
  */
-export function QuotaPanel({ store, login }: { readonly store: DaemonUsageStore; readonly login?: string }) {
+export function QuotaPanel({
+  store,
+  login,
+  minPercent,
+}: {
+  readonly store: DaemonUsageStore;
+  readonly login?: string;
+  /** Draw nothing while both windows are under this percent (a row that only wants a chip when it matters). */
+  readonly minPercent?: number;
+}) {
   const connection = useDaemonConnection();
   useUsage(store, connection);
   const quota =
     login === undefined ? null : store.quotaFor(connection.daemonId, { state: {}, config: { agent: login } });
+  if (minPercent !== undefined) {
+    const chip = quotaChip(quota, minPercent);
+    return chip === null ? null : createElement(QuotaReadout, { quota: chip, className: 'text-meta' });
+  }
   return createElement(QuotaReadout, { quota, className: 'text-meta' });
 }
 

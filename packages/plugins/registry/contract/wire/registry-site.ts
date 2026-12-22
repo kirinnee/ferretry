@@ -9,6 +9,15 @@ import { HIDDEN_IN_LINE, SharedRegistryIdSchema } from './shared-registry.ts';
 
 export const REGISTRY_SITES_PATH = '/v1/registry-sites' as const;
 export const REGISTRY_SITE_PREVIEW_PATH = '/v1/registry-site/preview' as const;
+/** `POST`: what a site would offer, read once before it is added (RG-15). Writes nothing and keeps nothing. */
+export const REGISTRY_SITE_OFFERS_PATH = '/v1/registry-sites/offers' as const;
+
+/** The honest line under every will-install list: what is listed is what lands on this machine, not what it does there. */
+export const WILL_INSTALL_LINE = 'This lists what it installs, not what it does.';
+/** Said over a site's list: adding it reads the site again, so what was shown is a sample, not the catalog added. */
+export const SITE_OFFERS_NOTE = 'A first look at what this site lists today; it can change.';
+/** The most offers one will-install list names; the rest are counted. */
+export const SITE_OFFERS_SHOWN = 25;
 
 /** Most sites one machine reads. Adding one past it is refused `sites_full`. */
 export const REGISTRY_SITES_MAX = 16;
@@ -52,6 +61,34 @@ export const RegistrySitesAnswerSchema = z.strictObject({
   sites: z.array(RegistrySiteSchema).max(REGISTRY_SITES_MAX),
 });
 export type RegistrySitesAnswer = z.infer<typeof RegistrySitesAnswerSchema>;
+
+/** One item a site offers, as a person reads it. Everything is the site's own text, shown and never run. */
+export const SiteOfferSchema = z.strictObject({
+  name: z
+    .string()
+    .min(1)
+    .max(200)
+    .refine(text => !HIDDEN_IN_LINE.test(text), 'one plain line'),
+  kind: z.literal('mcp'),
+  version: z.string().min(1).max(64).optional(),
+});
+export type SiteOffer = z.infer<typeof SiteOfferSchema>;
+
+/**
+ * `POST /v1/registry-sites/offers`: the will-install list for an address, from the first page only. `total` counts the
+ * usable servers on that page and `more` says another page exists, so the list never claims to be the whole site.
+ */
+export const SiteOffersSchema = z.strictObject({
+  id: SiteListIdSchema,
+  name: z.string().min(1).max(80),
+  address: z.string().min(1).max(REGISTRY_SITE_ADDRESS_MAX),
+  /** Already one of this machine's sites: adding it again is refused. */
+  added: z.boolean(),
+  offers: z.array(SiteOfferSchema).max(SITE_OFFERS_SHOWN),
+  total: z.number().int().nonnegative(),
+  more: z.boolean(),
+});
+export type SiteOffers = z.infer<typeof SiteOffersSchema>;
 
 // ── making a site ────────────────────────────────────────────────────────────────────────────────
 

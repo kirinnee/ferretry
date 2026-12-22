@@ -1,5 +1,5 @@
 import { AUDIT_KINDS, cap } from '@ferretry/core-gate/contract';
-import { FerretsPort, LaunchParts, StartDecide } from '@ferretry/core-ferrets/contract';
+import { ACTIONS_ROW_SLOT, FerretsPort, LaunchParts, StartDecide } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   CONVERSATION_MODES_SLOT,
@@ -129,6 +129,14 @@ export default definePlugin({
         audit: { skip: 'a read of a lead’s pack table' },
         guard: 'secrets',
       }),
+      route('GET /v1/ferrets/:ferretId/pack/events', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: packUse,
+        noStore: true,
+        audit: { skip: 'a read of a lead’s pack state changes' },
+        guard: { none: 'ferret names, state words and PR numbers only; no ferret text' },
+      }),
       route('PATCH /v1/ferrets/:ferretId/pack', {
         minimum: 'operator',
         caller: 'person',
@@ -215,6 +223,10 @@ export default definePlugin({
     // A parent's view of the helpers it started, beside the ferret.
     panels: [
       panel('ferret.side', { id: 'helpers', order: 40 }),
+      // The Pack view: one ferret's pack as a tree. It is in no default layout: it opens from "+" and the ferret menu.
+      panel('ferret.side', { id: 'pack', order: 41 }),
+      // "Open Pack" in a ferret's menu (Ferrets' `ferrets.actions-row` slot).
+      panel(ACTIONS_ROW_SLOT, { id: 'pack-row', order: 35 }),
       // The Pack mode switch for one ferret, in its Modes menu with Agenda mode and the other modes.
       panel(CONVERSATION_MODES_SLOT, { id: 'pack-mode', order: 65 }),
       // The Pack card, beside a transcript row that holds a Pack command (Conversation's `conversation.row` slot).

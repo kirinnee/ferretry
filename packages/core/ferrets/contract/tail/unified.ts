@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import type { TailRecordKind, TailTool } from './feed.ts';
+import type { RecordFields } from './record-fields.ts';
 
 /**
  * The Unified Conversation (CORE-31, widened by FT-0): one record shape no matter which harness wrote the transcript.
@@ -10,18 +11,7 @@ import type { TailRecordKind, TailTool } from './feed.ts';
 /** Which kind of input a record was read from. The same words as `SourceInput['source']` (translator.ts). */
 export type RecordSourceKind = 'transcript' | 'pane' | 'protocol';
 
-/**
- * Where a record's own bytes live, so a body the tail kept short can be read in full on demand. Offsets are the
- * harness's own (a transcript byte offset, a protocol event count); `file` names the source file for a transcript.
- */
-export interface RecordSource {
-  readonly via: RecordSourceKind;
-  readonly file?: string;
-  readonly offset?: number;
-  readonly length?: number;
-}
-
-export interface UnifiedRecord {
+export interface UnifiedRecord extends RecordFields {
   /**
    * Stable per record: the harness's own id when it has one (a Claude uuid, a Codex item id, an ACP tool call id), else
    * derived from the source's own position (a transcript line). Never from arrival order: the same thing seen twice
@@ -37,8 +27,6 @@ export interface UnifiedRecord {
   readonly turnId?: string;
   /** Every kind of input that has shown this record so far; a later sighting adds to it and never adds a row. */
   readonly seenVia?: readonly RecordSourceKind[];
-  /** Set when `text` is a shortened body: where the whole of it can be read. */
-  readonly source?: RecordSource;
 }
 
 /**

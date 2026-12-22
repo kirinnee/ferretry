@@ -3,7 +3,8 @@ import should from 'should';
 import type { AccountIndexDocument } from '../../../contract/routes/index.ts';
 import { MemoryCipher, vaultSealedStore } from '../../../daemon/adapters/vault-sealed.ts';
 import { SecretStoreError } from '../../../daemon/lib/seal.ts';
-import { AccountDirectory, AccountVault } from '../../../daemon/lib/accounts.ts';
+import { AccountVault } from '../../../daemon/lib/account-vault.ts';
+import { AccountDirectory } from '../../../daemon/lib/accounts.ts';
 import { CLOCK, MemoryLoginIndex, NamedSealedDocuments } from './support.ts';
 import manifest from '../../../manifest.ts';
 
@@ -224,4 +225,36 @@ it('opens a newly sealed value before it is durable without asking the Vault for
   } as never);
   const entry = await wrapped.cipher.seal('stage:fixture:seed', PASSWORD);
   should((await wrapped.cipher.openAll({ 'stage:fixture:seed': entry })).get('stage:fixture:seed')).equal(PASSWORD);
+});
+
+describe('one snapshot of the sealed login values', () => {
+  it('should answer the identity with the values only when the caller says its cache is stale', async () => {
+    const w = world();
+    await w.directory.putAccount('GITHUB', { label: 'GitHub', password: PASSWORD });
+    const names = sealedNames(w.index);
+    const store = vaultSealedStore(w.vault.open(undefined, undefined));
+    const stale = await store.snapshot(names, () => true);
+    should([...stale.values!.values()]).deepEqual([PASSWORD]);
+    const current = await store.snapshot(names, identity => identity !== stale.identity);
+    should(current.values).equal(undefined);
+    should(current.identity).equal(stale.identity);
+  });
+
+  it('should refuse, naming no value, when the Vault cannot take one or has no way to', async () => {
+    const bare = vaultSealedStore({ names: async () => [] } as never);
+    const none = await bare.snapshot([], () => true).catch((error: unknown) => error as { failure?: string });
+    should(none).match({ failure: 'unreadable' });
+    const broken = (await vaultSealedStore({
+      snapshot: async () => {
+        throw new Error('disk full: secret-value');
+      },
+    } as never)
+      .snapshot([], () => true)
+      .catch((error: unknown) => error as { failure?: string; message: string })) as {
+      failure?: string;
+      message: string;
+    };
+    should(broken).match({ failure: 'unreadable' });
+    should(broken.message).not.containEql('secret-value');
+  });
 });

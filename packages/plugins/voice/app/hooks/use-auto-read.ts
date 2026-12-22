@@ -459,9 +459,11 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
     evaluate();
   }, [visible, controller, evaluate]);
 
-  // A tap or a key stops a reading this hook started.
+  // A tap or a key stops a reading this hook started. Never during a call: there only the person's voice or a Stop button
+  // interrupts, so moving through the app cannot cut what is being said.
+  const tapStops = input.forced !== true;
   useEffect(() => {
-    if (!reading) return;
+    if (!reading || !tapStops) return;
     const interrupt = (): void => stop();
     document.addEventListener('keydown', interrupt, true);
     document.addEventListener('pointerdown', interrupt, true);
@@ -469,7 +471,7 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
       document.removeEventListener('keydown', interrupt, true);
       document.removeEventListener('pointerdown', interrupt, true);
     };
-  }, [reading, stop]);
+  }, [reading, stop, tapStops]);
 
   return { reading, stop, beginSend, sent, failed };
 }

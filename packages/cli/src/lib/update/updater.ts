@@ -176,15 +176,33 @@ export class DaemonUpdater {
         const version = daemon.version;
         if (version === undefined)
           throw new Error('Previous binaries restored, but their version cannot be read; recovery is pending.');
-        if (original?.running ?? health !== undefined) {
-          if (original !== undefined)
-            this.deps.out.warn(
-              `Recovery restores the previously running daemon at ${original.home}, even if you stopped it after the crash, because the update journal records its original running state.`,
+        const wasRunning = original?.running ?? health !== undefined;
+        // A daemon the owner started after the crash from the build that never proved itself runs bytes recovery just undid,
+        // whatever the journal says about the original: it is moved onto the restored set. A stopped one stays stopped.
+        const unverified =
+          !wasRunning && original !== undefined && ((await lifecycle.probe())?.version ?? version) !== version;
+        if (wasRunning && original !== undefined)
+          this.deps.out.warn(
+            `Recovery restores the previously running daemon at ${original.home}, even if you stopped it after the crash, because the update journal records its original running state.`,
+          );
+        if (unverified && original !== undefined)
+          this.deps.out.warn(
+            `The daemon at ${original.home} was started after the crash from a build that never proved itself, so recovery restarts it on ${version}.`,
+          );
+        // The recorded home is the one recovery works on and the one the way out names, whatever home this command runs in.
+        const recorded = original?.home ?? this.deps.home;
+        // A retry finishes once the recorded home's daemon already reports the restored version: it is not restarted again.
+        if ((wasRunning || unverified) && (await lifecycle.probe())?.version !== version) {
+          try {
+            await lifecycle.restart();
+          } catch (error: unknown) {
+            throw new Error(
+              `Previous binaries restored, but the daemon did not restart: ${errorText(error)}; recovery is pending. ${this.#recoveryWayOut(version, recorded)}`,
             );
-          await lifecycle.restart();
+          }
           if (!(await this.#serves(version, lifecycle)))
             throw new Error(
-              `Previous binaries restored, but the daemon did not report ${version}; recovery is pending.`,
+              `Previous binaries restored, but the daemon did not report ${version}; recovery is pending. ${this.#recoveryWayOut(version, recorded)}`,
             );
         }
         await this.deps.standalone.completeRecovery?.(method.directory);
@@ -484,6 +502,14 @@ export class DaemonUpdater {
     if (!isYes(await this.deps.prompt.ask(`${question} [y/N]`))) {
       throw new DaemonUpdateRefusedError('update cancelled; nothing changed');
     }
+  }
+
+  /** What a person does when recovery cannot restart the daemon: the next run finishes it once a daemon serves the restored version. */
+  #recoveryWayOut(version: string, home: string): string {
+    const client = this.deps.clientName;
+    // The daemon being recovered is the journal's, which may not be this command's home: name it, quoted for a shell.
+    const at = `FY_HOME=${/^[\w@%+=:,./-]+$/u.test(home) ? home : `'${home.replaceAll("'", "'\\''")}'`}`;
+    return `To get out: look at \`${at} ${client} daemon logs\`, start ${this.deps.daemonName} yourself (\`${at} ${client} daemon restart\`) until it reports ${version}, then run ${client} update again; it finishes the recovery.`;
   }
 
   /** The exact commands that recover a Homebrew install by hand, for every message that says it failed. */

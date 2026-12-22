@@ -4,7 +4,7 @@ import { BoardIndex } from '../../daemon/lib/board/graph.ts';
 import type { JoinBoard, JoinTrains } from '../../daemon/lib/work/join.ts';
 import { WorkJoinRead } from '../../daemon/lib/work/join-read.ts';
 import { UNIT_READ_STAGES } from '../../daemon/lib/work/units.ts';
-import { MACHINE, PROJECT, oldQuickLanes } from './board.ts';
+import { MACHINE } from './board.ts';
 import { workTask } from './work.ts';
 
 export const JOIN_AT = '2026-12-20T10:00:00.000Z';
@@ -72,7 +72,6 @@ export const joinGreen = (id: string, over: Partial<Task> = {}): Task =>
   );
 export const joinBoard = (tasks: readonly Task[], over: Partial<JoinBoard> = {}): JoinBoard => ({
   index: new BoardIndex(tasks, MACHINE),
-  laneSets: new Map([[PROJECT, oldQuickLanes()]]),
   repoOrders: new Map(),
   unitIds: new Set(
     tasks

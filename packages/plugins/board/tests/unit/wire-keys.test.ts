@@ -10,7 +10,7 @@ import {
   taskWire,
   withFormerPaths,
 } from '../../contract/index.ts';
-import { boardTask, taskResponse, laneSet, response } from './cli/fixtures.ts';
+import { boardTask, taskResponse, response } from './cli/fixtures.ts';
 
 const PROJECT = '0b1f6d1e-6c1b-4f0c-8f4e-2f6f2a3c9a10';
 
@@ -21,8 +21,8 @@ describe('the task wire keys (O18, RULING 2)', () => {
     expect(Object.keys(sent)).not.toContain('cards');
     expect(sent.counts).toEqual(response().counts);
 
-    const one = taskWire.card(taskResponse(boardTask({ id: 'F7' }), laneSet())) as Record<string, unknown>;
-    expect(Object.keys(one).sort()).toEqual(['laneSet', 'task']);
+    const one = taskWire.card(taskResponse(boardTask({ id: 'F7' }))) as Record<string, unknown>;
+    expect(Object.keys(one).sort()).toEqual(['task']);
     expect((one.task as { id: string }).id).toBe('F7');
 
     expect(taskWire.start({ card: 'F7', ferret: 'f1', started: true })).toEqual({
@@ -36,6 +36,7 @@ describe('the task wire keys (O18, RULING 2)', () => {
     const sent = taskWire.mergeGate({
       pr: 'https://github.com/o/r/pull/1',
       unit: [{ id: 'F1' }],
+      linking: [{ id: 'F1' }],
       waits: [{ card: { id: 'F1' }, on: { id: 'F2' }, until: 'shipped' }],
       repoWaits: [
         {
@@ -58,7 +59,7 @@ describe('the task wire keys (O18, RULING 2)', () => {
     expect(readBoard(now).cards.map(each => each.id)).toEqual(['F1']);
     expect(readBoard(before).cards.map(each => each.id)).toEqual(['F1']);
 
-    const one = taskResponse(boardTask({ id: 'F2' }), laneSet());
+    const one = taskResponse(boardTask({ id: 'F2' }));
     expect(readTask(taskWire.card(one)).card.id).toBe('F2');
     expect(readTask(one).card.id).toBe('F2');
     expect(safeReadTask(taskWire.card(one)).success).toBe(true);
@@ -71,6 +72,7 @@ describe('the task wire keys (O18, RULING 2)', () => {
     const gate = (key: 'task' | 'card') => ({
       pr: 'https://github.com/o/r/pull/1',
       unit: [{ id: 'F1' }],
+      linking: [{ id: 'F1' }],
       waits: [{ ...wait, [key]: { id: 'F1' } }],
       unreadable: [],
     });

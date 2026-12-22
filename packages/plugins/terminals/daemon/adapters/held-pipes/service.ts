@@ -184,7 +184,11 @@ export class HeldPipes implements HeldPipesApi {
       );
       if (!(await writer.ready)) {
         writer.close();
-        return undefined;
+        // A child that exited while its writer was starting leaves the FIFO with no reader, so the writer cannot open
+        // it: that is no refusal, only the same fast exit the `live` check above already tolerates. Nothing is lost —
+        // its output is on disk — and a writer lock really held by another writer leaves the child alive, so stays busy.
+        if (!(await this.proof.gone(pid, start))) return undefined;
+        writer = undefined;
       }
     }
     const output = await this.files.output(name).catch(() => undefined);

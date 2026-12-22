@@ -30,6 +30,9 @@ interface Pending {
 interface Live {
   readonly output: ReadableStreamDefaultController<Uint8Array>;
   readonly ended: (end: RemoteEnd) => void;
+  closing: boolean;
+  discard: boolean;
+  sensitive: boolean;
 }
 
 /**
@@ -40,6 +43,7 @@ class LinkChannels {
   readonly #frames: FrameLink<WorkerFrame, HostFrame>;
   readonly #pending = new Map<number, Pending>();
   readonly #live = new Map<number, Live>();
+  readonly #processes = new Map<number, RemoteProcess>();
   #next = 1;
   #over = false;
 
@@ -60,17 +64,25 @@ class LinkChannels {
         this.#pending.delete(ch);
         entry.done({ ok: false, sentence: gone });
       }
-      for (const [ch, entry] of [...this.#live]) this.#finish(ch, entry, { code: null, sentence: gone });
+      for (const [ch, entry] of [...this.#live])
+        this.#finish(ch, entry, { code: null, sentence: gone, linkLost: true });
       // A fault (a frame the link could not read, a stalled reader) also ends the session; a close that already ended it is a no-op.
       worker.end({ code: 4400, reason: why.slice(0, 200) });
     });
   }
 
   get count(): number {
-    return this.#pending.size + this.#live.size;
+    return this.#live.size;
   }
 
-  async open(kind: ChannelKind, launch: string, before?: RemoteOpenOptions['before']): Promise<RemoteOpen> {
+  async open(
+    kind: ChannelKind,
+    launch: string,
+    before?: RemoteOpenOptions['before'],
+    valid?: () => boolean,
+    started?: RemoteOpenOptions['started'],
+    sensitive = false,
+  ): Promise<RemoteOpen> {
     const name = this.worker.name;
     if (!this.worker.capabilities.includes(kind))
       return {
@@ -89,29 +101,73 @@ class LinkChannels {
         sentence: `Nothing was sent to "${name}": the record of what would be sent could not be written.`,
       };
     }
+    if (valid?.() === false)
+      return {
+        ok: false,
+        sentence: 'The browser proxy choice changed; start the browser again from Settings › Proxies.',
+      };
+    if (this.#over) return { ok: false, sentence: `The machine "${name}" is offline.` };
+    if (sensitive && this.#frames.bufferedBytes !== 0 && !(await this.#waitEmpty()))
+      return { ok: false, sentence: 'The worker link is busy; no proxy sign-in was sent. Try again in a few seconds.' };
     const ch = this.#next++;
+    const channel = this.#adopt(ch);
+    this.#live.get(ch)!.sensitive = sensitive;
+    try {
+      started?.(channel);
+    } catch {
+      this.#finish(ch, this.#live.get(ch)!, { code: null, sentence: 'The launch could not be tracked safely.' });
+      return { ok: false, sentence: 'The browser launch could not be tracked safely.' };
+    }
     return await new Promise<RemoteOpen>(resolve => {
       const cancel = this.clock.after(milliseconds(OPEN_DEADLINE_MS), () => {
+        const live = this.#live.get(ch);
+        if (live !== undefined) live.discard = true;
         this.#pending.delete(ch);
-        this.#frames.send({ t: 'close', ch });
+        channel.close();
         resolve({ ok: false, sentence: `The machine "${name}" did not answer in time.` });
       });
       this.#pending.set(ch, { done: resolve, cancel });
-      if (!this.#over && this.#frames.send({ t: 'open', ch, kind, launch })) return;
+      const frame: HostFrame = { t: 'open', ch, kind, launch };
+      if (
+        !this.#over &&
+        (sensitive ? this.#frames.sendNow(frame, () => valid?.() !== false) : this.#frames.send(frame))
+      )
+        return;
       cancel();
       this.#pending.delete(ch);
+      this.#finish(ch, this.#live.get(ch)!, { code: null, sentence: 'The machine is offline.' });
       resolve({ ok: false, sentence: `The machine "${name}" is offline.` });
     });
   }
 
+  async #waitEmpty(): Promise<boolean> {
+    for (let attempt = 0; attempt < 120; ++attempt) {
+      if (this.#over) return false;
+      if (this.#frames.bufferedBytes === 0) return true;
+      await new Promise<void>(resolve => this.clock.after(milliseconds(25), resolve));
+    }
+    return false;
+  }
+
   #hear(frame: WorkerFrame): void {
+    // An opened answer proves that the complete launch has left our buffers. Later CDP traffic is ordinary.
+    const received = this.#live.get(frame.ch);
+    if (frame.t === 'opened' && received !== undefined) received.sensitive = false;
     const pending = this.#pending.get(frame.ch);
     if (frame.t === 'opened' || frame.t === 'refused') {
-      if (pending === undefined) return;
+      if (pending === undefined) {
+        const live = this.#live.get(frame.ch);
+        if (frame.t === 'refused' && live !== undefined)
+          this.#finish(frame.ch, live, { code: null, sentence: frame.sentence });
+        return;
+      }
       pending.cancel();
       this.#pending.delete(frame.ch);
-      if (frame.t === 'refused') pending.done({ ok: false, sentence: frame.sentence });
-      else pending.done({ ok: true, process: this.#adopt(frame.ch) });
+      if (frame.t === 'refused') {
+        const live = this.#live.get(frame.ch);
+        if (live !== undefined) this.#finish(frame.ch, live, { code: null, sentence: frame.sentence });
+        pending.done({ ok: false, sentence: frame.sentence });
+      } else pending.done({ ok: true, process: this.#adopt(frame.ch) });
       return;
     }
     if (pending !== undefined) {
@@ -119,13 +175,20 @@ class LinkChannels {
       if (frame.t !== 'ended') return;
       pending.cancel();
       this.#pending.delete(frame.ch);
+      const live = this.#live.get(frame.ch);
+      if (live !== undefined)
+        this.#finish(frame.ch, live, {
+          code: frame.code,
+          sentence: frame.sentence ?? 'The process ended before answering.',
+        });
       pending.done({ ok: false, sentence: frame.sentence ?? `The machine "${this.worker.name}" could not start it.` });
       return;
     }
     const live = this.#live.get(frame.ch);
     if (live === undefined) return; // late: a channel this side already closed
-    if (frame.t === 'data') live.output.enqueue(new TextEncoder().encode(frame.text));
-    else
+    if (frame.t === 'data') {
+      if (!live.discard) live.output.enqueue(new TextEncoder().encode(frame.text));
+    } else
       this.#finish(frame.ch, live, {
         code: frame.code,
         sentence: frame.sentence ?? `The process on "${this.worker.name}" ended.`,
@@ -133,6 +196,8 @@ class LinkChannels {
   }
 
   #adopt(ch: number): RemoteProcess {
+    const existing = this.#processes.get(ch);
+    if (existing !== undefined) return existing;
     let output!: ReadableStreamDefaultController<Uint8Array>;
     let ended!: (end: RemoteEnd) => void;
     const stream = new ReadableStream<Uint8Array>({
@@ -143,8 +208,8 @@ class LinkChannels {
     const settled = new Promise<RemoteEnd>(resolve => {
       ended = resolve;
     });
-    this.#live.set(ch, { output, ended });
-    return {
+    this.#live.set(ch, { output, ended, closing: false, discard: false, sensitive: false });
+    const remote: RemoteProcess = {
       output: stream,
       ended: settled,
       write: text => {
@@ -152,14 +217,26 @@ class LinkChannels {
         for (const chunk of chunksOf(text)) this.#frames.send({ t: 'data', ch, text: chunk });
       },
       close: () => {
-        if (this.#live.has(ch)) this.#frames.send({ t: 'close', ch });
+        const live = this.#live.get(ch);
+        if (live !== undefined && !live.closing) {
+          live.closing = true;
+          live.discard = true;
+          if (live.sensitive && this.#frames.bufferedBytes !== 0) {
+            this.#frames.close();
+            return;
+          }
+          this.#frames.send({ t: 'close', ch });
+        }
       },
     };
+    this.#processes.set(ch, remote);
+    return remote;
   }
 
   #finish(ch: number, live: Live, end: RemoteEnd): void {
-    if (this.#live.get(ch) !== live) return;
+    if (live === undefined || this.#live.get(ch) !== live) return;
     this.#live.delete(ch);
+    this.#processes.delete(ch);
     try {
       live.output.close();
     } catch {
@@ -221,7 +298,7 @@ export class RemoteChannels {
         ok: false,
         sentence: `Two workers call themselves "${machine}". Rename one (FYW_NAME), then try again.`,
       };
-    return await only.open(kind, launch, options.before);
+    return await only.open(kind, launch, options.before, options.valid, options.started, options.byId === true);
   }
 
   /** The links whose device id is exactly `machine`. */

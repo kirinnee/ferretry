@@ -1,14 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
-import { BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
+import { FindViews } from '../../../daemon/lib/board/index.ts';
 import { boardTask, MemoryBoardStore, world } from '../../support/board.ts';
 
 const id = (value: string) => value as TaskId;
 
 const open = (tasks: ReturnType<typeof boardTask>[]) => {
   const ports = world({ store: new MemoryBoardStore(tasks) });
-  const service = new BoardService(ports);
   const reads: string[] = [];
   const store = ports.store as MemoryBoardStore;
   const around = store.neighbourhood.bind(store);
@@ -16,7 +15,7 @@ const open = (tasks: ReturnType<typeof boardTask>[]) => {
     reads.push(taskId);
     return await around(taskId);
   };
-  const views = new FindViews(ports, async projects => await service.laneSetsFor(projects));
+  const views = new FindViews(ports);
   return { views, reads };
 };
 
@@ -29,8 +28,7 @@ describe('FindViews', () => {
     const answer = await views.viewsOf([]);
 
     // Assert
-    should(answer.views).eql([]);
-    should(answer.laneSets.size).equal(0);
+    should(answer).eql([]);
     should(reads).eql([]);
   });
 
@@ -48,10 +46,9 @@ describe('FindViews', () => {
 
     // Assert
     should(reads).eql(['F2', 'F3']);
-    should(answer.views.map(view => view.id)).eql(['F2', 'F3']);
-    should(answer.views[0]?.rollup.children).equal(0);
-    should(answer.views[1]?.blockedBy.map(entry => entry.id)).eql(['F2']);
-    should(answer.laneSets.size).be.greaterThan(0);
+    should(answer.map(view => view.id)).eql(['F2', 'F3']);
+    should(answer[0]?.rollup.children).equal(0);
+    should(answer[1]?.blockedBy.map(entry => entry.id)).eql(['F2']);
   });
 
   it('should read neighbourhoods five at a time and keep the order of the page', async () => {
@@ -63,6 +60,6 @@ describe('FindViews', () => {
     const answer = await views.viewsOf([...tasks].reverse());
 
     // Assert
-    should(answer.views.map(view => view.id)).eql(['F7', 'F6', 'F5', 'F4', 'F3', 'F2', 'F1']);
+    should(answer.map(view => view.id)).eql(['F7', 'F6', 'F5', 'F4', 'F3', 'F2', 'F1']);
   });
 });

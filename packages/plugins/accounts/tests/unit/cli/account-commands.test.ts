@@ -28,6 +28,7 @@ function rig(fail?: Error) {
       'add',
       'edit',
       'rename',
+      'generate',
       'remove',
       'merge',
       'apart',
@@ -127,6 +128,21 @@ describe('fy account verbs', () => {
     should(reached[8]).eql(['accounts.hint', 'github.com', { json: true }]);
     should(reached[9]).eql(['accounts.defaultSet', 'github.com', 'GITHUB_WORK', { project: 'ferretry' }]);
     should(reached[10]).eql(['accounts.defaultRemove', 'github.com', { folder: '~/scratch' }]);
+  });
+
+  it('W4-1a should reach the generator with the account and its style, length and site-rule flags', async () => {
+    const { reached, verbs } = rig();
+    await run(verbs, 'account password generate', ['GITHUB_WORK'], {
+      words: true,
+      separator: '.',
+      length: '5',
+      yes: true,
+    });
+    await run(verbs, 'account password generate', ['GITHUB_WORK'], { maxlength: '12', rules: 'required: digit' });
+    should(reached).eql([
+      ['accounts.generate', 'GITHUB_WORK', { words: true, separator: '.', length: '5', yes: true }],
+      ['accounts.generate', 'GITHUB_WORK', { maxlength: '12', rules: 'required: digit' }],
+    ]);
   });
 
   it('should reach the sign-in controller with the arguments and flags each verb takes', async () => {

@@ -1,6 +1,8 @@
 /** Bounded transcript reads, with one pass and one coalesced wake per ferret. */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type Result, err, milliseconds } from '@ferretry/std';
+import { RECORD_IDENTITY } from '../../contract/index.ts';
+import { matchesProof } from '../../daemon/lib/tail/line-proof.ts';
 import type { IngestFailure, TailRuntime } from '../../daemon/lib/tail/runtime.ts';
 
 export const READ_CHUNK_BYTES = 256 * 1024;
@@ -26,21 +28,41 @@ type DrainResult = {
 type ReadResult = Awaited<ReturnType<TranscriptFiles['read']>>;
 interface Reading {
   readonly answer: Promise<ReadResult>;
+  /** Where the read started: an answer in flight for another start is not the answer to this one. */
+  readonly from: number;
 }
 export interface Tap {
   poke(): void;
   /** Drains a snapshot of the old EOF before switching. A failed durable write retains the old file for retry. */
-  follow(file: string): Promise<boolean>;
+  follow(file: string, unsettled?: boolean): Promise<boolean>;
   /** Reads the current EOF through the same bounded drain; true only when no bytes remain unread. */
   drain(): Promise<boolean>;
+  /**
+   * The source (16 hex, the same value the rows of that file carry) of the file the LAST drain read through its final EOF, or
+   * `undefined`: that drain was not complete, or the file has no proved source (no birth time). Never a path.
+   */
+  drainedSource?(): string | undefined;
+  /**
+   * The source generation of what this tap follows: it moves on EVERY change it observes (another file at the followed path, a
+   * switch A -> B -> A at one path, a file truncated or written over, a switch of file), never back. Two reads of it that agree
+   * saw one uninterrupted reading of one file, so a row ingested between them came from that reading.
+   */
+  generation?(): number;
+  /**
+   * This tail's translator is being changed: the file is drained and, when it cannot be read to its end, the same gap a switch
+   * of file writes is written. `false`: the log did not take it, so the tail is kept and asked again.
+   */
+  retire(unsettled?: boolean): Promise<boolean>;
   state(): TapState;
+  /** True when a source this tap read could not be confirmed let go (a database connection that may still be held); the file tap holds nothing. */
+  unreleased?(): boolean;
   settled(): Promise<void>;
   stop(): void;
 }
 export interface TapDeps {
   readonly file: string;
   readonly files: TranscriptFiles;
-  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping' | 'select'>;
+  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'proof' | 'skipping' | 'select'>;
   readonly clock: Pick<Clock, 'after' | 'sleep' | 'nowMs'>;
   readonly onIngest: () => void;
 }
@@ -51,6 +73,10 @@ export function createTap(deps: TapDeps): Tap {
   let running: Promise<void> | undefined;
   let changing: Promise<boolean> | undefined;
   let draining: Promise<DrainResult> | undefined;
+  let drainedSource: string | undefined;
+  let generation = 0;
+  /** A saved offset was not trusted during the current drain (its last line changed, or no proof of it was saved): that drain proves nothing. */
+  let rebuilt = false;
   let nextFile: string | undefined;
   let again = false;
   let stopped = false;
@@ -73,11 +99,11 @@ export function createTap(deps: TapDeps): Tap {
   const read = (target: string, from: number, max: number): ReturnType<TranscriptFiles['read']> => {
     const reads = max === 0 ? snapshots : dataReads;
     const held = reads.get(target);
-    if (held !== undefined) return held.answer;
+    if (held !== undefined) return held.from === from ? held.answer : Promise.resolve(err('unreadable'));
     const wait = Math.min(10_000, expiresAt === undefined ? 10_000 : expiresAt - deps.clock.nowMs());
     if (wait <= 0) return Promise.resolve(err('unreadable'));
     const answer = Promise.withResolvers<ReadResult>();
-    const mine: Reading = { answer: answer.promise };
+    const mine: Reading = { answer: answer.promise, from };
     reads.set(target, mine);
     let done = false;
     let cancelTimer: Cancel | undefined;
@@ -107,15 +133,30 @@ export function createTap(deps: TapDeps): Tap {
   const pass = async (): Promise<void> => {
     const target = file;
     let chunk = READ_CHUNK_BYTES;
+    /** Reads in a row that returned only the lead-in although the file reported more. EVERY read carries the lead-in and verifies it in that same read: nothing past a saved offset is consumed unverified. */
+    let shortLead = 0;
+    /** The pass already read once: with nothing left to read below the bound, only the FIRST read still looks at the saved offset. */
+    let started = false;
     while (!stopped) {
       await bound?.ready;
       const from = fromHere ?? deps.runtime.position(target);
       const end = bound?.end;
-      if (end !== undefined && from >= end) {
+      // A saved offset is trusted only while the last line before it is the one that was read: it is read again, with the data,
+      // and compared with the digest SAVED WITH the offset (in the same record), so it holds across a switch and a restart.
+      // An offset above 0 with no saved digest is not trusted at all.
+      const saved = from > 0 && from === deps.runtime.position(target) ? deps.runtime.proof(target) : undefined;
+      const unproved = from > 0 && from === deps.runtime.position(target) && saved === undefined;
+      const back = saved !== undefined && saved.length <= from ? saved.length : 0;
+      if (end !== undefined && from >= end && (started || (back === 0 && !unproved))) {
         state = 'idle';
         return;
       }
-      const resultRead = await read(target, from, end === undefined ? chunk : Math.min(chunk, end - from));
+      started = true;
+      const resultRead = await read(
+        target,
+        from - back,
+        back + Math.max(0, end === undefined ? chunk : Math.min(chunk, end - from)),
+      );
       await bound?.ready;
       if (!resultRead.ok) {
         state = resultRead.error === 'missing' ? 'missing' : 'stuck';
@@ -124,6 +165,7 @@ export function createTap(deps: TapDeps): Tap {
       const identity = resultRead.value.sourceId ?? `i:${resultRead.value.identity}`;
       const position = deps.runtime.position(target, identity);
       if ((seen !== undefined && seen !== identity) || (fromHere === undefined && position !== from)) {
+        if (seen !== undefined && seen !== identity) generation += 1;
         fromHere = seen !== undefined && seen !== identity ? 0 : position;
         skipping = false;
         seen = identity;
@@ -131,16 +173,63 @@ export function createTap(deps: TapDeps): Tap {
       }
       seen = identity;
       if (resultRead.value.size < from) {
-        fromHere = 0;
+        // Truncated below what was read: another generation of the file, read again from its start. What was written past the
+        // offset and never read is gone with it: said out loud, and the drain that found it certifies nothing.
+        generation += 1;
         skipping = false;
+        if (from > 0 && from === deps.runtime.position(target)) {
+          rebuilt = true;
+          if (!(await giveUp(true))) {
+            state = 'waiting';
+            return;
+          }
+        }
+        fromHere = 0;
         continue;
       }
+      if (
+        unproved ||
+        (saved !== undefined && !(back > 0 && matchesProof(resultRead.value.bytes.subarray(0, back), saved)))
+      ) {
+        // Written over in place and grown back to the saved offset (the same file by identity, other bytes), or an offset with no
+        // proof to hold it to: a new generation, said out loud, read again from the start; the drain that found it certifies nothing.
+        generation += 1;
+        rebuilt = true;
+        skipping = false;
+        if (!(await giveUp())) {
+          state = 'waiting';
+          return;
+        }
+        fromHere = 0;
+        continue;
+      }
+      const data = resultRead.value.bytes.subarray(back);
+      if (back > 0 && data.length === 0 && resultRead.value.size > from) {
+        // A short read: only the lead-in came back although the file reported MORE than the saved offset. The file was cut below the
+        // size it reported (a reader answers short after a cut while it still reports the size from before): that is truncation
+        // evidence, recorded once for this pass: a new generation, the loss said out loud, and nothing certified by the pass. The read
+        // is then repeated WITH the lead-in, so nothing past the saved offset is consumed unverified; the retry may read on, but it
+        // can never clear this evidence. A second such answer ends the pass: the next pass reads on.
+        shortLead += 1;
+        if (shortLead === 1) {
+          generation += 1;
+          rebuilt = true;
+          skipping = false;
+          if (!(await giveUp())) {
+            state = 'waiting';
+            return;
+          }
+        }
+        if (shortLead > 1) {
+          state = 'idle';
+          return;
+        }
+        continue;
+      }
+      shortLead = 0;
       // A read already in flight when follow began is still the old file's read. Cap it to that switch's EOF.
       const ceiling = bound?.end;
-      let bytes =
-        ceiling === undefined
-          ? resultRead.value.bytes
-          : resultRead.value.bytes.subarray(0, Math.max(0, ceiling - from));
+      let bytes = ceiling === undefined ? data : data.subarray(0, Math.max(0, ceiling - from));
       if (bytes.length === 0) {
         state = 'idle';
         return;
@@ -227,6 +316,8 @@ export function createTap(deps: TapDeps): Tap {
     expiresAt = deps.clock.nowMs() + 30_000;
     draining = (async (): Promise<DrainResult> => {
       const target = file;
+      drainedSource = undefined;
+      rebuilt = false;
       let missing = false;
       let complete = false;
       let fixed: TranscriptRead | undefined;
@@ -239,8 +330,17 @@ export function createTap(deps: TapDeps): Tap {
           fixed = snapshot.value;
           const identity = fixed.sourceId ?? `i:${fixed.identity}`;
           const saved = deps.runtime.position(target, identity);
+          if ((seen !== undefined && seen !== identity) || fixed.size < saved) generation += 1;
           fromHere = fixed.size < saved ? 0 : saved;
           seen = identity;
+          if (fixed.size < saved) {
+            // Truncated below the saved offset: whatever was written past it and never read is gone. Said out loud; this drain certifies nothing.
+            rebuilt = true;
+            if (!(await giveUp(true))) {
+              gate.resolve();
+              return { state: 'refused' };
+            }
+          }
           skipping = fromHere === saved && deps.runtime.skipping(target, identity);
         }
         bound.end = snapshot.ok ? snapshot.value.size : deps.runtime.position(target);
@@ -259,6 +359,7 @@ export function createTap(deps: TapDeps): Tap {
             // Read to the end means: the file the snapshot saw, to the snapshot's size, and not inside a line still being set aside.
             complete =
               state === 'idle' &&
+              !rebuilt &&
               fixed !== undefined &&
               seen === (fixed.sourceId ?? `i:${fixed.identity}`) &&
               deps.runtime.position(target, seen) >= fixed.size &&
@@ -274,6 +375,9 @@ export function createTap(deps: TapDeps): Tap {
       }
       await idle();
       if (stopped) return { state: 'refused' };
+      // The proof of WHICH file was read to its end: only a complete drain, only a source the reader proved (its birth time known).
+      drainedSource =
+        complete && fixed?.sourceId !== undefined && RECORD_IDENTITY.test(fixed.sourceId) ? fixed.sourceId : undefined;
       return { state: complete ? 'complete' : 'incomplete', ...(missing ? { missing: true as const } : {}) };
     })().finally(() => {
       draining = undefined;
@@ -282,7 +386,32 @@ export function createTap(deps: TapDeps): Tap {
     });
     return draining;
   };
-  const follow = async (next: string): Promise<boolean> => {
+  /** The unread suffix of the file is given up, out loud. */
+  const giveUp = async (restart = false): Promise<boolean> => {
+    const result = await deps.runtime.ingest({
+      input: {
+        source: 'transcript',
+        file,
+        // A file cut below its offset starts over: the offset is where its new generation is read from, not where the old one ended.
+        from: restart ? 0 : deps.runtime.position(file),
+        bytes: new Uint8Array(),
+        lost: { why: 'source-unreadable' },
+        ...(seen === undefined ? {} : { identity: seen }),
+      },
+    });
+    deps.onIngest();
+    return result.ok;
+  };
+  const retire = async (unsettled = false): Promise<boolean> => {
+    const drained = await drain();
+    if (drained.state === 'refused' || stopped) return false;
+    // A file that was named and never had a byte loses nothing, unless its producer was not said to be done: it may write after this.
+    if (drained.missing === true && deps.runtime.position(file) === 0 && !unsettled) return true;
+    // A producer that was not said to be done may write after this read: that is said, never silence.
+    if (drained.state === 'complete' && !unsettled) return true;
+    return await giveUp();
+  };
+  const follow = async (next: string, unsettled = false): Promise<boolean> => {
     // No switch queue: the host serializes attaches. A concurrent retry joins only the same requested switch.
     if (changing !== undefined) return next === nextFile ? changing : false;
     if (next === file) return true;
@@ -292,23 +421,16 @@ export function createTap(deps: TapDeps): Tap {
       const drained = await drain();
       if (drained.state === 'refused' || stopped) return false;
       // Only a switch abandons an unread suffix. Detach preserves the cursor to resume that same file later.
-      if (drained.state === 'incomplete' && drained.missing !== true) {
-        const result = await deps.runtime.ingest({
-          input: {
-            source: 'transcript',
-            file,
-            from: deps.runtime.position(file),
-            bytes: new Uint8Array(),
-            lost: { why: 'source-unreadable' },
-            ...(seen === undefined ? {} : { identity: seen }),
-          },
-        });
-        deps.onIngest();
-        if (!result.ok) return false;
-      }
+      // A file that was read and is gone took its unread rest with it: the same gap. One never read lost nothing.
+      const lost =
+        drained.missing === true
+          ? deps.runtime.position(file) > 0 || unsettled
+          : drained.state === 'incomplete' || unsettled;
+      if (lost && !(await giveUp())) return false;
       if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;
+      generation += 1;
       fromHere = undefined;
       seen = undefined;
       skipping = false;
@@ -330,6 +452,9 @@ export function createTap(deps: TapDeps): Tap {
     poke,
     follow,
     drain: async () => (await drain()).state === 'complete',
+    drainedSource: () => drainedSource,
+    generation: () => generation,
+    retire,
     state: () => state,
     settled: async () => {
       await changing;

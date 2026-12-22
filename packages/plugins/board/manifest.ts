@@ -53,7 +53,6 @@ import {
   cap,
   formerPath,
   GithubFileSchema,
-  LANES_CHANGED_AUDIT,
   AnswersFileSchema,
   SweepFileSchema,
   TOPIC_TASKS_SLOT,
@@ -64,7 +63,7 @@ import {
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
 // The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
 const CARDS = BoardDbFile;
-/** One file per project: its lane set and whether it uses the board. Damaged = the board fails closed. */
+/** One file per project: whether it uses the board. Damaged = the board fails closed. */
 const BOARDS = defineState({
   name: 'boards',
   path: 'boards/*.json',
@@ -73,7 +72,7 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
-/** How far the board has read Asks' answers, and the gate entries already answered (an answer committed while the board was off is owed). */
+/** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
   name: 'answers',
   path: 'answers.json',
@@ -111,7 +110,7 @@ const KEYED = 'keyed by the request id in the board store (`requests`): the same
  * button. Its asks are `task` obligations the Agenda shows (one answer row); answering one moves its tasks.
  *
  * Ownership calls (skeletons-work):
- *  - Board owns the lane-set and switch routes of today's `board-projects` mount (`/v1/board/projects/…`): they live in
+ *  - Board owns the switch routes of today's `board-projects` mount (`/v1/board/projects/…`): they live in
  *    `state/board/boards/<project>.json`. Projects owns only the `/v1/projects` registry.
  *  - Deleted as compatibility: `/v1/tasks`, `/v1/sessions/:id/tasks` (legacy-tasks), `POST /v1/board/import`, `fy board import`.
  *  - There is no GitHub route today: the watch is a job over `state/board/github.json` and `gh`.
@@ -135,7 +134,7 @@ export default definePlugin({
   ],
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
-  // Conversation (optional, D2 #12): reopen and done delivery, nudges, alerts and the transcript tail. Off: held with a warning.
+  // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning.
   // Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
   uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
   provides: { board: BoardPort },
@@ -398,24 +397,7 @@ export default definePlugin({
         caller: 'any',
         noStore: true,
         audit: read,
-        guard: { none: 'project names, paths and lanes only' },
-      }),
-      route('GET /v1/board/projects/:projectId/lanes', {
-        minimum: 'operator',
-        caller: 'any',
-        noStore: true,
-        audit: read,
-        guard: { none: 'lanes only' },
-      }),
-      route('POST /v1/board/projects/:projectId/lanes', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: fleetConfigure,
-        noStore: true,
-        audit: { record: LANES_CHANGED_AUDIT },
-        guard: { none: 'lanes only' },
-        // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
-        idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
+        guard: { none: 'project names and paths only' },
       }),
       // Task counts and a task id: the same grant as the Board's own reads (`GET /v1/board/counts`). A ferret reads the tasks alone.
       route('GET /v1/board/projects/:projectId/needs', {
@@ -594,63 +576,6 @@ export default definePlugin({
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
-      verb('board lanes propose', {
-        summary: 'propose a lane set from a template',
-        args: [],
-        options: [
-          { flag: '--project <name>', help: "the project's name or id; default: the board of the calling session" },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--template <template>', help: 'pr-release-verify | pr-release | pr | ops | writing | quick' },
-          {
-            flag: '--rename <old=new>',
-            help: 'give a template lane another name, by lane id (repeatable) (default: [])',
-          },
-        ],
-      }),
-      verb('board lanes show', {
-        summary: 'a project’s lanes',
-        args: [],
-        options: [
-          { flag: '--project <name>', help: "the project's name or id; default: the board of the calling session" },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-        ],
-      }),
-      verb('board lanes edit', {
-        summary: 'edit a project’s lanes; the owner confirms',
-        args: [],
-        options: [
-          { flag: '--project <name>', help: "the project's name or id; default: the board of the calling session" },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--rename <old=new>', help: 'give a lane another name, by lane id (repeatable) (default: [])' },
-          { flag: '--remove <lane>', help: 'remove a lane by id (repeatable) (default: [])' },
-          { flag: '--into <lane>', help: 'the lane that receives the tasks of every removed lane' },
-        ],
-      }),
-      verb('board workflow show', {
-        summary: 'which lanes each workflow walks',
-        args: [],
-        options: [
-          { flag: '--project <name>', help: "the project's name or id; default: the board of the calling session" },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-        ],
-      }),
-      verb('board workflow edit', {
-        summary: 'edit which lanes each workflow walks',
-        args: [],
-        options: [
-          { flag: '--project <name>', help: "the project's name or id; default: the board of the calling session" },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--lane <id>', help: 'the lane to change, by id (see `workflow show`)' },
-          {
-            flag: '--gate <label=outcome>',
-            help: 'an option of the gate, up to 3: "<Label>=<next|close|reopen|lane:<id>>" (repeatable); Label is at most 24 characters (default: [])',
-          },
-          {
-            flag: '--auto <triggers>',
-            help: 'make the lane automatic: the triggers that move a task in, comma separated, or "none" when the ferret moves it',
-          },
-        ],
-      }),
       verb('task new', {
         summary: 'make a task',
         args: [
@@ -683,7 +608,6 @@ export default definePlugin({
             help: 'how the owner checks it before Done (markdown, a numbered list): where to go, what to do, what they should see',
           },
           { flag: '--how-to-test-file <path>', help: 'read How to test from a file instead' },
-          { flag: '--workflow <workflow>', help: 'one of quick | design-first | research-first | investigate' },
           { flag: '--depends-on <id>', help: 'a task this one waits on (repeatable) (default: [])' },
           {
             flag: '--parent <id>',
@@ -699,7 +623,6 @@ export default definePlugin({
           },
           { flag: '--assignee <who>', help: 'the ferret doing it: a callsign or a session id' },
           { flag: '--project <name>', help: 'the board to create it on; default: the board of the calling session' },
-          { flag: '--lane <lane>', help: "the lane to start in; default: the workflow's first" },
           {
             flag: '--file <path>',
             help: "a file or folder the work will touch (repeatable); overlapping an open task's claim queues this task's merge behind it (default: [])",
@@ -730,18 +653,6 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--yaml', help: 'print the editable document `task patch` takes back, with its revision' },
-        ],
-      }),
-      verb('task move', {
-        summary: 'move a task to a lane, with a reason',
-        args: [
-          { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'lane', help: "the lane's id or name (see `fy board lanes show`)" },
-        ],
-        options: [
-          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'why it moved; required for a move back' },
         ],
       }),
       verb('task triage', {
@@ -858,18 +769,6 @@ export default definePlugin({
           { flag: '--json', help: 'print the answer as JSON' },
         ],
       }),
-      verb('task trigger', {
-        summary: 'report an outside event that moves a task',
-        args: [
-          { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'event', help: 'the event: pr.review_approved | deploy.done' },
-        ],
-        options: [
-          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'what happened, kept in the task history' },
-        ],
-      }),
       verb('task focus', {
         summary: 'make this ferret’s task the one it works on',
         args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
@@ -954,18 +853,6 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--reason <why>', help: 'why it is dropped; the history keeps this' },
-        ],
-      }),
-      verb('task reopen', {
-        summary: 'send a task back to a lane with the owner’s words',
-        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
-        options: [
-          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--to <lane>', help: 'the lane to reopen it into' },
-          { flag: '--ask <words>', help: "the owner's new words, verbatim" },
-          { flag: '--source <link>', help: 'where those words came from' },
-          { flag: '--reason <why>', help: 'why it is being reopened' },
         ],
       }),
       verb('task clarify', {
@@ -1137,13 +1024,11 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--project <name>', help: 'the board it moves to' },
-          { flag: '--lane <lane>', help: 'the lane there; default: the same-category lane' },
           { flag: '--reason <why>', help: 'why it moves' },
         ],
       }),
     ],
     app: [
-      appAction('task.move', { on: 'task', label: 'Move', calls: 'POST /v1/board/tasks/:taskId' }),
       appAction('task.start', { on: 'task', label: 'Start a ferret', calls: 'POST /v1/board/tasks/:taskId/start' }),
     ],
   },
@@ -1166,7 +1051,6 @@ export default definePlugin({
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [
-      renderer('ask', { source: 'card' }),
       renderer('reference', { prefix: '&' }),
       // A `task` or `board` block in chat (Conversation's fence): the mini board and its lanes, from this board.
       renderer('reference', { prefix: '&board' }),
@@ -1197,7 +1081,7 @@ export default definePlugin({
       { hook: ReferenceCatalog, key: '&' },
       // The session archive's keep rule (Ferrets' `session.archive-keeps`): every task, so a ferret on one in flight stays live.
       { hook: ArchiveKeeps },
-      // Asks' agenda reads a ferret's focus task, the to-test lane and a task's gate ask from here (`agenda.context`).
+      // Asks' agenda reads a ferret's focus task from here (`agenda.context`).
       { hook: AgendaContext, key: 'board' },
       // How many tasks still run on a topic: Asks reads it before it archives the topic (`topic.activity`).
       { hook: TopicActivity, key: 'board' },

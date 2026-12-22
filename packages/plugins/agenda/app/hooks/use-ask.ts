@@ -3,6 +3,7 @@
  * whole ask (ONE request). The item view is PAUSED (it becomes the topic document view): no tabs, no messages here.
  */
 
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AskFull, AskRow } from '../../contract/index.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
@@ -27,6 +28,9 @@ const failureStatus = (failure: unknown): number | undefined =>
     ? (failure as { status: number }).status
     : undefined;
 
+/** How often an ask is read again when the client has no event stream to say it moved. */
+const ASK_REFRESH_MS = 30_000;
+
 export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
   const { store, client, connection } = runtime;
   const daemon = connection.daemonId;
@@ -44,7 +48,10 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
   });
   const read: AskRead = held.client === client && held.id === id ? held.read : { kind: 'reading' };
   const [turn, setTurn] = useState(0);
-  // The row moving (re-worded, answered elsewhere, back from a snooze) is the signal to read the whole ask again.
+  // The row moving (re-worded, answered elsewhere, back from a snooze) is a signal to read the whole ask again. It is not the only
+  // one: a rewrite can leave every field of the row as it was (the premise clipped to the same summary, the tabs or context
+  // alone), and the row can be absent from the open list. So Asks saying an ask changed reads it again too, and the page keys
+  // everything on the version that read answers.
   const moved = row === undefined ? '' : `${row.at}|${row.state}|${row.waiting}|${row.title}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `moved` and `turn` are the re-read signals
   useEffect(() => {
@@ -59,5 +66,18 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
     };
   }, [client, id, moved, turn]);
   const reload = useCallback(() => setTurn(value => value + 1), []);
+  useEffect(() => {
+    const off = (
+      client as { subscribe?: (event: typeof AsksChangedV2, listener: () => void) => () => void }
+    ).subscribe?.(AsksChangedV2, reload);
+    if (off !== undefined) return off;
+    // No event stream on this client: read again on an interval and when the window gets focus, rather than never.
+    const timer = setInterval(reload, ASK_REFRESH_MS);
+    globalThis.addEventListener?.('focus', reload);
+    return () => {
+      clearInterval(timer);
+      globalThis.removeEventListener?.('focus', reload);
+    };
+  }, [client, reload]);
   return { row, read, reload };
 }

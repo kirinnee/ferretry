@@ -9,7 +9,7 @@ import should from 'should';
 import type { Task, TaskId, WorkBlock } from '../../../contract/index.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
-import { FakeLanes, MACHINE, NOW } from '../../support/board.ts';
+import { FakeProjects, MACHINE, NOW } from '../../support/board.ts';
 import { HandOverSender } from '../../../daemon/adapters/hand-over-send.ts';
 import type { HandOver } from '../../../daemon/lib/work/intent.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
@@ -49,9 +49,9 @@ describe('the planning tick that acts, on board.sqlite', () => {
     await planner.tick();
 
     // Assert: the closed intent no longer puts the task in the read; the record of a live helper does
-    should(held?.work?.helpers).deepEqual(['h-1']);
+    should(held?.work?.helpers).deepEqual([{ key: 'work:F2:1', ferret: 'h-1' }]);
     should(read).containEql('F2');
-    should((await stored(rig, 'F2'))?.work?.helpers).deepEqual(['h-2']);
+    should((await stored(rig, 'F2'))?.work?.helpers).deepEqual([{ key: 'work:F2:2', ferret: 'h-2' }]);
   });
 
   /** A store whose `n`-th write to F2 (from 1) dies: the daemon was killed in the middle of the tick. */
@@ -684,7 +684,7 @@ it.each(['off', 'on'] as const)(
     const units = await new WorkUnitsRead({ store: w.rig.store, now: () => clock.now }).read();
     const trains = await new WorkTrainsRead({
       store: w.rig.store,
-      lanes: new FakeLanes(),
+      projects: new FakeProjects(),
       machineId: () => MACHINE,
       now: () => clock.now,
     }).read();

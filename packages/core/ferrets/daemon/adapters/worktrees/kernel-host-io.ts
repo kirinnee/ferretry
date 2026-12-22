@@ -99,18 +99,54 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
   };
 
   const fileSystem: WorktreeFileSystem = {
+    listDirectory: async target => {
+      const { root, fenced } = route(target);
+      return await root.list(fenced);
+    },
+    restoreQuarantine: async (quarantine, target, expected, beforeRename) => {
+      const { root, fenced } = route(quarantine);
+      const to = root.resolve(target);
+      if (!to.ok) throw new Error('restore target is outside the managed root');
+      const [device, inode] = expected.split(':').map(BigInt);
+      await root.quarantineRestore!(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
+    },
+    removeFile: async (target, beforeDelete) => {
+      const { root, fenced } = route(target);
+      const stat = await root.lstat(fenced);
+      const identity = await root.fileIdentity(fenced);
+      if (stat?.kind !== 'file' || identity === undefined) throw new Error('the metadata file changed');
+      await root.remove(fenced, {
+        onlyIfEmpty: true,
+        beforeDelete: async () => {
+          const again = await root.fileIdentity(fenced);
+          if (
+            (await root.lstat(fenced))?.kind !== 'file' ||
+            again?.device !== identity.device ||
+            again.inode !== identity.inode
+          )
+            throw new Error('the metadata file changed');
+          await beforeDelete();
+        },
+      });
+    },
     directoryIdentity: async target => {
       const { root, fenced } = route(target);
       if ((await fileSystem.type(target)) !== 'directory') return undefined;
       const identity = await root.fileIdentity(fenced);
       return identity === undefined ? undefined : `${identity.device}:${identity.inode}`;
     },
-    quarantineRename: async (target, quarantine, expected, beforeRename) => {
+    quarantineRename: async (target, quarantine, expected, beforeRename, requireExclusive) => {
       const { root, fenced } = route(target);
       const to = root.resolve(quarantine);
-      if (!to.ok || root.quarantineRename === undefined) throw new Error('identity-bound quarantine is unavailable');
+      if (!to.ok) throw new Error('quarantine is outside the managed root');
       const [device, inode] = expected.split(':').map(BigInt);
-      await root.quarantineRename(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
+      await root.quarantineRename!(
+        fenced,
+        to.value,
+        { device: device!, inode: inode! },
+        beforeRename,
+        requireExclusive,
+      );
     },
     removeTree: async (target, expected, beforeDelete) => {
       const { root, fenced } = route(target);
@@ -149,7 +185,24 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
     pin: async cwd => {
       const { root, fenced } = route(cwd);
       const held = await root.pin(fenced);
-      return { rootReal: held.rootReal, policyCwd: held.policyCwd, close: async () => await held.close() };
+      try {
+        const own = await held.open('');
+        try {
+          const identity = own.identities.at(-1);
+          if (identity === undefined || own.metadata.type !== 'dir') throw new Error('checkout identity unavailable');
+          return {
+            rootReal: held.rootReal,
+            identity: `${identity.dev}:${identity.ino}`,
+            policyCwd: held.policyCwd,
+            close: async () => await held.close(),
+          };
+        } finally {
+          await own.close();
+        }
+      } catch (error) {
+        await held.close();
+        throw error;
+      }
     },
   };
 

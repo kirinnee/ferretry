@@ -191,8 +191,8 @@ describe('Copilot tail: lines and cursor', () => {
   it('splits whole lines with their offsets and leaves a partial last line unconsumed', () => {
     const out = splitLines(new TextEncoder().encode('one\n\n  \ntwo\npart'));
     expect<unknown>(out.lines).toEqual([
-      { text: 'one', offset: 0 },
-      { text: 'two', offset: 8 },
+      { text: 'one', offset: 0, length: 3 },
+      { text: 'two', offset: 8, length: 3 },
     ]);
     expect(out.consumed).toBe(12);
   });

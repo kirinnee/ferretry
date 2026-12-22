@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { ReactNode } from 'react';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
@@ -148,10 +148,67 @@ describe('the decision slot', () => {
   });
 });
 
+describe('what a panel says a press came to is kept by the tab, keyed to the agenda and the task', () => {
+  const SENTENCE = '&F1 holds spec version 3, not 2: read it again';
+  /** A live refresh closed A2 (the spec moved to v3) and raised A3: the row, and the panel in it, are gone. */
+  const supersede = async (w: ReturnType<typeof world>): Promise<void> => {
+    const open = openAgenda(3);
+    w.agendas = { A3: { ...open, agenda: { ...open.agenda, links: { tasks: ['F1'] } } } };
+    w.topic = topicRead({ agendas: [summary(3), summary(2, { state: 'dismissed', closeReason: 'superseded' })] });
+    await interact(() => w.changed());
+    await spin();
+  };
+  const alerts = (root: HTMLElement): string[] =>
+    [...root.querySelectorAll('[data-decision-outcome]')].map(each => each.textContent ?? '');
+
+  it('still shows a refusal that arrives AFTER a live refresh took the row away (the response comes last)', async () => {
+    const seen: (AgendaDecisionSlotProps & { readonly subject?: string })[] = [];
+    const w = world(['F1']);
+    const root = await drawWithGate(w, seen);
+    const first = seen[0] as AgendaDecisionSlotProps;
+    await interact(() => first.outcome('F1', null));
+    await supersede(w);
+    expect(root.querySelector('[data-agenda="A2"]')).toBeNull();
+    await interact(() => first.outcome('F1', SENTENCE));
+    expect(root.querySelector('[data-decision-outcome="A2"]')?.getAttribute('role')).toBe('alert');
+    expect(alerts(root)).toEqual([SENTENCE]);
+  });
+
+  it('still shows a refusal that came first when the refresh then takes the row away (the refresh comes last)', async () => {
+    const seen: (AgendaDecisionSlotProps & { readonly subject?: string })[] = [];
+    const w = world(['F1']);
+    const root = await drawWithGate(w, seen);
+    await interact(() => (seen[0] as AgendaDecisionSlotProps).outcome('F1', SENTENCE));
+    // While the row stands, the sentence is under it.
+    expect(root.querySelector('[data-agenda="A2"] [data-decision-outcome]')?.textContent).toBe(SENTENCE);
+    await supersede(w);
+    expect(root.querySelector('[data-agenda="A2"]')).toBeNull();
+    expect(alerts(root)).toEqual([SENTENCE]);
+  });
+
+  it('keeps one sentence per agenda and task, and a new press (a null) clears only its own', async () => {
+    const seen: (AgendaDecisionSlotProps & { readonly subject?: string })[] = [];
+    const root = await drawWithGate(world(['F1', 'F2']), seen);
+    const first = seen[0] as AgendaDecisionSlotProps;
+    await interact(() => first.outcome('F1', 'no authority'));
+    await interact(() => first.outcome('F2', 'already approved'));
+    await interact(() => first.outcome('F1', SENTENCE));
+    expect(alerts(root)).toEqual(['already approved', SENTENCE]);
+    await interact(() => first.outcome('F2', null));
+    expect(alerts(root)).toEqual([SENTENCE]);
+  });
+});
+
 describe('the narrowing of a row’s props', () => {
   it('accepts what a row hands and nothing less', () => {
     expect(
-      isAgendaDecisionSlotProps({ agenda: 'A1', tasks: [], claim: () => undefined, onDone: () => undefined }),
+      isAgendaDecisionSlotProps({
+        agenda: 'A1',
+        tasks: [],
+        claim: () => undefined,
+        onDone: () => undefined,
+        outcome: () => undefined,
+      }),
     ).toBe(true);
     expect(isAgendaDecisionSlotProps({ agenda: 'A1', tasks: [] })).toBe(false);
     expect(isAgendaDecisionSlotProps(undefined)).toBe(false);

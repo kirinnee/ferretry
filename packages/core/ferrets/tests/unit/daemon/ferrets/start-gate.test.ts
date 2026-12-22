@@ -224,6 +224,18 @@ describe('a start replayed after a crash', () => {
     expect(w.runner.starts).toBe(0);
   });
 
+  it('should never ask the local runner about a ferret on a linked machine: its launch is that machine’s', async () => {
+    const w = world();
+    const ferret = await crashed(w, 'r12');
+    w.records.set(ferret, { id: ferret, state: 'starting', machine: 'h1' } as unknown as FerretRecord);
+
+    const replay = await w.gate.start(REQUEST, ORIGIN, { principal: P, requestId: 'r12', digest: D1 });
+
+    expect(replay.ok && replay.value.ferret).toBe(ferret);
+    expect(w.attached).toEqual([]);
+    expect(w.spawned).toEqual([]);
+  });
+
   it('should answer the same ferret and touch nothing when it has already started', async () => {
     const w = world();
     const first = await w.gate.start(REQUEST, ORIGIN, { principal: P, requestId: 'r11', digest: D1 });

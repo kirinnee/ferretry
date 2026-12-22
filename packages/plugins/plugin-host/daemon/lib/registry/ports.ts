@@ -14,3 +14,10 @@ export interface PluginInstallFolders {
   replace(id: string, expected: string | undefined, files: FileSet | undefined, placed?: () => void): Promise<void>;
   recover(): Promise<void>;
 }
+
+/** Why a plugin is parked on purpose (a withdrawal, a blocked publisher), by plugin id. Durable: a restart keeps it. */
+export interface PluginHolds {
+  all(): Promise<Readonly<Record<string, string>>>;
+  set(id: string, reason: string): Promise<void>;
+  delete(id: string): Promise<void>;
+}

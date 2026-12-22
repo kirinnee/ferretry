@@ -221,7 +221,10 @@ function observedRuntime(events: readonly TranscriptEvent[]): ObservedRuntime {
 }
 
 function observedRuntimePatch(
-  current: Pick<SessionState, 'observedModel' | 'observedModelAt' | 'observedReasoningEffort'>,
+  current: Pick<
+    SessionState,
+    'observedModel' | 'observedModelAt' | 'observedModelEvidenceAt' | 'observedReasoningEffort'
+  >,
   observed: ObservedRuntime,
 ): Partial<SessionState> {
   if (observed.model === undefined) return {};
@@ -230,6 +233,7 @@ function observedRuntimePatch(
   return {
     observedModel: observed.model,
     ...(observed.at === undefined ? {} : { observedModelAt: observed.at }),
+    ...(observed.at === undefined ? {} : { observedModelEvidenceAt: observed.at }),
     ...(observed.reasoningEffort === undefined ? {} : { observedReasoningEffort: observed.reasoningEffort }),
   };
 }

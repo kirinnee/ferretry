@@ -26,13 +26,18 @@ export const LANE_CHUNK_BYTES = 32 * 1024;
 
 const HEADER_BYTES = 5;
 
+interface WaitingBytes {
+  bytes: Uint8Array;
+  readonly permit?: () => boolean;
+}
+
 interface Lane {
   readonly id: number;
   readonly data: Set<(chunk: Uint8Array) => void>;
   readonly writable: Set<() => void>;
   readonly closed: Set<() => void>;
   /** The one frame this lane has waiting for the link. */
-  pending: Uint8Array | undefined;
+  pending: WaitingBytes | undefined;
   ended: boolean;
 }
 
@@ -43,7 +48,7 @@ export class LaneMux {
   #remaining = 0;
   #target: Lane | undefined;
   /** The frame the link is taking now, possibly part-way. A frame is never interleaved with another. */
-  #current: Uint8Array | undefined;
+  #current: WaitingBytes | undefined;
   #pumping = false;
   /**
    * The lanes inside their own `write` right now. A lane is never told "writable" from within that call: its writer advances
@@ -81,7 +86,13 @@ export class LaneMux {
       return () => set.delete(listener);
     };
     return {
-      write: bytes => this.#write(lane, bytes),
+      write: (bytes, permit) => this.#write(lane, bytes, permit),
+      bufferedBytes: () =>
+        this.#over || lane.ended
+          ? Number.POSITIVE_INFINITY
+          : (this.#current?.bytes.length ?? 0) +
+            [...this.#lanes.values()].reduce((sum, one) => sum + (one.pending?.bytes.length ?? 0), 0) +
+            (this.raw.bufferedBytes?.() ?? Number.POSITIVE_INFINITY),
       onData: listener => add(lane.data, listener),
       onWritable: listener => add(lane.writable, listener),
       onClose: listener => add(lane.closed, listener),
@@ -89,14 +100,14 @@ export class LaneMux {
     };
   }
 
-  #write(lane: Lane, bytes: Uint8Array): number {
+  #write(lane: Lane, bytes: Uint8Array, permit?: () => boolean): number {
     if (this.#over || lane.ended || lane.pending !== undefined || bytes.length === 0) return 0;
     const chunk = bytes.subarray(0, LANE_CHUNK_BYTES);
     const frame = new Uint8Array(HEADER_BYTES + chunk.length);
     new DataView(frame.buffer).setUint32(0, 1 + chunk.length, false);
     frame[4] = lane.id;
     frame.set(chunk, HEADER_BYTES);
-    lane.pending = frame;
+    lane.pending = { bytes: frame, ...(permit === undefined ? {} : { permit }) };
     this.#writing.add(lane);
     try {
       this.#pump();
@@ -121,11 +132,12 @@ export class LaneMux {
           this.#owed.add(next);
         }
         const current = this.#current;
-        const taken = this.raw.write(current);
+        const taken = this.raw.write(current.bytes, current.permit);
         // A link that took SOME bytes is asked again at once: stopping after progress would leave the rest of the frame
         // waiting for a "writable" the link has no reason to send (it did not refuse anything).
         if (taken <= 0 || this.#over) break;
-        this.#current = taken >= current.length ? undefined : current.subarray(taken);
+        if (taken >= current.bytes.length) this.#current = undefined;
+        else current.bytes = current.bytes.subarray(taken);
       }
     } finally {
       this.#pumping = false;

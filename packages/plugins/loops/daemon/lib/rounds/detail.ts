@@ -28,6 +28,8 @@ export interface DetailFacts {
   readonly decision: PendingEntry | undefined;
   readonly watch: WatchRow | null;
   readonly askId: string | null;
+  /** The judge's last "another round" of this run generation: its round, the head it judged and its reasons. */
+  readonly recorded?: { readonly round: number; readonly head: string; readonly reasons: readonly string[] };
   /** The run's design review once it answered (step back after round 3). */
   readonly stepBack?: Pick<DesignDecision, 'round' | 'decision' | 'invariant' | 'why'>;
 }
@@ -55,10 +57,18 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
               }
             : run.state === 'tripped'
               ? { outcome: 'tripped' as const, reason: run.reason ?? 'The recorded trip question is unavailable.' }
-              : {
-                  outcome: 'waiting' as const,
-                  reason: input.judgement ?? 'waiting for the runner to record its judgement',
-                };
+              : input.recorded !== undefined && run.state === 'active'
+                ? {
+                    outcome: 'another-round' as const,
+                    reasons: [...input.recorded.reasons],
+                    round: input.recorded.round,
+                    head: input.recorded.head,
+                    waiting: input.judgement ?? 'waiting for the runner to record its judgement',
+                  }
+                : {
+                    outcome: 'waiting' as const,
+                    reason: input.judgement ?? 'waiting for the runner to record its judgement',
+                  };
   const ask =
     run?.state === 'tripped' && message?.type === 'trip' && decision !== undefined
       ? tripAsk({

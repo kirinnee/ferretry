@@ -6,7 +6,9 @@
  *   - `send`    hands the host one attempt (`tails.send`); a host that does not take it rejects with its reason, so link-state's
  *               ledger settles the attempt (`unknown`: bytes may have left).
  *   - `returned` asks what the host holds now (`tails.resume`): its boot and the newest version of every ferret it tails.
- *   - `control` asks it to stop or restart one ferret (`tails.stop`, `tails.restart`).
+ *   - `held`    asks what it was asked to start and what became of it (`tails.resume` again, the linked machine's part).
+ *   - `start`   asks it to start one ferret from named choices (`tails.start`).
+ *   - `control` asks it to stop one ferret (`tails.stop`).
  */
 import type { BusRequestId } from '@ferretry/kernel/contract/bus';
 import { z } from 'zod';
@@ -16,11 +18,17 @@ import {
   type DeliverRequest,
   type FerretId,
   type HostReturn,
-  type HostRestartRequestWire,
   type HostStopRequestWire,
   type TailHostId,
 } from '../../../contract/index.ts';
 import { wireOfDeliver } from '../../../contract/tail/send-wire.ts';
+import {
+  type HostHeld,
+  HostHeldSchema,
+  type HostStartAnswerWire,
+  HostStartAnswerSchema,
+  type HostStartRequest,
+} from '../../../contract/tail/start-wire.ts';
 
 /** The one call a host peer must offer: the bus peer's own `call`, with the answer typed as what it is, unparsed. */
 export interface HostPeer {
@@ -48,21 +56,26 @@ export type ControlOutcome =
   | { readonly outcome: 'done' }
   | { readonly outcome: 'refused'; readonly reason: string }
   | { readonly outcome: 'unsupported' }
-  | { readonly outcome: 'unreachable' };
+  | { readonly outcome: 'unreachable' }
+  /** Sent, and no answer in time: it may still be done there. */
+  | { readonly outcome: 'late' };
 
 export interface HostBus {
   send(host: TailHostId, ferretId: FerretId, request: DeliverRequest): Promise<void>;
   returned(host: TailHostId): Promise<HostReturn | undefined>;
-  control(
-    host: TailHostId,
-    method: 'tails.stop' | 'tails.restart',
-    body: HostStopRequestWire | HostRestartRequestWire,
-  ): Promise<ControlOutcome>;
+  /** `unknown` whenever it cannot be told that nothing was started. */
+  start(host: TailHostId, request: HostStartRequest): Promise<HostStartAnswerWire>;
+  held(host: TailHostId): Promise<HostHeld | undefined>;
+  control(host: TailHostId, method: 'tails.stop', body: HostStopRequestWire): Promise<ControlOutcome>;
 }
 
 /** How long a return waits for the host's `tails.resume`. */
 const RETURN_DEADLINE_MS = 10_000;
 const CONTROL_DEADLINE_MS = 30_000;
+/** A start waits for the harness to be ready and types its first message. */
+const START_DEADLINE_MS = 90_000;
+/** The bus's own words for a request that never reached the method. */
+const NEVER_RAN = new Set(['busy', 'too-large', 'not-granted', 'conflict', 'unfenced', 'stale-fence']);
 
 const ResumeSchema = z.object({
   boot: z.string().min(1).max(256),
@@ -98,6 +111,27 @@ export function createHostBus(deps: HostBusDeps): HostBus {
         })),
       };
     },
+    start: async (host, request) => {
+      const peer = deps.peerOf(host);
+      if (peer === undefined) return { answer: 'refused', reason: 'that machine is not linked' };
+      const answer = await peer.call(deps.newId(), 'tails.start', request, { deadlineMs: START_DEADLINE_MS });
+      if (!answer.ok) {
+        if (answer.error.code === 'unknown-method') return { answer: 'not-available' };
+        if (NEVER_RAN.has(answer.error.code)) return { answer: 'refused', reason: answer.error.sentence };
+        return { answer: 'unknown' };
+      }
+      // An answer this daemon cannot read says nothing about what runs there.
+      const parsed = HostStartAnswerSchema.safeParse(answer.value);
+      return parsed.success ? parsed.data : { answer: 'unknown' };
+    },
+    held: async host => {
+      const answer = await deps.peerOf(host)?.call(deps.newId(), 'tails.resume', null, {
+        deadlineMs: RETURN_DEADLINE_MS,
+      });
+      if (answer === undefined || !answer.ok) return undefined;
+      const parsed = HostHeldSchema.safeParse(answer.value);
+      return parsed.success ? parsed.data : undefined;
+    },
     control: async (host, method, body) => {
       const peer = deps.peerOf(host);
       if (peer === undefined) return { outcome: 'unreachable' };
@@ -107,7 +141,7 @@ export function createHostBus(deps: HostBusDeps): HostBus {
         if (answer.error.code === 'unknown-method') return { outcome: 'unsupported' };
         if (answer.error.code === 'refused')
           return { outcome: 'refused', reason: answer.error.reason ?? answer.error.sentence };
-        return { outcome: 'unreachable' };
+        return { outcome: answer.error.code === 'timeout' ? 'late' : 'unreachable' };
       }
       const parsed = HostControlAnswerSchema.safeParse(answer.value);
       if (!parsed.success)

@@ -218,6 +218,7 @@ const unresolvedCause = (cause: LeadCause): boolean =>
     : cause.kind !== 'unanswered' &&
       cause.kind !== 'finished' &&
       cause.kind !== 'stop_unfinished' &&
+      cause.kind !== 'tool_loop' &&
       cause.kind !== 'prompt_stuck';
 
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
@@ -331,6 +332,7 @@ export class WardenLeadTeller {
           : request.cause.kind === 'unanswered' ||
               request.cause.kind === 'finished' ||
               request.cause.kind === 'stop_unfinished' ||
+              request.cause.kind === 'tool_loop' ||
               request.cause.kind === 'prompt_stuck'
             ? {}
             : { from: await this.ports.mask(request.cause.from) }),

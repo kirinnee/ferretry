@@ -137,7 +137,7 @@ export interface SessionChatPageProps {
   readonly transcriptUnbound?: boolean;
   /** Where this ferret's reading position is kept, so Back and a reload return to it. */
   readonly readingPosition?: ChatScrollSlot;
-  /** What the top of the transcript offers, and how to load older messages (`transcript-history.ts`). */
+  /** What the top of the transcript offers, and how to load older messages (`conversation-history.ts`). */
   readonly history?: TranscriptHistoryControl;
   /** Search within the conversation — the whole transcript — and jump to a match. Absent: no search. */
   readonly conversationSearch?: ChatSearchPort;
@@ -223,7 +223,7 @@ export function SessionChatPage({
   readingPosition,
   history,
   conversationSearch,
-  chatWidth = 'readable',
+  chatWidth = 'full',
   compact = false,
   embedded = false,
   ask,
@@ -434,9 +434,13 @@ export function SessionChatPage({
           {liveStream === undefined ? null : <LiveStreamIndicator {...liveStream} compact={compact} quiet />}
         </div>
       ) : null}
-      {/* Independent failures: an unprovable transcript never hides that the session itself could not be read. */}
-      {transcriptUnbound ? <TranscriptUnboundNotice onCheckAgain={() => onRefresh?.()} /> : null}
-      {refreshError === null ? null : <CompactIssue sentence={refreshError} />}
+      {/* Independent failures, ONE line: an unprovable transcript never hides that the session itself could not be read, because
+          the notice carries the read's own sentence behind its ⓘ. A read failure alone is its own one line. */}
+      {transcriptUnbound ? (
+        <TranscriptUnboundNotice issue={refreshError} onCheckAgain={() => onRefresh?.()} />
+      ) : refreshError === null ? null : (
+        <CompactIssue sentence={refreshError} />
+      )}
     </>
   );
 

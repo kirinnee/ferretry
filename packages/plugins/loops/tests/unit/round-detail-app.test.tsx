@@ -169,6 +169,36 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.textContent).toContain('waiting for the reviewers');
   });
 
+  test('the judge\u2019s last another-round shows its round, head and reasons while the new round says what it waits for', async () => {
+    const detail = projectRoundDetail(
+      detailFacts({
+        judgement: 'waiting for the builder or fixer to finish and checkpoint',
+        recorded: { round: 1, head: 'a'.repeat(40), reasons: ['one blocking need is open'] },
+      }),
+    );
+    expect(detail.judge).toMatchObject({ outcome: 'another-round', round: 1, head: 'a'.repeat(40) });
+    mounted = await mount(<RoundDetailSections detail={detail} now={10} />);
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain('another-round · round 1 on aaaaaaa');
+    expect(text).toContain('one blocking need is open');
+    expect(text).toContain('Now: waiting for the builder or fixer to finish and checkpoint');
+    await mounted.unmount();
+    // A run that passed shows its recorded pass and nothing about another round, whatever was recorded before.
+    mounted = await mount(
+      <RoundDetailSections
+        detail={projectRoundDetail(
+          detailFacts({
+            run: { ...RUN, state: 'passed' },
+            recorded: { round: 1, head: 'a'.repeat(40), reasons: ['one blocking need is open'] },
+          }),
+        )}
+        now={10}
+      />,
+    );
+    expect(mounted.container.textContent).toContain('Recorded judge outcome');
+    expect(mounted.container.textContent).not.toContain('another-round');
+  });
+
   test('the mounted panel polls quiet watch changes independently of Board and cleans up on subject change', async () => {
     const timer = fakeTimer();
     let detail: RoundDetail = empty();

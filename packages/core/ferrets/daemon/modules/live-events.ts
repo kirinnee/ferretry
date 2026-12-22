@@ -35,11 +35,12 @@ import type {
   ReplyDraftSource,
   Runner,
   RunnerHandle,
+  TailVersion,
 } from '../../contract/index.ts';
 import { FerretLiveActivitySchema, type SessionLiveActivity } from '../lib/protocol/session-live.ts';
 import type { ClockPort } from '../lib/ports.ts';
 import type { SessionId } from '../lib/session-id.ts';
-import type { DraftSource, LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
+import type { LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
 import type { CompactionHistory } from '../lib/session/live/compaction.ts';
 import type { PaneState } from '../lib/session/peers/tmux.ts';
 import { ProvidedReplyDrafts } from '../adapters/session/live/provided-reply-drafts.ts';
@@ -71,6 +72,7 @@ export interface LiveEventsDeps {
   readonly harness: (ferret: FerretId) => Pick<Harness, 'replyDraft'> | undefined;
   /** The Live replies plugin's source while that plugin is on (`ferrets.reply-drafts`), asked each time; `undefined`: off, so no drafts. */
   readonly drafts: () => ReplyDraftSource | undefined;
+  readonly tailHead?: (ferret: FerretId) => TailVersion | undefined;
 }
 
 /** The longest verb a frame carries (the schema's own bound). */
@@ -173,7 +175,7 @@ const paneOf = async (deps: LiveEventsDeps, id: SessionId): Promise<PaneState | 
 export function buildLiveEvents(deps: LiveEventsDeps): {
   readonly live: LiveActivitySource;
   readonly transcript: TranscriptChangeSource;
-  readonly draft: DraftSource;
+  readonly draft: ProvidedReplyDrafts;
 } {
   const live = new StorageLiveActivitySource(
     {
@@ -195,7 +197,16 @@ export function buildLiveEvents(deps: LiveEventsDeps): {
       clock: deps.clock,
     }),
     draft: new ProvidedReplyDrafts(
-      { readState: deps.readState, harness: deps.harness, provider: deps.drafts },
+      {
+        readState: deps.readState,
+        harness: deps.harness,
+        provider: deps.drafts,
+        running: ferret => {
+          const record = deps.record(ferret);
+          return record !== undefined && record.state !== 'stopped';
+        },
+        ...(deps.tailHead === undefined ? {} : { tailHead: deps.tailHead }),
+      },
       deps.clock,
     ),
   };

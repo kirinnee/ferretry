@@ -25,6 +25,7 @@ export interface HostChild {
   /** What the child wrote, as text, in order; ends when it does. */
   readonly output: AsyncIterable<string>;
   write(text: string): void;
+  /** Settles when the child has ended AND, for one that leads a process group, when no process of that group is left. */
   readonly exited: Promise<number | null>;
   kill(signal: 'SIGTERM' | 'SIGKILL'): void;
 }
@@ -53,8 +54,11 @@ export interface HostPorts {
   /** The browser worker (this program, as a child) with its arguments and environment. */
   readonly startWorker: (args: readonly string[], environment: Readonly<Record<string, string>>) => HostChild;
   readonly freePort: () => Promise<number>;
-  /** `/json/version`'s `webSocketDebuggerUrl` on a loopback port, or undefined. */
-  readonly debuggerUrl: (port: number) => Promise<string | undefined>;
+  /**
+   * `/json/version`'s `webSocketDebuggerUrl` on a loopback port, or undefined. It ends when `signal` aborts and carries a deadline
+   * of its own: a Chrome that accepts the connection and never answers must not hold the host past a stop.
+   */
+  readonly debuggerUrl: (port: number, signal: AbortSignal) => Promise<string | undefined>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
   /** One JSON record line to the daemon. */
@@ -102,7 +106,7 @@ export async function startHost(
   try {
     launch = RemoteBrowserLaunchSchema.parse(JSON.parse(launchText));
   } catch {
-    return fatal(ports, 'The daemon sent a launch this machine could not read.');
+    return fatal(ports, 'The daemon sent a launch this machine could not read; update this worker.');
   }
   // A stealth identity is a real window, whatever Browser mode says; Linux has no private display here, so it needs the user's own.
   const window = launch.mode === 'window' || launch.stealth !== undefined;
@@ -132,19 +136,26 @@ export async function startHost(
 
   let relay: ProxySignInRelay | undefined;
   let chrome: HostChild | undefined;
+  const retire = (): void => {
+    void relay?.close().catch(() => undefined);
+  };
+  abort.addEventListener('abort', retire, { once: true });
   const release = async (): Promise<void> => {
+    abort.removeEventListener('abort', retire);
     await relay?.close().catch(() => undefined);
     // The profile is freed only once Chrome is CONFIRMED gone: a second Chrome over a live profile corrupts it.
-    if (chrome === undefined || (await reaped(chrome, ports))) await leased.release();
+    if (chrome !== undefined && !(await reaped(chrome, ports))) await chrome.exited;
+    await leased.release();
   };
   const stopped = (): void => {
     if (abort.aborted) throw new BrowserControlError('launch_failed', STOPPED);
   };
   try {
     stopped();
-    if (launch.proxy?.credentials !== undefined)
+    if (launch.proxy !== null && (launch.proxy.credentials !== undefined || launch.proxy.onDown !== undefined))
       relay = await ProxySignInRelay.start(proxyEndpoint(launch.proxy.url), launch.proxy.credentials, undefined, {
         holder: async () => undefined,
+        onDown: launch.proxy.onDown,
       });
     stopped();
     const port = await ports.freePort();
@@ -160,7 +171,7 @@ export async function startHost(
       {
         ...(userAgent === undefined ? {} : { userAgent }),
         ...(launch.stealth === undefined ? {} : { stealth: launch.stealth }),
-        ...(launch.proxy === undefined
+        ...(launch.proxy === null
           ? {}
           : {
               proxy: {
@@ -193,11 +204,18 @@ export async function startHost(
     })().catch(() => undefined);
     // Either one ending is the end of the browser: the worker without Chrome drives nothing, Chrome without it is unreachable.
     const ended = Promise.race([worker.exited, chrome.exited]).then(async code => {
-      worker.kill('SIGTERM');
+      if (!(await reaped(worker, ports))) await worker.exited;
       await release();
       return code ?? 1;
     });
-    return { toWorker: text => worker.write(text), ended, stop: () => worker.kill('SIGTERM') };
+    return {
+      toWorker: text => worker.write(text),
+      ended,
+      stop: () => {
+        retire();
+        worker.kill('SIGTERM');
+      },
+    };
   } catch (error) {
     await release();
     return fatal(
@@ -220,7 +238,8 @@ async function announced(ports: HostPorts, chrome: HostChild, port: number, abor
   const deadline = ports.now() + CDP_WAIT_MS;
   while (ports.now() < deadline && !exited && !abort.aborted) {
     const own = LISTENING.exec(tail);
-    if (own?.[1] !== undefined && Number(own[2]) === port && (await ports.debuggerUrl(port)) === own[1]) return own[1];
+    if (own?.[1] !== undefined && Number(own[2]) === port && (await ports.debuggerUrl(port, abort)) === own[1])
+      return own[1];
     await ports.sleep(100);
   }
   if (abort.aborted) throw new BrowserControlError('launch_failed', STOPPED);

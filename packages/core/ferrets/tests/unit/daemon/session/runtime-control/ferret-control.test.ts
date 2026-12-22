@@ -568,6 +568,47 @@ describe('a ferret pane as a harness reaches it', () => {
     should(stopped()).equal(1);
   });
 
+  it('answers the confirm after a typed model change through the form, and says so when it cannot', async () => {
+    const asked: string[] = [];
+    const seam = (answer: unknown) =>
+      ({
+        deliver: async () => ({ ok: true as const, value: 'handled-local' as const }),
+        form: { answerModelSwitch: answer },
+      }) as unknown as FerretHarness;
+    const answered = ferretRuntimePane(
+      seam(async (requested: string) => {
+        asked.push(requested);
+        return { ok: true as const, value: 'answered' as const };
+      }),
+      async () => undefined,
+    );
+    should(await answered.answerModelSwitch!('sonnet-5-5')).equal('answered');
+    should(asked).eql(['sonnet-5-5']);
+
+    const failing = ferretRuntimePane(
+      seam(async () => ({ ok: false as const, error: { refused: 'held' } })),
+      async () => undefined,
+    );
+    should(((await refusal(failing.answerModelSwitch!('x'))) as Error).message).match(/refused: held/u);
+
+    // No form, or a form with no such member: nothing to answer with, and nothing pressed.
+    const none = ferretRuntimePane(
+      {
+        deliver: async () => ({ ok: true as const, value: 'handled-local' as const }),
+        form: {},
+      } as unknown as FerretHarness,
+      async () => undefined,
+    );
+    const off = ferretRuntimePane(
+      {
+        deliver: async () => ({ ok: true as const, value: 'handled-local' as const }),
+        form: undefined,
+      } as unknown as FerretHarness,
+      async () => undefined,
+    );
+    should([await none.answerModelSwitch!('x'), await off.answerModelSwitch!('x')]).eql(['absent', 'absent']);
+  });
+
   it('says so, without a sentence of its own, when the failure is no closed code at all', async () => {
     const seam = {
       deliver: async () => ({ ok: true as const, value: 'handled-local' as const }),

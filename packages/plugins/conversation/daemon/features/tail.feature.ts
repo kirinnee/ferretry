@@ -1,5 +1,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { deviceAudience } from '@ferretry/kernel/contract';
+import { tryParseSessionId } from '../seams/ferret-id.ts';
+import { olderRoutes } from '../lib/tail/older-routes.ts';
 import { conversationSource } from '../lib/tail/source.ts';
 import type { ConversationFeature } from './types.ts';
 
@@ -18,6 +20,41 @@ export default {
       tail: ferret => f.ferrets.tailView?.(ferret as FerretId),
       mayRead: (_ferret, request) => deviceAudience(request),
     });
-    return { hooks: () => ({ 'sync.objects': () => [{ id: 'conversation', item: source }] }) };
+    // Scroll back: the rows before the ones the chat holds, and one whole record, from the Tail's log. The ports are read at the
+    // moment of use: until Ferrets has wired its mirror there is none, and the answer says the host is not answering.
+    const absent = {
+      ok: false,
+      why: 'host-down',
+      sentence: 'The Tail is not wired yet, so older rows cannot be read now. Try again in a moment.',
+    } as const;
+    const older = olderRoutes({
+      redaction: f.kernel.redaction,
+      reads: {
+        page: async (ferret, before, max) => (await f.ferrets.tailPage?.(ferret as FerretId, before, max)) ?? absent,
+        record: async (ferret, recordId) => (await f.ferrets.tailRecord?.(ferret as FerretId, recordId)) ?? absent,
+        after: async (ferret, after, max) => (await f.ferrets.tailAfter?.(ferret as FerretId, after, max)) ?? absent,
+        around: async (ferret, place, before, after) =>
+          (await f.ferrets.tailAround?.(ferret as FerretId, place, before, after)) ?? absent,
+      },
+      exists: async ferret => {
+        const id = tryParseSessionId(ferret);
+        return id !== undefined && (await f.ferrets.get(id)) !== undefined;
+      },
+    });
+    return {
+      // These routes build their answer inside their own redaction read and mask BEFORE they clip and count it (the composition's
+      // mask comes after the handler, when a cut has already fallen where it fell and the budget is already spent).
+      scrubsItsOwnBody: [
+        'GET /v1/ferrets/:ferretId/conversation-rows',
+        'GET /v1/ferrets/:ferretId/conversation-around',
+        'GET /v1/ferrets/:ferretId/conversation-rows/:recordId',
+      ],
+      routes: {
+        'GET /v1/ferrets/:ferretId/conversation-rows': older.rows,
+        'GET /v1/ferrets/:ferretId/conversation-around': older.around,
+        'GET /v1/ferrets/:ferretId/conversation-rows/:recordId': older.row,
+      },
+      hooks: () => ({ 'sync.objects': () => [{ id: 'conversation', item: source }] }),
+    };
   },
 } satisfies ConversationFeature;

@@ -12,7 +12,7 @@
  * bottom sheet instead (v4's shape): a floating popover over a phone's keyboard-sized composer has no room to be read or tapped.
  */
 
-import { BottomSheet, useLayoutMode } from '@ferretry/app/ui';
+import { BottomSheet, Spinner, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { Brain, Zap } from 'lucide-react';
@@ -31,17 +31,20 @@ import type { LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
 import { readRuntimeSessionView, runtimeControlApi } from '../lib/runtime-switch.ts';
 import {
+  answersChoice,
+  type ChosenModel,
+  modelReadout,
   type RuntimeParts,
   type RuntimeSessionView,
   runtimeParts,
   runtimeReadout,
-  servedMismatch,
+  sameModel,
 } from '../lib/session-view.ts';
 
 type Section = 'model' | 'effort' | 'speed';
 
 /** What this browser has SENT since the view was read: shown on the bar as sent, never as an observation. */
-type Sent = Pick<RuntimeParts, 'model' | 'effort' | 'fast'>;
+type Sent = Pick<RuntimeParts, 'effort' | 'fast'>;
 
 const MARGIN = 8;
 const WIDTH = 352;
@@ -89,6 +92,9 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
     const [labels, setLabels] = useState<RuntimeModelCatalog | null>(null);
     const [section, setSection] = useState<Section | null>(null);
     const [sent, setSent] = useState<Sent>({});
+    // The model this browser chose and the harness has not reported yet: named on the chip at once, pending (`modelReadout`).
+    const [chosen, setChosen] = useState<ChosenModel | undefined>(undefined);
+    const viewRef = useRef<RuntimeSessionView | null>(null);
     const [placement, setPlacement] = useState<Placement | null>(null);
     const chip = useRef<HTMLButtonElement | null>(null);
     const panel = useRef<HTMLDivElement | null>(null);
@@ -100,6 +106,12 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
     };
     const phone = useLayoutMode() === 'drawer';
     const open = section !== null;
+    // A choice settles ONCE: the first model report after it is the harness's answer, remembered so that a later switch
+    // (another client, the pane) is followed as what runs, never read as the old choice coming back.
+    useEffect(() => {
+      if (view === null || chosen === undefined || chosen.settled !== undefined || !answersChoice(view, chosen)) return;
+      setChosen({ ...chosen, settled: view.state.observedModel });
+    }, [view, chosen]);
     useEffect(() => {
       if (subject === undefined) return;
       let live = true;
@@ -109,6 +121,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       setLabels(null);
       setSection(null);
       setSent({});
+      setChosen(undefined);
       readRuntimeSessionView(client, subject).then(
         read => {
           if (!live) return;
@@ -252,8 +265,15 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
         catalogs,
         canControl: true,
         onClose: () => close(true),
-        onModelSent: (model: string, effort?: string) => {
-          setSent(current => ({ ...current, model, ...(effort === undefined ? {} : { effort }) }));
+        onModelChosen: (model: string) => {
+          const baseline = viewRef.current?.state.observedModel?.trim() || undefined;
+          const baselineAt = viewRef.current?.state.observedModelEvidenceAt;
+          // The model already reported running is no change to wait for.
+          setChosen(baseline !== undefined && sameModel(baseline, model) ? undefined : { model, baseline, baselineAt });
+        },
+        onSwitchFailed: () => setChosen(undefined),
+        onModelSent: (_model: string, effort?: string) => {
+          setSent(current => ({ ...current, ...(effort === undefined ? {} : { effort }) }));
           refreshNow.current();
           chip.current?.focus({ preventScroll: true });
         },
@@ -268,7 +288,13 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
     if (subject === undefined) return null;
     if (failure !== null) return <p role="alert">{failure}</p>;
     if (view === null) return null;
-    const parts: RuntimeParts = { ...runtimeParts(view), ...sent };
+    viewRef.current = view;
+    const readout = modelReadout(view, chosen);
+    const parts: RuntimeParts = {
+      ...runtimeParts(view),
+      ...sent,
+      ...(readout.model === undefined ? {} : { model: readout.model }),
+    };
     // The ferret as it stands now: what was read, with what this browser has sent since laid over it.
     const current: RuntimeSessionView = {
       ...view,
@@ -286,9 +312,10 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       );
     const label = runtimeReadout(current, modelName);
     // The chip names what the provider served; when that is not what the ferret asked for, the tooltip says both.
-    const mismatch = parts.model === view.state.observedModel ? servedMismatch(view) : undefined;
-    const modelDetail =
-      mismatch !== undefined
+    const { mismatch, pending } = readout;
+    const modelDetail = pending
+      ? `chosen ${parts.model}, waiting for the harness to report it`
+      : mismatch !== undefined
         ? `asked for ${mismatch.asked} · served ${mismatch.served}`
         : parts.model === undefined || modelName(parts.model) === parts.model
           ? undefined
@@ -425,9 +452,11 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
             }}
             title={`${entry.title} — ${label}${entry.detail === undefined ? '' : ` (${entry.detail})`}`}
             type="button"
+            {...(entry.key === 'model' && pending ? { 'data-runtime-pending': '' } : {})}
           >
             {entry.icon}
             <span>{entry.text}</span>
+            {entry.key === 'model' && pending ? <Spinner className="shrink-0" size={11} /> : null}
           </button>
         ))}
         {open && placement !== null ? createPortal(phone ? sheet : popover, document.body) : null}

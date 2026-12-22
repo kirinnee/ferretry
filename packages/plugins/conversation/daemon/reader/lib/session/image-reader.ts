@@ -23,6 +23,7 @@
  * does). A re-read of a handle skips steps 2 and 3, and a rewritten file never matches the old proof.
  */
 import { createHash } from 'node:crypto';
+import { transcriptSourceIdentity } from '@ferretry/core-ferrets/contract';
 import {
   formatTranscriptImageHandle,
   parseTranscriptImageHandle,
@@ -40,6 +41,7 @@ export type TranscriptImageFailure =
   | 'no_transcript'
   | 'transcript_unreadable'
   | 'image_not_found'
+  | 'image_source_changed'
   | 'unsupported_image';
 
 /** A refusal with its code; the mount restates it in HTTP. */
@@ -148,6 +150,10 @@ export class TranscriptImageReader implements TranscriptImages {
   async lookupAt(sessionId: string, handleText: string, target: TranscriptImageTarget): Promise<TranscriptImageLookup> {
     const handle = parseTranscriptImageHandle(handleText);
     if (handle === undefined) return refuse('invalid_image_handle', 'the image handle is not usable');
+    if (handle.identity === undefined)
+      return refuse('image_source_changed', 'This picture has no proved source file in this conversation.');
+    if (handle.identity !== transcriptSourceIdentity(target.file))
+      return refuse('image_source_changed', 'This picture is in an earlier file of this conversation.');
     const name = formatTranscriptImageHandle(handle);
 
     const fingerprint = await this.files.fingerprint(target.file).catch(() => undefined);

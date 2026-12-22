@@ -30,6 +30,7 @@ route	DELETE /v1/sessions/:sessionId/task-plans/:planId/approval/:stage	removed	
 route	DELETE /v1/sign-in-rules/suggestions/:sid	removed	W1-12b: a ferret can no longer suggest a standing rule; a website account's one rule is its switch
 route	GET /v1/copy-plans	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
 route	GET /v1/sessions/:sessionId/input-quarantines	removed	the terminal quarantine is deleted with its owner list and end routes: no lock after an answer (owner decisions !A607, 2026-11-23, and 2026-12-17)
+route	GET /v1/sessions/:sessionId/log-page	removed	the exclusive chat page reader is deleted; the chat follows the unified conversation log and its bounded log-backed reads in the same train
 route	GET /v1/sessions/:sessionId/task-plans/:planId	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
 route	GET /v1/sessions/:sessionId/task-plans/:planId/approval/:stage	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
 route	GET /v1/sign-in-rules/suggestions	removed	W1-12b: a ferret can no longer suggest a standing rule; a website account's one rule is its switch
@@ -40,3 +41,5 @@ route	POST /v1/sessions/:sessionId/task-plans/:planId/approval/:stage/commit	rem
 route	POST /v1/sessions/:sessionId/task-plans/:planId/approval/:stage/confirm-in-app	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
 route	POST /v1/sessions/:sessionId/task-plans/:planId/revoke	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
 tool	task_plan	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	GET /v1/board/projects/:projectId/lanes	removed	lane sets are retired: the board has the nine Work lanes and no lane set to read; E18, owner rule !A702 (no backward compatibility)
+route	POST /v1/board/projects/:projectId/lanes	removed	lane sets are retired: nothing proposes, edits or confirms a project lane set any more; E18, owner rule !A702 (no backward compatibility)

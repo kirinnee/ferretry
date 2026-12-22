@@ -8,7 +8,7 @@ import type { DbFailure } from '@ferretry/kernel/worker-db';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { type BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask, MACHINE } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
@@ -47,7 +47,6 @@ test('a parent with more children than a halved page returns every child', async
     diagnostics: { warn: () => undefined },
     machineId: () => MACHINE,
     now: () => new Date().toISOString(),
-    categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
   });
 
   const found = (await store.childrenOf(['F1' as TaskId])).map(card => card.id);

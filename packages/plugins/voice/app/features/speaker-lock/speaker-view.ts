@@ -15,7 +15,7 @@ import {
 
 export { SPEAKER_ASK_SENTENCE };
 
-/** The quiet status line: `learning` and `locked` only (`off` and a missing key say nothing; `unavailable` is a note, once). */
+/** The lock mark's sentence: `learning` and `locked` only (`off` and a missing key say nothing; `unavailable` is a note, once). */
 const LOCK_SENTENCES = {
   learning: 'Learning your voice…',
   locked: 'Locked to your voice',
@@ -27,10 +27,10 @@ const RELEARN_SENTENCE = 'Learning your voice — say a sentence';
 /** The note for a machine that cannot run the lock: said once per voice-mode session (the machine logs why). */
 export const UNAVAILABLE_SENTENCE = "Speaker lock can't run on this machine, so every voice is heard.";
 
-/** The small label under a turn that was not sent. */
+/** Why, on the chip of a turn that was not sent. */
 export const NOT_SENT_LABELS: Readonly<Record<SpeakerDropCode, string>> = {
-  [SPEAKER_DROP_CODES.other]: 'Not sent — another voice',
-  [SPEAKER_DROP_CODES.unsure]: 'Not sent — too short to tell',
+  [SPEAKER_DROP_CODES.other]: 'not sent, another voice',
+  [SPEAKER_DROP_CODES.unsure]: 'not sent, too short',
 };
 
 /** The small label on words the machine holds for more speech (an unfinished sentence, or a turn too short to tell): one message, not sent yet. */

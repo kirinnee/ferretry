@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { KICK_WINDOW_MS } from '../../../daemon/lib/work/kick-gate.ts';
-import { as, boot, makeTask } from '../../integration/daemon/harness.ts';
+import { as, boot } from '../../integration/daemon/harness.ts';
 
 /**
  * Board -> Conversation (optional `uses`, lead decision D2 #12): with Conversation on, what Board owes a ferret is typed
@@ -9,44 +9,7 @@ import { as, boot, makeTask } from '../../integration/daemon/harness.ts';
  * Ferrets' `ferret.started` makes a started ferret's task (today's `SessionCards.open`).
  */
 
-const atTryIt = async (world: Awaited<ReturnType<typeof boot>>) => {
-  const made = await makeTask(world.host, { howToTest: 'Open the badge and look at its colour.' });
-  for (const to of ['doing', 'to-test'])
-    await world.host.request('POST', `/v1/board/tasks/${made.id}`, {
-      body: { action: 'move', to, reason: 'for the test' },
-      headers: as('owner'),
-    });
-  await world.host.settle();
-  const [ask] = world.openAsks();
-  if (ask === undefined) throw new Error('no ask was raised');
-  return { made, ask };
-};
-
 describe('D2 #12 Board talks to ferrets through Conversation', () => {
-  test('a Not good reopen is typed to the card’s ferret through Conversation, as the owner, once', async () => {
-    const conversation = fakeConversation();
-    const world = await boot({ uses: { conversation } });
-    const { ask } = await atTryIt(world);
-
-    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
-    await world.host.settle();
-
-    const sent = (await conversation.sends('f1' as never)).sends;
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.message).toContain('the badge is clipped');
-    expect(sent[0]?.senderKind).toBe('human');
-  });
-
-  test('with Conversation off the reopen is held with a warning: the card still moves and nothing throws', async () => {
-    const world = await boot();
-    const { made, ask } = await atTryIt(world);
-
-    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
-
-    const read = await world.host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
-    expect(read.json<{ task: { laneId: string } }>().task.laneId).not.toBe('to-test');
-  });
-
   test('turn.ended runs the turn-end checks and never rejects, with Conversation on or off', async () => {
     const on = await boot({ uses: { conversation: fakeConversation() } });
     const off = await boot();

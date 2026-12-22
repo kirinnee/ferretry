@@ -4,12 +4,8 @@
  */
 import type { Instant } from '@ferretry/std';
 import { type AccountIndexDocument, TotpParametersSchema } from '../../../contract/routes/index.ts';
-import {
-  AccountDirectory,
-  type AccountDirectoryOptions,
-  AccountVault,
-  type LoginIndexStore,
-} from '../../../daemon/lib/accounts.ts';
+import { AccountDirectory, type AccountDirectoryOptions, type LoginIndexStore } from '../../../daemon/lib/accounts.ts';
+import { AccountVault } from '../../../daemon/lib/account-vault.ts';
 import {
   type SecretCipherPort,
   type SecretDocumentStore,

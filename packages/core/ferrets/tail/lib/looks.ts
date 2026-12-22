@@ -6,7 +6,7 @@
  *   - ONE SLOT PER FERRET: a look goes out alone; while it is out, the newest look replaces an unsent one. Two looks of one
  *     ferret never overtake each other, and nothing is queued behind them.
  *   - SENT MEANS ANSWERED: a frame counts as sent only when the host answered it. A refusal, a lost answer, a new link (a new
- *     host process comes up as a new link) and a new attach (another harness or file) forget it.
+ *     host process comes up as a new link) and a new attach (another harness, file or format) forget it.
  *   - A SCREEN THAT STANDS STILL is sent again every {@link LOOK_REPEAT_MS}: an idle ferret's last line may be written just AFTER
  *     the idle screen, and no new frame would ever correct it.
  *   - NO LINK, NO LOOK: a look with the host down is dropped, never kept. The next one comes with the turn watch's next tick.
@@ -40,7 +40,7 @@ export const paneLookOf = (look: RunnerLook, at: Instant): PaneLook | undefined 
 export interface LookSenderDeps {
   readonly clock: Pick<Clock, 'nowMs'>;
   readonly newId: () => BusRequestId;
-  /** What the tail of this ferret is attached to (its harness and file, as one text), or `undefined` when it has none. */
+  /** What the tail of this ferret is attached to (its harness, file and format, as one text), or `undefined` when it has none. */
   readonly attached: (ferret: string) => string | undefined;
 }
 

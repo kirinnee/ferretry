@@ -10,7 +10,6 @@ import type {
   AskRef,
   BoardProjectId,
   BoardQuery,
-  LaneSet,
   Task,
   TaskActionRequest,
   TaskCreateRequest,
@@ -160,13 +159,11 @@ export const daemonStamp = (key: string, asked: unknown, onReplay: () => void): 
  */
 export const readsOpenBoard = (request: TaskActionRequest): boolean => {
   switch (request.action) {
-    case 'move':
     case 'note':
     case 'focus':
     case 'assign':
     case 'claim':
     case 'order':
-    case 'snooze':
     case 'visibility':
     case 'drop':
     case 'clarify':
@@ -192,8 +189,6 @@ export const writesDependencyGraph = (request: TaskActionRequest): boolean => {
   switch (request.action) {
     case 'depend':
     case 'undepend':
-    // A reopen of a dropped task brings its recorded Work holds back: it is judged on the whole graph, alone.
-    case 'reopen':
     case 'reparent':
       return true;
     case 'block':
@@ -236,10 +231,11 @@ export interface NewTaskFacts {
   readonly caller: BoardCaller;
   readonly owner: string;
   readonly projectId: BoardProjectId;
-  readonly laneSet: LaneSet;
   readonly index: BoardIndex;
   /** The owner's Yes the task rests on, when that is what let a ferret make it. */
   readonly approval?: AskRef;
+  /** The topic of the agenda the task is made for, when it is made for one. */
+  readonly topic?: AskRef;
 }
 
 /** The closed-card count the page's header shows: the cards its query scopes (state and activity aside). */

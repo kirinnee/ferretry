@@ -10,7 +10,7 @@ import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
 
 const marker = (ordinal: number): TranscriptImageMarker => ({
-  handle: { recordOffset: 4096, recordLength: 2048, ordinal },
+  handle: { recordOffset: 4096, recordLength: 2048, ordinal, identity: '0123456789abcdef' },
   mediaType: 'image/png',
 });
 const source: HandoffSource = {

@@ -60,6 +60,8 @@ export interface RegistryPreparedRemoval {
   /** A removal refuses a local edit; it never removes files it did not write. */
   apply(): Promise<void>;
   rollback(): Promise<void>;
+  /** Told once the registry has written the removal down, never before: what must outlive a rollback is dropped here. */
+  committed?(): Promise<void>;
 }
 
 /** A new part kind plugs in here, without adding a branch to the registry transaction. */
@@ -78,6 +80,8 @@ export interface RegistryPartProvider {
   approvedReader?(read: () => Promise<readonly RegistryApprovedPart[]>): void;
   /** Validate portable publisher bytes using the same parser as prepare, without a destination, writes or builds. */
   check?(part: RegistryPart): Promise<void>;
+  /** Parks (`reason`) or releases (`undefined`) what a receipt installed, on purpose: a withdrawal or a blocked publisher. A provider with nothing to stop leaves it out. */
+  hold?(receipt: RegistryPartReceipt, reason: string | undefined): Promise<void>;
   /** A receipt may outlive removal through its owning plugin's settings. It remains forgettable, not a live install. */
   status?(receipt: RegistryPartReceipt): Promise<'removed' | undefined>;
   /** Parse your own payload. Preparation reads only: no writes, downloads, processes or secret use. */

@@ -10,7 +10,14 @@ import { WatchRowSchema } from './watch-wire.ts';
 
 const JudgeSchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('pass') }),
-  z.strictObject({ outcome: z.literal('another-round'), reasons: z.array(z.string()) }),
+  // The last recorded "another round" (its round and head) while the run's current round reports its own wait state in `waiting`.
+  z.strictObject({
+    outcome: z.literal('another-round'),
+    reasons: z.array(z.string()),
+    round: z.number().int().positive(),
+    head: ShaSchema,
+    waiting: z.string(),
+  }),
   z.strictObject({ outcome: z.literal('stop'), reason: BreakerTripSchema }),
   z.strictObject({ outcome: z.literal('waiting'), reason: z.string() }),
   z.strictObject({ outcome: z.literal('stopped'), reason: z.string() }),

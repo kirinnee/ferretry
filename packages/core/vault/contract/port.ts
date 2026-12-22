@@ -1,6 +1,7 @@
 import { defineEvent, definePort, type FerretId, type TargetRef } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
+import type { EveryTerminalOutcome } from './every-terminal.ts';
 import type { InputRaise, InputRequestId, InputRequestState } from './inputs.ts';
 import type { PhoneApprovalAgentView, PhoneApprovalAsk } from './phone.ts';
 import type { ObserveResult, PushNumberRead } from './targets.ts';
@@ -186,6 +187,14 @@ export interface VaultApi {
     runtime: string,
     env: Readonly<Record<string, string>>,
   ): Promise<Result<ChildEnvironment, { readonly unknown: readonly SecretName[] }>>;
+  /**
+   * "IN EVERY TERMINAL" (docs/secrets.md): the secrets the owner marked, as `NAME → value`, for the environment of ONE
+   * terminal or job being opened, resolved afresh and kept by nothing. A marked secret the store no longer holds (or a
+   * store that cannot be read) refuses the whole answer, naming the secret and never a value, so the open is refused.
+   * Additive, and handed to Terminals ALONE (`EVERY_TERMINAL_READER`): it is the third place a value leaves the Vault, and
+   * the one the owner asked for ("all terminals and process should contain it"). Absent for every other needer.
+   */
+  everyTerminalEnvironment?(): Promise<EveryTerminalOutcome>;
   /** Input requests: a ferret raises one, the owner answers on its card. */
   raiseInput(ferret: FerretId, raise: InputRaise): Promise<Result<InputRequestId, string>>;
   cancelInput(ferret: FerretId, id: InputRequestId): Promise<void>;

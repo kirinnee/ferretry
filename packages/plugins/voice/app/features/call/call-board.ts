@@ -1,0 +1,142 @@
+/**
+ * THE PAGE'S ONE VOICE CALL (owner 2026-12-21: "can it be moved to the background and the convo is always there now?").
+ *
+ * A call belongs to the ferret it started with and goes on across the app, like a phone call. The call itself (stream,
+ * microphone, speaker lock, reply reading, barge-in) is run by one host per machine, mounted by the shell outside every
+ * page (`call-host.tsx`); the chat's composer is only a view of it. This board is the one thing they share: which ferret
+ * the call is with, on which machine, where its notices are drawn while that chat is on screen, and whether the host
+ * reads the replies. It holds no audio, no words and no secret.
+ *
+ * ONE CALL AT A TIME. The voice-mode store is per ferret; the board ends any other call the moment one starts.
+ */
+import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
+import type { VoiceModeStore } from '../../lib/voice-mode/voice-mode-store.ts';
+import type { VoicePluginClient } from '../../shell-voice.ts';
+
+type CallClient = Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
+export type CallTurn = ConversationComposerProps['turn'];
+
+/** Where a ferret's call would run: its machine and this plugin's client there. */
+interface CallSeat {
+  readonly daemon: string;
+  readonly client: CallClient;
+}
+
+export interface LiveCall extends CallSeat {
+  readonly ferretId: string;
+}
+
+/** The chat's own composer on screen: where the call draws its notices, and whose turn that chat reads. */
+interface CallView {
+  readonly element: HTMLElement;
+  readonly turn: CallTurn | undefined;
+}
+
+/** The end-of-turn reading of the call, as the host runs it: how to stop what is being read, `null` while nothing is. */
+interface CallReading {
+  readonly stop: (() => void) | null;
+}
+
+export interface CallBoard {
+  readonly voiceMode: VoiceModeStore;
+  readonly subscribe: (listener: () => void) => () => void;
+  /** A surface drew this ferret's controls on this machine: a call with it runs there. */
+  readonly seat: (ferretId: string, seat: CallSeat) => void;
+  /** The call that is on, or `undefined`. The same object until it changes. */
+  readonly live: () => LiveCall | undefined;
+  /** The call that ended by itself with something to say (its notice is in the voice-mode store), until dismissed. */
+  readonly ended: () => LiveCall | undefined;
+  /** A call host is mounted for this machine. Returns how it leaves; a call it was running ends with it. */
+  readonly hold: (daemon: string) => () => void;
+  readonly held: (daemon: string) => boolean;
+  /** This ferret's chat is on screen with its composer. Returns how it leaves. */
+  readonly show: (ferretId: string, view: CallView) => () => void;
+  readonly view: (ferretId: string) => CallView | undefined;
+  /** The host reads this ferret's replies (`undefined`: it does not, and the chat's own panel reads as ever). */
+  readonly setReading: (ferretId: string, reading: CallReading | undefined) => void;
+  readonly reading: (ferretId: string) => CallReading | undefined;
+}
+
+export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
+  const seats = new Map<string, CallSeat>();
+  const views = new Map<string, CallView>();
+  const readings = new Map<string, CallReading>();
+  const holders = new Map<string, number>();
+  const listeners = new Set<() => void>();
+  let live: LiveCall | undefined;
+  let ended: LiveCall | undefined;
+  const tell = (): void => {
+    for (const listener of [...listeners]) listener();
+  };
+  /** Looks again at which call is on. A call that began while another was on ends the older one. */
+  const look = (): void => {
+    // A dismissed or replaced notice is no longer the ended call's.
+    const forgotten = ended !== undefined && voiceMode.get(ended.ferretId).notice === null;
+    if (forgotten) ended = undefined;
+    const on = [...seats.keys()].filter(ferretId => voiceMode.get(ferretId).active);
+    const ferretId = on.find(id => id !== live?.ferretId) ?? on[0];
+    const older = on.filter(id => id !== ferretId);
+    const seat = ferretId === undefined ? undefined : seats.get(ferretId);
+    if (ferretId === live?.ferretId && seat?.daemon === live?.daemon && seat?.client === live?.client) {
+      if (forgotten) tell();
+      return;
+    }
+    const before = live;
+    live = ferretId === undefined || seat === undefined ? undefined : { ferretId, ...seat };
+    if (live !== undefined) ended = undefined;
+    else if (before !== undefined && voiceMode.get(before.ferretId).notice !== null) ended = before;
+    for (const id of older) voiceMode.end(id);
+    tell();
+  };
+  voiceMode.subscribe(look);
+  return {
+    voiceMode,
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    seat: (ferretId, seat) => {
+      const known = seats.get(ferretId);
+      if (known?.daemon === seat.daemon && known.client === seat.client) return;
+      seats.set(ferretId, seat);
+      look();
+    },
+    live: () => live,
+    ended: () => ended,
+    hold: daemon => {
+      holders.set(daemon, (holders.get(daemon) ?? 0) + 1);
+      tell();
+      return () => {
+        const left = (holders.get(daemon) ?? 1) - 1;
+        if (left > 0) holders.set(daemon, left);
+        else {
+          holders.delete(daemon);
+          // The machine was unpaired or voice is no longer allowed on it: the call cannot go on unseen.
+          if (live?.daemon === daemon) voiceMode.end(live.ferretId);
+        }
+        tell();
+      };
+    },
+    held: daemon => holders.has(daemon),
+    show: (ferretId, view) => {
+      views.set(ferretId, view);
+      tell();
+      return () => {
+        if (views.get(ferretId) !== view) return;
+        views.delete(ferretId);
+        tell();
+      };
+    },
+    view: ferretId => views.get(ferretId),
+    setReading: (ferretId, reading) => {
+      const known = readings.get(ferretId);
+      if (known === reading || (known !== undefined && reading !== undefined && known.stop === reading.stop)) return;
+      if (reading === undefined) readings.delete(ferretId);
+      else readings.set(ferretId, reading);
+      tell();
+    },
+    reading: ferretId => readings.get(ferretId),
+  };
+}

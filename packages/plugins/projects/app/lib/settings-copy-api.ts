@@ -61,10 +61,21 @@ export const readProposal = async (client: ProjectsClient, projectId: string): P
     await client.call('GET /v1/projects/:id/settings-proposal', { params: { id: projectId } }),
   ).proposal;
 
-/** Discards what is held (also what follows a full apply). */
-export const clearProposal = async (client: ProjectsClient, projectId: string): Promise<void> => {
-  await client.call('DELETE /v1/projects/:id/settings-proposal', { params: { id: projectId } });
-};
+/**
+ * Discards the proposal the owner reviewed (also what follows a full apply): the daemon drops it only if it is still the one
+ * with revision `reviewed`, and answers what it holds now, so a newer proposal that arrived meanwhile is kept and returned.
+ */
+export const clearProposal = async (
+  client: ProjectsClient,
+  projectId: string,
+  reviewed: SettingsProposal['revision'],
+): Promise<SettingsProposal | null> =>
+  SettingsProposalAnswerSchema.parse(
+    await client.call('DELETE /v1/projects/:id/settings-proposal', {
+      params: { id: projectId },
+      query: { revision: reviewed },
+    }),
+  ).proposal;
 
 /** This machine's own file as it was read: its text (none when absent) and the etag a write against it must carry. */
 export interface CurrentFile {

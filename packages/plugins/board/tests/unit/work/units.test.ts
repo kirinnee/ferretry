@@ -1,17 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  type BoardProjectId,
-  type CardPhase,
-  type CardStage,
-  factsOf,
-  type PrLink,
-  PrLinkSchema,
-  type Task,
-} from '../../../contract/index.ts';
+import { type CardPhase, type CardStage, type PrLink, PrLinkSchema, type Task } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { claimsClash, queueBehindClashes } from '../../../daemon/lib/board/clash-queue.ts';
 import { deriveUnits, UNIT_READ_STAGES, type UnitTask, unitTasksOf } from '../../../daemon/lib/work/units.ts';
-import { boardTask, lanes, MACHINE, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { MACHINE, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 /** A task in one line: unless a test says otherwise, every wait it names is also still open (it orders the unit). */
@@ -253,20 +245,6 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
   it('asks the store for every eligible stage, proven included, and the stalled tasks whose resume stage decides', () => {
     expect([...UNIT_READ_STAGES].sort()).toEqual(['built', 'plans', 'proven', 'stalled', 'work']);
   });
-
-  it('leaves out a task with no work block and a wait on another machine, and keeps the waits the clash queue stored', () => {
-    const queued = workTask(
-      {},
-      {
-        id: 'F3',
-        dependsOn: [dependsOn('F1'), dependsOn('F2', 'machine-2')],
-        facts: { ...factsOf({}), claimWaits: [{ id: 'F1' }] },
-      },
-    );
-    expect(unitTasksOf([boardTask({ id: 'F9' }), queued])).toEqual([
-      { id: 'F3', project: PROJECT, stage: 'work', files: [], waitsOn: ['F1'], orderedBy: ['F1'] },
-    ]);
-  });
 });
 
 describe('the waits the clash queue stores (W2 r2)', () => {
@@ -274,7 +252,6 @@ describe('the waits the clash queue stores (W2 r2)', () => {
   const OLDER = '2026-12-01T09:00:00.000Z';
   const context = (tasks: readonly Task[]) => ({
     index: new BoardIndex(tasks, MACHINE),
-    laneSets: new Map([[PROJECT as BoardProjectId, lanes()]]),
     now: NEWER,
   });
   const queue = (subject: Task, others: readonly Task[]): Task =>
@@ -308,7 +285,7 @@ describe('the waits the clash queue stores (W2 r2)', () => {
   it('a wait through a shipping parent: F3 holds the earlier claim and ships under F2, so F1, F2 and F3 are ONE unit in wait order', () => {
     const parent = workTask(
       {},
-      { id: 'F2', laneId: 'implement', links: { prs: [prLink(42)], branch: null, commits: [], docs: [] } },
+      { id: 'F2', laneId: 'doing', links: { prs: [prLink(42)], branch: null, commits: [], docs: [] } },
     );
     const helper = workTask({}, { id: 'F3', parent: { id: 'F2' }, files: ['src/a.ts'], createdAt: OLDER });
     const later = queue(workTask({}, { id: 'F1', files: ['src/a.ts'], createdAt: NEWER }), [parent, helper]);

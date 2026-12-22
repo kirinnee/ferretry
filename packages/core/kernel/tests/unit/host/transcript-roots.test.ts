@@ -9,6 +9,8 @@ describe('the homes the Tail host may read a transcript from', () => {
       '/state/fy/fleet/homes',
       '/state/fy/state/copilot/agent-homes',
       '/state/fy/state/kiro/agent-homes',
+      '/state/fy/state/opencode/agent-homes',
+      '/state/fy/state/acp/transcripts',
     ]);
   });
 
@@ -19,6 +21,13 @@ describe('the homes the Tail host may read a transcript from', () => {
       '/state/fy/state/devices',
       '/state/fy/state/vault',
       '/state/fy/state/copilot',
+      '/state/fy/state/kiro',
+      '/state/fy/state/opencode',
+      // The ACP runner's own folder: only its record files are read, never its pending turns, children or sequence numbers.
+      '/state/fy/state/acp',
+      '/state/fy/state/acp/pending',
+      '/state/fy/state/acp/children',
+      '/state/fy/state/acp/high-seq',
     ])
       expect(roots).not.toContain(beside);
     expect(roots.every(root => root !== '/state/fy')).toBe(true);

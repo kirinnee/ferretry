@@ -3,11 +3,10 @@
  *
  * Conversation hands the Board what the block named (`EmbedSpec`) and nothing the author typed about a task: the
  * title, lane and progress are read from the board. A board that lists tasks draws what a `parent:` block draws:
- * the tasks grouped under their lane, the lanes in the order their lane set keeps them. Pure and total, so a task
- * in a lane its board no longer has, or one whose lane set was not served, sits under "Elsewhere" and is never lost.
+ * the tasks grouped under their lane, the lanes in the nine-lane order. Pure and total.
  */
 
-import type { TaskView, LaneCategory, LaneSet } from '../../contract/index.ts';
+import { type TaskView, type LaneCategory, WORK_LANES } from '../../contract/index.ts';
 import { THIS_MACHINE } from './machine.ts';
 import { boardTaskKey, type BoardModel } from './board-model.ts';
 import type { BoardTaskOf } from './board-view.ts';
@@ -39,13 +38,12 @@ export const embedSpecOf = (value: unknown): EmbedSpec | null => {
 export interface EmbedLane {
   readonly key: string;
   readonly name: string;
-  readonly category: LaneCategory | null;
+  readonly category: LaneCategory;
   readonly cards: readonly BoardTaskOf[];
 }
 
 export interface EmbedEntry {
   readonly task: TaskView;
-  readonly laneSet: LaneSet | null;
 }
 
 export const embedTaskOf = (task: TaskView): BoardTaskOf => ({
@@ -63,21 +61,21 @@ interface Slot {
   readonly cards: BoardTaskOf[];
 }
 
-/** Tasks grouped by project, then by lane in the lane set's own order; unplaced tasks last in their project. */
+/** Tasks grouped by project, then by lane in the nine-lane order. */
 export const groupEmbedLanes = (entries: readonly EmbedEntry[]): readonly EmbedLane[] => {
   const projects = new Map<string, number>();
   const slots = new Map<string, Slot>();
-  for (const { task, laneSet } of entries) {
+  for (const { task } of entries) {
     if (!projects.has(task.projectId)) projects.set(task.projectId, projects.size);
-    const index = laneSet?.lanes.findIndex(candidate => candidate.id === task.laneId) ?? -1;
-    const lane = index < 0 ? undefined : laneSet?.lanes[index];
-    const key = `${task.projectId}/${lane === undefined ? 'unplaced' : lane.id}`;
+    const index = WORK_LANES.findIndex(candidate => candidate.id === task.lane);
+    const lane = WORK_LANES[index];
+    const key = `${task.projectId}/${task.lane}`;
     let slot = slots.get(key);
     if (slot === undefined) {
       slot = {
         project: projects.get(task.projectId) ?? 0,
-        lane: lane === undefined ? Number.MAX_SAFE_INTEGER : index,
-        head: { key, name: lane?.name ?? 'Elsewhere', category: lane?.category ?? null },
+        lane: index,
+        head: { key, name: lane?.name ?? task.lane, category: lane?.category ?? 'backlog' },
         cards: [],
       };
       slots.set(key, slot);
@@ -89,7 +87,7 @@ export const groupEmbedLanes = (entries: readonly EmbedEntry[]): readonly EmbedL
     .map(slot => ({ ...slot.head, cards: slot.cards }));
 };
 
-/** The lanes of a whole-board read that hold a child of `parent`, the tasks no lane holds under "Elsewhere". */
+/** The lanes of a whole-board read that hold a child of `parent`. */
 export const childLanes = (model: BoardModel, parent: string): readonly EmbedLane[] => {
   const wanted = (task: BoardTaskOf): boolean => task.task.parent?.id === parent;
   return model.groups
@@ -100,7 +98,6 @@ export const childLanes = (model: BoardModel, parent: string): readonly EmbedLan
         category: lane.category,
         cards: lane.cards.filter(wanted),
       })),
-      { key: `${group.key}/unplaced`, name: 'Elsewhere', category: null, cards: group.unplaced.filter(wanted) },
     ])
     .filter(lane => lane.cards.length > 0);
 };

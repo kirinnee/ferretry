@@ -32,8 +32,8 @@ const open = (): Database => {
   for (const statement of BOARD_DB_SCHEMA) db.run(statement);
   return db;
 };
-const put = (db: Database, task: Task, category: 'active' | 'closed' | undefined = 'active'): void => {
-  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, category, () => true)) as never);
+const put = (db: Database, task: Task): void => {
+  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, () => true)) as never);
 };
 const portOf = (db: Database) => ({
   page: async (sql: string, params?: readonly unknown[]) =>
@@ -940,7 +940,7 @@ describe('the search', () => {
   it('should filter by project, by state, and by the closed window and its other side', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'shared one' }));
-    put(db, boardTask({ id: 'F2', title: 'shared two' }), 'closed');
+    put(db, boardTask({ id: 'F2', title: 'shared two', laneId: 'done' }));
     db.run("UPDATE tasks SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = 'F2'");
     expect(await idsOf(db, 'shared', { state: 'open' })).toEqual(['F1']);
     expect(await idsOf(db, 'shared', { state: 'closed' })).toEqual(['F2']);
@@ -952,7 +952,7 @@ describe('the search', () => {
 
   it('should find a task by its id whatever its age, outside the window', async () => {
     const db = open();
-    put(db, boardTask({ id: 'F7', title: 'ancient decision' }), 'closed');
+    put(db, boardTask({ id: 'F7', title: 'ancient decision', laneId: 'done' }));
     db.run("UPDATE tasks SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'F7'");
     const since = '2026-01-01T00:00:00.000Z';
     expect(await idsOf(db, 'ancient', { closedSince: since })).toEqual([]);

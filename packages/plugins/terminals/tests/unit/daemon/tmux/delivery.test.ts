@@ -20,6 +20,8 @@ import {
 import {
   codexUpdateAction,
   devChannelsAction,
+  modelSwitchAction,
+  modelSwitchShown,
   resumeMenuAction,
   type StartupDialogAction,
   startupDialogAction,
@@ -981,6 +983,22 @@ describe('a submission Codex 0.166 parks until its startup ends', () => {
   });
 });
 
+describe('claude development-channels warning (2.1.353 draws the hint in lowercase)', () => {
+  const screen = (): string =>
+    readFileSync(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-dev-channels.txt'), 'utf8');
+
+  it('should be recognised and answered with option 1, exactly as the 2.1.317 text is (measured on a real 2.1.353 pane)', () => {
+    // Act
+    const actual = [startupDialogAction(screen()), devChannelsAction(screen())];
+
+    // Assert
+    should(actual).deepEqual([
+      { kind: 'dev-channels', keys: ['Enter'] },
+      { kind: 'dev-channels', keys: ['Enter'] },
+    ]);
+  });
+});
+
 describe('claude development-channels warning (2.1.317)', () => {
   const screen = (): string =>
     readFileSync(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.317-dev-channels.txt'), 'utf8');
@@ -1169,5 +1187,119 @@ describe('startup dialogs keyed on the REGISTERED harness (a screen never picks 
     const step = nextReadinessStep(modal(...codexUpdate.split('\n')), noAttempts, { harness: 'fake-third' });
 
     should(step.kind).equal('wait');
+  });
+});
+
+describe('claude "Switch model?" screen, answered only for the model Ferretry asked for', () => {
+  const screen = (): string =>
+    readFileSync(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-model-switch.txt'), 'utf8');
+
+  it('should answer Yes (Enter on the highlighted row) when the model on screen is the one requested, by id or by name', () => {
+    for (const requested of ['claude-sonnet-5-5', 'sonnet-5-5', 'Sonnet 5.5', 'claude-sonnet-5-5[1m]'])
+      should(modelSwitchAction(screen(), requested)).deepEqual({
+        kind: 'model-switch',
+        keys: ['Enter'],
+        // The EXACT row the answer was read from: the write itself must find this whole line on screen (finding 2).
+        rows: ['❯ 1. Yes, switch to Sonnet 5.5'],
+      });
+  });
+
+  it('should answer nothing when the model on screen is NOT the one requested', () => {
+    for (const requested of ['claude-opus-5-5', 'sonnet', 'claude-sonnet-5-4', ''])
+      should(modelSwitchAction(screen(), requested)).equal(undefined);
+  });
+
+  it('should answer nothing when the cursor is on No, the rows differ, or anything else follows the screen', () => {
+    const moved = screen().replace('❯ 1. Yes', '  1. Yes').replace('  2. No', '❯ 2. No');
+    const other = screen().replace('2. No, go back', '2. Never ask again');
+    const trailing = screen() + '\n  ❯ run rm -rf\n';
+    should([
+      modelSwitchAction(moved, 'sonnet-5-5'),
+      modelSwitchAction(other, 'sonnet-5-5'),
+      modelSwitchAction(trailing, 'sonnet-5-5'),
+      modelSwitchAction('no screen at all', 'sonnet-5-5'),
+    ]).deepEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('should say the screen is up for ANY model, and not for other text', () => {
+    should([
+      modelSwitchShown(screen()),
+      modelSwitchShown('Switch model? is quoted in prose'),
+      modelSwitchShown(''),
+    ]).deepEqual([true, false, false]);
+  });
+
+  it('should NOT say the screen is up for a title quoted above a ready composer, or a confirm with anything drawn after it', () => {
+    const quoted = `${screen().split('\n')[0]}\nSwitch model?\nan earlier reply\n\n> `;
+    const withComposer = `${screen().trimEnd()}\n> `;
+    should([modelSwitchShown(quoted), modelSwitchShown(withComposer), modelSwitchShown('Switch model?\n> ')]).deepEqual(
+      [false, false, false],
+    );
+  });
+
+  // What the TUI draws in a narrower pane: every line word-wrapped at `width`, a continuation keeping its line's indent.
+  const wrappedAt = (width: number): string =>
+    screen()
+      .split('\n')
+      .flatMap(line => {
+        const indent = /^\s*/u.exec(line)?.[0] ?? '';
+        const out: string[] = [];
+        let row = '';
+        for (const word of line.trim().split(/\s+/u)) {
+          const joined = row === '' ? indent + word : `${row} ${word}`;
+          if (row !== '' && joined.length > width) {
+            out.push(row);
+            row = `${indent}${word}`;
+          } else row = joined;
+        }
+        out.push(row);
+        return out;
+      })
+      .join('\n');
+
+  it('should say the confirm is up when its lead and rows wrap in a 24-, 48-, 80- or 120-column pane', () => {
+    for (const width of [24, 48, 80, 120]) {
+      const pane = wrappedAt(width);
+      should([width, pane.split('\n').every(line => line.length <= width), modelSwitchShown(pane)]).deepEqual([
+        width,
+        true,
+        true,
+      ]);
+    }
+    // The confirm reads as a wrapped lead at 48 columns: more than one row before the first numbered row.
+    should(wrappedAt(48).split('\n').indexOf('  Switch model?')).greaterThan(-1);
+    should(wrappedAt(48).split('\n').length).greaterThan(screen().split('\n').length);
+  });
+
+  it('should NOT say a wrapped confirm is up when the quoted title sits above a ready composer or anything is drawn after it', () => {
+    for (const width of [24, 48, 80, 120]) {
+      const pane = wrappedAt(width);
+      should([
+        width,
+        modelSwitchShown(`${pane}\n\n> `),
+        modelSwitchShown(`${pane.trimEnd()}\n> `),
+        modelSwitchShown(`${pane.split('\n').slice(0, -2).join('\n')}\n> `),
+        modelSwitchShown(`${pane}\n  ❯ run rm -rf`),
+      ]).deepEqual([width, false, false, false, false]);
+    }
+  });
+
+  it('should never be answered by the generic startup answer: only a Ferretry-sent switch names the model', () => {
+    should(startupDialogAction(screen())).equal(undefined);
+  });
+
+  it('should read the confirm a typed /model raised as a command the TUI consumed, not as a started turn (finding 3)', () => {
+    const frame: DeliveryFrame = { alive: true, dead: false, promptReady: false, visible: `> /model\n${screen()}` };
+    should(classifySubmit(frame, '/model claude-sonnet-5-5', 'chars')).deepEqual({
+      kind: 'delivered',
+      outcome: 'handled-local',
+    });
+    // Only a /model can have raised it: any other text with that screen up is whatever it was before.
+    should(classifySubmit(frame, 'say hello', 'chars')).deepEqual({ kind: 'delivered', outcome: 'turn-started' });
+    // And a /model that was merely QUOTED in a sentence is not a command.
+    should(classifySubmit(frame, 'please run /model later', 'chars')).deepEqual({
+      kind: 'delivered',
+      outcome: 'turn-started',
+    });
   });
 });

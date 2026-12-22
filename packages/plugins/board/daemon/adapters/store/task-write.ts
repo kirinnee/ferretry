@@ -1,7 +1,7 @@
 /**
  * ONE TASK WRITE, as the store makes it: the read-decide-write of a task inside its serial section, with the ids a write
  * reserves for the tasks it creates and every statement in ONE mutation (the task, its history, its links, the new tasks,
- * the counters, the request row and the outbox) — committed together or not at all.
+ * the counters and the request row) — committed together or not at all.
  *
  * It is a function over what the store hands it (its database, its serial, its loaders), so the store keeps the reads and
  * this file keeps the write.
@@ -11,7 +11,6 @@ import {
   CardSchema,
   factsFromHistory,
   factsOf,
-  type LaneCategory,
   type Task,
   type TaskId,
   TASK_KIND_PREFIX,
@@ -24,21 +23,13 @@ import {
   type WriteOptions,
   type WriteStamp,
 } from '../../lib/board/index.ts';
-import type { SerialRun } from '../../lib/lanes/serial.ts';
+import type { SerialRun } from '../../lib/projects/serial.ts';
 import type { BoardDb } from './lazy-db.ts';
 import { linkRows, type Locality } from './card-rows.ts';
 import { revisionGuard } from './revision-guard.ts';
 import { specStatements } from './work-rows.ts';
 import type { WorkTree } from './work-tree.ts';
-import {
-  counterStatement,
-  eventStatement,
-  linkStatements,
-  outboxOf,
-  self,
-  stampOf,
-  staleError,
-} from './write-parts.ts';
+import { counterStatement, eventStatement, linkStatements, self, stampOf, staleError } from './write-parts.ts';
 
 /** The highest number a counter may reach: past it ids are exhausted. */
 export const MAX_COUNTER = 999_999_999;
@@ -56,13 +47,11 @@ export interface TaskWriteHost {
   readonly serial: SerialRun;
   readonly local: Locality;
   readonly tree: WorkTree;
-  readonly categoryOf: (task: Task) => Promise<LaneCategory | undefined>;
   readonly load: (id: TaskId) => Promise<WriteLoaded | undefined>;
   readonly nextOf: (prefix: string) => Promise<number>;
   readonly cardStatements: (
     task: Task,
     loaded: WriteLoaded | undefined,
-    category: LaneCategory | undefined,
   ) => readonly { readonly sql: string; readonly params?: readonly unknown[]; readonly expectChanges?: number }[];
   readonly unwrap: <V>(result: DbResult<V>) => V;
   /** A write committed: `task` was stored over `before` (undefined for a new one); told after the commit, never failing it. */
@@ -141,7 +130,6 @@ const writeHeld = async <T>(
     ...parsed,
     facts: applyEvents(loaded === undefined ? factsFromHistory([]) : factsOf(loaded.task), added),
   };
-  const category = await host.categoryOf(task);
   const links = linkRows(task, host.local);
   const linksChanged =
     loaded === undefined || JSON.stringify(linkRows(loaded.task, host.local)) !== JSON.stringify(links);
@@ -152,7 +140,7 @@ const writeHeld = async <T>(
       ? self(`write:${id}:v${version}`)
       : stampOf(stamp, { id, version, ...(decision.answer === undefined ? {} : { answer: decision.answer }) });
   const counters = reserved.map(each => counterStatement(each.prefix, each.next));
-  const own = [...host.cardStatements(task, loaded, category), ...specStatements(task, loaded?.task)];
+  const own = [...host.cardStatements(task, loaded), ...specStatements(task, loaded?.task)];
   // The board is still at the counter the decision read it at, or nothing below is stored.
   const held = guard.revision === undefined ? [] : [revisionGuard(id, guard.revision)];
   const tree = host.tree.statements(task, loaded?.task, held.length + counters.length + own.length);
@@ -168,10 +156,7 @@ const writeHeld = async <T>(
   for (const each of born) {
     const checked = CardSchema.parse(each);
     const child: Task = { ...checked, facts: factsFromHistory(checked.history) };
-    const childOwn = [
-      ...host.cardStatements(child, undefined, await host.categoryOf(child)),
-      ...specStatements(child, undefined),
-    ];
+    const childOwn = [...host.cardStatements(child, undefined), ...specStatements(child, undefined)];
     const childTree = host.tree.statements(child, undefined, statements.length + childOwn.length);
     statements.push(
       ...childOwn,
@@ -185,7 +170,6 @@ const writeHeld = async <T>(
     request,
     statements,
     changes: [id, ...born.map(each => each.id)].map(each => ({ entity: 'card', id: each, tombstone: false })),
-    outbox: outboxOf(decision.effects),
   });
   for (const each of guards) await host.tree.refuse(sent, each.task, each.depthAt);
   // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.

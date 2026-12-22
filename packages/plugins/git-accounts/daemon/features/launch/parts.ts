@@ -20,6 +20,11 @@ export interface AccountLaunchDeps {
   gpg?(account: GitAccountId): Promise<GpgKit | undefined>;
   /** The managed helper; a linked launch cannot fall back to direct SSH when repair fails. */
   sshHelper?(): Promise<string | undefined>;
+  /**
+   * The SIGNING-ONLY agent socket in front of the project key's own agent (`daemon/adapters/signing-agent.ts`): the only agent
+   * socket a ferret is ever given. Absent, a ferret is given none. Throws when it cannot be served.
+   */
+  signingAgent?(account: GitAccountId, project: string, realSocket: string): Promise<string>;
 }
 
 const KEY_UNAVAILABLE =
@@ -29,10 +34,13 @@ const KEY_UNAVAILABLE =
  * Only a folder inside a project (or one of its work trees) that is linked to an account that exists is given anything:
  * elsewhere the launch is exactly what it was. The project has its OWN key on that account (P7). A key that cannot be started does not refuse the
  * start (this is an addition): the ferret starts with a one-sentence instruction that its account key is unavailable.
- * A source that cannot answer at all is skipped.
+ * A source that cannot answer at all (a failed `projects()` or `accounts()` read) refuses the launch: it fails closed, on purpose,
+ * because the source is `required` and a launch that could not be checked must not start on the machine's own Git identity.
  */
 export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
   return {
+    // A checkout that two projects claim refuses the launch with both names: an optional source's refusal is dropped.
+    required: true,
     async parts(spec): Promise<readonly LaunchPart[]> {
       const projects = await deps.projects();
       if (projects.length === 0) return [];
@@ -65,6 +73,17 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       const helper = kit.auth && deps.sshHelper !== undefined ? await deps.sshHelper() : undefined;
       if (kit.auth && deps.sshHelper !== undefined && helper === undefined)
         throw new LaunchRefusal('Git SSH helper unavailable');
+      // The ferret is never handed the project's own agent (it can authenticate): a project with a signing key gets a socket that
+      // answers signature requests only, and one without gets no agent socket at all. Only the managed helper uses the real socket, and it runs as the ferret's own user (declared GAP, see `signing-agent.ts`).
+      let agent: string | undefined;
+      if (kit.signing && deps.signingAgent !== undefined) {
+        try {
+          agent = await deps.signingAgent(account.id, found.project, kit.socket);
+        } catch {
+          return unavailable(account, gpg);
+        }
+      }
+      const ferretKit: AccountKit = { ...kit, socket: agent ?? 'none', signing: kit.signing && agent !== undefined };
       const project = projects.find(each => each.id === found.project);
       // The nickname a remote is written with comes from every repository the project holds: the ones its folder scan found and
       // the ones attached from elsewhere (their nickname is recorded when they are added).
@@ -74,7 +93,11 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
           : [{ name: repo.via, ...(repo.viaPort === undefined ? {} : { port: repo.viaPort }) }],
       );
       return [
-        { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: gitEnvironment(account, kit, gpg, helper, aliases) },
+        {
+          kind: 'pane-env',
+          plugin: GIT_ACCOUNTS_PLUGIN,
+          env: gitEnvironment(account, ferretKit, gpg, helper, aliases, { socket: agent }),
+        },
       ];
     },
   };

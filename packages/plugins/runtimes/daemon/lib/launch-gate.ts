@@ -27,7 +27,7 @@ import {
 import type { HookDecision } from '@ferretry/kernel/contract';
 import { type HarnessKind, kindOrUndefined } from './harness-kind.ts';
 import { FleetManifestUnreadableError } from './manifest-reading.ts';
-import { launchContextWindow, type ModelWindows, resolveLaunchCompactAt } from './launch-compact-at.ts';
+import { launchCompactAt, launchContextWindow, type ModelWindows } from './launch-compact-at.ts';
 
 /** What the launch gate needs of one published runtime. */
 interface RuntimeLaunchFacts {
@@ -130,8 +130,9 @@ export class LaunchGate {
         );
       const facts = checked.facts;
       if (facts === undefined || facts.kind !== kindOrUndefined(spec.harness)) return [];
-      // v4's `resolveCompactAt`: the ferret's own value over the login's default, and nothing the model cannot honour.
-      const at = resolveLaunchCompactAt({
+      // v4's `resolveCompactAt`: the ferret's own value over the login's default, and nothing the model cannot honour; on Auto a
+      // model known to hold 1M gets 1M (Claude's 400k screen), any other model stays on Auto (docs/launch-settings.md).
+      const at = launchCompactAt({
         own: spec.compactAt,
         accountDefault: facts.compactAt,
         window: launchContextWindow(spec.harness, spec.model, facts.windows),

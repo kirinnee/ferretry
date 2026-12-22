@@ -8,7 +8,7 @@ import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { RegistryInstallPreviewSchema } from '../../../../contract/wire/index.ts';
 import { fakeClient } from '../../../unit/app/support/registry-client.ts';
 import { installPreview, ownedRegistry } from '../../../unit/app/support/registry-views.ts';
-import { memoryFolder, site, sitePreview, SITE_ID } from '../../../unit/app/sites/support.ts';
+import { memoryFolder, offersOf, site, sitePreview, SITE_ID } from '../../../unit/app/sites/support.ts';
 import { AddressedFind } from '../../../unit/app/support/find-addressed.tsx';
 import { findClient, item, list, page } from '../../../unit/app/support/find-fake.ts';
 import { fakeMembers } from '../../../unit/app/support/shared-screens.ts';
@@ -73,6 +73,12 @@ const publicReview = RegistryInstallPreviewSchema.parse({
 });
 const fake = fakeClient({
   'GET /v1/registry-sites': () => ({ sites }),
+  'POST /v1/registry-sites/offers': body => {
+    const { address } = body as { address: string };
+    if (address.includes('refused'))
+      throw new DaemonCallError(422, 'site_refused', 'This address is not a public HTTPS site.');
+    return offersOf({ id: 'site:cccccccccccc', name: 'new.example.org' });
+  },
   'POST /v1/registry-sites': body => {
     const { address } = body as { address: string };
     if (address.includes('refused'))

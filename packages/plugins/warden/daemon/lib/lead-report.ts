@@ -70,6 +70,13 @@ type CannotMoveWhy =
 /** One cause and the facts that make its message. */
 export type LeadCause =
   | {
+      readonly kind: 'tool_loop';
+      readonly episode: string;
+      readonly step: string;
+      readonly count: number;
+      readonly since: string;
+    }
+  | {
       readonly kind: 'died';
       /** The ferret's predicate: "died because the agent crashed (exit 2)", "was stopped and is not running". */
       readonly dying: string;
@@ -101,10 +108,17 @@ export type LeadCause =
       /** The stuck ladder's end: the ferret answered neither a nudge nor an interrupt. `stopped`: the Warden stopped it. */
       readonly kind: 'unanswered';
       readonly stopped: boolean;
+      readonly stopUnknown?: true;
+      readonly stopWhy?: string;
       /** Escape could not be confirmed pressed (twice), so the ladder went no further: the Warden did NOT stop it. */
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+      readonly nudgeUnproven?: true;
+      /** The guarded restart stopped without a new launch, or its effect could not be established. */
+      readonly restart?: 'stopped' | 'unknown' | 'refused';
+      readonly restartWhy?: string;
+      readonly loop?: true;
     }
   | {
       /** The done check: the ferret finished (its task says so) and idled, did not answer "are you done?"; the Warden stopped it. */
@@ -135,6 +149,8 @@ export type LeadCauseKind = LeadCause['kind'];
 /** The part of a cause that tells one occurrence from another: what a cause key is made unique by. */
 export const causeDetail = (cause: LeadCause): unknown => {
   switch (cause.kind) {
+    case 'tool_loop':
+      return cause.episode;
     case 'died':
       return cause.outcome;
     case 'unanswered':
@@ -399,6 +415,35 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
 }
 
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
+  if (cause.stopUnknown === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `The result of the Warden's stop of ${ferret.name} is unknown. The Warden will not claim it stopped.`,
+      why: cause.stopWhy ?? 'Its stopped state and the Warden cause could not both be confirmed.',
+      options: [{ label: 'Look at its state before choosing another recovery', commands: [] }],
+    };
+  if (cause.nudgeUnproven === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `${ferret.name}'s recovery note could not be proved delivered. The Warden did not interrupt or stop it.`,
+      why: 'Without the note in its transcript, no further loop recovery is allowed for this episode.',
+      options: [{ label: 'Look at its transcript before choosing a recovery', commands: [] }],
+    };
+  if (cause.restart !== undefined)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened:
+        cause.restart === 'refused'
+          ? `The Warden left ${ferret.name} running because its restart prerequisites were refused.`
+          : cause.restart === 'stopped'
+            ? `${ferret.name} stopped during a restart, but could not be started again.`
+            : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
+      why: cause.restartWhy ?? 'The recovery result could not be proved. The episode rests for a person to inspect it.',
+      options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
+    };
   const silence =
     'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
   if (cause.unconfirmed === true)
@@ -505,6 +550,16 @@ function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { ki
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
+    case 'tool_loop': {
+      const time = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(cause.since));
+      const happened = `${ferret.name} seems to repeat the same failing step: ${cause.step}, ${cause.count} times since ${time}; Warden did nothing.`;
+      return { kind: cause.kind, ferret, happened, why: happened, options: [] };
+    }
     case 'died':
       return diedReport(ferret, cause);
     case 'move_rejected':
@@ -529,6 +584,7 @@ const optionLine = (option: LeadOption, at: number): string =>
  * One Warden message. It preserves owner decisions and approvals already mentioned, and asks for no reply.
  */
 export function leadMessage(report: LeadReport): string {
+  if (report.kind === 'tool_loop') return report.happened;
   return [
     `Warden notice about your ferret ${report.ferret.name} (${report.ferret.id}): ${report.happened}`,
     `Why: ${report.why}`,
@@ -546,6 +602,7 @@ export const UNREAD_TAIL =
 
 /** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
 export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
+  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject: report.happened, why: report.happened });
   return fitOwnerNotice({
     subject: report.happened,
     why: [

@@ -25,6 +25,8 @@ type InteractiveReader =
   | { readonly kind: 'dialog-rules'; readonly ruleIds: readonly string[] }
   | { readonly kind: 'command-prompt' }
   | { readonly kind: 'auto-move' }
+  | { readonly kind: 'mechanical-prompt' }
+  | { readonly kind: 'mailbox' }
   | { readonly kind: 'not-yet'; readonly why: string };
 
 /** One screen the Warden may answer in an interactive ferret. `item` is the design's own number. */
@@ -47,10 +49,7 @@ export const INTERACTIVE_ANSWERS: readonly InteractiveAnswer[] = [
     item: 1,
     screen: 'Trust this folder?',
     answer: 'Yes, only for a folder Ferretry made or a known project’s own repo',
-    reader: {
-      kind: 'not-yet',
-      why: 'no screen reader on base: the folder-trust screens stay a notice (their only ways out grant or quit)',
-    },
+    reader: { kind: 'mechanical-prompt' },
   },
   {
     item: 2,
@@ -68,7 +67,10 @@ export const INTERACTIVE_ANSWERS: readonly InteractiveAnswer[] = [
     item: 4,
     screen: '“Press Enter to continue” with no choice',
     answer: 'Enter once',
-    reader: { kind: 'not-yet', why: 'no screen reader on base for a bare “press Enter” screen' },
+    reader: {
+      kind: 'not-yet',
+      why: 'needs a recorded frame of that screen first: the production parser never classifies it',
+    },
   },
   {
     item: 5,
@@ -89,7 +91,7 @@ export const INTERACTIVE_ANSWERS: readonly InteractiveAnswer[] = [
     item: 6,
     screen: 'Ferretry’s own text left unsent',
     answer: 'Enter once, only if the box holds exactly what Ferretry typed',
-    reader: { kind: 'not-yet', why: 'Mailbox’s tracker owns an unsent send; the Warden has no reader for it' },
+    reader: { kind: 'mailbox' },
   },
   {
     item: 7,

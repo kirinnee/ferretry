@@ -135,9 +135,10 @@ describe('Codex rollout: what a turn becomes', () => {
       expect<unknown>(out.registers[0]).toMatchObject({ value: { state: 'idle', turnId: turnB(version) } });
     });
 
-    it(`a failed turn (Codex ${version}) ends the turn and adds no error record`, () => {
+    it(`a failed turn (Codex ${version}) ends the turn and says why, as an error record`, () => {
       const out = read(fixtureBytes(version, 'failed-turn'));
-      expect<unknown>(kinds(out)).toEqual(['turn', 'user', 'turn']);
+      expect<unknown>(kinds(out)).toEqual(['turn', 'user', 'turn', 'error']);
+      expect<unknown>(out.records.at(-1)?.text).toBe('Demo provider refused the turn.');
       expect<unknown>(turnOf(out)).toBe('idle');
     });
   }
@@ -440,7 +441,7 @@ describe('Codex rollout: what a line is', () => {
       expect<unknown>(nothing(one(unnamed))).toEqual([[], [], []]);
     const noWords = one(item('function_call_output', { call_id: 'c1', output: [{ type: 'input_image' }] }));
     expect<unknown>(noWords.records).toEqual([
-      { recordId: 'c1:result', kind: 'tool-result', tool: { name: '', id: 'c1' }, at: AT },
+      { recordId: 'c1:result', kind: 'tool-result', tool: { name: '', id: 'c1' }, images: ['image/unknown'], at: AT },
     ]);
     expect<unknown>(
       one(item('mcp_call_output', { id: 'r1', call_id: 'c1', result: 'found it' })).records[0],

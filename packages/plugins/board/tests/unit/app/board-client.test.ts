@@ -7,7 +7,7 @@ import {
   specApprovalRefusal,
 } from '../../../app/lib/board-client.ts';
 import { NO_BOARD_FILTERS, toServerQuery } from '../../../app/lib/board-model.ts';
-import { boardTask, COUNTS, laneSetFor, laptop, PROJECT } from './board-support.ts';
+import { boardTask, COUNTS, laptop, PROJECT } from './board-support.ts';
 
 type Call = {
   route: string;
@@ -44,7 +44,6 @@ const page = (ids: string[], extra: Record<string, unknown> = {}) => ({
   next: null,
   version: 4,
   category: 'active',
-  laneSet: laneSetFor(),
   ...extra,
 });
 
@@ -177,7 +176,7 @@ describe('the board read', () => {
   it('reads the projects with their lane sets', async () => {
     const client = clientOf({
       'GET /v1/board/projects': {
-        projects: [{ id: PROJECT, name: 'Ferretry', path: null, laneSet: laneSetFor() }],
+        projects: [{ id: PROJECT, name: 'Ferretry', path: null }],
         current: null,
       },
     });
@@ -200,7 +199,7 @@ describe('the board writes', () => {
         throw refusal(409, 'needs a reason', 'reason-required');
       },
     });
-    const answer = await clientBoardPort(refused).act(laptop, 'F1', { action: 'move', to: 'review' } as never);
+    const answer = await clientBoardPort(refused).act(laptop, 'F1', { action: 'note', text: 'x' } as never);
     expect(!answer.ok && answer.error).toMatchObject({ status: 409, message: 'needs a reason' });
     const down = clientOf({
       'POST /v1/board/tasks/:taskId/start': () => {
@@ -245,18 +244,11 @@ describe('the board writes', () => {
     } as never);
     expect(!odd.ok && odd.error.message).toContain('cannot read');
   });
-
-  it('refuses a lane change the daemon answered unreadably', async () => {
-    const client = clientOf({ 'POST /v1/board/projects/:projectId/lanes': { nope: 1 } });
-    const odd = await clientBoardPort(client).lanes(laptop, PROJECT, { action: 'confirm', version: 1 });
-    expect(!odd.ok && odd.error.message).toContain('cannot read');
-  });
 });
 
 describe('the owner’s yes to a spec, in place', () => {
   const answered = {
     task: boardTask('F1'),
-    laneSet: laneSetFor(),
     made: [],
     approval: { state: 'approved', approver: 'owner', reasons: [] },
     retriage: [],
@@ -337,7 +329,6 @@ describe('the Work detail reads and the yes, through the port', () => {
     const client = clientOf({
       'POST /v1/board/tasks/:taskId/spec/approve': {
         task: boardTask('F1'),
-        laneSet: laneSetFor(),
         made: [],
         approval: { state: 'approved', approver: 'owner', reasons: [] },
         retriage: [],

@@ -1,3 +1,5 @@
+import { LoopNoteSchema, type LoopNote } from '../../contract/loop-state.ts';
+import { InterruptedRowsSchema, type InterruptEpisode } from '../../contract/ladder-state.ts';
 /**
  * The warden's durable runtime state — everything one sweep must remember for
  * the next one.
@@ -40,6 +42,13 @@ import {
   WardenVerdictKindSchema,
 } from './protocol.ts';
 import { z } from 'zod';
+import {
+  LadderNudgeSchema,
+  LadderRetrySchema,
+  LadderRestartCountsSchema,
+  type LadderNudge,
+} from '../../contract/state.ts';
+import type { Tries } from './fix-ladder.ts';
 import type { BackoffStore, InvestigationBackoff } from './backoff.ts';
 import type { Blessing, BlessingStore, ClearStreak, ClearStreakStore } from './bless.ts';
 import type { WardenAnomaly, WardenAnomalyKind } from './detect.ts';
@@ -64,31 +73,8 @@ const Instant = z.string().min(1);
  *   stop-requested  written before the stop is asked for; a crash after it leaves it, and the next pass reads the ferret to settle it.
  *   stopped         the stop was asked for and answered; the lead is told until `told`.
  */
-export type InterruptPhase = 'intended' | 'pressed' | 'stop-requested' | 'stopped';
-
-const InterruptEpisodeSchema = z.object({
-  /** When the interrupt was intended. */
-  at: Instant,
-  /** The launch this episode belongs to (`L<n>`). A record with none (older) is never acted on. */
-  launch: z.string().min(1).optional(),
-  phase: z.enum(['intended', 'pressed', 'stop-requested', 'stopped']).optional(),
-  pressedAt: Instant.optional(),
-  /**
-   * What became of the resume words typed after the key: `delivered` only when Mailbox's receipt says they reached the ferret. The
-   * five quiet minutes before a stop start only from that; any other answer (refused by the gate, failed, only queued, a crash
-   * before it was written) is `undelivered` or nothing, and such an episode is told to the lead and NEVER stopped.
-   */
-  messaged: z.enum(['delivered', 'undelivered']).optional(),
-  /** Interrupt attempts made; a second unconfirmed one is told to the lead, never a third. */
-  attempts: z.number().int().nonnegative().optional(),
-  /** Stops asked for that did not land. */
-  stopAttempts: z.number().int().nonnegative().optional(),
-  /** The stop's result, as listed under Recent actions. */
-  stopResult: z.string().optional(),
-  /** The lead (or the owner) has been told for this episode: never again, whatever the receipt retention. */
-  told: z.boolean().optional(),
-});
-export type InterruptEpisode = z.infer<typeof InterruptEpisodeSchema>;
+export type InterruptPhase = NonNullable<InterruptEpisode['phase']>;
+export type { InterruptEpisode } from '../../contract/ladder-state.ts';
 
 /**
  * The anomaly kinds this daemon's detector produces.
@@ -198,6 +184,8 @@ export interface WardenAssignmentRecord {
   readonly reportPath: string;
   /** The subject of the anomaly it was sent about, so its verdict is remembered against that subject. */
   readonly subject?: string;
+  /** The exact runner handle the investigation looked at. Missing on old reports: no restart. */
+  readonly targetLaunch?: string;
 }
 
 const AssignmentSchema = z.object({
@@ -207,6 +195,7 @@ const AssignmentSchema = z.object({
   kinds: z.array(AnomalyKindSchema),
   reportPath: z.string().min(1),
   subject: z.string().min(1).optional(),
+  targetLaunch: z.string().min(1).optional(),
 }) satisfies z.ZodType<unknown, WardenAssignmentRecord>;
 
 const StrikeSchema = z.object({ count: z.number().int().min(0), lastAt: Instant, lastReason: z.string() });
@@ -398,8 +387,12 @@ export interface WardenRuntimeState {
   readonly lastAnomalies?: readonly WardenAnomaly[];
   readonly blessings?: BlessingStore;
   /** The stuck ladder's durable episodes (`stuck-ladder.ts`), one per ferret. Forgotten when it answers or is launched again. */
-  readonly interrupted?: Readonly<Record<string, InterruptEpisode>>;
+  readonly recoveryEpisodes?: Readonly<Record<string, InterruptEpisode>>;
+  readonly recoveryNotes?: Readonly<Record<string, LadderNudge>>;
+  readonly recoveryDelays?: Readonly<Record<string, Tries>>;
+  readonly recoveryRestarts?: Readonly<Record<string, readonly string[]>>;
   /** How many times each ferret was launched, as this Warden heard it: an episode belongs to ONE launch (`launch` in the record). */
+  readonly loopNotes?: Readonly<Record<string, LoopNote>>;
   readonly launches?: Readonly<Record<string, number>>;
   /** The stuck flags (`session|kind`) the last sweep saw: one must stand on two sweeps before the owner is told (`second-look.ts`). */
   readonly susSeen?: readonly string[];
@@ -534,7 +527,11 @@ const RuntimeStateSchema = z.object({
   backoff: z.record(z.string(), BackoffSchema).optional(),
   assignedQueue: z.array(AnomalySchema).optional(),
   failover: FailoverStateSchema.optional(),
-  interrupted: z.record(z.string(), InterruptEpisodeSchema).optional(),
+  recoveryEpisodes: InterruptedRowsSchema.optional(),
+  recoveryNotes: z.record(z.string(), LadderNudgeSchema).optional(),
+  recoveryDelays: z.record(z.string(), LadderRetrySchema).optional(),
+  recoveryRestarts: LadderRestartCountsSchema.optional(),
+  loopNotes: z.record(z.string(), LoopNoteSchema).optional(),
   launches: z.record(z.string(), z.number().int().nonnegative()).optional(),
   susSeen: z.array(z.string()).optional(),
   triageDay: TriageDaySchema.optional(),
@@ -612,7 +609,7 @@ const RuntimeStateSchema = z.object({
 export const EMPTY_WARDEN_STATE: WardenRuntimeState = {};
 
 /**
- * The state a persisted document means, never throwing.
+ * Parse independent sections, but fail closed on damaged recovery intent or budgets.
  *
  * Each section is validated INDEPENDENTLY, so one corrupt blessing does not cost
  * the failover strikes. That matters in the direction of caution: strikes and
@@ -622,6 +619,11 @@ export const EMPTY_WARDEN_STATE: WardenRuntimeState = {};
  */
 export function parseWardenRuntimeState(value: unknown): WardenRuntimeState {
   if (typeof value !== 'object' || value === null) return EMPTY_WARDEN_STATE;
+  // Dropping any damaged recovery section would grant another send/key/restart budget.
+  const critical = value as Record<string, unknown>;
+  for (const key of ['recoveryEpisodes', 'recoveryNotes', 'recoveryDelays', 'recoveryRestarts', 'loopNotes'] as const)
+    if (critical[key] !== undefined && !RuntimeStateSchema.shape[key].safeParse(critical[key]).success)
+      throw new Error(`The Warden recovery section ${key} could not be read`);
   const whole = RuntimeStateSchema.safeParse(value);
   if (whole.success) return whole.data as WardenRuntimeState;
   const record = value as Record<string, unknown>;

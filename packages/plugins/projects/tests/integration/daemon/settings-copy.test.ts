@@ -37,7 +37,18 @@ describe('/v1/projects/:id/settings-proposal', () => {
       from: 'laptop',
     });
 
-    expect((await host.request('DELETE', url, { as: owner() })).status).toBe(200);
+    const reviewed = (read.json() as { proposal: { revision: string } }).proposal.revision;
+    // The owner reviewed an older revision: it answers the held one and drops nothing.
+    const stale = await host.request('DELETE', url, {
+      as: owner(),
+      query: { revision: '00000000-0000-4000-8000-000000000000' },
+    });
+    expect(stale.status).toBe(200);
+    expect((stale.json() as { proposal: { from: string } | null }).proposal?.from).toBe('laptop');
+    expect((await host.request('DELETE', url, { as: owner() })).status).toBe(400);
+    expect((await host.request('GET', url, { as: owner() })).json()).toMatchObject({ proposal: { from: 'laptop' } });
+
+    expect((await host.request('DELETE', url, { as: owner(), query: { revision: reviewed } })).status).toBe(200);
     expect((await host.request('GET', url, { as: owner() })).json()).toEqual({ proposal: null });
   });
 

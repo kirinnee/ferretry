@@ -91,6 +91,7 @@ const open = async (
   viewport: (typeof VIEWPORTS)[number],
   mode: 'light' | 'dark',
   style: string,
+  texture: 'on' | 'off' = 'off',
 ): Promise<{ tab: Page; close: () => Promise<void> }> => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: 2_400 },
@@ -111,13 +112,14 @@ const open = async (
   await tab.goto(`${origin}/`);
   await tab.waitForSelector('[role="menu"] [role="menuitem"]');
   await tab.evaluate(
-    ([s, m]) => {
+    ([s, m, t]) => {
       const root = document.documentElement;
       root.setAttribute('data-style', s as string);
       root.setAttribute('data-palette', 'studio');
       root.setAttribute('data-mode', m as string);
+      if (t === 'on') root.setAttribute('data-texture', 'on');
     },
-    [style, mode] as const,
+    [style, mode, texture] as const,
   );
   await tab.evaluate(async () => {
     await document.fonts.ready;
@@ -176,6 +178,8 @@ const READ = `(() => {
   pane.remove();
   return {
     layers: split(body.backgroundImage),
+    // THE STYLE'S PATTERN is drawn only by Settings > Appearance > Background texture, on the one fixed layer under the page.
+    pattern: { image: cs(document.documentElement, '::before').backgroundImage, size: cs(document.documentElement, '::before').backgroundSize, display: cs(document.documentElement, '::before').display },
     bgSize: body.backgroundSize,
     bgRepeat: body.backgroundRepeat,
     bgColor: body.backgroundColor,
@@ -216,6 +220,7 @@ const milliseconds = (value: string): number =>
 
 interface Read {
   layers: string[];
+  pattern: { image: string; size: string; display: string };
   bgSize: string;
   bgRepeat: string;
   bgColor: string;
@@ -256,7 +261,8 @@ for (const style of ['glass', 'neumorphism'] as const)
     for (const mode of MODES)
       describe(`the ${style} kit at ${viewport.name} in ${mode}`, () => {
         it('fills every slot of the component style contract with its own idiom', async () => {
-          const { tab, close } = await open(viewport, mode, style);
+          // The texture is ON here: the style's pattern idiom is read on the layer that draws it (empty chrome, under the page).
+          const { tab, close } = await open(viewport, mode, style, 'on');
           try {
             if (shotsDir !== '') {
               // Let the style's own transitions (up to 520ms) finish: a shot is the settled page, never a frame mid-fade.
@@ -273,9 +279,12 @@ for (const style of ['glass', 'neumorphism'] as const)
             expect(read.grain.image, 'the grain is an inline SVG data URI (no request)').toStartWith(
               'url("data:image/svg+xml',
             );
+            expect(read.layers[0], 'the body paints no pattern behind what is read').toBe('none');
+            expect(read.layers.filter(layer => /gradient\(/u.test(layer)).length, 'the body paints no wash').toBe(0);
+            expect(read.pattern.display, 'texture on: the style pattern layer is drawn').toBe('block');
             expect(
-              read.layers.filter(layer => /gradient\(/u.test(layer)).length,
-              'the page paints at most the style contract tile (one gradient layer), never a wash',
+              read.pattern.image.match(/gradient\(/gu)?.length ?? 0,
+              'the texture is at most the style contract tile (one gradient layer), never a wash',
             ).toBe(style === 'glass' ? 1 : 0);
             // NO gradient on a control, a field, a badge or a choice card.
             expect(read.gradients.button + read.gradients.field + read.gradients.badge + read.gradients.choice).toBe(0);
@@ -288,8 +297,8 @@ for (const style of ['glass', 'neumorphism'] as const)
             expect(px(read.menu.radius)).toBeLessThanOrEqual(16);
             expect(px(read.pre.radius)).toBeLessThanOrEqual(16);
             if (style === 'glass') {
-              expect(read.layers[0], 'the first layer is the style contract dot tile').toMatch(/radial-gradient\(/u);
-              expect(read.bgSize.split(',')[0]).toBe('24px 24px');
+              expect(read.pattern.image, 'the texture is the style contract dot tile').toMatch(/radial-gradient\(/u);
+              expect(read.pattern.size).toBe('24px 24px');
               expect(read.bgRepeat.split(',')[0]).toBe('repeat');
               expect(read.grain.blend).toBe(mode === 'light' ? 'soft-light' : 'normal');
               // FROST: ONE gradient on a panel (the frost highlight, the one the style may keep) and the pane blurs what is behind it.
@@ -394,7 +403,7 @@ describe('the field and its grain are painted', () => {
   for (const style of ['glass', 'neumorphism'] as const)
     for (const mode of MODES)
       it(`${style} in ${mode}`, async () => {
-        const { tab, close } = await open(VIEWPORTS[0], mode, style);
+        const { tab, close } = await open(VIEWPORTS[0], mode, style, 'on');
         try {
           await tab.addStyleTag({
             content:
@@ -961,6 +970,24 @@ describe('Glass single-line fields are opaque when the OS asks for reduced trans
         report[`reduced-transparency-input:${mode}`] = read;
         expect(read.emulated).toBe(true);
         expect(read.alpha).toBe(255);
+      } finally {
+        await close();
+      }
+    });
+});
+
+/**
+ * THE TEXTURE IS OFF BY DEFAULT (owner, 2026-12-20: "grid background kinda annoying"): with Settings > Appearance > Background texture
+ * untouched, no style draws a pattern: the body's first layer is `none` and the texture layer is not displayed.
+ */
+describe('the background texture is off by default', () => {
+  for (const style of ['glass', 'neumorphism'] as const)
+    it(`${style} paints no pattern until the texture is turned on`, async () => {
+      const { tab, close } = await open(VIEWPORTS[0], 'light', style);
+      try {
+        const read = (await tab.evaluate(READ)) as Read;
+        expect(read.layers[0], 'no pattern layer on the body').toBe('none');
+        expect(read.pattern.display, 'the texture layer is not drawn').toBe('none');
       } finally {
         await close();
       }

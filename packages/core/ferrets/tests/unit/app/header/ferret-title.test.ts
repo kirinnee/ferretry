@@ -22,6 +22,12 @@ describe('what a ferret row is titled', () => {
     expect(ferretTitles(named({ folder: '/' }))).toEqual({ title: 'Hadi', ferret: null });
   });
 
+  test('on a linked machine, the folder name there titles it, and with none the callsign', () => {
+    const linked = { folder: undefined, machine: 'h1', machineFolder: 'api' };
+    expect(ferretTitles(named(linked))).toEqual({ title: 'api', ferret: 'Hadi' });
+    expect(ferretTitles(named({ ...linked, machineFolder: undefined }))).toEqual({ title: 'Hadi', ferret: null });
+  });
+
   test('a windows folder titles it by its last segment', () => {
     expect(ferretTitles(named({ folder: 'C:\\work\\home-manager\\' })).title).toBe('home-manager');
   });

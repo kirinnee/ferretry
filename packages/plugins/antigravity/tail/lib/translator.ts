@@ -28,6 +28,9 @@ const ANSWER: Readonly<Record<string, ApprovalOption>> = {
   reject_always: 'decline',
 };
 
+/** What a turn that stopped with an error says: agy's own words are not in the frame. */
+const ERROR_STOP_TEXT = 'The agent stopped with an error.';
+
 const recordOf = {
   message: (messageId: string) => `agy:msg:${messageId}`,
   tool: (toolId: string) => `agy:tool:${toolId}`,
@@ -112,6 +115,14 @@ function read(event: AgyEvent, out: Read): void {
         turnId: event.requestId,
         at: event.at,
       });
+      if (event.stopReason === 'error')
+        out.records.push({
+          recordId: recordOf.turn(event.requestId, 'error'),
+          kind: 'error',
+          text: ERROR_STOP_TEXT,
+          turnId: event.requestId,
+          at: event.at,
+        });
       out.registers.push(
         { register: 'partial', value: null },
         { register: 'turn', value: { state: stopped ? 'stopped' : 'idle', turnId: event.requestId, since: event.at } },

@@ -217,7 +217,7 @@ describe('registryItemWarnings', () => {
         { path: 'package.json', content: '{"scripts":{"postinstall":"x"}}' },
       ]),
     );
-    expect(warnings.map(warning => warning.code)).toEqual(['runs-on-its-own']);
+    expect(warnings.map(warning => warning.code)).toEqual(['runs-on-its-own', 'tells-to-run']);
     expect(warnings[0]?.text).toContain('.envrc, .vscode/tasks.json, package.json');
   });
 
@@ -251,6 +251,25 @@ describe('registryItemWarnings', () => {
     );
     expect(two[0]?.text).toStartWith('SKILL.md, b.md hold what looks like');
     expect(registryItemWarnings(skill([{ path: 'SKILL.md', content: 'Use a token from the secret store.' }]))).toEqual(
+      [],
+    );
+  });
+});
+
+describe('registryItemWarnings: tells a ferret to run things', () => {
+  it('flags a skill whose text asks for commands or the web, last, and names the files', () => {
+    const warnings = registryItemWarnings(
+      skill([
+        { path: 'SKILL.md', content: 'First run `npm install`.' },
+        { path: 'notes.md', content: 'Fetch https://example.com/data now.' },
+      ]),
+    );
+    expect(warnings.map(warning => warning.code)).toEqual(['tells-to-run']);
+    expect(warnings[0]?.text).toContain('run commands and reach the web: SKILL.md, notes.md');
+  });
+
+  it('is quiet for a skill that only describes work, and for a setup (which is shown as the command it starts)', () => {
+    expect(registryItemWarnings(skill([{ path: 'SKILL.md', content: 'Summarise the diff in plain words.' }]))).toEqual(
       [],
     );
   });

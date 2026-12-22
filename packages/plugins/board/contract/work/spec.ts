@@ -12,6 +12,7 @@
  * `## Section` lines (outside code fences and comments), so it needs no Markdown library and cannot be fooled by
  * the template's own placeholder comments.
  */
+import { BOUND_HINT } from './bound-form.ts';
 import type { WorkKind } from './kinds.ts';
 import { depthAtLeast, type SpecDepth } from './triage.ts';
 
@@ -32,9 +33,9 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     { name: 'Method', from: 'standard', hint: 'The inquiry kind and its steps.' },
     {
       name: 'Bound',
-      // Minimal too: without a stated bound a find-out is never "inside its bound", so it could not run without a yes.
+      // Minimal too: without a Bound in the strict `Time:` form a find-out is never "inside its bound", so it could not run without a yes.
       from: 'minimal',
-      hint: 'The most time, money and rounds it may use. Crossing it needs the owner.',
+      hint: BOUND_HINT,
     },
     {
       name: 'Answer looks like',
@@ -152,7 +153,7 @@ const CLOSING_HASHES = /[ \t]+#+$/;
  * One line of a section: the original source, its words outside comments, and whether it is a fence delimiter.
  * The words and list readers skip delimiters; the source reader counts every line without interpreting its content.
  */
-interface SpecLine {
+export interface SpecLine {
   readonly text: string;
   readonly source: string;
   readonly fenced: boolean;
@@ -275,13 +276,13 @@ export const specFirstSectionWords = (markdown: string): string | undefined => {
 };
 
 /**
- * Every source line under a section, unchanged: comments, fence delimiters, indentation and blank lines all count.
- * Section boundaries use the same scanner as the words and list readers; missing sections return `undefined`.
+ * Every line under a section as the scanner classified it: the source line unchanged, its words outside comments, whether it is
+ * inside a code fence and whether it is a fence delimiter. The ONE reading of a section's raw lines: a caller that needs to know
+ * what a line is (the strict `Bound` reader) takes the scanner's classification and never classifies a line itself. Sections use
+ * the same boundaries as the words and list readers; a section named twice is one section; a missing section is `undefined`.
  */
-export const specSectionLines = (markdown: string, name: string): readonly string[] | undefined =>
-  readSectionEntries(markdown)
-    .get(name.toLowerCase())
-    ?.map(line => line.source);
+export const specSectionScan = (markdown: string, name: string): readonly SpecLine[] | undefined =>
+  readSectionEntries(markdown).get(name.toLowerCase());
 
 /**
  * The required sections this spec lacks, in template order; empty means it passes. A heading with nothing under it

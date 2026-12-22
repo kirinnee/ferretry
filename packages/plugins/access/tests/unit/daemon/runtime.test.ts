@@ -144,6 +144,10 @@ function world(
     audit: async draft => {
       drafts.push(draft);
     },
+    auditNow: async draft => {
+      drafts.push(draft);
+      return true;
+    },
     policy: () => state.policy,
   };
   const host: AccessHost = {

@@ -10,7 +10,6 @@ import {
   findParams,
   unitKey,
   taskMatchesQuery,
-  checkMove,
   inDateRange,
   inLane,
   isMine,
@@ -26,7 +25,6 @@ import {
   CHILD,
   COUNTS,
   boardTask,
-  laneSetFor,
   laptop,
   OTHER_PROJECT,
   originTask,
@@ -43,7 +41,6 @@ const data = (machine: typeof laptop, name: string, tasks: ReturnType<typeof boa
     machine: name,
     version,
     cards: tasks,
-    laneSets: new Map([[PROJECT, laneSetFor()]]),
     counts: { ...COUNTS, active: tasks.length },
     quarantined: [],
     laneCounts: new Map(),
@@ -67,15 +64,14 @@ describe('mergeBoard', () => {
     expect(model.multiMachine).toBe(true);
   });
 
-  it('groups project → lane per machine, with each machine’s own lane set', () => {
-    const wide = { ...laneSetFor(), lanes: laneSetFor().lanes.filter(lane => lane.id !== 'plan') };
+  it('groups project → the nine Work lanes per machine, each task in the lane it names', () => {
     const model = mergeBoard(
       [
-        data(laptop, 'laptop', [boardTask('F1', { laneId: 'implement' }), boardTask('F2', { laneId: 'review' })]),
-        {
-          ...data(workstation, 'workstation', [boardTask('F1', { laneId: 'implement' })]),
-          laneSets: new Map([[PROJECT, wide]]),
-        },
+        data(laptop, 'laptop', [
+          boardTask('F1', { laneId: 'doing' }),
+          boardTask('F2', { laneId: 'built', lane: 'built' }),
+        ]),
+        data(workstation, 'workstation', [boardTask('F1')]),
       ],
       NO_BOARD_FILTERS,
     );
@@ -83,25 +79,23 @@ describe('mergeBoard', () => {
       [laptop.daemonId, PROJECT],
       [workstation.daemonId, PROJECT],
     ]);
-    const [first, second] = model.groups;
-    expect(first?.lanes.map(lane => lane.id)).toContain('plan');
-    expect(second?.lanes.map(lane => lane.id)).not.toContain('plan');
-    expect(first?.lanes.find(lane => lane.id === 'implement')?.cards.map(entry => entry.task.id)).toEqual(['F1']);
-    expect(first?.lanes.find(lane => lane.id === 'review')?.cards.map(entry => entry.task.id)).toEqual(['F2']);
+    const [first] = model.groups;
+    expect(first?.lanes.map(lane => lane.id)).toContain('spec');
+    expect(first?.lanes.find(lane => lane.id === 'doing')?.cards.map(entry => entry.task.id)).toEqual(['F1']);
+    expect(first?.lanes.find(lane => lane.id === 'built')?.cards.map(entry => entry.task.id)).toEqual(['F2']);
   });
 
-  it('sums the counts, surfaces quarantined cards per machine and never drops an unplaced card', () => {
+  it('sums the counts and surfaces quarantined cards per machine', () => {
     const quarantined = [{ id: 'F9', reason: 'unreadable' }] as never;
     const model = mergeBoard(
       [
         { ...data(laptop, 'laptop', [boardTask('F1')]), quarantined },
-        { ...data(workstation, 'workstation', [boardTask('F2', { laneId: 'gone' })]), counts: null },
+        { ...data(workstation, 'workstation', [boardTask('F2')]), counts: null },
       ],
       NO_BOARD_FILTERS,
     );
     expect(model.counts.active).toBe(1);
     expect(model.quarantined.map(entry => [entry.daemonId, entry.cards])).toEqual([[laptop.daemonId, quarantined]]);
-    expect(model.groups[1]?.unplaced.map(entry => entry.task.id)).toEqual(['F2']);
   });
 
   it('applies the machine and mine filters, and leaves the rest to the daemon', () => {
@@ -132,15 +126,14 @@ describe('mergeBoard', () => {
   });
 
   it('takes the agent cards the board is not showing out of the header counts, so a pill and its cards agree', () => {
-    const laneSet = laneSetFor();
     const counted = (tasks: ReturnType<typeof originTask>[]) =>
       mergeBoard([{ ...data(laptop, 'laptop', tasks), counts: { ...COUNTS, active: 4 } }], NO_BOARD_FILTERS).counts;
-    expect(laneSet.lanes.some(lane => lane.id === 'tested' && lane.category === 'verify')).toBe(true);
     const tasks = [
-      originTask('F1', 'human', null, { laneId: 'tested' }),
-      originTask('F2', 'agent', { id: 'F1' }, { laneId: 'tested', activity: 'active' }),
+      originTask('F1', 'human', null, { laneId: 'proving', lane: 'proving' }),
+      originTask('F2', 'agent', { id: 'F1' }, { laneId: 'proving', lane: 'proving', activity: 'active' }),
       originTask('F3', 'agent', null, {
-        laneId: 'tested',
+        laneId: 'proving',
+        lane: 'proving',
         openAsks: [{ ferret: CHILD, id: 'A1' }],
       }),
     ];
@@ -153,7 +146,8 @@ describe('mergeBoard', () => {
   });
 
   it('keeps a card an agent asked for (askedBy alone) out of every count while Show private is off', () => {
-    const asked = (id: string, askedBy: 'person' | 'agent') => boardTask(id, { laneId: 'tested', askedBy });
+    const asked = (id: string, askedBy: 'person' | 'agent') =>
+      boardTask(id, { laneId: 'proving', lane: 'proving', askedBy });
     const tasks = [asked('F1', 'person'), asked('F2', 'agent'), asked('F3', 'agent')];
     const read = (agents: boolean) =>
       mergeBoard([{ ...data(laptop, 'laptop', tasks), counts: { ...COUNTS, active: 3 } }], {
@@ -216,9 +210,15 @@ describe('mergeBoard', () => {
 
   it('takes ferret sub-cards out of the header counts while they are hidden, and back in when shown', () => {
     const tasks = [
-      boardTask('F1', { laneId: 'tested' }),
-      boardTask('F2', { laneId: 'tested', parent: { id: 'F1' }, askedBy: 'agent' }),
-      boardTask('F3', { laneId: 'tested', parent: { id: 'F1' }, askedBy: 'agent', activity: 'active' }),
+      boardTask('F1', { laneId: 'proving', lane: 'proving' }),
+      boardTask('F2', { laneId: 'proving', lane: 'proving', parent: { id: 'F1' }, askedBy: 'agent' }),
+      boardTask('F3', {
+        laneId: 'proving',
+        lane: 'proving',
+        parent: { id: 'F1' },
+        askedBy: 'agent',
+        activity: 'active',
+      }),
     ];
     const read = (agents: boolean) =>
       mergeBoard([{ ...data(laptop, 'laptop', tasks), counts: { ...COUNTS, active: 1 } }], {
@@ -248,7 +248,7 @@ describe('mergeBoard', () => {
       ],
       NO_BOARD_FILTERS,
     );
-    expect(model.groups[0]?.lanes.find(lane => lane.id === 'implement')?.cards.map(entry => entry.task.id)).toEqual([
+    expect(model.groups[0]?.lanes.find(lane => lane.id === 'doing')?.cards.map(entry => entry.task.id)).toEqual([
       'F1',
       'F4',
       'F3',
@@ -309,7 +309,7 @@ describe('filters and the URL', () => {
     activity: 'blocked',
     mine: true,
     agents: true,
-    lane: 'Review/CI',
+    lane: 'Built',
     created: { preset: '7d', from: null, to: null },
     touched: { preset: null, from: '2026-10-01', to: '2026-10-30' },
   };
@@ -442,80 +442,49 @@ describe('filters and the URL', () => {
 });
 
 describe('taskMatchesQuery scopes', () => {
-  const lanes = laneSetFor();
   const base = toServerQuery(NO_BOARD_FILTERS);
 
   it('keeps a task a ferrets scope names, by owner or assignee, and drops the rest', () => {
     const scope = { ...base, ferrets: [CHILD] };
-    expect(taskMatchesQuery(boardTask('F1', { owner: CHILD }), lanes, scope)).toBe(true);
-    expect(taskMatchesQuery(boardTask('F2', { assignee: CHILD }), lanes, scope)).toBe(true);
-    expect(taskMatchesQuery(boardTask('F3', { owner: 'someone-else' }), lanes, scope)).toBe(false);
+    expect(taskMatchesQuery(boardTask('F1', { owner: CHILD }), scope)).toBe(true);
+    expect(taskMatchesQuery(boardTask('F2', { assignee: CHILD }), scope)).toBe(true);
+    expect(taskMatchesQuery(boardTask('F3', { owner: 'someone-else' }), scope)).toBe(false);
   });
 
   it('keeps a private task out of a lane view unless Show private is on, and in a parent or ferrets scope always', () => {
     const hidden = boardTask('F1', { askedBy: 'agent' });
-    expect(taskMatchesQuery(hidden, lanes, base)).toBe(false);
-    expect(taskMatchesQuery(hidden, lanes, { ...base, agents: true })).toBe(true);
-    expect(taskMatchesQuery({ ...hidden, parent: { id: 'F9' } } as never, lanes, { ...base, parent: 'F9' })).toBe(true);
+    expect(taskMatchesQuery(hidden, base)).toBe(false);
+    expect(taskMatchesQuery(hidden, { ...base, agents: true })).toBe(true);
+    expect(taskMatchesQuery({ ...hidden, parent: { id: 'F9' } } as never, { ...base, parent: 'F9' })).toBe(true);
   });
 });
 
 describe('cardMatchesQuery', () => {
   const open = toServerQuery(NO_BOARD_FILTERS);
-  const lanes = laneSetFor();
 
   it('keeps an open card and drops closed and dropped ones from the default board', () => {
-    expect(taskMatchesQuery(boardTask('F1'), lanes, open)).toBe(true);
-    expect(taskMatchesQuery(boardTask('F1', { laneId: 'closed' }), lanes, open)).toBe(false);
-    expect(taskMatchesQuery(boardTask('F1', { laneId: 'closed' }), lanes, { ...open, state: 'closed' })).toBe(true);
-    expect(taskMatchesQuery(boardTask('F1'), lanes, { ...open, state: 'all' })).toBe(true);
-  });
-
-  it('judges a card with no known lane set by whether it was dropped', () => {
-    expect(taskMatchesQuery(boardTask('F1'), null, open)).toBe(true);
-    expect(taskMatchesQuery(boardTask('F1'), null, { ...open, state: 'dropped' })).toBe(false);
+    expect(taskMatchesQuery(boardTask('F1'), open)).toBe(true);
+    expect(taskMatchesQuery(boardTask('F1', { laneId: 'done', lane: 'done' }), open)).toBe(false);
+    expect(taskMatchesQuery(boardTask('F1', { laneId: 'done', lane: 'done' }), { ...open, state: 'closed' })).toBe(
+      true,
+    );
+    expect(taskMatchesQuery(boardTask('F1'), { ...open, state: 'all' })).toBe(true);
   });
 
   it('matches project, ferret, kind, pr state and activity', () => {
-    expect(taskMatchesQuery(boardTask('F1'), lanes, { ...open, project: OTHER_PROJECT })).toBe(false);
-    expect(taskMatchesQuery(boardTask('F1', { assignee: CHILD }), lanes, { ...open, ferret: CHILD })).toBe(true);
-    expect(taskMatchesQuery(boardTask('F1'), lanes, { ...open, ferret: CHILD })).toBe(false);
-    expect(taskMatchesQuery(boardTask('B1', { kind: 'bug' }), lanes, { ...open, kind: 'feature' })).toBe(false);
-    expect(taskMatchesQuery(boardTask('F1'), lanes, { ...open, pr: 'none' })).toBe(true);
-    expect(taskMatchesQuery(boardTask('F1'), lanes, { ...open, pr: 'merged' })).toBe(false);
-    expect(taskMatchesQuery(boardTask('F1', { activity: 'stale' }), lanes, { ...open, activity: 'stale' })).toBe(true);
-    expect(taskMatchesQuery(boardTask('F1'), lanes, { ...open, activity: 'blocked' })).toBe(false);
-  });
-});
-
-describe('checkMove', () => {
-  const lanes = laneSetFor();
-
-  it('lets a forward move go without a reason', () => {
-    expect(checkMove(lanes, 'implement', 'review', undefined).ok).toBe(true);
-  });
-
-  it('requires a reason for a move back', () => {
-    const refused = checkMove(lanes, 'review', 'implement', undefined);
-    expect(refused.ok).toBe(false);
-    if (!refused.ok) expect(refused.error.code).toBe('reason-required');
-    expect(checkMove(lanes, 'review', 'implement', '   ').ok).toBe(false);
-    expect(checkMove(lanes, 'review', 'implement', 'CI found a regression').ok).toBe(true);
-  });
-
-  it('refuses a lane the project does not have, and a project with no lanes', () => {
-    const unknown = checkMove(lanes, 'implement', 'nowhere', 'x');
-    expect(unknown.ok).toBe(false);
-    if (!unknown.ok) expect(unknown.error.code).toBe('unknown-lane');
-    const none = checkMove(null, 'implement', 'review', undefined);
-    expect(none.ok).toBe(false);
-    if (!none.ok) expect(none.error.code).toBe('no-lane-set');
+    expect(taskMatchesQuery(boardTask('F1'), { ...open, project: OTHER_PROJECT })).toBe(false);
+    expect(taskMatchesQuery(boardTask('F1', { assignee: CHILD }), { ...open, ferret: CHILD })).toBe(true);
+    expect(taskMatchesQuery(boardTask('F1'), { ...open, ferret: CHILD })).toBe(false);
+    expect(taskMatchesQuery(boardTask('B1', { kind: 'bug' }), { ...open, kind: 'feature' })).toBe(false);
+    expect(taskMatchesQuery(boardTask('F1'), { ...open, pr: 'none' })).toBe(true);
+    expect(taskMatchesQuery(boardTask('F1'), { ...open, pr: 'merged' })).toBe(false);
+    expect(taskMatchesQuery(boardTask('F1', { activity: 'stale' }), { ...open, activity: 'stale' })).toBe(true);
+    expect(taskMatchesQuery(boardTask('F1'), { ...open, activity: 'blocked' })).toBe(false);
   });
 });
 
 describe('cardMatchesQuery on every pr and activity filter', () => {
   const open = toServerQuery(NO_BOARD_FILTERS);
-  const lanes = laneSetFor();
   const pr = (extra: Record<string, unknown>) => ({
     url: 'https://github.com/ferretry/ferretry/pull/1',
     number: 1,
@@ -534,19 +503,19 @@ describe('cardMatchesQuery on every pr and activity filter', () => {
     boardTask('F1', { links: { prs: [pr(extra)], branch: null, commits: [], docs: [] } });
 
   it('reads draft, open, red, merged and released off the card’s pull requests', () => {
-    expect(taskMatchesQuery(withPr({ draft: true }), lanes, { ...open, pr: 'draft' })).toBe(true);
-    expect(taskMatchesQuery(withPr({}), lanes, { ...open, pr: 'draft' })).toBe(false);
-    expect(taskMatchesQuery(withPr({}), lanes, { ...open, pr: 'open' })).toBe(true);
-    expect(taskMatchesQuery(withPr({ checks: 'failing' }), lanes, { ...open, pr: 'ci_red' })).toBe(true);
-    expect(taskMatchesQuery(withPr(merged), lanes, { ...open, pr: 'merged' })).toBe(true);
-    expect(taskMatchesQuery(withPr({}), lanes, { ...open, pr: 'released' })).toBe(false);
+    expect(taskMatchesQuery(withPr({ draft: true }), { ...open, pr: 'draft' })).toBe(true);
+    expect(taskMatchesQuery(withPr({}), { ...open, pr: 'draft' })).toBe(false);
+    expect(taskMatchesQuery(withPr({}), { ...open, pr: 'open' })).toBe(true);
+    expect(taskMatchesQuery(withPr({ checks: 'failing' }), { ...open, pr: 'ci_red' })).toBe(true);
+    expect(taskMatchesQuery(withPr(merged), { ...open, pr: 'merged' })).toBe(true);
+    expect(taskMatchesQuery(withPr({}), { ...open, pr: 'released' })).toBe(false);
     const releasedIn = { version: '1.0.0', tag: 'v1.0.0', at: '2026-08-01T10:00:00.000Z' };
-    expect(taskMatchesQuery(withPr({ ...merged, releasedIn }), lanes, { ...open, pr: 'released' })).toBe(true);
+    expect(taskMatchesQuery(withPr({ ...merged, releasedIn }), { ...open, pr: 'released' })).toBe(true);
   });
 
   it('reads blocked off the card', () => {
     const blocked = boardTask('F1', { blockedBy: [{ id: 'F2' }] });
-    expect(taskMatchesQuery(blocked, lanes, { ...open, activity: 'blocked' })).toBe(true);
+    expect(taskMatchesQuery(blocked, { ...open, activity: 'blocked' })).toBe(true);
   });
 });
 
@@ -583,31 +552,34 @@ describe('lane and date filters', () => {
     expect(inDateRange(range({ to: '2026-10-10' }), at(1, 1).toISOString(), NOW)).toBe(true);
   });
 
-  it('finds a lane by id, or by its name in the card’s own project, whatever the case', () => {
-    const laneSet = laneSetFor();
-    expect(inLane('review', { laneId: 'review' }, laneSet)).toBe(true);
-    expect(inLane('review/ci', { laneId: 'review' }, laneSet)).toBe(true);
-    expect(inLane('Review/CI', { laneId: 'implement' }, laneSet)).toBe(false);
-    expect(inLane('Review/CI', { laneId: 'review' }, null)).toBe(false);
-    expect(inLane('review', { laneId: 'review' }, null)).toBe(true);
+  it('finds a lane by id, or by its name, whatever the case', () => {
+    expect(inLane('built', { lane: 'built' })).toBe(true);
+    expect(inLane('BUILT', { lane: 'built' })).toBe(true);
+    expect(inLane('Built', { lane: 'doing' })).toBe(false);
   });
 
   it('narrows the merged board by lane, created and touched, in the Archive as on the board', () => {
     const tasks = [
       boardTask('F1', {
-        laneId: 'review',
+        laneId: 'built',
+        lane: 'built',
         createdAt: at(10, 29).toISOString(),
         lastTouchedAt: at(10, 30, 9).toISOString(),
       }),
-      boardTask('F2', { laneId: 'review', createdAt: at(8, 1).toISOString(), lastTouchedAt: at(8, 2).toISOString() }),
-      boardTask('F3', { laneId: 'implement', createdAt: at(10, 29).toISOString(), lastTouchedAt: null }),
+      boardTask('F2', {
+        laneId: 'built',
+        lane: 'built',
+        createdAt: at(8, 1).toISOString(),
+        lastTouchedAt: at(8, 2).toISOString(),
+      }),
+      boardTask('F3', { laneId: 'doing', lane: 'doing', createdAt: at(10, 29).toISOString(), lastTouchedAt: null }),
     ];
     const ids = (filters: Partial<BoardFilters>) =>
       mergeBoard([data(laptop, 'laptop', tasks)], { ...NO_BOARD_FILTERS, ...filters }, NOW).cards.map(c => c.task.id);
-    expect(ids({ lane: 'Review/CI' })).toEqual(['F1', 'F2']);
+    expect(ids({ lane: 'Built' })).toEqual(['F1', 'F2']);
     expect(ids({ created: range({ preset: '7d' }) })).toEqual(['F1', 'F3']);
     expect(ids({ touched: range({ preset: 'today' }) })).toEqual(['F1']);
     expect(ids({ touched: range({ from: '2026-08-02', to: '2026-08-02' }) })).toEqual(['F2']);
-    expect(ids({ state: 'closed', lane: 'review', created: range({ preset: '30d' }) })).toEqual(['F1']);
+    expect(ids({ state: 'closed', lane: 'built', created: range({ preset: '30d' }) })).toEqual(['F1']);
   });
 });

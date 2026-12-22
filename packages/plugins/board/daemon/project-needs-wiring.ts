@@ -8,7 +8,7 @@ import { ferretsOfAsk } from '@ferretry/core-asks/contract/v2';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { allRows } from './adapters/asks.ts';
 import type { WaitingTasks } from './adapters/store/waiting-tasks.ts';
-import { type BoardService, OwnerAsksByProject, ProjectNeedsReader, type TaskAskLinks } from './lib/board/index.ts';
+import { OwnerAsksByProject, ProjectNeedsReader, type TaskAskLinks } from './lib/board/index.ts';
 import {
   type FerretProjectFactSource,
   FerretProjects,
@@ -16,7 +16,7 @@ import {
   type ProjectRegistry,
   type RepositoryProbe,
   SCRATCH_ROOTS,
-} from './lib/lanes/index.ts';
+} from './lib/projects/index.ts';
 
 export interface ProjectNeedsWiring {
   readonly reader: ProjectNeedsReader;
@@ -31,10 +31,9 @@ export interface ProjectNeedsWiring {
 export const PROJECTS_KNOWN_MS = 5 * 60_000;
 
 export const projectNeeds = (parts: {
-  readonly service: Pick<BoardService, 'laneSetsFor'>;
   readonly waiting: Pick<WaitingTasks, 'counts' | 'one' | 'among'>;
   readonly asks: Pick<AsksApiV2, 'find'>;
-  readonly laneFacts: {
+  readonly projectFacts: {
     readonly ferrets: FerretProjectFactSource;
     readonly registry: ProjectRegistry;
     readonly probe: RepositoryProbe;
@@ -42,7 +41,7 @@ export const projectNeeds = (parts: {
   readonly links: Pick<TaskAskLinks, 'tasksOf'>;
   readonly nowMs: () => number;
 }): ProjectNeedsWiring => {
-  const { ferrets: facts, registry, probe } = parts.laneFacts;
+  const { ferrets: facts, registry, probe } = parts.projectFacts;
   // The board's own rule for a ferret's project, over Git answers that are kept: each folder is asked about once.
   const repositories = new KeptRepositories(probe);
   const works = new FerretProjects(facts, registry, repositories, SCRATCH_ROOTS);
@@ -69,7 +68,6 @@ export const projectNeeds = (parts: {
     projectsOf: async ferrets => await works.projectsOf(ferrets),
   });
   const reader = new ProjectNeedsReader({
-    laneSet: async project => (await parts.service.laneSetsFor([project])).get(project) ?? null,
     waitingIn: async (project, lanes) => await parts.waiting.counts(project, lanes),
     waitingOne: async (project, lanes) => await parts.waiting.one(project, lanes),
     waitingAmong: async (project, lanes, ids) => await parts.waiting.among(project, lanes, ids),

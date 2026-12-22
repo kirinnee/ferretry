@@ -78,8 +78,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           await sessionStore.readState(id as unknown as SessionId).catch(() => undefined),
         );
         const observedModel = reported.success ? reported.data.observedModel?.trim() : undefined;
+        const evidenceAt = reported.success ? reported.data.observedModelEvidenceAt : undefined;
         const marked = await outdatedMarks.one(summary);
-        return jsonResponse(observedModel ? { ...marked, observedModel } : marked);
+        return jsonResponse({
+          ...marked,
+          ...(observedModel ? { observedModel } : {}),
+          // The marker rides only with a model it describes.
+          ...(observedModel && evidenceAt ? { observedModelEvidenceAt: evidenceAt } : {}),
+        });
       },
       // The stored last screen, through the same gated and re-masked read the API gives other plugins: `lastSnapshot`
       // refuses a caller that may not touch the ferret before the file is opened and masks with the Vault's values now.

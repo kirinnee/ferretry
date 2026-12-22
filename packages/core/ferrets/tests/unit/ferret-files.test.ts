@@ -166,6 +166,7 @@ describe('the per-ferret file definitions', () => {
         'launchInstructions',
         'observedModel',
         'observedModelAt',
+        'observedModelEvidenceAt',
         'observedReasoningEffort',
         'observedFast',
         'fastSwitchedAt',

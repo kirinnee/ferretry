@@ -87,20 +87,33 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
     setAct({ phase: 'working' });
     try {
       const results = await applyProposal(client, projectId, waiting.proposal, waiting.current);
-      if (results.every(result => result.outcome !== 'refused')) await clearProposal(client, projectId);
-      setAct({ phase: 'done', results });
+      // The writes have settled: the screen reads its panels again now, whether or not the clean-up below succeeds.
       onApplied?.();
-      if (results.every(result => result.outcome !== 'refused')) setWaiting(null);
+      const applied = results.every(result => result.outcome !== 'refused');
+      // Only the proposal that was reviewed is dropped: a newer one that arrived while the owner read it stays, and is drawn next.
+      const newer = applied ? await clearProposal(client, projectId, waiting.proposal.revision) : null;
+      setAct({ phase: 'done', results });
+      if (applied) {
+        if (newer === null) setWaiting(null);
+        else await load();
+      }
     } catch (cause) {
       setAct({ phase: 'failed', message: reasonOf(cause) });
     }
   };
   const discard = async (): Promise<void> => {
+    if (waiting === null) return;
     setAct({ phase: 'working' });
     try {
-      await clearProposal(client, projectId);
-      setWaiting(null);
-      setAct({ phase: 'discarded' });
+      const newer = await clearProposal(client, projectId, waiting.proposal.revision);
+      if (newer === null) {
+        setWaiting(null);
+        setAct({ phase: 'discarded' });
+      } else {
+        // The one the owner read is gone; a newer one arrived meanwhile and is still waiting for its own answer.
+        await load();
+        setAct({ phase: 'idle' });
+      }
     } catch (cause) {
       setAct({ phase: 'failed', message: reasonOf(cause) });
     }

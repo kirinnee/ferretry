@@ -15,7 +15,7 @@ import {
 import { BoardError, BoardIndex, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import { effectiveTopicOf } from '../../../daemon/lib/work/view-facts.ts';
-import { FakeLanes, MACHINE, PROJECT, world } from '../../support/board.ts';
+import { MACHINE, PROJECT, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
@@ -34,12 +34,11 @@ const QUOTED = '- "a"\n'.repeat(5461);
 const open = async () => {
   const rig = await boardDbRig();
   rigs.push(rig);
-  const ports = world({ store: rig.store as never, lanes: new FakeLanes() });
+  const ports = world({ store: rig.store as never, projects: new FakeProjects() });
   const service = new BoardService(ports);
-  const views = new FindViews({ ...ports, store: rig.store }, async projects => await service.laneSetsFor(projects));
+  const views = new FindViews({ ...ports, store: rig.store });
   const find = new FindReader({
     store: rig.store,
-    laneSetOf: async project => (await service.laneSetsFor([project])).get(project) ?? null,
     viewsOf: async tasks => await views.viewsOf(tasks),
   });
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
@@ -371,20 +370,5 @@ describe('the existing drop on a Work task', () => {
     ]);
     should([stored.stage, stored.lane, stored.category, stored.dropped]).deepEqual(['dropped', 'done', 'closed', 1]);
     should(listed.tasks.map(task => [task.id, task.lane, task.work?.stage])).deepEqual([['F2', 'done', 'dropped']]);
-  });
-
-  it('should refuse to move or reopen a Work task by lane, since its lane follows its stage', async () => {
-    // Arrange
-    const { service, seed } = await open();
-    await seed(workTask({ stage: 'work' }, { id: 'F2', owner: 'lead' }));
-
-    // Act
-    const moved = service.act('F2', act({ action: 'move', to: 'review' }), owner);
-
-    // Assert
-    await moved.then(
-      () => should.fail(undefined, undefined, 'a Work task was moved by lane'),
-      (error: unknown) => should((error as BoardError).message).containEql('lane follows its stage'),
-    );
   });
 });

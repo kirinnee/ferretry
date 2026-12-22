@@ -20,7 +20,7 @@ export function inventoryFeature(deps: InventoryFeatureDeps): McpInventoryServic
       get: async id => {
         const ferret = await ferrets.get(id as FerretId);
         // Any harness declaring an MCP document is listed; add/approve still serve the harnesses whose files they write.
-        return ferret === undefined || ferrets.harnessFacts(ferret.harness) === undefined
+        return ferret?.folder === undefined || ferrets.harnessFacts(ferret.harness) === undefined
           ? undefined
           : {
               id: ferret.id,

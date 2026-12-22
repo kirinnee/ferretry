@@ -118,13 +118,6 @@ function KanbanBoard({
           ) : null}
         </BoardLane>
       ))}
-      {group.unplaced.length === 0 ? null : (
-        <BoardLane category={null} count={group.unplaced.length} density="page" name="Unplaced">
-          {group.unplaced.map(task => (
-            <PlacedTask card={task} env={env} key={task.key} />
-          ))}
-        </BoardLane>
-      )}
     </div>
   );
 }

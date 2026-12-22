@@ -31,6 +31,8 @@ export interface ChildPorts {
   readonly halves?: readonly TailImplementation[];
   /** What the daemon put in the launch environment for the program. */
   readonly environment?: Readonly<Record<string, string>>;
+  /** The worker threads this process may start, handed to the program. */
+  readonly workers?: NonNullable<HostedProgramContext['workers']>;
 }
 
 /**
@@ -65,6 +67,7 @@ export async function runHostedChild(ports: ChildPorts): Promise<number> {
     identity: launched.identity,
     halves: ports.halves ?? [],
     environment: ports.environment ?? {},
+    ...(ports.workers === undefined ? {} : { workers: ports.workers }),
   };
   const built = ports.program === undefined ? undefined : await ports.program.build(context);
   if (built !== undefined && 'refused' in built) {

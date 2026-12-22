@@ -219,6 +219,7 @@ export default implementDaemon(manifest, {
     const grantHandlers = grantRoutes(grants);
     const gate: GateApi = {
       audit: record,
+      auditNow: draft => audit.recordNow(draft),
       policy,
       knownHosts: async () => (await hostRegistry.list().catch(() => undefined))?.map(host => host.id),
     };

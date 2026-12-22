@@ -5,6 +5,7 @@ import {
   type SpeakerVerdict,
 } from '../../../contract/speaker.ts';
 import { hasStopWord, stopsSpeech } from '../../../contract/backchannel.ts';
+import { IgnoredVoices } from './ignored-voices.ts';
 import { labelOf, type WindowLabel } from './reading.ts';
 import { SPEAKER_THRESHOLDS, type SpeakerThresholds } from './thresholds.ts';
 import { cosine, median, normalised, weightedMean } from './vectors.ts';
@@ -181,8 +182,10 @@ export class SpeakerLock {
   /** Counts every change of WHICH print is held: locked, thrown, discarded, learned again, a voice let in. */
   private epoch = 0;
   private nextAsk = 0;
-  /** The voices the person said to ignore (their rejected windows' mean): a question about one of them is never asked again. */
-  private ignored: Float32Array[] = [];
+  /** The voices the person said to ignore: a question about one of them is never asked again, and their turns count for nothing toward one. */
+  private readonly ignored = new IgnoredVoices();
+  /** The open turn's `other` windows (for the turn that is ending: the ignored voices' turns do not count toward a question). */
+  private turnOthers: RejectedWindow[] = [];
   /**
    * The levels of the windows of the voiceprint held (the `me` windows, while it is not being learned again), and then of the
    * windows that match a voice thrown away: what the WRONG voice sounds like, for the loudness rule of re-learning. `other`
@@ -281,11 +284,11 @@ export class SpeakerLock {
       this.adaptable.push({ unit, seconds: window.seconds });
     }
     if (seen.label !== 'me') this.mixedTurn = true;
-    if (seen.label === 'other')
-      this.rejectedWindows = [
-        ...this.unexpired(window.atMs),
-        { embedding: unit, seconds: window.seconds, atMs: window.atMs },
-      ].slice(-REJECTED_KEPT);
+    if (seen.label === 'other') {
+      const rejected = { embedding: unit, seconds: window.seconds, atMs: window.atMs };
+      this.turnOthers.push(rejected);
+      this.rejectedWindows = [...this.unexpired(window.atMs), rejected].slice(-REJECTED_KEPT);
+    }
     return seen;
   }
 
@@ -318,6 +321,7 @@ export class SpeakerLock {
     this.learnedThisTurn = false;
     this.mixedTurn = false;
     this.adaptable = [];
+    this.turnOthers = [];
   }
 
   /** The verdict on a finished turn, and what it changes. */
@@ -328,6 +332,8 @@ export class SpeakerLock {
     const adaptable = this.mixedTurn ? [] : this.adaptable;
     this.adaptable = [];
     this.mixedTurn = false;
+    const others = this.turnOthers;
+    this.turnOthers = [];
     // A held short turn counts with this one: the seconds add up, the best is the better of the two (its stretch was never embedded).
     const { joined } = turn;
     const best = Math.max(turn.best, joined?.best ?? -1);
@@ -370,7 +376,9 @@ export class SpeakerLock {
     }
     // A turn dropped over or near the reply is not counted either (its windows were not remembered): the reply's echo is no second person.
     const echoed = turn.overReply || turn.nearReply === true;
-    const asked = this.asking(turn.atMs, !accepted && turn.continues !== true && !echoed);
+    // A turn of a voice the person said to ignore (and under `longSeconds` of anyone else) is no sign that anyone new is talking: it never counts toward a question.
+    const ignoredTurn = this.ignored.only(others, t.thrownScore, t.longSeconds);
+    const asked = this.asking(turn.atMs, !accepted && turn.continues !== true && !echoed && !ignoredTurn);
     return {
       verdict: accepted ? 'me' : 'other',
       ...(stage?.score === undefined ? {} : { stage: stage.score }),
@@ -397,8 +405,7 @@ export class SpeakerLock {
     if (this.askEpoch !== this.epoch) return false;
     this.epoch += 1;
     this.coolUntil = nowMs + this.t.askCooldownMs;
-    if (answer === 'ignore')
-      this.ignored = [...this.ignored, ...this.rejectedVoice(asked)].slice(-this.t.voiceprintsMax);
+    if (answer === 'ignore') this.ignored.add(asked, this.t.voiceprintsMax);
     else if (answer === 'me') {
       // The dropped windows are never learned from, and a window that matches the thrown-away print is the TV that enrolled first.
       // (Every LOCKED voice thrown away stays recognised: a second `me` in one call must not let the first one back in.) A print
@@ -439,7 +446,7 @@ export class SpeakerLock {
     if (turns < t.askTurns && seconds < t.askSeconds) return undefined;
     // Ignore is for the voice that was asked about: an ignored one never asks again (judged window by window against its own print,
     // never by a mean its own windows swamp), and another voice still does.
-    if (this.ignored.length > 0 && heard.length === 0) return undefined;
+    if (this.ignored.any && heard.length === 0) return undefined;
     this.askedSample = heard;
     this.openAsk = this.nextAsk;
     this.askEpoch = this.epoch;
@@ -493,12 +500,6 @@ export class SpeakerLock {
     into.unit = normalised(into.base.map((value, index) => value + (into.adapt[index] ?? 0)));
   }
 
-  /** The mean voice of a question's sample (none: nothing to tell it by). */
-  private rejectedVoice(sample: readonly RejectedWindow[]): Float32Array[] {
-    const unit = weightedMean(sample.map(each => ({ vector: each.embedding, weight: each.seconds })));
-    return unit === undefined ? [] : [normalised(unit)];
-  }
-
   /** The `other` windows of the last `askWindowMs` before `nowMs`. */
   private unexpired(nowMs: number): RejectedWindow[] {
     return this.rejectedWindows.filter(each => each.atMs >= nowMs - this.t.askWindowMs);
@@ -506,9 +507,7 @@ export class SpeakerLock {
 
   /** {@link unexpired} without the windows of a voice the person said to ignore. */
   private unignored(nowMs: number): RejectedWindow[] {
-    return this.unexpired(nowMs).filter(
-      each => !this.ignored.some(voice => cosine(voice, each.embedding) >= this.t.thrownScore),
-    );
+    return this.unexpired(nowMs).filter(each => !this.ignored.covers(each, this.t.thrownScore));
   }
 
   private nearest(unit: Float32Array): Voiceprint | undefined {

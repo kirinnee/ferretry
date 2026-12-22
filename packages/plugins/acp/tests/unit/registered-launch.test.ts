@@ -62,6 +62,7 @@ test.each(['start', 'resume'] as const)('a mismatched placement never reaches sp
     const runner = new AcpRunner({
       children: { reap: async () => [] },
       pending: { take: async () => undefined },
+      transcripts: { toolIds: async () => ({ correlate: (id: string) => id }) },
       mcp: async () => ok([]),
       log: { warn() {} },
       place: async () => ok(placed),

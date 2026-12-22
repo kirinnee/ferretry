@@ -13,6 +13,7 @@ import { webSha256 } from './adapters/sha256.ts';
 import { RootSourceFolders } from './adapters/source-folders.ts';
 import { RootPluginInstallFolders } from './adapters/registry-folders.ts';
 import { StatePluginOrigins } from './adapters/registry-origins.ts';
+import { StatePluginHolds } from './adapters/holds.ts';
 import { reconcilePluginOrigins } from './lib/registry/origins.ts';
 import { pluginPartProvider } from './lib/registry/provider.ts';
 import { approvedPluginSource } from './lib/registry/source.ts';
@@ -101,6 +102,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       const copies = options.copies ?? new RootApprovedCopies(downloads);
       const approvals = new StateApprovalRecord(kernel.state);
       const origins = new StatePluginOrigins(kernel.state);
+      const holds = new StatePluginHolds(kernel.state);
       const installFolders = options.installFolders ?? new RootPluginInstallFolders(sourceRoot, webSha256);
       const pause = () => new Promise<void>(resolve => void kernel.clock.after(milliseconds(0), resolve));
       const host = new PluginHost({
@@ -108,6 +110,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         copies,
         approvals,
         origins,
+        holds,
         bundler: options.bundler ?? new BunHalfBundler(kernel.spawn, downloads),
         asks: needs.asks,
         processes: supervisor,

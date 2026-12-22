@@ -22,7 +22,14 @@ import { SecretExportService, SecretImportService } from '../../../../../daemon/
 import { SecretStoreError } from '../../../../../daemon/lib/secrets/types.ts';
 import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
 import { ConfigSecretLimits } from '../../../../../daemon/adapters/secrets/config-secret-limits.ts';
-import { EchoSecretChildRunner, FakeSecretCipher, fakeLimitsConfig, MemorySecretDocuments } from '../../support.ts';
+import { EveryTerminalMarks } from '../../../../../daemon/lib/secrets/every-terminal.ts';
+import {
+  EchoSecretChildRunner,
+  FakeSecretCipher,
+  fakeLimitsConfig,
+  MemoryEveryTerminalStore,
+  MemorySecretDocuments,
+} from '../../support.ts';
 
 /**
  * The secret routes (today's `tests/unit/runtime/mounts/secrets.test.ts` and `secrets-agent-caller.test.ts`), at
@@ -78,6 +85,11 @@ function subsystem(
     uses: new SecretUseService(vault, runner, ENVS),
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports,
+    everyTerminal: new EveryTerminalMarks(
+      new MemoryEveryTerminalStore(),
+      async name => await vault.openEntry(name),
+      () => false,
+    ),
     limits,
     changed: () => {
       changes += 1;
@@ -852,6 +864,11 @@ describe('the secret routes: per-secret limits', () => {
         refusals: { refused: () => undefined },
       }),
       imports: undefined as never,
+      everyTerminal: new EveryTerminalMarks(
+        new MemoryEveryTerminalStore(),
+        async name => await new SecretVault(documents, cipher).openEntry(name),
+        () => false,
+      ),
       exports: undefined as never,
       limits,
       changed: () => undefined,

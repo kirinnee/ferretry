@@ -1,8 +1,9 @@
 /**
  * What a ferret in a project linked to a Git account is handed so `git push` and a signed commit work as that account
- * (r9 B4): the account's ssh-agent socket and git's own settings, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
+ * (r9 B4): a signing-only agent socket (the environment names no other) and git's own settings, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
  * `GIT_CONFIG_VALUE_n`. Plain words and paths only. The private key is not here and cannot be got from here: the socket
- * can be asked to sign and to authenticate, never to hand the key over.
+ * can be asked to sign an SSH signature, never to authenticate and never to hand the key over.
+ * The real agent is named only to the managed helper, which runs as the same user as the ferret. GAP: a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account.
  */
 import type { GitAccount } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';
@@ -108,6 +109,11 @@ export function gitEnvironment(
   gpg?: GpgKit,
   sshHelper?: string,
   aliases: readonly SshNickname[] = [],
+  /**
+   * The agent socket the FERRET is given as `SSH_AUTH_SOCK`: a signing-only one (`daemon/adapters/signing-agent.ts`), or
+   * `{ socket: undefined }` for none at all. Left out, the kit's own socket is named (only a test does that).
+   */
+  agent?: { readonly socket: string | undefined },
 ): Readonly<Record<string, string>> {
   const forge = forgeFor(account.provider);
   const settings: [string, string][] = [
@@ -151,7 +157,8 @@ export function gitEnvironment(
   }
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
   if (kit?.auth && sshHelper !== undefined) env['GIT_SSH_COMMAND'] = word(sshHelper);
-  if (kit !== undefined) env['SSH_AUTH_SOCK'] = kit.socket;
+  const agentSocket = agent === undefined ? kit?.socket : agent.socket;
+  if (agentSocket !== undefined) env['SSH_AUTH_SOCK'] = agentSocket;
   if (gpg !== undefined) env['GNUPGHOME'] = gpg.home;
   settings.forEach(([key, value], index) => {
     env[`GIT_CONFIG_KEY_${String(index)}`] = key;

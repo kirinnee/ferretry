@@ -2,7 +2,7 @@ import type { FerretSummary } from '../../contract/index.ts';
 import { displayCallsign } from './callsign.ts';
 
 /** The fields a ferret's two names are made from. */
-export type TitledFerret = Pick<FerretSummary, 'id' | 'name' | 'folder' | 'title' | 'titleSource'>;
+export type TitledFerret = Pick<FerretSummary, 'id' | 'name' | 'folder' | 'machineFolder' | 'title' | 'titleSource'>;
 
 /** The last segment of a folder path, whichever separator it uses. */
 const baseName = (path: string): string =>
@@ -33,7 +33,7 @@ export const ferretTitles = (ferret: TitledFerret): { readonly title: string; re
   const callsign = displayCallsign(ferret.name);
   const task = ferretTask(ferret);
   if (task !== '' && task !== callsign) return { title: task, ferret: callsign === '' ? null : callsign };
-  const folder = baseName(ferret.folder);
+  const folder = baseName(ferret.folder ?? ferret.machineFolder ?? '');
   if (folder !== '') return { title: folder, ferret: callsign === '' ? null : callsign };
   return { title: callsign || ferret.id, ferret: null };
 };

@@ -16,7 +16,7 @@
  * agent presses it itself when it said so, and then there is no tick at all.
  */
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Button } from '@ferretry/app/ui';
+import { Button, SegmentedChoice } from '@ferretry/app/ui';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import {
   codeLineParts,
@@ -50,8 +50,16 @@ import {
   signInNote,
   allowWords,
   pastedWords,
+  PASTE_SCOPE_CHOICES,
   pasteField,
+  pasteLimitWords,
+  pastePlaceOf,
   pasteRoute,
+  type PastePlace,
+  placeEdit,
+  placeNameProblem,
+  editedPlaceWords,
+  savedPlaceWords,
   pasteSize,
   plainFlagWords,
   replacesSecret,
@@ -606,16 +614,38 @@ function SealedPasteSection({
   const [ended, setEnded] = useState(false);
   // A paste the daemon never answered keeps its id, so pressing Allow again cannot paste twice.
   const pending = useRef<string | null>(null);
+  // The exact destination that id was first sent with: a retry of an unanswered save repeats it and nothing else, and the
+  // controls stay fixed until the daemon answers, so what the owner sees is what an earlier outcome (if any) holds.
+  const sentPlace = useRef<{
+    readonly edit: ReturnType<typeof placeEdit>;
+    readonly place: PastePlace | undefined;
+  } | null>(null);
+  const [unresolved, setUnresolved] = useState(false);
   const off = blocked !== undefined || sending || busy || ended;
   const route = pasteRoute(request);
   const size = pasteSize(request);
   const field = pasteField(request);
-  const replacing = replacesSecret(request);
+  // A copy saved into the store: the name is a suggestion and the scope a default, both the owner's to change here.
+  const shown = pastePlaceOf(request);
+  const [chosen, setChosen] = useState<PastePlace | undefined>(shown);
+  const place = shown === undefined ? undefined : (chosen ?? shown);
+  const edit = placeEdit(shown, place);
+  const nameProblem = place === undefined ? undefined : placeNameProblem(place.name);
+  // An edited place saves a NEW secret and never replaces one, so the card's replace warning is about the shown place only.
+  const replacing = replacesSecret(request) && edit === undefined;
+  const limit = pasteLimitWords(request, edit !== undefined);
+  const nameId = useId();
+  const off2 = off || (nameProblem !== undefined && !unresolved);
+  const fixed = sending || ended || unresolved;
 
   const allow = async (): Promise<void> => {
-    if (off) return;
-    pending.current ??= crypto.randomUUID();
-    const built = sealedBody(request, defaultSubmit(request), pending.current);
+    if (off2) return;
+    if (pending.current === null) {
+      pending.current = crypto.randomUUID();
+      sentPlace.current = { edit, place };
+    }
+    const sent = sentPlace.current;
+    const built = sealedBody(request, defaultSubmit(request), pending.current, sent?.edit);
     // Unreachable while re-observing (Allow is disabled then), and said in words if it ever is.
     if (!built.ok) {
       setFailure(built.problem);
@@ -627,10 +657,20 @@ function SealedPasteSection({
     try {
       await deliverInput(client, request, built.body);
       pending.current = null;
-      onSettled(`Pasted into ${targetRef(request)}.`);
+      sentPlace.current = null;
+      setUnresolved(false);
+      onSettled(
+        sent?.edit !== undefined && sent.place !== undefined
+          ? savedPlaceWords(sent.place)
+          : `Pasted into ${targetRef(request)}.`,
+      );
     } catch (cause) {
       const words = inputFailure(cause, request.target.kind);
-      if (words.definitive) pending.current = null;
+      if (words.definitive) {
+        pending.current = null;
+        sentPlace.current = null;
+      }
+      setUnresolved(pending.current !== null);
       setFailure(words.text);
       if (words.kind === 'ended' || words.kind === 'gone') {
         setEnded(true);
@@ -666,10 +706,63 @@ function SealedPasteSection({
           {/* A path from the ferret's own files: isolated, so a right-to-left folder name cannot reorder it. */}
           <bdi dir="ltr">{route?.from}</bdi>
         </dd>
+        {place === undefined ? null : (
+          <>
+            <dt className="text-faint">
+              <label htmlFor={nameId}>Name</label>
+            </dt>
+            <dd className="m-0 min-w-0">
+              <input
+                aria-describedby={nameProblem === undefined ? undefined : `${nameId}-problem`}
+                aria-invalid={nameProblem !== undefined}
+                autoCapitalize="characters"
+                autoCorrect="off"
+                className="kt-input mono min-h-[44px] w-full min-w-0 rounded-control border border-border bg-surface-2 px-2 text-fg"
+                data-input-place-name=""
+                disabled={fixed}
+                id={nameId}
+                onChange={event => setChosen({ ...place, name: event.target.value })}
+                spellCheck={false}
+                value={place.name}
+              />
+              {nameProblem === undefined ? null : (
+                <p
+                  className="m-0 mt-1 text-meta text-err"
+                  data-input-place-problem=""
+                  id={`${nameId}-problem`}
+                  role="alert"
+                >
+                  {nameProblem}
+                </p>
+              )}
+            </dd>
+            <dt className="text-faint">Where</dt>
+            <dd className="m-0 min-w-0">
+              <SegmentedChoice
+                data-input-place-scope=""
+                label="Where it is saved"
+                aria-disabled={fixed}
+                onChange={scope => {
+                  if (!fixed) setChosen({ ...place, scope });
+                }}
+                options={PASTE_SCOPE_CHOICES}
+                value={place.scope}
+              />
+            </dd>
+          </>
+        )}
         <dt className="text-faint">Into</dt>
         <dd className="m-0 min-w-0 break-words font-medium text-fg" data-input-paste-to="">
-          {route?.to}
+          {place !== undefined && edit !== undefined ? editedPlaceWords(place) : route?.to}
         </dd>
+        {limit === undefined ? null : (
+          <>
+            <dt className="text-faint">Limit</dt>
+            <dd className="m-0 min-w-0 break-words text-fg" data-input-paste-limit="">
+              {limit}
+            </dd>
+          </>
+        )}
         {field === undefined ? null : (
           <>
             <dt className="text-faint">Field</dt>
@@ -700,12 +793,12 @@ function SealedPasteSection({
             busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
             className="min-h-[44px]"
             data-input-allow=""
-            disabled={off}
+            disabled={off2}
             onClick={() => void allow()}
             type="button"
             variant={replacing ? 'danger' : 'primary'}
           >
-            {allowWords(request)}
+            {edit === undefined ? allowWords(request) : 'Save secret'}
           </Button>
         )}
       </div>

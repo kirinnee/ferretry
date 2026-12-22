@@ -42,7 +42,6 @@ async function setup(boardApi: BoardApi | undefined = board()) {
       terms: [],
       brief: '',
       howToTest: '',
-      workflow: 'quick',
       parent: null,
       assignee,
       dependsOn: [],

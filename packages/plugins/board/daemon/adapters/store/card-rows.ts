@@ -102,26 +102,19 @@ export const CARD_COLUMNS = [
 export type Locality = (machineId: string | undefined) => boolean;
 
 /** Whether a card is out of play: dropped, or in a closed lane. */
-const isClosed = (task: Task, category: LaneCategory | undefined): boolean =>
-  task.dropped !== null || category === 'closed';
+const isClosed = (task: Task, category: LaneCategory): boolean => task.dropped !== null || category === 'closed';
 
 /**
  * The `tasks` row. `closedAt` is the instant the card was first seen closed (the caller keeps it across later writes
  * while the card stays closed); this function stamps the card's last event when it has none yet.
  */
-export function cardRow(
-  task: Task,
-  category: LaneCategory | undefined,
-  local: Locality,
-  closedBefore: string | null = null,
-): CardRow {
+export function cardRow(task: Task, local: Locality, closedBefore: string | null = null): CardRow {
   const { history: _history, facts, work: _work, ...rest } = task;
   const work = storedWork(task);
-  const { landed, sentBackAt, unfiledOnPurpose } = facts ?? NO_FACTS;
-  // A Work task's lane is derived from its stage and written with it, so the body and the index never disagree.
-  const workLane = workLaneOfTask(task);
-  const laneId = workLane ?? task.laneId;
-  const laneCategory = workLane === undefined ? category : workLaneCategory(workLane);
+  const { unfiledOnPurpose } = facts ?? NO_FACTS;
+  // A task's lane is derived from its stage and written with it, so the body and the index never disagree.
+  const laneId = workLaneOfTask(task);
+  const laneCategory = workLaneCategory(laneId);
   return {
     id: task.id,
     idk: idKey(task.id),
@@ -145,7 +138,7 @@ export function cardRow(
       ...rest,
       ...(work === undefined ? {} : { work }),
       laneId,
-      facts: { landed, sentBackAt, unfiledOnPurpose },
+      facts: { unfiledOnPurpose },
     }),
     stage: task.work?.stage ?? null,
     topic: task.parent === null && task.work?.topic !== undefined ? topicKey(task.work.topic) : null,

@@ -1,4 +1,4 @@
-// THE QUEUE VIEW: one ferret's queue, the `ferret.side` `queue` panel.
+// THE QUEUE TAB: one ferret's `ferret.side` `queue` panel, and the shared All-queues page view.
 //
 // Reads `GET /v1/ferrets/:ferretId/queue` plus this device's outbox, and draws one row per message with the sentence
 // for why it waits. Edit and cancel go through the same `queueActions` the chat bubble uses: the outbox first (local),
@@ -6,10 +6,9 @@
 
 import type { ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { absoluteTime, clockOfInstant, useOptionalRouter, useScreenHref } from '@ferretry/app';
+import { absoluteTime, clockOfInstant } from '@ferretry/app';
 import { Button, Loading, useBusyAction } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { z } from 'zod';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
 import type { SendOutbox } from '../composer/send-outbox.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
@@ -22,6 +21,8 @@ import {
   matchingRows,
   needsClamp,
   nextRowId,
+  queueSections,
+  type QueueSections,
   queuedAgo,
   type QueueGroup,
   type QueueRow,
@@ -32,8 +33,6 @@ import {
   waitingCountLine,
 } from './queue-view.ts';
 import {
-  extendQueueHistory,
-  olderRequest,
   type QueueHistory,
   type QueuePageRead,
   queueActions,
@@ -433,21 +432,106 @@ export function QueuePageView({
 }
 
 export const POLL_MS = 5000;
-/** How often an older page is asked again after a poll restarted the walk under it. */
-const OLDER_ATTEMPTS = 3;
 
-// GAP(ferrets): the name a person calls a ferret, from Ferrets' summary (`GET /v1/ferrets/:ferretId`), read loosely.
-const FerretNameSchema = z.object({ name: z.string().min(1) });
+export interface QueueTabViewProps {
+  readonly sections: QueueSections;
+  readonly handlers: QueueRowHandlers;
+  /** The first read of the machine's queue has not answered yet. */
+  readonly loading: boolean;
+  /** The machine's queue could not be read and nothing is held: the Inbox says so instead of "nothing waiting". */
+  readonly inboxUnread?: boolean;
+  /** The clock the "… ago" times read; the page passes the present, a test passes a fixed instant. */
+  readonly now?: number;
+}
 
-/** What a person calls the ferret: its name; its id when the read fails. */
-const readFerretName = async (client: Pick<PluginClient, 'call'>, ferretId: string): Promise<string> => {
-  try {
-    const summary = FerretNameSchema.parse(await client.call('GET /v1/ferrets/:ferretId', { params: { ferretId } }));
-    return summary.name;
-  } catch {
-    return ferretId;
-  }
-};
+/** What each section says about itself, and its one line when it holds nothing. */
+const OUTBOX_HINT = 'Written on this browser, not yet handed to the machine.';
+const OUTBOX_EMPTY = 'Nothing is waiting on this browser.';
+const INBOX_HINT = 'On the machine, waiting for this ferret’s turn.';
+const INBOX_EMPTY = 'Nothing is waiting for this ferret.';
+const INBOX_UNREAD = 'Couldn’t read this ferret’s inbox from the machine.';
+
+function QueueSection({
+  id,
+  title,
+  hint,
+  empty,
+  rows,
+  handlers,
+  now,
+  next,
+}: {
+  readonly id: 'outbox' | 'inbox';
+  readonly title: string;
+  readonly hint: string;
+  readonly empty: ReactNode;
+  readonly rows: readonly QueueRow[];
+  readonly handlers: QueueRowHandlers;
+  readonly now: number;
+  readonly next?: string | undefined;
+}) {
+  return (
+    <section aria-label={title} className="fy-queue-group" data-queue-section={id}>
+      <h2 className="fy-queue-group-head">
+        <span className="fy-queue-section-title">{title}</span>
+        <span className="fy-queue-group-count" data-queue-section-count="">
+          {rows.length}
+        </span>
+        <span className="sr-only"> waiting</span>
+      </h2>
+      <p className="fy-queue-section-hint">{hint}</p>
+      {rows.length === 0 ? (
+        <p className="fy-queue-empty-line" data-queue-empty={id}>
+          {empty}
+        </p>
+      ) : (
+        <ul className="fy-queue-list">
+          {rows.map(row => (
+            <QueueRowView handlers={handlers} key={row.id} next={row.id === next} now={now} row={row} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * THE QUEUE TAB: exactly two sections, the browser's Outbox and the ferret's Inbox (`queueSections`). A message that has
+ * been typed, read, failed or cancelled is a send's history and is in the chat, so nothing here lists it.
+ */
+export function QueueTabView({
+  sections,
+  handlers,
+  loading,
+  inboxUnread = false,
+  now = Date.now(),
+}: QueueTabViewProps) {
+  return (
+    <section aria-label="Queue" className="fy-queue-page scroll-thin" data-queue-page="" data-queue-tab="">
+      <div className="fy-queue-column">
+        <QueueSection
+          empty={OUTBOX_EMPTY}
+          handlers={handlers}
+          hint={OUTBOX_HINT}
+          id="outbox"
+          now={now}
+          rows={sections.outbox}
+          title="Outbox"
+        />
+        <QueueSection
+          empty={loading ? <Loading kind="bar" label="Reading the queue…" /> : inboxUnread ? INBOX_UNREAD : INBOX_EMPTY}
+          handlers={handlers}
+          hint={INBOX_HINT}
+          id="inbox"
+          next={nextRowId(sections.inbox, now)}
+          now={now}
+          rows={sections.inbox}
+          title="Inbox"
+        />
+      </div>
+    </section>
+  );
+}
 
 /** No entries; ONE array, because `useSyncExternalStore` re-renders for ever on a snapshot that is a new array each read. */
 const NO_ENTRIES: ReturnType<SendOutbox['snapshot']> = [];
@@ -469,7 +553,7 @@ export function QueuePanel({ subject }: { readonly subject?: string }) {
   return <QueuePage client={client} daemon={daemon} ferretId={subject} />;
 }
 
-/** Reads the queue of one ferret and keeps it current. */
+/** Reads the queue of one ferret and keeps it current: its Outbox (this browser) and its Inbox (the machine). */
 function QueuePage({
   client,
   daemon,
@@ -479,35 +563,20 @@ function QueuePage({
   readonly daemon: string;
   readonly ferretId: string;
 }) {
-  const router = useOptionalRouter();
-  const href = useScreenHref();
   const outboxStore = useSendOutbox();
   const store = outboxStore ?? NO_OUTBOX;
   const outbox = useSyncExternalStore(store.subscribe, store.snapshot);
-  const [ferret, setFerret] = useState(ferretId);
   const [queue, setQueue] = useState<QueueHistory | undefined>(undefined);
-  // What the window held at the last read, so a poll keeps the older messages the person asked for.
+  // What the window held at the last read, so a failed poll keeps what was last read.
   const held = useRef<QueueHistory | undefined>(undefined);
   // The number of the newest window poll started; see `read`.
   const generation = useRef(0);
   // The number of the newest poll whose answer was applied; an older answer never replaces a newer one.
   const applied = useRef(0);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [olderFailed, setOlderFailed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [unread, setUnread] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick(value => value + 1), []);
-  const key = `${daemon}/${ferretId}`;
-
-  useEffect(() => {
-    let live = true;
-    void readFerretName(client, ferretId).then(name => {
-      if (live) setFerret(name);
-    });
-    return () => {
-      live = false;
-    };
-  }, [client, ferretId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` re-reads after an edit or cancel.
   useEffect(() => {
@@ -532,11 +601,11 @@ function QueuePage({
         return;
       }
       applied.current = mine;
-      // What is held is read NOW, after the answer: an older page the person loaded while this poll was in the air is
-      // in it, and the window answered is applied over it rather than over what was held when the poll began.
       const next = page === undefined ? held.current : refreshQueueHistory(held.current, page);
       held.current = next;
       setQueue(next);
+      // A failed read with nothing held is unknown, not empty: the Inbox says so.
+      setUnread(page === undefined && next === undefined);
       setLoading(false);
     };
     void read();
@@ -547,18 +616,9 @@ function QueuePage({
     };
   }, [client, ferretId, tick]);
 
-  const groups = useMemo<readonly QueueGroup[]>(
-    () => [
-      {
-        key,
-        daemonId: daemon,
-        machine: daemon,
-        ferretId,
-        ferret,
-        rows: ferretRows(daemon, ferretId, ferret, queue?.messages ?? [], outbox),
-      },
-    ],
-    [daemon, ferret, ferretId, key, outbox, queue],
+  const sections = useMemo(
+    () => queueSections(ferretRows(daemon, ferretId, ferretId, queue?.messages ?? [], outbox)),
+    [daemon, ferretId, outbox, queue],
   );
 
   const handlers = useMemo<QueueRowHandlers>(() => {
@@ -573,53 +633,5 @@ function QueuePage({
     };
   }, [client, ferretId, outboxStore, refresh]);
 
-  // The ferret's queue reaches back through the machine's cursor when asked.
-  const olderKeys = useMemo(() => new Set(queue !== undefined && queue.cursor !== null ? [key] : []), [key, queue]);
-  const loadOlder = useCallback(async (): Promise<void> => {
-    const first = held.current;
-    if (first === undefined || olderRequest(first) === undefined) return;
-    setLoadingOlder(true);
-    setOlderFailed(false);
-    try {
-      // A page answers the walk and cursor it was asked from. A window poll that restarted the walk while it was in the
-      // air hands back the history unchanged, so the page is asked again from where the history stands now.
-      for (let attempt = 0; attempt < OLDER_ATTEMPTS; attempt += 1) {
-        const from = olderRequest(held.current ?? first);
-        if (from === undefined) break;
-        const page = await readFerretQueuePage(client, ferretId, { before: from.cursor });
-        const latest = held.current ?? first;
-        const extended = extendQueueHistory(latest, page, from);
-        if (extended === latest) continue;
-        held.current = extended;
-        setQueue(extended);
-        break;
-      }
-    } catch {
-      setOlderFailed(true);
-    } finally {
-      setLoadingOlder(false);
-    }
-  }, [client, ferretId]);
-
-  return (
-    <QueuePageView
-      groups={groups}
-      handlers={handlers}
-      loading={loading}
-      loadingOlder={loadingOlder ? key : null}
-      olderFailed={olderFailed ? key : null}
-      olderKeys={olderKeys}
-      onLoadOlder={() => void loadOlder()}
-      onOpenFerret={group => {
-        const to = href(daemon, 'conversation', 'chat', { ferret: group.ferretId });
-        if (to !== undefined) router?.navigate(to);
-      }}
-      onShowAll={() => {
-        const to = href(daemon, 'conversation', 'queues');
-        if (to !== undefined) router?.navigate(to);
-      }}
-      showMachine={false}
-      title={`Queue — ${ferret}`}
-    />
-  );
+  return <QueueTabView handlers={handlers} inboxUnread={unread} loading={loading} sections={sections} />;
 }

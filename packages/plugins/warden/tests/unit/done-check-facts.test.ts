@@ -22,14 +22,13 @@ const focus = (overrides: Record<string, unknown> = {}, history: readonly unknow
   ({
     task: {
       id: 'F7',
-      laneId: 'review',
+      lane: 'doing',
       history,
       links: {
         prs: [{ number: 12, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' }],
         docs: ['https://example.test/review.md'],
       },
     },
-    laneSet: { lanes: [{ id: 'review', category: 'review' }] },
     ...overrides,
   }) as unknown as WardenFocusTask;
 
@@ -58,70 +57,16 @@ describe('liveHelpersOf', () => {
 });
 
 describe('doneTaskOf', () => {
-  it('should read the lane category, each PR with its merge date, and whether a document is linked', () => {
+  it('should read the lane category and each PR with its merge date', () => {
     // Act
     const task = doneTaskOf(focus());
 
     // Assert
     should(task).eql({
       id: 'F7',
-      category: 'review',
+      category: 'active',
       prs: [{ number: 12, state: 'merged', mergedAtMs: Date.parse('2026-12-20T10:00:00.000Z') }],
-      sentBackAtMs: undefined,
-      docLinked: true,
-      complete: true,
     });
-  });
-
-  it('should fold when Board last sent the task back from the history window with Board’s own rule', () => {
-    // Arrange: a person moved it backwards, and the daemon moved it forwards again
-    const history = [
-      created,
-      {
-        seq: 2,
-        type: 'moved',
-        from: 'review',
-        to: 'plan',
-        backward: true,
-        at: '2026-12-20T11:00:00.000Z',
-        actor: { kind: 'owner' },
-      },
-      {
-        seq: 3,
-        type: 'moved',
-        from: 'plan',
-        to: 'review',
-        backward: false,
-        at: '2026-12-20T12:00:00.000Z',
-        actor: { kind: 'daemon' },
-      },
-    ];
-
-    // Act
-    const task = doneTaskOf(focus({}, history));
-
-    // Assert
-    should(task.sentBackAtMs).equal(Date.parse('2026-12-20T11:00:00.000Z'));
-    should(task.complete).be.true();
-  });
-
-  it('should call the reading incomplete without a lane set, an unknown lane, or a window that does not open at creation', () => {
-    // Assert
-    should(doneTaskOf(focus({ laneSet: null })).complete).be.false();
-    should(doneTaskOf(focus({ laneSet: { lanes: [{ id: 'other', category: 'closed' }] } })).complete).be.false();
-    should(
-      doneTaskOf(focus({}, [{ seq: 5, type: 'note', text: 'x', at: '2026-12-20T11:00:00.000Z' }])).complete,
-    ).be.false();
-    should(doneTaskOf(focus({}, [])).complete).be.false();
-  });
-
-  it('should say no document is linked when there are none', () => {
-    // Arrange
-    const bare = focus();
-    (bare.task.links as { docs: unknown[] }).docs = [];
-
-    // Assert
-    should(doneTaskOf(bare).docLinked).be.false();
   });
 });
 
@@ -200,13 +145,12 @@ describe('doneFacts', () => {
       handle: 'pane-1',
       state: 'idle',
       mode: 'auto',
-      reviewer: true,
       waiting: false,
       finished: false,
       idleSince: '2026-12-20T19:40:00.000Z',
       liveHelpers: 0,
       pending: 'none',
-      task: { id: 'F7', category: 'review', complete: true },
+      task: { id: 'F7', category: 'active' },
     });
     should(facts?.held).be.undefined();
   });
@@ -225,7 +169,6 @@ describe('doneFacts', () => {
     // Assert
     should(facts).containDeep({
       mode: 'interactive',
-      reviewer: false,
       waiting: true,
       workingUntil: '2026-12-20T21:00:00.000Z',
       finished: true,

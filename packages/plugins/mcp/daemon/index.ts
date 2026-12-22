@@ -1,6 +1,6 @@
 import { ScreenLaunchBindings } from './features/screens/launch.ts';
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
-import { isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
+import { hasLocalFolder, isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
@@ -133,7 +133,8 @@ export default implementDaemon(manifest, {
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
     const owners = new Map<string, FerretId>();
     const refreshOwners = async (): Promise<readonly string[]> => {
-      const all = await ferrets.list();
+      // A ferret on a linked machine has no folder here.
+      const all = (await ferrets.list()).filter(hasLocalFolder);
       owners.clear();
       for (const ferret of all) owners.set(ferret.folder, ferret.id);
       return all.map(ferret => ferret.folder);
@@ -277,7 +278,7 @@ export default implementDaemon(manifest, {
       ferrets: {
         get: async id => {
           const ferret = await ferrets.get(id as FerretId);
-          return ferret === undefined
+          return ferret?.folder === undefined
             ? undefined
             : {
                 id: ferret.id,
@@ -435,7 +436,7 @@ export default implementDaemon(manifest, {
         get: async id => await inventoryFerret(id),
         list: async () => {
           const all = await ferrets.list();
-          return all.flatMap(ferret =>
+          return all.filter(hasLocalFolder).flatMap(ferret =>
             isRecordedHarnessKey(ferret.harness)
               ? [
                   {
@@ -457,7 +458,7 @@ export default implementDaemon(manifest, {
         })),
       files: new RootMcpProjectFiles(async ferret => {
         const summary = await ferrets.get(ferret as FerretId);
-        if (summary === undefined) throw new McpDocumentUnreadable(`no ferret ${ferret}`);
+        if (summary?.folder === undefined) throw new McpDocumentUnreadable(`no ferret ${ferret}`);
         return { root: kernel.roots.root('work', { ferret: summary.id }), base: summary.folder };
       }),
       probe: new HttpChallengeProbe({
@@ -489,7 +490,7 @@ export default implementDaemon(manifest, {
     async function inventoryFerret(id: string) {
       const ferret = await ferrets.get(id as FerretId);
       // A ferret on a harness MCP writes no config for is not one of its ferrets.
-      return ferret === undefined || !isRecordedHarnessKey(ferret.harness)
+      return ferret?.folder === undefined || !isRecordedHarnessKey(ferret.harness)
         ? undefined
         : {
             id: ferret.id,

@@ -85,6 +85,7 @@ const keys = {
   phone: signInApprovalKey({ kind: 'phone-approval', id: PA }),
   recipe: signInApprovalKey({ kind: 'recipe-proposal', signIn: SI, proposal: RP }),
   seed: signInApprovalKey({ kind: 'two-factor-seed', stage: STAGE }),
+  save: signInApprovalKey({ kind: 'copy-save', id: 'cs_000000000000000000000001' }),
 };
 const row = (id: string, patch: Record<string, unknown> = {}) => ({
   id,
@@ -186,12 +187,27 @@ describe('the header line', () => {
     expect(requestCardOf(keys.phone)?.kind).toBe('phone-approval');
     expect(requestCardOf(keys.recipe)?.kind).toBe('recipe-proposal');
     expect(requestCardOf(keys.seed)?.kind).toBe('two-factor-seed');
+    expect(requestCardOf(keys.save)).toEqual({ kind: 'copy-save', id: 'cs_000000000000000000000001' });
     expect(requestCardOf('vault.input:abc')).toBeUndefined();
     expect(requestCardOf(undefined)).toBeUndefined();
   });
 });
 
 describe('Accounts’ request kind', () => {
+  it('draws a copy save as a request that can wait, headed by the ferret, with its own card inside', async () => {
+    const world = rig([row('A1')], { A1: keys.save });
+    const [card] = await signInRequestKind(world.client).list();
+    expect([card?.rank, card?.title]).toEqual([1, 'Save a copy on an account']);
+    const view = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    try {
+      expect(view.container.querySelector('[data-request-card="copy-save"] [data-request-header]')?.textContent).toBe(
+        'Lizzette',
+      );
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('lists only Accounts’ phone, recipe and key asks, quietly, a phone approval first, each with its header line', async () => {
     const world = rig([row('A1'), row('A2'), row('A3'), row('A5', { raiser: 'vault' }), row('A6')], {
       A1: keys.recipe,

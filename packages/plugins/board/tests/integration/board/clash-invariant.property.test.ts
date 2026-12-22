@@ -13,7 +13,6 @@ import should from 'should';
 import {
   CardActionRequestSchema,
   CardCreateRequestSchema,
-  EXTERNAL_LANE_TRIGGERS,
   type Task,
   type TaskActionRequest,
   type TaskId,
@@ -21,8 +20,8 @@ import {
 import { BoardIndex, BoardService } from '../../../daemon/lib/board/index.ts';
 import { planClashes } from '../../../daemon/lib/board/clash-queue.ts';
 import { openWorking } from '../../../daemon/lib/board/working-index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
-import { boardTask, FakeLanes, lanes, MACHINE, OTHER_PROJECT, PROJECT, world } from '../../support/board.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
+import { boardTask, MACHINE, OTHER_PROJECT, PROJECT, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const owner = { kind: 'owner' } as const;
@@ -76,7 +75,6 @@ const open = async () => {
   const service = new BoardService(
     world({
       store: rig.store as never,
-      lanes: new FakeLanes(),
       serial: new KeyedSerial(),
       clock: {
         now: () => {
@@ -120,8 +118,6 @@ const ask = { text: 'again', source: 'owner' };
  * for an action added to the schema without one, and the draw below reads the names from the schema, so none is left out.
  */
 const STEPS_OF: Record<ActionName, Maker> = {
-  move: ({ random }) => ({ to: random.pick(['closed', 'todo', 'nowhere']), reason: 'back or forth' }),
-  trigger: ({ random }) => ({ event: random.pick(EXTERNAL_LANE_TRIGGERS), reason: 'it happened' }),
   focus: () => ({}),
   block: ({ random, on }) => ({
     reason: 'wait',
@@ -143,7 +139,6 @@ const STEPS_OF: Record<ActionName, Maker> = {
     reason: 'go',
   }),
   drop: () => ({ reason: 'not needed' }),
-  reopen: () => ({ to: 'todo', reason: 'back', ask }),
   clarify: () => ({ text: 'more words', source: 'owner' }),
   link: ({ random, id }) =>
     PRS[id] !== undefined && random.next() < 0.8 ? { pr: PRS[id] } : { branch: 'work/branch' },
@@ -158,7 +153,6 @@ const STEPS_OF: Record<ActionName, Maker> = {
       : { path: random.pick(PATHS) },
   order: ({ random }) => ({ order: random.pick([null, 1, 2]) }),
   visibility: ({ random }) => ({ visibility: random.pick(['public', 'private']) }),
-  snooze: ({ random }) => ({ until: random.pick([null, '2027-01-01T00:00:00.000Z']) }),
   reparent: ({ random, others }) => ({ parent: random.pick([null, ...others.map(ref => ({ id: ref }))]) }),
   refile: ({ random }) => ({ projectId: random.pick([PROJECT, OTHER_PROJECT]), reason: 'wrong board' }),
 };
@@ -244,15 +238,7 @@ const run = async (seed: number): Promise<void> => {
         // The one declared exception: a wait the queue REFUSES to store (it would close a loop, or pass the dependency cap) and
         // reports as unqueued. Asked of the queue itself, not of a note: the history window drops old notes.
         const board = new BoardIndex((await openWorking(rig.store)).cards, MACHINE);
-        const plan = planClashes(
-          holder,
-          holder.files,
-          board,
-          new Map([
-            [PROJECT, lanes(PROJECT)],
-            [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
-          ]),
-        );
+        const plan = planClashes(holder, holder.files, board);
         if (plan.waits.some(each => each.card.id === on))
           fail(`the gate holds ${card} behind ${on}, the queue would store it, and it is not stored`);
         if (!plan.unqueued.some(each => each.card.id === on))

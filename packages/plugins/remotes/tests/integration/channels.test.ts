@@ -58,3 +58,38 @@ describe('a remote process over a real worker link', () => {
     m.layer.close();
   });
 });
+
+test('withdrawing an admitted credential open also cancels the real kernel record already sealed under backpressure', async () => {
+  // Arrange: production channel → lane mux → StreamByteLink → real authenticated session.
+  const m = await machine();
+  const far = await scripted(m);
+  expect(far.outbound.next()).toBeUndefined();
+  const sealed = Promise.withResolvers<void>();
+  const unwatch = far.outbound.onReady(() => sealed.resolve());
+  let valid = true;
+  let process!: import('../../contract/port.ts').RemoteProcess;
+  // Act: do not pull, so the record is sealed but still held by this daemon.
+  const opening = m.hub.open(
+    far.worker.deviceId,
+    'browser',
+    '{"v":2,"identity":"work","password":"fixture-credential"}',
+    {
+      byId: true,
+      valid: () => valid,
+      started: value => {
+        process = value;
+      },
+    },
+  );
+  await sealed.promise;
+  valid = false;
+  process.close();
+  for (let turn = 0; turn < 4 && far.client.end === undefined; turn++) await far.pump();
+  // Assert: stream close alone keeps its sealed head; its final permit must prevent that credential from leaving.
+  expect(far.heard).toEqual([]);
+  expect(far.client.byteChunks()).toEqual([]);
+  expect(far.client.end).toBeDefined();
+  expect((await opening).ok).toBe(false);
+  unwatch();
+  m.layer.close();
+});

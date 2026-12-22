@@ -6,7 +6,7 @@ import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import type { LivenessSample } from '@ferretry/plugin-terminals/contract';
 import { WARDEN_STATE } from '../../contract/index.ts';
-import { INTERRUPT_MESSAGE, LADDER_STOP_REASON } from '../../daemon/lib/index.ts';
+import { INTERRUPT_MESSAGE, LADDER_STOP_REASON, REFLEX_NUDGE_MESSAGE } from '../../daemon/lib/index.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
@@ -22,6 +22,9 @@ const TICK = 30_000;
 function world(
   options: {
     readonly config?: unknown;
+    /** These cases exercise resume/stop; the rolling restart rung has its own case. */
+    readonly restartRung?: boolean;
+    readonly restartRefusal?: 'machine' | 'login' | 'folder' | 'unreadable' | 'cause' | 'owner-stop' | 'start-fails';
     /** Something of the owner's is open on the ferret. */
     readonly held?: boolean;
     /** The ferret has a lead; `false`: it is a top-level ferret and the owner is told instead. */
@@ -36,8 +39,13 @@ function world(
     readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail';
   } = {},
 ) {
+  const configured = options.config as { enabled?: boolean; mayActAlone?: Record<string, boolean> } | undefined;
   const fake = fakeKernel({
-    config: wardenConfig(options.config ?? { enabled: true }),
+    config: wardenConfig({
+      enabled: true,
+      ...configured,
+      mayActAlone: { restart: options.restartRung ?? false, ...configured?.mayActAlone },
+    }),
     start: '2026-12-18T18:00:00.000Z',
   });
   const ferrets = new FakeFerrets();
@@ -46,12 +54,41 @@ function world(
     id: ferretId('f1'),
     mode: 'auto',
     state: 'working',
+    ...(options.restartRung ? { runtime: 'test-runtime', login: 'test-login' } : {}),
     ...(options.lead === false ? {} : { parent: ferretId('boss') }),
     ...(options.workingUntil === undefined ? {} : { working: { until: options.workingUntil } as never }),
   });
   // Both are mid-turn with nothing asked of anyone; the model last wrote long ago.
   ferrets.setPrompt(ferretId('f1'), { turnState: 'working' });
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
+  ferrets.handle = async id =>
+    (await ferrets.get(id))?.state === 'stopped' ? undefined : (ferrets.launchOf(id) as never);
+  const stop = ferrets.stop.bind(ferrets);
+  ferrets.stop = async (id, how, reason, only) => {
+    await stop(id, how, reason, only);
+    if ((await ferrets.get(id))?.state === 'stopped')
+      ferrets.setCauses(
+        id,
+        options.restartRefusal === 'cause'
+          ? { kind: 'damaged', causes: [], unreadable: 1 }
+          : {
+              kind: 'read',
+              causes: [
+                {
+                  at: new Date(fake.clock.nowMs()).toISOString() as never,
+                  act: 'stop',
+                  actor: { kind: options.restartRefusal === 'owner-stop' ? 'owner' : 'warden' },
+                  bootId: 'test-boot',
+                },
+              ],
+            },
+      );
+  };
+  if (options.restartRefusal === 'folder') ferrets.workFolder = async () => undefined;
+  if (options.restartRefusal === 'unreadable')
+    ferrets.workFolder = async () => {
+      throw Error('folder read failed');
+    };
   const conversation = fakeConversation();
   const modelWrote = (ferret: string, at: string): void =>
     conversation.setEvents(ferretId(ferret), [
@@ -61,13 +98,21 @@ function world(
   modelWrote('boss', '2026-12-18T17:00:00.000Z');
   const pressed: string[] = [];
   const asked: unknown[] = [];
-  // The harness ignores Escape: the key is "pressed" (or withheld) and nothing about the ferret changes.
-  conversation.interrupt = async (ferret, request) => {
-    asked.push(request);
-    if (options.withheld === true) return { ok: true, value: { pressed: false } };
-    pressed.push(ferret);
-    return { ok: true, value: { pressed: true } };
-  };
+  // The launch-bound harness ignores Escape, but its queued confirmation still decides whether a key may be pressed.
+  Object.assign(ferrets, {
+    harness: async (ferret: string) => ({
+      observe: async () => ({ ok: true, value: { alive: true, dead: false, activeWork: true, promptReady: false } }),
+      form: {
+        keyOnly: async (key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
+          asked.push({ key, launch: only.launch });
+          if (options.withheld === true || !(await only.confirm()))
+            return { ok: false, error: { refused: 'confirmation_declined', reason: 'withheld' } };
+          pressed.push(ferret);
+          return { ok: true, value: undefined };
+        },
+      },
+    }),
+  });
   if (options.refuseWords === true) {
     const send = conversation.send.bind(conversation);
     conversation.send = (async (ferret: never, caller: never, request: { message: string }) =>
@@ -107,6 +152,23 @@ function world(
   const hold = { held: options.held ?? false };
   const { asks } = wardenAsks();
   const runtimes = fakeRuntimes();
+  if (options.restartRung) {
+    Object.assign(fake.kernel, {
+      loop: { machineHold: () => ({ shedOptional: false, holdStarts: options.restartRefusal === 'machine' }) },
+    });
+    runtimes.setCatalog([
+      {
+        name: 'test-runtime',
+        wrapper: 'test-runtime',
+        harness: 'test',
+        credential: { id: 'test-login' },
+        launch: { available: true },
+        modelSet: { source: 'model-set', models: [] },
+      },
+    ] as never);
+    runtimes.resolve = async () => ({ ok: true, runtime: { name: 'test-runtime' } }) as never;
+  }
+
   const boot = () =>
     createWardenSubsystem({
       kernel: fake.kernel,
@@ -117,11 +179,49 @@ function world(
       usage: () => undefined,
       board: () => undefined,
       runtimes: () => runtimes,
+      ...(options.restartRung
+        ? {
+            logins: () => ({
+              list: async () => ({
+                logins: [
+                  {
+                    id: 'test-login',
+                    status: { word: options.restartRefusal === 'login' ? 'checking' : 'ready' },
+                    usage: { fiveHour: {}, weekly: {} },
+                  },
+                ],
+              }),
+            }),
+          }
+        : {}),
       terminals: () => terminals,
       ...(browsers === undefined ? {} : { browsers: () => browsers as never }),
       monotonicMs: () => fake.kernel.clock.nowMs(),
     });
   let subsystem = boot();
+  const resume = ferrets.resume.bind(ferrets);
+  ferrets.resume = async (id, message, settings) => {
+    const stopped = (await ferrets.get(id))?.state === 'stopped';
+    settings.decided?.(stopped ? 'relaunching' : 'running');
+    if (!stopped) return { ok: true, value: id };
+    const answer = await resume(id, message, settings);
+    if (answer.ok && options.restartRefusal === 'start-fails') {
+      const target = await ferrets.get(id);
+      if (target === undefined) throw Error('missing fixture ferret');
+      ferrets.add({
+        ...target,
+        state: 'stopped',
+        cause: { kind: 'start_failed' },
+        finishedAt: new Date(fake.clock.nowMs()).toISOString() as never,
+      });
+      return { ok: false, error: { code: 'failed', reason: 'the new harness failed to start' } };
+    }
+    if (answer.ok) {
+      ferrets.relaunch(id);
+      subsystem.launched(id);
+    }
+    return answer;
+  };
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
@@ -181,7 +281,7 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.pressed).eql(['f1']);
     // Escape is asked the unattended way: nothing is pressed at a screen showing a prompt.
-    should(w.asked).eql([{ refuseOverPrompt: true }]);
+    should(w.asked.map(request => (request as { key: string }).key)).eql(['Escape']);
     should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
     should((await w.typedTo('f1')).filter(text => text === INTERRUPT_MESSAGE)).have.length(1);
     const told = (await w.typedTo('boss')).filter(text => text.includes(TOLD));
@@ -193,7 +293,7 @@ describe('a ferret that ignores Escape', () => {
       (state.actions as { action: string; outcome: string; by: string }[]).map(a => `${a.action}:${a.outcome}:${a.by}`),
     ).containDeepOrdered(['stop:done:warden', 'interrupt:done:warden', 'nudge:done:warden']);
     // The stopped episode stays as the record that the lead was told — once, whatever the receipts' retention.
-    should((state.interrupted as Record<string, { phase: string; told: boolean }>).f1).containDeep({
+    should((state.recoveryEpisodes as Record<string, { phase: string; told: boolean }>).f1).containDeep({
       phase: 'stopped',
       told: true,
     });
@@ -283,22 +383,26 @@ describe('a ferret that ignores Escape', () => {
     should(w.ferrets.stops).eql([]);
     should(w.pressed).eql(['f1']);
     should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
-    should((await w.state()).interrupted ?? {}).eql({});
+    should((await w.state()).recoveryEpisodes ?? {}).eql({});
   });
 
-  it('should press Escape once and stop once across a restart between the interrupt and the stop', async () => {
+  it('should discard an earlier daemon judgment and earn a fresh nudge before a later stop', async () => {
     // Arrange: interrupted, then the daemon restarts with a fresh monitor
     const w = world();
     await w.pass(17 * 60);
     should(w.pressed).eql(['f1']);
     w.restart();
 
-    // Act: the new monitor watches five quiet minutes of its own, then the ladder stops it
-    await w.pass(20 * 60);
+    // The earlier counter cannot authorize a stop in the new daemon.
+    await w.pass(6 * 60);
+    should(w.ferrets.stops).eql([]);
+    should(w.pressed).eql(['f1']);
+    await w.pass(25 * 60);
     await w.sweep();
 
     // Assert
-    should(w.pressed).eql(['f1']);
+    should(w.pressed).eql(['f1', 'f1']);
+    should((await w.typedTo('f1')).filter(text => text === REFLEX_NUDGE_MESSAGE)).have.length(2);
     should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
     should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
   });
@@ -330,7 +434,7 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.ferrets.stops).eql([]);
     should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
-    should((await w.state()).interrupted ?? {}).eql({});
+    should((await w.state()).recoveryEpisodes ?? {}).eql({});
   });
 
   it('should never stop a ferret whose Escape the harness withheld, and tell the lead it could not interrupt it', async () => {
@@ -415,3 +519,68 @@ describe('a ferret that ignores Escape', () => {
     }
   });
 });
+
+it('a failed ordinary start is left stopped by auto-revive too, with one attempt and one lead word', async () => {
+  const w = world({
+    restartRung: true,
+    restartRefusal: 'start-fails',
+    config: { enabled: true, mayActAlone: { kill: false } },
+  });
+  await w.pass(60 * 60);
+  await w.sweep();
+  should(w.ferrets.resumes.filter(r => r.ferret === 'f1')).have.length(1);
+  should(w.ferrets.stops).have.length(1);
+  should((await w.ferrets.get(ferretId('f1')))?.state).equal('stopped');
+  const told = await w.typedTo('boss');
+  should(told).have.length(1);
+  should(told[0]).containEql('could not be started again');
+});
+
+it('conditionally stops and ordinarily resumes once, ending the episode while its budget survives a daemon restart', async () => {
+  const w = world({ restartRung: true, config: { enabled: true, mayActAlone: { kill: false } } });
+  await w.pass(25 * 60);
+  await w.sweep();
+  const starts = w.ferrets.resumes.filter(r => r.ferret === 'f1');
+  should(starts).have.length(1);
+  should(starts[0]?.message).equal(INTERRUPT_MESSAGE);
+  should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
+  should((await w.state()).recoveryEpisodes ?? {}).eql({});
+  const before = (await w.state()).recoveryRestarts;
+  should((before as Record<string, string[]>).f1).have.length(1);
+  w.restart();
+  await w.pass(5 * 60);
+  should((await w.state()).recoveryRestarts).eql(before);
+  should(w.ferrets.resumes.filter(r => r.ferret === 'f1')).have.length(1);
+  should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
+});
+
+it.each(['machine', 'login', 'folder', 'unreadable', 'cause', 'owner-stop'] as const)(
+  'the real restart path refuses %s, leaves work, and tells one reason without another start',
+  async restartRefusal => {
+    const w = world({ restartRung: true, restartRefusal, config: { enabled: true, mayActAlone: { kill: false } } });
+    await w.pass(30 * 60);
+    await w.sweep();
+    should(w.ferrets.resumes.filter(r => r.ferret === 'f1')).eql([]);
+    const stopped = restartRefusal === 'cause' || restartRefusal === 'owner-stop';
+    should(w.ferrets.stops).have.length(stopped ? 1 : 0);
+    const told = await w.typedTo('boss');
+    should(told).have.length(1);
+    should(told[0]).containEql(
+      stopped ? 'guarded restart is unknown' : 'left f1 running because its restart prerequisites were refused',
+    );
+  },
+);
+
+it.each(['page', 'terminals-fail'] as const)(
+  'a courtesy nudge and frozen flag still reach a ferret with %s; recovery leaves the held surface alone',
+  async surfaces => {
+    const w = world({ surfaces });
+    await w.pass(20 * 60);
+    await w.sweep();
+    should((await w.typedTo('f1')).filter(text => text === REFLEX_NUDGE_MESSAGE)).have.length(1);
+    const flags = (await w.state()).lastAnomalies as readonly { kind: string; sessionId: string }[];
+    should(flags.some(flag => flag.kind === 'agent_frozen' && flag.sessionId === 'f1')).be.true();
+    should(w.pressed).eql([]);
+    should(w.ferrets.stops).eql([]);
+  },
+);

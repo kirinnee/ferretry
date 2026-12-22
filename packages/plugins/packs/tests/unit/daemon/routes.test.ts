@@ -28,6 +28,12 @@ function stand() {
         },
       },
     },
+    events: async (ferret: string, caller: string | undefined, limit: number) => {
+      reached.push(`events ${ferret} ${String(caller)} ${String(limit)}`);
+      return ferret === 'f1'
+        ? { root: { id: 'f1', name: 'f1' }, at: '2026-12-20T12:00:00.000Z', total: 0, events: [] }
+        : undefined;
+    },
     setSwitch: async (ferret: string, enabled: boolean) => {
       reached.push(`switch ${ferret} ${String(enabled)}`);
       return undefined;
@@ -187,5 +193,33 @@ describe('the routes that answer from the subsystem', () => {
       expect(
         await refused(routes['GET /v1/ferrets/:ferretId/result']({ params: new Map([['ferretId', id]]) } as never)),
       ).toMatchObject({ status: 400, code: 'invalid_ferret_id' });
+  });
+});
+
+describe('the pack events route', () => {
+  const call = (ferret: string, limit?: string) =>
+    ({
+      request: { query: new Map(limit === undefined ? [] : [['limit', [limit]]]) },
+      params: new Map([['ferretId', ferret]]),
+    }) as never;
+
+  test('answers the log for a ferret, reading limit from the query and clamping it', async () => {
+    const { reached, routes } = stand();
+
+    const response = (await routes['GET /v1/ferrets/:ferretId/pack/events'](call('f1', '7'))) as { status: number };
+    await routes['GET /v1/ferrets/:ferretId/pack/events'](call('f1'));
+    await routes['GET /v1/ferrets/:ferretId/pack/events'](call('f1', '9999'));
+
+    expect(response.status).toBe(200);
+    expect(reached).toEqual(['events f1 undefined 7', 'events f1 undefined 50', 'events f1 undefined 200']);
+  });
+
+  test('is 404 for a ferret that is not there', async () => {
+    const { routes } = stand();
+
+    expect(await refused(routes['GET /v1/ferrets/:ferretId/pack/events'](call('nobody')))).toMatchObject({
+      status: 404,
+      code: 'not-found',
+    });
   });
 });

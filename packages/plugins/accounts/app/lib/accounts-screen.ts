@@ -104,7 +104,7 @@ export const keyKindWords = (kind: TwoFactorKind): string =>
 export function keyFacts(key: TwoFactorKeySummary): string {
   switch (key.kind) {
     case 'totp':
-      return key.automatic ? 'Ferretry makes the codes' : 'You type the codes yourself';
+      return key.automatic ? 'Seed sealed on this machine · Ferretry makes the codes' : 'You type the codes yourself';
     case 'sms':
       return key.endsWith === undefined ? 'Code sent by text' : `Code sent to ••${key.endsWith}`;
     case 'email':

@@ -302,6 +302,7 @@ interface SignInRuleBodyFacts {
   readonly pins: Pick<SignInRulePins, 'placeKeys' | 'identities' | 'factor'>;
   readonly createdAt: string;
   readonly expiresAt: string;
+  readonly codes?: true | undefined;
 }
 
 /**
@@ -317,6 +318,7 @@ export const signInRuleBodyProblems = (body: SignInRuleBodyFacts): readonly stri
   const maxDays = maxSeconds / 86_400;
   return [
     ...(unique(body.fields) ? [] : ['a rule names each field once']),
+    ...(body.codes === true && !totp ? ['a rule is marked as making codes only when it types one'] : []),
     ...(totp === (body.pins.factor !== undefined) ? [] : ['a rule types a code exactly when it pins the 2FA key']),
     ...(totp && !body.fields.includes('password') ? ['a rule types a code only after its own password'] : []),
     // A page rule's `tool@host` key would put the password into a terminal; a terminal rule is one sudo, su or doas.
@@ -372,6 +374,8 @@ export const SignInRuleBodySchema = z
     createdAt: InstantSchema,
     expiresAt: InstantSchema,
     uses: z.number().int().min(1).max(SIGN_IN_RULE_MAX_USES).optional(),
+    /** W1-19: the owner's explicit choice, signed with the rule, that it types the seed's codes. Without it the code never fills. */
+    codes: z.literal(true).optional(),
     approvedBy: z.strictObject({ deviceId: PairedDeviceIdSchema }),
   })
   .superRefine((body, context) => {
@@ -498,7 +502,15 @@ export type SignInRuleRecord = z.infer<typeof SignInRuleRecordSchema>;
  * never a default. One rule per id and per sign-in.
  */
 export const SignInRulesDocumentSchema = z
-  .strictObject({ v: z.literal(1), rules: z.array(SignInRuleRecordSchema).max(SIGN_IN_RULE_MAX) })
+  .strictObject({
+    v: z.literal(1),
+    rules: z.array(SignInRuleRecordSchema).max(SIGN_IN_RULE_MAX),
+    /** Rules (id and revision) whose owner turned the codes off: kept apart from the record, so a lone edit never resumes them. */
+    codesOff: z
+      .array(z.strictObject({ id: SignInRuleIdSchema, revision: SignInRuleRevisionSchema }))
+      .max(SIGN_IN_RULE_MAX)
+      .optional(),
+  })
   .superRefine((document, context) => {
     if (!unique(document.rules.map(rule => rule.body.id)))
       context.addIssue({ code: 'custom', message: 'each rule id is used once', path: ['rules'] });
@@ -533,7 +545,10 @@ const earlier = (left: string, right: string | undefined): string =>
  */
 export function signInRuleEffective(record: SignInRuleRecord, now: number): SignInRuleEffective {
   const narrowed = record.narrowed;
-  const fields = record.body.fields.filter(field => field !== 'totp' || narrowed?.dropTotp !== true);
+  // The code fills only for a rule whose signed body carries the owner's explicit choice (W1-19) and never narrowed away.
+  const fields = record.body.fields.filter(
+    field => field !== 'totp' || (record.body.codes === true && narrowed?.dropTotp !== true),
+  );
   const expiresAt = earlier(record.body.expiresAt, narrowed?.expiresAt);
   const caps = [record.body.uses, narrowed?.uses].filter((cap): cap is number => cap !== undefined);
   const uses = caps.length === 0 ? undefined : Math.min(...caps);

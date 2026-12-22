@@ -71,11 +71,13 @@ describe('the phone ferret page’s chips', () => {
       'Warden',
       'MCP',
       'Helpers',
+      'Pack',
       'Skills',
       'Instructions',
       'Info',
       'Runtime',
       'Usage',
+      'Context',
       'Insights',
     ]);
   });
@@ -101,12 +103,43 @@ describe('the phone ferret page’s chips', () => {
 });
 
 describe('the "+" menu', () => {
-  test('is v4’s: New terminal, New browser, Open file — each naming the panel that owns the act', () => {
+  test('opens with the acts that start something: New terminal, New page, Files — each naming the panel that owns the act', () => {
     expect(newTabChoices(DEFAULT).slice(0, 3)).toEqual([
-      { id: 'new-terminal', label: 'Terminal', panel: 'terminals.terminals', action: 'new-terminal' },
-      { id: 'new-browser', label: 'Browser', panel: 'browsers.browser', action: 'new-page' },
-      { id: 'open-file', label: 'Files', panel: 'ferrets.files' },
+      {
+        id: 'new-terminal',
+        label: 'New terminal',
+        panel: 'terminals.terminals',
+        panelId: 'terminals',
+        group: 'Live',
+        action: 'new-terminal',
+      },
+      {
+        id: 'new-browser',
+        label: 'New page',
+        panel: 'browsers.browser',
+        panelId: 'browser',
+        group: 'Live',
+        action: 'new-page',
+      },
+      { id: 'open-file', label: 'Files', panel: 'ferrets.files', panelId: 'files', group: 'Live' },
     ]);
+  });
+
+  test('lists EVERY placed panel at once, filed by group in the tab bar’s own group order, with no "More" entry', () => {
+    const choices = newTabChoices(DEFAULT);
+    const panelIds = new Set(DEFAULT.map(panel => panel.id));
+    for (const choice of choices) expect(panelIds.has(choice.panelId)).toBe(true);
+    // every placed panel is reachable: the acts stand for terminals / browser / files, the rest are one row each
+    expect(new Set(choices.map(choice => choice.panelId))).toEqual(panelIds);
+    expect(choices.some(choice => /more/i.test(choice.label))).toBe(false);
+    const order = ['Live', 'Work', 'Setup', 'Stats', 'Other'];
+    const groups = choices.map(choice => choice.group);
+    expect(groups).toEqual([...groups].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+  });
+
+  test('a panel nobody filed goes last, under Other', () => {
+    const last = newTabChoices([...DEFAULT, { plugin: 'packs', id: 'pack-view' } as never]).at(-1);
+    expect(last).toMatchObject({ panelId: 'pack-view', group: 'Other', label: 'Pack view' });
   });
 
   test('omits what the layout did not place (a choice a surface does not offer is not listed)', () => {
@@ -212,9 +245,9 @@ describe('the side column files its tabs under named groups', () => {
   test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
     expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
       ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files', 'Phones']],
-      ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers']],
+      ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers', 'Pack']],
       ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
-      ['Stats', ['Usage', 'Insights']],
+      ['Stats', ['Usage', 'Context', 'Insights']],
     ]);
   });
 

@@ -196,18 +196,26 @@ export function withFolderMoved(
   to: string,
 ): ManagedWorktreeRegistryState {
   const at = (target: string): string => carried(target, from, to);
+  if (state.worktrees.some(row => row.trash !== undefined && isWithinDirectory(from, row.path)))
+    throw new WorktreeError('unsafe_move', 'restore or purge retained trash before moving its project');
   return {
-    worktrees: state.worktrees.map(entry => ({
-      ...entry,
-      path: at(entry.path),
-      repositoryRoot: at(entry.repositoryRoot),
-      commonDir: at(entry.commonDir),
-      gitDir: at(entry.gitDir),
-      sourceCwd: at(entry.sourceCwd),
-      ...(entry.pendingMove === undefined
-        ? {}
-        : { pendingMove: { ...entry.pendingMove, destination: at(entry.pendingMove.destination) } }),
-    })),
+    // A retained checkout's .git still names its old metadata. Keep that unresolved row and its bytes;
+    // ordinary rows can relocate, but this trash cannot be purged or restored until repository repair.
+    worktrees: state.worktrees.map(entry =>
+      entry.trash !== undefined && (isWithinDirectory(from, entry.commonDir) || isWithinDirectory(from, entry.gitDir))
+        ? entry
+        : {
+            ...entry,
+            path: at(entry.path),
+            repositoryRoot: at(entry.repositoryRoot),
+            commonDir: at(entry.commonDir),
+            gitDir: at(entry.gitDir),
+            sourceCwd: at(entry.sourceCwd),
+            ...(entry.pendingMove === undefined
+              ? {}
+              : { pendingMove: { ...entry.pendingMove, destination: at(entry.pendingMove.destination) } }),
+          },
+    ),
     intents: state.intents.map(intent => ({
       ...intent,
       path: at(intent.path),

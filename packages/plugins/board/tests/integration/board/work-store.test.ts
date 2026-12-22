@@ -42,7 +42,7 @@ describe('a Work task on board.sqlite', () => {
   it('should store the stage, the derived lane and the topic with the row, and read the block back', async () => {
     // Arrange
     const rig = await open();
-    const task = workTask({ stage: 'spec', topic: TOPIC, priority: 'high' }, { laneId: 'todo' });
+    const task = workTask({ stage: 'spec', topic: TOPIC, priority: 'high' }, { laneId: 'new' });
 
     // Act
     await rig.store.write('F1' as TaskId, async () => ({ task, result: null }));
@@ -96,20 +96,6 @@ describe('a Work task on board.sqlite', () => {
     // Assert
     should(rows.ok && rows.value.map(row => row.id)).deepEqual(['F1']);
   });
-
-  it('should leave a task from before the block’s lane and body alone', async () => {
-    // Arrange
-    const rig = await open();
-
-    // Act
-    await rig.store.write('F1' as TaskId, async () => ({ task: boardTask({ laneId: 'plan' }), result: null }));
-    const back = await rig.store.get('F1' as TaskId);
-
-    // Assert
-    should(await indexed(rig, 'F1')).deepEqual({ stage: null, topic: null, lane: 'plan', category: 'active' });
-    should(back?.work).equal(undefined);
-    should(back?.laneId).equal('plan');
-  });
 });
 
 describe('the appended columns on a file that already holds tasks', () => {
@@ -126,7 +112,7 @@ describe('the appended columns on a file that already holds tasks', () => {
     // Arrange: a file built by the schema as it stood before E1, holding one pre-block task
     const db = new Database(':memory:');
     for (const statement of BOARD_DB_SCHEMA.slice(0, FROM)) db.run(statement);
-    const unmarked = cardParams(cardRow(boardTask({ laneId: 'plan' }), 'active', () => true));
+    const unmarked = cardParams(cardRow(boardTask({ laneId: 'plan' }), () => true));
     const keep = (row: readonly unknown[]) =>
       row.filter((_, position) => !LATER_COLUMNS.has(COLUMN_LIST.split(', ')[position] as string));
     db.run(
@@ -208,7 +194,7 @@ describe('blocks on board.sqlite (Work wiring E4)', () => {
 
 describe('every spec version is kept as written (Work wiring E3′)', () => {
   const specTask = (version: number, markdown: string) =>
-    workTask({ stage: 'spec', spec: workSpecOf({ version, markdown }) }, { laneId: 'todo' });
+    workTask({ stage: 'spec', spec: workSpecOf({ version, markdown }) }, { laneId: 'new' });
   const versions = async (rig: BoardDbRig, id: string) => {
     const rows = await rig.db.read<{ version: number; markdown: string; at: string }>(
       'SELECT version, markdown, at FROM work_spec_versions WHERE task_id = ? ORDER BY version',

@@ -8,7 +8,7 @@ import type { FeatureContribution, FerretsContext, FerretsFeature } from './type
 
 function register(f: FerretsContext): FeatureContribution | undefined {
   const { kernel, registry, service, ready, appendHistory, resolveFerret, reviveForWrite } = f;
-  const outdatedFor = f.outdated.sections;
+  const outdatedFor = f.outdated.reasons;
   const restartSubsystem = new FerretRestarts(
     restartService({
       ready,

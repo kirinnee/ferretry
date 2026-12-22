@@ -19,6 +19,24 @@ const pkg = (extra: Record<string, unknown> = {}) => ({
 });
 
 describe('public MCP exact-version interpretation', () => {
+  test('carries the date the registry says a version was published, and ignores one it cannot read', () => {
+    const withDate = (publishedAt: unknown) =>
+      parseMcpRegistrySetup(
+        new TextEncoder().encode(
+          JSON.stringify({
+            server: { name: 'io.example/weather', version: '1.2.3', packages: [pkg()] },
+            _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', publishedAt } },
+          }),
+        ),
+      );
+    expect(withDate('2026-12-19T09:34:45.961138Z')).toMatchObject({
+      kind: 'setup',
+      publishedAt: '2026-12-19T09:34:45.961138Z',
+    });
+    const unreadable = withDate('yesterday');
+    expect(unreadable.kind).toBe('setup');
+    expect(unreadable).not.toHaveProperty('publishedAt');
+  });
   test.each(['default', 'placeholder'])('a secret %s is never returned as review text', field => {
     const marker = 'private-suggestion-do-not-show';
     const result = read({

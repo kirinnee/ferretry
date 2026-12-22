@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { turnFileInstruction } from '@ferretry/core-mailbox/contract';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import { timedRow } from '../../../support/chat-log-rows.ts';
 import {
   handedOverDraft,
   isOwnSend,
@@ -336,12 +337,14 @@ describe('a send followed by a note the agent drained from its queue mid-turn', 
     "what's going on here? also im going out for halloween tonight. block it on the cal thanks. 6pm to 11pm";
   const note = turnFileInstruction('/home/kirin/.ferretry/state/sessions/s1/turns/turn-169.md');
   const log = [
-    '[00:23:36] assistant/message: The claim card is now closed.',
-    `[00:33:01] user/message: ${words}`,
-    '[00:33:06] assistant/tool-call: Bash({"command":"date"})',
-    '[00:33:06] tool/tool-result: Sat 2026-10-31 17:33 PDT',
-    `[00:33:01] user/message: ${note}`,
-  ].join('\n');
+    timedRow(1, 'assistant-text', 'The claim card is now closed.', '2026-11-01T00:23:36.000Z'),
+    timedRow(2, 'user', words, '2026-11-01T00:33:01.000Z'),
+    timedRow(3, 'tool-call', '{"command":"date"}', '2026-11-01T00:33:06.000Z', { tool: { name: 'Bash', id: 'clock' } }),
+    timedRow(4, 'tool-result', 'Invented clock output', '2026-11-01T00:33:06.000Z', {
+      tool: { name: '', id: 'clock' },
+    }),
+    timedRow(5, 'user', note, '2026-11-01T00:33:01.000Z'),
+  ];
   const owner = send({
     sendId: 'a5a86528',
     acceptedAt: sentAt,
@@ -364,7 +367,7 @@ describe('a send followed by a note the agent drained from its queue mid-turn', 
 
   test('draws the message once, on its own row, and the note on its hand-off row', () => {
     for (const nowMs of [Date.parse('2026-11-01T00:33:13.000Z'), Date.parse('2026-11-01T00:40:00.000Z')]) {
-      const rows = placeLedgerRows(transcriptEntriesFromLog(log, nowMs), [owner, instructions], nowMs);
+      const rows = placeLedgerRows(conversationEntries(log), [owner, instructions], nowMs);
       const users = rows.filter(row => row.kind === 'user' || row.kind === 'ledger');
       expect(users.map(row => ({ kind: row.kind, send: row.send?.sendId ?? row.ledger?.sendId }))).toEqual([
         { kind: 'user', send: 'a5a86528' },
@@ -423,14 +426,15 @@ describe('a direct send the harness wrote twice, once with no time', () => {
 
   test('is one bubble, the timed row wearing the send', () => {
     const log = [
-      '[04:39:00] assistant/message: Move #F923 to Implement on the Board.',
-      '[04:39:00] system/turn: completed',
-      'user/message: moved',
-      '[04:39:30] user/message: moved',
-      '[04:39:33] assistant/tool-call: Bash({"command":"fy task show F923"})',
-    ].join('\n');
+      timedRow(1, 'assistant-text', 'Move the invented card to Implement.', '2026-11-04T04:39:00.000Z'),
+      timedRow(2, 'turn', 'completed', '2026-11-04T04:39:00.000Z'),
+      timedRow(3, 'user', 'moved', '2026-11-04T04:39:30.000Z'),
+      timedRow(4, 'tool-call', '{"command":"fy task show F923"}', '2026-11-04T04:39:33.000Z', {
+        tool: { name: 'Bash', id: 'card' },
+      }),
+    ];
     const delivered = moved('87d1d58d', '2026-11-04T04:39:30.495Z', '66d6883c', '2026-11-04T04:39:30.653Z');
-    const rows = placeLedgerRows(transcriptEntriesFromLog(log, nowMs), [delivered], nowMs);
+    const rows = placeLedgerRows(conversationEntries(log), [delivered], nowMs);
     expect(own(rows)).toEqual([{ kind: 'user', text: 'moved', send: '87d1d58d' }]);
     const bubble = rows.find(row => row.kind === 'user');
     expect(bubble?.id).toBe(sendRowId('87d1d58d'));
@@ -439,15 +443,13 @@ describe('a direct send the harness wrote twice, once with no time', () => {
 
   test('keeps a real second send of the same words as a second bubble', () => {
     const log = [
-      'user/message: moved',
-      '[04:39:30] user/message: moved',
-      '[04:39:31] assistant/message: Checking.',
-      'user/message: moved',
-      '[04:39:50] user/message: moved',
-    ].join('\n');
+      timedRow(1, 'user', 'moved', '2026-11-04T04:39:30.000Z'),
+      timedRow(2, 'assistant-text', 'Checking.', '2026-11-04T04:39:31.000Z'),
+      timedRow(3, 'user', 'moved', '2026-11-04T04:39:50.000Z'),
+    ];
     const first = moved('send-a', '2026-11-04T04:39:30.495Z', 'key-a', '2026-11-04T04:39:30.653Z');
     const second = moved('send-b', '2026-11-04T04:39:50.100Z', 'key-b', '2026-11-04T04:39:50.300Z');
-    const rows = placeLedgerRows(transcriptEntriesFromLog(log, nowMs), [first, second], nowMs);
+    const rows = placeLedgerRows(conversationEntries(log), [first, second], nowMs);
     expect(own(rows)).toEqual([
       { kind: 'user', text: 'moved', send: 'send-a' },
       { kind: 'user', text: 'moved', send: 'send-b' },
@@ -456,14 +458,12 @@ describe('a direct send the harness wrote twice, once with no time', () => {
 
   test('keeps a second send typed straight after the first, with nothing between the two', () => {
     const log = [
-      'user/message: moved',
-      '[04:39:30] user/message: moved',
-      'user/message: moved',
-      '[04:39:31] user/message: moved',
-    ].join('\n');
+      timedRow(1, 'user', 'moved', '2026-11-04T04:39:30.000Z'),
+      timedRow(2, 'user', 'moved', '2026-11-04T04:39:31.000Z'),
+    ];
     const first = moved('send-a', '2026-11-04T04:39:30.100Z', 'key-a', '2026-11-04T04:39:30.300Z');
     const second = moved('send-b', '2026-11-04T04:39:30.900Z', 'key-b', '2026-11-04T04:39:31.200Z');
-    const rows = placeLedgerRows(transcriptEntriesFromLog(log, nowMs), [first, second], nowMs);
+    const rows = placeLedgerRows(conversationEntries(log), [first, second], nowMs);
     expect(own(rows).map(row => row.send)).toEqual(['send-a', 'send-b']);
   });
 });

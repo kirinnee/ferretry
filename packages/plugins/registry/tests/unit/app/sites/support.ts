@@ -1,4 +1,4 @@
-import type { MakeSitePreview, RegistrySite, SiteFile } from '../../../../contract/wire/registry-site.ts';
+import type { MakeSitePreview, RegistrySite, SiteFile, SiteOffers } from '../../../../contract/wire/registry-site.ts';
 import { siteLedgerText } from '../../../../contract/site-folder.ts';
 import type { SiteDirectoryHandle, SiteFileHandle } from '../../../../app/features/sites/site-folder.ts';
 import { REGISTRY } from '../support/registry-views.ts';
@@ -12,6 +12,20 @@ export const site = (overrides: Partial<RegistrySite> = {}): RegistrySite => ({
   state: 'on',
   rows: 2,
   readAt: AT,
+  ...overrides,
+});
+
+export const offersOf = (overrides: Partial<SiteOffers> = {}): SiteOffers => ({
+  id: SITE_ID,
+  name: 'market.example.org',
+  address: 'https://market.example.org/v0.1/servers',
+  added: false,
+  offers: [
+    { name: 'io.example/weather', kind: 'mcp', version: '1.2.3' },
+    { name: 'io.example/calendar', kind: 'mcp' },
+  ],
+  total: 2,
+  more: false,
   ...overrides,
 });
 

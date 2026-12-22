@@ -348,7 +348,7 @@ export function capRecordText(text: string): string {
 /** One record, as far as the reader needs it (a `TailRecord` of Ferrets' tail port satisfies it). `tool-result` bodies are never read. */
 export interface TailInput {
   readonly recordId: string;
-  readonly kind: 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn';
+  readonly kind: 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn' | 'error' | 'note';
   readonly text?: string;
 }
 
@@ -399,7 +399,9 @@ export function createTailReader(closedLines: ClosedLines): TailReader {
 
   return {
     record(input) {
-      if (input.kind === 'tool-result') return { lines: [], progress: [] };
+      // A tool result's body and a harness's failure words are never read aloud.
+      if (input.kind === 'tool-result' || input.kind === 'error' || input.kind === 'note')
+        return { lines: [], progress: [] };
       if (input.kind === 'user' || (input.kind === 'turn' && input.text === 'start')) {
         // A new turn: what came before is done with (the reader follows the person's row to know it).
         rows = [];

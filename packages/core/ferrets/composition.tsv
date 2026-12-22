@@ -18,3 +18,4 @@ oversize	daemon/lib/names/pool.ts	10022	2026-12-31	the name pool: 10,000 names o
 composition	daemon/modules/session-files.ts	-	-	the session file layout shared by every slice
 oversize	daemon/modules/turn-watch.ts	400	2026-12-31	the turn watch's host wiring; FX5 and FX6 (one bug) edited it back to back, 6 of 80 merges; renewed 2026-12-18: split tracked
 composition	manifest.ts	-	-	the Ferrets manifest shell: identity, needs, provides, privacy
+oversize	manifest.ts	174	2027-01-29	the manifest shell lists the worker programs the Ferrets binary must embed: the Tail host's database reader adds one id (tail-rows), the sixth merge of the last 80 to edit this one line; split tracked

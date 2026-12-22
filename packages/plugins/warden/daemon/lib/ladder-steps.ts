@@ -2,7 +2,7 @@
  * WHERE EACH FERRET STANDS ON THE STUCK LADDER, as the status route says it (Surfaces S4). Read only: it changes nothing and
  * reads nothing the ladder does not already hold.
  *
- *   interrupted   the durable episode says Escape was CONFIRMED pressed (`state.interrupted`, phase `pressed`)
+ *   interrupted   the durable episode says Escape was CONFIRMED pressed (`state.recoveryEpisodes`, phase `pressed`)
  *   nudged        the monitor holds a nudge that was DELIVERED to this launch and no life sign has ended it
  *   checking      the model step is unsure and the quiet is still being counted (`judgedUnsure`, nothing nudged yet)
  *
@@ -26,7 +26,7 @@ export function ladderRows(
   mayRead: (id: string) => boolean,
 ): WardenLadderStep[] {
   const rows = new Map<string, WardenLadderStep>();
-  for (const [ferret, episode] of Object.entries(state.interrupted ?? {}))
+  for (const [ferret, episode] of Object.entries(state.recoveryEpisodes ?? {}))
     if (episode.phase === 'pressed' && mayRead(ferret))
       rows.set(ferret, {
         ferret,

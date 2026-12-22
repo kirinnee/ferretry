@@ -5,9 +5,11 @@ import {
   AddRegistrySiteRequestSchema,
   MakeSitePreviewSchema,
   MakeSiteRequestSchema,
+  REGISTRY_SITE_OFFERS_PATH,
   REGISTRY_SITE_PREVIEW_PATH,
   REGISTRY_SITES_PATH,
   RegistrySiteSchema,
+  SiteOffersSchema,
   RegistrySitesAnswerSchema,
   SiteListIdSchema,
   type MakeSiteRequest,
@@ -28,6 +30,15 @@ export async function addSite(client: RegistryClient, address: string) {
   return await client.request(
     REGISTRY_SITES_PATH,
     RegistrySiteSchema,
+    post(AddRegistrySiteRequestSchema.parse({ address })),
+  );
+}
+
+/** What an address would offer, read once and kept nowhere: the will-install list a person reads before adding it. */
+export async function siteOffers(client: RegistryClient, address: string) {
+  return await client.request(
+    REGISTRY_SITE_OFFERS_PATH,
+    SiteOffersSchema,
     post(AddRegistrySiteRequestSchema.parse({ address })),
   );
 }

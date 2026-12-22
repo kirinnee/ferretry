@@ -1,7 +1,7 @@
 /**
  * "WHERE IT WORKS" ON THE NEW FERRET PAGE: the panel Projects puts in Ferrets' `ferrets.new-ferret-project` slot. A clear
- * Folder | Project choice (the app's shared SegmentedChoice): Folder is the finder project setup uses (plus one-tap recent folders), Project is a searchable
- * dropdown of the registered projects where GitHub can be linked. It opens on Project when there are projects (or the
+ * Folder | Project choice (the app's shared SegmentedChoice): Folder is the finder project setup uses (plus one-tap recent folders), Project is the shared project switch sheet
+ * (search, Pinned, Recent, All) over the registered projects, with the GitHub link of the chosen project beside it. It opens on Project when there are projects (or the
  * folder in the field is one), else on Folder, and reserves its height while the registry is unread so nothing jumps.
  *
  * The path the page SENDS is always the one the visible mode shows: each mode remembers its own last pick and gets it
@@ -119,6 +119,7 @@ function NewFerretWhere({
         <WhereProject
           client={client}
           connectAccount={connectAccount}
+          daemon={daemon}
           id={id}
           onPick={onPick}
           projects={known}

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TranscriptEntry, TranscriptReader } from '@ferretry/core-ferrets/contract';
-import { transcriptEntriesFromLog } from '../../../app/chat/chat-refresh.ts';
+import { conversationEntries, type ChatLogRow } from '../../../app/chat/conversation-rows.ts';
+import { logRow } from '../../support/chat-log-rows.ts';
 import { EntriesTranscriptSource } from '../../../daemon/reader/adapters/entries-source.ts';
 import { renderTranscript } from '../../../daemon/reader/lib/reads.ts';
 
@@ -91,11 +92,27 @@ const logOf = async (harness: string, entries: readonly TranscriptEntry[]): Prom
   return renderTranscript(tail.events);
 };
 
-describe('an MCP App from the real harness records is paired with its own tool call', () => {
-  test('the app sits on the call whose ACP id it names, with that call’s input and result', async () => {
-    const log = await logOf('ferretry-free', FIRST);
+/** Current rows are independently invented projection fixtures; raw entry-to-CLI-log proofs remain below. */
+const app = (letter: string) => ({
+  server: 'chart',
+  tool: 'show',
+  resourceUri: 'ui://chart/view',
+  sha256: letter.repeat(64),
+  bytes: 4,
+});
+const CURRENT = [
+  logRow(1, 'tool-call', '{"series":[1,2]}', { tool: { name: 'chart: show', id: 'c1' } }),
+  logRow(2, 'tool-result', 'shown', { tool: { name: 'chart: show', id: 'c1' } }),
+  logRow(3, 'tool-result', 'shown', { tool: { name: 'chart: show', id: 'c1' }, app: app('a') }),
+  logRow(4, 'tool-call', '{"series":[3]}', { tool: { name: 'chart: show', id: 'c2' } }),
+  logRow(5, 'tool-result', 'shown again', { tool: { name: 'chart: show', id: 'c2' } }),
+  logRow(6, 'tool-result', 'shown again', { tool: { name: 'chart: show', id: 'c2' }, app: app('b') }),
+];
+const callsOf = (rows: readonly ChatLogRow[]) => conversationEntries(rows).flatMap(entry => entry.tools ?? []);
 
-    const found = transcriptEntriesFromLog(log, Date.UTC(2026, 1, 1, 12)).flatMap(entry => entry.tools ?? []);
+describe('an MCP App from the current log is paired with its own tool call', () => {
+  test('the app sits on the call whose ACP id it names, with that call’s input and result', async () => {
+    const found = callsOf(CURRENT.slice(0, 3));
 
     expect(found).toHaveLength(1);
     expect(found[0]?.use).toEqual({ input: { series: [1, 2] }, name: 'chart: show' });
@@ -105,9 +122,7 @@ describe('an MCP App from the real harness records is paired with its own tool c
   });
 
   test('a second call to the same tool keeps its own app apart from the first', async () => {
-    const log = await logOf('ferretry-strict', RECORDED);
-
-    const found = transcriptEntriesFromLog(log, Date.UTC(2026, 1, 1, 12)).flatMap(entry => entry.tools ?? []);
+    const found = callsOf(CURRENT);
 
     expect(found.map(call => [call.use.input, call.result?.text, call.app?.sha256.slice(0, 1)])).toEqual([
       [{ series: [1, 2] }, 'shown', 'a'],
@@ -159,38 +174,18 @@ describe('a Ferretry harness call entry as an event', () => {
   });
 });
 
-/**
- * What the harness really writes for ONE tool call that asked first (a permission row between the call and its results): built by
- * `ferretry-harness/tests/unit/call-result-chain.test.ts` from a real turn's `updateOf` events through the ACP plugin's `reduce`
- * and `transcriptEntries`, and pinned there to this same literal. The app entry is the one `daemon-lib-gaps.test.ts` pins.
- */
-const ENTRIES = JSON.parse(
-  '[{"id":"s5:tool","at":"2026-02-01T10:00:00.000Z","role":"tool","text":"show","data":{"tool":"execute","status":"pending","input":"{\\"series\\":[1]}"},"tools":{"calls":["p1"]}},{"id":"s5:permission+1","at":"2026-02-01T10:00:00.000Z","role":"system","text":"Asked to allow: show"},{"id":"s6:tool-update","at":"2026-02-01T10:00:00.000Z","role":"tool","text":"in_progress","data":{"status":"in_progress"},"tools":{"results":["p1"]}},{"id":"s7:tool-update","at":"2026-02-01T10:00:00.000Z","role":"tool","text":"chart-result","data":{"status":"completed"},"tools":{"results":["p1"]}}]',
-) as TranscriptEntry[];
-const APP_ENTRY = {
-  id: 's7:app',
-  at: '2026-02-01T10:00:00.000Z',
-  role: 'tool',
-  text: 'App from chart: show',
-  data: {
-    app: {
-      server: 'chart',
-      tool: 'show',
-      resourceUri: 'ui://chart/view',
-      sha256: 'c'.repeat(64),
-      bytes: 4,
-    },
-    call: 'p1',
-  },
-  tools: { results: ['p1'] },
-} as unknown as TranscriptEntry;
-
-const callsOf = async (harness: string, entries: readonly TranscriptEntry[]) =>
-  transcriptEntriesFromLog(await logOf(harness, entries), Date.UTC(2026, 1, 1, 12)).flatMap(entry => entry.tools ?? []);
+/** Permission and progress records may stand between a call and its completed result. */
+const ENTRIES = [
+  logRow(10, 'tool-call', '{"series":[1]}', { tool: { name: 'show', id: 'p1' } }),
+  logRow(11, 'note', 'Asked to allow: show', { by: 'harness' }),
+  logRow(12, 'tool-result', 'in_progress', { tool: { name: 'show', id: 'p1' } }),
+  logRow(13, 'tool-result', 'chart-result', { tool: { name: 'show', id: 'p1' } }),
+];
+const APP_ENTRY = logRow(14, 'tool-result', 'chart-result', { tool: { name: 'show', id: 'p1' }, app: app('c') });
 
 describe('a Ferretry tool result is paired with its call by the call id', () => {
   test('the real output replaces the in_progress update, and neither is a row of its own', async () => {
-    const found = await callsOf('ferretry-free', [ENTRIES[0], ENTRIES[2], ENTRIES[3]] as TranscriptEntry[]);
+    const found = callsOf([ENTRIES[0], ENTRIES[2], ENTRIES[3]] as ChatLogRow[]);
 
     expect(found.map(call => [call.use.name, call.use.input, call.result?.text, call.orphanResult])).toEqual([
       ['show', { series: [1] }, 'chart-result', undefined],
@@ -198,7 +193,7 @@ describe('a Ferretry tool result is paired with its call by the call id', () => 
   });
 
   test('a permission ask between the call and its results does not separate them, app included', async () => {
-    const found = await callsOf('ferretry-strict', [...ENTRIES, APP_ENTRY]);
+    const found = callsOf([...ENTRIES, APP_ENTRY]);
 
     expect(found).toHaveLength(1);
     expect(found[0]?.result?.text).toBe('chart-result');
@@ -207,41 +202,28 @@ describe('a Ferretry tool result is paired with its call by the call id', () => 
   });
 
   test('two calls each take their own results, in whatever order the results come', async () => {
-    const second = (entry: TranscriptEntry, id: string, call: string): TranscriptEntry => ({
+    const second = (entry: ChatLogRow, id: string, call: string): ChatLogRow => ({
       ...entry,
       id,
-      ...(entry.tools?.calls === undefined ? {} : { tools: { calls: [call] } }),
-      ...(entry.tools?.results === undefined ? {} : { tools: { results: [call] } }),
+      tool: { name: entry.tool?.name ?? 'show', id: call },
     });
     const entries = [
       ENTRIES[0],
-      second(ENTRIES[0] as TranscriptEntry, 's8:tool', 'p2'),
-      second(ENTRIES[3] as TranscriptEntry, 's9:tool-update', 'p2'),
-      { ...(ENTRIES[3] as TranscriptEntry), text: 'first-result' },
-    ] as TranscriptEntry[];
+      second(ENTRIES[0] as ChatLogRow, 's8:tool', 'p2'),
+      second(ENTRIES[3] as ChatLogRow, 's9:tool-update', 'p2'),
+      { ...(ENTRIES[3] as ChatLogRow), text: 'first-result' },
+    ] as ChatLogRow[];
 
-    const found = await callsOf('ferretry-free', entries);
+    const found = callsOf(entries);
 
     expect(found.map(call => call.result?.text)).toEqual(['first-result', 'chart-result']);
   });
 
   test('a result whose call is outside the loaded page is an orphan with its own text, never lent to another call', async () => {
-    const found = await callsOf('ferretry-free', [ENTRIES[2], ENTRIES[3]] as TranscriptEntry[]);
+    const found = callsOf([ENTRIES[2], ENTRIES[3]] as ChatLogRow[]);
 
     expect(found.map(call => [call.orphanResult, call.result?.text])).toEqual([
       [true, 'in_progress'],
-      [true, 'chart-result'],
-    ]);
-  });
-
-  test('another harness’s entries carry no id marker: they are results, read as they always were', async () => {
-    const entries = [ENTRIES[0], ENTRIES[3]] as TranscriptEntry[];
-    expect(await logOf('dsh', entries)).not.toContain('[fy-call');
-
-    const found = await callsOf('dsh', entries);
-
-    expect(found.map(call => [call.orphanResult, call.result?.text])).toEqual([
-      [true, 'show'],
       [true, 'chart-result'],
     ]);
   });

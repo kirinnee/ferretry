@@ -104,6 +104,8 @@ export interface FormKeyOnly {
    * If a caller breaks that rule, the deadline releases the lane; its late answer never presses a key.
    */
   readonly confirm: () => Promise<boolean>;
+  /** An unattended Escape uses the runner's existing final prompt/question refusal. Unsupported runners must refuse. */
+  readonly refuseOverPrompt?: true;
 }
 
 export type HarnessKeyOnlyFailure =
@@ -121,6 +123,8 @@ export interface HarnessForm {
   paste(text: string): Promise<Result<void, HarnessDeliveryFailure>>;
   /** Additive (live model switch): a numbered picker's row digit, from its own closed set (never a {@link FormKey}). */
   pickerKey?(key: PickerKey): Promise<Result<void, HarnessDeliveryFailure>>;
+  /** Additive (ST-C): the harness's confirm after a Ferretry-sent model change, answered for `requested` only (`Runner.answerModelSwitch`). */
+  answerModelSwitch?(requested: string): Promise<Result<'answered' | 'absent' | 'awaiting', HarnessDeliveryFailure>>;
 }
 /**
  * The harness seam (decision #18): what Conversation needs to type into a ferret, interrupt it and read its transcript.

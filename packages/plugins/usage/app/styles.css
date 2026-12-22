@@ -2,3 +2,4 @@
    every plugin's list through the generated `packages/app/src/generated/plugin-styles.css`. */
 @import './shell/composer-quota.css';
 @import './features/settings/settings-layout.css';
+@import './features/context/context.css';

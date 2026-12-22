@@ -68,10 +68,10 @@ export function ferretClearPane(
         const typed = await seam
           .keyOnly(key, {
             launch: only.launch,
+            // The final capture first, then the caller's hold and record checks (and any spend), then the key.
             confirm: async () => {
-              if (!(await only.confirm())) return false;
               const live = await readFrame(seam);
-              return live !== undefined && stillOn(live);
+              return live !== undefined && stillOn(live) && (await only.confirm());
             },
           })
           .catch(() => undefined);

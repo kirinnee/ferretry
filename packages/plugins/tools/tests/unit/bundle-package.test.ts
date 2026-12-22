@@ -4,6 +4,7 @@ import {
   bundleFingerprint,
   bundlePlaceholders,
   bundleReview,
+  bundleWarnings,
 } from '../../daemon/lib/bundle/package.ts';
 import { manifest, skill } from './support.ts';
 
@@ -154,4 +155,39 @@ test('prose may describe ordinary paths while mappings and structured local comm
   });
   expect(command.success).toBe(false);
   if (!command.success) expect(command.error.issues[0]?.message).toContain('manifest.timeLeft.command[0]:1');
+});
+
+describe('a tool bundle’s skills that tell a ferret to run things', () => {
+  const withSkill = (name: string, content: string) => ({
+    manifest: manifest({ name }),
+    skill: [{ path: 'SKILL.md', content }],
+    as: 'work',
+  });
+
+  test('warns once per bundle, naming each tool’s file', () => {
+    // Arrange
+    const input = ToolBundleSchema.parse({
+      tools: [
+        withSkill('aws', 'Run `fy task show` first.'),
+        withSkill('sso', 'Write a short note.'),
+        withSkill('web', 'Use WebFetch to read the page.'),
+      ],
+    });
+    // Act
+    const actual = bundleWarnings(input);
+    // Assert
+    expect(actual).toHaveLength(1);
+    expect(actual[0]?.code).toBe('tells-to-run');
+    expect(actual[0]?.text).toContain('aws/SKILL.md');
+    expect(actual[0]?.text).toContain('web/SKILL.md');
+    expect(actual[0]?.text).not.toContain('sso/SKILL.md');
+    expect(actual[0]?.text).toContain('run commands and reach the web');
+  });
+
+  test('is quiet when no carried skill asks for either', () => {
+    // Arrange
+    const input = ToolBundleSchema.parse({ tools: [withSkill('aws', 'Write a short note.')] });
+    // Act / Assert
+    expect(bundleWarnings(input)).toEqual([]);
+  });
 });

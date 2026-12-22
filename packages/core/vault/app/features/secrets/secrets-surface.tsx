@@ -12,7 +12,7 @@ import { ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
 import type { SecretList } from '../../../contract/index.ts';
 import type { VaultClient } from '../../shell.tsx';
-import { keepSecret, listSecrets, putSecret, putSecretLimits, removeSecret } from './secrets-api.ts';
+import { keepSecret, listSecrets, putSecret, putSecretLimits, removeSecret, setEveryTerminal } from './secrets-api.ts';
 import { SecretsCard } from './secrets-card.tsx';
 
 function message(cause: unknown): string {
@@ -99,6 +99,7 @@ export function SecretsSurface({ client }: { readonly client: VaultClient }) {
       onPut={(name, value) => write(name, () => putSecret(client, name, value))}
       onRemove={key => write(key, () => removeSecret(client, key))}
       onKeep={key => write(key, () => keepSecret(client, key))}
+      onEveryTerminal={(name, on) => write(name, () => setEveryTerminal(client, name, on))}
       // `key` is the row's stored key: limits belong to the one scoped secret the row is.
       onLimits={async (key, body) => {
         await putSecretLimits(client, key, body);

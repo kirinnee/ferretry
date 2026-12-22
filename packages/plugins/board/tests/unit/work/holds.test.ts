@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
-import { childFinished, effectiveBlocks, holdersOf, holdsOf, recordedHolds } from '../../../daemon/lib/work/holds.ts';
+import { childFinished, effectiveBlocks, holdsOf, recordedHolds } from '../../../daemon/lib/work/holds.ts';
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 import { boardTask } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
@@ -12,20 +12,12 @@ const child = (id: string, work: Parameters<typeof workTask>[0]) => workTask(wor
 describe('childFinished', () => {
   it('should finish a Work child at done, and one that ended without being done, but not one that is only built', () => {
     // Assert
-    should(childFinished(child('F2', { kind: 'make', stage: 'done' }), false)).equal(true);
-    should(childFinished(child('F2', { kind: 'make', stage: 'built', milestones: { builtAt: 'x' } }), false)).equal(
-      false,
+    should(childFinished(child('F2', { kind: 'make', stage: 'done' }))).equal(true);
+    should(childFinished(child('F2', { kind: 'make', stage: 'built', milestones: { builtAt: 'x' } }))).equal(false);
+    should(childFinished(child('F2', { kind: 'act', stage: 'dropped' }))).equal(true);
+    should(childFinished(boardTask({ id: 'F2', dropped: { reason: 'no', at: '2026-12-16T00:00:00.000Z' } }))).equal(
+      true,
     );
-    should(childFinished(child('F2', { kind: 'act', stage: 'dropped' }), false)).equal(true);
-    should(
-      childFinished(boardTask({ id: 'F2', dropped: { reason: 'no', at: '2026-12-16T00:00:00.000Z' } }), false),
-    ).equal(true);
-  });
-
-  it('should finish a child with no Work block where its lane is closed, and not elsewhere', () => {
-    // Assert
-    should(childFinished(boardTask({ id: 'F2' }), true)).equal(true);
-    should(childFinished(boardTask({ id: 'F2' }), false)).equal(false);
   });
 });
 
@@ -44,7 +36,6 @@ describe('holdsOf', () => {
       [mitigation, scoping, other, plain, done],
       ['F7', 'F8'],
       [child('F7', { kind: 'make', stage: 'built' })],
-      () => false,
     );
 
     // Assert
@@ -87,18 +78,6 @@ describe('effectiveBlocks', () => {
     should(effectiveBlocks(parent, index).map(block => block.on)).deepEqual(['F6', 'F2', 'F3', 'F4', 'F5']);
   });
 
-  it('should omit finished Work holds but keep a closed legacy task, which can reopen, and accept a task without Work', () => {
-    const parent = workTask({
-      made: ['F2'],
-      discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F3'] } },
-    });
-    const done = child('F2', { stage: 'done', origin: { kind: 'mitigation', of: 'F1' } });
-    const legacy = boardTask({ id: 'F3', laneId: 'closed' });
-    const index = new BoardIndex([parent, done, legacy], 'local');
-    should(effectiveBlocks(parent, index).map(block => block.on)).deepEqual(['F3']);
-    should(effectiveBlocks(legacy, index)).deepEqual([]);
-  });
-
   it('should record no hold for a holder at a terminal stage (a finished task waits on nothing)', () => {
     const parent = workTask({
       stage: 'done',
@@ -117,20 +96,5 @@ describe('effectiveBlocks', () => {
     const parent = workTask({ discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F3'] } } });
     const dropped = boardTask({ id: 'F3', dropped: { reason: 'no', at: '2026-12-16T00:00:00.000Z' } });
     should(recordedHolds(parent, new BoardIndex([parent, dropped], 'local'))).deepEqual([]);
-  });
-});
-
-describe('holdersOf', () => {
-  it('should name the tasks whose fan-out names the child, and none for any other child or the child itself', () => {
-    const fan = workTask(
-      { discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F2'] } } },
-      { id: 'F1' as TaskId },
-    );
-    const other = workTask({ discovery: { assumptions: [], outcome: { outcome: 'clear' } } }, { id: 'F4' as TaskId });
-    const legacy = boardTask({ id: 'F2' });
-    const index = new BoardIndex([fan, other, legacy, boardTask({ id: 'F3' })], 'local');
-    should(holdersOf(legacy, index).map(task => task.id)).deepEqual(['F1']);
-    should(holdersOf(boardTask({ id: 'F3' }), index)).deepEqual([]);
-    should(holdersOf(fan, index)).deepEqual([]);
   });
 });

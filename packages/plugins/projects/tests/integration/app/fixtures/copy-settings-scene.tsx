@@ -75,6 +75,7 @@ const sendable = (daemon: string): CopyEnd => ({
 const proposal: SettingsProposal = {
   from: 'laptop',
   receivedAt: '2026-08-06T12:00:00.000Z' as SettingsProposal['receivedAt'],
+  revision: '11111111-1111-4111-8111-111111111111',
   files: [
     { collection: 'projects', text: 'consent:\n  merge: always\ndefaults:\n  runtime: fake-runtime\n' },
     { collection: 'loop-projects', text: 'review:\n  rounds: 2\n' },

@@ -17,18 +17,7 @@ import {
 } from '../../../daemon/lib/github/index.ts';
 import type { TranscriptTailResult } from '../../../daemon/lib/board/transcript-events.ts';
 import type { TranscriptEvent } from '../../../daemon/lib/board/transcript-events.ts';
-import {
-  boardTask,
-  FakeLanes,
-  lanes,
-  MemoryBoardStore,
-  NOW,
-  OTHER_PROJECT,
-  oldQuickLanes,
-  PROJECT,
-  withHistory,
-  world,
-} from '../board/support.ts';
+import { boardTask, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT, world } from '../board/support.ts';
 import { triage } from '../work/fixtures.ts';
 import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
 
@@ -51,7 +40,6 @@ const link = (number: number, overrides: Partial<PrLink> = {}): PrLink => ({
 const withLinks = (prs: readonly PrLink[], overrides: Partial<Task> = {}): Task =>
   boardTask({
     laneId: 'implement',
-    workflow: 'quick',
     links: { prs: [...prs], branch: null, commits: [], docs: [] },
     ...overrides,
   });
@@ -117,7 +105,6 @@ interface RigOptions {
   readonly version?: string;
   readonly failingNudges?: boolean;
   readonly board?: (service: BoardService) => GitHubWatcherPorts['board'];
-  readonly lanes?: FakeLanes;
   /** The host's turn for the event loop, when it lends one. */
   readonly yieldToLoop?: () => Promise<void>;
   /** The board each session's folder names, for the Unfiled refile; absent is none. */
@@ -128,16 +115,7 @@ interface RigOptions {
 
 const rig = (options: RigOptions): Rig => {
   const store = options.makeStore?.(options.cards) ?? new MemoryBoardStore(options.cards);
-  const boardLanes =
-    options.lanes ??
-    new FakeLanes(
-      new Map([
-        [PROJECT, lanes(PROJECT)],
-        [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
-        [UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')],
-      ]),
-    );
-  const ports = world({ store, lanes: boardLanes });
+  const ports = world({ store });
   if (options.exclusive === true) {
     const tails = new Map<string, Promise<unknown>>();
     ports.serial.run = async (key, work) => {
@@ -197,13 +175,11 @@ const rig = (options: RigOptions): Rig => {
     unfiled: new UnfiledRefiler({
       board,
       sessions: { boardOf: async ferret => options.sessionBoards?.[ferret] ?? null },
-      lanes: { laneSet: async projectId => await boardLanes.laneSet(projectId), propose: async () => null },
       projects,
       copies,
       clock: { now },
       diagnostics,
     }),
-    version: options.version ?? '4.114.0',
     ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
   return {
@@ -243,7 +219,7 @@ describe('GitHubWatcher: polling', () => {
     const report = await subject.watcher.tick();
     should(report).deepEqual({ polled: [REPO], written: ['F1', 'F2'], refiled: [], reachable: true });
     should(subject.gh.polls()).equal(1);
-    should(subject.stored().laneId).equal('review');
+    should(subject.stored().laneId).equal('doing');
     should(subject.stored().links.prs[0]).match({ state: 'open', checks: 'pending', polledAt: NOW });
     should(subject.stored('F2').links.prs[0]?.draft).be.true();
     // Not due again until the minute is up.
@@ -257,7 +233,7 @@ describe('GitHubWatcher: polling', () => {
   it('should back off to the idle pace when nothing in the repository is open', async () => {
     const merged = link(940, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
     const subject = rig({
-      cards: [withLinks([merged], { laneId: 'merged' })],
+      cards: [withLinks([merged], { laneId: 'built' })],
       gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] })),
     });
     await subject.watcher.tick();
@@ -277,9 +253,9 @@ describe('GitHubWatcher: polling', () => {
     });
     const subject = rig({
       cards: [
-        withLinks([link(1)], { laneId: 'closed' }),
+        withLinks([link(1)], { laneId: 'done' }),
         withLinks([link(2)], { id: 'F2', dropped: { reason: 'gone', at: NOW } }),
-        withLinks([done], { id: 'F3', laneId: 'tested' }),
+        withLinks([done], { id: 'F3', laneId: 'proving' }),
         withLinks([link(4, { state: 'closed', polledAt: NOW })], { id: 'F4' }),
       ],
     });
@@ -354,6 +330,21 @@ describe('GitHubWatcher: polling', () => {
     should((await subject.watcher.tick()).polled).have.length(8);
     should((await subject.watcher.tick()).polled).have.length(2);
     should(subject.gh.calls.some(args => field(args, 'owner') === 'not-a-repo')).be.false();
+  });
+});
+
+describe('GitHubWatcher: a project list that cannot be read', () => {
+  it('should say so once, keep polling the PRs the cards already link, and ask again at the next tick', async () => {
+    const subject = rig({
+      cards: [withLinks([link(940)])],
+      gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940) } })),
+      listProjects: async () => Promise.reject(new Error('registry damaged')),
+    });
+    const report = await subject.watcher.tick();
+    should(report.polled).deepEqual([REPO]);
+    should(
+      subject.warnings.filter(line => line === 'GitHub watcher: could not list the projects: registry damaged'),
+    ).have.length(1);
   });
 });
 
@@ -446,7 +437,7 @@ describe('GitHubWatcher: auto-link', () => {
       "PR #951 linked automatically: its head branch feat/x is the task's branch",
     ]);
     // #950 is still open beside the merged #951, and an open PR never pulls a card back (&F6753).
-    should(task.laneId).equal('merged');
+    should(task.laneId).equal('doing');
     should(field(subject.gh.calls[0] ?? [], 'b0')).equal('feat/x');
   });
 
@@ -528,7 +519,7 @@ describe('GitHubWatcher: auto-link', () => {
   it("should link the PRs a session's own gh pr create printed, unless another card has them", async () => {
     const created = events(['gh pr create --fill', prUrl(970)], ['gh pr create --fill', prUrl(971)]);
     const subject = rig({
-      cards: [withLinks([], { assignee: 'worker' }), withLinks([link(971)], { id: 'F2', laneId: 'closed' })],
+      cards: [withLinks([], { assignee: 'worker' }), withLinks([link(971)], { id: 'F2', laneId: 'done' })],
       transcripts: { worker: created },
     });
     await subject.watcher.tick();
@@ -646,34 +637,9 @@ describe('GitHubWatcher: releases', () => {
   ];
   const polled = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases });
 
-  it('should cache the first release containing the merge, and move the card on as far as this machine runs', async () => {
-    const gh = new FakeGh(polled, tag => ({ kind: 'ok', stdout: tag === 'v4.110.0' ? 'behind\n' : 'ahead\n' }));
-    const subject = rig({ cards: [withLinks([merged()], { laneId: 'merged' })], gh, version: '4.111.0' });
-    await subject.watcher.tick();
-    should(gh.compares()).deepEqual(['v4.110.0', 'v4.111.0']);
-    should(subject.stored().links.prs[0]?.releasedIn).deepEqual({
-      version: '4.111.0',
-      tag: 'v4.111.0',
-      at: '2026-10-30T11:00:00Z',
-    });
-    should(subject.stored().laneId).equal('tested');
-  });
-
-  it('should wait in Released when this machine runs an older version, or a development build', async () => {
-    for (const version of ['4.100.0', 'dev']) {
-      const subject = rig({
-        cards: [withLinks([merged()], { laneId: 'merged' })],
-        gh: new FakeGh(polled, () => ({ kind: 'ok', stdout: 'ahead' })),
-        version,
-      });
-      await subject.watcher.tick();
-      should(subject.stored().laneId).equal('released');
-    }
-  });
-
   it('should compare each tag with a merge once, at most three per PR, and stop at an answer it cannot read', async () => {
     const gh = new FakeGh(polled);
-    const subject = rig({ cards: [withLinks([merged()], { laneId: 'merged' })], gh });
+    const subject = rig({ cards: [withLinks([merged()], { laneId: 'built' })], gh });
     await subject.watcher.tick();
     should(gh.compares()).deepEqual(['v4.110.0', 'v4.111.0', 'v4.112.0']);
     should(subject.stored().links.prs[0]?.releasedIn).be.null();
@@ -682,17 +648,17 @@ describe('GitHubWatcher: releases', () => {
     should(gh.compares()).have.length(3);
 
     const unreadable = new FakeGh(polled, () => ({ kind: 'failed', detail: 'HTTP 404', stdout: '' }));
-    const other = rig({ cards: [withLinks([merged()], { laneId: 'merged' })], gh: unreadable });
+    const other = rig({ cards: [withLinks([merged()], { laneId: 'built' })], gh: unreadable });
     await other.watcher.tick();
     should(unreadable.compares()).deepEqual(['v4.110.0']);
   });
 
   it('should find the release of a PR that merged on this very poll', async () => {
     const gh = new FakeGh(polled, () => ({ kind: 'ok', stdout: 'identical' }));
-    const subject = rig({ cards: [withLinks([link(940)], { laneId: 'review' })], gh });
+    const subject = rig({ cards: [withLinks([link(940)], { laneId: 'built' })], gh });
     await subject.watcher.tick();
     should(subject.stored().links.prs[0]?.releasedIn?.version).equal('4.110.0');
-    should(subject.stored().laneId).equal('tested');
+    should(subject.stored().laneId).equal('built');
   });
 
   it(`should spend at most ${String(MAX_COMPARES_PER_TICK)} compares a tick across every card`, async () => {
@@ -701,7 +667,7 @@ describe('GitHubWatcher: releases', () => {
     const tasks = Array.from({ length: 5 }, (_, index) =>
       withLinks([{ ...merged({ mergeSha: sha(index) }), url: prUrl(940 + index), number: 940 + index }], {
         id: `F${String(index + 1)}`,
-        laneId: 'merged',
+        laneId: 'built',
       }),
     );
     const prs = Object.fromEntries(
@@ -714,69 +680,6 @@ describe('GitHubWatcher: releases', () => {
     const subject = rig({ cards: tasks, gh });
     await subject.watcher.tick();
     should(gh.compares()).have.length(MAX_COMPARES_PER_TICK);
-  });
-
-  it('should catch a stale card up on the next poll, with no event for it to wait on', async () => {
-    const settled = link(940, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
-    const subject = rig({
-      cards: [withLinks([settled], { laneId: 'implement' })],
-      gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] })),
-    });
-    should((await subject.watcher.tick()).written).deepEqual(['F1']);
-    should(subject.stored().laneId).equal('merged');
-    const [event] = subject.stored().history.filter(entry => entry.type === 'moved');
-    should(event).match({ auto: true, trigger: 'pr.merged', reason: 'PR #940 merged', actor: { kind: 'daemon' } });
-  });
-
-  it('should reconcile a card whose PRs need no polling at all, on every tick', async () => {
-    const shipped = link(940, {
-      state: 'merged',
-      mergedAt: '2026-10-30T09:00:00Z',
-      mergeSha: SHA,
-      releasedIn: RELEASE,
-      polledAt: NOW,
-    });
-    const subject = rig({
-      cards: [
-        withLinks([shipped], { laneId: 'implement' }),
-        withLinks([{ ...shipped, url: prUrl(941), number: 941 }], { id: 'F2', laneId: 'plan' }),
-      ],
-      version: '4.109.0',
-    });
-    await subject.watcher.tick();
-    should(subject.stored().laneId).equal('released');
-    // A task waiting at the Plan gate stays there: only the owner passes a gate (docs/board.md § Tasks show progress).
-    should(subject.stored('F2').laneId).equal('plan');
-    should(subject.gh.calls).be.empty();
-    // The release reaches this machine: the next tick finds it, with nothing new from GitHub.
-    const running = rig({ cards: [subject.stored(), subject.stored('F2')], version: '4.110.0' });
-    await running.watcher.tick();
-    should(running.stored().laneId).equal('tested');
-    should(running.stored('F2').laneId).equal('plan');
-  });
-
-  it('should leave a card the owner sent back after its PR merged where it was sent', async () => {
-    const settled = link(940, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
-    const base = withLinks([settled], { laneId: 'implement' });
-    const sentBack = withHistory(base, [
-      ...base.history,
-      {
-        seq: 2,
-        at: '2026-10-30T09:30:00Z',
-        actor: { kind: 'owner' as const },
-        type: 'moved' as const,
-        from: 'tested',
-        to: 'implement',
-        backward: true,
-        reason: 'not good',
-      },
-    ]);
-    const subject = rig({
-      cards: [sentBack],
-      gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] })),
-    });
-    await subject.watcher.tick();
-    should(subject.stored().laneId).equal('implement');
   });
 
   it('should look at a PR it has never asked about at once, not when its repository is next due', async () => {
@@ -796,82 +699,12 @@ describe('GitHubWatcher: releases', () => {
     // The repository is now idle for ten minutes. A task imported or linked with an unknown PR is looked at anyway.
     subject.store.cards.set('F2', withLinks([link(941)], { id: 'F2' }));
     should((await subject.watcher.tick()).polled).deepEqual([REPO]);
-    should(subject.stored('F2').laneId).equal('merged');
+    should(subject.stored('F2').laneId).equal('doing');
     // And only once: a PR GitHub left unknown waits for the cadence like any other.
     subject.store.cards.set('F3', withLinks([link(942)], { id: 'F3' }));
     await subject.watcher.tick();
     should(subject.gh.polls()).equal(3);
     should((await subject.watcher.tick()).polled).be.empty();
-  });
-
-  it('should keep a card at the To test gate when an open PR sits beside the shipped one, and only cache the PR', async () => {
-    const shipped = link(1008, {
-      state: 'merged',
-      mergedAt: '2026-10-30T09:00:00Z',
-      mergeSha: SHA,
-      releasedIn: RELEASE,
-      polledAt: NOW,
-    });
-    const subject = rig({
-      cards: [withLinks([shipped, link(1013)], { laneId: 'tested' })],
-      gh: new FakeGh(
-        repoAnswer({
-          prs: {
-            1008: prNode(1008, { state: 'MERGED' }),
-            1013: prNode(1013, { rollup: 'FAILURE', createdAt: '2026-10-30T10:00:00Z' }),
-          },
-          releases: [],
-        }),
-      ),
-      version: '4.110.0',
-    });
-    should((await subject.watcher.tick()).written).deepEqual(['F1']);
-    should(subject.stored().laneId).equal('tested');
-    should(subject.stored().links.prs[1]).match({ state: 'open', createdAt: '2026-10-30T10:00:00Z' });
-    const moved = subject.stored().history.filter(entry => entry.type === 'moved');
-    // Settled: a later tick does not move it either.
-    subject.clock.ms += POLL_OPEN_MS * 2;
-    await subject.watcher.tick();
-    should(subject.stored().laneId).equal('tested');
-    should(subject.stored().history.filter(entry => entry.type === 'moved')).have.length(moved.length);
-  });
-
-  it('should keep a card at the To test gate for a parallel PR opened before the merge, and for one with no open time', async () => {
-    const shipped = link(1008, {
-      state: 'merged',
-      mergedAt: '2026-10-30T09:00:00Z',
-      mergeSha: SHA,
-      releasedIn: RELEASE,
-      polledAt: NOW,
-    });
-    const stale = rig({
-      cards: [withLinks([shipped, link(1005)], { laneId: 'tested' })],
-      gh: new FakeGh(
-        repoAnswer({ prs: { 1008: prNode(1008, { state: 'MERGED' }), 1005: prNode(1005) }, releases: [] }),
-      ),
-      version: '4.110.0',
-    });
-    await stale.watcher.tick();
-    should(stale.stored().laneId).equal('tested');
-    const unsaid = rig({
-      cards: [withLinks([shipped, link(1013)], { laneId: 'tested' })],
-      gh: new FakeGh(
-        repoAnswer({
-          prs: { 1008: prNode(1008, { state: 'MERGED' }), 1013: prNode(1013, { createdAt: null }) },
-          releases: [],
-        }),
-      ),
-      version: '4.110.0',
-    });
-    await unsaid.watcher.tick();
-    should(unsaid.stored().laneId).equal('tested');
-  });
-
-  it('should move a released card to To test without asking GitHub anything', async () => {
-    const subject = rig({ cards: [withLinks([merged({ releasedIn: RELEASE })], { laneId: 'released' })] });
-    should((await subject.watcher.tick()).written).deepEqual(['F1']);
-    should(subject.stored().laneId).equal('tested');
-    should(subject.gh.calls).be.empty();
   });
 });
 
@@ -879,14 +712,14 @@ describe('GitHubWatcher: nudges and refiling', () => {
   it('should nudge the card ferret when a PR closes unmerged, and report a nudge it could not send', async () => {
     const closed = repoAnswer({ prs: { 940: prNode(940, { state: 'CLOSED' }) } });
     const subject = rig({
-      cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'review' })],
+      cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'built' })],
       gh: new FakeGh(closed),
     });
     await subject.watcher.tick();
     should(subject.nudges.map(nudge => nudge.ferret)).deepEqual(['lead']);
     should(subject.nudges.map(nudge => nudge.reason)).deepEqual(['closed-unmerged']);
     const failing = rig({
-      cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'review' })],
+      cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'built' })],
       gh: new FakeGh(closed),
       failingNudges: true,
     });
@@ -906,111 +739,23 @@ describe('GitHubWatcher: nudges and refiling', () => {
       folders: { '/p': { repo: REPO, branch: 'main' }, '/clone': { repo: REPO, branch: 'main' } },
     });
     should((await subject.watcher.tick()).refiled).deepEqual(['F1']);
-    should(subject.stored()).match({ projectId: PROJECT, laneId: 'implement' });
+    should(subject.stored()).match({ projectId: PROJECT, laneId: 'doing' });
     should(subject.stored().history.at(-1)).match({ type: 'refiled', actor: { kind: 'daemon' }, toProject: PROJECT });
-  });
-
-  it('should move a merged card on the Unfiled board to To test when no project claims it', async () => {
-    // Arrange: a PR in a repository no project owns, and a ferret whose folder names no board.
-    const elsewhere = link(96, {
-      url: prUrl(96, 'AtomiCloud/nix-registry'),
-      repo: 'AtomiCloud/nix-registry',
-      state: 'merged',
-      mergedAt: '2026-10-30T09:00:00Z',
-      mergeSha: SHA,
-      polledAt: NOW,
-    });
-    const subject = rig({
-      cards: [withLinks([elsewhere], { projectId: UNFILED_PROJECT_ID, laneId: 'doing' })],
-      gh: new FakeGh(repoAnswer({ prs: { 96: prNode(96, { repo: 'AtomiCloud/nix-registry', state: 'MERGED' }) } })),
-    });
-
-    // Act
-    const report = await subject.watcher.tick();
-
-    // Assert
-    should(report.refiled).deepEqual([]);
-    should(subject.stored()).match({ projectId: UNFILED_PROJECT_ID, laneId: 'to-test' });
-    should(subject.stored().history.at(-1)).match({ type: 'moved', to: 'to-test', trigger: 'pr.merged' });
   });
 
   it('should refile an Unfiled card with no PR to the board its ferret’s folder names', async () => {
     // Arrange
     const subject = rig({
-      cards: [boardTask({ projectId: UNFILED_PROJECT_ID, laneId: 'doing', workflow: 'quick' })],
+      cards: [boardTask({ projectId: UNFILED_PROJECT_ID, laneId: 'doing' })],
       sessionBoards: { lead: OTHER_PROJECT },
     });
 
     // Act / Assert
     should((await subject.watcher.tick()).refiled).deepEqual(['F1']);
-    should(subject.stored()).match({ projectId: OTHER_PROJECT, laneId: 'implement' });
+    should(subject.stored()).match({ projectId: OTHER_PROJECT, laneId: 'doing' });
   });
 
-  it('should move a card whose PRs were all final before its lane set changed, on the next tick, asking GitHub nothing (&F116)', async () => {
-    // Arrange: every PR merged and released, cached long ago, while Unfiled still had the quick lanes from before To test.
-    const final = (number: number, version: string) =>
-      link(number, {
-        state: 'merged',
-        checks: 'passing',
-        mergedAt: '2026-10-30T14:10:43Z',
-        mergeSha: SHA,
-        releasedIn: { version, tag: `v${version}`, at: '2026-10-30T14:45:03Z' },
-        polledAt: '2026-10-30T14:45:45.681Z',
-      });
-    const sets = new Map([[UNFILED_PROJECT_ID, oldQuickLanes(UNFILED_PROJECT_ID)]]);
-    const subject = rig({
-      cards: [
-        withLinks([final(990, '4.128.0'), final(1048, '4.140.0'), final(1063, '4.142.0')], {
-          id: 'F116',
-          projectId: UNFILED_PROJECT_ID,
-          laneId: 'doing',
-        }),
-      ],
-      lanes: new FakeLanes(sets),
-      projects: [],
-    });
-    await subject.watcher.tick();
-    should(subject.stored('F116').laneId).equal('doing');
-
-    // Act: the boot migration gives the set its To test lane.
-    sets.set(UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick'));
-    await subject.watcher.tick();
-
-    // Assert
-    should(subject.stored('F116').laneId).equal('to-test');
-    should(subject.stored('F116').history.at(-1)).match({
-      type: 'moved',
-      from: 'doing',
-      to: 'to-test',
-      trigger: 'release.published',
-      reason: 'PR #990, #1048, #1063 released in 4.128.0, 4.140.0, 4.142.0',
-    });
-    should(subject.gh.polls()).equal(0);
-  });
-
-  it('should warn once about a project it cannot give lanes to, and about projects it cannot list', async () => {
-    const subject = rig({
-      cards: [
-        withLinks([link(940, { state: 'closed', polledAt: NOW })], {
-          projectId: UNFILED_PROJECT_ID,
-          laneId: 'doing',
-        }),
-      ],
-      lanes: new FakeLanes(new Map([[UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')]])),
-    });
-    await subject.watcher.tick();
-    await subject.watcher.tick();
-    should(subject.warnings).have.length(1);
-    should(subject.warnings[0]).match(/^Unfiled board: could not propose lanes for project /u);
-
-    const unlisted = rig({ cards: [], listProjects: async () => Promise.reject(new Error('registry damaged')) });
-    await unlisted.watcher.tick();
-    unlisted.clock.ms += POLL_IDLE_MS;
-    await unlisted.watcher.tick();
-    should(unlisted.warnings).deepEqual(['GitHub watcher: could not list the projects: registry damaged']);
-  });
-
-  it('should warn once about a card it could not write, and leave a card on a board without lanes alone', async () => {
+  it('should warn once about a card it could not write', async () => {
     const subject = rig({
       cards: [
         withLinks([link(940)]),
@@ -1026,7 +771,10 @@ describe('GitHubWatcher: nudges and refiling', () => {
     await subject.watcher.tick();
     subject.clock.ms += POLL_OPEN_MS;
     await subject.watcher.tick();
-    should(subject.warnings).deepEqual(['GitHub watcher: could not update &F1: disk full']);
+    should(subject.warnings).deepEqual([
+      'GitHub watcher: could not update &F1: disk full',
+      'GitHub watcher: could not update &F2: disk full',
+    ]);
   });
 });
 
@@ -1092,89 +840,6 @@ describe('GitHubWatcher: the job', () => {
   });
 });
 
-describe('GitHubWatcher: forward only, on an edge (&F6753)', () => {
-  const movesOf = (card: Task) => card.history.filter(entry => entry.type === 'moved');
-  const ticks = async (subject: Rig, count: number): Promise<void> => {
-    for (let index = 0; index < count; index++) {
-      subject.clock.ms += POLL_OPEN_MS * 2;
-      await subject.watcher.tick();
-    }
-  };
-  const done = (number: number): PrLink =>
-    link(number, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
-
-  it('should keep a Merged card where it is while two merged PRs are polled again and again', async () => {
-    const subject = rig({
-      cards: [withLinks([done(2546), done(2547)], { laneId: 'merged' })],
-      gh: new FakeGh(
-        repoAnswer({
-          prs: { 2546: prNode(2546, { state: 'MERGED' }), 2547: prNode(2547, { state: 'MERGED' }) },
-          releases: [],
-        }),
-      ),
-    });
-    const before = movesOf(subject.stored()).length;
-    await ticks(subject, 5);
-    should(subject.stored().laneId).equal('merged');
-    should(movesOf(subject.stored())).have.length(before);
-  });
-
-  it('should keep a Merged card where it is when a second PR beside the merged one is open', async () => {
-    const subject = rig({
-      cards: [withLinks([done(2546), link(2550, { state: 'open', polledAt: NOW })], { laneId: 'merged' })],
-      gh: new FakeGh(
-        repoAnswer({
-          prs: { 2546: prNode(2546, { state: 'MERGED' }), 2550: prNode(2550, { createdAt: '2026-10-30T10:00:00Z' }) },
-          releases: [],
-        }),
-      ),
-    });
-    await ticks(subject, 3);
-    should(subject.stored().laneId).equal('merged');
-    should(movesOf(subject.stored())).have.length(0);
-  });
-
-  it('should move an active card forward once when its PR goes from open to merged', async () => {
-    const subject = rig({
-      cards: [withLinks([link(2546, { state: 'open', polledAt: NOW })], { laneId: 'implement' })],
-      gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546, { state: 'MERGED' }) }, releases: [] })),
-    });
-    await ticks(subject, 1);
-    should(subject.stored().laneId).equal('merged');
-    should(movesOf(subject.stored())).have.length(1);
-    await ticks(subject, 3);
-    should(movesOf(subject.stored())).have.length(1);
-  });
-
-  it('should leave a card a person moved after the PR event where the person put it', async () => {
-    const base = withLinks(
-      [link(2546, { state: 'open', draft: false, polledAt: NOW, createdAt: '2026-10-30T08:00:00Z' })],
-      {
-        laneId: 'implement',
-      },
-    );
-    const sentBack = withHistory(base, [
-      ...base.history,
-      {
-        seq: 2,
-        at: '2026-10-30T09:30:00Z',
-        actor: { kind: 'owner' as const },
-        type: 'moved' as const,
-        from: 'review',
-        to: 'implement',
-        backward: true,
-        reason: 'not ready',
-      },
-    ]);
-    const subject = rig({
-      cards: [sentBack],
-      gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546) }, releases: [] })),
-    });
-    await ticks(subject, 3);
-    should(subject.stored().laneId).equal('implement');
-  });
-});
-
 describe('GitHubWatcher: a Work task whose build waits on a green merge', () => {
   const SPEC = workSpecOf({ version: 1, markdown: '## Goal\n\nShip it.\n\n## Built check\n\nmerged green\n' });
   const mergedLink = (overrides: Partial<PrLink> = {}): PrLink =>
@@ -1194,6 +859,29 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
       ...overrides,
     });
   const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
+
+  it('should still build the task on a later tick after a cache-only write kept its revision (e2e walk D2)', async () => {
+    // Arrange: poll 1 sees the PR open (a cache-only write, which keeps the task's revision); poll 2 sees it merged green
+    let merged = false;
+    const open = repoAnswer({ prs: { 940: prNode(940, { state: 'OPEN', rollup: 'PENDING' }) }, releases: [] });
+    const subject = rig({
+      cards: [work([link(940)])],
+      gh: new FakeGh((repo, args) => (merged ? mergedGreen(repo) : open(repo)) ?? args),
+    });
+    await subject.watcher.tick();
+    should(subject.stored().links.prs[0]?.state).equal('open');
+    merged = true;
+    subject.clock.ms += POLL_OPEN_MS;
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert: the second update is stored and moves the task, and nothing was refused
+    should(subject.warnings).deepEqual([]);
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().links.prs[0]?.state).equal('merged');
+    should(subject.stored().work?.stage).equal('built');
+  });
 
   it('should build the task from a cache that already shows the merge green, though the poll changed nothing', async () => {
     // Arrange
@@ -1617,7 +1305,6 @@ describe('GitHubWatcher: no other write is admitted between its cache writes and
     new WorkService(
       {
         store: subject.store,
-        lanes: subject.ports.lanes,
         clock: subject.ports.clock,
         names: subject.ports.names,
         machineId: subject.ports.machineId,

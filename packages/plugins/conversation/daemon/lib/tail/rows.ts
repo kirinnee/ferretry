@@ -13,8 +13,12 @@ import type { JsonValue } from '@ferretry/std';
  */
 export const ROW_MAX_BYTES = 16 * 1024;
 
-/** The tail's own mark for missing records: `gap:<reason>`, then `:<record id>` when something stands in for them. */
-const GAP = /^gap:(reconnect|too-large|source-rotated)(?::(.+))?$/su;
+/**
+ * The tail's own mark for missing records is the record's ID, made by the tail alone: `gap:<reason>:<digest>` on a `turn` record.
+ * The reason is read from it, never from the record's words (the words may be a sentence, e.g. "the end of the earlier transcript
+ * could not be read"). When something stands in for what is missing the words are `gap:<reason>:<record id>`, which says only that.
+ */
+const GAP_ID = /^gap:(reconnect|too-large|source-rotated):[^:]+$/su;
 
 export type ConversationRow = { readonly [key: string]: JsonValue };
 
@@ -23,11 +27,18 @@ const utf8Bytes = (text: string): number => new TextEncoder().encode(text).lengt
 export const jsonBytes = (value: JsonValue): number => utf8Bytes(JSON.stringify(value));
 
 function gapRow(record: TailRecord): ConversationRow | undefined {
-  if (record.kind !== 'turn' || !record.recordId.startsWith('gap:')) return undefined;
-  const found = GAP.exec(record.text ?? '');
-  if (found === null) return undefined;
-  const [, reason = '', filledBy] = found;
-  return { id: record.recordId, kind: 'gap', reason, ...(filledBy === undefined ? {} : { filledBy }) };
+  if (record.kind !== 'turn') return undefined;
+  const reason = GAP_ID.exec(record.recordId)?.[1];
+  if (reason === undefined) return undefined;
+  const filledBy =
+    record.text?.startsWith(`gap:${reason}:`) === true ? record.text.slice(`gap:${reason}:`.length) : undefined;
+  return {
+    id: record.recordId,
+    version: { ...record.version },
+    kind: 'gap',
+    reason,
+    ...(filledBy === undefined || filledBy === '' ? {} : { filledBy }),
+  };
 }
 
 /** A row over the bound keeps the start of its words and says it was `clipped`; the whole of it is read by a request. */
@@ -38,28 +49,45 @@ function bounded(row: ConversationRow, text: string | undefined, maxBytes: numbe
   while (kept.length > 0 && jsonBytes(clipped) > maxBytes) {
     // Shrink by the share that is over, and never leave half of a surrogate pair at the end.
     kept = kept.slice(0, Math.floor((kept.length * maxBytes) / jsonBytes(clipped))).replace(/[\uD800-\uDBFF]$/u, '');
-    clipped = { ...clipped, text: kept };
+    clipped = {
+      ...clipped,
+      text: kept,
+      ...(typeof row.omitted === 'number' ? { omitted: row.omitted + utf8Bytes(text) - utf8Bytes(kept) } : {}),
+    };
   }
   return clipped;
 }
 
-/**
- * A row is one record. A `tool-result` carries NO words (the tail's own rule: a result's body is omitted unless asked for):
- * the row says `omitted: <bytes>` when there was a body, and the body is read by a request. So a page of results still shows the
- * conversation, however large they are. A `tool-call` keeps its words, clipped to the bound.
- */
+/** The start of a result, bounded in UTF-8 bytes without splitting a code point. */
+function resultPreview(text: string): string {
+  const bytes = new TextEncoder().encode(text.slice(0, 2_048));
+  let end = Math.min(bytes.length, 2_048);
+  while (end > 0 && (bytes[end] ?? 0) >> 6 === 2) end -= 1;
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
+/** A result keeps a 2 KiB preview; `omitted` counts the remaining bytes, read in full on opening. */
 export function rowOf(record: TailRecord, maxBytes: number = ROW_MAX_BYTES): ConversationRow {
   const gap = gapRow(record);
   if (gap !== undefined) return gap;
-  const bodyless = record.kind === 'tool-result';
-  const text = bodyless ? undefined : record.text;
+  const result = record.kind === 'tool-result';
+  const text = result && record.text !== undefined ? resultPreview(record.text) : record.text;
+  const omitted = result && record.text !== undefined ? utf8Bytes(record.text) - utf8Bytes(text ?? '') : 0;
   const row: ConversationRow = {
     id: record.recordId,
+    version: { ...record.version },
     kind: record.kind,
     ...(text === undefined ? {} : { text }),
-    ...(bodyless && record.text !== undefined ? { omitted: utf8Bytes(record.text) } : {}),
+    ...(omitted > 0 ? { omitted } : {}),
     ...(record.tool === undefined ? {} : { tool: { name: record.tool.name, id: record.tool.id } }),
     ...(record.at === undefined ? {} : { at: record.at }),
+    // The row contract: what the line is besides its words. `clippedFrom` is how long the whole text was before the tail shortened it; `clipped` below is only this row's own bound.
+    ...(record.by === undefined ? {} : { by: record.by }),
+    ...(record.source === undefined ? {} : { source: { ...record.source } }),
+    ...(record.clipped === undefined ? {} : { clippedFrom: record.clipped }),
+    ...(record.images === undefined ? {} : { images: [...record.images] }),
+    ...(record.failed === undefined ? {} : { failed: record.failed }),
+    ...(record.app === undefined ? {} : { app: structuredClone(record.app) as unknown as ConversationRow }),
   };
   return bounded(row, text, maxBytes);
 }

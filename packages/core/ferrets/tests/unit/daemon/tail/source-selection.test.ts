@@ -101,3 +101,137 @@ test('unmaskable and oversized source selections never reach the database', asyn
   expect(rig.db.posted).toHaveLength(0);
   rig.db.raw.close();
 });
+
+test('the cursor of the protocol source is the translator’s own, none before the first input and kept across a restart', async () => {
+  const rig = subject();
+  expect(rig.runtime.cursor('protocol')).toBeUndefined();
+  const event = { input: { source: 'protocol', events: [] } } satisfies TranslatorInput<never>;
+  const translate = rig.deps.translator.translate;
+  rig.deps.translator.translate = input => ({ ...translate(input), cursor: 'db-position-7' });
+  const rebuilt = createTailRuntime(rig.deps);
+  expect((await rebuilt.ingest(event)).ok).toBe(true);
+  expect(rebuilt.cursor('protocol')).toBe('db-position-7');
+  // A transcript's cursor is its file's, never the protocol source's.
+  expect(rebuilt.cursor('protocol')).not.toBe(rebuilt.currentFile());
+});
+
+test('a protocol source that cannot be read is one gap row, and its cursor and offset are kept', async () => {
+  const rig = subject();
+  rig.deps.translator.translate = input => ({
+    records: [],
+    registers: [],
+    proofs: [],
+    gaps: [],
+    cursor: input.input.source === 'protocol' ? 'position-9' : '',
+    consumed: 0,
+  });
+  const runtime = createTailRuntime(rig.deps);
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [] } })).ok).toBe(true);
+  const said = await runtime.ingest({ input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' } } });
+  expect(said.ok && said.value.gaps).toBe(1);
+  expect(runtime.cursor('protocol')).toBe('position-9');
+  // The marker never reaches the translator, and it moved nothing.
+  expect(said.ok && said.value.offset).toBe(0);
+});
+
+test('two incidents of the same source are two gap rows, and one incident said twice is one', async () => {
+  const rig = subject();
+  const lost = (incident: number | undefined) =>
+    rig.runtime.ingest({
+      input: {
+        source: 'protocol',
+        events: [],
+        lost: { why: 'source-unreadable' },
+        ...(incident === undefined ? {} : { incident }),
+      },
+    });
+  const first = await lost(1);
+  expect(first.ok && first.value.stored).toBe(1);
+  const again = await lost(1);
+  expect(again.ok && again.value.stored).toBe(0);
+  const second = await lost(2);
+  expect(second.ok && second.value.stored).toBe(1);
+  const third = await lost(3);
+  expect(third.ok && third.value.stored).toBe(1);
+});
+
+test('what the tap keeps beside a protocol cursor is saved with it, never given to the translator, kept when an input names none, and restored after a restart', async () => {
+  const rig = subject();
+  const seen: unknown[] = [];
+  rig.deps.translator.translate = input => {
+    seen.push(input);
+    return { records: [], registers: [], proofs: [], gaps: [], cursor: 'position-1', consumed: 0 };
+  };
+  const runtime = createTailRuntime(rig.deps);
+  expect(runtime.reader('protocol')).toBeUndefined();
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1,"m":[5,"a"]}' } })).ok).toBe(
+    true,
+  );
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[5,"a"]}');
+  expect(runtime.cursor('protocol')).toBe('position-1');
+  // An input that names none keeps the saved one; so does the lost marker that never reaches the translator.
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [] } })).ok).toBe(true);
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[5,"a"]}');
+  expect(
+    (await runtime.ingest({ input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' } } })).ok,
+  ).toBe(true);
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[5,"a"]}');
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1,"m":[9,"b"]}' } })).ok).toBe(
+    true,
+  );
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[9,"b"]}');
+  expect(JSON.stringify(seen)).not.toContain('"m":[');
+  await runtime.flush();
+  const head = await rig.reader.head(ferret('oak'));
+  if (!head.ok || head.value === undefined) throw new Error('missing checkpoint');
+  const restored = createTailRuntime({ ...rig.deps, boot: 'next', cursor: head.value.cursors });
+  expect(restored.reader('protocol')).toBe('{"v":1,"m":[9,"b"]}');
+});
+
+test('a protocol input that asks to be durable is checkpointed before the ingest answers: a restart right after it restores what it said (N6)', async () => {
+  const rig = subject();
+  rig.deps.translator.translate = () => ({
+    records: [],
+    registers: [],
+    proofs: [],
+    gaps: [],
+    cursor: 'position-1',
+    consumed: 0,
+  });
+  const runtime = createTailRuntime(rig.deps);
+  // The marker that an incident is open.
+  expect(
+    (await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1,"o":"t"}', durable: true } })).ok,
+  ).toBe(true);
+  // The recovery: it clears the marker, has no row to carry it, and is NOT left waiting for company.
+  expect(
+    (await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1}', durable: true } })).ok,
+  ).toBe(true);
+  const head = await rig.reader.head(ferret('oak'));
+  if (!head.ok || head.value === undefined) throw new Error('missing checkpoint');
+  const restored = createTailRuntime({ ...rig.deps, boot: 'next', cursor: head.value.cursors });
+  expect(restored.reader('protocol')).toBe('{"v":1}');
+});
+
+test('a durable input whose checkpoint the log refuses is a failure the tap sees, and memory keeps what it had', async () => {
+  const rig = subject();
+  const runtime = createTailRuntime(rig.deps);
+  expect(
+    (await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1,"o":"t"}', durable: true } })).ok,
+  ).toBe(true);
+  rig.db.fail.push({ kind: 'failed', message: 'invented disk refusal' });
+  const refused = await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1}', durable: true } });
+  expect(refused.ok).toBe(false);
+  expect(runtime.reader('protocol')).toBe('{"v":1,"o":"t"}');
+});
+
+test('an input that does not ask for it keeps waiting for company: one checkpoint for many empty reads', async () => {
+  const rig = subject();
+  const runtime = createTailRuntime(rig.deps);
+  const before = rig.db.posted.length;
+  for (let n = 0; n < 5; n += 1)
+    expect((await runtime.ingest({ input: { source: 'protocol', events: [], reader: `{"v":1,"i":${n}}` } })).ok).toBe(
+      true,
+    );
+  expect(rig.db.posted.length).toBe(before);
+});

@@ -163,7 +163,15 @@ describe('the topic page', () => {
             await tab
               .locator('[data-log] li')
               .evaluateAll(rows => rows.map(row => row.getAttribute('data-task') ?? row.getAttribute('data-agenda'))),
-          ).toEqual(['F2', 'F1', 'F3', 'A4']);
+          ).toEqual(['F2', 'F1', 'F3', 'A4', 'A6', 'A7']);
+          // How an ended agenda ENDED is worded from its close reason: an approved spec's agenda reads "approved", never "dismissed".
+          const ended = (await tab.locator('[data-log] [data-agenda="A6"]').textContent()) ?? '';
+          expect(ended).toContain('approved · ');
+          expect(ended).not.toContain('dismissed');
+          // The owner's Not now on a spec reads what came of it, not "answered".
+          const parked = (await tab.locator('[data-log] [data-agenda="A7"]').textContent()) ?? '';
+          expect(parked).toContain('not now · ');
+          expect(parked).not.toContain('answered');
           expect(await tab.locator('[data-log] [data-task="F1"]').textContent()).toContain(
             'spec version 2 approved by the owner',
           );

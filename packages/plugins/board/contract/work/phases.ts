@@ -42,6 +42,8 @@ export interface TransitionContext {
   readonly discoveryCleared: boolean;
   /** The phase a parked or stalled task returns to; `null` when none was recorded. */
   readonly resumeTo: CardPhase | null;
+  /** The task was started without triage (a quick start): it has no spec step and goes from triage straight to work. */
+  readonly quick: boolean;
 }
 
 export type MoveRefusalCode =
@@ -121,6 +123,7 @@ const isPhase = (stage: CardStage): stage is CardPhase => (CARD_PHASES as readon
 export const nextPhase = (from: CardPhase, ctx: TransitionContext): CardPhase | null => {
   switch (from) {
     case 'triage':
+      if (ctx.quick) return 'work';
       return ctx.needsDiscovery ? 'discovery' : 'spec';
     case 'discovery':
       return 'spec';

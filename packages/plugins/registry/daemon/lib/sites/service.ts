@@ -7,7 +7,10 @@ import type { PublicWebPort } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import {
   REGISTRY_SITES_MAX,
+  HIDDEN_IN_LINE,
   RegistrySiteSchema,
+  SITE_OFFERS_SHOWN,
+  type SiteOffers,
   type RegistrySite,
   type RegistrySitesAnswer,
   type SiteListId,
@@ -83,6 +86,27 @@ export class RegistrySiteService {
   async list(): Promise<RegistrySitesAnswer> {
     await this.#ready;
     return { sites: this.lists().map(list => list.status()) };
+  }
+
+  /** What this address offers, from its first page. Nothing is kept: a person decides after reading it. */
+  async offers(pasted: string): Promise<SiteOffers> {
+    await this.#ready;
+    const address = await siteAddress(pasted);
+    const page = await readSitePage(this.deps.web, address, undefined);
+    const usable = page.entries.filter(entry => !HIDDEN_IN_LINE.test(entry.name));
+    return {
+      id: address.id,
+      name: address.name,
+      address: address.listUrl,
+      added: this.#lists.has(address.id),
+      offers: usable.slice(0, SITE_OFFERS_SHOWN).map(entry => ({
+        name: entry.name,
+        kind: 'mcp' as const,
+        ...(entry.version === undefined ? {} : { version: entry.version }),
+      })),
+      total: usable.length,
+      more: page.next !== undefined,
+    };
   }
 
   async add(pasted: string): Promise<RegistrySite> {

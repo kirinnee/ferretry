@@ -54,7 +54,7 @@ import { refusalSentence } from '../lib/stream/end-sentence.ts';
 import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
@@ -64,9 +64,7 @@ import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
 import { echoSession } from '../lib/stream/echo-reference.ts';
-import { voiceModeMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
-import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import {
   type MicSource,
   type MicState,
@@ -74,26 +72,24 @@ import {
   type ReplyPlayer,
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
-import { beginVoiceMode } from './begin-talk.ts';
 import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
+import type { CallBoard } from '../features/call/call-board.ts';
+import { useCall } from '../features/call/use-call.ts';
+import { CallViewAnchor } from '../features/call/call-view.tsx';
+import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
+import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
+import { RetryTalkButton } from './retry-talk-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
 import { lateMs } from '../lib/voice-mode/playback-late.ts';
 import { outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
-import {
-  backlogWatch,
-  type ClassSwitchSource,
-  PAGE_CLASS_SWITCH,
-  SLOW_LINK_NOTE,
-  SWITCH_WAIT_MS,
-} from '../lib/voice-mode/link-switch.ts';
+import { backlogWatch, type ClassSwitchSource, SLOW_LINK_NOTE } from '../lib/voice-mode/link-switch.ts';
 import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/device-live-lines.ts';
 import { type DraftState, draftOnSnapshot, draftOnWords, type LiveDraft, NO_DRAFTS } from '../lib/voice-mode/draft.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
-import { browserSpeaker } from '../lib/voice-chat/speech-synthesis.ts';
 import { readingMark } from '../lib/voice-chat/reading-mark.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
 import { statusSentence } from '../lib/voice-mode/status-sentence.ts';
@@ -102,7 +98,6 @@ import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { sendFilesAtOnce } from '../lib/voice-mode/send-files-at-once.ts';
 import {
   RECONNECT_ATTEMPTS,
-  reconnectDelayMs,
   reconnectFailedSentence,
   RESTART_SENTENCE,
   lostATurn,
@@ -132,6 +127,8 @@ export interface VoiceModeSlotProps {
   readonly turn: Turn | undefined;
   /** The composer, already drawn by the chat. */
   readonly fallback: ReactNode;
+  /** The page's call board and the machine this composer is on; absent (a suite), this composer runs the call itself. */
+  readonly call?: { readonly board: CallBoard; readonly daemon: string };
   /** A suite supplies a microphone; the page uses the browser's. */
   readonly createMic?: () => MicSource;
   /** A suite supplies a sound output for the machine's voice; the page uses the one its button made inside the tap. */
@@ -152,20 +149,22 @@ export function VoiceModeSlot({
   client,
   turn,
   fallback,
-  createMic = voiceModeMic,
-  createPlayer = createVoiceModePlayer,
-  deviceSpeaker = browserSpeaker,
-  switchWaitMs = SWITCH_WAIT_MS,
-  classSwitch = PAGE_CLASS_SWITCH,
-  reconnectMs = reconnectDelayMs,
+  call,
+  createMic = SESSION_DEFAULTS.createMic,
+  createPlayer = SESSION_DEFAULTS.createPlayer,
+  deviceSpeaker = SESSION_DEFAULTS.deviceSpeaker,
+  switchWaitMs = SESSION_DEFAULTS.switchWaitMs,
+  classSwitch = SESSION_DEFAULTS.classSwitch,
+  reconnectMs = SESSION_DEFAULTS.reconnectMs,
 }: VoiceModeSlotProps) {
   const state = useVoiceMode(store, ferretId);
-  // The lock screen and the audio session while voice mode is on, whichever engine runs it.
-  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
-  // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
-  useEffect(() => () => store.end(ferretId), [store, ferretId]);
+  // With a call host on this machine the call is the host's, and goes on when this chat leaves the screen.
+  const hosted = useCall(call?.board, board => board?.held(call?.daemon ?? '') ?? false);
+  useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
+  /** Ready speech starts voice mode only for the press still wanted, and never over another call. */
+  const startsItself = (): boolean => state.offer?.stale?.() !== true && call?.board.live() === undefined;
   return (
     <>
       {state.notice !== null && state.offer !== undefined && client.call !== undefined ? (
@@ -173,8 +172,11 @@ export function VoiceModeSlot({
           client={{ call: client.call, socket: client.socket }}
           offer={state.offer}
           onDismiss={() => store.dismiss(ferretId)}
-          // Speech is ready: voice mode starts by itself (the person pressed Talk to get here).
-          onReady={() => store.start(ferretId, state.offer?.machine ?? state.machine)}
+          // Speech is ready: voice mode starts by itself (the person pressed Talk to get here), unless they have moved on.
+          onReady={() => {
+            if (startsItself()) store.start(ferretId, state.offer?.machine ?? state.machine);
+          }}
+          startsItself={startsItself}
           sentence={state.notice}
         />
       ) : state.notice === null ? null : (
@@ -182,6 +184,7 @@ export function VoiceModeSlot({
           <span>{state.notice}</span>
           {state.stopped === true && client.call !== undefined ? (
             <ResumeFerretButton
+              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -189,30 +192,27 @@ export function VoiceModeSlot({
             />
           ) : null}
           {state.retry === true && client.call !== undefined ? (
-            <button
-              className="kt-btn kt-btn--sm"
-              data-variant="primary"
-              data-voice-mode-retry=""
-              onClick={() =>
-                void beginVoiceMode({
-                  store,
-                  ferretId,
-                  client: { call: client.call as never, socket: client.socket },
-                  createPlayer,
-                })
-              }
-              type="button"
-            >
-              Retry
-            </button>
+            <RetryTalkButton
+              board={call?.board}
+              client={{ call: client.call, socket: client.socket }}
+              createPlayer={createPlayer}
+              ferretId={ferretId}
+              store={store}
+            />
           ) : null}
           <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
             Dismiss
           </button>
         </p>
       )}
-      {state.active ? (
-        <VoiceModeSession
+      {hosted && call !== undefined ? (
+        // Also while a notice shows: the call host then knows this chat is saying it, and draws no bar beside it.
+        state.active || state.notice !== null ? (
+          <CallViewAnchor board={call.board} ferretId={ferretId} turn={turn} />
+        ) : null
+      ) : (
+        <OwnCall
+          call={call}
           classSwitch={classSwitch}
           client={client}
           createMic={createMic}
@@ -227,10 +227,26 @@ export function VoiceModeSlot({
           switchWaitMs={switchWaitMs}
           turn={turn}
         />
-      ) : null}
+      )}
+      {state.active ? <RejectedChips drafts={state.drafts ?? []} ferretId={ferretId} /> : null}
       {fallback}
     </>
   );
+}
+
+/** The call with no host on the page (a surface drawn on its own): this composer runs it, and leaving the chat ends it. */
+function OwnCall({ call, ...session }: SessionProps & { readonly call: VoiceModeSlotProps['call'] }) {
+  const { store, ferretId } = session;
+  const { active } = useVoiceMode(store, ferretId);
+  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
+  useEffect(
+    () => () => {
+      // A host that has since arrived has taken the call over: leaving this composer is not leaving the call.
+      if (call === undefined || !call.board.held(call.daemon)) store.end(ferretId);
+    },
+    [call, store, ferretId],
+  );
+  return active ? <VoiceModeSession {...session} /> : null;
 }
 
 interface SessionProps {
@@ -251,7 +267,7 @@ interface SessionProps {
   readonly reconnectMs: (attempt: number) => number;
 }
 
-function VoiceModeSession({
+export function VoiceModeSession({
   ferretId,
   machine,
   store,
@@ -417,7 +433,10 @@ function VoiceModeSession({
     const showDrafts = (next: DraftState): void => {
       if (next === draftState) return;
       draftState = next;
-      if (!disposed) setDrafts(next.drafts);
+      if (!disposed) {
+        noteRejected(next.drafts);
+        setDrafts(next.drafts);
+      }
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;

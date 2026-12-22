@@ -17,6 +17,8 @@ export const quarantinePath = (entry: ManagedWorktree): string =>
     `.fy-remove-${createHash('sha256').update(`${entry.path}\0${entry.ownershipToken}`).digest('hex')}`,
   );
 
+export const trashLockReason = (entry: ManagedWorktree): string => `Ferretry seven-day trash ${entry.ownershipToken}`;
+
 export async function removalIdentity(
   files: WorktreeFileSystem,
   entry: ManagedWorktree,
@@ -36,6 +38,7 @@ export async function verifyRemovalMetadata(
   expected: WorktreeAdoptionIdentity,
   checkBacklink = true,
   allowMissingBacklink = false,
+  expectedLock?: string,
 ): Promise<void> {
   if (
     path.dirname(entry.gitDir) !== path.join(entry.commonDir, 'worktrees') ||
@@ -58,7 +61,14 @@ export async function verifyRemovalMetadata(
         throw new WorktreeError('verification_failed', 'the recorded worktree metadata points to a different checkout');
     }
   }
-  if ((await files.type(path.join(entry.gitDir, 'locked'))) !== 'missing')
+  const lock = path.join(entry.gitDir, 'locked');
+  if (
+    expectedLock !== undefined &&
+    (await files.type(lock)) === 'file' &&
+    (await files.readText(lock)) === `${expectedLock}\n`
+  )
+    return;
+  if ((await files.type(lock)) !== 'missing' || (expectedLock !== undefined && !allowMissingBacklink))
     throw new WorktreeError('unsafe_remove', 'the worktree is locked; its checkout and metadata are kept');
 }
 
@@ -74,12 +84,13 @@ export async function removeQuarantinedCheckout(
   entry: ManagedWorktree,
   expected: WorktreeRemovalIdentity,
   recordRemovalIdentity?: RecordRemovalIdentity,
+  expectedLock?: string,
 ): Promise<WorktreeRemovalIdentity> {
   const quarantine = quarantinePath(entry);
   const result = await files.removeTree(
     quarantine,
     expected.checkout,
-    async () => await verifyRemovalMetadata(files, entry, expected),
+    async () => await verifyRemovalMetadata(files, entry, expected, true, false, expectedLock),
   );
   if (result !== 'deleted' || (await files.type(quarantine)) !== 'missing') throw missingRemovalProof();
   const completed = { ...expected, checkoutRemoved: true as const };
@@ -93,14 +104,22 @@ export async function removeRecordedMetadata(
   entry: Pick<ManagedWorktree, 'path' | 'commonDir' | 'gitDir'>,
   expected: WorktreeRemovalIdentity,
   recordRemovalIdentity?: RecordRemovalIdentity,
+  expectedLock?: string,
 ): Promise<void> {
   if (expected.checkoutRemoved !== true) throw missingRemovalProof();
-  await verifyRemovalMetadata(files, entry, expected, true, expected.metadataCleanupStarted === true);
+  await verifyRemovalMetadata(files, entry, expected, true, expected.metadataCleanupStarted === true, expectedLock);
   await recordRemovalIdentity?.({ ...expected, metadataCleanupStarted: true });
   let started = false;
   await files.removeTree(entry.gitDir, expected.gitDirectory, async () => {
     // The first unlink may delete gitdir itself. Later vetoes still check identity and any newly arrived lock.
-    await verifyRemovalMetadata(files, entry, expected, !started, expected.metadataCleanupStarted === true);
+    await verifyRemovalMetadata(
+      files,
+      entry,
+      expected,
+      !started,
+      expected.metadataCleanupStarted === true || started,
+      expectedLock,
+    );
     started = true;
   });
   if (
