@@ -29,6 +29,8 @@ const WAIT_MS = 10_000;
 const QUIET_MS = 1_300;
 /** Nightly: every timing offset and every lateness. The blocking run takes the ones on each side of the settle time and the middle lateness. */
 const FULL = process.env.FY_TEST_FULL === '1';
+/** How long an idle page is watched for a shot or a frame: past the product's longest timer (2 s, SHARP_RECONCILE_MS). */
+const IDLE_MS = FULL ? 5_000 : 2_500;
 const PHONE = { width: 390, height: 700 } as const;
 /** Where the 1 CSS px hairline sits, and the two buttons a click must reach (CSS pixels). */
 const HAIRLINE = { top: 100, left: 20, width: 300 } as const;
@@ -316,14 +318,17 @@ describe('a screen that watches the page sharply', () => {
 
   it('lowers a scale that would pass the pixel cap to one that fits, and never refuses it', async () => {
     await open();
-    const seen = viewer();
+    const seen = timed();
     await client.startScreencast(pageId, PHONE, seen.listener);
     try {
-      const mark = seen.mark();
+      const mark = seen.arrivals.length;
       await client.resize(pageId, { width: 1920, height: 1200, scale: 3 });
-      const frame = await seen.next(each => each.width === 1920, 'frame at the largest viewport', mark);
-      expect(scaleOf(frame)).toBe(1);
-      expect((await inspect(frame.dataBase64, 'image/jpeg', { x: 0, from: 0, to: 0 })).width).toBe(1920);
+      // Chrome may still draw a frame of the old size while it resizes: the picture the viewer is left on is the one judged.
+      await ends(seen, 'a picture 1920 px wide', async last => {
+        const picture = await inspect(last.dataBase64, 'image/jpeg', { x: 0, from: 0, to: 0 });
+        return last.width === 1920 && picture.width === 1920;
+      });
+      expect(seen.arrivals.slice(mark).every(each => each.scale === 1)).toBe(true);
       expect(await raw.evaluate(() => window.devicePixelRatio)).toBe(1);
     } finally {
       await client.stopScreencast(pageId, seen.listener);
@@ -648,7 +653,7 @@ describe('a screen that watches the page sharply', () => {
     }
   }, 60_000);
 
-  it('an ordinary page whose screenshot redraws arrive 60 ms late still takes zero shots and sends zero frames over five seconds', async () => {
+  it('an ordinary page whose screenshot redraws arrive 60 ms late still takes zero shots and sends zero frames while it idles', async () => {
     await open('/moving');
     const seen = timed();
     wire.state.delayNativeMs = 60;
@@ -658,7 +663,7 @@ describe('a screen that watches the page sharply', () => {
       await quiet(seen, QUIET_MS, 20_000);
       const frames = seen.arrivals.length,
         shots = wire.state.shots;
-      await Bun.sleep(5_000);
+      await Bun.sleep(IDLE_MS);
       expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
         frames: 0,
         shots: 0,
@@ -738,7 +743,7 @@ describe('a screen that watches the page sharply', () => {
   }, 60_000);
   for (const filled of [false, true]) {
     for (const scale of [1, 2]) {
-      it(`an idle ${filled ? 'filled' : 'empty'} password page at ${String(scale)}x sends zero frames and takes zero shots over five seconds`, async () => {
+      it(`an idle ${filled ? 'filled' : 'empty'} password page at ${String(scale)}x sends zero frames and takes zero shots while it idles`, async () => {
         await open(filled ? '/secret' : '/empty-secret');
         const seen = timed();
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
@@ -747,7 +752,7 @@ describe('a screen that watches the page sharply', () => {
           await quiet(seen, QUIET_MS, 20_000);
           const frames = seen.arrivals.length;
           const shots = wire.state.shots;
-          await Bun.sleep(5_000);
+          await Bun.sleep(IDLE_MS);
           expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
             frames: 0,
             shots: 0,
@@ -857,7 +862,7 @@ describe('a screen that watches the page sharply', () => {
       }
     }, 60_000);
 
-    it(`a guarded page at ${String(scale)}x with redraws delivered 60 ms late is silent over five seconds`, async () => {
+    it(`a guarded page at ${String(scale)}x with redraws delivered 60 ms late is silent while it idles`, async () => {
       await open('/secret');
       const seen = timed();
       wire.state.delayNativeMs = 60;
@@ -867,7 +872,7 @@ describe('a screen that watches the page sharply', () => {
         await quiet(seen, QUIET_MS, 20_000);
         const frames = seen.arrivals.length,
           shots = wire.state.shots;
-        await Bun.sleep(5_000);
+        await Bun.sleep(IDLE_MS);
         expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
           frames: 0,
           shots: 0,
