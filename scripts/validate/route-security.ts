@@ -116,10 +116,11 @@ export interface Loosening {
 export const LOOSENINGS: readonly Loosening[] = [];
 
 /**
- * A row's identity: its table and key with every named path parameter reduced to `:_`, because the router matches
- * parameters by POSITION. A renamed parameter is the same endpoint, so it is still compared with what it was.
+ * A row's identity: its table and key with every named path segment reduced to its kind, a parameter (`:name`) to `:_` and
+ * a catch-all (`*name`) to `*_`, because the router (packages/core/kernel/host/router.ts) matches both by POSITION and
+ * only at the start of a segment. A renamed one is the same endpoint, so it is still compared with what it was.
  */
-const keyOf = (row: DescriptorRow): string => `${row.table}\t${row.key.replace(/:[A-Za-z_][A-Za-z0-9_]*/gu, ':_')}`;
+const keyOf = (row: DescriptorRow): string => `${row.table}\t${row.key.replace(/(?<=\/)([:*])[^/]+/gu, '$1_')}`;
 
 /** The loosenings of `now` against `before`, for every row both hold; `against` names the baseline in the sentence. */
 export function looseningFindings(
@@ -182,8 +183,8 @@ interface Snapshot {
 
 /**
  * The BASE's committed snapshot, so a change cannot loosen a route and rewrite the snapshot in the same diff: `ref`'s
- * file, or undefined when the base has no snapshot (the change that introduces it). A base that was NAMED
- * (`--base`, CI's `FY_CHECK_BASE`) but is not in this clone throws, as `after-merge` does.
+ * file. A base that has no snapshot throws: the snapshot is committed, so its absence means nothing proves no route
+ * loosened. A base that was NAMED (`--base`, CI's `FY_CHECK_BASE`) but is not in this clone throws, as `after-merge` does.
  */
 export function readBaseSnapshot(root: string, ref: string, named: boolean): Snapshot | undefined {
   const known = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: root });
@@ -192,7 +193,8 @@ export function readBaseSnapshot(root: string, ref: string, named: boolean): Sna
     return undefined;
   }
   const shown = spawnSync('git', ['show', `${ref}:${SNAPSHOT}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (shown.status !== 0) return undefined;
+  if (shown.status !== 0)
+    throw new Error(`the base ${ref} has no ${SNAPSHOT}, so nothing proves no route loosened against it`);
   return JSON.parse(shown.stdout) as Snapshot;
 }
 

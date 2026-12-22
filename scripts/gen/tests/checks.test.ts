@@ -3,7 +3,9 @@
  * a clean case that stays quiet). Fixture workspaces live under `scripts/gen/tests/.tmp/`.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
@@ -17,7 +19,12 @@ import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
-import { fieldsOfFormat, looseningFindings, routeSecurityFindings } from '../../validate/route-security.ts';
+import {
+  fieldsOfFormat,
+  looseningFindings,
+  readBaseSnapshot,
+  routeSecurityFindings,
+} from '../../validate/route-security.ts';
 import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
 import {
   check as guarantees,
@@ -1261,6 +1268,37 @@ describe('route-security', () => {
       'route GET /v1/x/:itemId: loosened against origin/base: minimum operator → authenticated',
     );
     expect(routeSecurityFindings(was, [{ ...now[0]!, minimum: 'operator' }], [])).toEqual([]);
+  });
+  test('a renamed catch-all is the same endpoint too, and a colon inside a literal segment is not a parameter', () => {
+    const was = [{ table: 'route' as const, key: 'GET /v1/:pluginId/*rest', minimum: 'operator' }];
+    const now = [{ table: 'route' as const, key: 'GET /v1/:plugin/*path', minimum: 'authenticated' }];
+    expect(messages(looseningFindings(was, now, 'origin/base', []))).toContain(
+      'route GET /v1/:plugin/*path: loosened against origin/base: minimum operator → authenticated',
+    );
+    const literal = [{ table: 'route' as const, key: 'GET /v1/a:b', minimum: 'operator' }];
+    expect(messages(routeSecurityFindings(literal, [{ ...literal[0]!, key: 'GET /v1/a:c' }], []))).toContain(
+      `route GET /v1/a:c: not in ${'scripts/validate/route-security.json'}`,
+    );
+  });
+  test('a base commit that has no snapshot is a finding, not a silent pass', () => {
+    const root = mkdtempSync(join(tmpdir(), 'route-security-base-'));
+    try {
+      const git = (...args: string[]) =>
+        spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+          cwd: root,
+        });
+      git('init', '-q');
+      writeFileSync(join(root, 'README'), 'no snapshot here\n');
+      git('add', 'README');
+      git('commit', '-q', '-m', 'base');
+      expect(() => readBaseSnapshot(root, 'HEAD', false)).toThrow(
+        'the base HEAD has no scripts/validate/route-security.json, so nothing proves no route loosened against it',
+      );
+      expect(readBaseSnapshot(root, 'no-such-ref', false)).toBeUndefined();
+      expect(() => readBaseSnapshot(root, 'no-such-ref', true)).toThrow('is not in this clone');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   test('a format-1 base is compared on the fields it carries; an unknown format refuses', () => {
     const v1 = [{ table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', noStore: true }];
