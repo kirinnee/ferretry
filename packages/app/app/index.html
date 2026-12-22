@@ -37,10 +37,20 @@
          generated themed manifests are still optional: manifestHrefFor leaves
          this href unchanged, so it is safe today and ready for that generator.
          There is no static theme_color because a resolved runtime theme supplies
-         it. background_color is the manifest's dark #0b0b0d, the colour a phone
+         it. background_color is the manifest's dark #14152c (Watercolour's night sky, the default look), the colour a phone
          shows behind the icon while the app launches; the maskable icon paints
          its own light paper field over it. -->
     <link id="fy-manifest" rel="manifest" href="/manifest.webmanifest" />
+    <!-- Paint is the look a device starts with, and it draws headings in Averia Serif Libre: the font is fetched with the
+         page, so a heading is never drawn in a stand-in face first and then jumps when this one arrives. Vite writes the
+         built, hashed URL; the stylesheet's @font-face names the same file. -->
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/src/theme/packs/font/averia-serif-libre/averia-serif-libre-latin-700-normal.woff2"
+    />
     <!-- Pre-paint stays classic and same-origin so it runs before first paint under CSP; theme-ids.js (generated from the
          theme pack folders) tells it which ids are real. The signed-release
          service worker is registered by src/main.tsx. -->

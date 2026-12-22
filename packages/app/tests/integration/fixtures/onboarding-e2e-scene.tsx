@@ -4,7 +4,7 @@
  * no network. `window.__fake` is the test's window onto each machine's side of every answer.
  *
  *   /            a first visit: the shell sends a device with no daemon to the first run
- *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)
+ *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?look=default (a fresh browser's own look, Paint; the scene starts on Studio otherwise)
  *   ?paused=<plugin>[,<plugin>…]   the machines report that plugin as off and list none of its steps, as a daemon with it switched off does
  *
  * Pairing is REAL up to the wire: Access's pairing page reads the link, mints its device key in the browser, and asks the
@@ -27,10 +27,11 @@ import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 import { FAKE_CODE, FakeDaemon, type FakeStep, MACHINES } from './onboarding-e2e-daemon.ts';
 import { extraRoutes } from './onboarding-e2e-routes.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 // The scene's own query survives the pairing page's real document load (see `list` below): the first load keeps it for this tab.
 const SCENE_QUERY = 'fy:scene:onboarding-e2e';
-const SCENE_KEYS = ['theme', 'latency', 'paused', 'projects', 'style', 'palette', 'mode'];
+const SCENE_KEYS = ['theme', 'latency', 'paused', 'projects', 'style', 'palette', 'mode', 'look'];
 const params = new URLSearchParams(window.location.search);
 if (SCENE_KEYS.some(key => params.has(key)))
   window.sessionStorage.setItem(
@@ -178,6 +179,7 @@ const runtime: ShellRuntime = new ShellRuntime({
   address: window,
 });
 const storage = window.localStorage;
+startOnStudio(storage);
 // `?style=<id>&palette=<id>&mode=light|dark`: open the app already wearing that look (the stored preference the picker would write).
 if (params.get('style') !== null)
   writeRecord(storage, THEME_PREFERENCES_KEY, {

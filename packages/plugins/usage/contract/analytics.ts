@@ -34,6 +34,9 @@ export const AnalyticsLabelSchema = z.enum([
   'project',
   'session',
   'machine',
+  // Whether the session is RUNNING now or has ENDED. Every row of the index is 'ended'; a running ferret appears only
+  // when the question asked for them (`running=true`), as a row made at query time from its cached figures.
+  'state',
 ]);
 export type AnalyticsLabel = z.infer<typeof AnalyticsLabelSchema>;
 
@@ -261,6 +264,11 @@ export const AnalyticsRawSessionSchema = z.object({
   stalled: z.boolean(),
   failed: z.boolean(),
   completed: z.boolean(),
+  /**
+   * 'running' for a ferret that is still going: a row made when the question was asked, from its cached figures, never
+   * stored and never final. Absent (read as 'ended') for every row of the index and from a daemon older than this field.
+   */
+  state: z.enum(['running', 'ended']).optional(),
 });
 export type AnalyticsRawSession = z.infer<typeof AnalyticsRawSessionSchema>;
 
@@ -280,6 +288,28 @@ export const AnalyticsIndexStatusSchema = z.object({
   lastTokenRefreshAt: InstantSchema.optional(),
 });
 export type AnalyticsIndexStatus = z.infer<typeof AnalyticsIndexStatusSchema>;
+
+/**
+ * WHAT THE RUNNING FERRETS ADDED to an answer, present only when the question asked for them (`running=true`). A ferret
+ * is running OR ended in one answer, never both: the rows say which (the `state` label), and these counts say how much of
+ * the live part could be stated, so "not counted yet" is a number and never a quiet zero.
+ */
+export const AnalyticsRunningSchema = z.object({
+  /** Ferrets this answer reaches that are running now. */
+  running: NonNegativeIntegerSchema,
+  /** Running ferrets whose figures are IN the rows (their transcript was read to its end). */
+  counted: NonNegativeIntegerSchema,
+  /** Running ferrets read only so far: a row stands for each, with its figures unknown, never a floor passed off as a total. */
+  partlyRead: NonNegativeIntegerSchema,
+  /** Running ferrets with no row at all: not read yet, or their transcript cannot be read. Their spend is not in any figure. */
+  notCounted: NonNegativeIntegerSchema,
+  /**
+   * Ferrets that ended but are not in the index yet (it follows an end by about 30 seconds). A row stands for each, with its
+   * figures unknown until the index has them: it neither vanishes nor is counted twice.
+   */
+  ending: NonNegativeIntegerSchema,
+});
+export type AnalyticsRunning = z.infer<typeof AnalyticsRunningSchema>;
 
 const AnalyticsResponseBaseShape = {
   /** Token convention after client normalization; the index still reports the oldest daemon schema. */
@@ -303,6 +333,8 @@ const AnalyticsResponseBaseShape = {
     window: z.object({ from: InstantSchema, to: InstantSchema }).optional(),
   }),
   index: AnalyticsIndexStatusSchema,
+  /** Present only when the question asked for running ferrets: how much of them is in the answer. */
+  running: AnalyticsRunningSchema.optional(),
 };
 
 export const AnalyticsResponseSchema = z

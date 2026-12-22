@@ -90,13 +90,16 @@ export const isPaletteId = (value: unknown): value is PaletteId =>
 export const defaultPaletteOf = (style: StyleId): PaletteId =>
   STYLES.find(entry => entry.id === style)?.defaultPalette ?? DEFAULT_PALETTE;
 
+/** The style a palette that no style brings is drawn in, by name: Studio, the plain house look, never "whatever is the default". */
+const PLAIN_STYLE: StyleId = 'studio';
+
 /**
- * The single-pick LOOK of a PALETTE: the palette and the first style that comes with it, or Studio when none does (High
- * contrast is a colour, so it is on Studio). An id no palette answers to is the default look.
+ * The single-pick LOOK of a PALETTE: the palette and the first style that comes with it (High contrast comes with
+ * Accessible), or Studio by name when none does. An id no palette answers to is the default look.
  */
 export function lookOfPalette(palette: PaletteId): { readonly style: StyleId; readonly palette: PaletteId } {
   if (!isPaletteId(palette)) return { style: DEFAULT_STYLE, palette: DEFAULT_PALETTE };
-  return { style: STYLES.find(entry => entry.defaultPalette === palette)?.id ?? DEFAULT_STYLE, palette };
+  return { style: STYLES.find(entry => entry.defaultPalette === palette)?.id ?? PLAIN_STYLE, palette };
 }
 
 /**
