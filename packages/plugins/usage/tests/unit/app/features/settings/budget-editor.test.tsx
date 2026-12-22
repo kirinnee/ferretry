@@ -623,6 +623,26 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 
+  it('the file turns INVALID elsewhere with the same etag as this panel’s own save: the old notes go and the problem line shows', async () => {
+    let file: { text?: string; state?: string; etag?: string } = { etag: 'etag-usage-2' };
+    const { view, live } = await open({
+      patch: applied('etag-usage-2', {
+        replaced: ['login "claude-personal"’s weekly hard limit in dollars goes up from 300 to 500'],
+      }),
+      fileNow: () => file,
+    });
+    const c = view.container;
+    await type(input(c, 'dailyTrigger'), '30');
+    await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-replaced]')).not.toBeNull();
+    file = { state: 'invalid', etag: 'etag-usage-2' };
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'invalid', etag: 'etag-usage-2' }));
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-replaced]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-file-problem]')).not.toBeNull();
+    await view.unmount();
+  });
+
   it('the Confirm button lists EVERYTHING that waits and confirms exactly the etag of the answer it was drawn from', async () => {
     const { view, client } = await open({
       patch: held(

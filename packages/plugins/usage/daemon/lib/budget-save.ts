@@ -1,4 +1,11 @@
-import { ApiError, type ApiRequest, type ApiResponse, type ConfigPort, jsonResponse } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  type ApiRequest,
+  type ApiResponse,
+  type ConfigPort,
+  countConfigProblems,
+  jsonResponse,
+} from '@ferretry/kernel/contract';
 import { type BudgetSaveAnswer, BudgetSaveSchema, USAGE_CONFIG } from '../../contract/index.ts';
 import { parseBody } from './body.ts';
 
@@ -43,7 +50,7 @@ export function budgetSave(config: BudgetSaveConfig): (request: ApiRequest) => P
     if (outcome.kind === 'refused') {
       // Only a COUNT, as `PUT /v1/config/file` says it: an issue's words can quote the file's own text (an unknown key is quoted raw,
       // with ESC, bidi marks and line breaks), and this answer is shown by a form and by fy.
-      const count = Math.max(1, outcome.issues.length);
+      const count = Math.max(1, countConfigProblems(outcome.issues));
       throw new ApiError(
         422,
         `usage.yaml does not check (${String(count)} ${count === 1 ? 'problem' : 'problems'}); nothing was written`,

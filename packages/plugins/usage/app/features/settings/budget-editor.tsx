@@ -259,7 +259,10 @@ export function BudgetEditor({
       applyDisk(file);
       const said = notesNow.current;
       const agrees =
-        said !== null && own.current.has(file.etag) && (file.state === 'pending') === said.waiting.length > 0;
+        said !== null &&
+        own.current.has(file.etag) &&
+        (file.state === 'pending') === said.waiting.length > 0 &&
+        (file.state === 'invalid') === said.problem;
       if (agrees) return;
       setNotes(null);
       setSave(previous => (previous.status === 'saving' ? previous : IDLE));
