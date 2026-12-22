@@ -1710,3 +1710,36 @@ it('holds notice closes and memory cleanup during an outage', async () => {
   should(h.log.cleared).eql([]);
   should(h.memory()).eql({ s1: ['old', '1'] });
 });
+
+it('records nothing and keeps no receipt if the final notice inventory read observes an outage', async () => {
+  let down = false;
+  const h = stand({}, undefined, undefined, async () => {
+    down = true;
+    return [];
+  });
+  h.state.dialogs = [{ ...watched('f1', { kind: 'permission' }), mode: 'auto' }];
+  Object.assign(h.ports, { offlineNow: async () => down });
+  await h.watch.look(true);
+  should(h.log.events).eql([]);
+  should(h.memory()).eql({});
+});
+
+it('keeps the receipt of a notice it raised when the link drops before the look ends', async () => {
+  let down = false;
+  const h = stand();
+  h.state.dialogs = [watched('f1'), watched('f2')];
+  Object.assign(h.ports, { offlineNow: async () => down });
+  const raise = h.ports.notices.raise.bind(h.ports.notices);
+  h.ports.notices.raise = async notice => {
+    const written = await raise(notice);
+    down = true;
+    return written;
+  };
+  await h.watch.look(true);
+  const kept = h.memory();
+  should(Object.keys(kept)).have.length(1);
+  down = false;
+  const events = h.log.events.length;
+  await h.watch.look(true);
+  should(h.log.events.slice(events).filter(each => each === 'fleet.warden_dialog_raised')).have.length(1);
+});

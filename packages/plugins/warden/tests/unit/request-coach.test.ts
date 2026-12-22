@@ -447,3 +447,59 @@ it('r1-5 an explicit offline outcome keeps even a failed give-back silent', asyn
   should(h.world.events).eql([]);
   should(h.world.sent).eql([]);
 });
+
+it('an unused coach claim is released on a later look after a transient give-back write failure during an outage', async () => {
+  const h = stand();
+  let down = false;
+  Object.assign(h.ports, { offlineNow: async () => down });
+  h.world.afterWrite = () => {
+    down = true;
+    h.world.refuseWrite = true;
+  };
+  await h.coach.look();
+  should(h.world.events).eql([]);
+  should(h.world.sent).eql([]);
+  down = false;
+  h.world.refuseWrite = false;
+  await h.coach.look();
+  should(h.world.sent).have.length(1);
+});
+
+it('puts back the earlier turn it replaced, and judges nothing while the release still cannot be written', async () => {
+  const h = stand();
+  const earlier = ['2026-12-19T19:00:00.000Z', 'coached'];
+  h.world.memory = { ryu: earlier };
+  let down = false;
+  Object.assign(h.ports, { offlineNow: async () => down });
+  h.world.afterWrite = () => {
+    down = true;
+    h.world.refuseWrite = true;
+  };
+  await h.coach.look();
+  should(h.world.memory.ryu).eql([ENDED, 'claimed']);
+  // The link is back but the state still refuses: the claim is not read as spent, and nothing is typed or said.
+  down = false;
+  await h.coach.look();
+  should(h.world.sent).eql([]);
+  should(h.world.events).eql([]);
+  h.world.refuseWrite = false;
+  should((await h.coach.look()).coached).eql(['ryu']);
+  should(h.world.sent).have.length(1);
+});
+
+it('does not undo a turn that was judged after the claim it gave back', async () => {
+  const h = stand();
+  let down = false;
+  Object.assign(h.ports, { offlineNow: async () => down });
+  h.world.afterWrite = () => {
+    down = true;
+    h.world.refuseWrite = true;
+  };
+  await h.coach.look();
+  h.world.refuseWrite = false;
+  h.world.memory = { ryu: [ENDED, 'coached'] };
+  down = false;
+  await h.coach.look();
+  should(h.world.sent).eql([]);
+  should(h.world.memory.ryu).eql([ENDED, 'coached']);
+});
