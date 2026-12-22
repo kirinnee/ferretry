@@ -72,12 +72,23 @@ export async function until(check: () => Promise<boolean>) {
   }
   throw new Error('The expected host state did not arrive');
 }
+/** A path removed between the listing and the read is gone, which is what the callers wait for. */
+const unlessGone = async <Value>(read: Promise<Value>, gone: Value): Promise<Value> => {
+  try {
+    return await read;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return gone;
+    throw error;
+  }
+};
 export async function links(folder: string): Promise<string[]> {
   const found: string[] = [];
-  for (const entry of await readdir(folder, { withFileTypes: true })) {
+  for (const entry of await unlessGone(readdir(folder, { withFileTypes: true }), [])) {
     const at = join(folder, entry.name);
-    if (entry.isSymbolicLink()) found.push(await readlink(at));
-    else if (entry.isDirectory()) found.push(...(await links(at)));
+    if (entry.isSymbolicLink()) {
+      const target = await unlessGone<string | undefined>(readlink(at), undefined);
+      if (target !== undefined) found.push(target);
+    } else if (entry.isDirectory()) found.push(...(await links(at)));
   }
   return found;
 }
