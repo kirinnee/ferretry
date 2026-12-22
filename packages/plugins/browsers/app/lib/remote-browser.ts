@@ -430,6 +430,27 @@ export const decodeRemoteBrowserFrame = (message: ArrayBuffer): RemoteBrowserFra
   }
 };
 
+/** The largest layout asked of the browser: what a picture of it costs in bytes and frames a second grows with its pixels. */
+export const REMOTE_MAX_LAYOUT_WIDTH = 1920;
+export const REMOTE_MAX_LAYOUT_HEIGHT = 1200;
+
+/**
+ * Where a picture really is inside the box an `object-fit: contain` image fills: as large as the box allows in the picture's own shape —
+ * larger than the picture itself when the box is larger, so the picture of a page's old size fills the panel until the new one comes —
+ * and centred. Clicks and the input surface are placed from THIS rectangle, never from the box, so a pointer lands exactly at every scale.
+ * A picture whose own size is not known (not loaded yet) is the box itself.
+ */
+export const remoteContainedRect = (
+  box: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
+  picture: { readonly width: number; readonly height: number },
+): { readonly left: number; readonly top: number; readonly width: number; readonly height: number } => {
+  if (!(picture.width > 0 && picture.height > 0 && box.width > 0 && box.height > 0)) return box;
+  const k = Math.min(box.width / picture.width, box.height / picture.height);
+  const width = picture.width * k;
+  const height = picture.height * k;
+  return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+};
+
 export const remoteViewportForContainer = (
   width: number,
   height: number,
@@ -437,9 +458,12 @@ export const remoteViewportForContainer = (
 ): { readonly width: number; readonly height: number } | null => {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return null;
   if (mode === 'desktop') return { width: 1280, height: 800 };
+  // A panel bigger than the cap is laid out at the cap IN ITS OWN SHAPE (both sides shrink together): capping each side alone gave a
+  // picture of another shape than the panel, and the difference stayed grey however it was scaled. The floor is the contract's.
+  const shrink = Math.min(1, REMOTE_MAX_LAYOUT_WIDTH / width, REMOTE_MAX_LAYOUT_HEIGHT / height);
   return {
-    width: Math.max(320, Math.min(1920, Math.round(width))),
-    height: Math.max(240, Math.min(1200, Math.round(height))),
+    width: Math.max(320, Math.round(width * shrink)),
+    height: Math.max(240, Math.round(height * shrink)),
   };
 };
 

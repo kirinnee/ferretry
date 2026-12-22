@@ -33,6 +33,7 @@ import {
   type RemotePointerButton,
   remoteBrowserSocketFactory,
   remoteCanvasPoint,
+  remoteContainedRect,
   remoteInputModifiers,
   remoteKeyInput,
   remoteKeyRelease,
@@ -139,6 +140,18 @@ const defaultPreloadFrame = async (url: string, scale: number): Promise<void> =>
   probe.srcset = `${url} ${String(scale)}x`;
   probe.src = url;
   if (typeof probe.decode === 'function') await probe.decode();
+};
+
+/**
+ * The rectangle the PICTURE covers on screen. In Fit the image element fills its box and the stylesheet draws the picture inside it
+ * (`object-fit: contain`, scaled UP as well as down, so a page that has another size than the panel is still large while its new
+ * size is on its way); the picture's own shape is read from the image, and an image that has not one yet is its box.
+ */
+const pictureRect = (
+  image: HTMLImageElement,
+): DOMRect | { left: number; top: number; width: number; height: number } => {
+  const box = image.getBoundingClientRect();
+  return remoteContainedRect(box, { width: image.naturalWidth, height: image.naturalHeight });
 };
 
 const activePageId = (status: BrowserStatus | null): string | undefined =>
@@ -370,7 +383,7 @@ export function RemoteBrowserViewer({
     const image = imageRef.current;
     if (container === null || image === null) return;
     const containerRect = container.getBoundingClientRect();
-    const imageRect = image.getBoundingClientRect();
+    const imageRect = pictureRect(image);
     if (imageRect.width <= 0 || imageRect.height <= 0) {
       setInputRect(current => (current === null ? current : null));
       return;
@@ -646,7 +659,7 @@ export function RemoteBrowserViewer({
     // pixels. Tests can still inject the same measurement seam as before.
     const rect =
       measureFrame?.() ??
-      imageRef.current?.getBoundingClientRect() ??
+      (imageRef.current === null ? null : pictureRect(imageRef.current)) ??
       frameRef.current?.getBoundingClientRect() ??
       null;
     if (rect === null || viewport === undefined) return { x: 0, y: 0 };
