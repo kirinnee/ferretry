@@ -243,6 +243,16 @@ describe('the ferret list scrolls on a phone page', () => {
           last: inView('[data-sbar-session]', 'last'),
           button: inView('[data-ferret-new]', 'first'),
           listAtEnd: list === null ? null : list.scrollTop + list.clientHeight >= list.scrollHeight - 1,
+          facts: {
+            listTop: list?.scrollTop,
+            listClient: list?.clientHeight,
+            listScroll: list?.scrollHeight,
+            mainTop: document.querySelector('.fy-main')?.scrollTop,
+            mainClient: document.querySelector('.fy-main')?.clientHeight,
+            mainScroll: document.querySelector('.fy-main')?.scrollHeight,
+            docTop: document.documentElement.scrollTop,
+            docScroll: document.documentElement.scrollHeight,
+          },
           sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
           rows: document.querySelectorAll('[data-sbar-session]').length,
         };
@@ -265,11 +275,12 @@ describe('the ferret list scrolls on a phone page', () => {
             const read = await reach(tab, how);
             expect(read.rows, 'the 45 ferrets are in the list').toBeGreaterThanOrEqual(40);
             expect(read.button, 'the "+ New ferret" button is there').not.toBeNull();
-            expect(read.button?.bottom ?? 9_999, '"+ New ferret" is on screen').toBeLessThanOrEqual(
-              (read.button?.height ?? 0) + 1,
-            );
+            expect(
+              read.button?.bottom ?? 9_999,
+              `"+ New ferret" is on screen: ${JSON.stringify(read)}`,
+            ).toBeLessThanOrEqual((read.button?.height ?? 0) + 1);
             expect(read.button?.top ?? -1, '"+ New ferret" is not above the screen').toBeGreaterThanOrEqual(0);
-            expect(read.listAtEnd, 'the rows scrolled to their end').toBe(true);
+            expect(read.listAtEnd, `the rows scrolled to their end: ${JSON.stringify(read)}`).toBe(true);
             if (size.height >= 560)
               expect(read.last?.bottom ?? 9_999, 'the last ferret is on screen').toBeLessThanOrEqual(
                 (read.last?.height ?? 0) + 1,
