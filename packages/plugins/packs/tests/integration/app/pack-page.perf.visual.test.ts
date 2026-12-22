@@ -36,9 +36,7 @@ async function measure(page: Page, goto: (path: string) => Promise<unknown>): Pr
   if ((await openAll.count()) > 0) await openAll.click();
   await page.waitForTimeout(800);
   console.log(`PACK-PERF open-all-render-ms ${sum((await commitsOf(page)).slice(before))}`);
-  const cards = await page.evaluate(
-    () => document.querySelectorAll('.fy-pg-card, .fy-pg-mini, .fy-pk-node, [data-pack-row]').length,
-  );
+  const cards = await page.evaluate(() => document.querySelectorAll('.fy-pg-card, .fy-pg-mini').length);
   console.log(`PACK-PERF cards-drawn ${cards}`);
   await page.evaluate(() => (window as unknown as Scened).__bump('f-tomi0'));
   const mark = (await commitsOf(page)).length;

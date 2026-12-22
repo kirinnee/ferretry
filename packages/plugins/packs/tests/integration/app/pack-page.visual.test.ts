@@ -16,18 +16,24 @@ const nothingCut = (page: Page) =>
     const clipped = [
       ...document.querySelectorAll<HTMLElement>('.fy-pg-card, .fy-pg-mini, .fy-pg-me, .fy-pg-fold'),
     ].filter(el => el.scrollWidth > el.clientWidth + 1).length;
-    // A quoted line is whole lines high: no top of a second line shows under a one-line quote.
-    const partial = [...document.querySelectorAll<HTMLElement>('.fy-pg-said')].filter(el => {
-      const line = Number.parseFloat(getComputedStyle(el).lineHeight);
-      const rest = el.clientHeight % line;
-      return rest > 1 && line - rest > 1;
-    }).length;
+    const name = (el: HTMLElement): string => `${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0] ?? ''}`;
+    // A quoted line is whole lines high: when it is cut, it is cut between lines, never through one.
+    const partial = [...document.querySelectorAll<HTMLElement>('.fy-pg-said')]
+      .filter(el => {
+        const line = Number.parseFloat(getComputedStyle(el).lineHeight);
+        return (
+          el.scrollHeight > el.clientHeight + 1 && el.clientHeight % line > 1 && line - (el.clientHeight % line) > 1
+        );
+      })
+      .map(name);
     // No text on the page is under 12 px (viewer's rule), at any width.
-    const small = [...document.querySelectorAll<HTMLElement>('.fy-pg *')].filter(
-      el =>
-        [...el.childNodes].some(n => n.nodeType === 3 && (n.textContent ?? '').trim() !== '') &&
-        Number.parseFloat(getComputedStyle(el).fontSize) < 12,
-    ).length;
+    const small = [...document.querySelectorAll<HTMLElement>('.fy-pg *')]
+      .filter(
+        el =>
+          [...el.childNodes].some(n => n.nodeType === 3 && (n.textContent ?? '').trim() !== '') &&
+          Number.parseFloat(getComputedStyle(el).fontSize) < 12,
+      )
+      .map(el => `${name(el)} ${getComputedStyle(el).fontSize}`);
     return { wide, clipped, partial, small };
   });
 /** No connector line crosses a word of the band's title. */
@@ -78,7 +84,7 @@ describe('the Pack page, built', () => {
           await page.waitForTimeout(200);
           await run.shot(page, `${shot.name}-open`, { fullPage: true });
         }
-        expect(await nothingCut(page)).toEqual({ wide: 0, clipped: 0, partial: 0, small: 0 });
+        expect(await nothingCut(page)).toEqual({ wide: 0, clipped: 0, partial: [], small: [] });
         expect(await lineClearOfTitle(page)).toBe(true);
         expect(run.errors).toEqual([]);
       }),
