@@ -131,6 +131,8 @@ describe('a hook report of another conversation, over the daemon as wired', () =
 
     expect((await w.report(ferret, NEW)).status).toBe(202);
     await w.until(async () => (await w.journal(ferret)).includes('session.conversation_followed'));
+    // The line is journalled while the lease still stands on the daemon's own pid (it moves to the pane right after): wait for the move.
+    await w.until(async () => w.lease(NEW)?.holder.pid !== process.pid);
 
     expect(await w.conversationOf(ferret)).toBe(NEW);
     expect(w.asked).toEqual([{ reported: NEW, bound: OLD }]);

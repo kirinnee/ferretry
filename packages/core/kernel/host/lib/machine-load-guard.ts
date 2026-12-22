@@ -63,15 +63,18 @@ export class MachineLoadGuard {
     const daemonMemory = pressure.daemonRssBytes >= this.limits.maxDaemonRssBytes;
     const memory = pressure.freeMemoryRatio !== undefined && pressure.freeMemoryRatio < this.limits.minFreeMemoryRatio;
     const load = pressure.loadPerCpu >= this.limits.maxLoadPerCpu;
+    const holdStarts = daemonMemory || memory || load || disk || lagMs > this.limits.holdLagMs;
+    const slowLong = this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs;
+    const shedOptional = holdStarts || slowLong;
+    const delayed = lagMs > this.limits.holdLagMs || slowLong;
     this.held = Object.freeze({
       ...diskStrain,
       ...diskNote,
       ...(memory && pressure.freeMemoryRatio !== undefined ? { memory: pressure.freeMemoryRatio } : {}),
       ...(daemonMemory ? { daemonMemoryBytes: pressure.daemonRssBytes } : {}),
+      ...(load ? { load: pressure.loadPerCpu } : {}),
+      ...(delayed ? { delayed: true as const } : {}),
     });
-    const holdStarts = daemonMemory || memory || load || disk || lagMs > this.limits.holdLagMs;
-    const shedOptional =
-      holdStarts || (this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs);
     this.current = Object.freeze({
       shedOptional,
       holdStarts,

@@ -48,6 +48,8 @@ export function EndPage({
   onRetry,
   offers = [],
   permissionsStanding,
+  optionalTools,
+  lateInstalls,
 }: {
   readonly daemon: string;
   /** Where project setup left the person (the project it registered): the way on is then "Open <project>", not a second project button. */
@@ -63,6 +65,10 @@ export function EndPage({
   readonly runtimesRead?: RuntimesRead;
   /** What the permission files say now, when the Permissions question was left unanswered (read by the flow, never assumed). */
   readonly permissionsStanding?: StandingRow | undefined;
+  /** The one line about optional tools this machine lacks (read by the flow; absent when none is missing or the read failed). */
+  readonly optionalTools?: string | undefined;
+  /** What to do for a tool that was still installing when the person went on (see `late-install.ts`). */
+  readonly lateInstalls?: string | undefined;
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();
@@ -115,6 +121,16 @@ export function EndPage({
           {PAST_CONVERSATIONS_LINE}
         </p>
         <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} />
+        {lateInstalls === undefined ? null : (
+          <p className="fy-end__note" role="status" data-flow-end-late-installs="">
+            {lateInstalls}
+          </p>
+        )}
+        {optionalTools === undefined ? null : (
+          <p className="fy-end__note" data-flow-end-optional-tools="">
+            {commandInCode(optionalTools)}
+          </p>
+        )}
         {offers.includes(GITHUB_OFFER) ? <GithubOffer daemon={daemon} /> : null}
         {action === undefined ? null : (
           <section className="fy-end__start" data-flow-end-start="" aria-label="Start with">
@@ -138,5 +154,21 @@ export function EndPage({
         )}
       </div>
     </StepPageFrame>
+  );
+}
+
+/** A sentence that names `fy onboard --check`: the command is set in code, as every other page sets a command, and never broken across lines. */
+const COMMAND = 'fy onboard --check';
+function commandInCode(text: string): ReactNode {
+  const at = text.indexOf(COMMAND);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <code className="whitespace-nowrap" data-flow-end-command="">
+        {COMMAND}
+      </code>
+      {text.slice(at + COMMAND.length)}
+    </>
   );
 }

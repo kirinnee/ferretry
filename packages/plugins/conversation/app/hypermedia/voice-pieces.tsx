@@ -12,6 +12,8 @@ interface PieceProps {
   readonly terms?: readonly ProseTerm[];
   /** Plugins of this machine may change how the prose is drawn (a finished message; see `HypermediaProseProps`). */
   readonly plugins?: PostProcessingTarget;
+  /** The text is a file's (see `HypermediaProseProps`). */
+  readonly fileKey?: string;
 }
 
 /**
@@ -33,6 +35,7 @@ export function VoicePieces({
   arriving = false,
   terms,
   plugins,
+  fileKey,
   Document,
 }: PieceProps & { readonly Document: ComponentType<PieceProps> }) {
   const pieces = useMemo(
@@ -44,6 +47,7 @@ export function VoicePieces({
     ...(className === undefined ? {} : { className }),
     ...(terms === undefined ? {} : { terms }),
     ...(plugins === undefined ? {} : { plugins }),
+    ...(fileKey === undefined ? {} : { fileKey }),
   };
   // A message with no `<voice>` is ONE Document. One that has the tag is drawn from its parsed pieces even when none holds a
   // spoken word yet (an opener alone, an empty block): the tag itself is never drawn, not even for the moment before words arrive.
