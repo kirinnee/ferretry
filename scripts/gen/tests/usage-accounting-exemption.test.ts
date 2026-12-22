@@ -30,6 +30,10 @@ test('only the named accounting composition proof reaches the public Conversatio
   expect(refusal({ ...edge, from: `${usage.dir}/tests/perf/context/cold-read.test.ts` })).toBeUndefined();
   expect(refusal({ ...edge, from: `${usage.dir}/tests/integration/time-route.test.ts` })).toBeUndefined();
   expect(refusal({ ...edge, from: `${usage.dir}/tests/perf/time/fold-60mb.test.ts` })).toBeUndefined();
+  expect(
+    refusal({ ...edge, from: `${usage.dir}/tests/integration/budget/budget-counts-real-shapes.test.ts` }),
+  ).toBeUndefined();
+  expect(refusal({ ...edge, from: `${usage.dir}/tests/integration/budget/other.test.ts` })).toBeDefined();
   expect(refusal({ ...edge, from: `${usage.dir}/tests/perf/context/other.test.ts` })).toBeDefined();
   expect(refusal({ ...edge, typeOnly: true })).toBeUndefined();
   expect(refusal({ ...edge, from: `${usage.dir}/tests/integration/other.test.ts` })).toBeDefined();
