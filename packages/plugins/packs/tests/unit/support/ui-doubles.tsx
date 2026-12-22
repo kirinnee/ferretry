@@ -1,6 +1,6 @@
 import { afterAll, mock } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
 import type { ConfigFiles } from '../../../app/lib/pack-config.ts';
 import * as realUiModule from '../../../app/ui.ts';
@@ -112,6 +112,7 @@ export const uiDoubles = {
   /** Whether the page is visible: a test flips it to prove a hidden page reads nothing. */
   useDocumentVisible: (): boolean => pageVisible.value,
   useOptionalRouter: realUiModule.useOptionalRouter,
+  useAskBeforeLeaving: realUiModule.useAskBeforeLeaving,
   requestSidePanel: (request: { daemon?: string | undefined; ferret: string; panelId: string }): void => {
     sidePanelRequests.push(request);
   },
@@ -126,8 +127,18 @@ export const uiDoubles = {
       {children}
     </button>
   ),
-  RouteLink: ({ to, children, ...rest }: Props): ReactNode => (
-    <a href={String(to)} {...rest}>
+  // As the real one: a plain primary click asks the host to navigate; a modified or non-primary click is left to the browser.
+  RouteLink: ({ to, onNavigate, onClick, children, ...rest }: Props): ReactNode => (
+    <a
+      href={String(to)}
+      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        (onNavigate as ((to: string) => void) | undefined)?.(String(to));
+        (onClick as ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined)?.(event);
+      }}
+      {...rest}
+    >
       {children}
     </a>
   ),

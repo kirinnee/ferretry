@@ -1236,6 +1236,7 @@
       "version": "5.0.0",
       "dependencies": {
         "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/core-vault": "workspace:*",
@@ -1250,7 +1251,6 @@
         "zod": "4.4.3",
       },
       "devDependencies": {
-        "@ferretry/core-asks": "workspace:*",
         "@ferretry/core-mailbox": "workspace:*",
         "@happy-dom/global-registrator": "^20.11.1",
         "@types/react": "^19.0.0",
@@ -1316,6 +1316,7 @@
         "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/plugin-tidy": "workspace:*",
+        "@ferretry/plugin-usage": "workspace:*",
         "@ferretry/plugin-voice": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",

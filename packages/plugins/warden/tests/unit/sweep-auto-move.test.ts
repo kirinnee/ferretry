@@ -10,7 +10,15 @@ import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
 import { at, enabled, harness, NOW, session } from './sweep-harness.ts';
 
 const moving = (changes: Partial<WardenConfig['autoMove']> = {}): WardenConfig =>
-  enabled({ autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, ...changes } });
+  enabled({
+    autoMove: {
+      ...DEFAULT_WARDEN_CONFIG.autoMove,
+      // The dormant relocate path is still proved: it needs the trigger a default no longer offers.
+      when: ['rate_limited', 'budget_exceeded', 'login_ended'],
+      enabled: true,
+      ...changes,
+    },
+  });
 
 /** Moving by rule switched off (it is ON by default), so a test about a VERDICT's move sees only the verdict's. */
 const verdictsOnly = (): WardenConfig => moving({ enabled: false });

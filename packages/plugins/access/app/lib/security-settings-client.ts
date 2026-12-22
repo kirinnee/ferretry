@@ -13,6 +13,8 @@ import {
   SECURITY_SETTING_BOUNDS,
   SECURITY_WIDEN_REFUSED_CODE,
   type SecuritySettingField,
+  SETTING_MOVED_CODE,
+  SETTING_MOVED_SENTENCE,
   type SecuritySettingsPatch,
   type SecuritySettingsView,
   SecuritySettingsViewSchema,
@@ -197,6 +199,7 @@ export function parseSettingDraft(field: NumericSecuritySetting, draft: string):
 export function securityFailureSentence(reason: unknown, widenCommand: string, change: RefusedChange): string {
   if (reason instanceof FyHttpError) {
     if (reason.code === SECURITY_WIDEN_REFUSED_CODE) return widenAtMachineSentence(widenCommand, change);
+    if (reason.code === SETTING_MOVED_CODE) return SETTING_MOVED_SENTENCE;
     if (reason.code === STEP_UP_REQUIRED_CODE)
       return 'This change needs your passkey, and it was not confirmed. Nothing was changed.';
     if (reason.status === 503)

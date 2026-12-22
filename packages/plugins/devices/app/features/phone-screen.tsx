@@ -2,15 +2,15 @@
  * ONE PHONE'S TAB: the phone centred at its own shape, the controls in a row above it, the machine's name under the title.
  *
  * Touch, swipes and keys go up the daemon's stream only while a person holds the phone ("Take over"): until then the screen
- * is a window, not a remote. Android shows Back / Home / Recents / Rotate, an iPhone or iPad Home / Rotate / Shake, a Watch
- * its Crown and side button (`controlsFor`). On a phone-sized screen the row folds into one ⋯ menu.
+ * is a window, not a remote. Android shows Back / Home / Recents / Rotate, an iPhone or iPad Home / Side / Rotate / Shake, a Watch
+ * its Crown and side button (`controlsFor`); a button its driver cannot press is greyed with the reason (the remotes contract names what each kind can do). On a phone-sized screen the row folds into one ⋯ menu.
  */
 import { Badge, Button, Spinner } from '@ferretry/app/ui';
 import { MoreVertical } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
 import type { PhoneView } from '../../contract/index.ts';
 import { usePhoneStream } from '../hooks/use-phone-stream.ts';
-import { controlsFor, KIND_WORDS, keyInput, phonePoint, touchInput } from '../lib/phone-model.ts';
+import { controlsFor, KIND_WORDS, keyInput, type PhoneControl, phonePoint, touchInput } from '../lib/phone-model.ts';
 import { TouchSlots } from '../lib/touch-slots.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { PhoneKey } from '@ferretry/plugin-remotes/contract';
@@ -75,6 +75,7 @@ export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: P
     setMenu(false);
   };
   const row = controlsFor(phone.kind);
+  const greyed = row.filter(control => control.reason !== undefined);
   const takeover = held ? (
     <Button type="button" variant="primary" onClick={onHandBack} data-phone-hand-back="">
       Hand back
@@ -115,15 +116,7 @@ export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: P
       >
         <div className="flex min-w-0 flex-1 gap-1 max-sm:hidden">
           {row.map(control => (
-            <Button
-              key={control.key}
-              type="button"
-              variant="ghost"
-              disabled={!driving}
-              onClick={() => press(control.key)}
-            >
-              {control.label}
-            </Button>
+            <ControlButton key={control.key} control={control} driving={driving} onPress={press} />
           ))}
         </div>
         <div className="flex-1 sm:hidden" />
@@ -139,21 +132,25 @@ export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: P
           {menu ? (
             <div className="kt-popover absolute right-0 top-full z-50 mt-1 flex flex-col gap-1 p-2" data-phone-menu="">
               {row.map(control => (
-                <Button
-                  key={control.key}
-                  type="button"
-                  variant="ghost"
-                  disabled={!driving}
-                  onClick={() => press(control.key)}
-                >
-                  {control.label}
-                </Button>
+                <ControlButton key={control.key} control={control} driving={driving} onPress={press} />
               ))}
             </div>
           ) : null}
         </div>
         {takeover}
       </div>
+      {greyed.length === 0 ? null : (
+        <details className="px-panel pb-2 text-meta text-muted" data-phone-grey="">
+          <summary className="cursor-pointer">Why are some buttons grey?</summary>
+          <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+            {greyed.map(control => (
+              <li key={control.key}>
+                <strong className="font-medium">{control.label}:</strong> {control.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <div className="flex min-h-0 flex-1 items-center justify-center p-panel">
         {stream.picture === undefined ? (
           <PhoneWaiting state={stream.state} onRetry={stream.retry} />
@@ -167,7 +164,6 @@ export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: P
               height: '100%',
               touchAction: 'none',
             }}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: the glass takes the keyboard while a person holds the phone
             tabIndex={driving ? 0 : -1}
             role="application"
             aria-label={`${phone.name} screen${driving ? ', you are driving' : ''}`}
@@ -221,5 +217,32 @@ function PhoneWaiting({
         Try again
       </Button>
     </div>
+  );
+}
+
+/** One button of the row: pressed only while a person drives, and greyed with its reason when this kind of phone cannot do it. */
+function ControlButton({
+  control,
+  driving,
+  onPress,
+}: {
+  readonly control: PhoneControl;
+  readonly driving: boolean;
+  readonly onPress: (key: PhoneKey) => void;
+}) {
+  const unavailable = control.reason !== undefined;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      disabled={!driving || unavailable}
+      title={control.reason}
+      aria-label={unavailable ? `${control.label} (not available: ${control.reason})` : undefined}
+      data-phone-key={control.key}
+      data-unavailable={unavailable ? '' : undefined}
+      onClick={() => onPress(control.key)}
+    >
+      {control.label}
+    </Button>
   );
 }

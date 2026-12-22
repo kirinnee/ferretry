@@ -11,7 +11,10 @@ afterAll(cleanupTempDirectories);
 const yes = answering(async () => true);
 
 test('only the first walk of a long purge inspects the whole tree; every reopened walk continues it', async () => {
-  const f = await fixture();
+  // The chunk's length is read from the monotonic clock, so the test owns that clock: every delete takes one tick and the
+  // purge slices itself the same way on a busy disk as on a quiet one.
+  let elapsed = 0;
+  const f = await fixture({ elapsedMs: () => elapsed });
   await mkdir(path.join(f.target, 'node_modules'));
   for (let at = 0; at < 600; at++) await Bun.write(path.join(f.target, 'node_modules', `m${at}`), 'x');
   await f.trash();
@@ -19,9 +22,20 @@ test('only the first walk of a long purge inspects the whole tree; every reopene
   const held = quarantinePath(f.row()),
     remove = f.io.fileSystem.removeTree,
     resumed: (true | undefined)[] = [];
-  f.io.fileSystem.removeTree = async (...args) => {
-    if (args[0] === held) resumed.push(args[3]);
-    return await remove(...args);
+  f.io.fileSystem.removeTree = async (target, expected, veto, resumedWalk, permit, receipt) => {
+    if (target !== held) return await remove(target, expected, veto, resumedWalk, permit, receipt);
+    resumed.push(resumedWalk);
+    return await remove(
+      target,
+      expected,
+      async relative => {
+        elapsed += 1;
+        await veto?.(relative);
+      },
+      resumedWalk,
+      permit,
+      receipt,
+    );
   };
   await f.built.trash!.purge(yes);
   expect(f.row().removedAt).toBeDefined();

@@ -152,6 +152,11 @@ export class RestartService {
     return Date.parse(this.ports.now());
   }
 
+  /** Only the waiting restarts, from the queue held in memory: no ferret is read (unlike {@link status}, which asks each one if it is outdated). */
+  async waiting(): Promise<readonly RestartQueueEntry[]> {
+    return [...(await this.#entries())];
+  }
+
   /** Every outdated running ferret and every waiting restart. */
   async status(): Promise<RestartStatus> {
     const subjects = await this.ports.subjects();

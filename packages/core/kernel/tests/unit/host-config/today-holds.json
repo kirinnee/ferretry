@@ -117,10 +117,6 @@
   },
   {
     "today": "warden",
-    "words": "the Warden now also moves a ferret whose login passed its hard spend budget"
-  },
-  {
-    "today": "warden",
     "words": "the Warden may now move a ferret that hit a limit to another login on its own"
   },
   {
