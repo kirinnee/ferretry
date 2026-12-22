@@ -66,6 +66,7 @@ const ConfigFilePutResultSchema = z.looseObject({
 export type ConfigFilePutResult = z.infer<typeof ConfigFilePutResultSchema>;
 
 const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
+const ConfigDiscardResultSchema = z.looseObject({ path: NonEmpty, discarded: z.boolean() });
 
 /** The body of a `422 config_invalid` refusal: its sentence and the located issues. */
 const ConfigInvalidBodySchema = z.looseObject({ error: NonEmpty, issues: z.array(ConfigIssueSchema) });
@@ -112,6 +113,28 @@ export async function confirmHeld(
       await client.call('POST /v1/config/confirm', { body: { path: pending.path, etag: pending.etag } }),
     );
     return result.confirmed ? null : STALE_CONFIRM;
+  } catch (cause) {
+    return reasonOf(cause);
+  }
+}
+
+/** What a refusal says when the change it named is no longer the one waiting. */
+const STALE_DISCARD =
+  'That change is no longer the one waiting — the file changed since. It was read again; review it before deciding.';
+
+/**
+ * Drops one held edit (the file goes back to the version in effect) and says what happened, never throwing: `null` is
+ * "dropped", a sentence is why it was not. It only tightens, so the daemon asks for no passkey of its own.
+ */
+export async function discardHeld(
+  client: KernelClient,
+  pending: Pick<ConfigPending, 'path' | 'etag'>,
+): Promise<string | null> {
+  try {
+    const result = ConfigDiscardResultSchema.parse(
+      await client.call('POST /v1/config/discard', { body: { path: pending.path, etag: pending.etag } }),
+    );
+    return result.discarded ? null : STALE_DISCARD;
   } catch (cause) {
     return reasonOf(cause);
   }
