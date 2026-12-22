@@ -465,15 +465,14 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     // before the first is in the second too, so it can never be in neither (the reverse order drops its row).
     const listed = await this.parts.candidates.listCandidates();
     const archived = this.parts.candidates.archived === undefined ? [] : this.parts.candidates.archived();
+    // ONE reading of the clock for the whole pass: the miss times of the archived reads and the refusal waits of the folds are
+    // then measured from the same instant, so passes exactly a retry apart never count a try that was held back.
+    let passMs: number | undefined;
+    const passNowMs = (): number => (passMs ??= Date.parse(this.parts.clock.now()));
     const brought =
       archived === undefined
         ? { found: [], left: 0 }
-        : await this.archivedCandidates(
-            archived,
-            stored,
-            new Set(listed.map(each => each.id)),
-            Date.parse(this.parts.clock.now()),
-          );
+        : await this.archivedCandidates(archived, stored, new Set(listed.map(each => each.id)), passNowMs());
     const candidates = [...listed, ...brought.found];
     const gateRefusals: Partial<Record<AnalyticsIngestRefusal, number>> = {};
     const admitted: AdmittedCandidate[] = [];
@@ -532,7 +531,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       return !(marker?.signature === entry.signature && marker.hasUsage);
     });
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
-    const nowMs = stale.length === 0 ? 0 : Date.parse(this.parts.clock.now());
+    const nowMs = stale.length === 0 ? 0 : passNowMs();
     const pending = stale.filter(entry => {
       const marker = stored.get(entry.session.id);
       const refused = this.refusals.get(entry.session.id);

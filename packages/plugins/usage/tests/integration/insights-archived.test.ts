@@ -6,6 +6,7 @@ import { FakeHarness, FakeRunner } from '@ferretry/core-ferrets/contract/testing
 import {
   ArchiveKeeps,
   FerretFiles,
+  FerretsPort,
   type ArchiveKeepSource,
   Harnesses,
   Runners,
@@ -155,5 +156,14 @@ describe('Insights keep an archived ferret', () => {
 
     expect(await rows(again, id)).toBe(1);
     await again.stop();
+  });
+
+  test('its launch history is still readable: an archived ferret is not "history could not be read"', async () => {
+    const h = await world();
+    const id = await archivedLater(h, 'aniya', false);
+    // Usage's port is the one Insights and the Context reader ask; `undefined` would mark every figure of the ferret "at least".
+    const timeline = await h.provided(FerretsPort, 'usage').loginTimeline?.(id);
+    expect(timeline).toMatchObject({ transcripts: 1 });
+    await h.stop();
   });
 });

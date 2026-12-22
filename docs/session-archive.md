@@ -139,7 +139,8 @@ Three facts were derived from the live list, and would have changed silently whe
   proven row (nothing came back, the gate refused it, or its transcript was refused) is asked again after 15 minutes, as a live
   session's is, with only what is left of the 48 after the never-read ones; after three such reads in a row it waits a day. Rows are keyed by session id, so a session brought back is
   never counted twice. A **revive** is not a deletion of history: while it runs it is no ended session, so its row is dropped as
-  before, and the next pass writes it again when it ends for real.
+  before, and the next pass writes it again when it ends for real. A row stored with "no price" for its model stays so: a stored,
+  proven row is never read again, so a price added later than the archive does not reach it.
 - **Session credentials** do not resolve for an archived session, because an archived ferret is a STOPPED one and a
   stopped ferret's token authenticates nobody (`bearers:ferret`). The archive itself cuts nothing: the token directory
   is not touched, and a resume issues the ferret a fresh credential.

@@ -1016,10 +1016,17 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return config.success && state.success ? ingestEvidence(config.data, state.data) : undefined;
   };
 
-  /** The sign-in a ferret spent over time, from its record's launch evidence; `undefined` when the ferret is not in memory. */
+  /**
+   * The sign-in a ferret spent over time, from its record's launch evidence. An archived ferret left memory, not the disk: its
+   * record is read by id (a read never revives it), so its figures are not marked "launch history could not be read". `undefined`
+   * for a ferret that is neither in memory nor archived, or whose record cannot be read.
+   */
   const loginTimelineOf = async (ferret: FerretId): Promise<FerretLoginTimeline | undefined> => {
     const record = registry.get(ferret);
-    return record === undefined ? undefined : loginTimeline(record);
+    if (record !== undefined) return loginTimeline(record);
+    if (!registry.lineage.isArchived(ferret) || registry.lineage.isPurged(ferret)) return undefined;
+    const read = await readFerretDocuments(kernel.state, ferret);
+    return read.kind === 'read' ? loginTimeline(read.documents.record) : undefined;
   };
 
   /** The ferret an id or a name addresses; a name two ferrets hold on one footing addresses none. */
