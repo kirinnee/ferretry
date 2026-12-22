@@ -304,6 +304,33 @@ describe('signal done tells `ferret.done` once per launch', () => {
     }
   });
 
+  test.each([
+    ['straight after', false, false],
+    ['after a restart of the daemon', true, false],
+    ['sent at the same time', false, true],
+  ])('an automode help that failed the launch is never certified by a done %s', async (_when, restart, together) => {
+    const { heard, plugin } = doneListener();
+    let h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    try {
+      const id = await started(h, { mode: 'auto', prompt: 'do the work' });
+      const help = { kind: 'help', message: 'which database?' };
+      const done = { kind: 'done', message: 'late completion' };
+      if (together) await Promise.all([say(h, id, help, id), say(h, id, done, id)]);
+      else {
+        await say(h, id, help, id);
+        if (restart) h = await h.restart();
+        expect((await say(h, id, done, id)).status).toBe(200);
+      }
+      await settle();
+      expect((await summary(h, id)).finishedAt).toBeUndefined();
+      expect((await summary(h, id)).cause).toEqual({ kind: 'stopped' });
+      expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(0);
+      expect(heard).toEqual([]);
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('two concurrent deliveries are one event', async () => {
     const { heard, plugin } = doneListener();
     const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });

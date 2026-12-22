@@ -143,12 +143,18 @@ export interface SignalArtifacts {
   raiseQuestion(id: SessionId, message: string): Promise<void>;
 }
 
+/** The end cause a signal stamps on the pane it stops: `completed` is the ferret's own done, nothing else. */
+export type SignalEnd = 'completed' | 'stopped';
+
 /** The terminal side of a signal. Every address goes through the daemon's own isolated tmux socket. */
 export interface SignalTerminal {
   /** Captures the final frame before the pane is closed, so the last screen survives it. */
   snapshot(id: SessionId): Promise<void>;
-  /** Stops the pane this daemon created for this session, and nothing else. */
-  stop(id: SessionId, reason: string): Promise<void>;
+  /**
+   * Stops the pane this daemon created for this session, and nothing else. The CALLER names how it ended: only a
+   * `done` ends it `completed`; a failure by `help` is a `stopped` end, so a late done can never certify it.
+   */
+  stop(id: SessionId, reason: string, end: SignalEnd): Promise<void>;
 }
 
 /** A signal the daemon declined to act on. Distinct from one that was acted on and failed. */

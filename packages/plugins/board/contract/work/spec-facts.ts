@@ -61,7 +61,17 @@ const STEP_LINE = /^( {0,3})([0-9]{1,9}[.)])([ \t]+)(\S.*?)[ \t]*$/u;
 /** How far a code block is indented past the words of the step it sits in (Markdown: four columns). */
 const CODE_INDENT = 4;
 /** A step's labelled line: `Undo: words` or `Check: words`, with an optional list marker (`- Undo: ...`). The label is case-insensitive. */
-const STEP_LABEL = /^[ \t]*(?:[-*+][ \t]+)?(undo|check)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
+const STEP_LABEL = /^([ \t]*)(?:([-*+])([ \t]+))?(undo|check)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
+/** Step words that open a block of their own (a fence, a heading, a nested list): what follows them is no step's Undo line. */
+const OPENS_BLOCK = /^(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|$)|[-*+][ \t]|[0-9]{1,9}[.)][ \t])/u;
+
+/** The columns a list marker's padding spans, measured from the marker's own end (a tab advances to the next four-column stop). */
+const paddingAfter = (markerEnd: number, padding: string): number =>
+  indentOf(' '.repeat(markerEnd) + padding) - markerEnd;
+
+/** The expanded padding after a label's own list marker (`- Undo:`), measured from the marker's real column; none without a marker. */
+const labelPaddingOf = (label: RegExpExecArray): number =>
+  label[2] === undefined ? 0 : paddingAfter(indentOf(label[1] ?? '') + 1, label[3] ?? '');
 
 interface StepRead {
   /** The column the step's own words start in: a line after a blank line belongs to the step only from here. */
@@ -77,8 +87,8 @@ interface StepRead {
  *
  * The form follows MARKDOWN BLOCKS, so what the owner reads is what is read: the steps are a real top-level ordered list (an
  * indented code block, four or more spaces outside a list item, is no step), the `Steps` heading appears ONCE (a second `## Steps`
- * holds a step apart from its `Undo:`), and a labelled line after a blank line still sits inside its step (indented under its
- * words, not four more: that is a code block). Anything else is unreadable.
+ * holds a step apart from its `Undo:`), and a labelled line still sits inside its step (indented under its
+ * words, not four more: that is a code block, and a label's own list marker padded past four columns is one too). Anything else is unreadable.
  *
  * A step is REVERSIBLE only in the strict form (`act-form.ts`): a numbered line, then its own `Undo: <instruction>` line (one
  * only; a real instruction, not a placeholder) and optionally one `Check:` line; nothing in its words says "no undo" or "cannot
@@ -91,18 +101,12 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
   if (lines === undefined) return [{ undo: false }];
   const steps: StepRead[] = [];
   let unreadable = specSectionCount(markdown, 'Steps') !== 1;
-  let afterBlank = false;
   for (const line of lines) {
     if (line.fenced || line.delimiter) {
       unreadable = true;
       continue;
     }
-    if (line.text.trim() === '') {
-      afterBlank = true;
-      continue;
-    }
-    const blankBefore = afterBlank;
-    afterBlank = false;
+    if (line.text.trim() === '') continue;
     if (line.text !== line.source) {
       unreadable = true;
       continue;
@@ -113,21 +117,20 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
     if (step !== null) {
       const marker = (step[1] ?? '').length + (step[2] ?? '').length;
       // Padding tabs advance from the marker's column, not from column zero (CommonMark's four-column stops).
-      const padding = indentOf(' '.repeat(marker) + (step[3] ?? '')) - marker;
-      // More than four expanded padding columns makes the item's words an indented code block.
-      // Nothing in that item, including a following Undo label, can certify a reversible step.
-      if (padding > CODE_INDENT) unreadable = true;
+      const padding = paddingAfter(marker, step[3] ?? '');
+      // More than four expanded padding columns makes the item's words an indented code block, and words that open a fence,
+      // a heading or a nested list are not the step's own text. Nothing in that item, including a following Undo label,
+      // can certify a reversible step.
+      if (padding > CODE_INDENT || OPENS_BLOCK.test(step[4] ?? '')) unreadable = true;
       const content = marker + padding;
       steps.push({ content, lines: [line.text], undos: [], checks: 0 });
     } else if (current === undefined || label === null) unreadable = true;
-    else if (
-      blankBefore &&
-      (indentOf(line.text) < current.content || indentOf(line.text) >= current.content + CODE_INDENT)
-    )
+    else if (indentOf(line.text) < current.content || indentOf(line.text) >= current.content + CODE_INDENT)
       unreadable = true;
+    else if (labelPaddingOf(label) > CODE_INDENT) unreadable = true;
     else {
       current.lines.push(line.text);
-      if ((label[1] ?? '').toLowerCase() === 'undo') current.undos.push(clauseWords(label[2]));
+      if ((label[4] ?? '').toLowerCase() === 'undo') current.undos.push(clauseWords(label[5]));
       else current.checks += 1;
     }
   }

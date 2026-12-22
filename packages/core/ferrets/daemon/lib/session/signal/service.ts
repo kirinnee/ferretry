@@ -180,7 +180,7 @@ export class SessionSignalService {
     await this.ports.artifacts.writeSummary(target.id, message);
     await this.ports.artifacts.markDone(target.id, target.turn);
     await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'completion');
+    await this.ports.terminal.stop(target.id, 'completion', 'completed');
     // The owner may have stopped it after the first read. Ferrets preserves that independent end cause.
     const stopped = await this.require(target.id);
     if (PROTECTED_SIGNAL_STATUSES.has(stopped.status) && stopped.endCause !== 'completed') return stopped;
@@ -209,7 +209,7 @@ export class SessionSignalService {
         promptReady: true,
       });
     await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'automode help protocol violation');
+    await this.ports.terminal.stop(target.id, 'automode help protocol violation', 'stopped');
     return await this.ports.repository.transition(target.id, {
       event: 'session.protocol_violation',
       status: 'failed',

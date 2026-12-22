@@ -12,6 +12,7 @@ import type {
   DeclaredWork,
   SignalArtifacts,
   SignalRepository,
+  SignalEnd,
   SignalTarget,
   SignalTerminal,
   SignalTransition,
@@ -47,8 +48,8 @@ export interface FerretSignalHost {
   writeSummary(ferret: FerretId, text: string): Promise<void>;
   /** One event on the ferret's `history.jsonl`. */
   history(ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>): Promise<void>;
-  /** Ends the ferret's process (`stopped`); it can resume. */
-  stop(ferret: FerretId, reason: string): Promise<void>;
+  /** Ends the ferret's process (`stopped`); it can resume. `end` is the cause the end is recorded with. */
+  stop(ferret: FerretId, reason: string, end: SignalEnd): Promise<void>;
 }
 
 const asFerret = (id: SessionId): FerretId => id as unknown as FerretId;
@@ -167,7 +168,7 @@ export class FerretSignalTerminal implements SignalTerminal {
 
   async snapshot(): Promise<void> {}
 
-  async stop(id: SessionId, reason: string): Promise<void> {
-    await this.host.stop(asFerret(id), reason);
+  async stop(id: SessionId, reason: string, end: SignalEnd): Promise<void> {
+    await this.host.stop(asFerret(id), reason, end);
   }
 }

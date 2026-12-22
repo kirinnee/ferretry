@@ -202,37 +202,28 @@ describe('SpecService.write', () => {
     should(none.approval.approver).equal('none');
   });
 
-  it('should approve a reversible loose-list act with equivalent tab and space marker padding', async () => {
-    const record = triage({ kind: 'act' });
-    for (const padding of ['\t', '  ']) {
-      const world = workWorld([atSpec(record, { askedBy: 'agent' })], {
-        topics: { A7: { autonomy: 'own', pinned: [] } },
-      });
-      const answer = await world.spec.write(
-        F1,
-        {
-          markdown: spec(record, { Steps: `1.${padding}Move the marker.\n\n       Undo: Move the marker back.` }),
-        },
-        LEAD,
-      );
-      should(answer.approval.state).equal('approved');
-      should(answer.approval.approver).equal('none');
-    }
-  });
-
-  it('should ask the owner when two marker tabs put the step and its Undo in a code block', async () => {
+  // Each Steps text is read by Board's own Markdown parser as a code block (or as no step's own line) in the "ask" rows.
+  it.each([
+    ['a plain step with its Undo line', '1. Move the marker.\n   Undo: Move the marker back.', 'approved'],
+    ['a nested "- Undo:" line', '1. Move the marker.\n   - Undo: Move the marker back.', 'approved'],
+    ['a loose step with a single marker tab', '1.\tMove the marker.\n\n       Undo: Move the marker back.', 'approved'],
+    ['a loose step with two marker spaces', '1.  Move the marker.\n\n       Undo: Move the marker back.', 'approved'],
+    ['two marker tabs', '1.\t\tMove the marker.\n\n        Undo: Move the marker back.', 'asks'],
+    ['a fence opened on the step line', '1. ```\n   Undo: Move the marker back.', 'asks'],
+    ['a tilde fence with words on the step line', '1. ~~~ Move it\n   Undo: Move the marker back.', 'asks'],
+    ['a nested bullet with wide padding', '1. Move the marker.\n   -      Undo: Move the marker back.', 'asks'],
+    ['a nested bullet with two tabs', '1. Move the marker.\n   -\t\tUndo: Move the marker back.', 'asks'],
+    ['a heading as the step, no blank line', '1. # Move the marker\n        Undo: Move the marker back.', 'asks'],
+  ] as const)('should read %s', async (_shape, steps, answered) => {
     const record = triage({ kind: 'act' });
     const world = workWorld([atSpec(record, { askedBy: 'agent' })], {
       topics: { A7: { autonomy: 'own', pinned: [] } },
     });
-    const answer = await world.spec.write(
-      F1,
-      { markdown: spec(record, { Steps: '1.\t\tMove the marker.\n\n        Undo: Move the marker back.' }) },
-      LEAD,
-    );
-    should(answer.approval.state).equal('waiting-owner');
-    should(answer.approval.approver).equal('owner');
-    should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['step-without-undo']);
+    const answer = await world.spec.write(F1, { markdown: spec(record, { Steps: steps }) }, LEAD);
+    should(answer.approval.approver).equal(answered === 'approved' ? 'none' : 'owner');
+    should(answer.approval.state).equal(answered === 'approved' ? 'approved' : 'waiting-owner');
+    const codes = answer.approval.reasons.map(reason => reason.code);
+    should(codes.includes('step-without-undo')).equal(answered === 'asks');
   });
 
   it('should send an act step with no undo clause to the owner on a topic left to run on its own', async () => {
