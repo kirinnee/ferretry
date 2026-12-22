@@ -288,23 +288,11 @@ describe('a ferret launch carries its login’s environment', () => {
 
     await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
 
-    // Real git reads the FINAL environment the launch handed the Vault.
-    const final = f.asked[0] ?? {};
-    const git = (name: string): string => {
-      const run = Bun.spawnSync(['git', 'config', '--get', name], {
-        env: {
-          PATH: process.env.PATH ?? '',
-          HOME: '/nonexistent-fy-home',
-          GIT_CONFIG_NOSYSTEM: '1',
-          GIT_CONFIG_GLOBAL: '/dev/null',
-          GIT_CONFIG_PARAMETERS: final.GIT_CONFIG_PARAMETERS ?? '',
-        },
-      });
-      return new TextDecoder().decode(run.stdout).trim();
-    };
-    expect(git('commit.gpgsign')).toBe('false');
-    expect(git('tag.gpgsign')).toBe('false');
-    expect(git('http.proxy')).toBe('http://login.example.test');
+    // The login's entries come first and the part's are appended: git applies them last-to-win, in order. That git really
+    // reads this string so is proved over a real git in tests/integration/daemon/ferrets/git-config-parameters.test.ts.
+    expect(f.asked[0]?.GIT_CONFIG_PARAMETERS).toBe(
+      `'commit.gpgsign'='true' 'tag.gpgsign'='true' 'http.proxy'='http://login.example.test' 'commit.gpgsign'='false' 'tag.gpgsign'='false'`,
+    );
   });
 
   test('a pane-env GIT_CONFIG_PARAMETERS with no login value is just the part’s', async () => {

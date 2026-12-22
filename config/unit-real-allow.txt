@@ -37,8 +37,6 @@ wait	packages/core/asks/tests/unit/daemon/topics/round2.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round3.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round4.test.ts
 wait	packages/core/asks/tests/unit/daemon/topics/round5.test.ts
-process	packages/core/ferrets/tests/unit/daemon/ferrets/launch-login-env.test.ts
-process	packages/core/ferrets/tests/unit/daemon/session/filesystem/redacted-diff.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
 wait	packages/core/kernel/tests/unit/app/plugins/plugins-settings.test.tsx
 process	packages/core/kernel/tests/unit/contract/test-build-skips-passkey.test.ts
