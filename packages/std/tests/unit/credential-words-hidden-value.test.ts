@@ -45,6 +45,48 @@ describe('what the option reaches', () => {
   });
 });
 
+describe('the name rule a display reads', () => {
+  it('hides a value under a name that ends in a credential word', () => {
+    for (const name of ['DBPASSWORD', 'SIGNING_KEY', 'AZURE_OPENAI_KEY', 'apiTokens'])
+      expect(hiddenValue(name, '84719302')).toBe(true);
+  });
+  it('hides a value under a plain name when it is a private key header', () => {
+    expect(hiddenValue('NOTE', '-----BEGIN PRIVATE KEY-----')).toBe(true);
+    expect(hiddenValue('NOTE', '-----BEGIN RSA PRIVATE KEY-----')).toBe(true);
+  });
+  it('leaves a short plain value under a plain name readable', () => {
+    expect(hiddenValue('MODE', '84719302')).toBe(false);
+  });
+});
+
+describe('what each reading leaves readable', () => {
+  const KEBAB = '--dangerously-bypass-approvals-and-sandbox';
+  const PACKAGE = '@scope/server-sequential-thinking-extended-edition';
+  const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nodejs-22/bin/node';
+  it('hide leaves nothing readable', () => {
+    for (const text of [HASH40, UUID, KEBAB, PACKAGE]) expect(hiddenValue('x', text, 'hide')).toBe(true);
+  });
+  it('show leaves only a bare hex id readable', () => {
+    expect(hiddenValue('x', HASH64, 'show')).toBe(false);
+    for (const text of [UUID, KEBAB]) expect(hiddenValue('x', text, 'show')).toBe(true);
+  });
+  it('settings leaves a kebab word readable, and still hides a hex id, a UUID and a key-like run', () => {
+    expect(hiddenValue('x', KEBAB, 'settings')).toBe(false);
+    expect(hiddenValue('x', 'allow-dangerously-skip-permissions', 'settings')).toBe(false);
+    for (const text of [HASH40, UUID, KEYLIKE]) expect(hiddenValue('x', text, 'settings')).toBe(true);
+  });
+  it('words leaves a hex id, a UUID, a kebab word, a package and a store path readable, and still hides a key-like run', () => {
+    for (const text of [HASH40, UUID, KEBAB, PACKAGE, STORE, `https://example.com/commit/${HASH40}`])
+      expect(hiddenValue('x', text, 'words')).toBe(false);
+    for (const text of [
+      KEYLIKE,
+      `https://example.com/${KEYLIKE}`,
+      '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-' + KEYLIKE,
+    ])
+      expect(hiddenValue('x', text, 'words')).toBe(true);
+  });
+});
+
 describe('the unnamed ranges', () => {
   it('leave out only an exact 40 or 64 hex run when ids are shown', () => {
     expect(unnamedRanges(HASH40, 'show')).toEqual([]);

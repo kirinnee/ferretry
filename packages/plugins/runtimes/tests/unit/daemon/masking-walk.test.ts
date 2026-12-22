@@ -1,8 +1,15 @@
 /**
- * THE WALK: one planted fake value is pushed through every place that shows settings text, and each place must hide it.
- * Every place is registered below BY NAME and BY FILE. A second test scans the production sources for every file that
- * asks the one masking rule and fails when a file is not registered, so a new place without the rule (or a registered place
- * that stopped asking it) turns this file red. Contrast values (a model name, a path, a hash, a plain id) stay readable.
+ * THE WALK: one planted fake value is pushed through every registered place that shows settings text, one planted value
+ * per FIELD (a command, the arguments, a url, the flags each get their own), and each place must hide it.
+ *
+ * What turns this file red, exactly:
+ *  1. a registered place that shows the planted value;
+ *  2. a production file ANYWHERE under packages/ that asks the one rule (`hiddenValue`, `valueSaid`, `shownWords`, `shownLine`,
+ *     `writtenWithheld`, `commandWithheld`) and is not registered here;
+ *  3. a production file that reaches for a piece of the old rule (`looksSecret`, `unnamedSecretRanges`, `findRawSecrets`, ...)
+ *     and is not in the ledger below with its reason: a new place must say why it needs its own rule.
+ * What it does NOT catch: a new file or a new row that shows a value and asks no rule at all, and a new row in a registered
+ * file whose field is not planted here. Contrast values (a model name, a path, a hash, a plain id) stay readable.
  *
  * Fake values only. The rule itself is `hiddenValue` in `@ferretry/std/credential-words`.
  */
@@ -144,25 +151,25 @@ const PLACES: readonly Place[] = [
       );
     },
   },
-  {
-    file: `${SERVICE}/catalog.ts`,
-    name: 'the component detail: arguments, command and url',
-    kinds: ['run'],
-    shown: ({ value }) => {
-      const parsed = model({
-        mcp: {
-          args: { command: `srv --note ${value}`, args: ['-y', value] },
-          link: { url: `https://example.com/${value}` },
-        },
-      });
-      return JSON.stringify(
-        componentCatalog(parsed, FACTS)
-          .kinds.flatMap(group => group.components)
-          .filter(component => component.reference.startsWith('mcp/'))
-          .map(component => component.detail),
-      );
-    },
-  },
+  ...(
+    [
+      ['command', (value: string) => ({ command: `srv --note ${value}` })],
+      ['arguments', (value: string) => ({ command: 'srv', args: ['-y', value] })],
+      ['url', (value: string) => ({ url: `https://example.com/${value}` })],
+    ] as const
+  ).map(
+    ([field, server]): Place => ({
+      file: `${SERVICE}/catalog.ts`,
+      name: `the component detail: ${field}`,
+      kinds: ['run'],
+      shown: ({ value }) =>
+        JSON.stringify(
+          componentCatalog(model({ mcp: { srv: server(value) } }), FACTS)
+            .kinds.flatMap(group => group.components)
+            .find(component => component.reference === 'mcp/srv')?.detail,
+        ),
+    }),
+  ),
   {
     file: `${SERVICE}/catalog.ts`,
     name: 'the component detail: launch flags',
@@ -200,20 +207,27 @@ const PLACES: readonly Place[] = [
   },
   {
     file: `${SERVICE}/resolved-view.ts`,
-    name: 'the Resolved view: flags and the MCP line',
+    name: 'the Resolved view: flags',
     kinds: ['run'],
     shown: ({ value }) =>
-      resolvedText(
-        {
-          settings: { base: { harness: 'claude', file: 'base.json', flags: ['--note', value] } },
-          mcp: {
-            args: { command: `srv --note ${value}`, args: [value] },
-            link: { url: `https://example.com/${value}` },
-          },
-        },
-        ['settings/base', 'mcp/args', 'mcp/link'],
-      ),
+      resolvedText({ settings: { base: { harness: 'claude', file: 'base.json', flags: ['--note', value] } } }, [
+        'settings/base',
+      ]),
   },
+  ...(
+    [
+      ['command', (value: string) => ({ command: `srv --note ${value}` })],
+      ['arguments', (value: string) => ({ command: 'srv', args: [value] })],
+      ['url', (value: string) => ({ url: `https://example.com/${value}` })],
+    ] as const
+  ).map(
+    ([field, server]): Place => ({
+      file: `${SERVICE}/resolved-view.ts`,
+      name: `the Resolved view: the MCP line, ${field}`,
+      kinds: ['run'],
+      shown: ({ value }) => resolvedText({ mcp: { srv: server(value) } }, ['mcp/srv']),
+    }),
+  ),
   {
     file: 'packages/plugins/runtimes/daemon/lib/account/clone-settings.ts',
     name: 'the copy review: settings rows',
@@ -233,6 +247,49 @@ const PLACES: readonly Place[] = [
     },
   },
 ];
+
+/** Every production file that uses a piece of the old rule, and why it is not a place that shows a value beside its name. */
+const PIECE_LEDGER: Readonly<Record<string, string>> = {
+  'packages/core/ferrets/daemon/lib/session/filesystem/redacted-diff.ts':
+    'the Files page diff: file bodies, own reading (hide)',
+  'packages/core/ferrets/daemon/lib/session/filesystem/redacted-file.ts':
+    'the Files page: file bodies, own reading (hide)',
+  'packages/core/kernel/host/config/check.ts': 'the write rule: refuses a file that holds a raw secret',
+  'packages/core/kernel/host/config/held-requests.ts':
+    'registered: a held sentence (asks hiddenValue besides the line rule)',
+  'packages/core/kernel/host/config/index.ts': 'the kernel config port: exports the write rule',
+  'packages/core/kernel/host/config/shown-text.ts': 'the kernel read mask: its own cutter (its own change)',
+  'packages/core/kernel/host/data-plugins.ts': 'the write rule on a plugin data file',
+  'packages/core/vault/contract/lib/command-line.ts': 'the vault command line: names a secret, shows no value',
+  'packages/plugins/claude-code/daemon/features/host-import/drop-secrets.ts':
+    'import: drops a secret from what is read, shows nothing',
+  'packages/plugins/codex/daemon/features/host-import/drop-secrets.ts':
+    'import: drops a secret from what is read, shows nothing',
+  'packages/plugins/git-accounts/daemon/features/backup/files.ts': 'a backup refuses a file that holds a secret',
+  'packages/plugins/logins/contract/secret-shape.ts': 'the logins write rule (the file refusal), not a display',
+  'packages/plugins/logins/daemon/features/host-import/env-plan.ts':
+    'import: a secret in an environment becomes a reference',
+  'packages/plugins/logins/daemon/lib/kinds.ts': 'the logins write rule on a credential file',
+  'packages/plugins/logins/daemon/lib/profile-templates.ts': 'the logins write rule on a template',
+  'packages/plugins/mcp/contract/raw-secret.ts': 'the MCP write rule (the file refusal), not a display',
+  'packages/plugins/mcp/contract/rules.ts': 'the MCP write rule',
+  'packages/plugins/mcp/contract/wire.ts': 'the MCP wire schema refuses a raw secret',
+  'packages/plugins/mcp/daemon/lib/adopt/suspects.ts': 'adopt: names the variables a person must move into secrets',
+  'packages/plugins/onboarding/daemon/lib/mcp-list.ts': 'onboarding: names suspects, shows no value',
+  'packages/plugins/projects/contract/settings-copy.ts': 'the project settings copy refuses a secret',
+  'packages/plugins/runtimes/app/features/fleet/setup/export-settings-model.ts':
+    'export: leaves out a file that holds a secret',
+  'packages/plugins/runtimes/daemon/lib/account/import.ts': 'import: a secret in an environment becomes a reference',
+  'packages/plugins/runtimes/daemon/lib/account/materialise.ts': 'materialise: decides what a file may hold',
+  'packages/plugins/runtimes/daemon/lib/service/catalog.ts':
+    'registered: its rows ask hiddenValue; the rest cuts instruction and hook text',
+  'packages/plugins/runtimes/daemon/lib/service/command-line.ts': 'the owner of the command-line wrappers of the rule',
+  'packages/plugins/runtimes/daemon/lib/service/hooks-document-net.ts': 'the hooks document net (text, not a row)',
+  'packages/plugins/runtimes/daemon/lib/service/install-output.ts': 'install output: cuts credential lines from a log',
+  'packages/plugins/runtimes/daemon/lib/service/mutations.ts':
+    'the write path: refuses a secret and keeps hidden words',
+  'packages/plugins/runtimes/daemon/lib/service/text-lines-net.ts': 'the line net for hook and instruction text',
+};
 
 /** The edit that keeps a hidden word reads the words by the same rule as the views: its own test is below. */
 const KEEP_PATH_FILE = `${SERVICE}/mutations.ts`;
@@ -376,14 +433,13 @@ describe('the settings masking rule: a place cannot be added without being walke
     // The kernel's own read mask has its own cutter; the sibling kernel change registers it where it is routed.
     'packages/core/kernel/host/config/shown-text.ts',
   ]);
+  const productionFiles = (): readonly string[] =>
+    sourcesUnder(join(repo, 'packages'))
+      .map(path => path.slice(repo.length + 1))
+      .filter(path => !path.startsWith('packages/std/src/credential-words/'));
 
   it('every production file that asks the rule is registered in the walk', () => {
     // Arrange
-    const roots = [
-      'packages/plugins/runtimes/daemon',
-      'packages/plugins/logins/daemon',
-      'packages/core/kernel/host/config',
-    ];
     const registered = new Set([
       ...PLACES.map(place => place.file),
       ...OUTSIDE.map(outside => outside.file),
@@ -391,15 +447,27 @@ describe('the settings masking rule: a place cannot be added without being walke
     ]);
 
     // Act
-    const asking = roots
-      .flatMap(root => sourcesUnder(join(repo, root)))
-      .map(path => path.slice(repo.length + 1))
+    const asking = productionFiles()
       .filter(path => !OWNERS.has(path) && ASKS.test(readFileSync(join(repo, path), 'utf8')))
       .toSorted();
 
     // Assert — a file that asks the rule and is not registered, or one registered that no longer asks it.
     should(asking.filter(path => !registered.has(path))).deepEqual([]);
     should([...registered].filter(path => !asking.includes(path)).toSorted()).deepEqual([]);
+  });
+
+  it('every production file that uses a piece of the old rule is in the ledger, with its reason', () => {
+    // Arrange
+    const pieces =
+      /\b(?:looksSecret|looksSecretShown|secretNamed|namedSecret|unnamedSecretRanges|unnamedRanges|findRawSecrets|findFlagSecrets|valueMayHoldCredential|rawTextHoldsSecret|looksLikeRawSecret)\b/u;
+
+    // Act
+    const using = productionFiles()
+      .filter(path => pieces.test(readFileSync(join(repo, path), 'utf8')))
+      .toSorted();
+
+    // Assert — a new file that reaches for a piece says why here, or asks `hiddenValue` instead.
+    should(using).deepEqual(Object.keys(PIECE_LEDGER).toSorted());
   });
 
   it('the places in other packages have a test that walks the planted value', () => {
@@ -410,16 +478,7 @@ describe('the settings masking rule: a place cannot be added without being walke
   });
 
   it('no second copy of the old rules is left in the production sources', () => {
-    // Arrange
     const old = /\b(?:valueWithheld|componentSecret|listSecret)\b/u;
-    const roots = ['packages/plugins/runtimes/daemon', 'packages/plugins/logins/daemon'];
-
-    // Act
-    const copies = roots
-      .flatMap(root => sourcesUnder(join(repo, root)))
-      .filter(path => old.test(readFileSync(path, 'utf8')));
-
-    // Assert
-    should(copies).deepEqual([]);
+    should(productionFiles().filter(path => old.test(readFileSync(join(repo, path), 'utf8')))).deepEqual([]);
   });
 });
