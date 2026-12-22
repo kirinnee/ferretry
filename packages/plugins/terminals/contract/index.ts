@@ -10,3 +10,4 @@ export * from './surface-control.ts';
 export * from './limits-view.ts';
 export * from './endpoints.ts';
 export * from './call-meter.ts';
+export * from './ferret-memory.ts';
