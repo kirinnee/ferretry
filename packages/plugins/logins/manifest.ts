@@ -52,6 +52,9 @@ export default definePlugin({
   // `asks` (P5's "a login ended" notice) and `ferrets` (`markLoginEnded`, which P1 calls) are `uses`, not `needs`: a hard need
   // would make every host that boots Logins supply both, and the one-time notice and mark must never stop a boot.
   // `feed`: the signed model feed's ids, read for a login's picker; a build without Feed behaves as before.
+  // Neither Tools nor Agenda is used: Tools and Agenda each fill a slot Logins declares, so the direction is Tools → Logins and Agenda → Logins.
+  // The refresher's second group (W1-20 part B) looks up the renewal source Tools fills (`LoginsToolRenewals`,
+  // offered in manifest/actions/02-hooks.actions.ts), so the direction is Tools → Logins; a build without Tools has no tool to renew.
   uses: { browsers: BrowsersPort, ferrets: FerretsPort, asks: AsksPortV2, feed: FeedPort },
   provides: { logins: LoginsPort, loginChanges: LoginChangesPort, loginEnvImport: LoginEnvImportPort },
 

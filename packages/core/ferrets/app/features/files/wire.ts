@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FsReadOnlyReasonSchema } from '../../../contract/file-save.ts';
 
 /**
  * The JSON answers of Ferrets' file-browser routes (`GET /v1/ferrets/:ferretId/fs`, `fs/file`, `fs/changes`).
@@ -57,6 +58,10 @@ export const FsFileSchema = z.object({
   rev: z.literal('head').optional(),
   /** A private value was masked in what was served: this is not the file, so it is never offered as a download. */
   redacted: z.boolean().optional(),
+  /** SHA-256 of the exact bytes on disk: present only for a file this person may edit. A save sends it back. */
+  version: z.string().optional(),
+  /** Why a shown text file has no `version`: `masked`, `not-text`, `too-large` or `linked`. A word this page does not know reads as none. */
+  readOnly: FsReadOnlyReasonSchema.optional().catch(undefined),
 });
 export type FsFile = z.infer<typeof FsFileSchema>;
 

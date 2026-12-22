@@ -193,6 +193,7 @@
   display: grid;
   min-height: 0;
   overflow: hidden;
+  position: relative;
 }
 .fy-remote-browser-header,
 .fy-remote-browser-error {

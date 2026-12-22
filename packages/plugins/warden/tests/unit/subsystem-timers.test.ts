@@ -6,7 +6,7 @@ import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
-test('the feature timers preserve their order, including the wait list, each cancel called bare', () => {
+test('the feature timers preserve their order, including the wait list, each cancel called bare', async () => {
   const fake = fakeKernel({ config: wardenConfig() });
   const trace: string[] = [];
   const clock = {
@@ -28,9 +28,11 @@ test('the feature timers preserve their order, including the wait list, each can
     usage: () => undefined,
     board: () => undefined,
   }).arm();
-  const order = [30, 30, 15, 5, 10, 60, 120, 30, 30];
+  const order = [30, 30, 15, 5, 10, 60, 120, 30, 30, 30, 3600];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
-  disarm();
+  const settled = disarm();
   expect(trace.slice(0, order.length)).toEqual(order.map(seconds => `cancel ${seconds}`));
+  // Teardown waits for the features' drains: the disarm answers a promise, settled once none has an act in flight.
+  await expect(settled).resolves.toBeUndefined();
 });

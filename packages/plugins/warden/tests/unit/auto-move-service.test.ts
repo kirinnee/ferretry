@@ -20,6 +20,7 @@ import { wardenAsks } from '../support/asks.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { stopJobsNotBuilt } from '../../daemon/lib/auto-move-ports.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
 
 const NOW = Date.parse('2026-11-01T12:00:00.000Z');
@@ -90,6 +91,36 @@ describe('investigation refusal wording', () => {
     }
   });
 
+  it('should stop nothing and go on to the move when the jobs cannot be read: the read is advisory, nothing is held or told', async () => {
+    const { service, recorded } = subject({
+      approvals: () => ({
+        open: 1,
+        rejected: false,
+        approval: {
+          askId: 'A1',
+          at: new Date(NOW - 60_000).toISOString(),
+          from: 'claude-a-wrapper',
+          trigger: 'verdict',
+        },
+      }),
+      jobs: () => {
+        throw new Error('the pane could not be read');
+      },
+    });
+    const answer = await service.approve(
+      { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'verdict', episode: 'v1' },
+      config({ forceStopBackground: true }),
+      NOW,
+      'A1',
+    );
+    should(answer).equal('moved');
+    should(recorded.stoppedFor).eql([]);
+    should(recorded.moves).have.length(1);
+    should(recorded.leads).eql([]);
+    should(recorded.notices).eql([]);
+    should(recorded.journal).containEql('fleet.warden_auto_move_jobs_unread');
+  });
+
   it('should distinguish a refused proposal raise from an approved move that failed', async () => {
     const { service, recorded } = subject({ propose: () => ({ refused: 'Asks unavailable' }) });
     await service.run({ fleet: [limited()], config: config(), nowMs: NOW });
@@ -134,6 +165,8 @@ function subject(
     readonly holdNow?: () => string | undefined;
     readonly jobs?: () => readonly AgentJob[];
     readonly stop?: () => StoppedAgentJobs;
+    /** Whether the wiring can stop jobs at all; left out, the port does not say (it can). */
+    readonly stopsJobs?: boolean;
     readonly move?: () => Promise<void> | void;
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: (
@@ -194,6 +227,7 @@ function subject(
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
+    ...(options.stopsJobs === undefined ? {} : { stopsJobs: () => options.stopsJobs === true }),
     stopJobs: async sessionId => {
       recorded.stoppedFor.push(sessionId);
       return options.stop?.() ?? { stopped: [job], survivors: [] };
@@ -539,6 +573,56 @@ describe('WardenAutoMoveService.run', () => {
     should((outcome as { refused: string }).refused).match(
       /its background jobs are still running \(pid 4242 \(bun\)\)/,
     );
+  });
+
+  it('should journal an unreadable job read and carry on to the move: nothing held, nobody told', async () => {
+    // Arrange
+    const { recorded, sweep, approve } = subject({
+      jobs: () => {
+        throw new Error('pane gone');
+      },
+    });
+    await sweep();
+
+    // Act
+    const outcome = await approve();
+
+    // Assert: the advisory read left a diagnostic, and the move's own gate (the move port) was reached.
+    should(recorded.journal).containEql('fleet.warden_auto_move_jobs_unread');
+    should(recorded.moves).have.length(1);
+    should(recorded.stoppedFor).deepEqual([]);
+    should(outcome).not.have.property('refused');
+  });
+
+  it('should hold for the jobs, naming them and stopping nothing, when force-stop is on but the wiring cannot stop jobs (GAP)', async () => {
+    // Arrange
+    const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
+    const settings = config({ forceStopBackground: true });
+    await sweep(NOW, settings);
+
+    // Act
+    const outcome = await approve(settings);
+
+    // Assert: held exactly as when stopping is not allowed.
+    should(recorded.stoppedFor).deepEqual([]);
+    should(recorded.moves).deepEqual([]);
+    should((outcome as { refused: string }).refused).match(
+      /its background jobs are still running \(pid 4242 \(bun\)\)\. The Warden does not stop a ferret's background jobs yet\. Approve it again once they have ended\./,
+    );
+  });
+
+  it('should stop the jobs when the wiring says it can, with force-stop on', async () => {
+    // Arrange
+    const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: true });
+    const settings = config({ forceStopBackground: true });
+    await sweep(NOW, settings);
+
+    // Act
+    const outcome = await approve(settings);
+
+    // Assert
+    should(outcome).equal('moved');
+    should(recorded.stoppedFor).deepEqual(['s1']);
   });
 
   it('should stop the ferret’s own jobs itself when force-stop is on, then move it WITHOUT forcing the safety check', async () => {
@@ -3272,5 +3356,15 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     const after = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), { ledger: stale });
     await after.sweep(NOW + 2 * HOUR + 20 * MINUTE);
     should(after.recorded.leads.every(request => request.causeKey === key)).equal(true);
+  });
+});
+
+describe('the wiring of forced job stopping, until it is built', () => {
+  it('should refuse with its own words and signal nothing, so no process is ever touched', async () => {
+    // Act / Assert
+    await stopJobsNotBuilt().then(
+      () => should.fail('it must not stop anything', undefined),
+      (error: unknown) => should((error as Error).message).containEql('not built'),
+    );
   });
 });

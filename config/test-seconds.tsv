@@ -6350,6 +6350,15 @@ int	12.9	packages/core/ferrets/tests/integration/daemon/worktrees/trash-h.test.t
 int	9.7	packages/core/ferrets/tests/integration/daemon/worktrees/trash-i.test.ts
 int	12.8	packages/core/ferrets/tests/integration/daemon/worktrees/trash-j.test.ts
 int	14.7	packages/core/ferrets/tests/integration/daemon/worktrees/trash-k.test.ts
+int	22.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-l.test.ts
+int	25.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts
+int	22.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts
+int	9.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts
+int	20.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts
+int	19.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-q.test.ts
+int	15.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-r.test.ts
+int	10.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-s.test.ts
+int	10.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-t.test.ts
 int	0.5	packages/core/ferrets/tests/integration/pinned-archive-real.test.ts
 int	0.0	packages/core/ferrets/tests/integration/purge-real-roots.test.ts
 int	0.2	packages/core/ferrets/tests/integration/relocation-session-listing.test.ts
@@ -6650,7 +6659,9 @@ int	0.0	packages/plugins/accounts/tests/integration/daemon/adapters-wiring.test.
 int	0.0	packages/plugins/accounts/tests/integration/daemon/grants-composed.test.ts
 int	3.8	packages/plugins/accounts/tests/integration/daemon/identity-edges-chrome.test.ts
 int	0.1	packages/plugins/accounts/tests/integration/daemon/identity-links-graph.test.ts
-int	32.3	packages/plugins/accounts/tests/integration/daemon/identity-recovery-chrome.test.ts
+int	17.2	packages/plugins/accounts/tests/integration/daemon/identity-recovery-chrome.test.ts
+int	16.7	packages/plugins/accounts/tests/integration/daemon/identity-recovery-guards-chrome.test.ts
+int	12.5	packages/plugins/accounts/tests/integration/daemon/password-limits-chrome.test.ts
 int	0.0	packages/plugins/accounts/tests/integration/daemon/pending-reads.test.ts
 int	0.0	packages/plugins/accounts/tests/integration/daemon/phone-approval/adapters.test.ts
 int	0.0	packages/plugins/accounts/tests/integration/daemon/registry-run-adapters.test.ts

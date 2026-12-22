@@ -3,11 +3,15 @@ import type { Clock as KernelClock } from '@ferretry/kernel/contract';
 import {
   CloneableSecretNameSchema,
   SealedSecretBundleSchema,
+  SecretExportRequestSchema,
   SecretCloneNamesSchema,
   SecretImportCompleteRequestSchema,
   SecretImportResultSchema,
   MAX_SECRETS_PER_DAEMON,
   type SealedSecretBundle,
+  CloneAccountsRefused,
+  type CloneSealer,
+  type SecretCloneAccounts,
   type SecretCloneRefusal,
   type SecretImportOffer,
   type DaemonId,
@@ -17,6 +21,8 @@ import { fromBase64Url, toBase64Url } from '@ferretry/std/sealing';
 import type { CloneCrypto as RelayCrypto, DaemonIdentity } from '@ferretry/std/sealing';
 import should from 'should';
 import {
+  type CloneAudit,
+  type CloneAuditRecord,
   MAX_OPEN_SECRET_IMPORTS,
   SecretCloneError,
   SecretExportService,
@@ -77,7 +83,12 @@ interface Machine {
   readonly exports: SecretExportService;
 }
 
-function machine(identity: DaemonIdentity | undefined, clock: Clock, exportCrypto: RelayCrypto = crypto_): Machine {
+function machine(
+  identity: DaemonIdentity | undefined,
+  clock: Clock,
+  exportCrypto: RelayCrypto = crypto_,
+  parts: { readonly accounts?: SecretCloneAccounts; readonly audit?: CloneAudit } = {},
+): Machine {
   const documents = new MemorySecretDocuments();
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, kernel(clock));
@@ -85,13 +96,22 @@ function machine(identity: DaemonIdentity | undefined, clock: Clock, exportCrypt
   return {
     documents,
     directory,
-    imports: new SecretImportService({ crypto: crypto_, identity: source, directory, clock: kernel(clock) }),
+    imports: new SecretImportService({
+      crypto: crypto_,
+      identity: source,
+      directory,
+      clock: kernel(clock),
+      accounts: () => parts.accounts,
+      ...(parts.audit === undefined ? {} : { audit: parts.audit }),
+    }),
     exports: new SecretExportService({
       crypto: exportCrypto,
       identity: source,
       vault: new SecretVault(documents, cipher),
       directory,
       clock: kernel(clock),
+      accounts: () => parts.accounts,
+      ...(parts.audit === undefined ? {} : { audit: parts.audit }),
     }),
   };
 }
@@ -873,5 +893,434 @@ describe('what a copy carries and never carries', () => {
     const plainBundle = await source.exports.seal(plainOffer.importId, { offer: plainOffer, names: named('API_KEY') });
     const filed = await plain.imports.complete(plainOffer.importId, plainBundle.bundle);
     should((await plain.documents.read())?.entries.API_KEY?.createdAt).equal(filed.filedAt);
+  });
+});
+
+// ─── the accounts part (W4-4b) ────────────────────────────────────────────────────────────────────────────────────
+
+const ACCOUNTS_PLAINTEXT = 'accounts-plaintext-marker-9f2c';
+
+/** Accounts' hook, as the Vault sees it: it seals bytes through the sealer it is handed and records what it is handed on file. */
+class FakeAccounts implements SecretCloneAccounts {
+  filed: { opened: string; ask: unknown }[] = [];
+  sealCalls = 0;
+  constructor(
+    private readonly behaviour: {
+      sealTwice?: boolean;
+      lie?: boolean;
+      refuse?: boolean;
+      failFile?: boolean;
+      rawFail?: boolean;
+      skip?: boolean;
+    } = {},
+  ) {}
+  async seal(ask: { ids: readonly string[] }, sealer: CloneSealer) {
+    this.sealCalls += 1;
+    if (this.behaviour.refuse) throw new CloneAccountsRefused('unknown_account', 'there is no account NOPE');
+    const sealed = await sealer.seal(new TextEncoder().encode(`${ACCOUNTS_PLAINTEXT}:${ask.ids.join(',')}`));
+    if (this.behaviour.sealTwice) await sealer.seal(new TextEncoder().encode('again'));
+    return this.behaviour.lie ? { ...sealed, ciphertext: flipped(sealed.ciphertext) } : sealed;
+  }
+  async file(opened: Uint8Array, ask: { ids: readonly string[]; seeds: boolean }) {
+    if (this.behaviour.failFile) throw new CloneAccountsRefused('accounts_refused', 'Accounts refused the part');
+    if (this.behaviour.rawFail)
+      throw new Error("ENOSPC: no space left on device, write '/home/fy/state/accounts.json'");
+    this.filed.push({ opened: new TextDecoder().decode(opened), ask });
+    if (this.behaviour.skip)
+      return { imported: ['GOOGLE'], skipped: [{ id: 'GITHUB', as: 'GITHUB_9', why: 'already-here' }] };
+    return { imported: [...ask.ids], skipped: [] };
+  }
+}
+
+const ASK = { ids: ['GITHUB', 'GOOGLE'], seeds: false } as const;
+
+async function withAccounts(
+  options: {
+    source?: SecretCloneAccounts | undefined;
+    target?: SecretCloneAccounts | undefined;
+    audit?: CloneAudit;
+    /** The names the target opens the import for (a copy of accounts alone offers none). */
+    offered?: readonly string[];
+  } = {},
+) {
+  const clock = new Clock();
+  const sourceAccounts = 'source' in options ? options.source : new FakeAccounts();
+  const targetAccounts = 'target' in options ? options.target : new FakeAccounts();
+  const audit = options.audit === undefined ? {} : { audit: options.audit };
+  const source = machine(sourceIdentity, clock, crypto_, {
+    ...(sourceAccounts === undefined ? {} : { accounts: sourceAccounts }),
+    ...audit,
+  });
+  const target = machine(targetIdentity, clock, crypto_, {
+    ...(targetAccounts === undefined ? {} : { accounts: targetAccounts }),
+    ...audit,
+  });
+  await source.directory.put('API_KEY', VALUE);
+  const offer = await target.imports.open(request(options.offered));
+  return { clock, source, target, offer, sourceAccounts, targetAccounts };
+}
+
+describe('copying accounts with the secrets', () => {
+  it('seals the accounts part to the target, hands only ciphertext across, and files it once inside the import', async () => {
+    // Arrange
+    const { source, target, offer, targetAccounts } = await withAccounts();
+
+    // Act
+    const exported = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    const result = await target.imports.complete(offer.importId, exported.bundle);
+
+    // Assert
+    should(JSON.stringify(exported)).not.containEql(ACCOUNTS_PLAINTEXT);
+    should(exported.accounts).deepEqual(['GITHUB', 'GOOGLE']);
+    should((targetAccounts as FakeAccounts).filed).deepEqual([
+      { opened: `${ACCOUNTS_PLAINTEXT}:GITHUB,GOOGLE`, ask: ASK },
+    ]);
+    should(result.accounts).deepEqual({ imported: ['GITHUB', 'GOOGLE'], skipped: [] });
+    should(result.imported).deepEqual(['API_KEY']);
+    should(SealedSecretBundleSchema.safeParse(exported.bundle).success).equal(true);
+  });
+
+  it('copies accounts alone, with no secret in the bundle', async () => {
+    const { source, target, offer, targetAccounts } = await withAccounts({ offered: [] });
+
+    const exported = await source.exports.seal(offer.importId, { offer, names: [], accounts: ASK });
+    const result = await target.imports.complete(offer.importId, exported.bundle);
+
+    should(exported.bundle.names).deepEqual([]);
+    should(result.imported).deepEqual([]);
+    should(result.accounts?.imported).deepEqual(['GITHUB', 'GOOGLE']);
+    should((targetAccounts as FakeAccounts).filed).have.length(1);
+  });
+
+  it('refuses a copy of nothing: neither a secret nor an account', async () => {
+    const { offer } = await withAccounts();
+
+    should(SecretExportRequestSchema.safeParse({ offer, names: [] }).success).equal(false);
+    should(SecretExportRequestSchema.safeParse({ offer, names: [], accounts: ASK }).success).equal(true);
+  });
+
+  it('refuses a tampered accounts part, files neither part, and spends the import', async () => {
+    const { source, target, offer, targetAccounts } = await withAccounts();
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    const bad = {
+      ...bundle,
+      accounts: {
+        ...(bundle.accounts as NonNullable<typeof bundle.accounts>),
+        ciphertext: flipped((bundle.accounts as { ciphertext: string }).ciphertext),
+      },
+    };
+
+    should(await refusal(target.imports.complete(offer.importId, bad))).equal('bundle_invalid');
+
+    should((targetAccounts as FakeAccounts).filed).have.length(0);
+    should((await target.directory.list()).length).equal(0);
+    should(await refusal(target.imports.complete(offer.importId, bundle))).equal('import_spent');
+  });
+
+  it('refuses a bundle whose accounts were changed, added or dropped after sealing (the header authenticates them)', async () => {
+    for (const change of [
+      (b: SealedSecretBundle) => ({
+        ...b,
+        accounts: { ...(b.accounts as NonNullable<typeof b.accounts>), ids: ['GITHUB'] },
+      }),
+      (b: SealedSecretBundle) => ({
+        ...b,
+        accounts: { ...(b.accounts as NonNullable<typeof b.accounts>), seeds: true },
+      }),
+      (b: SealedSecretBundle) => {
+        const { accounts: _gone, ...rest } = b;
+        return rest as SealedSecretBundle;
+      },
+    ]) {
+      const { source, target, offer, targetAccounts } = await withAccounts();
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+
+      should(await refusal(target.imports.complete(offer.importId, change(bundle)))).equal('bundle_invalid');
+      should((targetAccounts as FakeAccounts).filed).have.length(0);
+    }
+  });
+
+  it('refuses a bundle sealed for another machine', async () => {
+    const { source, offer } = await withAccounts();
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    const stranger = machine(strangerIdentity, new Clock(), crypto_, { accounts: new FakeAccounts() });
+    const strangerOffer = await stranger.imports.open(request());
+
+    should(await refusal(stranger.imports.complete(strangerOffer.importId, bundle))).equal('bundle_invalid');
+  });
+
+  it('refuses a copy of accounts when Accounts is off on the source, and a bundle with accounts when it is off on the target', async () => {
+    const off = await withAccounts({ source: undefined });
+    should(
+      await refusal(
+        off.source.exports.seal(off.offer.importId, { offer: off.offer, names: named('API_KEY'), accounts: ASK }),
+      ),
+    ).equal('accounts_unavailable');
+
+    const onTarget = await withAccounts({ target: undefined });
+    const { bundle } = await onTarget.source.exports.seal(onTarget.offer.importId, {
+      offer: onTarget.offer,
+      names: named('API_KEY'),
+      accounts: ASK,
+    });
+    should(await refusal(onTarget.target.imports.complete(onTarget.offer.importId, bundle))).equal(
+      'accounts_unavailable',
+    );
+    // Nothing of the bundle was filed, the secret included.
+    should((await onTarget.target.directory.list()).length).equal(0);
+  });
+
+  it('files accounts before secrets, so a refusal by Accounts leaves the secrets unfiled too', async () => {
+    const { source, target, offer } = await withAccounts({ target: new FakeAccounts({ failFile: true }) });
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+
+    should(await refusal(target.imports.complete(offer.importId, bundle))).equal('accounts_refused');
+    should((await target.directory.list()).length).equal(0);
+  });
+
+  it('answers a provider that refuses with its own named refusal', async () => {
+    const { source, offer } = await withAccounts({ source: new FakeAccounts({ refuse: true }) });
+
+    should(await refusal(source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK }))).equal(
+      'unknown_account',
+    );
+  });
+
+  it('refuses a provider that seals twice, or answers bytes the sealer did not make', async () => {
+    for (const behaviour of [{ sealTwice: true }, { lie: true }]) {
+      const { source, offer } = await withAccounts({ source: new FakeAccounts(behaviour) });
+
+      const why = await refusal(source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK }));
+
+      should(['bundle_invalid', 'accounts_refused']).containEql(why);
+    }
+  });
+
+  it('records a copy of secrets alone with no accounts in it, and refuses an accounts part whose nonce is not a nonce', async () => {
+    const records: CloneAuditRecord[] = [];
+    const { source, target, offer } = await withAccounts({ audit: record => records.push(record) });
+    const plain = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
+    await target.imports.complete(offer.importId, plain.bundle);
+    should(records.map(record => record.accounts)).deepEqual([undefined, undefined]);
+
+    const second = await withAccounts();
+    const { bundle } = await second.source.exports.seal(second.offer.importId, {
+      offer: second.offer,
+      names: named('API_KEY'),
+      accounts: ASK,
+    });
+    const bad = { ...bundle, accounts: { ...(bundle.accounts as NonNullable<typeof bundle.accounts>), nonce: '!!' } };
+    should(await refusal(second.target.imports.complete(second.offer.importId, bad))).equal('bundle_invalid');
+  });
+
+  it('records the import id, the accounts by handle and counts on both machines: never a value', async () => {
+    const records: CloneAuditRecord[] = [];
+    const { source, target, offer } = await withAccounts({ audit: record => records.push(record) });
+
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    await target.imports.complete(offer.importId, bundle);
+
+    should(records.map(record => [record.direction, record.importId, record.secrets, record.accounts])).deepEqual([
+      ['export', offer.importId, 1, ['GITHUB', 'GOOGLE']],
+      ['import', offer.importId, 1, ['GITHUB', 'GOOGLE']],
+    ]);
+    should(JSON.stringify(records)).not.containEql(VALUE);
+    should(JSON.stringify(records)).not.containEql(ACCOUNTS_PLAINTEXT);
+  });
+
+  // BLOCKER 3 of the review of #4121: a copy must not half-finish and say it failed.
+  describe('a copy that cannot file all of what it carries', () => {
+    it('checks that the secrets fit BEFORE any account is filed', async () => {
+      const filing = new FakeAccounts();
+      const { source, target, offer } = await withAccounts({ target: filing });
+      for (let at = 0; at < 256; at += 1) await target.directory.put(`HELD_${String(at)}`, VALUE);
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+
+      let failure: unknown;
+      try {
+        await target.imports.complete(offer.importId, bundle);
+      } catch (error) {
+        failure = error;
+      }
+
+      should(failure).be.instanceOf(SecretStoreError);
+      should((failure as SecretStoreError).failure).equal('full');
+      should((failure as Error).message).containEql('nothing was copied');
+      should(filing.filed).deepEqual([]);
+    });
+
+    it('answers and records exactly what was filed and what was not when the second write still fails', async () => {
+      const records: CloneAuditRecord[] = [];
+      const { source, target, offer } = await withAccounts({ audit: record => records.push(record) });
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+      Object.assign(target.directory, {
+        putMissing: async () => {
+          throw new SecretStoreError('unreadable', 'the secret store could not be written');
+        },
+      });
+      records.length = 0;
+
+      let failure: unknown;
+      try {
+        await target.imports.complete(offer.importId, bundle);
+      } catch (error) {
+        failure = error;
+      }
+
+      should(failure).be.instanceOf(SecretCloneError);
+      should((failure as SecretCloneError).refusal).equal('copy_incomplete');
+      const words = (failure as Error).message;
+      should(words).containEql('GITHUB');
+      should(words).containEql('GOOGLE');
+      should(words).containEql('API_KEY');
+      should(words).containEql('were filed on this machine');
+      should(words).containEql('Secrets not held: API_KEY');
+      should(words).containEql('make a new copy of the secrets only');
+      should(words).containEql('Do not copy the accounts again');
+      // One record for the import, true to what happened: the accounts that are there, the secret that is not.
+      should(records.length).equal(1);
+      should(records[0]).match({
+        direction: 'import',
+        importId: offer.importId,
+        secrets: 0,
+        accounts: ['GITHUB', 'GOOGLE'],
+        secretsHeld: [],
+        secretsNotConfirmed: ['API_KEY'],
+        incomplete: true,
+      });
+    });
+  });
+
+  describe('a copy that stops part-way on an error that is not a SecretStoreError', () => {
+    const rawDisk = () => new Error("ENOSPC: no space left on device, write '/home/fy/state/vault/vault.json.tmp'");
+
+    async function failing(
+      patch: (target: Awaited<ReturnType<typeof withAccounts>>['target']) => void,
+      target: SecretCloneAccounts = new FakeAccounts(),
+    ) {
+      const records: CloneAuditRecord[] = [];
+      const world = await withAccounts({ audit: record => records.push(record), target });
+      const { bundle } = await world.source.exports.seal(world.offer.importId, {
+        offer: world.offer,
+        names: named('API_KEY'),
+        accounts: ASK,
+      });
+      patch(world.target);
+      records.length = 0;
+      let failure: unknown;
+      try {
+        await world.target.imports.complete(world.offer.importId, bundle);
+      } catch (error) {
+        failure = error;
+      }
+      return { failure: failure as SecretCloneError, records, world };
+    }
+
+    it('answers in fixed words, never the error’s own, and says which secrets are held', async () => {
+      const { failure, records } = await failing(target => {
+        Object.assign(target.directory, {
+          putMissing: async () => {
+            throw rawDisk();
+          },
+        });
+      });
+
+      should(failure.refusal).equal('copy_incomplete');
+      should(failure.message).containEql('the secret store could not be written');
+      should(failure.message).containEql('Secrets not held: API_KEY');
+      should(failure.message + JSON.stringify(records)).not.containEql('ENOSPC');
+      should(failure.message + JSON.stringify(records)).not.containEql('/home/fy');
+    });
+
+    it('says "could not be confirmed" when the names cannot be read back', async () => {
+      const { failure, records } = await failing(target => {
+        Object.assign(target.directory, {
+          putMissing: async () => {
+            throw rawDisk();
+          },
+          list: async () => {
+            throw rawDisk();
+          },
+        });
+      });
+
+      should(failure.message).containEql('Secrets that could not be confirmed: API_KEY.');
+      should(records[0]).match({ secrets: 0, secretsHeld: [], secretsNotConfirmed: ['API_KEY'], incomplete: true });
+    });
+
+    it('says every secret is held when the write landed before the error, and names the skipped accounts', async () => {
+      const { failure, records } = await failing(
+        target => {
+          const real = target.directory.putMissing.bind(target.directory);
+          Object.assign(target.directory, {
+            putMissing: async (entries: Parameters<typeof real>[0]) => {
+              await real(entries);
+              throw rawDisk();
+            },
+          });
+        },
+        new FakeAccounts({ skip: true }),
+      );
+
+      should(failure.message).containEql('Secrets held now: API_KEY.');
+      should(failure.message).containEql('Every secret is held');
+      should(failure.message).containEql('Skipped because this machine already held them: GITHUB (held as GITHUB_9)');
+      should(records[0]).match({ secrets: 1, secretsHeld: ['API_KEY'], secretsNotConfirmed: [], accountsSkipped: 1 });
+    });
+
+    it('answers a raw error from Accounts by name as not confirmed, files no secret and records it', async () => {
+      const { failure, records, world } = await failing(() => undefined, new FakeAccounts({ rawFail: true }));
+
+      should(failure.refusal).equal('copy_incomplete');
+      should(failure.message).containEql('These accounts could not be confirmed: GITHUB, GOOGLE.');
+      should(failure.message).containEql('No secrets were filed.');
+      should(failure.message).containEql('Check Accounts');
+      should(failure.message + JSON.stringify(records)).not.containEql('ENOSPC');
+      should(records).deepEqual([
+        {
+          direction: 'import',
+          importId: world.offer.importId,
+          peer: world.offer.sourceDaemonId,
+          secrets: 0,
+          seeds: false,
+          accountsNotConfirmed: ['GITHUB', 'GOOGLE'],
+          secretsNotConfirmed: ['API_KEY'],
+          incomplete: true,
+        },
+      ]);
+      should(await world.target.directory.list()).deepEqual([]);
+    });
+  });
+
+  describe('what the route asks before it claims the target passkey', () => {
+    it('names the source of an open import, and nothing for one that is unknown, spent or out of time', async () => {
+      const { source, target, offer, clock } = await withAccounts();
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+      const unknown = 'fy_secret_import_AAAAAAAAAAAAAAAAAAAAAA' as typeof offer.importId;
+
+      should(target.imports.pending(offer.importId)).deepEqual({ sourceDaemonId: offer.sourceDaemonId });
+      should(target.imports.pending(unknown)).equal(undefined);
+      await target.imports.complete(offer.importId, bundle);
+      should(target.imports.pending(offer.importId)).equal(undefined);
+      const again = await target.imports.open(request());
+      clock.ms += 10 * 60 * 1000;
+      should(target.imports.pending(again.importId)).equal(undefined);
+    });
+
+    it('lets a failure of the room check that is not a store failure through as itself, filing nothing', async () => {
+      const filing = new FakeAccounts();
+      const { source, target, offer } = await withAccounts({ target: filing });
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+      Object.assign(target.directory, {
+        roomFor: async () => {
+          throw new TypeError('boom');
+        },
+      });
+
+      const failure = await target.imports.complete(offer.importId, bundle).catch((error: unknown) => error);
+
+      should(failure).be.instanceOf(TypeError);
+      should(filing.filed).deepEqual([]);
+    });
   });
 });

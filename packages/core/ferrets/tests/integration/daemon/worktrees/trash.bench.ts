@@ -31,11 +31,12 @@ import worktreesFeature from '../../../../daemon/features/worktrees.feature.ts';
 import type { BuiltWorktrees } from '../../../../daemon/modules/worktrees.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
 import { composeWorktreeWorld } from '../../../support/daemon/worktree-world.ts';
+import { saying } from '../../../support/daemon/trash-authorization.ts';
 import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
 
 const files = Number(process.argv[2] ?? 20_000),
   archived = Number(process.argv[3] ?? 2_000);
-assert(Number.isSafeInteger(files) && files > 0 && files <= 50_000);
+assert(Number.isSafeInteger(files) && files > 0 && files <= 150_000);
 assert(Number.isSafeInteger(archived) && archived > 0 && archived <= 10_000);
 const world = await composeWorktreeWorld('trash-throughput');
 const sandbox = path.join(world.parent, 'workers');
@@ -314,11 +315,14 @@ try {
   const tidy = host.provided(FerretsPort, 'tidy');
   const reviewed = await tidy.checkWorktreeTrash!(row.path);
   assert(reviewed.reviewedIdentity !== undefined && reviewed.head !== undefined);
-  await tidy.trashWorktree!({
-    path: row.path,
-    expectedHead: reviewed.head,
-    expectedIdentity: reviewed.reviewedIdentity,
-  });
+  await tidy.trashWorktree!(
+    {
+      path: row.path,
+      expectedHead: reviewed.head,
+      expectedIdentity: reviewed.reviewedIdentity,
+    },
+    saying(() => true),
+  );
   await host.clock.advance(7 * 86_400_000);
   // Restart immediately before the measurement; do not time a purge whose live roster was warmed by review.
   host = await host.restart();
@@ -329,7 +333,7 @@ try {
   console.log(JSON.stringify({ restartedRoster: restarted, recentArchived: archived }));
   measuring = true;
   startedAt = performance.now();
-  await port.purgeTrashed!();
+  await port.purgeTrashed!(saying(() => true));
   const endedAt = performance.now();
   assert(queued !== undefined);
   await queued;

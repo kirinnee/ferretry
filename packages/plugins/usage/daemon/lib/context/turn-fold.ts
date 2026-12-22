@@ -1,6 +1,17 @@
 import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
 import type { AddedItem, AnalyticsPricingRate } from '../../../contract/index.ts';
 import { classifyMiss, type MissCall } from './cache-miss.ts';
+import {
+  addedTokens,
+  callForgotten,
+  callStarted,
+  clearTokens,
+  endReported,
+  requestAgain,
+  requestDoubted,
+  requestSeen,
+  resultSeen,
+} from './command-cost.ts';
 import { priceCall } from './call-cost.ts';
 import { accountCall, previousCall, rememberCall } from './call-accounting.ts';
 import { inheritedCall, inheritedEvent } from './call-ownership.ts';
@@ -220,6 +231,7 @@ function onUsage(
     if (previous !== undefined && !previous.uncertain) {
       const uncertain = { ...previous, uncertain: true };
       accountCall(fold, uncertain, previous);
+      requestDoubted(fold, event.messageId);
       rememberCall(fold, event.messageId, uncertain);
       replacementContext(fold);
     }
@@ -338,6 +350,15 @@ function onUsage(
   };
   if (!rememberCall(fold, event.messageId, contribution)) return;
   accountCall(fold, contribution, canonical);
+  const request = {
+    id: event.messageId,
+    billed,
+    cacheRead,
+    parts: parts === undefined ? undefined : { cached: parts.cached, written: parts.written, fresh: parts.fresh },
+    why: costWhy,
+  };
+  if (canonical === undefined) requestSeen(fold, request, history);
+  else if (!canonical.history) requestAgain(fold, request);
   if (canonical !== undefined) {
     // Records can be interleaved across requests and pages. Their original turn owns the replacement, never the open turn.
     if (previous !== undefined && previous.messageId === event.messageId)
@@ -524,7 +545,10 @@ function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool
     turn.messageBytes += event.inputBytes;
   }
   fold.buckets.messages += estimatedTokens(event.inputBytes);
-  if (!inherited(event.callId)) {
+  addedTokens(fold, estimatedTokens(event.inputBytes));
+  const stored = !inherited(event.callId);
+  const tag = callStarted(fold, event, fresh, at, stored);
+  if (stored) {
     const label = `${event.tool}${event.target === undefined ? '' : ` ${event.target}`}`.slice(0, LABEL_MAX);
     fold.pending[event.callId] = {
       tool: event.tool,
@@ -533,9 +557,14 @@ function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool
       ...(fresh && event.file !== undefined ? { file: event.file } : {}),
       ...(fresh && event.access !== undefined ? { access: event.access } : {}),
       turn: turn?.n ?? 0,
+      ...tag,
     };
     const ids = Object.keys(fold.pending);
-    if (ids.length > KEPT_PENDING_CALLS) delete fold.pending[ids[0] as string];
+    if (ids.length > KEPT_PENDING_CALLS) {
+      const gone = fold.pending[ids[0] as string];
+      if (gone !== undefined) callForgotten(fold, gone);
+      delete fold.pending[ids[0] as string];
+    }
   }
   toolRow(fold, toolKey(fold, event.tool)).calls += 1;
 }
@@ -550,6 +579,8 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
   row.bytes += event.bytes;
   if (event.isError) row.errors += 1;
   const tokens = estimatedTokens(event.bytes);
+  resultSeen(fold, call, event, at, tokens);
+  addedTokens(fold, tokens);
   const read = call !== undefined && isFileRead(call.tool);
   // A failed read returned an error, not the content: a retry after it is not a repeat, and nothing of it is avoidable.
   if (call?.key !== undefined && !history && !event.isError && (read || call.access !== undefined)) {
@@ -568,14 +599,16 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
 }
 
 function onMessage(fold: FerretFold, event: Extract<ContextEvent, { kind: 'message' }>): void {
+  const at = atMs(event.at);
+  if (event.ended !== undefined) endReported(fold, event.ended, at);
   // A background command's end that Claude queued while busy is a record for the timeline only: it changes no number here.
   if (event.ended?.queued === true) return;
-  const at = atMs(event.at);
   if (event.role === 'user' && !event.harness && fold.firstUserBytes === null) fold.firstUserBytes = event.bytes;
   const opens = event.role === 'user' && !event.harness && !fold.sawStarted;
   const turn = opens ? startTurn(fold, at ?? fold.lastAt ?? 0) : fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
   fold.buckets.messages += estimatedTokens(event.bytes);
+  addedTokens(fold, estimatedTokens(event.bytes));
   if (turn !== undefined) turn.messageBytes += event.bytes;
 }
 
@@ -588,6 +621,7 @@ function onCompaction(fold: FerretFold, event: Extract<ContextEvent, { kind: 'co
   fold.epoch += 1;
   // The context after a compaction is its summary; every earlier part of it is gone.
   fold.buckets = { fileReads: 0, toolResults: 0, messages: event.tokensAfter === undefined ? 0 : event.tokensAfter };
+  clearTokens(fold);
   fold.compactions.push({
     at,
     turn: turn.n,
@@ -654,6 +688,7 @@ export function foldEvents(
           fold.compactionBetween = true;
           fold.epoch += 1;
           fold.buckets = { fileReads: 0, toolResults: 0, messages: event.tokensAfter ?? 0 };
+          clearTokens(fold);
         } else onCompaction(fold, event);
         break;
       case 'settings':

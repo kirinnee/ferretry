@@ -1,6 +1,7 @@
 import type { PageFacts } from '@ferretry/core-vault/contract';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
 import type { BrowserStepEvidence, BrowserStepInput } from '../../contract/step.ts';
+import { readChange } from './change-reader.ts';
 import { CONSENT_LINE_MAX, CONSENT_LINES_MAX, readStep } from './step-reader.ts';
 import { getDomain } from 'tldts';
 
@@ -205,6 +206,7 @@ export function recogniseBrowserChallenge(evidence: BrowserChallengeEvidence): B
  */
 export const loginEvidenceSource = (names: readonly string[]): string => `() => {
   const names = ${JSON.stringify(names.map(name => name.toLowerCase()))};
+  const accountNames = ${JSON.stringify(names)};
   const shown = element => {
     const box = element.getBoundingClientRect();
     const style = getComputedStyle(element);
@@ -304,7 +306,34 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
       return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
-  const answer = { host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
+  // Only the active session's own, explicitly named account area can identify it. A name elsewhere on the page, or even
+  // an ordinary username next to a logout link, says nothing about which account authenticated in this fresh context.
+  const sessionSelector = ['nav', 'section', 'header', 'aside', 'form', '[role=navigation]', '[role=menu]', '[role=region]']
+    .flatMap(selector => [selector + '[aria-label]', selector + '[aria-labelledby]']).join(', ');
+  const sessionArea = element => element.closest(sessionSelector);
+  const sessionName = area => {
+    const by = area.getAttribute('aria-labelledby');
+    const references = by ? by.trim().split(/\\s+/).map(id => document.getElementById(id)).filter(Boolean) : [];
+    return (references.length > 0 ? references.map(element => element.textContent || '').join(' ') : area.getAttribute('aria-label') || '')
+      .replace(/\\s+/g, ' ').trim();
+  };
+  const namedSession = area => /^(?:account|your account|current account|session|user account)$/i.test(sessionName(area));
+  const signOuts = [...document.querySelectorAll('a, button, [role=button]')].filter(shown)
+    .filter(element => /^(?:sign out|log out|logout)$/i.test((element.innerText || element.getAttribute('aria-label') || '').trim()));
+  const area = signOuts.length === 1 ? sessionArea(signOuts[0]) : null;
+  const sessionNamed = area && shown(area) && namedSession(area);
+  // A shared sign-out says nothing about how many identities are active. Read every explicitly named session area,
+  // while keeping public content, unrelated regions and editable statements outside this evidence.
+  const statements = region => [...region.querySelectorAll('p, span, a, [aria-label]')].filter(shown)
+      .filter(element => sessionArea(element) === region && (!element.closest('form') || element.closest('form') === region) && !element.closest('input, textarea, [contenteditable]:not([contenteditable=false])') && !element.querySelector('input, textarea, [contenteditable]:not([contenteditable=false])'))
+      .map(element => ({ region, text: (element.innerText || '').replace(/\\s+/g, ' ').trim() }))
+      .filter(entry => /^signed in as\\s+\\S/i.test(entry.text));
+  const regions = [...document.querySelectorAll(sessionSelector)].filter(shown);
+  const unresolved = regions.some(region => sessionName(region) === '' && statements(region).length > 0);
+  const identities = sessionNamed ? regions.filter(namedSession).flatMap(statements) : [];
+  const identity = !unresolved && identities.length === 1 && identities[0].region === area ? identities[0].text.replace(/^signed in as\\s+/i, '') : undefined;
+  const accounts = accountNames.flatMap((name, index) => identity === name ? [index] : []);
+  const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
   // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
   return JSON.stringify(answer).length > ${LOGIN_REPLY_MAX} ? { host: location.host, url: location.href, unreadable: true } : answer;
 }`;
@@ -362,14 +391,19 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
         ...(Array.isArray(each.mentions) ? { mentions: each.mentions.filter(Number.isSafeInteger).slice(0, 8) } : {}),
       });
   const verify = typeof read.text === 'string' && VERIFY_WORDING.test(read.text);
+  const inputs = stepInputs(read.inputs);
+  const change = readChange({ inputs, verify });
   const chooser =
     loginAddress(address.href) ||
     (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text));
   return {
+    ...(Array.isArray(read.accounts)
+      ? { accounts: read.accounts.filter(index => Number.isSafeInteger(index) && index >= 0).slice(0, 8) }
+      : {}),
     url: address.href,
     host: read.host.toLowerCase(),
     step: readStep({
-      inputs: stepInputs(read.inputs),
+      inputs,
       buttons,
       chooser,
       verify,
@@ -383,6 +417,7 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
     login:
       fields.some(field => field.role === 'password') || buttons.some(button => SIGN_IN_WORDING.test(button.label)),
     chooser,
+    ...(change.kind === 'form' ? { change } : {}),
   };
 }
 

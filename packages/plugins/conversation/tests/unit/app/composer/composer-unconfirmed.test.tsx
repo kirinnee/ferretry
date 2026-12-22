@@ -60,7 +60,12 @@ describe('the notice', () => {
     const buttons = view.root.findAll(node => node.type === 'button');
     for (const button of buttons) run(() => button.props.onClick());
 
-    expect(buttons.map(button => [button.props.children].flat().join(''))).toEqual(['Send it', 'Clear it', 'Retry']);
+    expect(buttons.map(button => [button.props.children].flat().join(''))).toEqual([
+      'Send it',
+      'Clear it',
+      'Send again',
+    ]);
+    expect(view.root.findByType('section').props['aria-label']).toBe('Not sure it arrived');
     expect(taps).toEqual(['submit', 'clear', 'retry']);
     const words = (tree: ReactTestRenderer): string =>
       tree.root

@@ -34,11 +34,12 @@ import {
   type ConfigPending,
   type ConfigStatusView,
   confirmHeld,
+  discardHeld,
   readConfigStatus,
   reasonOf,
 } from './api.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
-import { ConfirmButton, type ConfirmState, IDLE } from './confirm-button.tsx';
+import { ConfirmButton, type ConfirmState, DiscardButton, IDLE } from './confirm-button.tsx';
 import { ConfigFileEditor } from './editor.tsx';
 import { useConfigChanges } from './use-config-changes.ts';
 
@@ -105,12 +106,16 @@ const absoluteConfigPath = (directory: string, path: string): string => `${direc
 function PendingRow({
   pending,
   state,
+  discardState,
   onConfirm,
+  onDiscard,
   onReview,
 }: {
   readonly pending: ConfigPending;
   readonly state: ConfirmState;
+  readonly discardState: ConfirmState;
   readonly onConfirm: () => void;
+  readonly onDiscard: () => void;
   readonly onReview: () => void;
 }) {
   return (
@@ -121,6 +126,7 @@ function PendingRow({
       control={() => (
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <ConfirmButton state={state} onConfirm={onConfirm} name={pending.path} />
+          <DiscardButton state={discardState} onDiscard={onDiscard} name={pending.path} />
           <Button type="button" className="min-h-[44px]" data-config-review={pending.path} onClick={onReview}>
             Review
           </Button>
@@ -186,14 +192,19 @@ export function ConfigFilesPanel({
   view,
   write,
   confirming,
+  discarding,
   onConfirm,
+  onDiscard,
   onEdit,
 }: {
   readonly view: ConfigStatusView;
   readonly write: ClipboardWriter;
   /** Each held edit's confirmation, by path. */
   readonly confirming: Readonly<Record<string, ConfirmState>>;
+  /** Each held edit's discard, by path. */
+  readonly discarding: Readonly<Record<string, ConfirmState>>;
   readonly onConfirm: (pending: ConfigPending) => void;
+  readonly onDiscard: (pending: ConfigPending) => void;
   readonly onEdit: (path: string) => void;
 }) {
   const kinds = [...new Set(view.files.map(file => file.kind))].sort((a, b) =>
@@ -222,14 +233,17 @@ export function ConfigFilesPanel({
         <div data-config-section="pending">
           <SettingGroup label="Waiting for you">
             <li className="px-panel py-2 text-cell leading-base text-muted">
-              These edits loosen what this machine allows, so the earlier version stays in effect until you confirm.
+              These edits loosen what this machine allows, so the earlier version stays in effect until you confirm or
+              discard them.
             </li>
             {view.pending.map(pending => (
               <PendingRow
                 key={pending.path}
                 pending={pending}
                 state={confirming[pending.path] ?? IDLE}
+                discardState={discarding[pending.path] ?? IDLE}
                 onConfirm={() => onConfirm(pending)}
+                onDiscard={() => onDiscard(pending)}
                 onReview={() => onEdit(pending.path)}
               />
             ))}
@@ -294,6 +308,7 @@ export function ConfigFilesSurface({
   const pressed = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Readonly<Record<string, ConfirmState>>>({});
+  const [discarding, setDiscarding] = useState<Readonly<Record<string, ConfirmState>>>({});
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` is the re-read trigger
   useEffect(() => {
@@ -330,6 +345,16 @@ export function ConfigFilesSurface({
     });
   };
 
+  const discardPending = (pending: ConfigPending): void => {
+    const mark = (state: ConfirmState): void => setDiscarding(previous => ({ ...previous, [pending.path]: state }));
+    mark({ status: 'busy' });
+    void discardHeld(client, pending).then(sentence => {
+      mark(sentence === null ? IDLE : { status: 'failed', sentence });
+      // Dropped, or moved since: either way what waits is read again.
+      reread();
+    });
+  };
+
   return (
     <>
       {load.status === 'ready' ? (
@@ -337,7 +362,9 @@ export function ConfigFilesSurface({
           view={load.view}
           write={write}
           confirming={confirming}
+          discarding={discarding}
           onConfirm={confirmPending}
+          onDiscard={discardPending}
           onEdit={setEditing}
         />
       ) : null}

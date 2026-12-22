@@ -42,6 +42,7 @@ export class Screencasts {
       restart: async (page, id) => await this.start(page, ports.viewport(id)),
       epoch: id => this.epochs.get(id),
       queue: ports.queue,
+      usedUp: id => ports.send({ type: 'screencast-stopped', pageId: id }),
       timers: ports.timers,
     });
   }

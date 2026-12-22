@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  ARCHIVED_READS_PER_PASS,
   ANALYTICS_BACKSTOP_MS,
   ANALYTICS_CATCH_UP_MS,
   ANALYTICS_ENDED_SETTLE_MS,
@@ -996,8 +997,277 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     await service.ingest();
 
     should([...store.saved.keys()]).deepEqual(['old']);
-    // The second pass does not read what the store holds again; an unreadable one is asked about each time.
-    should(asked).deepEqual(['old', 'unreadable', 'unreadable']);
+    // The second pass does not read what the store holds again, and an unreadable one waits out the refusal retry.
+    should(asked).deepEqual(['old', 'unreadable']);
+  });
+
+  const archiveParts = (
+    candidates: AnalyticsIngestionParts['candidates'],
+    store: MemoryStore,
+    nudge: (delayMs: number) => void = () => undefined,
+  ) =>
+    new AnalyticsIngestionService({
+      candidates,
+      folds: { foldFor: async (_id, aliasGroups) => foldAnalyticsTurns(await finished(), aliasGroups) },
+      store,
+      pricing: async () => RATES,
+      clock: { now: () => '2026-08-03T00:00:00.000Z' },
+      concurrency: 2,
+      rebuildRequired: false,
+      trigger: { nudge },
+    });
+
+  it('should delete nothing while the archive is not known, and a purged session once it is', async () => {
+    const test = harness([candidate({ id: 's1' })], finished);
+    await test.service.ingest();
+    let archived: readonly string[] | undefined;
+    const service = archiveParts({ listCandidates: async () => [], archived: () => archived }, test.store);
+
+    await service.ingest();
+    should([...test.store.saved.keys()]).deepEqual(['s1']);
+
+    archived = [];
+    await service.ingest();
+    should([...test.store.saved.keys()]).deepEqual([]);
+  });
+
+  it('should not lose a session archived while the live list was being read', async () => {
+    const test = harness([candidate({ id: 's1' })], finished);
+    await test.service.ingest();
+    let archivedNow = false;
+    const service = archiveParts(
+      {
+        listCandidates: async () => {
+          archivedNow = true;
+          return [];
+        },
+        archived: () => (archivedNow ? ['s1'] : []),
+      },
+      test.store,
+    );
+
+    await service.ingest();
+
+    should([...test.store.saved.keys()]).deepEqual(['s1']);
+  });
+
+  it('should ingest a session both listed and archived once, without reading it on demand', async () => {
+    const store = new MemoryStore();
+    const asked: string[] = [];
+    const service = archiveParts(
+      {
+        listCandidates: async () => [candidate({ id: 's1' })],
+        archived: () => ['s1'],
+        candidate: async id => {
+          asked.push(id);
+          return candidate({ id });
+        },
+      },
+      store,
+    );
+
+    await service.ingest();
+
+    should([...store.saved.keys()]).deepEqual(['s1']);
+    should(asked).deepEqual([]);
+  });
+
+  it('should bring back a few dozen archived sessions a pass, newest first, and ask for the next pass', async () => {
+    const ids = Array.from({ length: 100 }, (_, index) => `a${String(index).padStart(3, '0')}`);
+    const asked: string[] = [];
+    const nudges: number[] = [];
+    const store = new MemoryStore();
+    const service = archiveParts(
+      {
+        listCandidates: async () => [],
+        archived: () => ids,
+        candidate: async id => {
+          asked.push(id);
+          return candidate({ id });
+        },
+      },
+      store,
+      delay => nudges.push(delay),
+    );
+
+    const first = await service.ingest();
+    should(asked).deepEqual(ids.slice(0, ARCHIVED_READS_PER_PASS));
+    should(first.postponed).equal(100 - ARCHIVED_READS_PER_PASS);
+    should(nudges).deepEqual([ANALYTICS_CATCH_UP_MS]);
+
+    await service.ingest();
+    await service.ingest();
+    should(asked).deepEqual(ids);
+    should([...store.saved.keys()].sort()).deepEqual(ids);
+  });
+
+  /** An archive source over a clock the test moves; `asked` lists every on-demand read, in order. */
+  const timed = (
+    extra: Partial<AnalyticsIngestionParts['candidates']>,
+    evidence: () => TurnEvidence,
+    nudge?: (delayMs: number) => void,
+  ) => {
+    let nowMs = Date.parse('2026-08-03T00:00:00.000Z');
+    const asked: string[] = [];
+    const store = new MemoryStore();
+    const service = new AnalyticsIngestionService({
+      candidates: {
+        listCandidates: async () => [],
+        candidate: async id => {
+          asked.push(id);
+          return candidate({ id });
+        },
+        ...extra,
+      },
+      folds: { foldFor: async (_id, aliasGroups) => foldAnalyticsTurns(evidence(), aliasGroups) },
+      store,
+      pricing: async () => RATES,
+      clock: { now: () => new Date(nowMs).toISOString() },
+      concurrency: 2,
+      rebuildRequired: false,
+      ...(nudge === undefined ? {} : { trigger: { nudge } }),
+    });
+    return { service, store, asked, later: (ms: number) => (nowMs += ms) };
+  };
+
+  it('should read a brought-back session again once the refusal is old, until a read proves its total', async () => {
+    let readable = false;
+    const test = timed({ archived: () => ['a'] }, () => (readable ? [usageEvent('claude-opus-5', 1_000, 500)] : []));
+
+    await test.service.ingest();
+    test.later(60_000);
+    await test.service.ingest();
+    should(test.asked).deepEqual(['a']);
+    should(test.store.saved.get('a')?.usageRefusal).equal('no_usage_evidence');
+
+    readable = true;
+    test.later(REFUSAL_RETRY_MS);
+    await test.service.ingest();
+    should(test.asked).deepEqual(['a', 'a']);
+    should(test.store.saved.get('a')?.usageRefusal).equal(null);
+
+    test.later(REFUSAL_RETRY_MS);
+    await test.service.ingest();
+    should(test.asked).deepEqual(['a', 'a']);
+  });
+
+  it('should reach every one of 1,000 archived sessions with nothing to show, then go quiet', async () => {
+    const ids = Array.from({ length: 1_000 }, (_, index) => `n${String(index).padStart(4, '0')}`);
+    const nudges: number[] = [];
+    const test = timed(
+      { archived: () => ids },
+      () => [],
+      delay => nudges.push(delay),
+    );
+
+    // The never-read ones go first, 48 a pass with the 60 s nudge between; a retry never asks for the nudge.
+    for (let pass = 0; pass < 21; pass += 1) {
+      await test.service.ingest();
+      test.later(60_000);
+    }
+    // The last pass has 40 never-read left and spends its other 8 reads on retries.
+    should(new Set(test.asked).size).equal(1_000);
+    should(test.asked.length).equal(1_008);
+    should(nudges.length).equal(20);
+
+    // Retries, a quarter hour apart: the older ones get their turn, each read three times, and then the passes go quiet.
+    let quiet = 0;
+    for (let pass = 0; pass < 200 && quiet < 2; pass += 1) {
+      const before = test.asked.length;
+      await test.service.ingest();
+      quiet = test.asked.length === before ? quiet + 1 : 0;
+      test.later(REFUSAL_RETRY_MS);
+    }
+    should(test.asked.length).equal(3_000);
+    should(ids.every(id => test.asked.filter(each => each === id).length === 3)).be.true();
+    should(nudges.length).equal(20);
+
+    // A day on, they are asked again.
+    test.later(24 * 3_600_000);
+    await test.service.ingest();
+    should(test.asked.length).equal(3_048);
+  });
+
+  it('should count an archived session the gate refuses as a miss, so it waits out the retry', async () => {
+    const asked: string[] = [];
+    const test = timed(
+      {
+        archived: () => ['r'],
+        candidate: async id => {
+          asked.push(id);
+          return candidate({ id, status: 'running', finishedAt: null });
+        },
+      },
+      () => [],
+    );
+
+    await test.service.ingest();
+    test.later(60_000);
+    await test.service.ingest();
+    should(asked).deepEqual(['r']);
+    test.later(REFUSAL_RETRY_MS);
+    await test.service.ingest();
+
+    should(asked).deepEqual(['r', 'r']);
+    should(test.store.saved.size).equal(0);
+  });
+
+  it('should ask a session its way back only once it left the archive and returned, so a left id is not remembered', async () => {
+    let archived: readonly string[] = ['x'];
+    const asked: string[] = [];
+    const test = timed(
+      {
+        archived: () => archived,
+        candidate: async id => {
+          asked.push(id);
+          return undefined;
+        },
+      },
+      () => [],
+    );
+
+    await test.service.ingest();
+    archived = [];
+    await test.service.ingest();
+    archived = ['x'];
+    test.later(60_000);
+    await test.service.ingest();
+
+    should(asked).deepEqual(['x', 'x']);
+  });
+
+  it('should delete a row only when Ferrets says its folder is gone: asked of the ids about to go, kept on no answer', async () => {
+    const test = harness(
+      [candidate({ id: 'gone' }), candidate({ id: 'damaged' }), candidate({ id: 'revived' })],
+      finished,
+    );
+    await test.service.ingest();
+    let answer: readonly string[] | undefined;
+    const asked: (readonly string[])[] = [];
+    const service = archiveParts(
+      {
+        // `revived` is running again: listed, and not an ended session, so its row goes as it always did, unasked.
+        listCandidates: async () => [candidate({ id: 'revived', status: 'running', finishedAt: null })],
+        archived: () => [],
+        gone: async ids => {
+          asked.push([...ids].sort());
+          return answer;
+        },
+      },
+      test.store,
+    );
+
+    await service.ingest();
+    should([...test.store.saved.keys()].sort()).deepEqual(['damaged', 'gone']);
+    should(asked).deepEqual([['damaged', 'gone']]);
+
+    answer = [];
+    await service.ingest();
+    should([...test.store.saved.keys()].sort()).deepEqual(['damaged', 'gone']);
+
+    answer = ['gone'];
+    await service.ingest();
+    should([...test.store.saved.keys()]).deepEqual(['damaged']);
   });
 
   it('should read no archived session when the source cannot read one on demand', async () => {

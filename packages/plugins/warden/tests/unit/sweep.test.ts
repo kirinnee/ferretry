@@ -460,6 +460,34 @@ describe('one sweep', () => {
   });
 });
 
+describe('the owners a cleanup must leave alone', () => {
+  const blessed = (id: string, expiresIn: number) => ({
+    sessionId: id,
+    kinds: ['sus_thinking' as const],
+    status: 'thinking' as const,
+    blessedAt: at(-1),
+    expiresAt: at(expiresIn),
+  });
+
+  it('should name the sessions with a blessing in force and leave out a lapsed one', async () => {
+    const subject = harness({ state: { blessings: { s1: blessed('s1', 10), s2: blessed('s2', -5) } } });
+    should([...(await subject.service.blessedOwners())]).deepEqual(['s1']);
+  });
+
+  it('should name none when nothing was ever blessed', async () => {
+    should((await harness().service.blessedOwners()).size).equal(0);
+  });
+
+  it('should throw when the blessings are damaged, where the status read quietly shows none', async () => {
+    const subject = harness({ state: { blessings: { s1: { sessionId: 's1' } } } as never });
+    await subject.service.blessedOwners().then(
+      () => should.fail(true, false, 'read a damaged section'),
+      () => undefined,
+    );
+    should((await subject.service.status()).blessings).deepEqual([]);
+  });
+});
+
 describe('escalating to a fleet warden', () => {
   it('should refuse while the Warden is off', async () => {
     // Arrange

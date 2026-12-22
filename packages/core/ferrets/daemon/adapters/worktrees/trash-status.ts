@@ -6,6 +6,24 @@ import { quarantinePath } from './quarantine.ts';
 
 type Pin = Awaited<ReturnType<WorktreeDirectoryPinner['pin']>>;
 
+/** Restore reads Git through the checkout's own .git. Dirty work is valuable and is allowed. */
+export async function verifyTrashIntegrity(
+  git: GitWorktreeGateway,
+  pinner: WorktreeDirectoryPinner,
+  entry: ManagedWorktree,
+): Promise<void> {
+  const folder = quarantinePath(entry);
+  const held = await pinner.pin(folder);
+  try {
+    if (held.rootReal !== folder || held.identity !== entry.trash!.identity.checkout)
+      throw new WorktreeError('unsafe_remove', 'the retained checkout identity changed');
+    const status = await git.status(held.policyCwd);
+    if (status.truncated) throw new WorktreeError('unsafe_remove', 'the retained Git status could not be fully read');
+  } finally {
+    await held.close();
+  }
+}
+
 /** A resumed deletion may have missing files, but no changed, staged or newly added work. */
 export async function verifyTrashStatus(
   git: GitWorktreeGateway,

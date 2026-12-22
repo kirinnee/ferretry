@@ -93,6 +93,7 @@ import type {
   StopOnly,
 } from '../port.ts';
 import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
+import type { AgentJob } from '../move.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
 
 /** 2026-11-07T12:00:00Z. */
@@ -1136,6 +1137,18 @@ export class FakeFerrets implements FerretsApi {
       throw new Error('the harness could not stop the ferret');
     }
     this.setState(ferret, 'stopped');
+  }
+  /** The ferret's own background jobs, by ferret (TEST ONLY: see {@link setBackgroundJobs}). */
+  readonly #jobs = new Map<FerretId, readonly AgentJob[]>();
+  /** TEST ONLY: a ferret whose jobs cannot be read answers this rejection instead. */
+  unreadableJobs: Error | undefined;
+  /** TEST ONLY: the jobs the ferret's tool shell left running. */
+  setBackgroundJobs(ferret: FerretId, jobs: readonly AgentJob[]): void {
+    this.#jobs.set(ferret, jobs);
+  }
+  async backgroundJobs(ferret: FerretId): Promise<readonly AgentJob[]> {
+    if (this.unreadableJobs !== undefined) throw this.unreadableJobs;
+    return this.#jobs.get(ferret) ?? [];
   }
   async resume(
     ferret: FerretId,

@@ -20,6 +20,7 @@ import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
 import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
+import { usageArchivedExemption } from './usage-archived-exemption.ts';
 
 /**
  * THE NARROW TEST-IMPORT EXEMPTIONS of `context-imports`, as a table. Each row is one named, reasoned exception: a test (or one
@@ -69,6 +70,17 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
     toPkg.name === '@ferretry/plugin-claude-code' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // Warden proof limits-10: one scenario file composes MCP's real launch parts and its real sign-in request reconciler, because a
+  // contract fake cannot prove that a missing token never blocks a start and raises exactly one request. Two exact files, no glob.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    toPkg.name === '@ferretry/plugin-mcp' &&
+    to === 'daemon' &&
+    inside(edge) === 'tests/unit/proof/scenarios/limits-10.test.ts' &&
+    ['daemon/lib/launch-parts.ts', 'daemon/features/sign-in-asks/index.ts'].some(
+      target => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target),
+    ),
   // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
   // Only this named integration test may reach these five tail composition entry points.
   ({ edge, from, toPkg }) =>
@@ -79,6 +91,16 @@ const ROWS: readonly Row[] = [
       name =>
         toPkg.name === `@ferretry/plugin-${name}` &&
         resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+    ),
+  // A Codex send whose answer is lost is followed through Codex's real send part, the real Mailbox and Codex's real transcript reader to the
+  // words the chat shows: a stand-in for either Codex half would invent the very id that proves the message arrived. Only this one test may.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/integration/daemon/codex-lost-reply.test.ts' &&
+    toPkg.name === '@ferretry/plugin-codex' &&
+    ['daemon/harness/parts/inject.ts', 'daemon/lib/app-server/view.ts', 'tail/lib/translator.ts'].some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
   // The ACP record file's proof reads what the real fold writes with the real Tail host and today's readers (dsh's and Ferretry's own
   // agent's) side by side: parity needs those exact files and no other part of any of them. Only this one test may; the route-switch test
@@ -186,6 +208,16 @@ const ROWS: readonly Row[] = [
     edge.fromPkg.name === '@ferretry/plugin-conversation' &&
     toPkg.name === '@ferretry/core-mailbox' &&
     to === 'daemon',
+
+  // A copy that stopped part-way must be proved through the real audit log's fold window and kept store: a recorder cannot show
+  // that a record is folded away. Only this one Vault test may reach the Gate's audit service, and only that file.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-vault' &&
+    inside(edge) === 'tests/unit/daemon/secrets/clone-audit-log.test.ts' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/core-gate' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/audit/service.ts'),
 
   // Usage's one accounting composition proof reads real Conversation records through both Usage views (carried from PR 3902,
   // which moves this row into the table too).
@@ -356,6 +388,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
   ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
+  ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

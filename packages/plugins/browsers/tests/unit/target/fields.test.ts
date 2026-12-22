@@ -67,6 +67,40 @@ const nodesDescribed = (session: FakeSession): number =>
 const insertions = (world: FakeWorld): number =>
   [...world.sessions.values()].reduce((sum, session) => sum + session.count('Input.insertText'), 0);
 
+describe('password-change account evidence in the worker write', () => {
+  for (const changedAt of [1, 2, 3])
+    it('binds the account and focus proof to each insert and submit, stopping at action ' + changedAt, async () => {
+      const { world } = loginWorld();
+      const facts = { ...(await observed(world, ['#user', '#pw'])), sessionAccount: 'octo' };
+      const session = world.session('page-target');
+      const send = session.send.bind(session);
+      let checks = 0;
+      session.send = async (method, params = {}) => {
+        if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('session-bound')) {
+          should(String(params.functionDeclaration)).not.containEql(SECRET);
+          should(String(params.functionDeclaration)).containEql('accountNames');
+          should(typeof params.objectId).equal('string');
+          return { result: { value: ++checks >= changedAt ? 'refused' : 'acted' } };
+        }
+        return await send(method, params);
+      };
+      should(
+        await typeInputFields(
+          world.subject,
+          facts,
+          [
+            { field: '#user', text: 'octo' },
+            { field: '#pw', text: SECRET },
+          ],
+          true,
+        ),
+      ).equal(changedAt === 1 ? 'target_changed' : 'uncertain');
+      should(checks).equal(changedAt);
+      should(insertions(world)).equal(0);
+      should(session.count('Input.dispatchKeyEvent')).equal(0);
+    });
+});
+
 describe('observeInputFields', () => {
   it('describes the page and each field from what the browser reports', async () => {
     const { world } = loginWorld();

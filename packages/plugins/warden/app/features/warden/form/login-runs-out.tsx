@@ -114,11 +114,11 @@ export function MoveToAnotherLogin({
               </fieldset>
             )}
             <Check
-              label="Stop its background jobs if they are in the way"
+              label="Stop its background jobs if they are in the way (not built yet)"
               detail={
                 moving.forceStopBackground
-                  ? 'The Warden stops the jobs this ferret started itself — never anything else — tells the ferret which, then moves it if nothing else is in the way.'
-                  : 'Off: the Warden asks the ferret to stop them and waits; if they still run, it tells you instead of moving it.'
+                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. It names them and waits until they have ended.'
+                  : 'A ferret’s background jobs are not stopped by the Warden yet. It names them and waits until they have ended.'
               }
               checked={moving.forceStopBackground}
               onChange={forceStopBackground => setMoving({ forceStopBackground })}

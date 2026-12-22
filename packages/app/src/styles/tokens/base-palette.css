@@ -84,6 +84,13 @@
   --syn-punct: #4f4f55;
   --syn-addition: #19713b;
   --syn-deletion: #b91c1c;
+  /* ---- the Files diff's added and removed rows (files.css): the status tints and ink unless a palette names its own ---- */
+  --diff-add-bg: var(--ok-bg);
+  --diff-del-bg: var(--err-bg);
+  --diff-fg: var(--fg);
+  --diff-add-sign: var(--ok);
+  --diff-del-sign: var(--err);
+  --diff-num: var(--muted);
   /* ---- chrome / effects ---- */
   --bar-bg: rgba(251, 251, 252, 0.82);
   /* Shadow COLOURS, three layer slots per elevation (the style draws the geometry: `style/<id>.css`). An unused slot is
