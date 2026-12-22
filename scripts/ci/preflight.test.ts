@@ -1,5 +1,15 @@
 import { expect, test } from 'bun:test';
-import { type Finder, groupsOf, isManifest, kindOf, packageRoot, plan, readDiff, render } from './preflight.ts';
+import {
+  type Finder,
+  gateGaps,
+  groupsOf,
+  isManifest,
+  kindOf,
+  packageRoot,
+  plan,
+  readDiff,
+  render,
+} from './preflight.ts';
 
 const groups = {
   unit: [
@@ -58,7 +68,6 @@ test('plan: a changed adapter picks the int groups of its package tests and of t
   expect(p.gaps).toEqual([]);
   expect(groupsOf(p, 'int')).toEqual(['i-x', 'i-y']);
   expect(groupsOf(p, 'unit')).toEqual(['u-x']);
-  expect(p.checks).toBe(true);
   expect(render(p)).toContain('int ledger: packages/plugins/x/daemon/adapters/a.ts <- groups i-x, i-y');
 });
 
@@ -68,13 +77,15 @@ test('plan: a changed file with no test that can reach it is a gap, named', () =
   expect(p.gaps[0]).toContain('packages/plugins/x/daemon/adapters/a.ts: no int test');
 });
 
-test('plan: a manifest adds the app and usage unit groups; a docs-only diff runs nothing', () => {
+test('plan: a manifest adds the app and usage unit groups; a docs-only diff picks no group but still runs the static gates', () => {
   const p = plan(['packages/plugins/x/manifest.ts'], [], finder([]), groups);
   expect(groupsOf(p, 'unit')).toEqual(['u-app', 'u-usage', 'u-x']);
   expect(p.manifests).toEqual(['packages/plugins/x/manifest.ts']);
   const docs = plan(['docs/standards/ci-cd/index.md'], [], finder([]), groups);
-  expect(docs.checks).toBe(false);
   expect(docs.picks).toEqual([]);
+  expect(render(docs)).toContain(
+    'static gates: every hook of scripts/ci/gate-hooks.ts quick (always, whatever the diff)',
+  );
 });
 
 test('plan: a change under the app kit runs every visual test through the int groups that own them; elsewhere in app it does not', () => {
@@ -90,7 +101,7 @@ test('plan: a change under the app kit runs every visual test through the int gr
   expect(other.visualGroups.size).toBe(0);
 });
 
-test('plan: a deleted file still moves the checks, the manifests and the app kit; a changed or deleted test runs its owner group and says its ledger is not judged', () => {
+test('plan: a deleted file still moves the manifests and the app kit; a changed or deleted test runs its owner group and says its ledger is not judged', () => {
   const visual = ['packages/plugins/x/tests/integration/a.visual.test.ts'];
   const gone = plan(
     [],
@@ -98,7 +109,6 @@ test('plan: a deleted file still moves the checks, the manifests and the app kit
     finder([], visual),
     groups,
   );
-  expect(gone.checks).toBe(true);
   expect(gone.manifests).toEqual(['packages/plugins/x/manifest.ts']);
   expect([...gone.visualGroups.keys()]).toEqual(['i-x']);
   const tests = plan(
@@ -174,7 +184,6 @@ test('plan: tooling tests run (a changed one, and the one beside a changed scrip
   );
   expect(p.scriptTests).toEqual(['scripts/ci/a.test.ts', 'scripts/ci/b.test.ts']);
   // The tiers gate reads test-groups.json and ci.yaml but judges neither completely (the ledger's one-group rule, action pins and job ceilings are other gates).
-  expect(p.tiers).toBe(true);
   expect(p.unjudged).toEqual([
     '.github/workflows/ci.yaml',
     'config/test-groups.json',
@@ -190,21 +199,17 @@ test('plan: a changed test with no owner group is a gap, not a skip', () => {
   expect(p.gaps.join('\n')).toContain('no unit test group owns this path');
 });
 
-test('plan: any non-doc change, a deleted file or a config edit runs the test tiers gate; a docs-only diff does not; the line says so', () => {
-  const config = plan(['config/test-seconds.tsv'], [], finder([]), groups);
-  expect(config.tiers).toBe(true);
-  expect(render(config)).toContain('test tiers gate (scripts/validate/test-tiers.sh): yes');
-  expect(plan(['packages/plugins/x/tests/unit/a.test.ts'], [], finder([]), groups).tiers).toBe(true);
-  expect(plan([], ['packages/plugins/x/daemon/lib/old.ts'], finder([]), groups).tiers).toBe(true);
-  const docs = plan(['docs/standards/ci-cd/index.md', 'README.md'], [], finder([]), groups);
-  expect(docs.tiers).toBe(false);
-  expect(render(docs)).toContain(
-    'test tiers gate (scripts/validate/test-tiers.sh): no (docs only, or nothing changed)',
-  );
-  // The gate scans every file under packages/ and scripts/ (a README there is read for a probe-port helper): only docs/ and a root *.md are exempt.
-  expect(plan(['packages/plugins/board/tests/unit/README.md'], [], finder([]), groups).tiers).toBe(true);
-  expect(plan(['scripts/local/try/README.md'], [], finder([]), groups).tiers).toBe(true);
-  // A table or budget the gate checks end to end is judged by it when it runs; a workflow, a quarantine list or a file it only reads is still named.
+test('plan: the static gates are in every plan, a docs-only diff included, and the line says so', () => {
+  for (const changed of [
+    ['config/test-seconds.tsv'],
+    ['docs/standards/ci-cd/index.md', 'README.md'],
+    ['packages/plugins/x/tests/unit/a.test.ts'],
+  ])
+    expect(render(plan(changed, [], finder([]), groups)).split('\n')[0]).toContain(
+      'static gates: every hook of scripts/ci/gate-hooks.ts quick',
+    );
+  expect(render(plan([], [], finder([]), groups))).toContain('then scripts/ci/counter-gates.sh');
+  // A table or budget the test tiers gate checks end to end is judged by it (it always runs now); a workflow, a quarantine list or a file it only reads is still named.
   const read = plan(
     [
       'config/test-seconds.tsv',
@@ -218,4 +223,55 @@ test('plan: any non-doc change, a deleted file or a config edit runs the test ti
   );
   expect(read.unjudged).toEqual(['.github/workflows/int-after.yaml', 'config/test-quarantine.json']);
   expect(plan(['config/test-seconds.tsv'], [], finder([]), groups).unjudged).toEqual([]);
+});
+
+const noLog = (): string => 'tail of the log';
+const script = (hook: string): string => `scripts/validate/${hook}.sh`;
+
+test('gateGaps: every hook green is no gap', () => {
+  expect(gateGaps(['a-one', 'a-two'], () => ({ exit: '0', seconds: '3' }), script, noLog)).toEqual([]);
+});
+
+test('gateGaps: a red hook is ONE gap that names the hook id, the script it runs and the end of its log', () => {
+  const gaps = gateGaps(
+    ['a-no-sync-io', 'a-biome', 'a-other'],
+    hook => ({ exit: hook === 'a-no-sync-io' ? '1' : '0', seconds: '6' }),
+    hook => (hook === 'a-no-sync-io' ? 'scripts/validate/no-sync-io.sh' : 'x'),
+    () => '❌ readSync in packages/core/kernel/daemon/x.ts',
+  );
+  expect(gaps).toHaveLength(1);
+  expect(gaps[0]).toContain('static gate a-no-sync-io FAILED (exit 1, 6 s)');
+  expect(gaps[0]).toContain('script: scripts/validate/no-sync-io.sh');
+  expect(gaps[0]).toContain('❌ readSync in packages/core/kernel/daemon/x.ts');
+});
+
+test('gateGaps: two red hooks are two gaps, each named', () => {
+  const gaps = gateGaps(
+    ['a-one', 'a-two', 'a-three'],
+    hook => ({ exit: hook === 'a-three' ? '0' : '2', seconds: '1' }),
+    script,
+    noLog,
+  );
+  expect(gaps).toHaveLength(2);
+  expect(gaps[0]).toContain('a-one');
+  expect(gaps[1]).toContain('a-two');
+});
+
+test('gateGaps: a hook that left no result is a gap (fail closed), and so is an empty hook list', () => {
+  const gaps = gateGaps(
+    ['a-one', 'a-two'],
+    hook => (hook === 'a-one' ? { exit: '0', seconds: '1' } : undefined),
+    script,
+    noLog,
+  );
+  expect(gaps).toHaveLength(1);
+  expect(gaps[0]).toContain('static gate a-two: left no result');
+  expect(gaps[0]).toContain('scripts/validate/a-two.sh');
+  const empty = gateGaps([], () => ({ exit: '0', seconds: '1' }), script, noLog);
+  expect(empty).toHaveLength(1);
+  expect(empty[0]).toContain('hook list is empty');
+});
+
+test('gateGaps: parallel.sh records a part that did not finish as exit "missing": that is a gap, not a pass', () => {
+  expect(gateGaps(['a-one'], () => ({ exit: 'missing', seconds: '?' }), script, noLog)).toHaveLength(1);
 });

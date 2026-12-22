@@ -41,6 +41,7 @@ import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
 import { claimConversationLease, conversationLeaseGuard } from './conversation-lease-guard.ts';
 import type { FerretLaunchLeases } from './launch-leases.ts';
+import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
@@ -935,6 +936,22 @@ export class FerretsService
   async exclusive<T>(ferret: FerretId, work: () => Promise<T>): Promise<T> {
     await this.ports.ready?.();
     return await this.serial.run(ferret, work);
+  }
+
+  /**
+   * A running ferret's harness went on in another conversation (`followed-conversation.ts`), on this ferret's queue
+   * (`exclusive`): only `harnessConversation`, the transcript naming the old one and the spend marks change (`followed-record.ts`). `false`: it holds another one.
+   */
+  async recordFollowedConversation(
+    ferret: FerretId,
+    from: string,
+    to: string,
+    change: FollowedRecordChange,
+  ): Promise<boolean> {
+    const record = this.registry.get(ferret);
+    if (record?.harnessConversation !== from) return false;
+    await this.write(withFollowedConversation(record, from, to, change), record.state, 'state');
+    return true;
   }
 
   /** The handle `ferret.json` keeps while the ferret runs; a stop clears it. */
@@ -3077,6 +3094,8 @@ export class FerretsService
       { ...rest, state, stateAt: this.ports.now(), ...(state === 'stopped' && cause !== undefined ? { cause } : {}) },
       record.state,
       change,
+      // The one caller that keeps the lease is the live replacement of a pane (`releaseLive`), which relaunches next.
+      keepLease,
     );
     if (state === 'stopped') {
       await this.ports.endWait?.(record.id).catch(() => undefined);
@@ -3089,6 +3108,7 @@ export class FerretsService
     record: FerretRecord,
     previous: FerretState | undefined,
     change: FerretChangedPayload['change'],
+    replacing = false,
   ): Promise<void> {
     await this.ports.save(record);
     this.registry.put(record);
@@ -3097,6 +3117,7 @@ export class FerretsService
       state: record.state,
       ...(previous === undefined ? {} : { previous }),
       change,
+      ...(replacing ? { replacing: true as const } : {}),
     });
   }
 }

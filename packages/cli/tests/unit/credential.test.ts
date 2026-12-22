@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  actsOnlyAsFerret,
   credentialPlan,
   inPane,
   ownFerretId,
@@ -66,5 +67,13 @@ describe('paneCredentialWarnings', () => {
     should(inPane({ FY_SESSION_ID: 's1' })).be.true();
     should(inPane({ FY_SESSION_TOKEN: 'fys_x' })).be.true();
     should(inPane({})).be.false();
+  });
+});
+
+describe('actsOnlyAsFerret', () => {
+  it('names `mcp token` and no other verb: the one route that answers only the ferret itself', () => {
+    should(actsOnlyAsFerret('mcp token')).be.true();
+    for (const line of ['mcp serve', 'mcp ls', 'mcp add', 'task show', 'doctor'])
+      should(actsOnlyAsFerret(line)).be.false();
   });
 });

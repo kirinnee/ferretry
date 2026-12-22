@@ -36,6 +36,7 @@ import {
   type WardenDayStatsSchema,
   type WardenJevCheckSchema,
   type WardenLadderStepSchema,
+  type WardenOpenNoticeSchema,
   type WardenSelfWatchSchema,
   type WardenJevCheckWhySchema,
   type WardenJevPathStepSchema,
@@ -254,6 +255,8 @@ type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 export type WardenJevCheck = z.infer<typeof WardenJevCheckSchema>;
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
+/** One of the Warden's own open machine notices (disk or memory pressure ...). */
+export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 
 /** What Jev did about a flag before an investigation (or an act) that followed it. */
 export interface WardenJevBefore {
@@ -403,6 +406,8 @@ export interface WardenStatusView {
   readonly ladder?: readonly WardenLadderStep[];
   /** Whether Warden's own sweep is running as it should; absent from an older daemon. */
   readonly selfWatch?: WardenSelfWatch;
+  /** The Warden's own open machine notices. Absent: not read (never "none"). */
+  readonly notices?: readonly WardenOpenNotice[];
 }
 
 // ─── pure helpers ────────────────────────────────────────────────────────────────────────────────────────────────

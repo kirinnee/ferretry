@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { TrashPathsAnswerSchema } from '../../contract/trash.ts';
 import { defineVerbs } from './context.ts';
@@ -7,6 +8,7 @@ export default defineVerbs(({ client, environment, verb }) => ({
     const answer = TrashPathsAnswerSchema.parse(
       await client.call('POST /v1/worktrees/trash', {
         body: { paths: invocation.args.map(path => resolve(environment.cwd ?? '.', path)) },
+        headers: { 'x-fy-request-id': randomUUID() },
       }),
     );
     if (invocation.options['json'] === true) io.report(JSON.stringify(answer, null, 2));

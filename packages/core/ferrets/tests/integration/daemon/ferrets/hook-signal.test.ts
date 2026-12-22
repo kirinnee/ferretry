@@ -14,7 +14,7 @@ import {
 } from '../../../../contract/index.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
-import { HOOK_SIGNAL_LIMIT } from '../../../../daemon/lib/hook-signal/limiter.ts';
+import { HOOK_CONVERSATION_LIMIT, HOOK_SIGNAL_LIMIT } from '../../../../daemon/lib/hook-signal/limiter.ts';
 
 const HOOK_SIGNAL_REPORTS_PER_WINDOW = HOOK_SIGNAL_LIMIT.reports;
 
@@ -144,5 +144,37 @@ describe('POST /v1/ferrets/hook-event', () => {
     expect(other.status).toBe(202);
     expect(later.status).toBe(202);
     expect(heard).toHaveLength(HOOK_SIGNAL_REPORTS_PER_WINDOW + 2);
+  });
+
+  test('a conversation report is no signal: the Warden’s hook hears nothing, and it never uses up the signal window', async () => {
+    const { heard, start } = world();
+    const h = await start();
+    const body = { kind: 'conversation-seen', conversation: '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f' };
+
+    const answers: number[] = [];
+    for (let at = 0; at < HOOK_CONVERSATION_LIMIT.reports + 3; at += 1)
+      answers.push((await h.request('POST', REPORT, { ...as('f1'), body })).status);
+    // Every prompt of a busy ferret has reported; its turn still ends and is heard at once.
+    const turn = await h.request('POST', REPORT, { ...as('f1'), body: { kind: 'turn-done' } });
+    await h.settle();
+
+    expect(answers.filter(status => status === 202)).toHaveLength(HOOK_CONVERSATION_LIMIT.reports);
+    expect(answers.filter(status => status === 429)).toHaveLength(3);
+    expect(turn.status).toBe(202);
+    expect(heard.map(payload => payload.kind)).toEqual(['turn-done']);
+  });
+
+  test('a signal report over its window never takes a conversation report with it', async () => {
+    const { start } = world();
+    const h = await start();
+
+    for (let at = 0; at < HOOK_SIGNAL_REPORTS_PER_WINDOW + 1; at += 1)
+      await h.request('POST', REPORT, { ...as('f1'), body: { kind: 'turn-done' } });
+    const seen = await h.request('POST', REPORT, {
+      ...as('f1'),
+      body: { kind: 'conversation-seen', conversation: '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+    });
+
+    expect(seen.status).toBe(202);
   });
 });
