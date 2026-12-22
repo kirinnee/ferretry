@@ -132,6 +132,8 @@ export interface WardenRevivePorts {
   recoveryFault?(): Promise<void>;
   /** Machine load, read before every wave and launch. */
   startsHeld?(): boolean;
+  /** Why starts are held, in the words a person reads: the internet being down is not machine load. */
+  startsHeldWhy?(): string;
   spendHeld?(login: string): Promise<string | undefined>;
   /** A person, question or proposal holding this ferret. Unreadable holds; checked before proposing and again before resume. */
   ownerHold?(sessionId: string): Promise<string | undefined>;
@@ -727,7 +729,11 @@ export class WardenReviveService {
       };
     }
     if (this.ports.startsHeld?.())
-      return { state, action: { ...base, outcome: 'held', detail: 'machine load holds starts' }, revived: false };
+      return {
+        state,
+        action: { ...base, outcome: 'held', detail: this.ports.startsHeldWhy?.() ?? 'machine load holds starts' },
+        revived: false,
+      };
     const previous = state.sessions[planned.id];
     const unspent = state;
     if (planned.cause.kind === 'reboot') {
@@ -767,7 +773,8 @@ export class WardenReviveService {
     );
     // The internet went before Ferrets was asked: nothing started, so nothing is charged, refused or told, and the ferret is looked at
     // again by the next online sweep. (A boot recovery's own row was written before the launch, by design.)
-    if (!outcome.ok && outcome.offline === true)
+    if (!outcome.ok && outcome.offline === true) {
+      if (planned.cause.kind === 'reboot') await this.bootRecovery.reopen(planned);
       return {
         state: unspent,
         action: {
@@ -777,6 +784,7 @@ export class WardenReviveService {
         },
         revived: false,
       };
+    }
     if (planned.cause.kind === 'reboot') await this.bootRecovery.finish(planned, outcome);
     const key = deathKey(planned);
     if (!outcome.ok) {
