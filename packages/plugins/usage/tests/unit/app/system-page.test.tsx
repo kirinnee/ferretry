@@ -5,7 +5,7 @@ import { ferretsUnknown, tilesOf } from '../../../app/features/system/system-mod
 import { DaemonCallError } from '../../../app/shell.ts';
 import { fakeClient, refusingClient } from './support/client.ts';
 import { pageClock } from './support/page-clock.ts';
-import { strainedView, systemView } from './support/system-view.ts';
+import { hour, strainedView, systemView } from './support/system-view.ts';
 
 const ROUTE = 'GET /v1/usage/system';
 const clock = pageClock();
@@ -19,7 +19,7 @@ const open = async (answer: unknown) => {
 };
 
 describe('usage#0 System page', () => {
-  it('says the headline, four tiles, each ferret largest first with an unread one as "Not read", and nothing waiting', async () => {
+  it('says the headline, four tiles, each ferret largest first with an unread one as "Not known", and nothing waiting', async () => {
     const { view } = await open(() => systemView());
     const shown = text(view.container);
     expect(shown).toContain('All fine. 21 GB of memory free.');
@@ -31,7 +31,7 @@ describe('usage#0 System page', () => {
     ]);
     const rows = [...view.container.querySelectorAll('[data-system-ferrets] tbody tr')].map(row => row.textContent);
     expect(rows.map(row => row?.slice(0, 4))).toEqual(['nora', 'tess', 'milo', 'juno']);
-    expect(rows[3]).toContain('Not read');
+    expect(rows[3]).toContain('Not known');
     expect(shown).toContain('Memory is read every 30 seconds.');
     expect(shown).toContain('Memory includes files kept in memory for the ferret.');
     expect(shown).toContain('Nothing is waiting.');
@@ -52,6 +52,18 @@ describe('usage#0 System page', () => {
     expect(shown).toContain('iris was stopped for too much memory');
     expect(shown).toContain('since Ferretry last started');
     expect(shown).not.toContain('Nothing is waiting.');
+  });
+
+  it('draws the last hour with the shared chart, says since when it is short, and hatches a reading that was not there', async () => {
+    const { view } = await open(() => systemView());
+    expect(view.container.querySelectorAll('[data-system-history] [data-analytics-chart]')).toHaveLength(3);
+    expect(text(view.container)).toContain('The last hour, one point every 30 seconds.');
+    const disk = view.container.querySelectorAll('[data-system-history] [data-analytics-chart]')[2] as HTMLElement;
+    expect(disk.textContent).toContain('Not read at that moment');
+    const short = await open(() => systemView({ history: hour(3) }));
+    expect(text(short.view.container)).toMatch(/Since \d{1,2}:\d{2} [AP]M: the daemon keeps the last hour in memory/);
+    const none = await open(() => systemView({ history: [] }));
+    expect(text(none.view.container)).toContain('fills in as the daemon reads');
   });
 
   it('shows ten ferrets and the rest behind Show all', async () => {

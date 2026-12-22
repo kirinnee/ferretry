@@ -4,6 +4,7 @@ import { ApiError, jsonResponse, type LoopPort, type RouteHandler } from '@ferre
 import type { TerminalsApi } from '@ferretry/plugin-terminals/contract';
 import { SystemViewSchema } from '../../contract/index.ts';
 import { buildSystem } from '../lib/system/build.ts';
+import type { SystemHistory } from '../lib/system/history.ts';
 
 export interface SystemDeps {
   readonly nowMs: () => number;
@@ -11,6 +12,8 @@ export interface SystemDeps {
   /** Terminals as it is now; absent when that plugin is off. */
   readonly terminals: () => Pick<TerminalsApi, 'ferretMemory'> | undefined;
   readonly ferrets: Pick<FerretsApi, 'list' | 'waitingRestarts'>;
+  /** The last hour the daemon kept in memory. */
+  readonly history: Pick<SystemHistory, 'rows'>;
 }
 
 /** A source that throws or is missing is "not known" in the answer, never a failed page. */
@@ -46,6 +49,7 @@ export function systemHandler(deps: SystemDeps): RouteHandler {
       memory,
       restarts,
       names,
+      history: deps.history.rows(),
     });
     return jsonResponse(SystemViewSchema.parse(view));
   };

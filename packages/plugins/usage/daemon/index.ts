@@ -74,6 +74,8 @@ import { buildTime } from './routes/time.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
 import { systemHandler } from './routes/system.ts';
+import { systemHistoryJob } from './jobs/system-history.ts';
+import { SystemHistory } from './lib/system/history.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
@@ -541,6 +543,10 @@ export default implementDaemon(manifest, {
     });
     commandCostJob(kernel, commandFiller, () => ingestion.idle);
 
+    // The last hour of the machine, one row every 30 seconds, in memory only (gone at a restart).
+    const systemHistory = new SystemHistory();
+    systemHistoryJob(kernel, systemHistory);
+
     const time = buildTime({
       kernel,
       ferrets: needs.ferrets,
@@ -566,6 +572,7 @@ export default implementDaemon(manifest, {
           loop: kernel.loop,
           terminals: () => uses.terminals.current(),
           ferrets: needs.ferrets,
+          history: systemHistory,
         }),
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>

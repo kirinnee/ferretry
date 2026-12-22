@@ -13,6 +13,7 @@ const deps = (over: Record<string, unknown> = {}) =>
       machineHold: () => ({ shedOptional: false, holdStarts: false, reason: 'healthy' }),
       machineHealth: async (): Promise<MachineHealth> => ({ p99Ms: 1, stalls: 0 }),
     },
+    history: { rows: () => [] },
     terminals: () => ({ ferretMemory: async () => ({ known: false, why: 'limits-off' }) }),
     // Only these two reads exist: a route that asked a ferret for anything else would throw here.
     ferrets: {

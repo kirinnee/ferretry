@@ -59,3 +59,18 @@ test('a person reads the machine from the ports; a ferret and a device without t
     await h.stop();
   }
 });
+
+test('the daemon keeps one row of the last hour for each run of the 30-second job, and a reading it did not have is null', async () => {
+  const h = await boot();
+  try {
+    await h.runJob('usage-system-history');
+    await h.runJob('usage-system-history');
+    const view = SystemViewSchema.parse((await h.request('GET', '/v1/usage/system', { as: owner })).json());
+    expect(view.history).toEqual([
+      { at: AT, load: null, memoryFree: null, diskFree: null },
+      { at: AT, load: null, memoryFree: null, diskFree: null },
+    ]);
+  } finally {
+    await h.stop();
+  }
+});

@@ -15,6 +15,9 @@ const Bytes = z.number().int().nonnegative();
 const Count = z.number().int().nonnegative();
 
 /** The most ferrets one answer lists; the page shows the largest ten and the rest behind "Show all". */
+/** The most rows of the last hour one answer carries: 30 seconds apart. */
+export const HISTORY_ROWS = 120;
+
 export const SYSTEM_LIMITS = { ferrets: 200, waiting: 100 } as const;
 
 export const SystemHeadlineSchema = z.strictObject({
@@ -32,6 +35,10 @@ const Tile = {
   /** The kernel's own decision names this one of the reasons it holds starts or sheds work. */
   problem: z.boolean(),
 };
+
+/** One reading of the last hour: load per core, and shares of the whole (0..1); `null` when that reading was not there at that moment. */
+const Load = z.number().min(0).finite().nullable();
+const Share = z.number().min(0).max(1).nullable();
 
 export const SystemViewSchema = z.strictObject({
   v: z.literal(1),
@@ -83,6 +90,13 @@ export const SystemViewSchema = z.strictObject({
       why: z.enum(['limits-off', 'macos', 'no-cgroups', 'not-yet', 'unavailable']),
     }),
   ]),
+  /**
+   * The last hour, one row every 30 seconds (at most 120), oldest first. Kept in the daemon's memory only: a restart empties it,
+   * so the first row says how far back it really goes.
+   */
+  history: z
+    .array(z.strictObject({ at: InstantSchema, load: Load, memoryFree: Share, diskFree: Share }))
+    .max(HISTORY_ROWS),
   waiting: z.strictObject({
     /** Restarts waiting for their ferret's next idle moment; `null`: Ferrets could not say. */
     restarts: z

@@ -4,6 +4,15 @@ import { SystemViewSchema, type SystemView } from '../../../../contract/index.ts
 const GB = 1024 ** 3;
 const AT = '2026-12-22T18:42:10.000Z';
 
+/** The last hour of the invented machine: 120 rows 30 seconds apart, load up and down, memory slowly filling, one unread disk row. */
+export const hour = (rows = 120): SystemView['history'] =>
+  Array.from({ length: rows }, (_, index) => ({
+    at: new Date(Date.parse(AT) - (rows - 1 - index) * 30_000).toISOString(),
+    load: 0.45 + 0.2 * Math.sin(index / 7),
+    memoryFree: 0.45 - index / 1000,
+    diskFree: index === 60 ? null : 0.44,
+  }));
+
 export const systemView = (over: Partial<SystemView> = {}): SystemView =>
   SystemViewSchema.parse({
     v: 1,
@@ -24,6 +33,7 @@ export const systemView = (over: Partial<SystemView> = {}): SystemView =>
         { id: 'f4', name: 'juno', memoryBytes: null, capBytes: 12 * GB, slowed: false },
       ].map(row => ({ ...row, memoryBytes: row.memoryBytes === null ? null : Math.round(row.memoryBytes) })),
     },
+    history: hour(),
     waiting: { restarts: [], stopped: [] },
     ...over,
   });

@@ -24,6 +24,7 @@ const sources = (over: Partial<SystemSources> = {}): SystemSources => ({
   memory: undefined,
   restarts: [],
   names: new Map(),
+  history: [],
   ...over,
 });
 const build = (over: Partial<SystemSources> = {}) => SystemViewSchema.parse(buildSystem(sources(over)));

@@ -43,9 +43,9 @@ export function tilesOf(view: SystemView): readonly Tile[] {
     daemon.p99Ms === null
       ? NOT_KNOWN
       : daemon.keepingUp === false
-        ? `behind: 99th percentile delay ${String(Math.round(daemon.p99Ms))} ms`
+        ? `behind, ${String(Math.round(daemon.p99Ms))} ms delay`
         : daemon.keepingUp === true
-          ? `keeping up (${String(Math.round(daemon.p99Ms))} ms delay)`
+          ? `keeping up, ${String(Math.round(daemon.p99Ms))} ms delay`
           : `99th percentile delay ${String(Math.round(daemon.p99Ms))} ms`;
   return [
     {
@@ -53,11 +53,7 @@ export function tilesOf(view: SystemView): readonly Tile[] {
       title: 'Load',
       value: load.perCpu === null ? NOT_KNOWN : `${String(Math.round(load.perCpu * 100))}%`,
       detail:
-        load.perCpu === null
-          ? 'the load could not be read'
-          : load.cpus === null
-            ? 'load per core'
-            : `load per core, of ${String(load.cpus)} cores`,
+        load.perCpu === null ? 'could not be read' : load.cpus === null ? 'per core' : `of ${String(load.cpus)} cores`,
       ...(load.problem ? { flag: 'busy' } : {}),
       problem: load.problem,
     },

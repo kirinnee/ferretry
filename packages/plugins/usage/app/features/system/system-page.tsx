@@ -18,6 +18,7 @@ import {
   type UsageClient,
 } from '../../shell.ts';
 import { clockText } from '../time/format.ts';
+import { LastHour } from './last-hour.tsx';
 import { bytesText, ferretsUnknown, HOLD_WHY, RESTART_WHY, tilesOf } from './system-model.ts';
 import { useSystem } from './use-system.ts';
 
@@ -40,7 +41,7 @@ function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (i
       <table className="sy-pt" data-system-ferrets="">
         <thead>
           <tr>
-            {['Ferret', 'Memory now', 'Its cap', ''].map(head => (
+            {['Ferret', 'Memory now', 'Its cap', 'State'].map(head => (
               <th key={head} scope="col">
                 {head}
               </th>
@@ -55,9 +56,9 @@ function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (i
                   {row.name}
                 </button>
               </td>
-              <td data-label="Memory now">{row.memoryBytes === null ? 'Not read' : bytesText(row.memoryBytes)}</td>
+              <td data-label="Memory now">{row.memoryBytes === null ? 'Not known' : bytesText(row.memoryBytes)}</td>
               <td data-label="Its cap">{row.capBytes === null ? 'Not known' : bytesText(row.capBytes)}</td>
-              <td data-label="State" data-slowed={row.slowed ? '' : undefined}>
+              <td data-empty={row.slowed ? undefined : ''} data-label="State" data-slowed={row.slowed ? '' : undefined}>
                 {row.slowed ? 'Slowed' : ''}
               </td>
             </tr>
@@ -108,7 +109,7 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
               {entry.name} was stopped for too much memory
               <small>since Ferretry last started, newest first</small>
             </span>
-            <span className="sy-mut">{at(entry.at)}</span>
+            <span className="sy-mut">at {at(entry.at)}</span>
           </li>
         ))}
       </ul>
@@ -136,7 +137,7 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
   };
   if (read.kind === 'refused')
     return (
-      <div className="sy-refused" role="alert">
+      <div className="sy sy-refused" role="alert">
         <p>{read.why}</p>
         {read.tooOld ? null : (
           <Button onClick={reload} size="sm" type="button">
@@ -147,7 +148,7 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
     );
   if (read.kind === 'loading')
     return (
-      <p className="sy-note" role="status">
+      <p className="sy sy-note" role="status">
         Reading the machine…
       </p>
     );
@@ -167,12 +168,17 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
         {tilesOf(view).map(tile => (
           <div className="sy-tile" data-problem={tile.problem ? '' : undefined} data-tile={tile.id} key={tile.id}>
             <h3>{tile.title}</h3>
-            <span className="sy-big">{tile.value}</span>
-            {tile.flag === undefined ? null : <span className="sy-flag">{tile.flag}</span>}
+            <span className="sy-figure">
+              <span className="sy-big">{tile.value}</span>
+              {tile.flag === undefined ? null : <span className="sy-flag">{tile.flag}</span>}
+            </span>
             <span className="sy-mut">{tile.detail}</span>
           </div>
         ))}
       </div>
+      <Section title="Last hour">
+        <LastHour rows={view.history} zone={zone} />
+      </Section>
       <Section title="Each ferret now">
         {!view.ferrets.known ? (
           <p className="sy-note" data-system-ferrets-unknown="">
@@ -183,13 +189,14 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
         ) : (
           <FerretTable open={openTime} rows={view.ferrets.rows} />
         )}
-        <p className="sy-note">
-          Memory is read every 30 seconds. Memory includes files kept in memory for the ferret. CPU per ferret is not
-          known yet; Time, Calls shows it per command.
-          {view.ferrets.known
-            ? ` Last read at ${clockText(Date.parse(view.ferrets.readAt), zone, { seconds: false, day: false })}.`
-            : ''}
-        </p>
+        <p className="sy-note">Memory is read every 30 seconds. Memory includes files kept in memory for the ferret.</p>
+        <p className="sy-note">CPU per ferret is not known yet; Time, Calls shows it per command.</p>
+        {view.ferrets.known ? (
+          <p className="sy-note">
+            The daemon last looked at {clockText(Date.parse(view.ferrets.readAt), zone, { seconds: false, day: false })}
+            .
+          </p>
+        ) : null}
       </Section>
       <Waiting view={view} zone={zone} />
       <Section title="More">
