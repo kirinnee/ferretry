@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { cp, rename } from 'node:fs/promises';
 import * as contract from '@ferretry/core-ferrets/contract';

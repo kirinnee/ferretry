@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import type { WorktreeRemovalRequest } from '@ferretry/core-ferrets/contract';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
