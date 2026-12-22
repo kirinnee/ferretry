@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { cells, fullGrid, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { fullGrid, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -64,7 +64,7 @@ const TOLERANCE = 0.5;
 
 /**
  * The look grid: every pack is a nightly cell (FY_VISUAL_GRID=full). The default run keeps the two packs whose ring is most unlike
- * the rest, and BOTH motions (reduced motion is behaviour, not grid). The grid has no width or scheme, so `cells()` has nothing to sample.
+ * the rest, and BOTH motions (reduced motion is behaviour, not grid). The grid has no width or scheme, so there is no cells() row to sample.
  */
 const RISKIEST = ['pixel', 'hud'];
 const SAMPLED_PACKS = fullGrid()
