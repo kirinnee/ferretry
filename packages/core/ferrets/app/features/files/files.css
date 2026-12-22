@@ -1167,11 +1167,13 @@ button.kt-fs-row:active {
   color: var(--err);
 }
 
-/* On a phone the buttons are a row of their own above the red lines, not floated over them: a long line would run under them. */
+/* On a phone the buttons are a row of their own above the red lines, not floated over them (a long line would run under them), and stay
+   at the left edge of the pane while a long line is scrolled sideways. */
 .kt-fs-merge[data-phone] .cm-chunkButtons {
-  position: static;
+  position: sticky;
+  inset-inline-start: 0;
   display: flex;
-  justify-content: flex-end;
+  width: fit-content;
   gap: var(--gap-xs);
   padding: var(--gap-xs) var(--gap-sm);
   background: var(--surface-2);
