@@ -29,13 +29,6 @@ const WAIT_MS = 10_000;
 const QUIET_MS = 1_300;
 /** Nightly: every timing offset and every lateness. The blocking run takes the ones on each side of the settle time and the middle lateness. */
 const FULL = process.env.FY_TEST_FULL === '1';
-/**
- * KNOWN PRODUCT BUG, to be fixed in sharp-settle.ts (found 2026-12-21, train 17's CI): on a very slow machine the last change can stay
- * SOFT. The equal-shot budget is spent on late redraws and the change's own native frame counts as already looked at, so no sharp picture
- * is taken until the next change (9 of 18 runs on one core; 0 of 18 on two). The two cases that meet it always judge that the viewer is
- * left on the right CONTENT, and judge that it is sharp with FY_TEST_FULL=1. The fix removes this constant.
- */
-const softMayStay = (last: BrowserScreencastFrame): boolean => !FULL && scaleOf(last) === 1;
 /** How long an idle page is watched for a shot or a frame: past the product's longest timer (2 s, SHARP_RECONCILE_MS). */
 const IDLE_MS = FULL ? 5_000 : 2_500;
 const PHONE = { width: 390, height: 700 } as const;
@@ -529,16 +522,13 @@ describe('a screen that watches the page sharply', () => {
                 })
               ).ink /
               (30 * scale);
-            // (or soft: see softMayStay)
-            return (scale === 2 || softMayStay(last)) && (await inkAt(at)) > 0.8 && (await inkAt(before)) < 0.2;
+            return scale === 2 && (await inkAt(at)) > 0.8 && (await inkAt(before)) < 0.2;
           },
         );
         // ... and the chain ended: a still page is not asked again (the look at the window's frames repeats the frame it follows)
         const heard = seen.arrivals.length;
         await Bun.sleep(700);
-        // (a sharp picture may still be late here; a soft frame after the end would be a page asked again)
-        const extra = seen.arrivals.slice(heard).filter(each => FULL || each.scale === 1).length;
-        expect({ offset, extra }).toEqual({ offset, extra: 0 });
+        expect({ offset, extra: seen.arrivals.length - heard }).toEqual({ offset, extra: 0 });
       }
     } finally {
       await client.stopScreencast(pageId, seen.listener);
@@ -715,7 +705,7 @@ describe('a screen that watches the page sharply', () => {
         const scale = scaleOf(last);
         const band = { x: (x + 20) * scale, from: 305 * scale, to: 335 * scale };
         const ink = (await inspect(last.dataBase64, 'image/jpeg', band)).ink / (30 * scale);
-        return (scale === 2 || softMayStay(last)) && ink > 0.8;
+        return scale === 2 && ink > 0.8;
       };
       // The viewer must be ON A before the later B: a machine too slow to draw A in between would have nothing new to show.
       await ends(seen, 'A again, sharp', boxAt(60));
@@ -922,7 +912,7 @@ describe('a screen that watches the page sharply', () => {
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
         try {
           await seen.base.next(each => scaleOf(each) === scale, 'first picture', 0);
-          await quiet(seen, 1_500 + late * 2, 12_000);
+          await quiet(seen, 2_500 + late * 2, 12_000);
           const frames = seen.arrivals.length,
             shots = wire.state.shots;
           await Bun.sleep(3_000);

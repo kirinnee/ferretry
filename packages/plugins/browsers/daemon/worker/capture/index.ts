@@ -10,6 +10,8 @@ import { CaptureValues } from './values.ts';
 import { CaptureFrameWindow } from './frame-window.ts';
 
 export interface CaptureFrameEvent {
+  /** When the worker was handed it (the capture's own clock, ms): it was drawn before that, whatever its stamp says. */
+  readonly receivedAt?: number;
   readonly data?: unknown;
   readonly sessionId?: unknown;
   readonly metadata?: { readonly deviceWidth?: unknown; readonly deviceHeight?: unknown; readonly timestamp?: unknown };
@@ -32,8 +34,8 @@ export function withheldPageStatus(
   };
 }
 
-/** Chrome stamps a frame up to one display interval after it drew it (measured on 154 and 156: 5 to 15 ms). */
-const STAMP_LEAD_MS = 20;
+/** A frame's stamp can be up to two 60 Hz intervals later than the page state it shows (one to draw it, one to show it). */
+const STAMP_LEAD_MS = 34;
 /** The furthest ahead of the clock a frame's stamp is waited for: a few display intervals, on a slow machine. */
 const STAMP_AHEAD_MAX_MS = 100;
 
@@ -399,7 +401,8 @@ export class BrowserCapture {
         await this.bounded(async () => {
           for (const related of context.pages()) {
             const fields = this.of(related);
-            for (const session of await fields.captureSessions()) await window.watch(session);
+            for (const session of await fields.captureSessions())
+              await window.watch(session, () => this.sensitiveContexts.add(context));
             if (await fields.sensitiveNode()) {
               this.sensitiveContexts.add(context);
               // Drop this trigger; the next frame takes one frozen context scan.
@@ -452,10 +455,12 @@ export class BrowserCapture {
     if (ahead > 0 && ahead <= STAMP_AHEAD_MAX_MS) await this.wait(ahead);
   }
 
-  async frame(page: Page, nativePixels: string, renderedAt?: unknown): Promise<string> {
+  async frame(page: Page, nativePixels: string, renderedAt?: unknown, receivedAt = this.now()): Promise<string> {
     if (!this.paintsOwnPixels(page)) await this.reached(renderedAt);
     if (!this.paintsOwnPixels(page)) {
-      await this.cleanFrame(page, { renderedAt, lead: STAMP_LEAD_MS });
+      // A stamp ahead of the moment the frame was handed over is at least that much later than its drawing.
+      const ahead = typeof renderedAt === 'number' ? renderedAt * 1000 - receivedAt : 0;
+      await this.cleanFrame(page, { renderedAt, lead: Math.max(STAMP_LEAD_MS, ahead) });
       return nativePixels;
     }
     // Native pixels have old geometry. A protected frame owns one frozen context scan and a fresh image.

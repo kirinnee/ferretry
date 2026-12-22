@@ -38,6 +38,8 @@ function screen() {
     },
   );
   return {
+    capture,
+    page,
     waited: () => waited,
     scans,
     /** The clean scan before the first frame, as a cast starts with. */
@@ -51,10 +53,17 @@ function screen() {
       return await capture.frame(page, 'pixels', (now + ahead) / 1000);
     },
     now: () => now,
+    /** A frame handed over now whose turn comes only after `meanwhile`: another frame was being checked. */
+    held: async (ahead: number, meanwhile: () => Promise<unknown>) => {
+      const [receivedAt, stamp] = [now, (now + ahead) / 1000];
+      await meanwhile();
+      return await capture.frame(page, 'pixels', stamp, receivedAt);
+    },
     while: (work: () => void) => {
       duringWait = work;
     },
-    aFieldTurnsIntoAPassword: () => listeners.get('DOM.attributeModified')?.({ name: 'type' }),
+    aFieldTurnsPlain: () => listeners.get('DOM.attributeRemoved')?.({ name: 'type' }),
+    emit: (name: string, event: unknown) => listeners.get(name)?.(event),
   };
 }
 
@@ -86,7 +95,7 @@ it('withholds a frame stamped far ahead, at once', async () => {
 it('withholds a frame when a field changed its type during the wait', async () => {
   const on = screen();
   await on.start();
-  on.while(on.aFieldTurnsIntoAPassword);
+  on.while(on.aFieldTurnsPlain);
   await expect(on.frame(10)).rejects.toThrow('no clean inspection');
 });
 
@@ -94,8 +103,45 @@ it('withholds a frame stamped after a clean scan that its drawing may have prece
   const on = screen();
   await on.start();
   // The field was a password for a moment: the scan of the frame after that one is clean, and ends before the first is stamped.
-  on.aFieldTurnsIntoAPassword();
+  on.aFieldTurnsPlain();
   await expect(on.frame(-1)).rejects.toThrow('no clean inspection');
   await expect(on.frame(3)).rejects.toThrow('no clean inspection');
   expect(await on.frame(3)).toBe('pixels');
+});
+
+it('withholds a frame that was already handed over when the clean scan before it ended, however far ahead its stamp', async () => {
+  for (const ahead of [12, 25, 40, 60, 90]) {
+    const on = screen();
+    await on.start();
+    const sent = on.held(ahead, async () => {
+      on.aFieldTurnsPlain();
+      await on.capture.prepareFrames(on.page).catch(() => undefined);
+    });
+    await expect(sent, `${String(ahead)} ms ahead`).rejects.toThrow('no clean inspection');
+  }
+});
+
+it('never sends a native picture again once an element was a password or code field, for however short a time', async () => {
+  const becomes: readonly [string, unknown][] = [
+    ['DOM.attributeModified', { name: 'type', value: 'PASSWORD' }],
+    ['DOM.attributeModified', { name: 'autocomplete', value: 'section-a one-time-code' }],
+    ['DOM.childNodeInserted', { node: { nodeType: 1, children: [{ attributes: ['id', 'x', 'type', 'password'] }] } }],
+    [
+      'DOM.childNodeInserted',
+      { node: { nodeType: 1, shadowRoots: [{ attributes: ['autocomplete', 'new-password'] }] } },
+    ],
+  ];
+  for (const [name, event] of becomes) {
+    const on = screen();
+    await on.start();
+    on.emit(name, event);
+    on.aFieldTurnsPlain();
+    // No scan ever saw the field, yet every later picture is the guard's own.
+    expect(on.capture.paintsOwnPixels(on.page), JSON.stringify(event)).toBe(true);
+  }
+  const plain = screen();
+  await plain.start();
+  plain.emit('DOM.attributeModified', { name: 'type', value: 'text' });
+  plain.emit('DOM.childNodeInserted', { node: { nodeType: 1, attributes: ['type', 'button', 'title', 'password'] } });
+  expect(plain.capture.paintsOwnPixels(plain.page)).toBe(false);
 });
