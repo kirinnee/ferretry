@@ -5,17 +5,17 @@ import { join } from 'node:path';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
-import { nodeFs } from '../../../../../core/kernel/host/adapters/node-fs.ts';
-import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
-import { claudeHome } from '../../../daemon/harness/parts/core.ts';
-import { materializeRepoContent } from '../../../daemon/harness/parts/home.ts';
+import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
+import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
+import { claudeHome } from '../../daemon/harness/parts/core.ts';
+import { materializeRepoContent } from '../../daemon/harness/parts/home.ts';
 import {
   CLAUDE_TOKEN_HANDOFF_ENV,
   HOME_FILES,
   homeText,
   launchCommand,
   projectPinOf,
-} from '../../../daemon/lib/harness/launch.ts';
+} from '../../daemon/lib/harness/launch.ts';
 
 /**
  * REG-W1d, the pin MEASURED with the REAL Claude (2.1.327): a launch given the approved project settings reads the project's

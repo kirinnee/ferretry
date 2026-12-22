@@ -1,7 +1,6 @@
 import { AntigravitySignInFlow } from '../../daemon/lib/sign-in.ts';
 import { antigravitySignInRoutes } from '../../daemon/lib/sign-in-routes.ts';
 import { describe, expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { definePort, type KernelPorts, type SpawnOptions } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -156,13 +155,18 @@ async function fixture(
       // The machine facts the install-folder search reads, fixed so the test does not depend on this machine.
       if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
       if (program === 'printenv') return { exitCode: 1, signal: null, stdout: '', stderr: '' };
-      if (options.signInVersion === true && program === FAKE_AGY && args[0] === '--version')
-        return { exitCode: 0, signal: null, stdout: 'agy 1.5.32\n', stderr: '' };
+      // The fake agy's own `--version` line (fixtures/bin/agy), which discovery parses: the program on disk is never run.
+      // The sign-in flow's case names the newer line it needs.
+      if (program === FAKE_AGY && args[0] === '--version')
+        return {
+          exitCode: 0,
+          signal: null,
+          stdout: `agy ${options.signInVersion === true ? '1.5.32' : '1.5.7'}\n`,
+          stderr: '',
+        };
       if (program === LOCAL_AGY) return { exitCode: 0, signal: null, stdout: 'agy 1.5.7\n', stderr: '' };
-      const ran = spawnSync(program, [...args], { encoding: 'utf8' });
-      // The real spawn port throws when the program does not exist; so does this stand-in.
-      if (ran.error !== undefined) throw ran.error;
-      return { exitCode: ran.status ?? 1, signal: null, stdout: ran.stdout, stderr: ran.stderr };
+      // The real spawn port throws when the program does not exist (a configured path that is gone); so does this stand-in.
+      throw new Error(`spawn ${program} ENOENT`);
     },
   });
   const probe = host.provided(Probe);
