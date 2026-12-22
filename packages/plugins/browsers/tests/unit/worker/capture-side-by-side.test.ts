@@ -11,11 +11,16 @@ const SECRET = 'synthetic-side-by-side-482913';
 type Box = readonly [x: number, y: number, w: number, h: number];
 const FIELD: Box = [30, 40, 240, 40];
 const MOVED: Box = [30, 300, 240, 40];
+const LINE: Box = [30, 120, 200, 20];
+const PLAIN: Box = [30, 200, 240, 40];
+const TYPED = 'synthetic-just-typed-775310';
 
-/** What a tab shows now: a password field (filled), and a line of text. */
+/** What a tab shows now: a password field (and what it holds), a line of text, an ordinary field. */
 interface Shown {
   field?: Box;
+  holds?: string;
   text?: string;
+  plain?: string;
 }
 
 function browser(count: number) {
@@ -36,18 +41,18 @@ function browser(count: number) {
     newCDPSession: async (page: Page) => sessions.get(page),
   } as unknown as BrowserContext;
 
-  const snapshotOf = ({ field, text }: Shown) => ({
-    strings: ['main', 'type', 'password', SECRET, text ?? ''],
+  const snapshotOf = ({ field, holds = SECRET, text, plain = '' }: Shown) => ({
+    strings: ['main', 'type', 'password', holds, text ?? '', plain],
     documents: [
       {
         frameId: 0,
         nodes: {
-          backendNodeId: [1, 2],
-          attributes: [field ? [1, 2] : [], []],
-          nodeValue: [-1, text === undefined ? -1 : 4],
-          inputValue: field ? { index: [0], value: [3] } : { index: [], value: [] },
+          backendNodeId: [1, 2, 3],
+          attributes: [field ? [1, 2] : [], [], []],
+          nodeValue: [-1, text === undefined ? -1 : 4, -1],
+          inputValue: field ? { index: [0, 2], value: [3, 5] } : { index: [2], value: [5] },
         },
-        layout: { nodeIndex: [0, 1], bounds: [field ?? FIELD, [30, 120, 200, 20]] },
+        layout: { nodeIndex: [0, 1, 2], bounds: [field ?? FIELD, LINE, PLAIN] },
       },
     ],
   });
@@ -59,7 +64,7 @@ function browser(count: number) {
       isClosed: () => false,
       on: (event: string, changed: () => void) => events.set(event, changed),
     } as unknown as Page;
-    const send = async (method: string): Promise<unknown> => {
+    const send = async (method: string, params?: { backendNodeId?: number }): Promise<unknown> => {
       const scan = method === 'DOMSnapshot.captureSnapshot';
       if (scan) running += 1;
       most = Math.max(most, running);
@@ -74,7 +79,7 @@ function browser(count: number) {
         scanned.push(tab);
         return snapshotOf(now);
       }
-      const [x, y, w, h] = now.field ?? FIELD;
+      const [x, y, w, h] = params?.backendNodeId === 3 ? PLAIN : (now.field ?? FIELD);
       if (method === 'DOM.getBoxModel') return { model: { border: [x, y, x + w, y, x + w, y + h, x, y + h] } };
       if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', at: documents.get(page) } } };
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
@@ -235,6 +240,14 @@ describe('no picture leaves without a scan done after the page last changed', ()
     'its password field moves': on => on.shows(0, { field: MOVED }),
     'it navigates to a page with a password field': on => on.navigates(0, { field: MOVED }),
     'it shows what another tab holds': on => on.shows(0, { text: SECRET }),
+    'it shows, as text, what is just typed in another tab': on => {
+      on.shows(5, { field: FIELD, holds: TYPED });
+      on.shows(0, { text: TYPED });
+    },
+    'it shows, in an ordinary field, what is just typed in another tab': on => {
+      on.shows(5, { field: FIELD, holds: TYPED });
+      on.shows(0, { plain: TYPED });
+    },
   };
   for (const [name, change] of Object.entries(changes))
     it(name, async () => {
@@ -248,7 +261,9 @@ describe('no picture leaves without a scan done after the page last changed', ()
         await on.capture.inspect([on.at(0)]);
         let [asked, shot] = [0, false];
         ended = true;
-        on.before((tab, method) => {
+        on.before(async (tab, method) => {
+          // The tab that holds the password is read last, long after the one that is pictured.
+          if (tab === 5 && method === 'DOMSnapshot.captureSnapshot') await settle();
           if (asked === step) {
             change(on);
             ended = false;
@@ -263,7 +278,8 @@ describe('no picture leaves without a scan done after the page last changed', ()
         const picture = JSON.parse(sent) as Shown & { masked?: { x: number; y: number }[] };
         const places = (picture.masked ?? []).map(box => `${String(box.x)},${String(box.y)}`);
         if (picture.field) expect(places, `step ${String(step)}`).toContain(picture.field.slice(0, 2).join());
-        if (picture.text) expect(places, `step ${String(step)}`).toContain('30,120');
+        if (picture.text) expect(places, `step ${String(step)}`).toContain(LINE.slice(0, 2).join());
+        if (picture.plain) expect(places, `step ${String(step)}`).toContain(PLAIN.slice(0, 2).join());
       }
       expect(outcomes).toContain('withheld');
       expect(outcomes).toContain('sent');
