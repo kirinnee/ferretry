@@ -53,9 +53,7 @@ wait	packages/plugins/agenda/tests/unit/app/ferret-store.test.ts
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
 wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
 wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
-wait	packages/plugins/browsers/tests/unit/app/browser/unified-browser-surface.test.tsx
 server	packages/plugins/browsers/tests/unit/worker/host.test.ts
-wait	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
 wait	packages/plugins/claude-code/tests/unit/app/async-actions.test.tsx
 server,wait	packages/plugins/claude-code/tests/unit/harness/signal-hook.test.ts
 wait	packages/plugins/claude-code/tests/unit/harness/token-fd-tmux.test.ts
@@ -66,9 +64,6 @@ wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts
 wait	packages/plugins/create/tests/unit/generate-video.test.ts
 wait	packages/plugins/create/tests/unit/heygen.test.ts
 wait	packages/plugins/dsh/tests/unit/install.test.ts
-wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/bash.test.ts
-wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/mask.test.ts
-wait	packages/plugins/ferretry-harness/tests/unit/bench-harness.test.ts
 wait	packages/plugins/git-accounts/tests/unit/app/accounts-surface.test.tsx
 wait	packages/plugins/git-accounts/tests/unit/app/connect-hook.test.tsx
 wait	packages/plugins/git-accounts/tests/unit/app/poll-quiet-window.test.tsx
