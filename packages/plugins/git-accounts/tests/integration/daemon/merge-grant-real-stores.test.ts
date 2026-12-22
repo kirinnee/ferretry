@@ -50,7 +50,7 @@ const pr = (specVersion?: number) => ({
   mergedAt: null,
   mergeSha: null,
   releasedIn: null,
-  polledAt: '2026-12-20T00:00:00.000Z',
+  polledAt: new Date(Date.now()).toISOString(), // the snapshot is fresh whenever the test runs
   ...(specVersion === undefined ? {} : { specVersion }),
 });
 const target = (extra: Partial<MergeTarget> = {}): MergeTarget => ({

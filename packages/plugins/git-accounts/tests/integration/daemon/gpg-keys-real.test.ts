@@ -174,6 +174,8 @@ function realGpg(home: string) {
       });
       let stdout = '';
       let stderr = '';
+      // A tool that exits before it has read its input (gpg refusing early) closes the pipe: the write fails with EPIPE, which the exit code already says.
+      child.stdin?.on('error', () => undefined);
       child.stdout?.on('data', chunk => (stdout += String(chunk)));
       child.stderr?.on('data', chunk => (stderr += String(chunk)));
       const limit = setTimeout(() => child.kill('SIGKILL'), 20_000);
@@ -189,6 +191,7 @@ function realGpg(home: string) {
       env: { PATH: process.env.PATH ?? '', HOME: home, ...(options?.env as Record<string, string> | undefined) },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    child.stdin?.on('error', () => undefined); // a write to a child that has exited is EPIPE; its exit says so
     children.push(child);
     return {
       pid: child.pid ?? 0,

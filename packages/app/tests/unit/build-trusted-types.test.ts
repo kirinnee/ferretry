@@ -6,16 +6,20 @@
 
 import { describe, expect, it } from 'bun:test';
 import { dirname, join } from 'node:path';
-import viteConfig from '../../vite.config.ts';
 import {
   ENTITY_DECODER,
   entityDecoderTrustedTypes,
   entityDecoderWithoutDom,
   leafletTrustedTypes,
 } from '../../scripts/trusted-types-plugins.ts';
+import { loadViteConfig } from '../support/vite-config.ts';
 
 /** Leaflet and the chart libraries are Conversation's dependencies, so they resolve from its folder. */
 const CONVERSATION = join(import.meta.dir, '../../../plugins/conversation');
+
+// The build config, loaded with the two stamp scripts it runs answered by the test (tests/support/vite-config.ts): a unit
+// test starts no process. What the cases below read is the plugin list, which is the same whatever the stamps say.
+const viteConfig = await loadViteConfig();
 
 it('registers both plugins in the bundle', () => {
   expect(viteConfig.plugins).toContain(leafletTrustedTypes);

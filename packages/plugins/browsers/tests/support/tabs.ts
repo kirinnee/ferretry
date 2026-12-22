@@ -143,6 +143,14 @@ export class Tabs {
     for (const listener of this.closedListeners) listener(pageId);
   }
 
+  private readonly changedListeners = new Set<(pageId: string) => void>();
+
+  /** A page's title, address or icon moves in Chrome (the worker's `page-changed` record): no list is read. */
+  chromeChange(pageId: string, patch: Partial<BrowserPageSummary> = {}): void {
+    this.pages = this.pages.map(page => (page.id === pageId ? { ...page, ...patch } : page));
+    for (const listener of this.changedListeners) listener(pageId);
+  }
+
   /** Streams one frame from a page to whoever watches that page. */
   emit(pageId: string): void {
     for (const listener of this.casts.get(pageId) ?? []) listener({ dataBase64: 'AAAA', width: 1, height: 1, pageId });
@@ -177,6 +185,9 @@ export class Tabs {
     unexpectedExit: this.exit,
     onPageClosed: listener => {
       this.closedListeners.add(listener);
+    },
+    onPageChanged: listener => {
+      this.changedListeners.add(listener);
     },
     clearClipboard: async () => this.clearAnswer,
     inputText: async pageId => {
