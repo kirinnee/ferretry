@@ -104,3 +104,42 @@ describe('conversation.reference-proof.skill', () => {
     expect(world.calls).toHaveLength(3);
   });
 });
+
+/* ───────── a skill installed after the catalog was read (B1): the want reads once, text until it is back, never "closed" ───────── */
+
+describe('a skill a text names that is not in the held catalog', () => {
+  it('is text, then a link once the one read that asks finds it; many texts share that read', async () => {
+    let names: string[] = ['summary'];
+    const { proof, calls } = proofOver(() => catalog(...names));
+    const release = proof.watch({ ferret: 'f1' });
+    await settle();
+    expect(calls.length).toBe(1);
+    names = ['summary', 'deploy'];
+    for (let each = 0; each < 200; each += 1) proof.want?.(['deploy', `nope-${each % 5}`], { ferret: 'f1' });
+    expect(proof.prove('deploy', { ferret: 'f1' })).toBeUndefined();
+    await settle();
+    expect(calls.length).toBe(2);
+    expect(proof.prove('deploy', { ferret: 'f1' })).toEqual({ key: 'deploy', state: 'open' });
+    expect(proof.prove('nope-1', { ferret: 'f1' })).toBeUndefined();
+    for (let each = 0; each < 200; each += 1) proof.want?.(['deploy', `nope-${each % 5}`], { ferret: 'f1' });
+    await settle();
+    expect(calls.length).toBe(2);
+    release();
+  });
+
+  it('keeps a failed read as text and reads quietly while a text only shows it', async () => {
+    let fail = false;
+    const { proof, calls } = proofOver(() => {
+      if (fail) throw Object.assign(new Error('offline'), { status: 503 });
+      return catalog('summary');
+    });
+    proof.watch({ ferret: 'f1' });
+    await settle();
+    expect((calls[0]?.init as { quiet?: boolean } | undefined)?.quiet).toBe(true);
+    fail = true;
+    proof.want?.(['deploy'], { ferret: 'f1' });
+    await settle();
+    expect(proof.prove('deploy', { ferret: 'f1' })).toBeUndefined();
+    expect(proof.prove('summary', { ferret: 'f1' })?.state).toBe('open');
+  });
+});

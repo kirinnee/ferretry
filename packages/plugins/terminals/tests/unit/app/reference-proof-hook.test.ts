@@ -8,6 +8,8 @@ import type { AppHookProviders, PanelRevealEvent, ReferenceProof } from '@ferret
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import app from '../../../app/index.ts';
 import { terminalProof } from '../../../app/reference-proof-hooks.ts';
+import { TerminalChanged } from '../../../contract/index.ts';
+import { type MountHalf, mountHalf } from '../daemon/runtime/mounts/support.ts';
 
 const HOOK = 'conversation.reference-proof.terminal';
 const hooks = (app as unknown as { readonly shell: { readonly hooks: AppHookProviders } }).shell.hooks;
@@ -147,5 +149,155 @@ describe('conversation.reference-proof.terminal', () => {
     proof.open?.('dev', { ferret: 'f1' });
     await settle();
     expect(shown).toHaveLength(1);
+  });
+});
+
+/* ───────── a shell a text names that the held list does not hold (B1): never "closed" on a list that predates it ───────── */
+
+const WIRE_FERRET = 'f-hadi';
+const LIST_ROUTE = 'GET /v1/ferrets/:ferretId/terminals';
+
+/** A shell client whose `GET` is the REAL daemon route and whose events are the events that daemon REALLY published. */
+const overTheDaemon = (half: MountHalf) => {
+  const reads: string[] = [];
+  const quiets: (boolean | undefined)[] = [];
+  const listeners = new Set<(payload: { ferret: string; terminal: string; change: string }) => void>();
+  const lives = new Set<(live: boolean) => void>();
+  let heard = 0;
+  let broken = false;
+  const client = {
+    call: async (route: string, init?: { readonly params?: Record<string, string>; readonly quiet?: boolean }) => {
+      if (route !== LIST_ROUTE) throw new Error(`no route ${route}`);
+      reads.push(init?.params?.ferretId ?? '');
+      quiets.push(init?.quiet);
+      if (broken) throw Object.assign(new Error('offline'), { status: 503 });
+      const answer = await half.call('GET', `/v1/ferrets/${init?.params?.ferretId}/terminals`);
+      return JSON.parse(answer.body);
+    },
+    subscribe: (_event: unknown, listener: (payload: { ferret: string; terminal: string; change: string }) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    feed: {
+      isLive: () => true,
+      subscribeLive: (listener: (live: boolean) => void) => (lives.add(listener), () => lives.delete(listener)),
+    },
+  } as unknown as PluginClient;
+  return {
+    client,
+    reads,
+    quiets,
+    /** Delivers what the daemon published since the last call, as the bus would. */
+    pump: () => {
+      const published = half.host.published.filter(entry => entry.event === TerminalChanged.name);
+      for (const entry of published.slice(heard))
+        for (const listener of [...listeners]) listener(entry.payload as never);
+      heard = published.length;
+    },
+    skipEvents: () => {
+      heard = half.host.published.filter(entry => entry.event === TerminalChanged.name).length;
+    },
+    break: () => {
+      broken = true;
+    },
+    mend: () => {
+      broken = false;
+    },
+    live: () => {
+      for (const listener of [...lives]) listener(false);
+      for (const listener of [...lives]) listener(true);
+    },
+  };
+};
+
+const flush = async (): Promise<void> => {
+  for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setTimeout(resolve, 5));
+};
+
+describe('a terminal a text names that was opened after the list was read', () => {
+  it('is open when the daemon says it opened, and was never closed on the way', async () => {
+    const half = await mountHalf();
+    const wire = overTheDaemon(half);
+    const proof = terminalProof(wire.client, 'd1');
+    const states: (string | undefined)[] = [];
+    proof.subscribe(() => states.push(proof.prove('app', { ferret: WIRE_FERRET })?.state));
+    await half.call('POST', `/v1/ferrets/${WIRE_FERRET}/terminals`, { name: 'dev' });
+    wire.skipEvents();
+    const release = proof.watch({ ferret: WIRE_FERRET });
+    proof.want?.(['dev'], { ferret: WIRE_FERRET });
+    await flush();
+    expect(proof.prove('dev', { ferret: WIRE_FERRET })?.state).toBe('open');
+    await half.call('POST', `/v1/ferrets/${WIRE_FERRET}/terminals`, { name: 'app' });
+    wire.pump();
+    await flush();
+    expect(proof.prove('app', { ferret: WIRE_FERRET })?.state).toBe('open');
+    expect(states).not.toContain('closed');
+    release();
+  });
+
+  it('is open when a text names it and the event was never heard: the want reads again', async () => {
+    const half = await mountHalf();
+    const wire = overTheDaemon(half);
+    const proof = terminalProof(wire.client, 'd1');
+    await half.call('POST', `/v1/ferrets/${WIRE_FERRET}/terminals`, { name: 'dev' });
+    wire.skipEvents();
+    const release = proof.watch({ ferret: WIRE_FERRET });
+    await flush();
+    await half.call('POST', `/v1/ferrets/${WIRE_FERRET}/terminals`, { name: 'app' });
+    wire.skipEvents();
+    expect(proof.prove('app', { ferret: WIRE_FERRET })).toBeUndefined();
+    proof.want?.(['app'], { ferret: WIRE_FERRET });
+    expect(proof.prove('app', { ferret: WIRE_FERRET })).toBeUndefined();
+    await flush();
+    expect(proof.prove('app', { ferret: WIRE_FERRET })?.state).toBe('open');
+    release();
+  });
+
+  it('costs one read for two hundred messages naming dead shells, and none again until a change', async () => {
+    const half = await mountHalf();
+    const wire = overTheDaemon(half);
+    const proof = terminalProof(wire.client, 'd1');
+    const release = proof.watch({ ferret: WIRE_FERRET });
+    for (let each = 0; each < 200; each += 1) proof.want?.([`gone-${each % 9}`], { ferret: WIRE_FERRET });
+    await flush();
+    expect(wire.reads.length).toBe(1);
+    expect(wire.quiets).toEqual([true]);
+    expect(proof.prove('gone-4', { ferret: WIRE_FERRET })?.state).toBe('closed');
+    for (let each = 0; each < 200; each += 1) proof.want?.([`gone-${each % 9}`], { ferret: WIRE_FERRET });
+    await flush();
+    expect(wire.reads.length).toBe(1);
+    release();
+  });
+
+  it('stays text when the read that would say fails, and is closed once a later read says it is gone', async () => {
+    const half = await mountHalf();
+    const wire = overTheDaemon(half);
+    const proof = terminalProof(wire.client, 'd1');
+    wire.break();
+    const release = proof.watch({ ferret: WIRE_FERRET });
+    proof.want?.(['app'], { ferret: WIRE_FERRET });
+    await flush();
+    expect(proof.prove('app', { ferret: WIRE_FERRET })).toBeUndefined();
+    wire.mend();
+    wire.live();
+    await flush();
+    expect(proof.prove('app', { ferret: WIRE_FERRET })?.state).toBe('closed');
+    release();
+  });
+
+  it('is read again when the feed comes back live, because events missed meanwhile are gone', async () => {
+    const half = await mountHalf();
+    const wire = overTheDaemon(half);
+    const proof = terminalProof(wire.client, 'd1');
+    const release = proof.watch({ ferret: WIRE_FERRET });
+    proof.want?.(['app'], { ferret: WIRE_FERRET });
+    await flush();
+    expect(proof.prove('app', { ferret: WIRE_FERRET })?.state).toBe('closed');
+    await half.call('POST', `/v1/ferrets/${WIRE_FERRET}/terminals`, { name: 'app' });
+    wire.skipEvents();
+    wire.live();
+    await flush();
+    expect(proof.prove('app', { ferret: WIRE_FERRET })?.state).toBe('open');
+    release();
   });
 });

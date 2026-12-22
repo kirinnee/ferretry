@@ -17,11 +17,15 @@ const hooks = (app as unknown as { readonly shell: { readonly hooks: AppHookProv
 const scripted = (asks: Record<string, ReturnType<typeof full> | number>) => {
   const reads: string[] = [];
   const listeners = new Set<(payload: unknown) => void>();
+  const lives = new Set<(live: boolean) => void>();
+  const holds = new Map<string, Promise<void>>();
   const client = {
     call: async (route: string, init?: { readonly params?: Record<string, string> }) => {
       if (route !== 'GET /v1/agenda/asks/:ask') throw new Error(`no route ${route}`);
       const id = init?.params?.ask ?? '';
       reads.push(id);
+      const gate = holds.get(id);
+      if (gate !== undefined) await gate;
       const held = asks[id];
       if (held === undefined || typeof held === 'number')
         throw Object.assign(new Error('refused'), { status: held ?? 404 });
@@ -31,13 +35,36 @@ const scripted = (asks: Record<string, ReturnType<typeof full> | number>) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    feed: {
+      isLive: () => true,
+      subscribeLive: (listener: (live: boolean) => void) => (lives.add(listener), () => lives.delete(listener)),
+    },
   } as unknown as PluginClient;
   return {
     client,
     reads,
     asks,
-    changed: () => {
-      for (const listener of [...listeners]) listener({});
+    changed: (ask?: string) => {
+      for (const listener of [...listeners]) listener(ask === undefined ? {} : { ask });
+    },
+    /** The feed going live again after being away, as `client.feed.subscribeLive` says it. */
+    live: () => {
+      for (const listener of [...lives]) listener(false);
+      for (const listener of [...lives]) listener(true);
+    },
+    /** Holds every read of one ask until the returned function lets it answer. */
+    hold: (id: string) => {
+      let open!: () => void;
+      holds.set(
+        id,
+        new Promise<void>(resolve => {
+          open = resolve;
+        }),
+      );
+      return () => {
+        holds.delete(id);
+        open();
+      };
     },
   };
 };
@@ -140,5 +167,73 @@ describe('conversation.reference-proof.attention', () => {
     world.changed();
     await settle();
     expect(world.reads.length).toBe(before);
+  });
+
+  it('one change to one ask reads that ask and no other the chat has named (B3)', async () => {
+    const world = scripted({ A3: full(3), A8: full(8) });
+    const proof = proofOver(world.client);
+    proof.watch({ ferret: 'f1' });
+    proof.want?.(['A3', 'A8'], { ferret: 'f1' });
+    await settle();
+    world.reads.length = 0;
+    world.changed('A8');
+    await settle();
+    expect(world.reads).toEqual(['A8']);
+  });
+
+  it('a change that names no ask is machine-wide and reads every ask held', async () => {
+    const world = scripted({ A3: full(3), A8: full(8) });
+    const proof = proofOver(world.client);
+    proof.watch({ ferret: 'f1' });
+    proof.want?.(['A3', 'A8'], { ferret: 'f1' });
+    await settle();
+    world.reads.length = 0;
+    world.changed();
+    await settle();
+    expect(world.reads.sort()).toEqual(['A3', 'A8']);
+  });
+
+  it('a change that arrives while that ask is being read marks it dirty and reads it once more', async () => {
+    const world = scripted({ A8: full(8) });
+    const proof = proofOver(world.client);
+    proof.watch({ ferret: 'f1' });
+    const open = world.hold('A8');
+    proof.want?.(['A8'], { ferret: 'f1' });
+    await settle();
+    expect(world.reads).toEqual(['A8']);
+    world.changed('A8');
+    world.changed('A8');
+    open();
+    await settle();
+    expect(world.reads).toEqual(['A8', 'A8']);
+  });
+
+  it('only 403 and 404 say an ask is not there: a lost connection keeps the link that was proved (N2)', async () => {
+    const world = scripted({ A3: full(3) });
+    const proof = proofOver(world.client);
+    proof.watch({ ferret: 'f1' });
+    proof.want?.(['A3'], { ferret: 'f1' });
+    await settle();
+    expect(proof.prove('A3', { ferret: 'f1' })?.state).toBe('open');
+    world.asks.A3 = 503;
+    world.changed('A3');
+    await settle();
+    expect(proof.prove('A3', { ferret: 'f1' })?.state).toBe('open');
+    world.asks.A3 = 404;
+    world.changed('A3');
+    await settle();
+    expect(proof.prove('A3', { ferret: 'f1' })).toBeUndefined();
+  });
+
+  it('reads every ask held again when the feed comes back live, as the agenda runtime does (B1)', async () => {
+    const world = scripted({ A3: full(3), A8: full(8) });
+    const proof = proofOver(world.client);
+    proof.watch({ ferret: 'f1' });
+    proof.want?.(['A3', 'A8'], { ferret: 'f1' });
+    await settle();
+    world.reads.length = 0;
+    world.live();
+    await settle();
+    expect(world.reads.sort()).toEqual(['A3', 'A8']);
   });
 });

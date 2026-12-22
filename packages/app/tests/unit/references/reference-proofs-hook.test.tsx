@@ -80,4 +80,64 @@ describe('useReferenceProofs', () => {
     );
     expect(new Set(seen).size).toBe(1);
   });
+
+  test('+project goes through the same layer: its props, the archived look, an old alias to the current handle, and a read only while a text holds one', async () => {
+    const events: string[] = [];
+    const projects: ReferenceProof = {
+      scope: 'machine',
+      subscribe: () => () => undefined,
+      watch: () => {
+        events.push('watch');
+        return () => events.push('release');
+      },
+      prove: key =>
+        key === 'old-name'
+          ? { key: 'ferretry', state: 'open' }
+          : key === 'attic'
+            ? { key, state: 'archived' }
+            : undefined,
+      href: key => `/d/d1/projects/${key}`,
+    };
+    const navigated: string[] = [];
+    function Navigating({ daemon }: { readonly daemon: string }) {
+      got = useReferenceProofs(daemon, 'f1', to => navigated.push(to));
+      return null;
+    }
+    view = await mount(
+      <WithAppHooks provided={{ [referenceProofHookName('project')]: projects }}>
+        <Navigating daemon="d1" />
+      </WithAppHooks>,
+    );
+    expect(Object.keys(got?.props ?? {}).sort()).toEqual(['onProjectOpen', 'projectHref', 'projectReferenceResolver']);
+    expect(events).toEqual([]);
+    expect(got?.props.projectReferenceResolver?.('old-name')).toEqual({ handle: 'ferretry', archived: false });
+    expect(got?.props.projectReferenceResolver?.('attic')).toEqual({ handle: 'attic', archived: true });
+    expect(got?.props.projectReferenceResolver?.('nothing')).toBeNull();
+    expect(got?.props.projectHref?.('attic')).toBe('/d/d1/projects/attic');
+    got?.props.onProjectOpen?.('old-name', null);
+    expect(navigated).toEqual(['/d/d1/projects/ferretry']);
+    got?.answers.demand('plain text')();
+    expect(events).toEqual([]);
+    const release = got?.answers.demand('see +attic');
+    expect(events).toEqual(['watch']);
+    expect(got?.answers.keyFor('see +attic')).toContain('archived');
+    release?.();
+  });
+
+  test('an ask has its own address on a middle click (N3)', async () => {
+    const attention: ReferenceProof = {
+      scope: 'machine',
+      subscribe: () => () => undefined,
+      watch: () => () => undefined,
+      prove: key => (key === 'A3' ? { key, state: 'open' } : undefined),
+      href: key => `/d/d1/agenda/f1/${key}`,
+    };
+    view = await mount(
+      <WithAppHooks provided={{ [referenceProofHookName('attention')]: attention }}>
+        <Probe daemon="d1" />
+      </WithAppHooks>,
+    );
+    expect(got?.props.agendaHref?.('A3')).toBe('/d/d1/agenda/f1/A3');
+    expect(got?.props.agendaHref?.('A9')).toBeUndefined();
+  });
 });

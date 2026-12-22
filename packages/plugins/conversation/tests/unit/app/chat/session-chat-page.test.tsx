@@ -7,6 +7,8 @@ import {
   PanelReplace,
   PanelSlot,
   ReferenceSurfaceProvider,
+  type ReferenceProofKind,
+  referenceProofHookName,
   writeMdComposePref,
 } from '@ferretry/app';
 import { ensureDom, render, run, runAsync, WithAppHooks } from '@ferretry/app/testing';
@@ -396,6 +398,39 @@ describe('SessionChatPage', () => {
       expect(grown.agentReferenceResolver({ name: 'kim' })).not.toBeNull();
       expect(grown.resolveFilePaths).toBe(first.resolveFilePaths);
       expect(grown.onCodeReferenceOpen).toBe(first.onCodeReferenceOpen);
+    });
+
+    test('WIRING: a proof the machine’s owners provide reaches the chat’s one surface, with its answers, for every kind', () => {
+      const proof = (key: string) => ({
+        scope: 'machine' as const,
+        subscribe: () => () => undefined,
+        watch: () => () => undefined,
+        prove: (asked: string) => (asked === key ? { key, state: 'open' as const } : undefined),
+        href: (asked: string) => `/d/alpha/x/${asked}`,
+      });
+      const kinds: readonly ReferenceProofKind[] = ['task', 'attention', 'skill', 'terminal', 'browser', 'project'];
+      const hooks = Object.fromEntries(kinds.map(kind => [referenceProofHookName(kind), proof('one')]));
+      const page = render(
+        <WithAppHooks provided={hooks}>
+          <SessionChatPage client={fakeClient({})} daemonId="alpha" entries={[]} session={ferretView('shared')} />
+        </WithAppHooks>,
+      );
+      mounted.push(page);
+      const surface = surfaceOf(page);
+      expect(typeof surface.taskReferenceResolver).toBe('function');
+      expect(typeof surface.agendaReferenceResolver).toBe('function');
+      expect(typeof surface.skillReferenceResolver).toBe('function');
+      expect(typeof surface.surfaceReferenceResolver).toBe('function');
+      expect(typeof surface.projectReferenceResolver).toBe('function');
+      expect(surface.referenceAnswers).toBeDefined();
+      expect(surface.referenceAnswers.keyFor('see &one')).not.toBe('');
+      expect(surface.referenceAnswers.keyFor('see +one')).not.toBe('');
+    });
+
+    test('with no owner providing a kind the chat has no resolver for it, so the token stays text', () => {
+      const surface = surfaceOf(draw({}, fakeClient({})));
+      expect(surface.taskReferenceResolver).toBeUndefined();
+      expect(surface.projectReferenceResolver).toBeUndefined();
     });
 
     test('asks Ferrets to open the path in THIS ferret’s Files, and stays quiet when the path is refused', async () => {

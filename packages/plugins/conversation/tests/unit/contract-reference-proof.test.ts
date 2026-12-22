@@ -37,6 +37,8 @@ describe('the reference-proof hooks Conversation offers and the shape @ferretry/
       { ...whole, watch: 'x' },
       { ...whole, prove: undefined },
       { ...whole, open: 3 },
+      { ...whole, want: 3 },
+      { ...whole, want: noop },
       {},
       null,
       undefined,
@@ -46,5 +48,7 @@ describe('the reference-proof hooks Conversation offers and the shape @ferretry/
     for (const value of corpus) expect(narrows(value)).toBe(isReferenceProof(value));
     expect(narrows(whole)).toBe(true);
     expect(narrows({ ...whole, href: undefined })).toBe(false);
+    expect(narrows({ ...whole, want: 3 })).toBe(false);
+    expect(narrows({ ...whole, want: noop })).toBe(true);
   });
 });
