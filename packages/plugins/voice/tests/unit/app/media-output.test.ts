@@ -15,6 +15,7 @@ import {
   unlockVoiceOutput,
   wakeVoiceOutput,
 } from '../../../app/lib/stream/media-output.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * V-11 (B-5): the reply voice and the earcons come out of ONE `<audio>` element fed from a MediaStreamAudioDestinationNode, so iOS
@@ -137,7 +138,7 @@ describe('the output is opened again once the microphone is live (Android: a voi
     await Promise.resolve();
     r.failPlays(true);
     output?.reopen();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     expect(output?.context.destination).toBe(r.hardware);
     expect(codes).toEqual(['NotAllowedError']);
   });
@@ -162,7 +163,7 @@ describe('a play that fails is not lost sound (V-11 review H2)', () => {
     const output = createVoiceOutput(r.environment, code => codes.push(code));
     expect(output?.context.destination).toBe(r.node);
     output?.start();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     expect(output?.context.destination).toBe(r.hardware);
     // A code only: the error's name, never its message.
     expect(codes).toEqual(['NotAllowedError']);
@@ -173,7 +174,7 @@ describe('a play that fails is not lost sound (V-11 review H2)', () => {
     const r = rig();
     r.element.play = () => Promise.reject('refused');
     createVoiceOutput(r.environment, code => codes.push(code))?.start();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     expect(codes).toEqual(['unknown']);
   });
 
@@ -181,11 +182,11 @@ describe('a play that fails is not lost sound (V-11 review H2)', () => {
     const r = rig({ playFails: true });
     const output = createVoiceOutput(r.environment);
     output?.start();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     expect(output?.context.destination).toBe(r.hardware);
     r.failPlays(false);
     output?.ensurePlaying();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     expect(r.log.plays).toBe(2);
     expect(output?.context.destination).toBe(r.node);
     // Playing: waking again asks for nothing.
@@ -237,7 +238,7 @@ describe('two panels, one element (V-11 review L4)', () => {
 
 describe('the reply audio route: direct, or a local loopback behind a setting', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const later = (): Promise<void> => nextTurn();
 
   const withLoopback = (over: Parameters<typeof loopbackRig>[0] = {}, route: 'direct' | 'loopback' = 'loopback') => {
     const r = rig({ timestamp: { contextTime: 3.98, performanceTime: 1234.5 } });
@@ -418,7 +419,7 @@ describe('the reply audio route: direct, or a local loopback behind a setting', 
 
 describe('the loopback keeps its deadline through playback, watches both ends and is cancelled at once (fix round 1)', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const later = (): Promise<void> => nextTurn();
   const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
   const setup = (over: Parameters<typeof loopbackRig>[0] = {}, deadlineMs = 40) => {
@@ -497,7 +498,7 @@ describe('the loopback keeps its deadline through playback, watches both ends an
 
 describe('the route is settled at voice-mode start, so nothing is ever held (fix round 3)', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const later = (): Promise<void> => nextTurn();
   const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
   const clip = { engine: 'wasm' as const, decode: async () => new Float32Array(1_600), close: () => undefined };
 
@@ -702,7 +703,7 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
 
 describe('every route change is an attempt with its own readiness (fix round 4)', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const later = (): Promise<void> => nextTurn();
   const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
   const clip = { engine: 'wasm' as const, decode: async () => new Float32Array(640), close: () => undefined };
   const settled = (promise: Promise<void> | undefined): Promise<boolean> =>

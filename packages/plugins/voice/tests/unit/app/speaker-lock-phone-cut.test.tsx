@@ -14,6 +14,7 @@ import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-sto
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance } from '../../support/app/fake-speech.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * THE PHONE'S OWN VOICE NEVER QUOTES THE SPEAKER LOCK'S QUESTION IN A CUT NOTE. When the phone's voice reads "Someone else is
@@ -81,7 +82,7 @@ function rig() {
   return { store, tree, sent, synth, controller, listeners: () => listeners };
 }
 
-const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+const settle = (): Promise<void> => interact(() => nextTurn());
 async function begin(r: ReturnType<typeof rig>): Promise<void> {
   mounted = await mount(r.tree);
   await interact(() => r.store.start('ferret-1', 'desk'));

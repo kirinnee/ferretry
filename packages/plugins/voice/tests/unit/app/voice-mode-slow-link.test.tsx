@@ -9,6 +9,7 @@ import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
 import { IDLE, type ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * High performance mode (a slow link) and voice mode (r11 S3, owner 2026-12-12: voice mode is machine-only): a slow link
@@ -90,7 +91,7 @@ const tap = async (): Promise<void> => {
 const press = async (r: ReturnType<typeof stub>, store = createVoiceModeStore()) => {
   mounted = await mount(<VoiceModeButton client={r.client as never} ferretId="ferret-1" store={store} />);
   await tap();
-  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await interact(() => nextTurn());
   return store;
 };
 

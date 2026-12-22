@@ -7,6 +7,7 @@ import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import type { ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /** The Voice mode button in the composer's tools: it asks the machine first, and never hides anything on a "no". */
 
@@ -44,7 +45,7 @@ const press = async (answer: (route: string) => Promise<unknown>) => {
   mounted = await mount(<VoiceModeButton client={client as never} ferretId="ferret-1" store={store} />);
   const button = mounted.container.querySelector('[data-voice-mode-start]') as HTMLButtonElement;
   await interact(() => button.click());
-  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await interact(() => nextTurn());
   return { calls, store, button };
 };
 
@@ -244,7 +245,7 @@ describe('the Voice mode button', () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await press(async () => view());
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await nextTurn();
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain('NotAllowedError');
       expect(String(warn.mock.calls[0]?.[0])).not.toContain('private detail');

@@ -5,6 +5,7 @@ import { type ClockContext, createEchoReference, echoSession } from '../../../ap
 import { forgetVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
 import { createReplyPlayer, createVoiceModePlayer, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
 import { outputRig } from '../../support/app/output-env.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const RATE = STREAM_SAMPLE_RATE;
 
@@ -225,7 +226,7 @@ describe('who notes into the timeline', () => {
     close: () => undefined,
   });
   const flush = async (): Promise<void> => {
-    for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let round = 0; round < 6; round += 1) await nextTurn();
   };
   const spyReference = () => {
     const log = { bound: 0, noted: [] as { samples: Float32Array; at: number }[], cuts: [] as number[] };

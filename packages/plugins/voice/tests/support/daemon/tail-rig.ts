@@ -5,10 +5,11 @@ import type { TailEvent, TailFeed, TailRecord, TailSubscribeOptions } from '@fer
 import { decodeDownlinkUnit, encodeHushFrame, type StreamSnapshot } from '../../../contract/index.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';
+import { nextTurn } from '../turns.ts';
 
 /** A chat stream following a fake `TailFeed` (V-3): shared by the unit and perf tests of the machine speaking from the tail. */
 export const settle = async (): Promise<void> => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 10; round += 1) await nextTurn();
 };
 
 /** 0.1 s of sound per character, at level 0.5. */

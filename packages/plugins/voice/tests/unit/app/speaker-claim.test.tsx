@@ -20,6 +20,7 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { createVoiceModeStore, useVoiceMode } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * "THAT WAS ME" ON THE PAGE: a greyed turn the speaker lock dropped gets ONE button; a tap sends the claim frame once and hides it;
@@ -39,7 +40,7 @@ const frame = (patch: Partial<StreamSnapshot> = {}): Uint8Array => replyUnit({ n
 const words = (text: string, rev: number, final = false, turn = 0): Partial<StreamSnapshot> => ({
   words: { turn, rev, offset: 0, total: text.length, text, final },
 });
-const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+const settle = (): Promise<void> => interact(() => nextTurn());
 const DROPPED = {
   speaker: { lock: 'locked' as const, verdict: 'other' as const },
   state: 'listening' as const,

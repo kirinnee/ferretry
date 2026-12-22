@@ -26,6 +26,7 @@ import { keptRoutes } from '../../../daemon/lib/stream/kept.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { encodeHushFrame, encodeSpeakFrame } from '../../../contract/index.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const snapshotOf = (frame: Uint8Array): StreamSnapshot => decodeDownlinkUnit('clean', frame).snapshot;
 
@@ -70,7 +71,7 @@ interface Rig {
 const said = (text: string) => ({ text, decodeMs: 1, realTimeFactor: 0 });
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await nextTurn();
 };
 
 async function rig(

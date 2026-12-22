@@ -19,6 +19,7 @@ import {
 } from '../../../app/lib/stream/voice-stream.ts';
 import type { SpeakerEvent } from '../../../app/lib/voice-chat/ports.ts';
 import { downUnit } from '../../support/app/stream-wire.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * A reconnect inside the 150 ms playback lead. The real stream hands a line's packets to the player (`started`) long before the
@@ -305,7 +306,7 @@ function realPlayer() {
   const decode = async (): Promise<void> => {
     for (let round = 0; round < 40; round += 1) {
       for (const answer of waiting.splice(0)) answer();
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await nextTurn();
     }
   };
   /** Moves the audio clock to `ms` after the first piece was scheduled to sound. */

@@ -7,6 +7,7 @@ import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { createReplyPlayer, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * "Hear it" must always end: every way the machine can go quiet has a time limit, a plain sentence and Try again. These run the
@@ -212,7 +213,7 @@ describe('Hear it on a device that cannot play the machine’s sound (B5-7)', ()
     await r.started();
     await r.finished();
     // Let the failing decodes settle, then let the drain check run.
-    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await interact(() => nextTurn());
     expect(real.scheduled?.()).toBe(0);
     await r.clock.advance(200);
     const text = container.textContent ?? '';
@@ -348,7 +349,7 @@ describe('Hear it never hangs', () => {
     const page = await show(r);
     await page.tap();
     await r.open();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await interact(() => nextTurn());
     expect(page.text()).toContain('This browser could not start its sound codec.');
     expect(page.hasTryAgain()).toBe(true);
   });

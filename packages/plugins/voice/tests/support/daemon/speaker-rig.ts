@@ -14,6 +14,7 @@ import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';
 import { turnsOver } from './turns.ts';
+import { nextTurn } from '../turns.ts';
 
 /**
  * SPEAKER LOCK on a stream: the real `VoiceStream` over a FAKE embedder. Every voice reaches the stream as the same fake
@@ -77,7 +78,7 @@ export class FakeEmbedder implements SpeakerEmbedder {
 }
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await nextTurn();
 };
 
 type Logged = { message: string; fields?: Record<string, string | number | boolean> | undefined; at: number };

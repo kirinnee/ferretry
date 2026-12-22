@@ -18,6 +18,7 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { PANEL_CLASS, isSilence, replyUnit, sentUnit, unitOf } from '../../support/app/stream-wire.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * Voice mode speaks a reply with the machine's reply voice and lets the person talk over it. The whole page half is real
@@ -190,7 +191,7 @@ const tree = (r: ReturnType<typeof rig>): ReactElement => (
 );
 
 const settle = async (): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await interact(() => nextTurn());
 };
 
 /** `count` units of the microphone, in one act. */

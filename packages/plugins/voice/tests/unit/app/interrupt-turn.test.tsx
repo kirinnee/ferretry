@@ -3,6 +3,7 @@ import { WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { CONVERSATION_INTERRUPT_TURN_HOOK } from '@ferretry/plugin-conversation/contract';
 import { createWorkStop, type InterruptTurn, useInterruptTurn } from '../../../app/lib/voice-mode/interrupt-turn.ts';
 import { type Mounted, mount } from '../../support/app/dom.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -45,7 +46,7 @@ describe('voice mode reads the stop from Conversation’s app hook', () => {
 });
 
 describe('the panel says Stopped only on the machine’s own answer', () => {
-  const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  const settle = () => nextTurn();
   const run = async (stop: Promise<unknown> | undefined, disposed = false): Promise<boolean[]> => {
     const said: boolean[] = [];
     const workStop = createWorkStop(

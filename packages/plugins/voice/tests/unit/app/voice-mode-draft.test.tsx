@@ -12,6 +12,7 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * Voice round 11, S1: the grey draft bubble. A fake stream says `hearing` and sends words; the bubble shows "…", then the words
@@ -100,7 +101,7 @@ function rig() {
 const bubbles = (): string[] =>
   [...(mounted?.container.querySelectorAll('[data-live-draft]') ?? [])].map(node => node.textContent ?? '');
 const settle = async (): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await interact(() => nextTurn());
 };
 
 async function begin(r: ReturnType<typeof rig>): Promise<void> {

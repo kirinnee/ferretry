@@ -11,10 +11,11 @@ import type { CaptureMonitor } from '../../../../app/lib/stt/level-monitor.ts';
 import { ParakeetRecognitionSession, type ParakeetSessionPorts } from '../../../../app/lib/stt/parakeet-session.ts';
 import { SherpaEngineError } from '../../../../app/lib/stt/sherpa-engine.ts';
 import { sherpaFailure } from '../../../../app/lib/stt/sherpa-voice.ts';
+import { nextTurn } from '../../../support/turns.ts';
 
 const PARAKEET_VERSION_LABEL = 'Parakeet TDT 110M int8 · test';
 
-const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+const tick = (): Promise<void> => nextTurn();
 
 interface Deferred<T> {
   readonly promise: Promise<T>;

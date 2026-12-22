@@ -16,6 +16,7 @@ import {
 } from '../../../app/lib/stream/voice-stream.ts';
 import { quietPage } from '../../support/app/mic-page.ts';
 import { sentUnit } from '../../support/app/stream-wire.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * A stand-in for the Opus encoder: its packet is the frame's first sample and its loudest sample (two int16s), so a suite can see what
@@ -38,7 +39,7 @@ const encoder = encoderOf({ encoded: 0 });
 const FAILED = (): void => undefined;
 /** Lets the units that are being encoded finish: encoding is asynchronous, in order. */
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 8; round += 1) await nextTurn();
 };
 const peakOf = (unit: MicUnit): number => new Int16Array(unit.packet.buffer, unit.packet.byteOffset, 2)[1] ?? 0;
 
@@ -1272,7 +1273,7 @@ describe('voice mode: talking over the reply pauses it as with no canceller, thr
       output.currentTime = from / (3 * RATE);
       const block = heard.slice(from, from + 2048);
       f.node.onaudioprocess?.({ inputBuffer: { getChannelData: () => block }, playbackTime: from / (3 * RATE) });
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await nextTurn();
       for (; unit < units.length; unit += 1) {
         const { samples, echo, raw } = units[unit] as MicUnit;
         const armed = unit * 0.04 >= (scene.armFrom ?? 0);
