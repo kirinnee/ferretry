@@ -77,7 +77,7 @@ export function MachineStep({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="machine">
-      <StepHeading>Which machine gets the copy?</StepHeading>
+      <StepHeading>Pick a machine</StepHeading>
       {machines.length === 0 ? (
         <div className="flex flex-col gap-2" data-copy-no-machine="">
           <p className="m-0 text-cell leading-base text-muted">{NO_OTHER_MACHINE}</p>
@@ -249,7 +249,8 @@ export function ChooseStep({
   const shownAccounts = visibleAccounts(accountRows, ticks.query);
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="choose">
-      <StepHeading>Copy to {machineName}</StepHeading>
+      <StepHeading>Choose what to copy</StepHeading>
+      <p className="m-0 text-cell leading-base text-muted">To {machineName}.</p>
       <label className="sr-only" htmlFor={search}>
         Search
       </label>
@@ -386,7 +387,7 @@ export function SendStep({
     state.phase === 'ready' || state.phase === 'sealed' || state.phase === 'saving' ? state.openUntil : undefined;
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="send">
-      <StepHeading>Send and save</StepHeading>
+      <StepHeading>Two presses</StepHeading>
       <p className="m-0 text-ui leading-base text-fg" data-copy-sentence="">
         {whatGoesWhere(secrets, accounts, machineName)}
         {accounts > 0 ? (seeds ? ' 2FA codes go too.' : ' 2FA codes stay behind.') : ''}
@@ -501,7 +502,8 @@ export function DoneStep({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="done">
-      <StepHeading>Copied to {machineName}</StepHeading>
+      <StepHeading>Copied</StepHeading>
+      <p className="m-0 text-cell leading-base text-muted">To {machineName}.</p>
       <div aria-live="polite" role="status">
         <ResultLines accountsAsked={accountsAsked} result={result} />
       </div>

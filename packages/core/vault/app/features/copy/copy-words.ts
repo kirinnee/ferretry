@@ -6,13 +6,9 @@ export const COPY_BUTTON = 'Copy to another machine…';
 export const COPY_INTRO =
   'Copy secrets and accounts to a machine this device has paired. Nothing is shown; it travels sealed.';
 
+export const COPY_TITLE = 'Copy to another machine';
+
 export const TITLES = {
-  machine: 'Pick a machine',
-  choose: 'Choose what to copy',
-  send: 'Send and save',
-  done: 'Copied',
-  partway: 'Copied part-way',
-  unknown: 'Not known yet',
   expired: 'The offer ran out',
   stopped: 'The copy stopped',
 } as const;

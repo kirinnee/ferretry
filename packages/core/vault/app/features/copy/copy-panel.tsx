@@ -46,7 +46,7 @@ import {
   StoppedStep,
   UnknownStep,
 } from './copy-steps.tsx';
-import { COPY_BUTTON, COPY_INTRO, TITLES } from './copy-words.ts';
+import { COPY_BUTTON, COPY_INTRO, COPY_TITLE, TITLES } from './copy-words.ts';
 
 type Stage = 'machine' | 'choose' | 'send';
 
@@ -205,45 +205,33 @@ export function CopyPanel({
   const asked = run?.ask.names ?? [];
   const titleOf = (id: string): string => accountRows.find(row => row.id === id)?.title ?? id;
 
-  const title =
-    state.phase === 'done'
-      ? TITLES.done
-      : state.phase === 'partway'
-        ? TITLES.partway
-        : state.phase === 'unknown'
-          ? TITLES.unknown
-          : state.phase === 'expired'
-            ? TITLES.expired
-            : state.phase === 'stopped'
-              ? TITLES.stopped
-              : stage === 'machine'
-                ? TITLES.machine
-                : stage === 'choose'
-                  ? TITLES.choose
-                  : TITLES.send;
-
-  const footer =
-    stage === 'choose' && run === undefined ? (
-      <>
-        <Button className="min-h-[44px]" onClick={() => setStage('machine')} type="button" variant="quiet">
-          Back
-        </Button>
-        <Button
-          className="min-h-[44px]"
-          disabled={problem !== undefined}
-          onClick={startRun}
-          reason={problem}
-          type="button"
-          variant="primary"
-        >
-          Next
-        </Button>
-      </>
-    ) : (
-      <Button className="min-h-[44px]" onClick={onClose} type="button" variant="quiet">
-        Close
+  const ended =
+    run !== undefined &&
+    state.phase !== 'ready' &&
+    state.phase !== 'sealed' &&
+    state.phase !== 'sending' &&
+    state.phase !== 'saving';
+  const footer = ended ? undefined : stage === 'choose' && run === undefined ? (
+    <>
+      <Button className="min-h-[44px]" onClick={() => setStage('machine')} type="button" variant="quiet">
+        Back
       </Button>
-    );
+      <Button
+        className="min-h-[44px]"
+        disabled={problem !== undefined}
+        onClick={startRun}
+        reason={problem}
+        type="button"
+        variant="primary"
+      >
+        Next
+      </Button>
+    </>
+  ) : (
+    <Button className="min-h-[44px]" onClick={onClose} type="button" variant="quiet">
+      Close
+    </Button>
+  );
 
   const name = machine?.name ?? 'the other machine';
   let body: ReactNode;
@@ -334,7 +322,7 @@ export function CopyPanel({
     );
 
   return (
-    <Dialog closeLabel="Close" footer={footer} onClose={onClose} open title={title} width="34rem">
+    <Dialog closeLabel="Close" footer={footer} onClose={onClose} open title={COPY_TITLE} width="34rem">
       {body}
     </Dialog>
   );

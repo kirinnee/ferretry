@@ -268,7 +268,7 @@ describe('(c) send and save', () => {
   it('moves focus to the step heading', async () => {
     await toSend();
     expect(document.activeElement).toBe(q('[data-copy-heading]'));
-    expect(q('[data-copy-heading]')?.textContent).toBe('Send and save');
+    expect(q('[data-copy-heading]')?.textContent).toBe('Two presses');
   });
 
   it('does not claim a passkey it does not ask: a copy of secrets says the other machine asks if it wants one', async () => {
