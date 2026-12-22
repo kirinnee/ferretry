@@ -146,6 +146,14 @@ describe('what the daemon hands the worker', () => {
       record('r', 'tool-call', 'Read'),
       record('r', 'tool-result', 'Read'),
       record('x', 'tool-call', 'exec_command'),
+      // Codex answers a command that outlives its yield with a session; the same words from Claude's tool mean nothing
+      record(
+        'x',
+        'tool-result',
+        'exec_command',
+        `Chunk ID: 1\nWall time: 10.0 seconds\nProcess running with session ID 4242\nOutput:\n${SECRET}`,
+      ),
+      record('b', 'tool-result', 'Bash', 'Process running with session ID 4242'),
     ];
     const client = callMeterClient(
       ports(
@@ -161,14 +169,9 @@ describe('what the daemon hands the worker', () => {
     );
     await client.adopt();
     await new Promise(r => setTimeout(r, 20));
-    expect(heard.map(m => (m.t === 'start' ? `${m.id}:${m.bg}` : m.t))).toEqual([
-      'known',
-      'root',
-      'a:true',
-      'end',
-      'b:false',
-      'x:false',
-    ]);
+    expect(heard.map(m => (m.t === 'start' ? `${m.id}:${m.bg}` : m.t === 'end' ? `end ${m.id}:${m.bg}` : m.t))).toEqual(
+      ['known', 'root', 'a:true', 'end a:false', 'b:false', 'x:false', 'end x:true', 'end b:false'],
+    );
     expect(JSON.stringify(heard)).not.toContain(SECRET);
     expect(heard.find(m => m.t === 'root')).toMatchObject({ pid: 4242, start: 777 });
     expect(heard.find(m => m.t === 'known')).toMatchObject({ ferrets: ['f', 'g'] });
@@ -250,7 +253,7 @@ describe('what the worker keeps', () => {
     const handle = serveMeter({ look: async () => undefined, clock: () => 20_000 }, store, m => out.push(m));
     handle({ t: 'root', ferret: 'f', pid: 1, start: 1 });
     handle({ t: 'start', ferret: 'f', id: SECRET, file: 'c'.repeat(16), offset: 1, at: 1_000, bg: false });
-    handle({ t: 'end', ferret: 'f', id: SECRET, at: 1_100 });
+    handle({ t: 'end', ferret: 'f', id: SECRET, at: 1_100, bg: false });
     handle({ t: 'tick', shed: false });
     handle({ t: 'rows', req: 1, ferret: 'f', file: 'c'.repeat(16) });
     await new Promise(r => setTimeout(r, 20));

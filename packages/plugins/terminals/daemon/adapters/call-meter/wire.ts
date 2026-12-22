@@ -14,7 +14,8 @@ export type ToMeter =
       readonly at: number;
       readonly bg: boolean;
     }
-  | { readonly t: 'end'; readonly ferret: string; readonly id: string; readonly at: number }
+  /** `bg`: the answer says the command goes on (Codex's session): it is followed like a background one. */
+  | { readonly t: 'end'; readonly ferret: string; readonly id: string; readonly at: number; readonly bg: boolean }
   | { readonly t: 'tick'; readonly shed: boolean }
   /** The ferret stopped (its open calls are written as not measured); `gone`: it was removed, so its rows go too. */
   | { readonly t: 'ended'; readonly ferret: string; readonly gone: boolean }

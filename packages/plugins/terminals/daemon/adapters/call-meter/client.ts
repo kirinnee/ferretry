@@ -22,6 +22,9 @@ const LOG_EVERY_MS = 3_600_000;
 const ADOPT_EVERY_MS = 30_000;
 /** Shell tools by name (Claude's, and Codex's: its commands run in a login shell that leads its own session), compared and dropped. */
 const SHELLS = new Set(['Bash', 'exec_command', 'shell', 'shell_command', 'local_shell']);
+/** Codex's answer to a command that outlives its yield time (the Conversation reader's `leftRunning` knows the same line): the command goes on, so the call is followed like a background one. Only its head is looked at, here, and never kept. */
+const SESSION_ANSWER = /Process running with session ID \d{1,12}/u;
+const ANSWER_HEAD = 600;
 
 /** A pane's `processIdentity()` is `handle:pid:start`: the pid and the start are its last two parts. Anything else is no process. */
 export function parseProcessIdentity(text: string | undefined): { pid: number; start: number } | undefined {
@@ -61,7 +64,7 @@ interface Followed {
   /** Edges are handed over in the order they were heard. */
   chain: Promise<void>;
   /** The shell calls whose result is still to come. */
-  readonly shells: Set<string>;
+  readonly shells: Map<string, boolean>;
   rootAt: number;
   root: string | undefined;
 }
@@ -140,19 +143,26 @@ export function callMeterClient(ports: CallMeterPorts): CallMeterClient {
   };
   const hear = async (ferret: string, f: Followed, feed: TailFeed): Promise<void> => {
     try {
-      for await (const event of feed.subscribe(ferret as FerretId, 'end', { signal: f.abort.signal })) {
+      for await (const event of feed.subscribe(ferret as FerretId, 'end', {
+        signal: f.abort.signal,
+        toolResultBodies: true,
+      })) {
         if (event.type !== 'record') continue;
         const { kind, tool, source, text, at } = event.record;
         if (tool === undefined || (kind !== 'tool-call' && kind !== 'tool-result')) continue;
         const { id, name } = tool;
         const when = at === undefined ? ports.clock.nowMs() : epochMs(at);
         if (kind === 'tool-result') {
-          if (f.shells.delete(id)) f.chain = f.chain.then(() => post({ t: 'end', ferret, id, at: when }));
+          const codex = f.shells.get(id);
+          if (codex === undefined) continue;
+          f.shells.delete(id);
+          const bg = codex && SESSION_ANSWER.test(text?.slice(0, ANSWER_HEAD) ?? '');
+          f.chain = f.chain.then(() => post({ t: 'end', ferret, id, at: when, bg }));
           continue;
         }
         if (!SHELLS.has(name) || source?.identity === undefined) continue;
         if (f.shells.size >= LIMITS.openCalls) continue;
-        f.shells.add(id);
+        f.shells.set(id, name !== 'Bash');
         // The only thing read of the call's text: a key, never inside a quoted string, says it asked for the background.
         const bg = text?.includes('"run_in_background":true') === true;
         const place = { file: source.identity, offset: source.offset };
@@ -172,7 +182,7 @@ export function callMeterClient(ports: CallMeterPorts): CallMeterClient {
     const f = {
       abort: new AbortController(),
       chain: Promise.resolve(),
-      shells: new Set<string>(),
+      shells: new Map<string, boolean>(),
       rootAt: -Infinity,
       root: undefined,
     };

@@ -44,7 +44,7 @@ interface Call {
   readonly file: string;
   readonly offset: number;
   readonly start: number;
-  readonly background: boolean;
+  background: boolean;
   end?: number;
   done: boolean;
 }
@@ -91,11 +91,12 @@ export class Meter {
     f.lastStart = this.reads.clock();
     await this.look(f, true);
   }
-  async end(ferret: string, id: string, at: number): Promise<void> {
+  async end(ferret: string, id: string, at: number, goesOn = false): Promise<void> {
     const f = this.ferrets.get(ferret);
     const call = f?.calls.find(c => c.id === id);
     if (f === undefined || call === undefined || call.end !== undefined) return;
     call.end = at;
+    call.background ||= goesOn;
     await this.look(f, true);
     this.settle(f);
   }

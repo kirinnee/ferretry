@@ -49,7 +49,7 @@ start that is an instant, as an ACP runner records, is compared with the process
    call's start; it is the only leader that began in that window (`other`); only one shell call of the ferret started
    within 2.3 s of it (`together`); and it was gone at the first look after the call ended (`running`), unless the call
    asked for the background (`run_in_background`, the one thing read of the call's text, by a fixed test): then it is
-   followed until gone. Codex's calls never ask, so one that outlives its call (a polled session) is `running`.
+   followed until gone. Codex's `exec_command` answers after its yield time (about 10 s) with "Process running with session ID …" while the command goes on: when the answer says so, that is the same yes/no, passed with the end edge, and the leader is followed until gone (proved on a made-up model: one `sleep 25`, yield 10 s: `seen`, 24 s seen; without the answer's words: `shared`, `running`). Later `write_stdin` polls start nothing.
 5. **A row is written only when the looks cover at least 80% of the command's run**; else `none`, `short`. No leader
    seen at all is the same. So short calls have no number, and say why.
 6. **Looks** come every 1 s for a call's first 10 s, then every 2 s while a call or a leader is alive (shed: every 2 s,
@@ -60,7 +60,7 @@ start that is an instant, as an ACP runner records, is compared with the process
 A command line, a path, a process name, an environment, a file descriptor or the call's text. The look opens `stat`,
 `statm`, `task/*/children` and `/proc/uptime` and nothing else, and skips the name in `stat` by position. The main
 thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one yes/no: the
-background flag, found by one fixed test of the call's text and never kept (the tool's name is compared with a closed
+background flag, found by one fixed test of the call's text (for Codex's `exec_command`, of the first 600 characters of its answer, which stay on the main thread) and never kept (the tool's name is compared with a closed
 list and dropped). A row is numbers and one word; the file is owner-only (`0600`).
 
 ## Limits

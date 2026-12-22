@@ -51,7 +51,7 @@ export function serveMeter(reads: MeterReads, store: RowsStore, post: (message: 
       case 'start':
         return await meter.start(m.ferret, m.id, m.file, m.offset, m.at, m.bg);
       case 'end':
-        return await meter.end(m.ferret, m.id, m.at);
+        return await meter.end(m.ferret, m.id, m.at, m.bg);
       case 'tick':
         await meter.tick(m.shed);
         maintain();

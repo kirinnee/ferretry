@@ -57,6 +57,32 @@ describe('the call meter: what it writes for a call', () => {
     expect(m.asked.some(only => only?.[0] === 50)).toBe(true); // a known leader: its tree alone
   });
 
+  it('follows a call whose answer says the command goes on, to the end of its leader, and shares one that was not said to', async () => {
+    for (const goesOn of [true, false]) {
+      const { m, reads, leader } = machine();
+      const meter = new Meter(reads);
+      meter.setRoot('f', { pid: 1, start: 5 });
+      await meter.start('f', 'c', FILE, 1, m.t, false);
+      const start = m.t;
+      m.procs.push(leader(50, 0, 10, start + 100));
+      for (let s = 1; s <= 60; s++) {
+        m.t += 1_000;
+        (m.procs.find(p => p.pid === 50) as { cpu: number }).cpu = s * 90;
+        if (s === 10) await meter.end('f', 'c', m.t, goesOn); // the answer at 10 s: a session, the command goes on
+        await meter.tick(false);
+      }
+      m.procs = m.procs.filter(p => p.pid !== 50);
+      for (let s = 0; s < 3; s++) {
+        m.t += 2_000;
+        await meter.tick(false);
+      }
+      const [row] = meter.drain();
+      if (goesOn) expect(row).toMatchObject({ how: 'seen', why: null });
+      else expect(row).toMatchObject({ how: 'shared', why: 'running', cpuMs: null });
+      if (goesOn) expect(row?.seenMs).toBeGreaterThan(55_000);
+    }
+  });
+
   it('writes none for an unknown pane and for a call whose looks all failed (over a cap: no look, never a cut tree)', async () => {
     const { m, reads } = machine();
     const meter = new Meter(reads);
