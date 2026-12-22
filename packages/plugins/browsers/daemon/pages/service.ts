@@ -30,7 +30,7 @@ import {
   type BrowserPageLifecycleReply,
   type BrowserPageLifecycleRequest,
 } from '../../contract/wire/page-lifecycle.ts';
-import { type BrowserElementTarget, browserReadModeOf } from '../../contract/wire/target.ts';
+import { type BrowserElementTarget, browserReadModeOf, cappedBrowserScale } from '../../contract/wire/target.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
@@ -1148,9 +1148,13 @@ export class BrowserSessionService implements BrowserSubsystem {
         return await run.driver.forward(pageId);
       case 'reload':
         return await run.driver.reload(pageId);
-      case 'resize':
-        run.viewports.set(pageId, { width: action.width, height: action.height });
-        return await run.driver.resize(pageId, { width: action.width, height: action.height });
+      case 'resize': {
+        // Lowered to the pixel cap here too, so the status says what the page is really drawn at; a screen that asked for 1 sends nothing.
+        const scale = cappedBrowserScale(action.width, action.height, action.scale);
+        const viewport = { width: action.width, height: action.height, ...(scale > 1 ? { scale } : {}) };
+        run.viewports.set(pageId, viewport);
+        return await run.driver.resize(pageId, viewport);
+      }
       case 'human-activity': {
         const snapshot = await run.driver.location(pageId);
         return { ...snapshot, actedPageId: pageId };

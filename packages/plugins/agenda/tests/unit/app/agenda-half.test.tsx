@@ -2,7 +2,7 @@
  * THE AGENDA APP HALF, as the shell takes it: every surface loads lazily over the one client, and everything Agenda provides
  * to the shell (device views, background views, hooks, nav badge, forget) is present and works.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { Component, createElement, type ReactNode, Suspense } from 'react';
@@ -12,6 +12,12 @@ import manifest from '../../../manifest.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 
 ensureDom();
+
+// The surfaces are one lazy chunk. Loading it reads files, which takes as long as the box is busy, while `settleUntil` counts
+// turns: so it is loaded here, once, and a draw below waits only for React.
+beforeAll(async () => {
+  await import('../../../app/views/surfaces.tsx');
+});
 
 let view: Mounted | null = null;
 afterEach(async () => {

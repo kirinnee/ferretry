@@ -20,6 +20,11 @@ export interface SessionSignalPorts {
   /** Serializes every mutation of one session, so a completion and a park cannot interleave. */
   readonly serial: SerialExecutor;
   readonly clock: ClockPort;
+  /**
+   * Told once per launch, under the same lock, when a `done` newly retired the session: never for a replay of a done the
+   * record already holds. It never fails the signal, which is already recorded.
+   */
+  readonly completed?: (id: SessionId, message: string | undefined) => void;
 }
 
 /** What the session said about itself. `until`, `condition` and `peer` only mean anything on a wait. */
@@ -163,13 +168,20 @@ export class SessionSignalService {
     return await this.park(target, request);
   }
 
-  /** Retires a finished session: evidence first, then the pane, then the verdict. */
+  /**
+   * Retires a finished session: evidence first, then the pane, then the verdict.
+   *
+   * A `done` ON A RECORD THAT IS ALREADY STOPPED OR COMPLETED IS A REPLAY (a retry, a second delivery): it writes nothing
+   * and tells nobody, so one launch completes once. A new launch of the same session starts running again, so its own
+   * `done` is a new completion.
+   */
   private async complete(target: SignalTarget, message: string | undefined): Promise<SignalTarget> {
+    if (target.status === 'completed' || target.status === 'stopped') return target;
     await this.ports.artifacts.writeSummary(target.id, message);
     await this.ports.artifacts.markDone(target.id, target.turn);
     await this.ports.terminal.snapshot(target.id);
     await this.ports.terminal.stop(target.id, 'completion');
-    return await this.ports.repository.transition(target.id, {
+    const done = await this.ports.repository.transition(target.id, {
       event: 'session.completed',
       status: 'completed',
       health: 'idle',
@@ -177,6 +189,8 @@ export class SessionSignalService {
       finishedAt: this.ports.clock.now(),
       promptReady: false,
     });
+    this.ports.completed?.(target.id, message);
+    return done;
   }
 
   /** Records a question, and in automode fails the session for having had to ask one. */

@@ -23,8 +23,6 @@ export default fragment({
       audit: { record: LINKS_ADOPTED_AUDIT },
       ...ACK,
     }),
-    route('GET /v1/links/history', { ...FERRET, ...READ, ...SECRETS }),
-    route('GET /v1/links/history/:entryId', { ...FERRET, ...READ, ...SECRETS }),
   ],
   cli: [
     verb('link [query...]', {

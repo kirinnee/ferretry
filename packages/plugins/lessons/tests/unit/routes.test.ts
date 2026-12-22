@@ -1046,6 +1046,17 @@ describe('the lessons mount', () => {
       should([answer.status, answer.body.code]).deepEqual([403, 'forbidden']);
     });
 
+    it('should refuse a body over the 64 KiB a lesson may be', async () => {
+      // Arrange
+      const long = { ...SUGGEST, rule: 'x'.repeat(64 * 1024) };
+
+      // Act
+      const answer = await drive(lessons().subsystem, { ...file(), body: long }, FERRET);
+
+      // Assert
+      should([answer.status, answer.body.code]).deepEqual([413, 'body_too_large']);
+    });
+
     it("should file the lesson against the credential's own ferret", async () => {
       // Arrange
       const subject = lessons([], []);

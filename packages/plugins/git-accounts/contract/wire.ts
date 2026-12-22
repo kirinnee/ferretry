@@ -208,23 +208,32 @@ export const GitConnectRequestSchema = z.strictObject({
 export const GPG_KEY_BLOCK_MAX = 24 * 1024;
 export type GitKeyKind = z.infer<typeof GitKeyKindSchema>;
 
+/** For a request that carries a secret: an unknown field is refused without its name, which may be the secret, mistyped. */
+export const unnamedFields = {
+  error: (issue: { readonly code?: string }) =>
+    issue.code === 'unrecognized_keys' ? 'it has a field this call does not take' : undefined,
+};
+
 /**
  * `POST /v1/git-accounts/:id/keys`: an account's GPG signing key. With no `keyBlock` Ferretry makes the key; with one the
  * person hands Ferretry an armored secret key to keep. An SSH key is never asked for here: every project makes its own.
  */
-export const GitKeyRequestSchema = z.strictObject({
-  purpose: z.literal('signing'),
-  format: z.literal('gpg'),
-  /**
-   * An ASCII-armored OpenPGP secret key the person hands Ferretry to keep (sealed, never returned).
-   * Absent, Ferretry makes the key. It needs no passphrase.
-   */
-  keyBlock: z
-    .string()
-    .max(GPG_KEY_BLOCK_MAX)
-    .regex(/^\s*-----BEGIN PGP PRIVATE KEY BLOCK-----/u, 'an armored OpenPGP secret key')
-    .optional(),
-});
+export const GitKeyRequestSchema = z.strictObject(
+  {
+    purpose: z.literal('signing'),
+    format: z.literal('gpg'),
+    /**
+     * An ASCII-armored OpenPGP secret key the person hands Ferretry to keep (sealed, never returned).
+     * Absent, Ferretry makes the key. It needs no passphrase.
+     */
+    keyBlock: z
+      .string()
+      .max(GPG_KEY_BLOCK_MAX)
+      .regex(/^\s*-----BEGIN PGP PRIVATE KEY BLOCK-----/u, 'an armored OpenPGP secret key')
+      .optional(),
+  },
+  unnamedFields,
+);
 export type GitKeyRequest = z.infer<typeof GitKeyRequestSchema>;
 
 /** What a GPG key request answers: the PUBLIC armored block (GitHub's own copy) and the fingerprint; never the secret key. */

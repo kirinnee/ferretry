@@ -6,7 +6,6 @@ import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
-import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
 import { mergeWardenRoutes } from './lib/feature-routes.ts';
@@ -87,6 +86,7 @@ export default implementDaemon(manifest, {
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
       projects: () => ctx.uses.projects.current(),
+      pulls: () => ctx.uses.pulls.current(),
       terminals: () => ctx.uses.terminals.current(),
       browsers: () => ctx.uses.browsers.current(),
       // The built-in dialog rules live in the harness plugins; read live, so one that starts late is heard from the next look.
@@ -116,7 +116,7 @@ export default implementDaemon(manifest, {
       provides: {
         decisions,
         warden: {
-          flags: async () => wardenFlags(await subsystem.status()).map(toWireFlag),
+          flags: async () => (await subsystem.status()).anomalies.map(toWireFlag),
           config: async () => (await subsystem.config()).config,
           configure: async patch => (await subsystem.updateConfig(patch)).config,
           sweep: async options => toWireRun(await subsystem.run(options.spawn)),

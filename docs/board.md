@@ -7,7 +7,6 @@ subject; the pages it links own their own facts.
 
 | Subject                         | Owner                                          |
 | ------------------------------- | ---------------------------------------------- |
-| Importing the old task files    | [board-import.md](board-import.md)             |
 | `&F412` and `^A48` references   | [reference-standard.md](reference-standard.md) |
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
@@ -324,7 +323,11 @@ good, the Board gives it a **quick path**:
 1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
    record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
    (Doing). There is **no spec step**: the move from triage to work is allowed for a task that carries the `quick` mark and for
-   no other.
+   no other. **A dependency holds it like any stage move**: the quick path uses the same admission as an explicit move (the stage
+   rules, handed what the task still waits on, read inside the write after the clash queue is settled). A start or a claim of a task
+   with an open blocking dependency (`build-after` and the rest) is refused `blocked-by` with the same reason, and the task stays
+   where it is, unassigned. **Every path that hands a task to a ferret asks the one admission** (`admitQuickStart`, inside its own
+   write): `fy start --task`, `fy new --task` and a claim, so a handover of a blocked task assigns nothing and anchors nothing.
 2. A merged PR whose checks are green moves it to **built** (Built); it needs no spec to ask for it.
 3. `fy signal done` from its helper moves a quick task to **done** (through built when it has not been built yet) when no PR of
    it is open (**open** means neither merged nor closed, so a PR that was just linked and GitHub has not answered for yet counts).
@@ -335,7 +338,14 @@ good, the Board gives it a **quick path**:
    on a merge whatever the checks say (a merge with no done recorded builds the task only when green).
    **Watch-off trade-off:** when the Board's GitHub watch is OFF (`github.watch: false`), nothing will ever resolve a PR that
    was just linked and never polled, so such a PR holds no done: `fy signal done` finishes the quick task at once, as before.
+   The done reaches the Board through Ferrets' `ferret.done` hook (observe), which Ferrets tells once per launch, when `signal done` newly retires the ferret (a repeat delivery is a replay and tells nobody; a new launch can finish again); with the Board off nothing hears it.
    A PR already polled `open` still holds it.
+   **An open dependency holds the done the same way**: the done is recorded (`work.doneSignalledAt`) and the task is never built or
+   done while a dependency is open, so no downstream wait is freed early. A recorded done finishes only when BOTH holds clear (no
+   open PR and no open dependency) and is looked at again whenever either changes: a PR merges or closes (the watcher's write), or a
+   write leaves a task of which a dependency event has happened (a spec approved, a build, a proof, a merge, a done, a release, a drop) or
+   removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
+   the watcher's next tick after the dependency clears.
 
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
@@ -344,7 +354,7 @@ The `quick` mark can only be written by the Board's own start; a triage a ferret
 no lane template, no `enterOn` trigger, no gate lane or `ownerGate`, no workflow, no lane proposal ask and no lane editor;
 a stage move or an approval does what they did. A board file holds only whether the project uses the board
 (`state/board/boards/<project>.json`). Old tasks are not read by an old layout: a machine that holds any wipes its board
-state ([board-import.md](board-import.md)).
+state.
 
 ## Tasks and their fields
 
@@ -1115,6 +1125,19 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
   or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
   proof even when the fix held. The lead can still move the task by hand.
+- **A round run's end is written by the Board (Work wiring, the round outcome).** The loops runner judges rounds and tells the board ONE of two facts
+  through `BoardApi.work`; the BOARD writes the stage (`daemon/lib/work/round-outcome-service.ts`, the board's own task write, never a second copy of the rules).
+  **`roundPassed(task, {sha, specVersion})`**: a judged pass moves a make task `work → built` through `stagedWork` (open waits refuse it like any move; a
+  deadline that passed refuses it), and the write checks the approved spec **version** the run was judged against, so a spec replaced since refuses the pass
+  with a sentence and the task stays at work. **`roundTripped(task, {stage, words, ask})`**: a breaker trip moves the task `work → stalled` and records
+  `work.ownerHold` (who: the rounds, the key of the owner's one Inbox question, when, the words). **The hold is cleared only by the owner's disposition**:
+  the scheduler never resumes a held task (it is read as kept, and a free slot is no disposition), a new round start is refused (the task is not at work), and a stage
+  move out of `stalled` or `parked` into a phase is refused unless the OWNER makes it (a lead's move, or parking and resuming, does not get round it); a drop closes the task
+  and the scheduler and the rounds ignore it. A trip for the deadline is the deadline sweep's to write (`failed`): the write answers it and writes
+  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **Declared GAP:** the owner's answer to the trip's Inbox question does not lift the hold by
+  itself (Asks lets only the raiser read its asks, and Loops registers no answer source yet): the owner's answer records the choice, and the owner frees the task with `fy task stage <id> work` before more rounds can start; the trip's Inbox item says so with the real task id.
+  A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
+  proof for a merge (`judgePassed`).
 
 ### The spec and its yes
 
@@ -1137,9 +1160,20 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   keeps a `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
 - **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
   topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
-  that ASKS the owner: a step is `no undo` unless its own lines say how to undo it, and an undo
-  clause that says nothing (`Undo: TBD`, n/a, unknown, "?" or empty) is no undo (an act spec whose `Steps` is a paragraph is one step with
-  no undo); a `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
+  that ASKS the owner: an act is **reversible only in the strict `Steps` form** and nothing else is read: numbered steps, each
+  followed by its own `Undo: <instruction>` line (a real instruction: not empty, not `none`, `n/a`, `N.A.`, `not applicable`, `TBD`, `?` or nothing but punctuation) and optionally one
+  `Check:` line, one `Undo:` line per step. The form follows MARKDOWN BLOCKS: the steps are a real top-level ordered list (a step
+  written as an indented code block, four or more spaces outside a list, is no step), the `## Steps` heading appears once (a second
+  `## Steps`, or a step and its `Undo:` held apart by another heading, is not strict), and an `Undo:` line after a blank line stays
+  indented under its own step. Any other shape is NOT reversible and asks the owner (`step-without-undo`): a fenced or
+  prose step, a bullet instead of a number, a step without its `Undo:` line, an undo written on the step's own line, two `Undo:` lines,
+  an indented code block, a second `## Steps` section, an unlabelled line, a comment beside words, a line that says it cannot be undone, a missing or empty section. No word is ever read
+  as an undo: "rollback", "revert" or "restore" in a check says nothing, and only the labelled line counts. There is ONE reader:
+  the section scanner classifies every line (fence, comment, words), the validator fills `Steps` from it and the approval input
+  reads the same lines, so a fenced step cannot fill the section for one and vanish for the other. The act spec template shows the
+  form with one example (`1. Publish the announcement.` / `Check: the page shows it.` / `Undo: delete it.`), and the sentence the
+  owner and lead read is "an act is reversible only when its Steps are numbered and each step has its own `Undo: <instruction>`
+  line …; these are not in that form, so it asks you". A `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
   "none" sentinel, and a sentinel such as "None" or "No decisions" is the WHOLE sentence: "None of the templates cover it" is a decision); a
   find-out's `Bound` is bounded ONLY in a strict form, and nothing else is read: the section is nothing but labelled lines, `Time: <number>
 <minutes|hours>` (required, above zero) and optionally `Money: <amount>` (`5 USD`, `$5`) or `Money: none`, at most one line per label,
@@ -1708,6 +1742,7 @@ for that feature to be built before merging."_ (&I38; the design is
 shipped)`, or `merge AtomiCloud/zinc#12 first`) when it does; 2 when it cannot tell — the daemon is down or predates the gate, a task on the machine is
   unreadable (it might link the PR), or the URL is not a PR. The merger treats 2 as "do not merge". A task inside the
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
+  **A ferret's governed `gh pr merge` reads this same gate** (Pulls' one merge-order reader, `readMergeOrder`): it refuses while ANY of `waits` (a stack, a dependency, a clash) or `repoWaits` holds, saying which, before consent is asked for. The answer is typed (`free` | `held` | `unknown`, `PullsApi.mergeOrder`): a gate that cannot be read (Board rejects, or Board is there and Pulls is not, or Board is there with no gate method) is `unknown` and refuses with a sentence that says the waits could not be read, never a clear. The gate is read again before the owner's yes is spent, and once more after the claim and the merge-intent audit, and the final consent check is the very last await before the merge is sent (nothing waits between them), so a stack made while any of those waited still holds and an owner who turned merging off meanwhile is honoured. What a hold says is bounded: ten waits by name IN TOTAL (task waits and repo waits share one cap), then `and K more` counting both, and a pointer to `fy task merge-gate`, cut to 1000 characters (the count and the pointer are reserved first, so a long name is shortened and the count never is); the decision is made from the whole gate. The owner's Merge bar reads the same waits and may go on anyway.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
 "<why>"` (when the gate names a wait the board has no depends-on for, `fy task depend` it first). The owner may
   override a SHIP wait instead (that is a waiver too: the gate honours it). An owner override of any other kind (`legal-review`,
@@ -1724,8 +1759,7 @@ shipped)`, or `merge AtomiCloud/zinc#12 first`) when it does; 2 when it cannot t
 An agenda item names the task it is about. `fy agenda add --task <id>` sets it, defaulting to the calling
 session's focus task ([agenda.md](agenda.md)). The task's view then derives `openAsks` (every open agenda that
 carries it), and a task whose agenda carries its open [task ask](#tasks-show-progress-their-asks-ride-the-agenda) is never stale. The link is optional
-in the agenda's schema, so an item raised with no focus task simply belongs to no task; the board import creates a
-task for the open items it finds that name none ([board-import.md](board-import.md)).
+in the agenda's schema, so an item raised with no focus task simply belongs to no task.
 
 ## Start a ferret on a task
 
@@ -1837,7 +1871,6 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy board decisions`                              | the owner's open decisions ranked by what they free; `--topic`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `fy board history`                                | what happened to tasks across a project, newest first, one line each; `--project`, `--topic`, `--before`, `--limit`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([The board is opt-in](#the-board-is-opt-in)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `fy board import`                                 | import the old task files ([board-import.md](board-import.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fy project add <path>` / `ls`                    | register a folder as a project; list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 The routes behind them, all needing the `fleet` capability at operator minimum for a caller off this host
@@ -1896,7 +1929,7 @@ wherever it appears ([reference-standard.md](reference-standard.md)). It is **re
 
 - **Old board data does not read.** A board whose state was written before lane sets were retired (task rows with no `work` block, lane
   files under `<home>/board/lanes`, lane-proposal and `gate:` asks, the `answered` map of `state/board/answers.json`) is not mapped
-  on read: wipe the board state of that machine ([board-import.md](board-import.md)).
+  on read: wipe the board state of that machine.
 
 - **Only `&F412` is a link in a task's text, and it is not proved.** The task detail sits outside any session and draws
   its text with the Board's own `taskProse` (`packages/plugins/board/app/views/prose.tsx`), not through a reference

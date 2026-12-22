@@ -1,4 +1,5 @@
 import { MAX_STATE_TAIL_BYTES, type StatePort } from '@ferretry/kernel/contract';
+import { ok } from '@ferretry/std';
 import { AttemptsFile } from '../../contract/attempts.state.ts';
 import { KeyedSerialExecutor } from '../../contract/serial.ts';
 import { lastAttempt } from '../lib/attempts/rules.ts';
@@ -18,6 +19,7 @@ const live = (handle: Handle): void => {
 export class AttemptStores {
   private readonly handles = new Map<string, Handle>();
   private readonly warned = new Set<string>();
+  private cleanup: Promise<void> | undefined;
 
   constructor(
     private readonly deps: {
@@ -25,6 +27,9 @@ export class AttemptStores {
       readonly purgeDone: (ferret: string) => Promise<boolean | undefined>;
       readonly yieldToLoop: () => Promise<void>;
       readonly closed?: (ferret: string) => void;
+      readonly projectionChanged?: (ferret: string) => void;
+      /** Prepared or handed work blocks purge only while the public row still grants Tail ownership. */
+      readonly owns?: (ferret: string, sendId: string) => Promise<boolean>;
       readonly warn: (message: string) => void;
     },
   ) {}
@@ -59,8 +64,12 @@ export class AttemptStores {
     try {
       const store = await this.open(ferret);
       const entries = (await store.snapshot()).entries;
-      if (entries.some(entry => lastAttempt(entry)?.phase === 'prepared')) return 'a send is prepared';
-      if (entries.some(entry => lastAttempt(entry)?.phase === 'handed')) return 'a handed send has not answered';
+      for (const entry of entries) {
+        const phase = lastAttempt(entry)?.phase;
+        if (phase !== 'prepared' && phase !== 'handed') continue;
+        if (this.deps.owns !== undefined && !(await this.deps.owns(ferret, entry.sendId))) continue;
+        return phase === 'prepared' ? 'a send is prepared' : 'a handed send has not answered';
+      }
       return undefined;
     } catch {
       return 'its attempt ledger could not be read';
@@ -84,8 +93,15 @@ export class AttemptStores {
     }
   }
 
-  /** A one-shot job AFTER listen. Unknown answers wait until the next boot; no retry loop. */
-  async reconcile(signal: AbortSignal): Promise<void> {
+  /** Boot and ten-minute jobs share one pass. Unknown answers wait for the next bounded pass. */
+  reconcile(signal: AbortSignal): Promise<void> {
+    this.cleanup ??= this.reconcileOnce(signal).finally(() => {
+      this.cleanup = undefined;
+    });
+    return this.cleanup;
+  }
+
+  private async reconcileOnce(signal: AbortSignal): Promise<void> {
     let names: readonly string[];
     try {
       names = await this.deps.state.list(AttemptsFile);
@@ -111,24 +127,58 @@ export class AttemptStores {
     const purged = await this.deps.purgeDone(ferret);
     if (purged !== false) throw new Error('the ferret is purged or its purge status is unavailable');
     live(handle);
-    const read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
-    if (!read.ok || (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0))
+    // A failed creation flush may have left a readable name. Establish its durability once per checked open before
+    // any prepared/handed attempt can reach the executor. A failure evicts this promise and the next send retries.
+    await this.deps.state.makeDurable(AttemptsFile, ferret);
+    live(handle);
+    let read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
+    if (!read.ok && ((await this.deps.state.version(AttemptsFile, ferret))?.size ?? 0) > MAX_STATE_TAIL_BYTES) {
+      // An intact file past the checked-read limit (no writer of this version makes one): read it whole once, check it
+      // the same way, and let the open rewrite it from the live sends. It is never reported as merely unreadable.
+      const whole = await this.deps.state.records(AttemptsFile, ferret);
+      read = ok({
+        records: whole.records,
+        unreadable: whole.unreadable,
+        ...(whole.tornTail === true ? { tornTail: true as const } : {}),
+      });
+    }
+    if (!read.ok) throw new Error(`the attempt ledger could not be read: ${read.error.sentence}`);
+    if (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0)
       throw new Error('the attempt ledger has unreadable records');
     live(handle);
+    let durable = true;
+    const writeChecked = <T>(work: () => Promise<T>): Promise<T> =>
+      handle.io.runExclusive(async () => {
+        live(handle);
+        try {
+          if (!durable) {
+            await this.deps.state.makeDurable(AttemptsFile, ferret);
+            live(handle);
+            durable = true;
+          }
+          return await work();
+        } catch (error) {
+          // Keep the same event/store in memory, but never retry through a name left uncertified by that failure.
+          durable = false;
+          throw error;
+        }
+      });
     const state: AttemptState = {
       lines: this.deps.state.lines.bind(this.deps.state),
-      append: (file, entry, name) =>
-        handle.io.runExclusive(async () => {
-          live(handle);
-          return await this.deps.state.append(file, entry, name);
-        }),
-      write: (file, value, name) =>
-        handle.io.runExclusive(async () => {
-          live(handle);
-          return await this.deps.state.write(file, value, name);
-        }),
+      append: (file, entry, name) => writeChecked(async () => await this.deps.state.append(file, entry, name)),
+      write: (file, value, name) => writeChecked(async () => await this.deps.state.write(file, value, name)),
     };
-    const store = await AttemptStateStore.open(state, ferret, {}, read.value?.records ?? []);
+    const store = await AttemptStateStore.open(
+      state,
+      ferret,
+      this.deps.projectionChanged === undefined
+        ? {}
+        : {
+            trackProjection: true,
+            changed: () => this.deps.projectionChanged?.(ferret),
+          },
+      read.value?.records ?? [],
+    );
     live(handle);
     return store;
   }

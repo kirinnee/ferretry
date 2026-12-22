@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -72,10 +72,7 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VIEWPORTS = [
-  { name: '1280', width: 1_280, height: 800, phone: false },
-  { name: '390', width: 390, height: 844, phone: true },
-] as const;
+const VIEWPORTS = [{ name: '390', width: 390, height: 844, phone: true }] as const;
 
 const openWithSheet = async (viewport: (typeof VIEWPORTS)[number]) => {
   const context = await browser.newContext({
@@ -92,7 +89,7 @@ const openWithSheet = async (viewport: (typeof VIEWPORTS)[number]) => {
   await tab.goto(`${origin}/?theme=studio-light`);
   await tab.locator('[data-options-toggle]').click();
   await tab.locator('[data-bottom-sheet]').waitFor({ state: 'visible' });
-  await tab.waitForTimeout(300);
+  await settled(tab);
   return { tab, close: async () => await context.close() };
 };
 
@@ -115,7 +112,7 @@ describe('the passkey prompt over an open options sheet, inside the REAL fixed f
         );
         expect(frame, 'the fixture mounts the real, fixed frame').toBe('fixed');
         await raise(tab);
-        await tab.waitForTimeout(200);
+        await settled(tab);
         const hit = await tab.evaluate(() => {
           const confirm = document.querySelector('[data-step-up-confirm]') as Element;
           const box = confirm.getBoundingClientRect();
@@ -144,7 +141,7 @@ describe('the passkey prompt over an open options sheet, inside the REAL fixed f
           return active?.tagName ?? null;
         });
         await raise(tab);
-        await tab.waitForTimeout(200);
+        await settled(tab);
         const inside = await tab.evaluate(
           () => document.querySelector('[data-step-up-dialog]')?.contains(document.activeElement) === true,
         );

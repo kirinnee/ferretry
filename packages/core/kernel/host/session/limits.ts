@@ -93,3 +93,21 @@ export const UNKNOWN_HOLDER_KEY = toBase64Url(
  * this session without bound. Four full records.
  */
 export const LINK_MAX_BUFFERED_BYTES = 256 * 1_024;
+
+/**
+ * A keyless guest of a public registry is a stranger the owner never met, so it gets a pool of its own and a short
+ * life, never the places a paired device or a member needs.
+ *
+ * - **pool:** the most guests one carrier holds at once. A further guest ends the OLDEST one, so squatting needs to
+ *   out-race honest guests and a device never competes with them. The relay carries eight client sessions for a
+ *   daemon and cannot tell a guest from a device (the session is sealed end to end), so the daemon keeps guests to
+ *   two of those eight; the direct and tunnel carriers get four.
+ * - **idle:** a guest that asks for nothing for this long is ended; the app opens a client per action.
+ * - **lease:** the most one guest session lives, however busy: a guest never renews.
+ */
+export const GUEST_SESSION_CAPS = Object.freeze({ relay: 2, default: 4 });
+/** The pool size for one carrier, by the name it opens sessions under. */
+export const guestCapFor = (carrier: string): number =>
+  carrier === 'relay' ? GUEST_SESSION_CAPS.relay : GUEST_SESSION_CAPS.default;
+export const GUEST_IDLE_MS = 30_000;
+export const GUEST_LEASE_MS = 120_000;

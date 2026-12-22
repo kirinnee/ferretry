@@ -12,7 +12,6 @@ import { WatchService, type WatchDeps } from './service.ts';
 const WATCH_TICK_MS = 5_000;
 
 export interface WatchFeatureDeps extends WatchDeps {
-  readonly ferretProjects: (ferret: string) => Promise<readonly string[]>;
   readonly jobs: JobsPort;
   readonly door: ConfigDoor | undefined;
   readonly log: Log;
@@ -34,7 +33,6 @@ export function watchFeature(deps: WatchFeatureDeps) {
       config: deps.config,
       projects: deps.projects,
       accounts: deps.accounts,
-      ferretProjects: deps.ferretProjects,
     }),
   };
 }

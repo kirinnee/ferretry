@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { IssuesClient } from '../../../app/features/issues/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { IssuePageView } from '../../../app/features/issues/issue-page.tsx';
 import { IssuesSection } from '../../../app/features/issues/issues-section.tsx';
 import { ageLabel, checkedLabel, CODE_WORDS, isOld, OLD_AFTER_MS } from '../../../app/features/issues/model.ts';
@@ -73,7 +73,7 @@ const scripted = (...steps: unknown[]) => {
     signal?: AbortSignal;
   }> = [];
   let at = 0;
-  const client: IssuesClient = {
+  const client: PullsClient = {
     call: (async (
       route: string,
       init?: { params?: Record<string, string>; headers?: Record<string, string>; signal?: AbortSignal },
@@ -84,12 +84,12 @@ const scripted = (...steps: unknown[]) => {
       if (typeof step === 'function') return await (step as () => unknown)();
       if (step instanceof Error) throw step;
       return step;
-    }) as IssuesClient['call'],
+    }) as PullsClient['call'],
   };
   return { client, calls };
 };
 
-const section = (client: IssuesClient, opened: string[] = []) => (
+const section = (client: PullsClient, opened: string[] = []) => (
   <RouterProvider>
     <ScreenHrefProvider href={href}>
       <IssuesSection
@@ -278,7 +278,7 @@ const pageOf = (over: Partial<IssuePage> = {}, issueOver: Partial<IssueDetail> =
 
 const ADDRESS = { project: PROJECT, owner: 'octo-fake', name: 'demo', number: 7 } as const;
 
-const pageView = (client: IssuesClient, navigated: string[] = []) => (
+const pageView = (client: PullsClient, navigated: string[] = []) => (
   <RouterProvider>
     <ScreenHrefProvider href={href}>
       <IssuePageView address={ADDRESS} client={client} daemon="workstation" onNavigate={to => navigated.push(to)} />
@@ -511,7 +511,7 @@ describe('the issue page', () => {
 
 describe('the issue screen', () => {
   const SCREENS = [{ plugin: 'pulls', id: 'issue', path: 'pulls/:project/:repo/issues/:number', label: 'Issue' }];
-  const screenOf = (params: Record<string, string>, client: IssuesClient, at: string | null) => {
+  const screenOf = (params: Record<string, string>, client: PullsClient, at: string | null) => {
     window.history.pushState({}, '', at ?? '/');
     const Screen = createIssueScreen(client as never) as unknown as (props: {
       params: Record<string, string>;

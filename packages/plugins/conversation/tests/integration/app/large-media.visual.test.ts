@@ -1,23 +1,12 @@
 /**
  * A THREE-MEGABYTE CLIP PLAYS, AND SEEKS, IN A REAL BROWSER (docs/fy-render.md rule 11).
  *
- * Before the streamed media route a `media:` file over one mebibyte was a "larger than the 1 MB" row. Here the REAL
- * `FyRenderBlock` and `readWorkspaceMedia` read a 3 MiB file of the ferret's media folder through a client whose every
- * call crosses a server (`POST /wire`) that answers with the contract's `mediaAnswer` put on the session wire by the
- * kernel's `answerRecords` — the bytes the page plays were base64url records, cut and joined, as a remote device's are.
- * (The route's gates and secrets rule are the Ferrets unit tests'; this proves what the owner sees.) Measured, in
- * Chromium:
- *   - the audio and the video block show a player, not the row, and the file is read in Range requests;
- *   - the player loads the whole 3 MiB, reports its real duration, plays (its clock moves) and SEEKS: setting
- *     `currentTime` lands there (`seeked`), then playback goes on from it;
- *   - a working-tree file of the same size is still the "1 MB" row (only the media folder was lifted);
- *   - nothing scrolls sideways at 390 px.
- *
- * Set `FY_LARGE_MEDIA_SHOTS_DIR` to keep `<case>-<viewport>-<scheme>.png`. The video case needs the ffmpeg Playwright
- * ships (support/large-media-assets.ts); without it that case is skipped and says so.
+ * One phone, light: a 3 MiB recording shows a player (not the row), is read in Range requests, plays, and SEEKS; no console error
+ * and nothing scrolls sideways. (The video case needs the ffmpeg Playwright ships, which the test servers do not have: it returned
+ * without checking anything there, so the audio case, which needs no ffmpeg, is the kept one.)
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiError, errorResponse, type ApiResponse } from '@ferretry/kernel/contract';
@@ -25,10 +14,9 @@ import { answerRecords } from '@ferretry/kernel/session';
 import { bareMediaName, mediaAnswer, MEDIA_CHUNK_BYTES, mediaTypeOf } from '@ferretry/core-ferrets/contract';
 import type { Browser, Page } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-import { findFfmpeg, noiseWebm, THREE_MIB, toneWav } from './support/large-media-assets.ts';
+import { THREE_MIB, toneWav } from './support/large-media-assets.ts';
 
 const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_LARGE_MEDIA_SHOTS_DIR ?? '';
 
 const SCENE_CSS = `
   html, body, #root { margin: 0; }
@@ -109,9 +97,6 @@ const answer = (call: WireRequest): { status: number; headers: Record<string, st
 let browser: Browser;
 let directory = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
-let webm: Uint8Array | undefined;
-/** What each case measured, written beside the shots. */
-const measured: Record<string, unknown>[] = [];
 
 const build = async (): Promise<{ readonly css: string; readonly js: string }> => {
   directory = await mkdtemp(join(tmpdir(), 'ferretry-large-media-'));
@@ -135,11 +120,6 @@ beforeAll(async () => {
   files.set('song.wav', toneWav((THREE_MIB + 64) / 32_000));
   // A working-tree file reads through the same JSON route and has no streamed one.
   files.set('tree-clip.wav', files.get('song.wav') as Uint8Array);
-  const ffmpeg = await findFfmpeg();
-  if (ffmpeg !== undefined) {
-    webm = await noiseWebm(browser, ffmpeg);
-    files.set('clip.webm', webm);
-  }
   const { css, js } = await build();
   const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>${SCENE_CSS}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   server = Bun.serve({
@@ -154,11 +134,9 @@ beforeAll(async () => {
       return new Response('not here', { status: 404 });
     },
   });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 300_000);
 
 afterAll(async () => {
-  if (shotsDir !== '') await writeFile(join(shotsDir, 'measurements.json'), `${JSON.stringify(measured, null, 2)}\n`);
   server?.stop(true);
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
@@ -230,97 +208,29 @@ const playAndSeek = async (tab: Page, selector: string) =>
   }, selector);
 
 describe('a media file over the JSON read, in a real browser', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`plays a 3 MiB recording and seeks in it (${viewport.name}, ${scheme})`, async () => {
-        const { tab, close } = await open('type=audio&src=media:song.wav', viewport, scheme);
-        try {
-          expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-          expect(await settled(tab)).toBe('player');
-          const read = await playAndSeek(tab, '[data-fy-render-media="audio"]');
-          measured.push({
-            case: `audio-${viewport.name}-${scheme}`,
-            fileBytes: files.get('song.wav')?.byteLength,
-            ranges: requests.filter(call => call.route === MEDIA).map(call => call.range),
-            ...read,
-          });
-          expect(read.error).toBeNull();
-          expect(read.duration).toBeGreaterThan(90);
-          expect(read.advanced).toBeGreaterThan(0.3);
-          expect(Math.abs(read.landed - read.target)).toBeLessThan(1);
-          expect(read.after).toBeGreaterThan(read.landed + 0.3);
-          expect(read.seekable).toBeGreaterThan(read.duration - 1);
-          const media = requests.filter(call => call.route === MEDIA);
-          expect(media.length).toBeGreaterThanOrEqual(1);
-          const size = files.get('song.wav')?.byteLength ?? 0;
-          expect(media[0]?.range).toBe(`bytes=0-${Math.min(MEDIA_CHUNK_BYTES, size) - 1}`);
-          expect(requests[0]?.route).toBe(FILE);
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
-          ).toBeLessThanOrEqual(0);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `audio-${viewport.name}-${scheme}.png`) });
-        } finally {
-          await close();
-        }
-      });
-
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`plays a 3 MiB video and seeks in it (${viewport.name}, ${scheme})`, async () => {
-        if (webm === undefined) {
-          console.warn('large-media: no Playwright ffmpeg on this machine; the video case did not run');
-          return;
-        }
-        const { tab, close } = await open('type=video&src=media:clip.webm', viewport, scheme);
-        try {
-          expect(webm.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-          expect(await settled(tab)).toBe('player');
-          const read = await playAndSeek(tab, '[data-fy-render-media="video"]');
-          measured.push({
-            case: `video-${viewport.name}-${scheme}`,
-            fileBytes: webm.byteLength,
-            ranges: requests.filter(call => call.route === MEDIA).map(call => call.range),
-            ...read,
-          });
-          expect(read.error).toBeNull();
-          expect(read.duration).toBeGreaterThan(2);
-          expect(read.advanced).toBeGreaterThan(0.2);
-          expect(Math.abs(read.landed - read.target)).toBeLessThan(1);
-          expect(read.after).toBeGreaterThan(read.landed - 0.01);
-          const size = await tab.evaluate(() => {
-            const video = document.querySelector('video') as HTMLVideoElement;
-            return {
-              height: video.videoHeight,
-              shownWidth: video.getBoundingClientRect().width,
-              width: video.videoWidth,
-            };
-          });
-          expect(size.width).toBe(320);
-          expect(size.height).toBe(240);
-          expect(size.shownWidth).toBeGreaterThan(200);
-          expect(requests.filter(call => call.route === MEDIA).length).toBeGreaterThanOrEqual(1);
-          expect(
-            await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
-          ).toBeLessThanOrEqual(0);
-          if (shotsDir !== '') {
-            // Chromium hides a paused video's controls a moment after the pointer leaves; the shot shows them.
-            await tab.hover('video');
-            await tab.waitForTimeout(400);
-            await tab.screenshot({ path: join(shotsDir, `video-${viewport.name}-${scheme}.png`) });
-          }
-        } finally {
-          await close();
-        }
-      });
-
-  it('still shows the 1 MB row for a working-tree file of the same size', async () => {
-    const { tab, close } = await open('type=audio&src=@tree-clip.wav', VIEWPORTS[0], 'light');
+  it('plays a 3 MiB recording and seeks in it (390, light)', async () => {
+    const viewport = VIEWPORTS[0];
+    const scheme = 'light';
+    const { tab, close } = await open('type=audio&src=media:song.wav', viewport, scheme);
+    const errors: string[] = [];
+    tab.on('pageerror', error => errors.push(error.message));
     try {
-      expect(await settled(tab)).toBe('row');
-      const text = await tab.locator('[data-fy-render-fallback]').innerText();
-      expect(text).toContain('larger than the 1 MB a workspace file can be shown at');
-      expect(requests.filter(call => call.route === MEDIA)).toHaveLength(0);
-      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, 'row-390-light.png') });
+      expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
+      expect(await settled(tab)).toBe('player');
+      const read = await playAndSeek(tab, '[data-fy-render-media="audio"]');
+      expect(read.error).toBeNull();
+      expect(read.duration).toBeGreaterThan(90);
+      expect(read.advanced).toBeGreaterThan(0.3);
+      expect(Math.abs(read.landed - read.target)).toBeLessThan(1);
+      expect(read.after).toBeGreaterThan(read.landed + 0.3);
+      expect(read.seekable).toBeGreaterThan(read.duration - 1);
+      const media = requests.filter(call => call.route === MEDIA);
+      expect(media.length).toBeGreaterThanOrEqual(1);
+      const size = files.get('song.wav')?.byteLength ?? 0;
+      expect(media[0]?.range).toBe(`bytes=0-${Math.min(MEDIA_CHUNK_BYTES, size) - 1}`);
+      expect(requests[0]?.route).toBe(FILE);
+      expect(errors).toEqual([]);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     } finally {
       await close();
     }

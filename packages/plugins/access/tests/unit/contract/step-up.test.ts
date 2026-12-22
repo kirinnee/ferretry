@@ -278,13 +278,15 @@ describe('the passkey step-up wire', () => {
     ).be.false();
   });
 
-  it('should bind an add-2fa-key step-up to the one staged seed, and no other act to anything', () => {
+  it('should bind an add-2fa-key step-up to its own staged seed among the every-caller acts', () => {
     // Arrange
     const stage = `st_${'a'.repeat(24)}`;
 
     // Act / Assert — the act every caller is asked, the machine included, and the stage its proof is bound to
     should(stepUp.STEP_UP_ACTS.addTwoFactorKey).equal('add-2fa-key');
     should(stepUp.STEP_UP_ACTS_EVERY_CALLER).deepEqual([
+      'reveal-value',
+      'export-accounts',
       'add-2fa-key',
       'approve-sign-in-rule',
       'approve-paste-rule',
@@ -293,6 +295,7 @@ describe('the passkey step-up wire', () => {
       'approve-account-default',
       'publish-code',
       'approve-worker-proxy',
+      'import-accounts',
     ]);
     // Every other act is one the machine itself is never asked to prove; these, every caller is.
     should(Object.values(stepUp.STEP_UP_ACTS).filter(act => !stepUp.stepUpSkippableAtMachine(act))).deepEqual([
@@ -304,6 +307,9 @@ describe('the passkey step-up wire', () => {
       'approve-plugin',
       'approve-account-default',
       'approve-worker-proxy',
+      'reveal-value',
+      'export-accounts',
+      'import-accounts',
     ]);
     should(
       stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'add-2fa-key', subject: stage }).success,
@@ -342,6 +348,19 @@ describe('the passkey step-up wire', () => {
         value: { origin: ORIGIN, act: 'add-2fa-key', subject: 'tf_000000000001' },
       },
     ]);
+  });
+
+  it('binds each owner disclosure act to its own subject, never a missing or cross-act subject', () => {
+    const reveal = `rv_${'a'.repeat(24)}`;
+    const exported = `ax_${'b'.repeat(64)}_${'c'.repeat(24)}`;
+    for (const [act, subject, wrong] of [
+      ['reveal-value', reveal, exported],
+      ['export-accounts', exported, reveal],
+    ]) {
+      should(stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act, subject }).success).be.true();
+      should(stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act }).success).be.false();
+      should(stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act, subject: wrong }).success).be.false();
+    }
   });
 
   it('should bind an approve-paste-rule step-up to one staged paste rule, never to another kind of stage (^A244)', () => {

@@ -24,10 +24,11 @@ const answersFor = (held: Held): Record<string, unknown> => {
     'GET /v1/config/file': { exists: has('name'), text: has('name') ? 'name: "Studio"\n' : '' },
     'GET /v1/onboarding': {
       steps: [
-        { plugin: 'claude-code', id: 'harness', state: has('setup') ? 'done' : 'pending' },
-        { plugin: 'codex', id: 'harness', state: has('setup') ? 'found' : 'pending' },
+        { plugin: 'claude-code', id: 'harness', title: 'A step', order: 1, state: has('setup') ? 'done' : 'pending' },
+        { plugin: 'codex', id: 'harness', title: 'A step', order: 1, state: has('setup') ? 'found' : 'pending' },
       ],
       complete: has('setup'),
+      setUp: has('setup'),
     },
     'GET /v1/projects': has('project') ? [{ id: 'p' }] : [],
     'GET /v1/ferrets': held.conversation === true && held.archivedFerret !== true ? [{ id: 'f' }] : [],

@@ -5,10 +5,10 @@
  */
 import { useDocumentVisible } from '@ferretry/app';
 import { useEffect, useSyncExternalStore } from 'react';
-import type { ListClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { overviewStoreOf, type ReadMode, type Reading } from './overview-store.ts';
 
-export function useStoredOverview(client: ListClient, mode: ReadMode): { reading: Reading; refresh: () => void } {
+export function useStoredOverview(client: PullsClient, mode: ReadMode): { reading: Reading; refresh: () => void } {
   const store = overviewStoreOf(client);
   const visible = useDocumentVisible();
   useEffect(() => (visible ? store.retain(mode) : undefined), [store, visible, mode]);

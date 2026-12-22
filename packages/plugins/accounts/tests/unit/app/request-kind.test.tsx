@@ -46,6 +46,7 @@ const accounts = AccountListSchema.parse({
   health: 'ready',
   accounts: [
     {
+      kind: 'login',
       id: 'GITHUB',
       label: 'GitHub',
       username: 'octo-fixture',

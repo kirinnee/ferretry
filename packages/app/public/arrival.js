@@ -45,7 +45,7 @@
 (function () {
   var KEY = '__fyArrival';
   // Every declared `path` fragment's screen path (daemon-less, literal, no `:param`). Keep one per line.
-  var PATHS = ['/get', '/join', '/pair'];
+  var PATHS = ['/get', '/join', '/pair', '/registry'];
   var PAIRING_SHAPED = /^#?v1(?:;|$)/;
   var HELD_FOR_MS = 120000; // `HELD_FOR_MS` in src/router/address.ts
 

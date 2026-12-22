@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { ReviewThread } from '../../contract/index.ts';
 import {
-  fetchThreads,
   LineThreads,
   useThreads,
   OutdatedThreads,
@@ -167,26 +166,6 @@ describe('the thread views', () => {
     const { line: _, ...noLine } = thread('a');
     expect(threadWhere(noLine as ReviewThread)).toBe('src/a.ts');
     expect(threadWhere(thread('a', { line: 5, startLine: 3 }))).toBe('src/a.ts:3-5');
-  });
-});
-
-describe('fetchThreads', () => {
-  it('calls the route with owner~name and parses the answer', async () => {
-    const calls: unknown[] = [];
-    const client = {
-      call: async (route: string, init?: unknown) => {
-        calls.push([route, init]);
-        return { threads: [thread('T')], truncated: false, fetchedAt: '2026-11-19T00:00:00.000Z' };
-      },
-    };
-    const answer = await fetchThreads(client as never, 'p1', 'octo', 'demo', 7);
-    expect(answer.threads).toHaveLength(1);
-    expect(calls).toEqual([
-      ['GET /v1/pulls/:project/:repo/:number/threads', { params: { project: 'p1', repo: 'octo~demo', number: '7' } }],
-    ]);
-    await expect(
-      fetchThreads({ call: async () => ({ threads: 'no' }) } as never, 'p1', 'octo', 'demo', 7),
-    ).rejects.toThrow();
   });
 });
 

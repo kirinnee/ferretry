@@ -65,6 +65,7 @@ import {
 import { VaultTerminalLooks } from './adapters/device-codes/terminal-looks.ts';
 import { DeviceCodeService } from './lib/device-codes/service.ts';
 import { JustInTimeGrants } from './lib/just-in-time/service.ts';
+import { buildRegistryRun } from './features/registry-run/index.ts';
 import { signInGrantRoutes } from './lib/runtime/mounts/sign-in-grants.ts';
 import { routeHandlers } from './lib/http/routes.ts';
 import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
@@ -417,6 +418,8 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => passwordChanges.closeOrphans(),
   });
+  // `fy account run npm|docker` (W3-3a): a registry token from an api-key account, in that one program.
+  const registryRun = buildRegistryRun(ctx, core, justInTime, rules, audit, async () => await accounts.list());
   const half = halfB({
     rules,
     prepareAuto: core.prepareAuto,
@@ -455,6 +458,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
         ...signInGrantRoutes(justInTime, core.signInApproval),
         ...signInStopRoutes(stops),
         ...passwordChangeRoutes(passwordChanges, accounts),
+        ...registryRun.routes,
       ]),
     },
     recipes,

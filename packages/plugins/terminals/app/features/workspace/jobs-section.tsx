@@ -13,22 +13,12 @@ import { Button, Loading } from '@ferretry/app/ui';
  * The list is polled while the section is mounted; a log only while its row is open and the job runs. A failed read keeps the last
  * answer on screen and says so; it never blanks the list.
  */
+import { endpointsClient } from '@ferretry/kernel/manifest';
 import { useEffect, useState } from 'react';
-import {
-  type JobListView,
-  JobListViewSchema,
-  type JobOutputView,
-  JobOutputViewSchema,
-  type JobView,
-} from '../../../contract/index.ts';
+import { type JobListView, type JobOutputView, type JobView, TerminalsEndpoints } from '../../../contract/index.ts';
 import { jobInstance } from '../../lib/instance-tabs.ts';
 import { type ProcessCalls, stopJob } from '../../lib/session-processes.ts';
 import type { DaemonSessionScope } from '../../shell.ts';
-
-const JOB_ROUTES = {
-  list: 'GET /v1/ferrets/:ferretId/jobs',
-  output: 'GET /v1/ferrets/:ferretId/jobs/:jobId/output',
-} as const;
 
 const JOBS_POLL_MS = 3_000;
 const JOB_LOG_POLL_MS = 1_500;
@@ -104,13 +94,11 @@ function JobLog({
     const read = async (): Promise<void> => {
       let again = true;
       try {
-        const view: JobOutputView = JobOutputViewSchema.parse(
-          await client.call(JOB_ROUTES.output, {
-            params: { ferretId: scope.sessionId, jobId: job.id },
-            query: { tail: String(JOB_LOG_TAIL_LINES) },
-            quiet: true,
-          }),
-        );
+        const view: JobOutputView = await endpointsClient(TerminalsEndpoints, client).jobOutput({
+          params: { ferretId: scope.sessionId, jobId: job.id },
+          query: { tail: String(JOB_LOG_TAIL_LINES) },
+          quiet: true,
+        });
         if (live) {
           setText(view.text);
           setProblem(null);
@@ -202,9 +190,10 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async (): Promise<void> => {
       try {
-        const view = JobListViewSchema.parse(
-          await client.call(JOB_ROUTES.list, { params: { ferretId: scope.sessionId }, quiet: true }),
-        );
+        const view = await endpointsClient(TerminalsEndpoints, client).jobs({
+          params: { ferretId: scope.sessionId },
+          quiet: true,
+        });
         if (live) {
           setList(view);
           setProblem(null);

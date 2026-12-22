@@ -58,6 +58,12 @@ describe('fy round start | stop | status', () => {
     expect(r.out[0]).toContain('F12  active');
   });
 
+  test('start without a repository or a branch sends neither, so the daemon reads them from the folder', async () => {
+    const r = rig();
+    expect(await r.run('round start', ['F12'], { folder: '/w', builder: 'a', reviewer: 'b' })).toBe(0);
+    expect(r.sent[0]?.init.body).toEqual({ folder: '/w', runtimes: { builder: 'a', reviewers: ['b'] } });
+  });
+
   test.each([
     [{ builder: 'a', reviewer: 'b' }, '--folder'],
     [{ folder: '/w', reviewer: 'b' }, '--builder'],

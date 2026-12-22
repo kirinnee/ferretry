@@ -38,7 +38,7 @@ import {
   type WorkBlock,
   workLaneOfTask,
 } from '../../../contract/index.ts';
-import { quickStart } from '../work/quick-path.ts';
+import { type QuickChange, quickStart, quickStartRefusal } from '../work/quick-path.ts';
 import { stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
   type BoardCaller,
@@ -53,7 +53,7 @@ import {
 import { queueHolds, settleClashes } from './clash-queue.ts';
 import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
-import { type BoardIndex, parentLoop } from './graph.ts';
+import { type BoardIndex, blockedBy, parentLoop } from './graph.ts';
 import {
   blockCycle,
   freeDependency,
@@ -97,6 +97,18 @@ export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext
     actor: context.actor,
   } as TaskEvent;
   return { ...task, history: [...task.history, next], facts: applyEvent(factsOf(task), next) };
+};
+
+/**
+ * THE dependency admission of a task a ferret starts on (every path that hands a task to a ferret asks it, inside its write): a task
+ * nobody triaged and that waits on a dependency is refused with the stage rules' own `blocked-by` sentence and nothing is written;
+ * otherwise the quick start it takes (`null` when it is not untriaged). It reads the same index every stage rule reads.
+ */
+export const admitQuickStart = (task: Task, context: Pick<TaskContext, 'now' | 'index'>): QuickChange | null => {
+  const waiting = blockedBy(task, context.index).map(ref => ({ ref }));
+  const refused = quickStartRefusal(task, context.now, waiting);
+  if (refused !== null) throw new BoardError(refused.code, refused.message);
+  return quickStart(task, context.now, waiting);
 };
 
 export const requireStanding = (
@@ -733,7 +745,8 @@ const applyOne = (
         assignee: claimer,
       };
       // A claim is work starting: a task nobody triaged takes the quick path (the smallest true triage, then work).
-      const quick = quickStart(claimed, context.now);
+      // The same dependency rule as an explicit move to work: a task that waits on something is not claimed (nothing is written).
+      const quick = admitQuickStart(claimed, context);
       return {
         task:
           quick === null

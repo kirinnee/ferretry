@@ -7,6 +7,9 @@ import {
   RaisePasswordChangeRequestSchema,
   SetChangeUrlRequestSchema,
   type AccountHintList,
+  type ImportPreview,
+  ImportPreviewSchema,
+  StageImportRequestSchema,
   AccountHintListSchema,
   type GeneratedPassword,
   GeneratedPasswordSchema,
@@ -186,6 +189,12 @@ export class ProtocolAccountGateway implements IAccountGateway {
   async removeFactor(account: string, factor: string): Promise<RemovedTwoFactorKey> {
     return await this.#call('DELETE /v1/accounts/:id/factors/:factor', RemovedTwoFactorKeySchema, {
       params: { id: account, factor },
+    });
+  }
+
+  async stageImport(text: string): Promise<ImportPreview> {
+    return await this.#call('POST /v1/accounts/imports', ImportPreviewSchema, {
+      body: StageImportRequestSchema.parse({ text }),
     });
   }
 

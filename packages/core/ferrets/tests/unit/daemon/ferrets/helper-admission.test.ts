@@ -1,7 +1,7 @@
 import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { expect, test } from 'bun:test';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
-import { FerretsPort, FerretTokensFile, StartDecide } from '../../../../contract/index.ts';
+import { FerretFiles, FerretsPort, FerretTokensFile, StartDecide } from '../../../../contract/index.ts';
 import { DECIDE_ASK_TIMEOUT_MS } from '../../../../contract/hooks/decide-timeout.ts';
 import { FakeHarness, FakeRunner, ferretId } from '../../../../contract/testing/index.ts';
 import { HELPER_ADMISSION_ANSWERER } from '../../../../daemon/lib/ferrets/helper-admission.ts';
@@ -18,8 +18,10 @@ test("the answerer a helper's admission is read from is Packs' manifest id, 'pac
 });
 
 /** The route fixture with readable (empty) credential state, so a start or resume can issue a token. */
-const host = async (...args: Parameters<typeof plainHost>) => {
-  const h = await plainHost(...args);
+const host = async (records: Parameters<typeof plainHost>[0] = [], extra?: Parameters<typeof plainHost>[1]) => {
+  // Records and the empty token file are planted on ONE boot and read back by ONE restart (not a restart each).
+  const h = await plainHost([], extra);
+  for (const each of records) h.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);
   h.state('ferrets').plant(FerretTokensFile, JSON.stringify({ format: 1, tokens: [] }));
   return await h.restart();
 };
@@ -302,73 +304,72 @@ test("G12 R-0332 Packs' own no keeps only a string reason and a string code", as
   expect(runner.starts).toBe(0);
 });
 
-// The test host waits the hook's own bound in real time, so a hung taker takes that long; the test's timeout covers it.
-const HANG_TEST_TIMEOUT_MS = DECIDE_ASK_TIMEOUT_MS + 5_000;
+/** The hook's bound runs on the driven clock too: wind it past the bound instead of waiting the bound out in real time. */
+const windPastBound = async (h: Awaited<ReturnType<typeof host>>) => {
+  await h.settle();
+  await h.clock.advance(DECIDE_ASK_TIMEOUT_MS + 1);
+};
 
-test(
-  'G12 R-0332 a Packs that never answers is no answer once the start.decide bound passes',
-  async () => {
-    // Arrange
-    const runner = new FakeRunner();
-    const packs = fakePacks(async () => await new Promise<never>(() => {}));
-    const h = await host([record('lead')], { harness: new FakeHarness(), runner, plugins: [packs.plugin] });
+test('G12 R-0332 a Packs that never answers is no answer once the start.decide bound passes', async () => {
+  // Arrange
+  const runner = new FakeRunner();
+  const packs = fakePacks(async () => await new Promise<never>(() => {}));
+  const h = await host([record('lead')], { harness: new FakeHarness(), runner, plugins: [packs.plugin] });
 
-    // Act
-    const answer = await childStart(h);
+  // Act
+  const pending = childStart(h);
+  while (packs.asked.length === 0) await Bun.sleep(1);
+  await windPastBound(h);
+  const answer = await pending;
 
-    // Assert
-    expectUnanswered(answer);
-    expect(packs.asked).toHaveLength(1);
-    expect(runner.starts).toBe(0);
-    expect((await h.request('GET', '/v1/ferrets')).json<unknown[]>()).toHaveLength(1);
-  },
-  HANG_TEST_TIMEOUT_MS,
-);
+  // Assert
+  expectUnanswered(answer);
+  expect(packs.asked).toHaveLength(1);
+  expect(runner.starts).toBe(0);
+  expect((await h.request('GET', '/v1/ferrets')).json<unknown[]>()).toHaveLength(1);
+});
 
-test(
-  'G12 R-0332 a resume whose Packs hangs is refused at the bound, so a stop queued behind it still answers',
-  async () => {
-    // Arrange: a stopped child; its resume holds the child's queue while Packs hangs.
-    const child = { ...record('child', 'lead'), state: 'stopped' as const };
-    const runner = new FakeRunner();
-    let asked!: () => void;
-    const wasAsked = new Promise<void>(resolve => {
-      asked = resolve;
-    });
-    const packs = fakePacks(async () => {
-      asked();
-      return await new Promise<never>(() => {});
-    });
-    const h = await host([record('lead'), child], {
-      harness: new FakeHarness(),
-      runner,
-      plugins: [packs.plugin, portConsumer('warden')],
-    });
-    const port = h.provided(FerretsPort, 'warden');
+test('G12 R-0332 a resume whose Packs hangs is refused at the bound, so a stop queued behind it still answers', async () => {
+  // Arrange: a stopped child; its resume holds the child's queue while Packs hangs.
+  const child = { ...record('child', 'lead'), state: 'stopped' as const };
+  const runner = new FakeRunner();
+  let asked!: () => void;
+  const wasAsked = new Promise<void>(resolve => {
+    asked = resolve;
+  });
+  const packs = fakePacks(async () => {
+    asked();
+    return await new Promise<never>(() => {});
+  });
+  const h = await host([record('lead'), child], {
+    harness: new FakeHarness(),
+    runner,
+    plugins: [packs.plugin, portConsumer('warden')],
+  });
+  const port = h.provided(FerretsPort, 'warden');
 
-    // Act: a Warden revive waits on Packs; a stop of the same ferret queues behind it.
-    const settled: string[] = [];
-    const resumed = port.resume(ferretId('child'), 'carry on', {
-      origin: PERSON_ORIGIN,
-      automatic: true,
-      actor: 'warden',
-    });
-    const resumeEnded = resumed.then(
-      () => settled.push('resume'),
-      () => settled.push('resume'),
-    );
-    await wasAsked;
-    const stop = port.stop(ferretId('child'), 'now').then(() => settled.push('stop'));
+  // Act: a Warden revive waits on Packs; a stop of the same ferret queues behind it.
+  const settled: string[] = [];
+  const resumed = port.resume(ferretId('child'), 'carry on', {
+    origin: PERSON_ORIGIN,
+    automatic: true,
+    actor: 'warden',
+  });
+  const resumeEnded = resumed.then(
+    () => settled.push('resume'),
+    () => settled.push('resume'),
+  );
+  await wasAsked;
+  const stop = port.stop(ferretId('child'), 'now').then(() => settled.push('stop'));
+  await windPastBound(h);
 
-    // Assert: the resume fails closed (nothing relaunched), and the stop behind it ran only AFTER the resume ended: its
-    // order proves the queue, where a single awaited microtask would prove next to nothing.
-    await expect(resumed).rejects.toMatchObject({ status: 503, code: 'helper_admission_unavailable' });
-    await Promise.all([resumeEnded, stop]);
-    expect(settled).toEqual(['resume', 'stop']);
-    expect(runner.starts).toBe(0);
-  },
-  HANG_TEST_TIMEOUT_MS,
-);
+  // Assert: the resume fails closed (nothing relaunched), and the stop behind it ran only AFTER the resume ended: its
+  // order proves the queue, where a single awaited microtask would prove next to nothing.
+  await expect(resumed).rejects.toMatchObject({ status: 503, code: 'helper_admission_unavailable' });
+  await Promise.all([resumeEnded, stop]);
+  expect(settled).toEqual(['resume', 'stop']);
+  expect(runner.starts).toBe(0);
+});
 
 test('G12 R-0332 only allow === true admits: an allow with extra fields still starts the child', async () => {
   // Arrange

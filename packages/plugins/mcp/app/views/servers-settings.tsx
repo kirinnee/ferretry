@@ -5,18 +5,18 @@ import { McpScreensPanel } from '../mcp-apps/review.tsx';
  * it lives under, Sign out). Signing in is the daemon's OAuth client at work (docs/mcp-oauth.md): the app only opens the
  * provider's page and hands the daemon back the address the provider sent the browser to, and no token ever reaches it.
  */
+import { useRead } from '@ferretry/app';
 import {
   ContextFailure,
   ContextFilterBar,
   contextEmptyCopy,
   ContextNote,
   Loading,
+  loadFailureReason,
   useChangeAuthority,
-  type ReadPress,
-  useContextRead,
 } from '@ferretry/app/ui';
 import { Plus } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { type McpClient, readMachineMcpServers, readStoredMcpServers, setStoredMcpServer } from '../lib/client.ts';
 import { isOn, turnedOffSentence } from '../lib/stored-model.ts';
 import { useRuntimeNames } from '../lib/runtime-names.ts';
@@ -41,15 +41,11 @@ export interface McpSettingsProps {
 }
 
 export function McpSettings({ client, now = Date.now, origin, linkedStored }: McpSettingsProps) {
-  const loader = useCallback(
-    async (_signal: AbortSignal, press: ReadPress) => await readMachineMcpServers(client, press),
-    [client],
-  );
-  const { load, reload, refresh } = useContextRead(loader, true);
+  const { value: inventory, error, reload, refresh } = useRead(call => readMachineMcpServers(client, call), [client]);
   const runtimeNames = useRuntimeNames(client);
   const actions = useMcpServerActions(
     { client, machineName: MACHINE_NAME, now, ...(origin === undefined ? {} : { origin }) },
-    refresh,
+    () => void refresh(),
   );
   // One read of each answer every server's sign-in section needs, however many servers sign in.
   const signIns = useMcpSignIns(client);
@@ -57,21 +53,17 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<McpChip>('all');
   const [adding, setAdding] = useState(false);
-  const storedLoader = useCallback(
-    async (_signal: AbortSignal, press: ReadPress) => await readStoredMcpServers(client, press),
-    [client],
-  );
-  const stored = useContextRead(storedLoader, true);
+  const stored = useRead(call => readStoredMcpServers(client, call), [client]);
   const [storedNote, setStoredNote] = useState('');
   const storedRead: StoredRead =
-    stored.load.kind === 'ready'
-      ? { kind: 'ready', value: stored.load.value }
-      : stored.load.kind === 'failed'
-        ? { kind: 'failed', reason: stored.load.reason }
+    stored.error !== undefined
+      ? { kind: 'failed', reason: loadFailureReason(stored.error) }
+      : stored.value !== undefined
+        ? { kind: 'ready', value: stored.value }
         : { kind: 'loading' };
   const storedChanged = (): void => {
-    stored.refresh();
-    refresh();
+    void stored.refresh();
+    void refresh();
   };
   const turnOff = async (name: string, etag: string): Promise<void> => {
     try {
@@ -82,11 +74,16 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
     storedChanged();
   };
 
-  if (load.kind === 'failed')
+  if (error !== undefined)
     return (
-      <ContextFailure machineName={MACHINE_NAME} what="read the MCP servers" reason={load.reason} onRetry={reload} />
+      <ContextFailure
+        machineName={MACHINE_NAME}
+        what="read the MCP servers"
+        reason={loadFailureReason(error)}
+        onRetry={() => void reload()}
+      />
     );
-  if (load.kind !== 'ready') return <Loading kind="page" label="Reading MCP servers…" />;
+  if (inventory === undefined) return <Loading kind="page" label="Reading MCP servers…" />;
 
   const nowMs = now();
   const canChange = authority?.kind !== 'refused';
@@ -103,7 +100,7 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
       storedChanged();
     }
   };
-  const servers = sortedMcpServers(load.value.servers);
+  const servers = sortedMcpServers(inventory.servers);
   const chips = mcpChips(servers, query, actions.checks, nowMs);
   const visible = visibleMcpServers(servers, query, chip, actions.checks, nowMs);
   // Every server the machine has, whatever chip is on: a chip that shows none is not a machine that has none.
@@ -128,7 +125,7 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
         note={storedNote}
         onNote={setStoredNote}
         onChanged={storedChanged}
-        onRetry={stored.reload}
+        onRetry={() => void stored.reload()}
       />
       {authority?.kind === 'refused' ? null : (
         <div>
@@ -153,7 +150,7 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
           onChipChange={setChip}
         />
       </div>
-      {load.value.problems.map(problem => (
+      {inventory.problems.map(problem => (
         <p key={problem.source} className="m-0 break-words text-meta text-warn" data-context-mcp-problem="">
           {problem.message}
         </p>

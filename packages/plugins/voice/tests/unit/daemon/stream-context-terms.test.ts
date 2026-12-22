@@ -7,6 +7,7 @@ import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/sessio
 import { decodeDownlinkUnit, encodeSpeakFrame, type VoiceSpan } from '../../../contract/index.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { turnsOver } from '../../support/daemon/turns.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const LOUD = 6_000;
 const fakeSpans = (samples: Float32Array): readonly VoiceSpan[] => {
@@ -19,7 +20,7 @@ const fakeSpans = (samples: Float32Array): readonly VoiceSpan[] => {
   return spansFromProbabilities(probabilities, samples.length);
 };
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 8; round += 1) await nextTurn();
 };
 
 const HEARD = 'please open parakeet session dot ts and ask the cocoa row voice about it';

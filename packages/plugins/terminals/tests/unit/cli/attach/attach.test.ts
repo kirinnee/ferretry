@@ -1,3 +1,5 @@
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../../../../contract/index.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -7,10 +9,10 @@ import {
   type TmuxAttachProcess,
 } from '../../../../cli/adapters/attach/tmux-attacher.ts';
 import { AttachController } from '../../../../cli/lib/attach/controller.ts';
-import type { AttachTarget } from '../../../../cli/lib/protocol/attach-target.ts';
+import type { SessionAttachTarget } from '../../../../contract/index.ts';
 import { capturedIo, invocation, recordingClient } from '../../../support/cli/doubles.ts';
 
-const TARGET: AttachTarget = {
+const TARGET: SessionAttachTarget = {
   socketPath: '/run/fy/tmux.sock',
   tmuxSession: 'fy-wren',
   paneId: '%3',
@@ -98,9 +100,9 @@ describe('AttachController', () => {
   it('should ask the daemon for the ferret’s attach proof and hand it to the attacher', async () => {
     // Arrange
     const { calls, client } = recordingClient(() => TARGET);
-    const seen: AttachTarget[] = [];
+    const seen: SessionAttachTarget[] = [];
     const sut = new AttachController(
-      client,
+      endpointsClient(TerminalsEndpoints, client),
       {
         attach: async target => {
           seen.push(target);
@@ -125,7 +127,7 @@ describe('AttachController', () => {
     const io = capturedIo();
     let attached = false;
     const sut = new AttachController(
-      client,
+      endpointsClient(TerminalsEndpoints, client),
       {
         attach: async () => {
           attached = true;
@@ -146,7 +148,11 @@ describe('AttachController', () => {
   it('should exit 2 when no ferret is named', async () => {
     // Arrange
     const { calls, client } = recordingClient(() => TARGET);
-    const sut = new AttachController(client, { attach: async () => 0 }, capturedIo());
+    const sut = new AttachController(
+      endpointsClient(TerminalsEndpoints, client),
+      { attach: async () => 0 },
+      capturedIo(),
+    );
 
     // Act
     const code = await sut.attach(invocation([]));
@@ -166,7 +172,7 @@ describe('AttachController', () => {
     const io = capturedIo();
     let attached = false;
     const sut = new AttachController(
-      client,
+      endpointsClient(TerminalsEndpoints, client),
       {
         attach: async () => {
           attached = true;

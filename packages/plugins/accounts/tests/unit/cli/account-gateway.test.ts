@@ -74,6 +74,7 @@ describe('ProtocolAccountGateway', () => {
     await attempt(async () => await gateway.putDefault({ scope: 'sites', key: 'github.com', account: 'GITHUB_WORK' }));
     await attempt(async () => await gateway.addFactor('GITHUB_WORK', { label: 'phone', kind: 'security-key' }));
     await attempt(async () => await gateway.removeFactor('GITHUB_WORK', TF));
+    await attempt(async () => await gateway.stageImport('name,url,username,password'));
 
     should(calls.map(call => call.route)).eql([
       'GET /v1/accounts',
@@ -91,10 +92,12 @@ describe('ProtocolAccountGateway', () => {
       'PUT /v1/accounts/defaults',
       'POST /v1/accounts/:id/factors',
       'DELETE /v1/accounts/:id/factors/:factor',
+      'POST /v1/accounts/imports',
     ]);
     should(calls.map(call => call.route).filter(route => !declared.has(route))).eql([]);
     should(calls[1]?.init).eql({ params: { id: 'GITHUB_WORK' }, body: { label: 'work github' } });
     should(calls[2]?.init?.body).eql({ to: 'GITHUB_HOME' });
+    should(calls[15]?.init).eql({ body: { text: 'name,url,username,password' } });
     should(calls[3]?.init).eql({ params: { id: 'GITHUB_WORK' } });
     should(calls[4]?.init).eql({ params: { id: 'GITHUB_WORK' }, body: { from: 'GITHUB_OLD' } });
     should(calls[5]?.init?.body).eql({ from: 'GITHUB_OLD' });

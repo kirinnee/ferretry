@@ -770,10 +770,8 @@ this session's input ("Only account here", a default) — decided by the same `c
 matched sign-in, so it never says which accounts lack a password. Never a password, a seed, a code, which secret
 fields exist, the 2FA parameters, seal names, auto-apply or proposals (`AccountHintSchema` has no field for one).
 Every answer ends "passkeys are off". The tool answers the lines as its summary; the structured hint is
-`GET /v1/accounts/hint?site=` (`secrets` use), and an `fy` from before sign-ins, which reads a result strictly, is
-given no field it does not know. The owner sees saved-login words with `fy account hint <site>`
-(`GET /v1/secrets/logins/hint`, one release). It is not more than a ferret could list before (`GET /v1/secrets/logins`
-was already readable with the admin token); it is a narrower view, offered at the moment it helps.
+`GET /v1/accounts/hint?site=` (`secrets` use). The owner sees the same sign-in hints with
+`fy account hint <site>`.
 
 ### Login recipes: how it signs in, and what the daemon saw
 
@@ -1207,19 +1205,16 @@ At the machine, `fy input answer <^A7> --account <ACCOUNT>` answers a waiting in
 sent, and the daemon types it), and
 `--save-as <ACCOUNT> [--label <text>]` keeps the value you type as an account. When the daemon matched an account to
 the input, `fy input answer` says so: "an account matches: GITHUB (GitHub) (answer with --account GITHUB)".
-Routes: `GET /v1/secrets/logins`, `GET /v1/secrets/logins/hint?site=`, `PUT /v1/secrets/logins/:id` (create or change; an omitted field is kept,
-`null` removes it), `POST /v1/secrets/logins/:id/rename`, `DELETE /v1/secrets/logins/:id`, `POST /v1/secrets/logins/:id/recipe/proposals/:proposalId`, all `secrets`
-capability (`use` to list, `configure` to change) and each change a kept `secrets.changed` record.
 
 ### Accounts and sign-ins (data model)
 
 > **The store, the daemon's side of the input and the app's Accounts screen have landed.** The shapes are in
-> `packages/protocol/src/lib/accounts.ts`; the store, the migration at boot and the `/v1/accounts*` routes are in
+> `packages/plugins/accounts/contract/routes/accounts.ts`; the store and the `/v1/accounts*` routes are in
 > [secrets](secrets.md#accounts-and-sign-ins-the-store). The input's offers, a deliver's `signIn`, the facts, the
 > lock, `account_hint` and `account_propose` read sign-ins ([one tap](#the-next-time-one-tap)). The app reads
 > `primary`/`why` whenever the daemon sends them (a one-tap is the daemon's `primary` only) and sends a deliver's `signIn` whenever the offer it answers carries one (only a daemon that understands sign-ins sends such an offer, so no feature name gates it); the daemon reports `accounts.signins.1` now that the Accounts screen exists, and that name only chooses between that screen and the older saved-logins one. The project, folder and site defaults are `config/account-defaults.yaml` ([config files](config-files.md#default-accounts)); the daemon feeds them to the input and to `account_hint`, and the input says which one chose ([which account is first](#which-account-is-first-and-why)).
 
-A saved login is being split in two:
+An account and its sign-ins are separate:
 
 - An **account** is one identity: label, **plain** username, its **secret** password, and its 2FA keys (an
   opt-in 2FA seed among them), sealed exactly as today. Its handle is the saved login's handle
@@ -1236,25 +1231,6 @@ Same site, two accounts: two sign-ins. Same account, two places: two sign-ins.
 derives today: a page's host against a site's login domains, `program@host` (`ssh@<destination>`) for a
 terminal. What a site is _for_ never matches a page. Matching is exact: no look-alike, parent domain, other
 program or other ssh destination.
-
-**The index changes from `v: 1` to `v: 2`; the sealed document does not.** `migrateLoginIndex` is pure and
-deterministic (a migrated sign-in's id is derived from the account key and its place, so a re-run gives the
-same ids):
-
-| Saved login (`v: 1`)                   | Becomes (`v: 2`)                                                                |
-| -------------------------------------- | ------------------------------------------------------------------------------- |
-| handle, key, label, username, password | the account, verbatim                                                           |
-| 2FA seed and its parameters            | the account's first 2FA key, under the same sealed name ([2FA keys](#2fa-keys)) |
-| login domains and web `match` hosts    | one **site** sign-in                                                            |
-| each `tool@host` in `match`            | one **terminal** sign-in (ssh, scp, sftp keep the destination)                  |
-| method, via, recipe                    | every sign-in from that entry (via by the provider's key)                       |
-| auto-apply, proposals                  | the **primary** sign-in only (the site, else the first terminal)                |
-| each observed fact                     | the sign-in at its place; a fact from no place of the entry is dropped, counted |
-| nothing matched                        | an account with no sign-ins                                                     |
-
-Dropping a fact is safe: no fact decides a lock any more ([no lock after an answer](#no-lock-after-an-answer)). A via link the new rules
-refuse (gone, itself, a provider with no site, a circle) is dropped and counted rather than written. An older
-daemon reads a `v: 2` index as **damaged**, never as empty.
 
 The index keeps its rules on every read: each sign-in's account exists, one account never has two sign-ins at
 the same place, `via` names another account that signs in on a site and never goes round in a circle.
@@ -1338,13 +1314,6 @@ The index keeps these rules on every read, so a hand-edited file is damaged, nev
 extra field, each recovery code and a private note ([kinds](#kinds-of-account)). A sweep of the sealed document must keep everything it lists.
 **A sweep that skipped the keys would delete every saved seed.**
 
-**The migration moves today's seed; it does not rewrite it.** A saved login's `seals.totp` and its parameters
-become the account's first key, `{ kind: 'totp', label: 'Authenticator app', seal: <the same name>, params,
-addedBy: 'migration' }`. The key is not yet checked. Its id is derived from the account key and the sealed
-name (`migratedTwoFactorId`), so a re-run gives the same id. The sealed document is byte-identical before and
-after. A seed without its parameters, or parameters without a seed, is refused as damaged rather than turned
-into a guessed key. This is folded into the `v: 2` index directly; there is no `v: 3`.
-
 **What each reader sees:**
 
 - **The owner** (`AccountSummary.factors`): each key without its seal, plus `automatic`. `fields.totp` and
@@ -1352,8 +1321,7 @@ into a guessed key. This is folded into the `v: 2` index directly; there is no `
 - **A ferret** (`account_hint`): each key's id, kind and label, **nothing else**. A `totp` key reads the same
   whether Ferretry holds its seed or the owner does, so two accounts that differ only by a seed give
   byte-identical hints. The hint line reads `2FA: 'Okta Verify on Pixel' (push) [tf_…], 'Phone ••42' (sms) [tf_…]`.
-  A ferret can still tell which accounts have a `totp` key, and right after the migration every such key holds a
-  seed. The design allows that (a ferret may know which 2FA kinds an account has); it never learns more.
+  A ferret can tell which 2FA kinds an account has; it never learns whether a key holds a seed.
 
 **A code input's title** comes from the keys (`factorAskWords`). The daemon's is agenda text, which every ferret and a
 device without `secrets.use` reads, so it names the place and the keys' kinds alone ("One-time code for github.com, by
@@ -1954,7 +1922,7 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   password AND a code seed (`codesAreMadeHere`), whatever the switch says. Saving a seed is unchanged: a fresh passkey each time.
 - **What the switch reads.** The owner's `never` wins over everything; an owner's `ask-first` entry wins over a rule (a file edited by
   hand fails closed); **`auto` is read only from an active, unpaused rule that is the switch's own** (signed for the switch's lifetime): a
-  bare `auto` entry with no rule (the upgrade, or a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs
+  bare `auto` entry with no rule (a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs
   the passkey; every page record of the account is considered (any paused one pauses the switch); a **paused** rule reads `ask-first` and `GET /v1/accounts/switches` says why
   (`paused: { <ACCOUNT>: "Paused: …" }`). A page rule **fills only while its account reads `auto`** (`RuleSignInGrants.switchAuto`, at
   every look and at the last check before typing); **no rule stays on disk under an account the config in effect turns down**: when
@@ -1995,15 +1963,9 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
     own tapped history, and a page rule's `identities` pin may be empty where a terminal rule's may not.
 - **A direct edit of `accounts.yaml` to `auto` is HELD** like any default line (`accountSwitchDifferences` compares the switch **in
   effect** before and after for every handle either side names, so removing an entry or moving a default line can never reach Use
-  automatically unseen). An `auto` entry written that way, or by the one-time upgrade below, has **no rule**: it reads **Ask first**
+  automatically unseen). An `auto` entry written that way has **no rule**: it reads **Ask first**
   (the just-in-time chain and the app both), and nothing is filled without the account's rule.
 - **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
-- **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
-  it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
-  `auto` entry for each such account that has none (`accounts.switch-upgrade`, a boot job), guarded by a marker in
-  `state/accounts/switch-upgrade.json` — outside `accounts.yaml`, so no edit of the file can run it again. The marker is set only after the
-  write went in (a broken or held file tries again at the next start). Until it has run, every account reads Ask first. The write is
-  announced to the judge for its own accounts only, so it is not held and anything else in the same write still is.
 - **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
   a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
   automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
@@ -2167,7 +2129,7 @@ Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, pa
 its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
 can live ON a login account as a sealed extra field.
 
-- **The record.** `kind`, `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`
+- **The record.** Every account stores its `kind`. `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`
   (up to 24: one seal each and `usedAt` once typed) and `note` (plain `text`, or a `seal` when marked private). A sealed value rests in the
   Vault under `<key>_EXTRA_…`, `_CODE_…` or `_NOTE_…`, claimed by its own account exactly as a password is, and is swept when it leaves the record.
 - **A sealed value is only said to exist.** The owner's list says `sealed: true`, how many recovery codes are `left` and whether a note is
@@ -2181,10 +2143,6 @@ can live ON a login account as a sealed extra field.
 - **A recovery code is typed once.** `AccountVault.useRecoveryCode` takes the next code not yet used, under the store's lock, and writes
   `usedAt` BEFORE it hands the value on, so a failure loses a code rather than allowing a second use. **GAP: nothing calls it yet.** The input
   request's typing path asks for a username, password or code role only; a recovery-code role arrives with the input work (W4), as does revealing a sealed value.
-- **Upgrade step (one-time, nothing dropped).** An account with no `kind` reads as a login. At the first boot after this change the daemon writes the kind
-  down for every such account (`accounts.kinds-upgrade`, a boot job): `api-key` when it holds a password and nothing else (no username, no 2FA key, no
-  sign-in), `login` otherwise; an account that already has a kind keeps it. Only the `kind` word is added, so a sealed field stays sealed and the sealed
-  document is untouched. The marker is `state/accounts/kinds-upgrade.json`, set only after the write, so a failed boot tries again and a second boot writes nothing.
 
 ### Tags, favourites, archive and search
 

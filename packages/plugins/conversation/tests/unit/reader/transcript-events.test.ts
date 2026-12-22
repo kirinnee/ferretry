@@ -199,3 +199,56 @@ describe('the log tail the Warden fingerprints (transcriptLog: today’s operato
     expect(log).not.toContain(SECRET);
   });
 });
+
+describe('a Codex tail names the turn of every message and call, and whether that turn ended', () => {
+  const codex = { harness: 'codex', timestamp: INSTANT } as const;
+  const rollout = [
+    { ...codex, kind: 'turn', role: 'system', state: 'started', turnId: 'turn-1' },
+    { ...codex, kind: 'message', role: 'assistant', text: 'first', messageId: 'msg_a' },
+    { ...codex, kind: 'turn', role: 'system', state: 'completed', turnId: 'turn-1' },
+    { ...codex, kind: 'turn', role: 'system', state: 'started', turnId: 'turn-2' },
+    { ...codex, kind: 'message', role: 'user', text: 'run it' },
+    {
+      ...codex,
+      kind: 'tool-call',
+      role: 'assistant',
+      call: { id: 'call_1', name: 'exec_command', input: { cmd: 'ls' } },
+    },
+    { ...codex, kind: 'turn', role: 'system', state: 'aborted', turnId: 'turn-2' },
+    {
+      ...codex,
+      kind: 'tool-call',
+      role: 'assistant',
+      call: { id: 'call_2', name: 'exec_command', input: { cmd: 'pwd' } },
+    },
+  ] as unknown as readonly TranscriptEvent[];
+  const read = () =>
+    new TranscriptReadService(
+      { tail: async () => ({ kind: 'read', events: rollout }) },
+      { read: async () => ({ kind: 'unreadable' }) },
+      CODEC,
+      masking(),
+    ).transcriptEvents('s1', undefined);
+
+  test('the turn is carried from the markers (which the tail itself does not carry); an ended turn marks its calls', async () => {
+    const tail = await read();
+    expect(tail.events.map(event => (event.kind === 'tool-result' ? undefined : event.turnId))).toEqual([
+      'turn-1',
+      'turn-2',
+      'turn-2',
+      undefined,
+    ]);
+    expect(tail.events.map(event => (event.kind === 'tool-call' ? event.turnEnded : undefined))).toEqual([
+      undefined,
+      undefined,
+      true,
+      undefined,
+    ]);
+    expect(ContractTail.parse(tail)).toEqual(tail);
+  });
+
+  test('a Claude tail names no turn', async () => {
+    const tail = await service(masking()).transcriptEvents('s1', undefined);
+    expect(JSON.stringify(tail)).not.toContain('turnId');
+  });
+});

@@ -22,4 +22,6 @@ export type OpenCarrierSession = (
   carrier: CarrierKey,
   peer: CarrierPeer,
   proved: () => void,
+  /** Called once, before any guest admission work, when a keyless public-registry guest asks; `false` refuses it. */
+  guest?: () => boolean,
 ) => CarrierLink;
