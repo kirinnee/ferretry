@@ -13,7 +13,7 @@ startClosed();
 
 const MACHINE = { connection: daemonConnection({ daemonId: 'daemon-a' }), name: 'studio-mac' };
 const START = Date.parse('2026-12-22T19:42:00Z');
-const IDS = ['over-time', 'split-model', 'side-by-side', 'top-sessions'] as const;
+const IDS = ['over-time', 'split-model', 'top-sessions'] as const;
 
 interface Page {
   readonly view: Awaited<ReturnType<typeof mount>>;
@@ -200,10 +200,10 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
   it('keeps a hidden section hidden through a refresh', async () => {
     const page = await open();
     await interact(() => (q(page, '[data-fold-show]') as HTMLElement).click());
-    await interact(() => (q(page, '[data-fold-tick="side-by-side"]') as HTMLElement).click());
-    expect(q(page, '[data-fold="side-by-side"]')).toBeNull();
+    await interact(() => (q(page, '[data-fold-tick="split-model"]') as HTMLElement).click());
+    expect(q(page, '[data-fold="split-model"]')).toBeNull();
     await page.wait(OVERVIEW_REFRESH_MS + 500);
-    expect(q(page, '[data-fold="side-by-side"]')).toBeNull();
+    expect(q(page, '[data-fold="split-model"]')).toBeNull();
     expect(q(page, '[data-fold-show]')?.textContent).toBe('Show, 1 hidden');
     await page.view.unmount();
   });

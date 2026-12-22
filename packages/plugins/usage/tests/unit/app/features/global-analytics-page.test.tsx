@@ -198,7 +198,9 @@ describe('AnalyticsOverviewPage', () => {
     ).toHaveLength(8);
     expect(text(renderer)).toContain('not timed');
     run(() =>
-      renderer.root.find(node => node.type === 'button' && node.props['aria-expanded'] === true).props.onClick(),
+      renderer.root
+        .find(node => node.type === 'button' && node.props['aria-expanded'] === true && textOf(node) === 'Show fewer')
+        .props.onClick(),
     );
     expect(TOP_SESSIONS_SHOWN).toBe(5);
   });

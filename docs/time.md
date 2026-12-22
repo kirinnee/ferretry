@@ -143,3 +143,27 @@ what nobody recorded says "not known" or "none recorded". The lane of a moment i
 - **Gap: proving** is not recorded, so the lane is left out. A ferret that held the task is drawn only for the time it held it; the
   task's owner is drawn only if it was assigned; helpers are in each ferret's Pack.
 - **Gap: the start** is when the task was made; the ask itself has no time.
+
+## Sections that fold, kinds that are left out
+
+Time, its Calls and Pack views, Context and the Insights overview share one fold part (`packages/app/src/ui/fold.tsx`). The
+contract for each page:
+
+- **Every section starts closed** with its title and ONE short line that answers it; the sentence over the page stays. A closed
+  section is not drawn and reads nothing for itself alone (a closed Timeline asks for no finer window).
+- **Open or closed is remembered per device, per section**, not per ferret. A refresh never opens or closes one. One "Open all /
+  Close all" button per page. Tapping a call, a longest wait or an insight that names a turn opens the section it points into first,
+  even a hidden one.
+- **A "Show" menu** per page ticks each section ("Show, 2 hidden"), remembered the same way. A page with everything hidden says so
+  and offers "Show all".
+- **Leave kinds of time out.** "Where it went" has a tick per kind. Idle ("until you wrote") and "Nothing recorded" are left out at
+  the start, because a ferret that sat idle overnight is 93% idle and every other share would be a sliver. Shares, the sentence
+  over the page and the timeline use the SAME set (`app/features/time/left-out.ts`, `leftOut: ReadonlySet<TimeKind>`; the flame
+  chart will read it too). A line says what was not counted ("Not counted: idle 43 h 13 min, nothing recorded 1 h 10 min.") with
+  "Count them" to put them back. The timeline dims a left-out kind and does not rebuild.
+- **Colours.** No kind of time uses `--accent`. Idle is `--faint` and "Nothing recorded" is `--border-strong`: two quiet neutrals.
+  `tests/unit/app/time-kind-colours.test.ts` resolves every kind in every palette, both schemes and every style, and fails when two
+  kinds are closer than 0.04 in OKLab distance.
+- **A failed section** draws its closed line in the problem colour with a mark ("⚠"), never by colour alone.
+
+The refresh and "Running now" of the Insights overview are in [insights-refresh.md](insights-refresh.md).

@@ -90,7 +90,21 @@ describe('usage#0 the closed line of a Time calls or pack section', () => {
 
 describe('usage#0 reading what is running now', () => {
   it('asks the daemon once, quietly, with no ferret named, and checks the answer', async () => {
-    const client = fakeClient({ 'GET /v1/usage/cost': () => ({ sessions: [], coverage: { omitted: 0 } }) });
+    const none = { usdMicros: 0, calls: 0, unpricedCalls: 0 };
+    const client = fakeClient({
+      'GET /v1/usage/cost': () => ({
+        v: 1,
+        computedAt: '2026-12-22T19:42:00.000Z',
+        estimate: true,
+        note: 'At list prices.',
+        windows: { '1h': none, '24h': none, '7d': none },
+        sessions: [],
+        leads: [],
+        logins: [],
+        models: [],
+        coverage: { sessions: 0, read: 0, partial: 0, pending: 0, unreadable: 0, omitted: 0, notAsked: 0 },
+      }),
+    });
     const answer = await fetchRunningCost(client);
     expect(answer.sessions).toEqual([]);
     expect(client.calls[0]).toMatchObject({ route: 'GET /v1/usage/cost' });

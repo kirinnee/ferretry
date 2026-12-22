@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { interact, mount } from '@ferretry/app/testing';
+import { interact } from '@ferretry/app/testing';
 import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
 import type { ContextAnalysis } from '../../../contract/index.ts';
 import { fakeClient } from './support/client.ts';
