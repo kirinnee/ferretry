@@ -39,6 +39,7 @@ const hintsFor = (site: string, signIns: readonly SignInSummary[]) =>
     accounts: [...new Set(signIns.map(s => s.account))].map(id =>
       AccountSummarySchema.parse({
         id,
+        kind: 'login',
         label: id.toLowerCase(),
         fields: { password: true },
         factors: [],

@@ -229,7 +229,7 @@ async function boot(
   const connect = async (user: { id: number; login: string }) => {
     github.user = { ...user, name: user.login, avatar_url: `https://avatars.example/u/${String(user.id)}` };
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user user:email write:public_key repo read:org' }];
-    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await host.clock.advance(5000);
     await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
   };

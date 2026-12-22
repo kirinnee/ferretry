@@ -1,5 +1,5 @@
 import { type ProcessIncarnation, procStatStartTicks, psStartSeconds } from '../../lib/protocol/process-incarnation.ts';
-import type { AttachTarget } from '../../lib/protocol/attach-target.ts';
+import type { SessionAttachTarget } from '../../../contract/index.ts';
 import { AttachError, type ITerminalAttacher } from '../../lib/attach/ports.ts';
 
 export interface TmuxAttachCommandResult {
@@ -76,7 +76,7 @@ export class ExactTmuxAttacher implements ITerminalAttacher {
     private readonly notice: (message: string) => void = () => undefined,
   ) {}
 
-  async attach(target: AttachTarget): Promise<number> {
+  async attach(target: SessionAttachTarget): Promise<number> {
     const executable = this.process.executable();
     if (executable === undefined) throw new AttachError('tmux is not installed on this host');
     const inspected = await this.process.inspect([

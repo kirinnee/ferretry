@@ -18,8 +18,7 @@ interface ChoiceOption {
  * ONLY WHAT THE SHELL DRAWS. The menu is always the side bar (`drawer.tsx`); the one question is where its places go:
  * docked at its foot as icons or as words (the default, r11 S1), as a list at its top, or in a bar along the bottom. That is ONE
  * choice (`nav.form`) written to up to three layout keys (`nav.side`, `nav.style`, `nav.labels`), so a person never has to know
- * the keys. A stored side of `right` or `top` and a style of `bar` or `rail` read as the form the shell draws them as, with no
- * migration. A phone's drawer is the same drawer: its one switch is whether a bottom bar is drawn as well (owner, C2).
+ * the keys. A phone's drawer is the same drawer: its one switch is whether a bottom bar is drawn as well (owner, C2).
  */
 const NAV_FORM_OPTIONS: readonly ChoiceOption[] = [
   {
@@ -73,8 +72,6 @@ export interface ChoiceSetting {
   readonly name: string;
   readonly hint: string;
   readonly options: readonly ChoiceOption[];
-  /** The choice a word that is not offered reads as: the one the shell draws it as. */
-  readonly unlisted?: string;
 }
 
 /** A key that takes a list of view names, drawn as rows you drag and switch (`list-places.ts`), never as typed text. */
@@ -136,7 +133,6 @@ export const LAYOUT_SETTINGS: readonly LayoutSetting[] = [
     name: 'Phone navigation',
     hint: 'On a narrow screen the places follow the Navigation choice, in the menu; this adds a bottom bar',
     options: PHONE_NAV_SIDE_OPTIONS,
-    unlisted: 'left',
   },
   {
     kind: 'choice',
@@ -174,13 +170,6 @@ export const LAYOUT_SETTINGS: readonly LayoutSetting[] = [
  * lays `phone` over the layout.
  */
 export function choiceOf(layout: Layout, path: ChoiceSetting['path']): string {
-  const word = wordOf(layout, path);
-  const setting = LAYOUT_SETTINGS.find(entry => entry.kind === 'choice' && entry.path === path);
-  if (setting?.kind !== 'choice' || setting.unlisted === undefined) return word;
-  return setting.options.some(option => option.id === word) ? word : setting.unlisted;
-}
-
-function wordOf(layout: Layout, path: ChoiceSetting['path']): string {
   switch (path) {
     case 'nav.form':
       return navFormOf(layout.nav);
@@ -197,7 +186,7 @@ function wordOf(layout: Layout, path: ChoiceSetting['path']): string {
   }
 }
 
-/** The one navigation word a layout's `nav` reads as; a stored word the shell draws as another reads as that one. */
+/** The navigation form drawn by this layout's side, style and labels. */
 function navFormOf(nav: Layout['nav']): string {
   if (nav.side === 'bottom') return 'bottom';
   if (nav.style === 'list' || nav.style === 'rail') return 'list';

@@ -31,14 +31,6 @@ describe('ask kinds', () => {
     should(actual).deepEqual({ kind: 'info', ask: undefined });
   });
 
-  it('should still accept the older names and the protocol kind spelled in full', () => {
-    // Act + Assert
-    should(parseKind('open')).equal('reply');
-    should(parseKind('  open-question  ')).equal('reply');
-    should(parseKind('answer-review')).equal('review');
-    should(parseKind('multiple-choice')).equal('choice');
-  });
-
   it('should name no kind when the flag is absent or blank', () => {
     // Act + Assert
     should(parseKind(undefined)).be.undefined();
@@ -91,14 +83,6 @@ describe('choice asks', () => {
   it('should keep a choice named as one even when its options are Yes and No', () => {
     // Act + Assert
     should(parseAsk({ kind: 'choice', option: ['Yes', 'No'] }).kind).equal('choice');
-  });
-
-  it('should accept the protocol spelling of the kind', () => {
-    // Act
-    const actual = parseAsk({ kind: 'multiple-choice', option: ['a', 'b'] });
-
-    // Assert
-    should(actual.kind).equal('choice');
   });
 
   it('should drop blank options before counting them', () => {

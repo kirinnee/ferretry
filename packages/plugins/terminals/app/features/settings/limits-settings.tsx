@@ -9,12 +9,10 @@
  * Plain words: no kernel vocabulary reaches this panel. The daemon writes the sentences; this draws them.
  */
 
-import { SettingGroup } from '@ferretry/app';
+import { SettingGroup, useRead } from '@ferretry/app';
 import { CircleAlert, Gauge, ShieldCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { type LimitsPanelView, LimitsPanelViewSchema } from '../../lib/protocol/limits-view.ts';
-import type { DaemonConnection } from '../../shell.ts';
-import type { TerminalSlotsClient } from './terminal-slots-api.ts';
+import type { LimitsPanelView } from '../../../contract/index.ts';
+import type { TerminalsApi } from '../../lib/plugin-client.ts';
 
 /** The badge: whether limits are doing their job on this machine. */
 export const limitsBadge = (view: LimitsPanelView): { readonly text: string; readonly good: boolean } => {
@@ -90,49 +88,16 @@ function LimitsCard({ view }: { readonly view: LimitsPanelView }) {
   );
 }
 
-type LimitsClientFactory = (connection: DaemonConnection) => Promise<TerminalSlotsClient>;
-
-type Load =
-  | { readonly daemonId: string; readonly kind: 'ready'; readonly view: LimitsPanelView }
-  | { readonly daemonId: string; readonly kind: 'failed'; readonly reason: string };
-
-export function LimitsSurface({
-  connection,
-  createClient,
-}: {
-  readonly connection: DaemonConnection;
-  readonly createClient: LimitsClientFactory;
-}) {
-  const [load, setLoad] = useState<Load | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    setLoad(null);
-    void createClient(connection)
-      .then(async client => await client.request('/v1/cgroups/config', LimitsPanelViewSchema))
-      .then(view => {
-        if (current) setLoad({ daemonId: connection.daemonId, kind: 'ready', view });
-      })
-      .catch((cause: unknown) => {
-        if (current)
-          setLoad({
-            daemonId: connection.daemonId,
-            kind: 'failed',
-            reason: cause instanceof Error ? cause.message : String(cause),
-          });
-      });
-    return () => {
-      current = false;
-    };
-  }, [connection, createClient]);
-
-  if (load === null || load.daemonId !== connection.daemonId) return null;
-  if (load.kind === 'ready') return <LimitsCard view={load.view} />;
+export function LimitsSurface({ api }: { readonly api: Pick<TerminalsApi, 'limits'> }) {
+  const { value: view, error } = useRead(call => api.limits(call), [api]);
+  if (view !== undefined) return <LimitsCard view={view} />;
+  if (error === undefined) return null;
   return (
     <section aria-label="Ferret limits unavailable" className="kt-panel p-panel" role="status">
       <h3 className="m-0 text-row font-semibold text-fg">Ferret limits unavailable</h3>
       <p className="mb-0 mt-1 text-cell leading-base text-muted">
-        This daemon did not say what limits are in force. Ferretry will not assume they are on or off. {load.reason}
+        This daemon did not say what limits are in force. Ferretry will not assume they are on or off.{' '}
+        {error instanceof Error ? error.message : String(error)}
       </p>
     </section>
   );

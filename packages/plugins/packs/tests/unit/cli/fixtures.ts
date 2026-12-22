@@ -8,11 +8,11 @@ import {
   type PackModelOption,
   type PackRecommendation,
   type PackRoutingWriteResult,
-  type PackTable,
   type PackView,
 } from '../../../contract/index.ts';
 import type { IPackIo } from '../../../cli/lib/controller.ts';
-import type { IPackGateway } from '../../../cli/lib/gateway.ts';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { PacksEndpoints } from '../../../contract/endpoints.ts';
 
 /** A literal instant, branded the way the contract's schemas brand one. */
 export const at = (iso: string): Instant => iso as Instant;
@@ -155,10 +155,10 @@ export const JOB = {
   status: 'running',
 } as const;
 
-export class FakePackGateway implements IPackGateway {
-  readonly recommendCalls: Array<Parameters<IPackGateway['recommend']>[0]> = [];
-  readonly cleanUpCalls: Array<Parameters<IPackGateway['cleanUp']>[0]> = [];
-  readonly acceptCalls: Array<Parameters<IPackGateway['accept']>[0]> = [];
+export class FakePackClient implements Pick<PluginClient, 'call'> {
+  readonly recommendCalls: Array<{ readonly task?: string }> = [];
+  readonly cleanUpCalls: Array<import('../../../contract/index.ts').PackCleanUpRequest> = [];
+  readonly acceptCalls: Array<import('../../../contract/index.ts').PackRoutingAcceptRequest> = [];
   readonly jobCalls: string[] = [];
   undoCalls = 0;
   /** What `cleanUp` answers. */
@@ -172,40 +172,38 @@ export class FakePackGateway implements IPackGateway {
     private readonly viewed: PackView = packView(),
   ) {}
 
-  async view(): Promise<PackView> {
-    return this.viewed;
-  }
-
-  async recommend(request: Parameters<IPackGateway['recommend']>[0]): Promise<PackRecommendation> {
-    this.recommendCalls.push(request);
-    return this.recommended;
-  }
-
-  async inventory(): Promise<PackInventory> {
-    return INVENTORY;
-  }
-
-  async cleanUp(request: Parameters<IPackGateway['cleanUp']>[0]): Promise<PackCleanUpStart> {
-    this.cleanUpCalls.push(request);
-    return this.started;
-  }
-
-  async job(id: string): Promise<PackCleanUpJobResult> {
-    this.jobCalls.push(id);
-    return (this.runs.length > 1 ? this.runs.shift() : this.runs[0]) as PackCleanUpJobResult;
-  }
-
-  async accept(request: Parameters<IPackGateway['accept']>[0]): Promise<PackRoutingWriteResult> {
-    this.acceptCalls.push(request);
-    return this.written;
-  }
-
-  async undo(): Promise<PackRoutingWriteResult> {
-    this.undoCalls += 1;
-    return { outcome: 'nothing', message: 'There is no accepted clean-up to undo.' };
-  }
-
-  async table(): Promise<PackTable> {
-    throw new Error('not used by the Pack controller');
+  async call<Answer = unknown>(route: string, init?: Parameters<PluginClient['call']>[1]): Promise<Answer> {
+    let answer: unknown;
+    switch (route) {
+      case PacksEndpoints.view.key:
+        answer = this.viewed;
+        break;
+      case PacksEndpoints.recommend.key:
+        this.recommendCalls.push(init?.body as (typeof this.recommendCalls)[number]);
+        answer = this.recommended;
+        break;
+      case PacksEndpoints.inventory.key:
+        answer = INVENTORY;
+        break;
+      case PacksEndpoints.cleanUp.key:
+        this.cleanUpCalls.push(init?.body as (typeof this.cleanUpCalls)[number]);
+        answer = this.started;
+        break;
+      case PacksEndpoints.job.key:
+        this.jobCalls.push(init?.params?.jobId ?? '');
+        answer = this.runs.length > 1 ? this.runs.shift() : this.runs[0];
+        break;
+      case PacksEndpoints.accept.key:
+        this.acceptCalls.push(init?.body as (typeof this.acceptCalls)[number]);
+        answer = this.written;
+        break;
+      case PacksEndpoints.undo.key:
+        this.undoCalls += 1;
+        answer = { outcome: 'nothing', message: 'There is no accepted clean-up to undo.' };
+        break;
+      default:
+        throw new Error(`unexpected Pack route ${route}`);
+    }
+    return answer as Answer;
   }
 }

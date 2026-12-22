@@ -70,7 +70,7 @@ const fakeDevice = (over: Partial<DeviceLayout> = {}): DeviceLayout & { readonly
 describe('the Layout tab', () => {
   test('it shows the layout in use, the theme, and a row for every key it edits', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const text = view.container.textContent ?? '';
     for (const name of [
@@ -99,20 +99,16 @@ describe('the Layout tab', () => {
 
   test('a read that fails says so, and a read that fails after one worked keeps the screen', async () => {
     const script = scriptedLayouts();
-    script.client.read = async () => {
-      throw new Error('the daemon did not answer');
-    };
-    const view = await mount(<LayoutSettings client={script.client} />);
+    script.readFails = new Error('the daemon did not answer');
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('the daemon did not answer');
     await view.unmount();
 
     const working = scriptedLayouts();
-    const kept = await mount(<LayoutSettings client={working.client} />);
+    const kept = await mount(<LayoutSettings connection={working.connection} />);
     await settle();
-    working.client.read = async () => {
-      throw new Error('gone');
-    };
+    working.readFails = new Error('gone');
     await interact(() => working.push());
     await settle();
     expect(kept.container.textContent).toContain('Navigation');
@@ -121,7 +117,7 @@ describe('the Layout tab', () => {
 
   test('choosing a word saves that one key through Layouts, then reads again', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const before = script.reads();
     script.held = readOf({ layout: { ...DEFAULT_LAYOUT, nav: { ...DEFAULT_LAYOUT.nav, side: 'bottom' } } });
@@ -136,7 +132,7 @@ describe('the Layout tab', () => {
   test('a phone row saves its `phone.*` key: on this device, and on the machine when there is no device', async () => {
     const script = scriptedLayouts();
     const device = fakeDevice();
-    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={device} />);
     await settle();
     // A phone follows the wide layout: the places are in its menu, and the bottom bar is the one switch.
     expect(group(view.container, 'Phone navigation').querySelector<HTMLInputElement>('input:checked')?.value).toBe(
@@ -150,7 +146,7 @@ describe('the Layout tab', () => {
     await view.unmount();
 
     const alone = scriptedLayouts();
-    const bare = await mount(<LayoutSettings client={alone.client} />);
+    const bare = await mount(<LayoutSettings connection={alone.connection} />);
     await settle();
     await pick(bare.container, 'Phone navigation', 'bottom');
     await settle();
@@ -167,7 +163,7 @@ describe('the Layout tab', () => {
 
   test('no list is a text box: places are chips with a handle, Earlier and Later buttons and an eye', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     // The only text input left on the tab is the name a layout is saved under.
     const texts = [...view.container.querySelectorAll<HTMLInputElement>('input[type="text"]')];
@@ -189,7 +185,7 @@ describe('the Layout tab', () => {
 
   test('moving a place saves the order and the hidden list together, in one change set', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     await interact(() => press(list(view.container, 'nav.items'), 'Move Ferrets later').click());
     await settle();
@@ -201,7 +197,7 @@ describe('the Layout tab', () => {
 
   test('the keyboard lifts, moves and drops a place: one save, on drop', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const grip = press(list(view.container, 'nav.items'), 'Reorder Board');
     const key = (name: string) =>
@@ -221,7 +217,7 @@ describe('the Layout tab', () => {
 
   test('the eye hides a place and shows it again; Settings has no eye at all', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     await interact(() => press(list(view.container, 'nav.items'), 'Hide Board').click());
     await settle();
@@ -247,7 +243,7 @@ describe('the Layout tab', () => {
       phone: { nav: { items: ['ferrets', 'board', 'settings'] } },
     };
     const script = scriptedLayouts(readOf({ layout: legacy }));
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     await interact(() => press(list(view.container, 'nav.items'), 'Hide Ferrets').click());
     await settle();
@@ -262,7 +258,7 @@ describe('the Layout tab', () => {
     const script = scriptedLayouts(
       readOf({ layout: { ...DEFAULT_LAYOUT, nav: { ...DEFAULT_LAYOUT.nav, hidden: ['board'] } } }),
     );
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const row = must(list(view.container, 'nav.items').querySelector<HTMLElement>('[data-hidden]'), 'the hidden row');
     expect(row.textContent).toContain('Board');
@@ -276,7 +272,7 @@ describe('the Layout tab', () => {
 
   test('the top bar and the side panels have no hidden list: what is not named is hidden', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     expect(names(view.container, 'top')).toEqual(['daemon-picker', 'search', 'status']);
     await interact(() => press(list(view.container, 'top'), 'Show Status').click());
@@ -288,7 +284,7 @@ describe('the Layout tab', () => {
   test('the phone lists save their own phone keys: on this device by default, on the machine with no device', async () => {
     const script = scriptedLayouts();
     const device = fakeDevice();
-    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={device} />);
     await settle();
     await interact(() => press(list(view.container, 'phone.top'), 'Move Daemon picker later').click());
     expect(device.calls).toEqual(['set phone.top search,daemon-picker']);
@@ -296,7 +292,7 @@ describe('the Layout tab', () => {
     await view.unmount();
 
     const alone = scriptedLayouts();
-    const bare = await mount(<LayoutSettings client={alone.client} />);
+    const bare = await mount(<LayoutSettings connection={alone.connection} />);
     await settle();
     await interact(() => press(list(bare.container, 'phone.nav.items'), 'Hide Projects').click());
     await settle();
@@ -308,7 +304,7 @@ describe('the Layout tab', () => {
 
   test('a refusal is the daemon’s sentence and its first reason, and the row goes back to what the daemon holds', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     script.refuseWith = refusal('"board" is not an installed screen');
     await interact(() => press(list(view.container, 'nav.items'), 'Hide Board').click());
@@ -331,7 +327,7 @@ describe('the Layout tab', () => {
         }),
       ),
     );
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     expect(view.container.querySelector('select')).toBeNull();
     await choose(
@@ -361,7 +357,7 @@ describe('the Layout tab', () => {
         }),
       ),
     );
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const layoutBox = must(
       view.container.querySelector<HTMLElement>('[role="combobox"][aria-label="Layout"]'),
@@ -386,7 +382,7 @@ describe('the Layout tab', () => {
 
   test('reset asks first, and keeping it sends nothing', async () => {
     const script = scriptedLayouts(compactRead());
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     await interact(() => press(view.container, 'Reset').click());
     expect(script.calls).toEqual([]);
@@ -403,14 +399,18 @@ describe('the Layout tab', () => {
     const script = scriptedLayouts(compactRead());
     let release: () => void = () => {};
     const gate = new Promise<void>(resolve => (release = resolve));
-    const client = {
-      ...script.client,
-      reset: async () => {
-        await gate;
-        await script.client.reset();
+    const { api } = script.connection;
+    const connection = {
+      ...script.connection,
+      api: {
+        ...api,
+        reset: async () => {
+          await gate;
+          return api.reset();
+        },
       },
     };
-    const view = await mount(<LayoutSettings client={client} />);
+    const view = await mount(<LayoutSettings connection={connection} />);
     await settle();
     await interact(() => press(view.container, 'Reset').click());
     const confirm = press(view.container, 'Confirm reset');
@@ -431,7 +431,7 @@ describe('the Layout tab', () => {
   test('on the device page Start over resets this device only and never the machine’s layout', async () => {
     const script = scriptedLayouts(compactRead());
     const device = fakeDevice({ inForce: COMPACT_LAYOUT, overrides: { density: 'compact' } });
-    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={device} />);
     await settle();
     const startOver = (): HTMLButtonElement => press(row(view.container, 'Start over'), 'Reset');
     await interact(() => startOver().click());
@@ -448,7 +448,7 @@ describe('the Layout tab', () => {
 
   test('on the device page Start over has nothing to do while this device follows the shared layout', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} device={fakeDevice()} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={fakeDevice()} />);
     await settle();
     expect(press(row(view.container, 'Start over'), 'Reset').disabled).toBe(true);
     await view.unmount();
@@ -466,7 +466,7 @@ describe('the Layout tab', () => {
         }),
       ),
     );
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const name = must(view.container.querySelector<HTMLInputElement>('input[placeholder="mine"]'), 'the name box');
     await type(name, 'My Layout');
@@ -483,7 +483,7 @@ describe('the Layout tab', () => {
 
   test('another writer’s change is read at once', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     script.held = compactRead();
     await interact(() => script.push());
@@ -496,7 +496,7 @@ describe('the Layout tab', () => {
   test('the page is device-first: no switch, one set of rows, this device named as where a change is saved', async () => {
     const script = scriptedLayouts();
     const device = fakeDevice();
-    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={device} />);
     await settle();
     // There is no "where a change is saved" switch any more: a change is saved on this device.
     expect(view.container.querySelector('[role="radiogroup"][aria-label="Where a change is saved"]')).toBeNull();
@@ -526,7 +526,7 @@ describe('the Layout tab', () => {
         panels: { 'ferret.side': ['a', 'b'] },
       },
     });
-    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={device} />);
     await settle();
     expect(script.calls).toEqual([]);
     await interact(() => press(view.container, 'Use on all my devices').click());
@@ -540,7 +540,7 @@ describe('the Layout tab', () => {
 
   test('a device with nothing of its own has nothing to share, and nothing to follow again', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} device={fakeDevice()} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={fakeDevice()} />);
     await settle();
     expect(press(view.container, 'Use on all my devices').disabled).toBe(true);
     expect(press(view.container, 'Follow again').disabled).toBe(true);
@@ -551,7 +551,7 @@ describe('the Layout tab', () => {
   test('a device that already differs says so, follows again on request, and still reaches the machine’s own rows', async () => {
     const script = scriptedLayouts();
     const device = fakeDevice({ inForce: COMPACT_LAYOUT, overrides: { density: 'compact' } });
-    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={device} />);
     await settle();
     expect(group(view.container, 'Density').querySelector<HTMLInputElement>('input:checked')?.value).toBe('compact');
     expect(view.container.querySelector('[data-layout-caption]')?.textContent).toBe(
@@ -568,7 +568,7 @@ describe('the Layout tab', () => {
 
   test('outside a shell there is no device, so the page is the machine’s layout alone', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     expect(view.container.querySelector('[data-layout-scope]')).toBeNull();
     expect(view.container.textContent).not.toContain('Use on all my devices');
@@ -577,7 +577,7 @@ describe('the Layout tab', () => {
 
   test('the keys are grouped, and every choice says in plain text what the chosen word does', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const heads = [...view.container.querySelectorAll('[data-setting-group] > h3')].map(head => head.textContent);
     expect(heads).toEqual(['In use', 'Navigation', 'The page', 'On a phone', 'Saved layouts']);
@@ -590,7 +590,7 @@ describe('the Layout tab', () => {
 
   test('each navigation chip carries a name, Earlier, Later and an eye; the chip itself is the drag handle', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const chip = must(
       list(view.container, 'nav.items').querySelector<HTMLElement>('[data-chip-key="board"]'),
@@ -609,7 +609,7 @@ describe('the Layout tab', () => {
 
   test('a pointer drag of the whole chip drops it in the new place, and saves once', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} />);
+    const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const nav = list(view.container, 'nav.items');
     const chip = must(nav.querySelector<HTMLElement>('[data-chip-key="ferrets"]'), 'the Ferrets chip');
@@ -645,7 +645,7 @@ describe('the Layout tab', () => {
 
   test('moving chips writes no browser storage', async () => {
     const script = scriptedLayouts();
-    const view = await mount(<LayoutSettings client={script.client} device={fakeDevice()} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={fakeDevice()} />);
     await settle();
     const before = [localStorage.length, sessionStorage.length];
     await interact(() => press(list(view.container, 'nav.items'), 'Hide Board').click());
@@ -662,7 +662,7 @@ describe('the Layout tab', () => {
         issues: [{ at: 'panels.ferret.side', message: '"sitrep" is not a panel of ferret.side' }],
       },
     });
-    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    const view = await mount(<LayoutSettings connection={script.connection} device={device} />);
     await settle();
     expect(view.container.textContent).toContain(
       'The layout "default" cannot be used here: "sitrep" is not a panel of ferret.side.',

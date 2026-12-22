@@ -135,7 +135,7 @@ describe('the job mount', () => {
     should((await half.call('POST', ATTACH, { jobId: job.id, pid: 2_000_000_000 })).status).equal(400);
     should((await half.call('GET', ATTACH)).status).equal(200);
     should(jsonBody(await half.call('POST', `${ATTACH}/detach`, { jobId: job.id }))).deepEqual({ detached: 0 });
-    should(jsonBody(await half.call('POST', `${ATTACH}/detach`))).deepEqual({ detached: 0 });
+    should(jsonBody(await half.call('POST', `${ATTACH}/detach`, {}))).deepEqual({ detached: 0 });
     should((await half.call('DELETE', `${ATTACH}/%E0%A4%A`)).status).equal(400);
     should((await half.call('DELETE', `${ATTACH}/nothing-here`)).status).be.within(200, 404);
   });
@@ -162,7 +162,7 @@ describe('the job attachment routes', () => {
     await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: 8, claudeTaskId: 't1' }) });
     const gone = await answer(routes[`DELETE ${AT}/:attachmentId`], { params: { ferretId: 's1', attachmentId: 'a1' } });
     const one = await answer(routes[`POST ${AT}/detach`], { body: JSON.stringify({ jobId: 'say' }) });
-    await answer(routes[`POST ${AT}/detach`]);
+    await answer(routes[`POST ${AT}/detach`], { body: JSON.stringify({}) });
 
     should(listed).deepEqual({ status: 200, body: { attachments: [] } });
     should(plain).deepEqual({ status: 200, body: { id: 'a1' } });

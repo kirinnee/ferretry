@@ -13,21 +13,11 @@ import { durianAsIs } from './fy-render-parse.ts';
  */
 
 /** The fence words held, and the host block each is renamed to. */
-const HELD: Readonly<Record<string, string>> = { chart: 'fy-chart-held', codewalk: 'fy-codewalk-held' };
-
-/**
- * A part held ONLY UNTIL ITS ENGINE HAS ARRIVED (r12 H8 fix): the 2D animation's scene compiler is a lazy chunk
- * (`animation-engine.ts`), and the parser cannot compile a scene it does not have. Until then the fence is shown as the code
- * it is; once the engine is here a message is read again and the animation draws.
- */
-const AWAITING: Readonly<Record<string, string>> = { animation: 'fy-animation-awaiting' };
-
-/**
- * INTERIM (r12 H11a): whether an animation is drawn at all. It is not: an `animation` fence is shown as the code it is, the
- * same as a chart, until the parser runs off the main thread (r12 H11). The engine's door (`animation-engine.ts`) stays as
- * it is, so the change that turns drawing back on flips this one value; until then nothing fetches the engine's chunk.
- */
-export const ANIMATION_DRAWS = false;
+const HELD: Readonly<Record<string, string>> = {
+  chart: 'fy-chart-held',
+  codewalk: 'fy-codewalk-held',
+  animation: 'fy-animation-awaiting',
+};
 
 /**
  * A `:::tabs` OR `:::accordion` CONTAINER IS HELD AS CODE TOO (r12 H11a), and is not a fence word: Durian reads it from its
@@ -101,38 +91,17 @@ function holdContainers(lines: string[]): boolean {
 /** Every held fence word and the host block it is renamed to, for the renderer half to draw as code (a container is shown as Markdown source). */
 export const HELD_BLOCKS: readonly (readonly [string, string])[] = [
   ...Object.entries(HELD),
-  ...Object.entries(AWAITING),
   ...Object.values(CONTAINERS_HELD).map(name => ['md', name] as const),
 ];
-
-/** The host block a fence word is renamed to, when it is one held. */
-const heldNameOf = (word: string | undefined, awaiting: boolean): string | undefined => {
-  if (word === undefined) return undefined;
-  if (Object.hasOwn(HELD, word)) return HELD[word];
-  return awaiting && Object.hasOwn(AWAITING, word) ? AWAITING[word] : undefined;
-};
-
-/** Whether `text` has a fence Durian reads as an animation (the same line scan as {@link holdFences}). */
-export function holdsAnimation(text: string): boolean {
-  if (!text.includes('animation')) return false;
-  const lines = linesOf(text);
-  return durianFences(lines).some(({ open }) => DURIAN_FENCE.exec(lines[open] ?? '')?.[3] === 'animation');
-}
 
 /**
  * `text` with every fence Durian reads as a held part renamed to its host block; `text` itself when it holds none. It reads
  * the fences the way Durian does (its own pattern and its own line scan), so it holds exactly the ones Durian would
- * evaluate, whatever CommonMark makes of them. Line numbers do not move. `awaitingAnimation`: the animation engine has not
- * arrived, so an animation fence is held too.
+ * evaluate, whatever CommonMark makes of them. Line numbers do not move.
  */
-export function holdFences(text: string, awaitingAnimation = false): string {
+export function holdFences(text: string): string {
   // `:::` alone is the container test: Durian allows spaces between it and the name, so the name is not part of the test.
-  if (
-    !text.includes('chart') &&
-    !text.includes('codewalk') &&
-    !text.includes(':::') &&
-    !(awaitingAnimation && text.includes('animation'))
-  )
+  if (!text.includes('chart') && !text.includes('codewalk') && !text.includes(':::') && !text.includes('animation'))
     return text;
   const lines = [...linesOf(text)];
   // Containers first: what one holds is then inside one longer fence, which the scan below reads past, so a chart inside
@@ -140,7 +109,8 @@ export function holdFences(text: string, awaitingAnimation = false): string {
   let held = holdContainers(lines);
   for (const { open } of durianFences(lines)) {
     const parts = DURIAN_FENCE.exec(lines[open] ?? '');
-    const name = heldNameOf(parts?.[3], awaitingAnimation);
+    const word = parts?.[3];
+    const name = word !== undefined && Object.hasOwn(HELD, word) ? HELD[word] : undefined;
     if (parts === null || name === undefined) continue;
     const before = parts[0].length - (parts[3]?.length ?? 0) - (parts[4]?.length ?? 0);
     lines[open] = `${parts[0].slice(0, before)}${name}${parts[4] ?? ''}`;
@@ -161,7 +131,7 @@ export interface HeldFenceData {
  */
 export function heldFenceParseBlocks(heldText: string): readonly BlockDef<HeldFenceData>[] {
   const lines = linesOf(heldText);
-  const asHeld = [...Object.values(HELD), ...Object.values(AWAITING)].map(
+  const asHeld = Object.values(HELD).map(
     (name): BlockDef<HeldFenceData> => ({
       name,
       parse: input => ({ body: input.body, generated: durianAsIs(lines[input.line - 1], input.body, input.attrs) }),

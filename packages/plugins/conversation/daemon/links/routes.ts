@@ -9,8 +9,6 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import {
-  ForeignHistoryListSchema,
-  HistoryQuerySchema,
   type KeepRequest,
   KeepRequestSchema,
   KeepResultSchema,
@@ -26,7 +24,6 @@ import type { LinkService } from './lib/service.ts';
 type Call = Parameters<RouteHandler>[0];
 
 const QUERY_KEYS = ['source', 'harness', 'q', 'since', 'limit', 'cursor'] as const;
-const HISTORY_KEYS = ['harness', 'q', 'limit', 'cursor'] as const;
 
 /** The query string's named keys, left out when empty. */
 const rawQuery = (call: Call, keys: readonly string[]): Record<string, string> => {
@@ -68,7 +65,7 @@ const paged = async <T>(read: () => Promise<T>): Promise<T> => {
  * and the first words of every conversation) and a keep creates ferrets that can launch an agent. No answer carries a whole
  * transcript or a file path. All `noStore`: a listing is a statement about now.
  */
-export function linkRoutes(links: Pick<LinkService, 'list' | 'preview' | 'keep' | 'history' | 'historyEntry'>) {
+export function linkRoutes(links: Pick<LinkService, 'list' | 'preview' | 'keep'>) {
   const param = (call: Call, name: string): string => {
     const decoded = decodeParameter(call.params.get(name) ?? '');
     if (decoded === undefined || decoded === '')
@@ -100,28 +97,6 @@ export function linkRoutes(links: Pick<LinkService, 'list' | 'preview' | 'keep' 
     'POST /v1/links/conversations/keep': (async call => {
       const request: KeepRequest = await parseBody(call.request, KeepRequestSchema);
       return jsonResponse(KeepResultSchema.parse(await links.keep(request)));
-    }) satisfies RouteHandler,
-
-    /** Read-only foreign history: a separate namespace, so no screen offers resume or send against it. */
-    'GET /v1/links/history': (async call => {
-      const query = HistoryQuerySchema.safeParse(rawQuery(call, HISTORY_KEYS));
-      if (!query.success)
-        throw new ApiError(
-          400,
-          'the history search must use a harness, a q of at most 200 characters, a positive limit of at most 200 and a cursor from the page before',
-          'invalid_query',
-        );
-      return conditional(
-        jsonResponse(ForeignHistoryListSchema.parse(await paged(() => links.history(query.data)))),
-        call,
-      );
-    }) satisfies RouteHandler,
-
-    'GET /v1/links/history/:entryId': (async call => {
-      const entry = await links.historyEntry(param(call, 'entryId'));
-      if (entry === undefined)
-        throw new ApiError(404, 'the conversation is unavailable or could not be read', 'not-found');
-      return jsonResponse(entry);
     }) satisfies RouteHandler,
   } as const;
 }

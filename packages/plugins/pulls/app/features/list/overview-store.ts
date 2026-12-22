@@ -12,7 +12,8 @@
  * watcher look at quiet repositories more often.
  */
 import { PullsChanged, type WatchOverview } from '../../../contract/index.ts';
-import { type ListClient, type ProjectFacts, readOverview, readProjects } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
+import { type ProjectFacts, readOverview, readProjects } from './read-overview.ts';
 
 /** Under E2's `viewedWithinMs` (150 s), so one active screen keeps the watch at its 60-second pace. */
 export const REFRESH_MS = 60_000;
@@ -48,7 +49,7 @@ export class OverviewStore {
   #stop: (() => void) | undefined;
   #read: (() => void) | undefined;
 
-  constructor(private readonly client: ListClient) {}
+  constructor(private readonly client: PullsClient) {}
 
   /** The reading as it stands; the same object until it changes. */
   readonly snapshot = (): Reading => this.#reading;
@@ -134,7 +135,7 @@ export class OverviewStore {
 const STORES = new WeakMap<object, OverviewStore>();
 
 /** The store of one daemon's client, made once. */
-export const overviewStoreOf = (client: ListClient): OverviewStore => {
+export const overviewStoreOf = (client: PullsClient): OverviewStore => {
   const known = STORES.get(client);
   if (known !== undefined) return known;
   const made = new OverviewStore(client);

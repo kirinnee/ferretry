@@ -89,8 +89,6 @@ export type TidyClosed = z.infer<typeof TidyClosedSchema>;
 
 // ─── scratch (`GET`/`POST /v1/gc`) ────────────────────────────────────────────────────────────────────────────────
 
-export const SCRATCH_PATH = '/v1/gc' as const;
-
 export const ScratchEntrySchema = z.object({
   name: z.string().min(1),
   bytes: NonNegativeIntegerSchema,

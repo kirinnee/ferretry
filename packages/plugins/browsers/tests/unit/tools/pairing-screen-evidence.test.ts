@@ -3,7 +3,7 @@ import { APP_EVAL_REFUSAL, PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-
 import should from 'should';
 import type { BrowserTools } from '../../../daemon/tools/service.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
-import type { BrowserToolCall } from '../../../daemon/tools/wire.ts';
+import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
 import { APP_ORIGIN, FAKE_CODE, pairingWorld, START } from '../../support/pairing-world.ts';
 import { cleanNavigation, type Tabs } from '../../support/tabs.ts';
 

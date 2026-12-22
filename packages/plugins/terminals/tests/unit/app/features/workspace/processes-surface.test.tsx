@@ -1,7 +1,7 @@
 import { DaemonCallError } from '@ferretry/app';
 import { daemonConnection, daemonSessionScope } from '../../../../../app/shell.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { SessionProcess, SessionProcessOutput } from '../../../../../app/lib/protocol/session-processes.ts';
+import type { SessionProcess, SessionProcessOutput } from '../../../../../contract/index.ts';
 import {
   ProcessesSurface,
   type ProcessesSurfaceProps,

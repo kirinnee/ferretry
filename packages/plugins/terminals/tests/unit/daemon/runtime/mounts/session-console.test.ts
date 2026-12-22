@@ -1,16 +1,14 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { SessionConsoleInputResultSchema } from '../../../../../daemon/lib/protocol/session-processes.ts';
-import {
-  consoleInputHandler,
-  type SessionConsoleSubsystem,
-} from '../../../../../daemon/lib/runtime/mounts/session-console-input.ts';
+import { SessionConsoleInputResultSchema } from '../../../../../contract/index.ts';
+import type { SessionConsoleSubsystem } from '../../../../../daemon/lib/runtime/mounts/session-console-input.ts';
 import { SessionAttachError, type SessionAttachFailure } from '../../../../../daemon/lib/session/attach/index.ts';
 import { TERMINAL_INPUT_CHUNK_BYTES } from '../../../../../daemon/lib/terminal/runtime-policy.ts';
 import {
   ATTACH_PANE,
   answer,
   type ConsoleTmux,
+  consoleInputHandler,
   consoleSubsystem,
   consoleTmux,
   ferretDirectory,
@@ -93,7 +91,7 @@ describe('the ferret Console input route', () => {
     const missing = await typing(pane, 'x', 's1', '{}');
 
     // Assert
-    should([badId.status, badId.code]).deepEqual([400, 'invalid_session_id']);
+    should([badId.status, badId.code]).deepEqual([400, 'invalid_ferret_id']);
     should([empty.status, missing.status]).deepEqual([400, 400]);
   });
 

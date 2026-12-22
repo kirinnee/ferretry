@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { PullFilesView, CommittedMarkdown } from '../../../app/features/diff/index.ts';
 import { RenderedDiff } from '../../../app/features/diff/rendered-diff.tsx';
-import type { PullsClient } from '../../../app/features/diff/use-pull-files.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import type { PullContentAnswer, PullFile } from '../../../contract/index.ts';
 
 const REPO = { provider: 'github', owner: 'octo', name: 'widgets' } as const;

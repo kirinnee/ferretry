@@ -3,14 +3,14 @@ import { PERSON_ORIGIN } from '../../../contract/index.ts';
  * Parity rows J-0001, J-0260 (docs/design/rebuild-parity.tsv): the turn watch, mounted in Ferrets (U4); J-0240: the live
  * readout and the transcript signal on `GET /v1/events`, mounted in Ferrets (U5).
  *
- * Parity rows J-0002, J-0015, J-0057, J-0069, J-0084, J-0107, J-0239, J-0245, J-0247, J-0259: the auto-resume job, the
- * agenda's turn hook, pack starts, the handover reconcile loop, the event stream's idle proof and the document read.
+ * Parity rows J-0002, J-0015, J-0057, J-0084, J-0239, J-0259: the auto-resume job, the
+ * agenda's turn hook, pack starts, the event stream's idle proof and the document read.
  */
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
-import { queryFrom, type SocketDownstream, type StatePort } from '@ferretry/kernel/contract';
-import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { queryFrom, type SocketDownstream } from '@ferretry/kernel/contract';
+import type { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { state } from '@ferretry/kernel/host';
 import {
   deviceStanding,
@@ -37,7 +37,6 @@ import {
   type FerretChangedPayload,
   FerretHistoryFiles,
   FerretIndexFile,
-  HandoverFiles,
   type PackId,
   FerretStateFile,
   FerretsPort,
@@ -53,18 +52,13 @@ import {
 } from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import ferrets, { TURN_WATCH_JOB } from '../../../daemon/index.ts';
-import { FileHandoverReceiptStore } from '../../../daemon/adapters/moves/handover/file-handover-receipt-store.ts';
 import { fleetEventsAccept, HistoryEventSource } from '../../../daemon/modules/fleet-events.ts';
 import { AUTO_RESUME_JOB } from '../../../daemon/modules/auto-resume.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../daemon/modules/interrupted-launches.ts';
 import { MONITOR_TICK_JOB } from '../../../daemon/modules/monitor.ts';
-import { type SessionHandoverNeeds, sessionHandoverModule } from '../../../daemon/modules/session-handover.ts';
-import type { SessionDirectorySubsystem } from '../../../daemon/lib/session/directory/subsystem.ts';
 import { createSessionEvent, encodeSessionEvent } from '../../../daemon/lib/storage/journal.ts';
 import type { SessionId } from '../../../daemon/lib/session-id.ts';
-import { sessionHandoverNeedsForTest } from '../daemon/modules/session-handover/fixture.ts';
 import { fakeLogins, fakePacks, fakeRuntimeStartAnswer, host as ferretsHost } from '../daemon/ferrets/route-fixture.ts';
-import { handoverReceiptFor } from '../../support/daemon/parity-fj-docs.ts';
 import { memoryStorage, sessionConfig, sessionState } from '../../support/daemon/storage.ts';
 import { generatedFleet, restartWithCacheLost, sessionIdAt } from '../../support/daemon/index-rebuild-world.ts';
 import { INDEX_REBUILD_JOB } from '../../../daemon/modules/index-rebuild.ts';
@@ -769,110 +763,6 @@ describe('pack starts (J-0057 J-0084)', () => {
     expect(await port.systemCallsign?.('pack')).toBe('pack-000002');
     expect(JSON.parse(h.state('ferrets').files.get('system-callsigns.json') ?? '{}')).toEqual({ format: 1, pack: 2 });
     await h.stop();
-  });
-});
-
-describe('the handover reconcile loop (J-0069 J-0107 J-0245 J-0247)', () => {
-  const FOLLOW_MS = 15_000;
-  const BACKSTOP_MS = 15 * 60_000;
-  const settleLoop = async () => {
-    for (let turn = 0; turn < 20; turn += 1) await turnOfTheLoop();
-  };
-  const counting = (port: StatePort, calls: { list: number; read: number }): StatePort =>
-    new Proxy(port, {
-      get: (target, property) => {
-        const value = Reflect.get(target, property) as unknown;
-        if (typeof value !== 'function') return value;
-        if (property === 'list' || property === 'read')
-          return (...args: unknown[]) => {
-            calls[property] += 1;
-            return (value as (...a: unknown[]) => unknown).apply(target, args);
-          };
-        return (value as (...a: unknown[]) => unknown).bind(target);
-      },
-    });
-  const world = async (open: readonly string[], needs: Partial<SessionHandoverNeeds> = {}) => {
-    const folder = new MemoryStateFolder();
-    const real = folder.port([HandoverFiles]);
-    for (const source of open) await new FileHandoverReceiptStore(real).write(handoverReceiptFor(source, 'req-1'));
-    const calls = { list: 0, read: 0 };
-    const armed: { intervalMs: number; tick: () => void; cancelled: number }[] = [];
-    const releases: Array<() => void | Promise<void>> = [];
-    const built = sessionHandoverModule.build(
-      sessionHandoverNeedsForTest({
-        state: counting(real, calls),
-        ...needs,
-        every: (intervalMs, tick) => {
-          const timer = { intervalMs, tick, cancelled: 0 };
-          armed.push(timer);
-          return () => {
-            timer.cancelled += 1;
-          };
-        },
-      }),
-      undefined,
-      { onRelease: (_label, release) => void releases.push(release) },
-    );
-    return { folder, calls, armed, releases, built };
-  };
-
-  test('J-0069 the daemon declares ferrets.handover-reconcile: running it arms the loop on the kernel clock, and stopping the daemon cancels the timer', async () => {
-    const { h } = await host();
-    expect(h.jobIds()).toContain('ferrets.handover-reconcile');
-    const before = h.clock.pending();
-    await h.runJob('ferrets.handover-reconcile');
-    await settleLoop();
-    expect(h.clock.pending()).toBe(before + 1);
-    await h.stop();
-    expect(h.clock.pending()).toBe(before);
-  });
-
-  test('J-0107 J-0247 while a handover is open the loop ticks every 15 s and each tick advances every open receipt; the tick is dropped once none is open', async () => {
-    // The source session cannot be read at boot (the directory rejects), so the boot pass advances nothing: both
-    // receipts stay "requested". The directory then answers "this session is gone", and ONLY the follow tick can
-    // move the receipts: each is settled `failed` / `source_lost`.
-    const directory: { answer: 'unreadable' | 'gone' } = { answer: 'unreadable' };
-    const sessions = {
-      get: async () => {
-        if (directory.answer === 'unreadable') throw new Error('the session directory is closed');
-        return undefined;
-      },
-    } as unknown as SessionDirectorySubsystem;
-    const { folder, calls, armed, built } = await world(['source-1', 'source-2'], { sessions });
-    const receipts = new FileHandoverReceiptStore(folder.port([HandoverFiles]));
-    built.jobs.arm();
-    await settleLoop();
-    expect(armed.map(timer => timer.intervalMs).sort((a, b) => a - b)).toEqual([FOLLOW_MS, BACKSTOP_MS]);
-    const follow = armed.find(timer => timer.intervalMs === FOLLOW_MS);
-    if (follow === undefined) throw new Error('the follow tick is armed');
-    const bootLists = calls.list;
-    expect((await receipts.read('source-1'))?.phase).toBe('requested');
-    expect((await receipts.read('source-2'))?.phase).toBe('requested');
-
-    directory.answer = 'gone';
-    follow.tick();
-    await settleLoop();
-    expect(calls.list).toBe(bootLists);
-    for (const source of ['source-1', 'source-2']) {
-      const receipt = await receipts.read(source);
-      expect(receipt).toMatchObject({ phase: 'failed', refusal: { failure: 'source_lost' } });
-      expect(receipt?.phaseHistory.at(-1)?.phase).toBe('failed');
-    }
-    expect(follow.cancelled).toBe(1);
-  });
-
-  test('J-0245 a slow 15 min backstop forgets what is remembered and reads every receipt again, for a document that changed behind the daemon', async () => {
-    const { folder, calls, armed, built } = await world([]);
-    built.jobs.arm();
-    await settleLoop();
-    expect(armed.map(timer => timer.intervalMs)).toEqual([BACKSTOP_MS]);
-    const listsAfterBoot = calls.list;
-
-    await new FileHandoverReceiptStore(folder.port([HandoverFiles])).write(handoverReceiptFor('source-2', 'req-2'));
-    armed[0]?.tick();
-    await settleLoop();
-    expect(calls.list).toBe(listsAfterBoot + 1);
-    expect(armed.map(timer => timer.intervalMs).sort((a, b) => a - b)).toEqual([FOLLOW_MS, BACKSTOP_MS]);
   });
 });
 

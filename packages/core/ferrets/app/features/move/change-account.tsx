@@ -2,19 +2,19 @@
  * Change model or account: the move of a ferret onto another account or model of ITS OWN CLI, guarded by the
  * daemon's in-operation preflight. There is deliberately no browser-side classifier or force path here: the move
  * route inspects immediately before it writes and refuses every destructive or unknown in-flight item without
- * changing the ferret. (Moving onto the other CLI is the sibling page, `convert-harness.tsx`.)
+ * changing the ferret.
  *
  * The runtime field is the slot `ferrets.move-account`; this form owns the typed wrapper, the model box and the
  * request identity of the move.
  */
 
 import { Spinner } from '@ferretry/app/ui';
-import { AlertOctagon, AlertTriangle, ArrowRight, MessageSquare, RefreshCw, ShieldAlert } from 'lucide-react';
+import { AlertOctagon, AlertTriangle, ArrowRight, RefreshCw, ShieldAlert } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ConvertibleSummary } from './conversion-model.ts';
 import {
-  type AskToStopJobsResult,
   type ChosenFerretAccount,
+  type ConvertibleHarness,
+  isConvertibleHarness,
   type FerretSummary,
   harnessProductName,
   type InflightItem,
@@ -36,19 +36,6 @@ import {
 
 /** Performs the move. The page hands the real one (by route key); a test hands a scripted one. */
 export type MoveFerret = (target: MoveTarget, requestId: string) => Promise<FerretSummary>;
-export type AskToStopJobs = () => Promise<AskToStopJobsResult>;
-
-/** Where asking the agent to stop its background jobs has got to. */
-type JobsAsk =
-  | { readonly state: 'idle' }
-  | { readonly state: 'asking' }
-  | { readonly state: 'asked'; readonly result: AskToStopJobsResult }
-  /** The daemon looked again and none of the agent's jobs is in the way any more. */
-  | { readonly state: 'cleared' }
-  | { readonly state: 'failed'; readonly message: string };
-
-const JOBS_IDLE: JobsAsk = { state: 'idle' };
-
 /**
  * The stable identity of ONE logical move.
  *
@@ -78,17 +65,19 @@ const chosenAccountModels = (chosen: ChosenFerretAccount | null, agent: string):
     ? NO_MODELS
     : chosen.models.filter(model => model.available).map(model => model.id);
 
+export type AccountMoveSummary = FerretSummary & { readonly harness: ConvertibleHarness };
+export const isAccountMovable = (summary: FerretSummary): summary is AccountMoveSummary =>
+  isConvertibleHarness(summary.harness);
+
 export interface ChangeAccountProps {
-  readonly summary: ConvertibleSummary;
+  readonly summary: AccountMoveSummary;
   readonly slot: RenderAccountSlot;
   readonly move: MoveFerret;
-  /** Asks the agent to stop its own background jobs. */
-  readonly askToStopJobs: AskToStopJobs;
   readonly onCancel: () => void;
   readonly onMoved: (summary: FerretSummary) => void;
 }
 
-export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, onMoved }: ChangeAccountProps) {
+export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: ChangeAccountProps) {
   const headingId = useId().replace(/:/gu, '');
   const agentHelpId = useId().replace(/:/gu, '');
   const agentFieldId = `${headingId}-agent`;
@@ -102,9 +91,6 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
   const [phase, setPhase] = useState<MovePhase>('form');
   const [failure, setFailure] = useState<MoveFailure | null>(null);
   const [downgradeAcknowledged, setDowngradeAcknowledged] = useState(false);
-  // Belongs to the refusal it answered: a retried safety check starts it over, and asking about the same jobs again
-  // is answered with the message already queued rather than a second one.
-  const [jobsAsk, setJobsAsk] = useState<JobsAsk>(JOBS_IDLE);
   const submitLock = useRef(false);
   const liveIdentity = useRef(summary.id);
   liveIdentity.current = summary.id;
@@ -121,7 +107,6 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
     setFailure(null);
     setDowngradeAcknowledged(false);
     setChosenAccount(null);
-    setJobsAsk(JOBS_IDLE);
     submitLock.current = false;
     requestIdentity.current = null;
   }, [summary.id]);
@@ -140,21 +125,6 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
   );
   const terminal = summary.state === 'stopped';
   const busy = summary.state === 'working' || summary.state === 'starting';
-
-  const askAgentToStopJobs = async (): Promise<void> => {
-    if (jobsAsk.state === 'asking') return;
-    const submitted = summary.id;
-    setJobsAsk({ state: 'asking' });
-    try {
-      const result = await askToStopJobs();
-      if (liveIdentity.current === submitted) setJobsAsk({ state: 'asked', result });
-    } catch (error) {
-      if (liveIdentity.current !== submitted) return;
-      const reason = moveCallFailure(error);
-      if (reason.code === 'no_background_jobs') setJobsAsk({ state: 'cleared' });
-      else setJobsAsk({ state: 'failed', message: reason.message });
-    }
-  };
 
   const editAgent = (next: string): void => {
     setAgent(next);
@@ -198,7 +168,6 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
     requestIdentity.current = identity;
     submitLock.current = true;
     setFailure(null);
-    setJobsAsk(JOBS_IDLE);
     setPhase('submitting');
     try {
       const moved = await move(input, identity.id);
@@ -406,11 +375,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
               {failure.message}
             </pre>
             {onlyAgentJobsBlock(failure.inflight) ? (
-              <AgentJobsAsk
-                ask={jobsAsk}
-                jobs={failure.inflight?.items.filter(item => item.blocks) ?? []}
-                onAsk={() => void askAgentToStopJobs()}
-              />
+              <AgentJobs jobs={failure.inflight?.items.filter(item => item.blocks) ?? []} />
             ) : null}
             <p className="mt-3 text-ui font-semibold text-err">
               There is no force control. A refused preflight cannot start a move.
@@ -535,69 +500,18 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
   );
 }
 
-/**
- * The refusal's one remedy when everything in the way is the agent's own: ask it. One queued message — from
- * Ferretry · Move, the words naming each pid — and nothing is stopped by Ferretry. The person then runs the safety
- * check again, which stays the only way a move starts.
- */
-function AgentJobsAsk({
-  ask,
-  jobs,
-  onAsk,
-}: {
-  readonly ask: JobsAsk;
-  readonly jobs: readonly InflightItem[];
-  readonly onAsk: () => void;
-}) {
-  const asked = ask.state === 'asked' ? ask.result : null;
+function AgentJobs({ jobs }: { readonly jobs: readonly InflightItem[] }) {
   return (
-    <div className="mt-3 rounded-panel border border-border bg-surface p-panel" data-agent-jobs-ask="">
-      <p className="m-0 text-ui font-semibold text-fg">
-        {jobs.length === 1 ? 'This is a job the agent started itself' : 'These are jobs the agent started itself'}
-      </p>
-      <p className="mt-1 text-ui leading-base text-muted">
-        The agent left {jobs.length === 1 ? 'it' : 'them'} running in the background from its own shell. Ferretry can
-        send it one message asking it to stop {jobs.length === 1 ? 'it' : 'them'}, or to say why not. Ferretry stops
-        nothing itself.
-      </p>
-      <ul className="mt-2 grid gap-1">
+    <div className="mt-3 rounded-panel border border-border bg-surface-2 p-3" data-agent-jobs="">
+      <p className="m-0 text-ui font-semibold text-fg">These are jobs the agent started itself.</p>
+      <ul className="mt-2 space-y-1">
         {jobs.map(job => (
-          <li className="flex min-w-0 items-baseline gap-sm text-meta" key={`${job.pid ?? ''}:${job.detail ?? ''}`}>
+          <li className="flex min-w-0 gap-sm text-ui" key={`${job.pid ?? ''}:${job.detail ?? job.title}`}>
             {job.pid === undefined ? null : <span className="mono shrink-0 text-muted">{`pid ${job.pid}`}</span>}
             <span className="mono min-w-0 truncate text-fg">{job.detail ?? job.title}</span>
           </li>
         ))}
       </ul>
-      {asked !== null || ask.state === 'cleared' ? null : (
-        <Button
-          className="!h-auto !whitespace-normal mt-3 min-h-[44px] w-full justify-center py-2 text-center sm:w-auto"
-          data-agent-jobs-ask-button=""
-          disabled={ask.state === 'asking'}
-          onClick={onAsk}
-          type="button"
-          variant="primary"
-        >
-          {ask.state === 'asking' ? <Spinner size={15} wait /> : <MessageSquare aria-hidden="true" size={15} />}
-          {ask.state === 'asking' ? 'Asking the agent…' : 'Ask the agent to stop its background jobs'}
-        </Button>
-      )}
-      {asked !== null ? (
-        <p className="mt-2 text-ui leading-base text-fg" role="status">
-          {asked.alreadyAsked
-            ? 'The agent was already asked about these jobs — that message is still the one in its queue.'
-            : 'Asked. The message is in the agent’s queue, and it reads it as soon as it is free.'}{' '}
-          Once it has stopped them, press <span className="font-semibold">Retry safety check</span>.
-        </p>
-      ) : ask.state === 'cleared' ? (
-        <p className="mt-2 text-ui leading-base text-fg" role="status">
-          None of them is running any more, so nothing was sent. Press{' '}
-          <span className="font-semibold">Retry safety check</span>.
-        </p>
-      ) : ask.state === 'failed' ? (
-        <p className="mt-2 break-words text-ui leading-base text-err" role="alert">
-          Couldn’t ask the agent: {ask.message}
-        </p>
-      ) : null}
     </div>
   );
 }

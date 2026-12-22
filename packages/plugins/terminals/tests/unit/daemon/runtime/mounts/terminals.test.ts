@@ -24,7 +24,7 @@ import { type Caller, FERRET, jsonBody, type MountHalf, mountHalf } from './supp
 
 const BASE = `/v1/ferrets/${FERRET}/terminals`;
 
-const post = async (half: MountHalf, path: string, body?: unknown, as: Caller = 'owner') =>
+const post = async (half: MountHalf, path: string, body: unknown = {}, as: Caller = 'owner') =>
   await half.call('POST', path, body, as);
 const get = async (half: MountHalf, path: string, as: Caller = 'owner') => await half.call('GET', path, undefined, as);
 
@@ -38,7 +38,7 @@ async function withTerminal(half?: MountHalf): Promise<{ readonly half: MountHal
 
 describe('the terminal mount', () => {
   describe('opening a terminal', () => {
-    it('should open one with a default title and size when the body is empty', async () => {
+    it('should open one with a default title and size when the body is {}', async () => {
       // A PWA button sends no body at all: every field is optional, so that means "you choose".
       // Arrange / Act
       const { terminal } = await withTerminal();
@@ -212,18 +212,6 @@ describe('the terminal mount', () => {
       should(view.limits.global).equal(24);
     });
 
-    it('should read one terminal back by id', async () => {
-      // Arrange
-      const { half, terminal } = await withTerminal();
-
-      // Act
-      const detail = await get(half, `${BASE}/${terminal.id}`);
-
-      // Assert
-      should(detail.status).equal(200);
-      should(TerminalViewSchema.parse(jsonBody(detail)).id).equal(terminal.id);
-    });
-
     it('should report a session it cannot resolve as not found', async () => {
       // Arrange
       const half = await mountHalf();
@@ -243,11 +231,11 @@ describe('the terminal mount', () => {
       const half = await mountHalf();
 
       // Act
-      const detail = await get(half, `${BASE}/zzz`);
+      const closed = await half.call('DELETE', `${BASE}/zzz`);
 
       // Assert
-      should(detail.status).equal(400);
-      should(jsonBody(detail)).have.property('code', 'bad_request');
+      should(closed.status).equal(400);
+      should(jsonBody(closed)).have.property('code', 'bad_request');
     });
 
     it('should refuse a path parameter that decodes to nothing usable', async () => {
@@ -259,7 +247,7 @@ describe('the terminal mount', () => {
 
       // Assert
       should(listed.status).equal(400);
-      should(jsonBody(listed)).have.property('code', 'invalid_session_id');
+      should(jsonBody(listed)).have.property('code', 'invalid_ferret_id');
     });
   });
 

@@ -14,7 +14,7 @@ export const ThemeIdSchema = z.string().max(40).regex(ID);
 export type ThemeId = z.infer<typeof ThemeIdSchema>;
 
 /** Where the nav sits. */
-export const NavSideSchema = z.enum(['left', 'right', 'top', 'bottom']);
+export const NavSideSchema = z.enum(['left', 'bottom']);
 export type NavSide = z.infer<typeof NavSideSchema>;
 
 /**
@@ -28,10 +28,9 @@ export const ViewNameSchema = z
 
 /**
  * How the places are drawn. `dock` (the default, r11 S1) is a row of icons, or icon + word cells, at the FOOT of the side bar;
- * `list` is the list at the top of the side bar; `rail` is that list on a side bar that starts as a slim strip. `bar` is a word
- * older layouts carry for the old top bar: it draws as `dock`.
+ * `list` is the list at the top of the side bar; `rail` is that list on a side bar that starts as a slim strip.
  */
-const NavStyleSchema = z.enum(['rail', 'bar', 'list', 'dock']);
+const NavStyleSchema = z.enum(['rail', 'list', 'dock']);
 /** What a docked place shows: its icon alone (the name is its tooltip and accessible name) or its icon and its word. */
 export const NavLabelsSchema = z.enum(['icons', 'words']);
 const NavFields = {
@@ -102,55 +101,6 @@ export type Layout = z.infer<typeof LayoutSchema>;
  * app's to resolve to the default look, and the saved item is left untouched.
  */
 const PackIdSchema = z.string().regex(/^[a-z][a-z0-9-]{1,31}$/u);
-
-/**
- * OLD IDS A SAVED THEME MAY STILL CARRY, and the pack id each one reads as. DATA ONLY: the app reads this table on every
- * read of a stored preference (React) and before first paint (the generator writes it into `theme-ids.js`), and maps on
- * READ only, so a stored record stays exactly as it was written. A kept id is not a key here, and the table never grows.
- */
-export const REMOVED_PALETTE_IDS = {
-  blueprint: 'mission',
-  broadsheet: 'vintage',
-  wayfinding: 'geist',
-  phosphor: 'hacker',
-  ledger: 'hacker',
-  ma: 'vaporwave',
-  retrofuture: 'vintage',
-  cyberpunk: 'vaporwave',
-} as const;
-
-/** A removed STYLE id: the style it reads as and, when it brought colours with it, the palette (which wins over a stored one). */
-export const REMOVED_STYLE_IDS = {
-  aqua: { style: 'lucid' },
-  contrast: { style: 'studio', palette: 'contrast' },
-} as const;
-
-/** The pre-split "family" ids a stored record may carry instead of a style and palette: each is a palette id (renamed through the table above). */
-export const THEME_FAMILY_IDS = [
-  'studio',
-  'mission',
-  'neo',
-  'geist',
-  'contrast',
-  'phosphor',
-  'blueprint',
-  'broadsheet',
-  'wayfinding',
-  'ledger',
-  'ma',
-] as const;
-
-/** The style a family read as: keyed by the palette the family reads as (the first style whose default palette it was). */
-export const FAMILY_STYLE_OF_PALETTE = {
-  studio: 'studio',
-  mission: 'mission',
-  neo: 'neo',
-  geist: 'geist',
-  contrast: 'studio',
-  hacker: 'pixel',
-  vintage: 'antiposh',
-  vaporwave: 'genz',
-} as const;
 
 export const COLOUR_TOKENS = [
   'bg',
@@ -238,12 +188,11 @@ export const TokensSchema = z.strictObject(
 
 /**
  * `themes/<name>.yaml`: optionally a style and a palette (pack ids; see `PackIdSchema`), plus colour, type and spacing
- * tokens laid over them, light and dark apart. A top-level key this schema does not name is IGNORED, not refused, so a saved
- * file that still carries one (the old `base`) keeps loading; nothing is rewritten. The token names and value grammar stay
- * STRICT: this contract owns them, and both daemon and app refuse names the stylesheet does not read and values that could
+ * tokens laid over them, light and dark apart. Top-level keys, token names and values are STRICT: this contract owns them,
+ * and both daemon and app refuse names the stylesheet does not read and values that could
  * close a declaration, load a resource, or smuggle an expression.
  */
-const ThemeObjectSchema = z.object({
+export const ThemeSchema = z.strictObject({
   id: ThemeIdSchema,
   label: z.string().min(1).max(60),
   style: PackIdSchema.optional(),
@@ -251,33 +200,11 @@ const ThemeObjectSchema = z.object({
   light: TokensSchema.default({}),
   dark: TokensSchema.default({}),
 });
-export type Theme = z.infer<typeof ThemeObjectSchema>;
+export type Theme = z.infer<typeof ThemeSchema>;
 
 /**
- * An OLD style or palette id an item still carries reads as the id it became (the tables above), so a saved item keeps its
- * look; a style that brought a palette (`contrast`) gives it when the item names none. Read mapping only: nothing is rewritten.
- */
-export const ThemeSchema = z.preprocess(value => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
-  const item = value as Record<string, unknown>;
-  const removedStyle =
-    typeof item.style === 'string' && Object.hasOwn(REMOVED_STYLE_IDS, item.style)
-      ? (REMOVED_STYLE_IDS[item.style as keyof typeof REMOVED_STYLE_IDS] as { style: string; palette?: string })
-      : undefined;
-  const palette =
-    typeof item.palette === 'string' && Object.hasOwn(REMOVED_PALETTE_IDS, item.palette)
-      ? REMOVED_PALETTE_IDS[item.palette as keyof typeof REMOVED_PALETTE_IDS]
-      : (item.palette ?? removedStyle?.palette);
-  return {
-    ...item,
-    ...(removedStyle === undefined ? {} : { style: removedStyle.style }),
-    ...(palette === undefined ? {} : { palette }),
-  };
-}, ThemeObjectSchema);
-
-/**
- * The keys of a layout that `config/layout.yaml` may change, field by field, so `fy layout set nav.side right` stores
- * `overrides: { nav: { side: right } }` and nothing else. Every nested object is partial.
+ * The keys of a layout that `config/layout.yaml` may change, field by field, so `fy layout set nav.side bottom` stores
+ * `overrides: { nav: { side: bottom } }` and nothing else. Every nested object is partial.
  */
 export const LayoutOverridesSchema = z.strictObject({
   nav: NavPartialSchema.optional(),
@@ -333,7 +260,7 @@ export const LayoutIssueSchema = z.strictObject({ path: z.string(), message: z.s
 export type LayoutIssue = z.infer<typeof LayoutIssueSchema>;
 
 /**
- * `PATCH /v1/layouts/current`: `fy layout set nav.side right` is one change; a path is dotted. A value for a list key
+ * `PATCH /v1/layouts/current`: `fy layout set nav.side bottom` is one change; a path is dotted. A value for a list key
  * (`nav.items`, `top`, `composer.tools`, `panels.<slot>`) is an array, or text split at commas.
  */
 export const LayoutSetRequestSchema = z.strictObject({

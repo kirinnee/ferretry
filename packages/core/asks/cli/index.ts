@@ -103,14 +103,10 @@ export default implementCli(manifest, {
             text(invocation.options.ferret) ??
             text(ctx.env?.FY_SESSION_ID);
           if (ferret === undefined) return fail('no ferret id — run inside a ferret or pass --session <id>');
-          // `--ping` is v4's spelling of `--buzz`. Help names only `--buzz` (help.test.ts), but agents' old instructions still say `--ping`.
-          // It is no declared switch, so `--ping "summary"` reads the summary as its value: that word is given back.
-          const ping = invocation.options.ping;
-          const buzzes = invocation.options.buzz === true || (ping !== undefined && ping !== false);
-          const words = typeof ping === 'string' ? [ping, ...invocation.args] : invocation.args;
+          const buzzes = invocation.options.buzz === true;
           let request: ReturnType<typeof composeNoticeRequest>;
           try {
-            request = composeNoticeRequest(words, {
+            request = composeNoticeRequest(invocation.args, {
               body: text(invocation.options.body),
               buzz: buzzes,
             });

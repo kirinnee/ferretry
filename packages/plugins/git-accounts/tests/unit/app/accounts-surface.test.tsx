@@ -166,6 +166,18 @@ describe('the accounts list', () => {
     expect(root.textContent).toContain('Confirm it’s you to see this');
   });
 
+  it('reads the project keys again too once the person has confirmed', async () => {
+    const failures: Record<string, unknown> = {
+      'GET /v1/git-accounts': Object.assign(new Error('step up'), { status: 403, code: 'grant_step_up_required' }),
+      'GET /v1/git-accounts/project-keys': new Error('locked'),
+    };
+    const { root, calls } = await open({ failures });
+    for (const route of Object.keys(failures)) delete failures[route];
+    await click(buttonNamed(root, 'Confirm it’s you to see this'));
+    await settle();
+    expect(calls.filter(call => call.route === 'GET /v1/git-accounts/project-keys')).toHaveLength(2);
+  });
+
   it('refuses a list that carries a token field rather than draw any of it', async () => {
     const { root } = await open({ accounts: [{ ...octo, accessToken: 'gho_FAKE' } as never] });
     expect(root.textContent).toContain('GitHub accounts unavailable');

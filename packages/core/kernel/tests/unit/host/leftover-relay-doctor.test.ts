@@ -1,4 +1,4 @@
-/** A leftover `relay` setting in config/daemon.json is a standing doctor line while it is there, and never says its value. */
+/** An ignored relay document never exposes its private address through the doctor or boot logs. */
 import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,6 @@ const gate = definePlugin({
   provides: { admission: AdmissionPort },
 });
 const PRIVATE = 'https://relay.private.example';
-const SAYS = 'config/daemon.json holds a relay setting 5.0 ignores; the switch is config/connections.yaml';
 
 async function doctorWith(daemonJson: string | undefined) {
   const root = await mkdtemp(`${tmpdir()}/legacy-relay-doctor-`);
@@ -55,17 +54,9 @@ async function doctorWith(daemonJson: string | undefined) {
   }
 }
 
-test('a leftover relay block is one doctor warning with the remedy, and one boot line, without its value', async () => {
+test('an ignored relay block adds no doctor or boot line and never exposes its value', async () => {
   const { lines, logged } = await doctorWith(`{"relay":{"url":"${PRIVATE}"}}`);
-  const found = lines.filter(line => line.detail.includes('daemon.json'));
-  expect(found).toHaveLength(1);
-  expect(found[0]).toMatchObject({ plugin: 'kernel', state: 'warn', detail: SAYS });
-  expect(found[0]?.fix).toContain('config/connections.yaml');
+  expect(lines.some(line => line.detail.includes('daemon.json'))).toBe(false);
   expect(JSON.stringify(lines) + logged).not.toContain(PRIVATE);
-  expect(logged).toContain('holds a relay setting 5.0 ignores');
-});
-
-test('no daemon.json, or none holding a relay, adds no doctor line', async () => {
-  for (const text of [undefined, '{"terminals":{}}'])
-    expect((await doctorWith(text)).lines.some(line => line.detail.includes('daemon.json'))).toBe(false);
+  expect(logged).not.toContain('daemon.json');
 });
