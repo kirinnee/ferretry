@@ -191,10 +191,15 @@ export async function runLadderNudge(
       act: { ...base, outcome: 'done', detail: 'Nudged once under the episode budget.' },
     };
   } catch (error) {
-    // Refused at the call because the internet went: nothing was sent, so no try is spent; restore the preceding proof (the retry delay stays).
+    // Refused at the call because the internet went: nothing was sent, so no try and no delay are spent; restore the state from before the intent.
     if (error instanceof OfflineRefusedError) {
       const { [id]: _intent, ...rest } = state.recoveryNotes ?? {};
-      state = { ...state, recoveryNotes: { ...rest, [id]: planned } };
+      const { recoveryDelays: _spent, ...undelayed } = state;
+      state = {
+        ...undelayed,
+        recoveryNotes: { ...rest, [id]: planned },
+        ...(start.recoveryDelays === undefined ? {} : { recoveryDelays: start.recoveryDelays }),
+      };
       await write(state);
       return { state };
     }
