@@ -54,6 +54,17 @@ describe('a ferret needs a tool', () => {
     expect(w.installs.files.has(ID_A)).toBe(false);
   });
 
+  test('the ask a person approves from carries the full address, hash, skill and secret names, before any Allow', async () => {
+    const w = needWorld();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    const pkg = manifest();
+    const shown = w.raised[0]?.about.join('\n') ?? '';
+    for (const words of [pkg.flake.ref, pkg.flake.lock, pkg.skill, 'AWS_SSO_START_URL', 'AWS_AWS_AWS_PROFILE'])
+      expect(shown).toContain(words);
+    expect(shown).toContain('names only');
+  });
+
   test('a tool with no secrets says so, and a repeat is whatever the agenda answered', async () => {
     const w = needWorld({ raised: { ask: 'A3', repeat: true } });
     await w.packages.put(
