@@ -440,30 +440,18 @@ describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
     console.log('CSP-MEASURE page saw', JSON.stringify(violations));
   });
 
-  it('asks the page for a draw once, and is never the reason a page stays frozen: a draw that cannot be stopped is given up on and not repeated', async () => {
-    const started = Date.now();
-    let outcome: FaviconReading | 'worker gave up';
+  it('gives up on a page that cannot answer within its limit, asks for at most one draw, and ends in a reason (never an error that stops the look)', async () => {
+    // Measured (Chrome 154): this <use> chain freezes the tab for ~40 s, and it does so BEFORE the worker's draw is asked (Chrome's
+    // own handling of the icon), so a draw has no way to be the cause; the worker's own bound is what lets the look end.
+    let outcome: FaviconReading | 'gave up';
     try {
       outcome = await readIn(context, `${origin}/svg-bomb`, 4_000, realWithin);
     } catch {
-      outcome = 'worker gave up';
+      outcome = 'gave up';
     }
-    const gaveUpAfter = Date.now() - started;
     expect(draws()).toBeLessThanOrEqual(1);
-    // The page is a tab of its own: it comes back when Chrome has finished the one draw (measured below).
-    await lastPage?.evaluate(() => 1);
-    console.log(
-      'BOMB-MEASURE',
-      JSON.stringify(outcome).slice(0, 60),
-      'gave up after',
-      gaveUpAfter,
-      'ms; page back after',
-      Date.now() - started,
-      'ms; draws',
-      draws(),
-    );
-    if (outcome !== 'worker gave up') expect(['unavailable', 'unsupported', undefined]).toContain(outcome.faviconWhy);
-  }, 120_000);
+    if (outcome !== 'gave up') expect(['unavailable', 'unsupported', undefined]).toContain(outcome.faviconWhy);
+  });
 });
 
 describe('the icon watcher’s buffer cap, against network emulation’s bare Network.enable', () => {
