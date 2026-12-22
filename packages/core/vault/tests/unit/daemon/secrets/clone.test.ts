@@ -1116,4 +1116,64 @@ describe('copying accounts with the secrets', () => {
     should(JSON.stringify(records)).not.containEql(VALUE);
     should(JSON.stringify(records)).not.containEql(ACCOUNTS_PLAINTEXT);
   });
+
+  // BLOCKER 3 of the review of #4121: a copy must not half-finish and say it failed.
+  describe('a copy that cannot file all of what it carries', () => {
+    it('checks that the secrets fit BEFORE any account is filed', async () => {
+      const filing = new FakeAccounts();
+      const { source, target, offer } = await withAccounts({ target: filing });
+      for (let at = 0; at < 256; at += 1) await target.directory.put(`HELD_${String(at)}`, VALUE);
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+
+      let failure: unknown;
+      try {
+        await target.imports.complete(offer.importId, bundle);
+      } catch (error) {
+        failure = error;
+      }
+
+      should(failure).be.instanceOf(SecretStoreError);
+      should((failure as SecretStoreError).failure).equal('full');
+      should((failure as Error).message).containEql('nothing was copied');
+      should(filing.filed).deepEqual([]);
+    });
+
+    it('answers and records exactly what was filed and what was not when the second write still fails', async () => {
+      const records: CloneAuditRecord[] = [];
+      const { source, target, offer } = await withAccounts({ audit: record => records.push(record) });
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+      Object.assign(target.directory, {
+        putMissing: async () => {
+          throw new SecretStoreError('unreadable', 'the secret store could not be written');
+        },
+      });
+      records.length = 0;
+
+      let failure: unknown;
+      try {
+        await target.imports.complete(offer.importId, bundle);
+      } catch (error) {
+        failure = error;
+      }
+
+      should(failure).be.instanceOf(SecretCloneError);
+      should((failure as SecretCloneError).refusal).equal('copy_incomplete');
+      const words = (failure as Error).message;
+      should(words).containEql('GITHUB');
+      should(words).containEql('GOOGLE');
+      should(words).containEql('API_KEY');
+      should(words).containEql('were filed');
+      should(words).containEql('were not');
+      // One record for the import, true to what happened: the accounts that are there, the secret that is not.
+      should(records.length).equal(1);
+      should(records[0]).match({
+        direction: 'import',
+        importId: offer.importId,
+        secrets: 0,
+        accounts: ['GITHUB', 'GOOGLE'],
+        secretsNotFiled: ['API_KEY'],
+        incomplete: true,
+      });
+    });
+  });
 });
