@@ -5,17 +5,20 @@
  * button), never drawn as "no accounts", because a person shown that over a list the browser could not read would
  * connect everything again.
  */
+import { useAction, useRead } from '@ferretry/app';
 import { ConfirmToSee, ExternalLink, isStepUpRefusal, Loading } from '@ferretry/app/ui';
-import { useCallback, useEffect, useState } from 'react';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { useMemo, useState } from 'react';
 import {
   GITHUB_REVOKE_URL,
   GITHUB_TOKENS_URL,
+  GitAccountEndpoints,
+  GitKeyEndpoints,
   TOKEN_DISCONNECT_WORDS,
   type GitAccount,
   type GitAccountRemoved,
   type GitProjectKeysAnswer,
 } from '../../../contract/index.ts';
-import { listAccounts, listProjectKeys, removeAccount } from '../../lib/accounts-api.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 import { ConnectPanel } from '../connect/connect-panel.tsx';
@@ -35,63 +38,37 @@ interface Removal {
 }
 
 export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps) {
-  const [accounts, setAccounts] = useState<readonly GitAccount[] | null>(null);
-  const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  const [stepUp, setStepUp] = useState(false);
-  const [reads, setReads] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [removeFailure, setRemoveFailure] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<Removal | null>(null);
-  // What the host holds for each project: a read that fails is an empty list here, never a reason to hide the accounts.
-  const [projectKeys, setProjectKeys] = useState<GitProjectKeysAnswer>(NO_PROJECT_KEYS);
-
-  useEffect(() => {
-    let current = true;
-    setLoadFailure(null);
-    setStepUp(false);
-    void listProjectKeys(client).then(
-      next => current && setProjectKeys(next),
-      () => undefined,
-    );
-    void listAccounts(client, reads > 0).then(
-      next => {
-        if (current) setAccounts(next);
-      },
-      cause => {
-        if (!current) return;
-        setStepUp(isStepUpRefusal(cause));
-        setLoadFailure(explainFailure(cause));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, reads]);
-
-  /** Re-reads after a change, so what is on screen is what the daemon holds. */
-  const reload = useCallback(() => {
-    void listProjectKeys(client).then(setProjectKeys, () => undefined);
-    void listAccounts(client).then(setAccounts, cause => setLoadFailure(explainFailure(cause)));
-  }, [client]);
-
-  const remove = useCallback(
-    async (account: GitAccount) => {
-      setBusy(true);
-      setRemoveFailure(null);
-      setRemoved(null);
-      try {
-        const result = await removeAccount(client, account.id);
-        setRemoved({ login: account.login, result });
-        setAccounts(await listAccounts(client));
-        setProjectKeys(await listProjectKeys(client).catch(() => NO_PROJECT_KEYS));
-      } catch (cause) {
-        setRemoveFailure(explainFailure(cause));
-      } finally {
-        setBusy(false);
-      }
-    },
+  const api = useMemo(
+    () => ({ accounts: endpointsClient(GitAccountEndpoints, client), keys: endpointsClient(GitKeyEndpoints, client) }),
     [client],
   );
+  const accountsRead = useRead(call => api.accounts.list(call), [api]);
+  // What the host holds for each project: a read that fails leaves the last answer (an empty list at first), never a reason to hide the accounts.
+  const keysRead = useRead(call => api.keys.projectKeys(call), [api]);
+  const accounts = accountsRead.value;
+  const projectKeys = keysRead.value ?? NO_PROJECT_KEYS;
+  const loadFailure = accountsRead.error === undefined ? null : explainFailure(accountsRead.error);
+  const stepUp = isStepUpRefusal(accountsRead.error);
+
+  /** Re-reads after a change, so what is on screen is what the daemon holds. */
+  const reload = () => {
+    void keysRead.refresh();
+    void accountsRead.refresh();
+  };
+
+  // What was left on GitHub is shown even when the read after the removal fails, so it is kept apart from the press's answer.
+  const [removed, setRemoved] = useState<Removal | null>(null);
+  const remove = useAction(async (account: GitAccount) => {
+    setRemoved(null);
+    const result = await api.accounts.remove({ params: { id: account.id } });
+    setRemoved({ login: account.login, result });
+    // The read after a removal is part of it: a failure to read the list is the press's failure, as it always was.
+    const next = await api.accounts.list();
+    accountsRead.set(() => next);
+    keysRead.set(() => undefined);
+    void keysRead.refresh();
+  });
+  const removeFailure = remove.error === undefined ? null : explainFailure(remove.error);
 
   if (loadFailure !== null && stepUp)
     return (
@@ -100,7 +77,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
         <div className="mt-2">
           <ConfirmToSee
             line="This machine wants your passkey before it shows its GitHub accounts."
-            onConfirm={() => setReads(n => n + 1)}
+            onConfirm={() => void accountsRead.reload()}
           />
         </div>
       </section>
@@ -115,7 +92,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
         </p>
       </section>
     );
-  if (accounts === null) return <Loading kind="page" label="Reading this daemon’s GitHub accounts…" />;
+  if (accounts === undefined) return <Loading kind="page" label="Reading this daemon’s GitHub accounts…" />;
 
   return (
     <section className="kt-panel flex flex-col gap-3 p-panel" aria-label="GitHub accounts" data-testid="git-accounts">
@@ -134,11 +111,11 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
             <AccountRow
               key={account.id}
               account={account}
-              busy={busy}
+              busy={remove.busy}
               client={client}
               onChanged={reload}
               projectKeys={projectKeys}
-              onRemove={account => void remove(account)}
+              onRemove={account => void remove.run(account)}
             />
           ))}
         </ul>
