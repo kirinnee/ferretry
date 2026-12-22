@@ -50,6 +50,17 @@ const FAILED = 'failed';
  */
 const TOLD = 'told';
 
+/**
+ * What a receipt is keyed by: the dialog's id AND a digest of its own words (title, body, rows). The id alone can be reused by a
+ * later screen; two screens with one id and different words are two episodes. Only the digest is kept, never the words.
+ */
+function episodeOf(dialog: ClearableDialogWords): string {
+  const words = JSON.stringify([dialog.title, dialog.body ?? '', dialog.options.map(option => option.label)]);
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < words.length; at += 1) hash = Math.imul(hash ^ words.charCodeAt(at), 0x01000193) >>> 0;
+  return `${dialog.id}#${hash.toString(16)}`;
+}
+
 /** How long the pane gets to redraw after the cursor moved, before it is read again. */
 const CURSOR_SETTLE_MS = 200;
 
@@ -127,9 +138,17 @@ export class WardenDialogClear {
    *
    * `standing` is every dialog that still stands, when `dialogs` is only some of them (a caller that clears one screen at a time):
    * the receipt of each standing screen that is not in `dialogs` is KEPT, never dropped, so a clear of one screen cannot make the
-   * next look key another again. A receipt of a screen in neither is forgotten, as before. Absent: `dialogs` is everything standing.
+   * next look key another again. `unreadable` names the ferrets whose screen could NOT be read this look: a failed read proves
+   * nothing, so their receipts are kept too. A receipt is forgotten ONLY when a successful read shows its screen gone: a ferret read
+   * with no dialog (`dialogs` and `standing` empty of it) loses every receipt, so a new episode never inherits one. A receipt is also
+   * keyed by the screen's own words (`episodeOf`), so a different screen under a reused dialog id is never taken for the keyed one.
+   * Absent `standing`: `dialogs` is everything standing.
    */
-  clear(dialogs: readonly WatchedDialog[], standing: readonly WatchedDialog[] = dialogs): Promise<DialogClearResult> {
+  clear(
+    dialogs: readonly WatchedDialog[],
+    standing: readonly WatchedDialog[] = dialogs,
+    unreadable: readonly string[] = [],
+  ): Promise<DialogClearResult> {
     return this.queue.run(async () => {
       const rules = await this.ports.rules();
       const memory = await this.ports.memory.read();
@@ -159,15 +178,16 @@ export class WardenDialogClear {
           toTell.push(watched);
           continue;
         }
-        const toldBefore = memory[sessionId]?.[0] === dialog.id && memory[sessionId]?.[1] === TOLD;
-        if (memory[sessionId]?.[0] === dialog.id && !toldBefore) {
+        const episode = episodeOf(dialog);
+        const toldBefore = memory[sessionId]?.[0] === episode && memory[sessionId]?.[1] === TOLD;
+        if (memory[sessionId]?.[0] === episode && !toldBefore) {
           // Keyed already. Still on screen: the keys failed, and the owner is told once. Gone from it: they worked.
           const frame = await this.ports.frame(sessionId);
           const reported = memory[sessionId]?.[1] === FAILED;
-          next[sessionId] = reported ? [dialog.id, FAILED] : [dialog.id];
+          next[sessionId] = reported ? [episode, FAILED] : [episode];
           if (frame !== undefined && blocksAs(rule, dialog, frame) && frameShows(rule, dialog, frame)) {
             if (!reported) {
-              next[sessionId] = [dialog.id, FAILED];
+              next[sessionId] = [episode, FAILED];
               this.ports.record('fleet.warden_dialog_clear_failed', {
                 sessionId,
                 harness: rule.harness,
@@ -185,7 +205,7 @@ export class WardenDialogClear {
           // told of this very screen: then it stays told (no close and raise again). Unknown: told, never pressed.
           if (verdict === 'tell' || (verdict === 'wait' && toldBefore)) {
             toTell.push(watched);
-            next[sessionId] = [dialog.id, TOLD];
+            next[sessionId] = [episode, TOLD];
           }
           if (verdict !== 'press') continue;
         }
@@ -194,22 +214,22 @@ export class WardenDialogClear {
           // A person took the screen between the look and the key: the told stays told.
           if (toldBefore) {
             toTell.push(watched);
-            next[sessionId] = [dialog.id, TOLD];
+            next[sessionId] = [episode, TOLD];
           }
           continue;
         }
         if (pressed === 'failed') {
-          next[sessionId] = [dialog.id, FAILED];
+          next[sessionId] = [episode, FAILED];
           toTell.push(watched);
         } else {
-          next[sessionId] = [dialog.id];
+          next[sessionId] = [episode];
           cleared += 1;
         }
       }
       const handled = new Set(dialogs.map(each => each.sessionId));
-      for (const each of standing) {
-        const kept = memory[each.sessionId];
-        if (!handled.has(each.sessionId) && kept !== undefined) next[each.sessionId] = kept;
+      for (const sessionId of [...standing.map(each => each.sessionId), ...unreadable]) {
+        const kept = memory[sessionId];
+        if (!handled.has(sessionId) && kept !== undefined) next[sessionId] = kept;
       }
       if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return { toTell, cleared };
@@ -238,28 +258,35 @@ export class WardenDialogClear {
       if (this.ports.armed?.() === false) disarmed = true;
       return !disarmed;
     };
+    /**
+     * THE ONE PLACE a key is typed. The armed check is its first statement and the key starts in the same turn: nothing awaits
+     * between them, so a disarm that lands during any earlier read (the screen state, the cursor redraw) presses nothing.
+     */
+    const act = (type: () => Promise<boolean>): Promise<boolean> => (armed() ? type() : Promise.resolve(false));
     const send = async (key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean> => {
-      if (!armed()) return false;
       if (driven && stateAllows(await this.screenStateOf(sessionId)) !== 'press') {
         handedOver = true;
         return false;
       }
-      return await this.ports.key(
-        sessionId,
-        key,
-        stillOn,
-        launch === undefined
-          ? undefined
-          : {
-              launch,
-              confirm: async () => {
-                // Inside the guard, the last look before the key is typed.
-                if (!armed()) return false;
-                const allowed = stateAllows(await this.screenStateOf(sessionId)) === 'press';
-                if (!allowed) handedOver = true;
-                return allowed;
-              },
-            },
+      return await act(
+        async () =>
+          await this.ports.key(
+            sessionId,
+            key,
+            stillOn,
+            launch === undefined
+              ? undefined
+              : {
+                  launch,
+                  confirm: async () => {
+                    // Inside the guard, the last look before the key is typed: the state is read FIRST and the disarm asked LAST,
+                    // so no read stands between the answer and the key.
+                    const allowed = stateAllows(await this.screenStateOf(sessionId)) === 'press';
+                    if (!allowed) handedOver = true;
+                    return allowed && armed();
+                  },
+                },
+          ),
       );
     };
     // A refusal because the owner of this clearer disarmed is no failed attempt: nothing is remembered and nobody is told.
