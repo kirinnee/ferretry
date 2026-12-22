@@ -79,6 +79,7 @@ import { commandInsightsAnswer } from './routes/command-insights.ts';
 import { CommandCostFiller } from './lib/analytics/command-costs.ts';
 import { commandCostJob, COMMAND_COSTS_JOB } from './jobs/command-costs.ts';
 import { foldCommandSource } from './lib/analytics/command-cost-source.ts';
+import { FillFoldStore } from './lib/analytics/fill-fold-store.ts';
 import { spentToday } from './lib/analytics/spent-today.ts';
 import { steadyUsageReadings } from './jobs/steady-reads.ts';
 
@@ -501,7 +502,8 @@ export default implementDaemon(manifest, {
       };
     const commandFiller = new CommandCostFiller({
       store: opened.commands,
-      source: foldCommandSource(context.reads, effectiveRates, nowMs),
+      // A walk of old sessions reads past the shared fold cache: it must never push a page somebody is looking at out of it.
+      source: foldCommandSource(context.readsOver(new FillFoldStore()), effectiveRates, nowMs),
       clock: { nowMs },
       yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
       viewing: () => pagesReading > 0 || nowMs() - pageReadAt < PAGE_QUIET_MS,
