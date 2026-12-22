@@ -27,7 +27,7 @@ import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
 import type { FlowStep } from '../../lib/index.ts';
 import { canSkip, type ProgressRead } from './flow-model.ts';
-import { HeldSave } from './held-save.ts';
+import { GoOnLater, HeldSave } from './held-save.ts';
 import './flow.css';
 
 export interface FlowPageProps {
@@ -253,6 +253,11 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         },
         (error: unknown) => {
           if (!alive.current) return;
+          // The page said what happened and the person may go on: left for later, never done (nothing in effect answers the question).
+          if (error instanceof GoOnLater) {
+            latest.current.onLater();
+            return;
+          }
           if (error instanceof HeldSave) setHeldNote(error.message);
           else setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
         },
@@ -352,10 +357,11 @@ export function FlowPage(props: FlowPageProps): ReactNode {
                 <button
                   type="button"
                   className="fy-inline-action"
-                  onClick={() => props.onSkip('not-needed')}
+                  // A page a person must answer is never passed over in silence: its way out records LATER (the closing page says what is in effect).
+                  onClick={() => (canSkip(step.key) ? props.onSkip('not-needed') : props.onLater())}
                   data-flow-skip=""
                 >
-                  Skip this step
+                  {canSkip(step.key) ? 'Skip this step' : 'Decide later'}
                 </button>
               </p>
             ) : null}

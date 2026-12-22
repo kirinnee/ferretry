@@ -1,26 +1,54 @@
 /**
- * "HOW MUCH MAY FERRETS DO ALONE?": ONE page, ONE question for every harness the person picked, two choices and NOTHING chosen
- * at first (a file that says nothing means Skip, owner !A525, but that is a default and not an answer): "Keep ferrets within
- * limits" (Auto) or "Let ferrets act without asking" (Skip, the harness's never-ask flag). A person answers: the page has no
- * "Skip for now" (the setup flow leaves it out) and the footer's Next is off until a choice is made, with three ways out so nobody
- * is stuck: no file can be read or written (the page says which file and where to change it), or the save was held for the owner
- * (the pick stays, the shared words say so and the next Next goes on); a failed read keeps "Try again". A pick is NOT a write: only
- * the footer's Next writes (`step.commit`, contract rule 8), once per file that changed, against the etag it read; Back never writes.
- * A file the page cannot read safely (its text is withheld, it does not parse, or a change to it waits for the owner) shows its
- * harness as unknown, writes nothing and says where to change it. The dangerous-rm waiver is a separate Settings switch.
+ * "HOW MUCH MAY FERRETS DO ALONE?": ONE page, ONE question for every harness the person picked, two choices and NOTHING chosen at first
+ * (a file that says nothing means Skip, owner !A525, but that is a default and not an answer): "Keep ferrets within limits" (Auto) or
+ * "Let ferrets act without asking" (Skip, the harness's never-ask flag). The page has no "Skip for now" (the setup flow leaves it out) and
+ * its cover's way out says "Decide later".
+ *
+ * THE ONE MODEL (`permissions-model.ts`): every tool has a STANDING read from its file (`ok` with its mode, `pending`, `invalid`,
+ * `unknown`), and the page never believes an old read. Next writes every tool whose standing is not already `ok` with the pick (the same
+ * pick that already waits is not sent again; a changed pick is always a new save), then reads ALL files again, after a failed attempt or
+ * a lost answer too, and its words come only from that read, per tool. Going on:
+ *   - every tool is in effect with the pick: the page is answered (done);
+ *   - a change waits for the owner, the device may not configure, or a file does not check: the first Next says so, the next Next with the
+ *     same pick goes on and the step is recorded LATER (never done: nothing in effect answers the question);
+ *   - the daemon failed or was silent: the page stays with its reason and Try again, and Next works again once the daemon answers;
+ *   - no file can be read or written at all: Next goes on, recorded later (the page says which file and where to change it).
+ * A pick is NOT a write: only the footer's Next writes (`step.commit`, contract rule 8), against the etag it just read; Back never writes.
  */
 import { ChoiceList } from '@ferretry/app';
 import { HELD_SAVE_WORDS, type StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { HeldSave } from '../setup-flow/held-save.ts';
+import { GoOnLater, HeldSave } from '../setup-flow/held-save.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
-import { type Mode, type PermissionHarness, modeOf, optionsOf, withMode } from './permissions-model.ts';
+import {
+  type Item,
+  type Mode,
+  type PermissionHarness,
+  type Standing,
+  UNREAD,
+  optionsOf,
+  outcomeOf,
+  planFor,
+  standingLine,
+  standingOf,
+  verdictOf,
+  withMode,
+  wordsOf,
+} from './permissions-model.ts';
 
 /** The route pair that reads and writes a config file (the kernel's: no plugin owns it). */
 export interface PermissionsFiles {
   readonly read: (file: string) => Promise<ReadFile>;
-  /** Writes the whole text against the etag it was read at; `held` when the owner has to confirm it before it takes effect. */
+  /**
+   * Writes the whole text against the etag it was read at; `held` when the owner has to confirm it before it takes effect. It throws
+   * `FileRefused` for an answer that trying again will not change (no right to configure, a file that does not check).
+   */
   readonly write: (file: string, text: string, etag: string) => Promise<'applied' | 'held'>;
+}
+
+/** The daemon answered and said no: asking again with the same words changes nothing. */
+export class FileRefused extends Error {
+  override readonly name = 'FileRefused';
 }
 
 export interface ReadFile {
@@ -28,45 +56,41 @@ export interface ReadFile {
   readonly etag: string;
   /** Where the file is on the machine, for "Change this at the machine: <file>". */
   readonly where: string;
-  /** The daemon did not show the text (it looks like a credential, or does not parse): it must not be written. */
+  /** The daemon did not show the text (it looks like a credential): it must not be written. */
   readonly withheld: boolean;
-  /** An earlier change to the file waits for the owner: a write from here would overwrite it. */
+  /** An earlier change to the file waits for the owner. */
   readonly pending: boolean;
+  /** The file does not check: it is not in effect at all. */
+  readonly invalid: boolean;
 }
 
-/** A held save: the shared words, then what this page does about it (the held change is not in effect: the file's old setting stays, so nothing changes for the ferrets). */
-const HELD_WORDS = `${HELD_SAVE_WORDS} Next goes on; until then nothing changes for your ferrets.`;
-
-/** What a save that did not finish says: why, then what was and was not changed, and what to do. */
-const failedWords = (reason: string, written: readonly string[], all: readonly string[]): string => {
-  const why =
-    reason.trim() === ''
-      ? 'This machine did not answer.'
-      : /[.!?]$/u.test(reason.trim())
-        ? reason.trim()
-        : `${reason.trim()}.`;
-  if (written.length === 0) return `${why} Nothing was changed. Try Next again.`;
-  const left = all.filter(label => !written.includes(label));
-  return `${why} ${written.join(' and ')} was changed, ${left.join(' and ')} was not. Try Next again.`;
-};
-
-const WAITING = 'A change to this file is waiting for your OK. Confirm or discard it in Settings › Files first.';
-
-/** What a harness's file said when the page read it: its mode, or why none can be told. */
-type Saved =
-  | { readonly kind: 'mode'; readonly mode: Mode; readonly file: ReadFile }
-  | { readonly kind: 'unknown'; readonly where: string }
-  | { readonly kind: 'failed'; readonly words: string };
+/** One tool as the last read left it: the file and its standing, or why the daemon could not give it. */
+interface Read {
+  readonly file: ReadFile | null;
+  readonly standing: Standing;
+  /** The daemon's words when the read itself failed (a refused or silent daemon), never for a file that is merely unreadable. */
+  readonly failed: string | null;
+}
+type Reads = Readonly<Record<string, Read>>;
 
 const sentenceOf = (cause: unknown): string => {
   const said = cause instanceof Error ? cause.message.trim() : '';
   return said === '' ? 'This machine did not answer.' : said;
 };
 
-const savedOf = (file: ReadFile): Saved => {
-  const mode = file.withheld || file.pending ? null : modeOf(file.text);
-  return mode === null ? { kind: 'unknown', where: file.where } : { kind: 'mode', mode, file };
-};
+const readAll = async (harnesses: readonly PermissionHarness[], files: PermissionsFiles): Promise<Reads> =>
+  Object.fromEntries(
+    await Promise.all(
+      harnesses.map(async (harness): Promise<readonly [string, Read]> => {
+        try {
+          const file = await files.read(harness.file);
+          return [harness.key, { file, standing: standingOf(file), failed: null }];
+        } catch (cause) {
+          return [harness.key, { file: null, standing: UNREAD, failed: sentenceOf(cause) }];
+        }
+      }),
+    ),
+  );
 
 export function PermissionsPage({
   step,
@@ -74,136 +98,132 @@ export function PermissionsPage({
   files,
 }: {
   readonly step: StepHost | undefined;
-  /** The harnesses the person picked that have a permission mode (\`coveredBy\`). */
+  /** The harnesses the person picked that have a permission mode (`coveredBy`). */
   readonly harnesses: readonly PermissionHarness[];
   readonly files: PermissionsFiles;
 }): ReactNode {
-  const [saved, setSaved] = useState<Readonly<Record<string, Saved>> | null>(null);
-  /** The choice made on this page (one answer for every tool), \`null\` until a person makes it. */
+  const [reads, setReads] = useState<Reads | null>(null);
+  /** The choice made on this page (one answer for every tool), `null` until a person makes it. */
   const [picked, setPicked] = useState<Mode | null>(null);
-  /** The choice whose save was held for the owner: it stays shown, and Next goes on. */
-  const [kept, setKept] = useState<Mode | null>(null);
-  /** The files whose save was held: they wait for the owner now, which is not a file this page cannot read. */
-  const [heldFiles, setHeldFiles] = useState<readonly string[]>([]);
   /** Counts the presses of "Try again": each reads the files once more. */
   const [attempt, setAttempt] = useState(0);
   const host = useRef(step);
   host.current = step;
-  /** The save was held for the owner: nothing is written again, and the frame's note (the shared words) must not be cleared by a new registration. */
-  const waited = useRef(false);
-
-  const load = useCallback(async (): Promise<Readonly<Record<string, Saved>>> => {
-    const entries = await Promise.all(
-      harnesses.map(async harness => {
-        try {
-          return [harness.key, savedOf(await files.read(harness.file))] as const;
-        } catch (cause) {
-          return [harness.key, { kind: 'failed', words: sentenceOf(cause) } as Saved] as const;
-        }
-      }),
-    );
-    return Object.fromEntries(entries);
-  }, [harnesses, files]);
+  /** Per tool, the pick its waiting change was sent with (this visit only): the same pick is not sent again. */
+  const heldWith = useRef<Record<string, Mode>>({});
+  /** What the first Next said (the pick and how each tool ended): the next Next with the same outcome goes on. */
+  const told = useRef<string | null>(null);
 
   // A page with no tool that has a permission mode has nothing to ask: it passes itself over on mount, before it draws anything.
   const none = harnesses.length === 0;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: \`attempt\` is how Try again asks for the read once more.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again asks for the read once more.
   useEffect(() => {
     if (none) {
       host.current?.notNeeded();
       return;
     }
     let current = true;
-    void load().then(read => {
+    void readAll(harnesses, files).then(read => {
       if (!current) return;
-      setSaved(read);
+      setReads(read);
       host.current?.ready();
     });
     return () => {
       current = false;
     };
-  }, [load, attempt, none]);
+  }, [harnesses, files, attempt, none]);
 
-  const writable = harnesses.filter(harness => saved?.[harness.key]?.kind === 'mode');
-  const shown = picked ?? kept;
-  /** Next is on once a choice is made, and when there is nothing this page can read or write (nobody is stuck on it). */
-  const canGo = saved !== null && (shown !== null || writable.length === 0);
+  const tools = harnesses.filter(harness => reads?.[harness.key] !== undefined);
+  const stateOf = (key: string): Standing => reads?.[key]?.standing ?? UNREAD;
+  const writable = tools.filter(h => stateOf(h.key).state === 'ok' || stateOf(h.key).state === 'pending');
+  const failed = tools.filter(h => reads?.[h.key]?.failed != null);
+  const allBlocked = reads !== null && tools.length > 0 && writable.length === 0 && failed.length === 0;
+  // Back to an answered page: what is in effect is ticked when every tool is `ok` with one mode and this run recorded that answer.
+  const modes = tools.map(h => stateOf(h.key));
+  const common =
+    modes.length > 0 && modes.every(m => m.state === 'ok' && m.mode === modes[0]?.mode) ? modes[0]?.mode : null;
+  const remembered = host.current?.segment.permissionAnswer;
+  const answered: Mode | null = common != null && remembered === common ? common : null;
+  const shown = picked ?? answered;
+  const canGo = reads !== null && (shown !== null || allBlocked);
 
-  // The footer's Next waits for the answer: the page holds it with a disabled act that says Next (the ordinary Next comes back with the choice).
+  // The footer's Next waits for the answer (a disabled act that says Next); the ordinary Next comes back with the choice.
   useEffect(() => {
-    if (saved === null) return;
+    if (reads === null) return;
     host.current?.act?.(canGo ? null : { label: 'Next', disabled: true, onClick: () => undefined });
-  }, [saved, canGo]);
+  }, [reads, canGo]);
   useEffect(() => () => host.current?.act?.(null), []);
 
-  // What Next saves follows the pick: nothing when every file already says what was picked.
-  useEffect(() => {
-    if (saved === null || host.current === undefined || waited.current) return;
-    const changed =
-      picked === null
-        ? []
-        : harnesses.filter(harness => {
-            const entry = saved[harness.key];
-            return entry?.kind === 'mode' && entry.mode !== picked;
-          });
-    if (changed.length === 0) {
-      host.current.commit(null);
+  /** What Next does with the pick: written, read again, said. It reads the latest state through the ref, so one registration serves a whole pick. */
+  const latest = useRef({ shown, harnesses, files });
+  latest.current = { shown, harnesses, files };
+  const attemptNow = useCallback(async (): Promise<void> => {
+    const { shown: pick, harnesses: tools, files: api } = latest.current;
+    if (pick === null) return;
+    const before = await readAll(tools, api);
+    const refused: Record<string, { readonly words: string; readonly again: boolean }> = {};
+    for (const tool of tools) {
+      const read = before[tool.key] as Read;
+      if (read.file === null || planFor(read.standing, heldWith.current[tool.key], pick) !== 'write') continue;
+      try {
+        const outcome = await api.write(tool.file, withMode(read.file.text, pick), read.file.etag);
+        if (outcome === 'held') heldWith.current[tool.key] = pick;
+      } catch (cause) {
+        refused[tool.key] = { words: sentenceOf(cause), again: !(cause instanceof FileRefused) };
+      }
+    }
+    // Every word comes from this read, never from what was sent: a failed attempt or a lost answer is read too.
+    const after = await readAll(tools, api);
+    setReads(after);
+    const items: Item[] = tools.map(tool => {
+      const was = before[tool.key] as Read;
+      const now = after[tool.key] as Read;
+      const outcome = now.failed === null ? outcomeOf(now.standing, pick) : 'unknown';
+      if (now.standing.state === 'ok') delete heldWith.current[tool.key];
+      const said = refused[tool.key];
+      return {
+        label: tool.label,
+        before: was.standing,
+        after: now.standing,
+        outcome,
+        reason: said?.words,
+        // Trying again can help only when the daemon failed or was silent, or a write was lost; not for an answer that says no.
+        retry: now.failed !== null || (outcome === 'unchanged' && (said === undefined || said.again)),
+      };
+    });
+    const verdict = verdictOf(items);
+    if (verdict === 'done') {
+      told.current = null;
+      host.current?.remember?.({ permissionAnswer: pick });
       return;
     }
-    host.current.commit(async () => {
-      // A held save is not written again: the next Next goes on.
-      if (waited.current) return;
-      let held = false;
-      const waiting: string[] = [];
-      /** The tools whose file was written so far (a refusal says which). */
-      const written: string[] = [];
-      try {
-        for (const harness of changed) {
-          const fresh = savedOf(
-            await files.read(harness.file).catch((cause: unknown) => {
-              throw new Error(sentenceOf(cause));
-            }),
-          );
-          if (fresh.kind !== 'mode') throw new Error(fresh.kind === 'unknown' ? WAITING : fresh.words);
-          const outcome = await files
-            .write(harness.file, withMode(fresh.file.text, picked as Mode), fresh.file.etag)
-            .catch((cause: unknown) => {
-              throw new Error(sentenceOf(cause));
-            });
-          written.push(harness.label);
-          if (outcome === 'held') {
-            held = true;
-            waiting.push(harness.key);
-          }
-        }
-      } catch (cause) {
-        throw new Error(
-          failedWords(
-            cause instanceof Error ? cause.message : '',
-            written,
-            changed.map(harness => harness.label),
-          ),
-        );
-      }
-      waited.current = held;
-      setSaved(await load());
-      if (held) {
-        // The pick stays shown and Next stays on: the change waits for the owner, and the next Next goes on without writing again.
-        setHeldFiles(current => [...current, ...waiting]);
-        throw new HeldSave(HELD_WORDS);
-      }
-      setPicked(null);
-      setKept(picked);
-    });
-  }, [harnesses, picked, saved, files, load]);
+    const words = wordsOf(items, verdict, HELD_SAVE_WORDS);
+    if (verdict === 'retry') throw new Error(words);
+    const outcomeKey = `${pick}|${items.map(item => `${item.label}:${item.outcome}`).join(',')}`;
+    if (told.current === outcomeKey) throw new GoOnLater();
+    told.current = outcomeKey;
+    throw new HeldSave(words);
+  }, []);
+
+  // One registration per KIND of Next and per pick: the frame clears its note whenever a save is registered, so an attempt (which
+  // re-renders the page) must not register again, or the words it just said would vanish.
+  const kind = reads === null ? 'none' : shown !== null ? 'attempt' : allBlocked ? 'leave' : 'none';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is part of the key on purpose: a changed pick is a new save.
+  useEffect(() => {
+    told.current = null;
+    if (kind === 'attempt') host.current?.commit(attemptNow);
+    else if (kind === 'leave')
+      host.current?.commit(async () => {
+        throw new GoOnLater();
+      });
+    else host.current?.commit(null);
+  }, [kind, shown, attemptNow]);
 
   if (none) return null;
-  if (saved === null)
+  if (reads === null)
     return <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>;
   const skipping = shown === 'skip' ? writable : [];
-  const unreadable = harnesses.filter(
-    harness => saved[harness.key]?.kind !== 'mode' && !heldFiles.includes(harness.key),
-  );
+  const firstFailed = failed[0];
   return (
     <div
       className="flex min-w-0 flex-col gap-3"
@@ -231,34 +251,45 @@ export function PermissionsPage({
           ))}
         </div>
       )}
-      {unreadable.map(harness => {
-        const entry = saved[harness.key];
-        return (
-          <p key={harness.key} className="m-0 text-cell text-warn" role="alert" data-permissions-unknown={harness.key}>
-            {entry?.kind === 'failed'
-              ? entry.words
-              : `${harness.label}: the current mode is unknown: this page cannot read it safely. Change this at the machine: ${
-                  entry?.kind === 'unknown' ? entry.where : harness.file
-                }`}
-            {entry?.kind === 'failed' ? (
-              <>
-                {' '}
-                <button
-                  type="button"
-                  className="fy-inline-action"
-                  data-permissions-retry={harness.key}
-                  onClick={() => {
-                    setSaved(null);
-                    setAttempt(count => count + 1);
-                  }}
-                >
-                  Try again
-                </button>
-              </>
-            ) : null}
+      <div className="flex min-w-0 flex-col gap-1 text-cell text-muted" data-permissions-now="">
+        {tools.map(harness => (
+          <p key={harness.key} className="m-0" data-permissions-tool={harness.key}>
+            {reads[harness.key]?.failed != null
+              ? `Could not read what applies for ${harness.label}.`
+              : standingLine(harness.label, stateOf(harness.key))}
           </p>
-        );
-      })}
+        ))}
+      </div>
+      {tools
+        .filter(
+          harness =>
+            stateOf(harness.key).state !== 'ok' &&
+            stateOf(harness.key).state !== 'pending' &&
+            reads[harness.key]?.failed == null,
+        )
+        .map(harness => (
+          <p key={harness.key} className="m-0 text-cell text-warn" role="alert" data-permissions-unknown={harness.key}>
+            {`${harness.label}: the current mode is unknown: this page cannot read it safely. Change this at the machine: ${
+              reads[harness.key]?.file?.where ?? harness.file
+            }`}
+          </p>
+        ))}
+      {firstFailed === undefined ? null : (
+        <p className="m-0 text-cell text-warn" role="alert" data-permissions-failed={firstFailed.key}>
+          {`${firstFailed.label}: ${reads[firstFailed.key]?.failed ?? ''}`}{' '}
+          <button
+            type="button"
+            className="fy-inline-action"
+            data-permissions-retry={firstFailed.key}
+            onClick={() => {
+              setReads(null);
+              setAttempt(count => count + 1);
+            }}
+          >
+            Try again
+          </button>
+        </p>
+      )}
     </div>
   );
 }

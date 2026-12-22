@@ -10,7 +10,6 @@ import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { standingWords } from '../permissions/permissions-model.ts';
 import { readStandingNow } from '../permissions/permissions-panel.tsx';
 import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
@@ -59,7 +58,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     useEffect(() => {
       if (flow.at !== END || !left) return;
       let current = true;
-      void readStandingNow(client).then(read => current && setStanding(standingWords(read)));
+      void readStandingNow(client).then(words => current && setStanding(words));
       return () => {
         current = false;
       };

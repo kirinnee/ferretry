@@ -26,19 +26,25 @@ afterEach(async () => {
 
 const BOTH = coveredBy(['claude-code', 'codex']);
 
-const file = (text: string): ReadFile => ({
+const file = (text: string, extra: Partial<ReadFile> = {}): ReadFile => ({
   text,
   etag: 'e1',
   where: '/fy/config/harness.yaml',
   withheld: false,
   pending: false,
+  invalid: false,
+  ...extra,
 });
 
 const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
 const q = <T extends Element>(selector: string): T | null => view?.container.querySelector<T>(selector) ?? null;
 const next = (): HTMLButtonElement => must(q<HTMLButtonElement>('[data-step-next]'), 'the main button');
 
-const open = async (key: string, files: PermissionsFiles, onNext = () => undefined) => {
+const open = async (
+  key: string,
+  files: PermissionsFiles,
+  on: { onNext?: () => void; onLater?: () => void; silent?: boolean } = {},
+) => {
   const props: FlowPageProps = {
     step: {
       key,
@@ -60,10 +66,12 @@ const open = async (key: string, files: PermissionsFiles, onNext = () => undefin
     onDone: () => undefined,
     onSkip: () => undefined,
     onNotNeeded: () => undefined,
-    onNext,
+    onNext: on.onNext ?? (() => undefined),
+    ...(on.silent === true ? { silenceMs: 40 } : {}),
     onBack: () => undefined,
-    onLater: () => undefined,
-    render: host => <PermissionsPage step={host} harnesses={BOTH} files={files} />,
+    onLater: on.onLater ?? (() => undefined),
+    render: host =>
+      on.silent === true ? <p>never ready</p> : <PermissionsPage step={host} harnesses={BOTH} files={files} />,
   };
   view = await mount(<FlowPage {...props} />);
   await wait(300);
@@ -71,7 +79,14 @@ const open = async (key: string, files: PermissionsFiles, onNext = () => undefin
 
 const quick = (texts: Record<string, ReadFile> = {}, outcome: 'applied' | 'held' = 'applied'): PermissionsFiles => ({
   read: async name => texts[name] ?? file(''),
-  write: async () => outcome,
+  // Like the daemon: an applied write is the file now; a held one leaves the file waiting for the owner.
+  write: async (name, text, etag) => {
+    texts[name] =
+      outcome === 'held'
+        ? file(texts[name]?.text ?? '', { pending: true, etag: `${etag}+` })
+        : file(text, { etag: `${etag}+` });
+    return outcome;
+  },
 });
 
 describe('Permissions under the real frame', () => {
@@ -105,26 +120,48 @@ describe('Permissions under the real frame', () => {
     expect(q('[data-permissions-unknown]')).not.toBeNull();
   });
 
-  it('after a held save the pick stays, the shared words show, Next stays on and the next Next goes on', async () => {
+  it('after a held save the note is quiet (not an error), the pick stays, and the next Next leaves it LATER, never done', async () => {
     let went = 0;
-    await open('onboarding.permissions', quick({}, 'held'), () => {
-      went += 1;
+    let later = 0;
+    await open('onboarding.permissions', quick({}, 'held'), {
+      onNext: () => {
+        went += 1;
+      },
+      onLater: () => {
+        later += 1;
+      },
     });
-    await interact(async () => must(q<HTMLInputElement>('input[value="skip"]'), 'act').click());
-    // "Skip" equals what the empty files mean, so nothing is written: choose the other way, which writes and is held.
     await interact(async () => must(q<HTMLInputElement>('input[value="auto"]'), 'limits').click());
     await wait(850);
     await interact(async () => next().dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 })));
     await wait(200);
     expect(went).toBe(0);
+    expect(later).toBe(0);
     expect(q('[data-flow-commit-error]'), 'a held save is no error').toBeNull();
-    expect(q('[data-flow-held]')?.textContent).toBe(
-      `${HELD_SAVE_WORDS} Next goes on; until then nothing changes for your ferrets.`,
-    );
+    expect(q('[data-flow-held]')?.textContent).toContain(HELD_SAVE_WORDS);
+    expect(q('[data-flow-held]')?.textContent).toContain('Next goes on; until then nothing changes for your ferrets.');
     expect(q<HTMLInputElement>('input[value="auto"]')?.checked).toBe(true);
     expect(next().disabled).toBe(false);
     await interact(async () => next().dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 })));
     await wait(200);
-    expect(went).toBe(1);
+    expect(later).toBe(1);
+    expect(went).toBe(0);
+  });
+
+  it('the cover of a silent Permissions page says "Decide later" and records LATER, not skipped', async () => {
+    let later = 0;
+    let skipped = 0;
+    await open('onboarding.permissions', quick(), {
+      silent: true,
+      onLater: () => {
+        later += 1;
+      },
+    });
+    await wait(150);
+    const way = must(q<HTMLButtonElement>('[data-flow-skip]'), 'the cover way out');
+    expect(way.textContent).toBe('Decide later');
+    await interact(async () => way.click());
+    expect(later).toBe(1);
+    expect(skipped).toBe(0);
   });
 });

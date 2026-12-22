@@ -2472,21 +2472,21 @@ describe('the closing page after the Permissions question was left unanswered', 
     view?.container.querySelector('[data-defaults-row="onboarding.permissions"] .fy-end__note')?.textContent ??
     undefined;
 
-  it('says what the files say now: Skip when nothing is written, Auto after "Keep within limits"', async () => {
+  it('says what each tool is doing now: without asking when nothing is written, limits after Keep within limits, waits for your OK', async () => {
     view = await mount(left({}).tree);
     await toEnd();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
-    expect(rowWords()).toBe('Ferrets act without asking.');
+    expect(rowWords()).toBe('Claude Code acts without asking.');
     await view.unmount();
     view = await mount(left({ 'harness-claude-code.yaml': 'permissionMode: auto\n' }).tree);
     await toEnd();
-    expect(rowWords()).toBe('Ferrets stay within limits.');
+    expect(rowWords()).toBe('Claude Code stays within limits.');
   });
 
-  it('says nothing when the file cannot be read: no row rather than a sentence that may be untrue', async () => {
+  it('says it could not read, never an answer, when the file cannot be read (and there is always a row for a step left for later)', async () => {
     view = await mount(left({ 'harness-claude-code.yaml': null }).tree);
     await toEnd();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
-    expect(rowWords()).toBeUndefined();
+    expect(rowWords()).toBe('Could not read what applies for Claude Code.');
   });
 });

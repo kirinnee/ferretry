@@ -1,0 +1,188 @@
+/**
+ * THE PERMISSIONS MODEL AS A TABLE: what a tool's file comes to (its standing), what Next does for each standing with a pick, how a
+ * tool ended after the files were read AGAIN, whether the run may go on, and the words, which come only from that read.
+ */
+import { describe, expect, it } from 'bun:test';
+import {
+  coveredBy,
+  type FileFacts,
+  type Item,
+  modeOf,
+  optionsOf,
+  outcomeOf,
+  type Plan,
+  planFor,
+  type Standing,
+  standingLine,
+  standingOf,
+  UNREAD,
+  verdictOf,
+  withMode,
+  wordsOf,
+} from '../../../app/features/permissions/permissions-model.ts';
+
+const facts = (over: Partial<FileFacts> = {}): FileFacts => ({
+  text: '',
+  withheld: false,
+  pending: false,
+  invalid: false,
+  ...over,
+});
+const ok = (mode: 'auto' | 'skip'): Standing => ({ state: 'ok', mode });
+const PENDING: Standing = { state: 'pending', mode: null };
+const INVALID: Standing = { state: 'invalid', mode: null };
+
+describe('the permission mode of a config file', () => {
+  it('reads the default (skip) from an empty file, the key when it is set and unknown for anything else', () => {
+    expect(modeOf('')).toBe('skip');
+    expect(modeOf('permissionMode: auto\n')).toBe('auto');
+    expect(modeOf('permissionMode: yolo\n')).toBeNull();
+    expect(modeOf('- a\n- b\n')).toBeNull();
+  });
+
+  it('sets only that key and keeps every other key and comment', () => {
+    const text = '# the binary\nbinary: claude\npermissionMode: skip # owner default\n';
+    expect(withMode(text, 'auto')).toBe('# the binary\nbinary: claude\npermissionMode: auto # owner default\n');
+    expect(() => withMode('- a\n', 'auto')).toThrow();
+  });
+
+  it('covers the harnesses it has a file for, in the order given, and leaves out any other', () => {
+    expect(coveredBy(['codex', 'claude-code', 'fake-third']).map(harness => harness.key)).toEqual([
+      'claude-code',
+      'codex',
+    ]);
+  });
+});
+
+describe('the standing of a file', () => {
+  const rows: readonly [string, Partial<FileFacts>, Standing][] = [
+    ['an empty file is in effect and means Skip', {}, ok('skip')],
+    ['a file that says auto', { text: 'permissionMode: auto\n' }, ok('auto')],
+    [
+      'a file that says something this page does not know',
+      { text: 'permissionMode: yolo\n' },
+      { state: 'unknown', mode: null },
+    ],
+    ['a file with a change that waits for the owner', { text: 'permissionMode: auto\n', pending: true }, PENDING],
+    [
+      'a file that does not check is NEVER in effect, whatever it says',
+      { text: 'permissionMode: auto\n', invalid: true },
+      INVALID,
+    ],
+    ['a file the daemon withheld', { withheld: true }, { state: 'unknown', mode: null }],
+    ['invalid wins over pending', { pending: true, invalid: true }, INVALID],
+  ];
+  for (const [name, over, want] of rows) it(name, () => expect(standingOf(facts(over))).toEqual(want));
+});
+
+describe('what Next does for a tool with a pick', () => {
+  const rows: readonly [string, Standing, 'auto' | 'skip' | undefined, 'auto' | 'skip', Plan][] = [
+    ['already in effect with the pick', ok('auto'), undefined, 'auto', 'done'],
+    ['in effect with the other mode', ok('skip'), undefined, 'auto', 'write'],
+    ['waiting, and this very pick is the one that waits: not sent again', PENDING, 'skip', 'skip', 'held'],
+    ['waiting, but the pick changed: a new save', PENDING, 'skip', 'auto', 'write'],
+    ['waiting from before this visit: a new save', PENDING, undefined, 'skip', 'write'],
+    ['a file that does not check cannot be written', INVALID, undefined, 'auto', 'blocked'],
+    ['a file that cannot be read cannot be written', UNREAD, undefined, 'auto', 'blocked'],
+  ];
+  for (const [name, standing, heldWith, pick, want] of rows)
+    it(name, () => expect(planFor(standing, heldWith, pick)).toBe(want));
+});
+
+describe('how a tool ended, from the read AFTER the attempt', () => {
+  it('applied only when the file now says the pick and is in effect', () => {
+    expect(outcomeOf(ok('auto'), 'auto')).toBe('applied');
+    expect(outcomeOf(ok('skip'), 'auto')).toBe('unchanged');
+    expect(outcomeOf(PENDING, 'auto')).toBe('held');
+    expect(outcomeOf(INVALID, 'auto')).toBe('unknown');
+    expect(outcomeOf(UNREAD, 'auto')).toBe('unknown');
+  });
+});
+
+const item = (label: string, before: Standing, after: Standing, over: Partial<Item> = {}): Item => ({
+  label,
+  before,
+  after,
+  outcome: outcomeOf(after, 'auto'),
+  retry: false,
+  ...over,
+});
+const HELD = 'THE SHARED WORDS.';
+
+describe('going on, and the words', () => {
+  it('done when every tool is in effect with the pick', () => {
+    const items = [item('Claude Code', ok('skip'), ok('auto')), item('Codex', ok('auto'), ok('auto'))];
+    expect(verdictOf(items)).toBe('done');
+    expect(wordsOf(items, 'done', HELD)).toBe('Claude Code is set. Codex is set.');
+  });
+
+  it('a held change: the shared words, and "nothing changes" only when no tool changed', () => {
+    const items = [item('Claude Code', ok('skip'), PENDING), item('Codex', ok('skip'), PENDING)];
+    expect(verdictOf(items)).toBe('note');
+    expect(wordsOf(items, 'note', HELD)).toBe(
+      'Claude Code waits for your OK. Codex waits for your OK. THE SHARED WORDS. Next goes on; until then nothing changes for your ferrets.',
+    );
+  });
+
+  it('one tool changed and the other waits: it names the one that keeps its old setting', () => {
+    const items = [item('Claude Code', ok('skip'), ok('auto')), item('Codex', ok('skip'), PENDING)];
+    expect(wordsOf(items, 'note', HELD)).toBe(
+      'Claude Code is set. Codex waits for your OK. THE SHARED WORDS. Next goes on; until then Codex keeps its old setting.',
+    );
+  });
+
+  it("a refusal says no and is not retried: note, with the daemon's reason per tool", () => {
+    const items = [
+      item('Codex', ok('skip'), ok('skip'), { reason: 'this device may not change harness-codex.yaml', retry: false }),
+    ];
+    expect(verdictOf(items)).toBe('note');
+    expect(wordsOf(items, 'note', HELD)).toBe(
+      'Codex was not changed: this device may not change harness-codex.yaml. Next goes on; until then nothing changes for your ferrets.',
+    );
+  });
+
+  it('a daemon that failed stays and tries again; "Nothing was changed" only when the read proves it', () => {
+    const same = [item('Codex', ok('skip'), ok('skip'), { reason: 'The daemon answered 500.', retry: true })];
+    expect(verdictOf(same)).toBe('retry');
+    expect(wordsOf(same, 'retry', HELD)).toBe(
+      'Codex was not changed: The daemon answered 500. Nothing was changed. Try Next again.',
+    );
+    const half = [
+      item('Claude Code', ok('skip'), ok('auto')),
+      item('Codex', ok('skip'), ok('skip'), { reason: 'down', retry: true }),
+    ];
+    expect(wordsOf(half, 'retry', HELD)).toBe('Claude Code is set. Codex was not changed: down. Try Next again.');
+    const unread = [item('Codex', UNREAD, UNREAD, { retry: true })];
+    expect(wordsOf(unread, 'retry', HELD)).toBe('Could not read what applies for Codex. Try Next again.');
+  });
+
+  it('a file that does not check is a note (the person is told where), never "applied"', () => {
+    const items = [item('Claude Code', INVALID, INVALID)];
+    expect(verdictOf(items)).toBe('note');
+    expect(wordsOf(items, 'note', HELD)).toBe(
+      'Could not read what applies for Claude Code. Next goes on; until then nothing changes for your ferrets.',
+    );
+  });
+});
+
+describe('the closing row, per tool, from the files now', () => {
+  it('says limits, without asking, waits for your OK, or could not be read', () => {
+    expect(standingLine('Codex', ok('auto'))).toBe('Codex stays within limits.');
+    expect(standingLine('Codex', ok('skip'))).toBe('Codex acts without asking.');
+    expect(standingLine('Codex', PENDING)).toBe('Codex waits for your OK.');
+    expect(standingLine('Codex', INVALID)).toBe('Could not read what applies for Codex.');
+    expect(standingLine('Codex', UNREAD)).toBe('Could not read what applies for Codex.');
+  });
+});
+
+describe('the words of the two choices', () => {
+  it('say only what the picked tools do, in the checked words', () => {
+    const both = optionsOf(coveredBy(['claude-code', 'codex']));
+    expect(both[0]?.value).toBe(
+      "Claude Code blocks what looks risky and sometimes asks you. Codex changes files in the project folder and can ask you for more. With an API key, a cloud account or an Enterprise plan, Claude's checks can use extra tokens.",
+    );
+    expect(optionsOf(coveredBy(['codex']))[0]?.value).toBe(
+      'Codex changes files in the project folder and can ask you for more.',
+    );
+  });
+});

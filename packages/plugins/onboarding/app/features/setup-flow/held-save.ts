@@ -1,8 +1,18 @@
 /**
- * A save the machine took but HELD for the owner is not a failed save: a page's `commit` rejects with one of these, and the frame says its
- * words as a quiet note in the warning ink (no error colour, the ferret does not look worried) while the page stays; the next Next goes on.
- * Onboarding's own pages and frame share it, so the kernel's `commit` contract (a rejection with an Error) does not change.
+ * What a page's `commit` says besides "saved" or "failed" (onboarding's own pages and frame share these; the kernel's `commit` contract,
+ * a rejection with an Error, does not change):
+ *   - `HeldSave`: the save did not take effect and trying again will not help (a change waits for the owner, no right to configure, a file
+ *     that does not check). The frame says its words as a quiet note in the warning ink (no error, the ferret is not worried) and stays;
+ *     the page lets the next Next with the same pick through.
+ *   - `GoOnLater`: leave this page now and record it LATER (never done): the person was told, and nothing in effect answers the question.
  */
 export class HeldSave extends Error {
   override readonly name = 'HeldSave';
+}
+
+export class GoOnLater extends Error {
+  override readonly name = 'GoOnLater';
+  constructor() {
+    super('Go on, left for later.');
+  }
 }
