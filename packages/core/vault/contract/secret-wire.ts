@@ -12,7 +12,13 @@ import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { SecretLimitsViewSchema } from './limits.ts';
 import { SecretTargetSchema } from './secret-scopes.ts';
-import { MAX_SECRETS_PER_DAEMON, SecretNameSchema, SecretSummarySchema, SecretValueSchema } from './secrets.ts';
+import {
+  MAX_SECRET_NAME_LENGTH,
+  MAX_SECRETS_PER_DAEMON,
+  SecretNameSchema,
+  SecretSummarySchema,
+  SecretValueSchema,
+} from './secrets.ts';
 
 // ─── listing ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -138,7 +144,18 @@ const SecretCloneNamesOrNoneSchema = z
   .readonly();
 
 /** An account's handle as a copy names it: the same words a secret's name allows (Accounts' own `AccountIdSchema`). */
-export const CloneAccountIdSchema = SecretNameSchema;
+/**
+ * An account is named by its HANDLE. A Git account (`github-<login>`) is not one: its token and project keys are sealed where Git
+ * accounts keeps them and are never copied, so it cannot be named here, and the sentence says so.
+ */
+export const CloneAccountIdSchema = z
+  .string()
+  .min(1)
+  .max(MAX_SECRET_NAME_LENGTH)
+  .regex(
+    /^[A-Z][A-Z0-9_]*$/u,
+    'an account is named by its handle (uppercase letters, digits and underscores); a Git account cannot be copied: its token and keys stay where they are sealed, and it is connected again on the other machine',
+  );
 export const MAX_CLONE_ACCOUNTS = 256;
 
 /** Which accounts to copy, and whether their 2FA seeds go with them (a separate tick: a seed on two machines doubles where codes are made). */

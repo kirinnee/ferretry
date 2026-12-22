@@ -88,6 +88,10 @@ const foldedUsername = (username: string): string => username.trim().normalize('
  * The plaintext side. Given only to the redactor and the input service; the directory holds its seal port and the
  * look-alike route its `lookAlike`. Nothing it answers leaves the daemon except into an input request's target.
  */
+/** The one sentence for an SSH key account that a copy would carry: true on both machines, and it says what to do instead. */
+export const sshKeyNotCopied = (ids: readonly string[]): string =>
+  `${ids.join(', ')} ${ids.length === 1 ? 'is an SSH key account' : 'are SSH key accounts'}: a private key never leaves the machine that holds it, so nothing was copied. Make a new key on the other machine and add its public half to your servers`;
+
 export class AccountVault implements AccountSealPort {
   private readonly documents: AccountDocuments;
 
@@ -237,6 +241,9 @@ export class AccountVault implements AccountSealPort {
     const missing = ids.filter(id => !Object.hasOwn(document.accounts, id));
     if (missing.length > 0) throw new LoginEntryError('unknown_login', `there is no account ${missing.join(', ')}`);
     const accounts = ids.map(id => [id, document.accounts[id] as AccountRecord] as const);
+    // A PRIVATE KEY NEVER TRAVELS, silently or otherwise: an SSH key account is refused by name before any value is opened.
+    const keys = accounts.filter(([, account]) => account.kind === 'ssh-key' || account.ssh !== undefined);
+    if (keys.length > 0) throw new LoginEntryError('invalid_change', sshKeyNotCopied(keys.map(([id]) => id)));
     const wanted = accounts.flatMap(([, account]) => [
       ...(account.seals.password === undefined ? [] : [account.seals.password]),
       ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),

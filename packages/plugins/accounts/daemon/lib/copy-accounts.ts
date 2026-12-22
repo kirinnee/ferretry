@@ -28,7 +28,7 @@ import {
   type SignInRecord,
   type TwoFactorKeyRecord,
 } from '../../contract/routes/index.ts';
-import type { AccountVault } from './account-vault.ts';
+import { type AccountVault, sshKeyNotCopied } from './account-vault.ts';
 import { type AccountDirectory, type AccountDraft, LoginEntryError } from './accounts.ts';
 import { SecretStoreError } from './seal.ts';
 
@@ -107,6 +107,9 @@ export class AccountsClone implements SecretCloneAccounts {
     if (!parsed.success)
       throw new CloneAccountsRefused('accounts_refused', 'the accounts in this bundle do not read; nothing was copied');
     const part = parsed.data;
+    // Whoever sealed the part, a private key is not filed from a bundle: an SSH key account is refused by name.
+    const keys = part.accounts.filter(account => account.kind === 'ssh-key').map(account => account.id);
+    if (keys.length > 0) throw new CloneAccountsRefused('accounts_refused', sshKeyNotCopied(keys));
     const named = part.accounts.map(account => account.id);
     if (part.seeds !== ask.seeds || named.length !== ask.ids.length || !named.every((id, at) => id === ask.ids[at]))
       throw new CloneAccountsRefused(
