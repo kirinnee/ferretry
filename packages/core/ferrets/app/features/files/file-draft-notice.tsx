@@ -11,7 +11,7 @@ import type { DraftOffer, DraftRegistry } from './file-drafts.ts';
 import type { DiscardAsk } from './file-edit-panel.tsx';
 import { Note } from './files-views.tsx';
 
-export const useDraftSnapshot = (registry: DraftRegistry) =>
+const useDraftSnapshot = (registry: DraftRegistry) =>
   useSyncExternalStore(registry.subscribe, registry.snapshot, registry.snapshot);
 
 const PHASE_WORDS: Readonly<Record<string, string>> = {
@@ -22,7 +22,7 @@ const PHASE_WORDS: Readonly<Record<string, string>> = {
 /** When it was typed, in the reader's own clock: the time today, the day and time before. */
 const whenWords = (at: number): string => clockOfInstant(at, { now: Date.now() })?.short ?? 'earlier';
 
-export const DraftOfferRow = ({
+const DraftOfferRow = ({
   offer,
   showPath,
   onContinue,
@@ -54,7 +54,7 @@ export const DraftOfferRow = ({
 };
 
 /** What to do with an offered draft: Continue opens it (the caller opens the file first), Discard asks and then deletes it. */
-export const useOfferActions = (registry: DraftRegistry, discardAsk: DiscardAsk) => ({
+const useOfferActions = (registry: DraftRegistry, discardAsk: DiscardAsk) => ({
   discard: async (path: string): Promise<void> => {
     if (await discardAsk.ask([path])) registry.discardOffer(path);
   },

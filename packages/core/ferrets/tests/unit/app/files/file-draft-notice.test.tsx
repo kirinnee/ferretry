@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { DraftDoor, DraftRow } from '@ferretry/app';
-import { WithViewPlace } from '@ferretry/app/testing';
 import { noteClientDrafts } from '@ferretry/app/testing';
 import { draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
@@ -14,7 +13,10 @@ import { type FsFixture, fsClient, scopeOf } from './support/fs-client.ts';
 const V1 = 'a'.repeat(64);
 const rows = new Map<string, DraftRow>();
 const door: DraftDoor = {
-  keep: async (ferret, path, row) => void rows.set(`${ferret}\n${path}`, row) ?? true,
+  keep: async (ferret, path, row) => {
+    rows.set(`${ferret}\n${path}`, row);
+    return true;
+  },
   read: async (ferret, path) => rows.get(`${ferret}\n${path}`),
   paths: async ferret =>
     [...rows.keys()].filter(key => key.startsWith(`${ferret}\n`)).map(key => key.slice(ferret.length + 1)),
@@ -52,11 +54,7 @@ const open = async () => {
   noteClientDrafts(client, door);
   const scope = scopeOf(client, 'work');
   scopes.push(scope);
-  const mounted = await mount(
-    <WithViewPlace>
-      <FilesTab scope={scope} />
-    </WithViewPlace>,
-  );
+  const mounted = await mount(<FilesTab scope={scope} />);
   return { mounted, scope };
 };
 
@@ -79,10 +77,9 @@ describe('a draft the device kept', () => {
 
   it('shows nothing while the machine has not answered (offline or locked), and says nothing of the row', async () => {
     fixture.files = { 'a.ts': new TypeError('Failed to fetch') };
-    const { mounted } = await open();
+    const { mounted, scope } = await open();
     try {
-      await new Promise(resolve => setTimeout(resolve, 100));
-      await interact(async () => undefined);
+      await interact(() => draftsFor(scope).recover());
       expect(mounted.container.textContent).not.toContain('Unsaved changes');
       expect(rows.size).toBe(1);
     } finally {
@@ -97,9 +94,8 @@ describe('a draft the device kept', () => {
       await interact(() =>
         must(mounted.container.querySelector<HTMLElement>('[data-draft-continue]'), 'continue').click(),
       );
-      await settle(() => mounted.container.querySelector('.cm-content') !== null);
+      await settle(() => mounted.container.querySelector('[data-fs-save]') !== null);
       expect(draftsFor(scope).get('a.ts')?.text).toBe('one\ntwo\n');
-      expect(mounted.container.querySelector('[data-fs-save]')).not.toBeNull();
       expect(mounted.container.textContent).toContain('Unsaved changes');
     } finally {
       await mounted.unmount();

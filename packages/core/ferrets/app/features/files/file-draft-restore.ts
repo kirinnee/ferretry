@@ -32,7 +32,7 @@ export const removedWords = (path: string, why: 'unreadable' | 'uneditable'): st
     : `A saved draft of ${path} was removed because that file can no longer be edited here.`;
 
 /** A failed read, sorted. Only a refusal that is about this file or this device ends the draft; anything that could pass waits. */
-export const verdictOfFailure = (error: unknown): RestoreVerdict => {
+const verdictOfFailure = (error: unknown): RestoreVerdict => {
   const failure = callFailure(error);
   if (failure?.status === 404 && failure.code !== 'unknown_route') return { kind: 'offer', answer: { kind: 'gone' } };
   const code = typeof failure?.code === 'string' ? failure.code : '';

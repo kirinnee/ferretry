@@ -173,16 +173,16 @@ describe('writing the device’s copy', () => {
     registry.type('a.ts', 'mine\n');
     await later(8); // the write is on its way (it takes 10 ms to land)
     registry.drop('a.ts');
-    await later(60);
+    await later(40);
     expect(door.row('a.ts')).toBeUndefined();
     // And one still waiting for typing to stop is cancelled by the drop.
-    const waiting = new DraftRegistry({ keepAfterMs: 30 });
+    const waiting = new DraftRegistry({ keepAfterMs: 20 });
     made.push(waiting);
     waiting.adopt(scope);
     waiting.begin(scope, 'b.ts', 'x', V1);
     waiting.type('b.ts', 'y');
     waiting.drop('b.ts');
-    await later(60);
+    await later(40);
     expect(door.row('b.ts')).toBeUndefined();
   });
 
