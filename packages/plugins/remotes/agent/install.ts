@@ -73,9 +73,9 @@ const argv = (ports: InstallPorts, plan: InstallPlan): readonly string[] => [
   plan.offers.join(','),
 ];
 
-/** What the service carries from the installing shell: where the key lives and what to call this machine. */
+/** What the service carries from the installing shell: where the key lives, what to call this machine, and where the Android SDK is (a service does not read the login profile that says so). */
 const carried = (ports: InstallPorts): readonly (readonly [string, string])[] =>
-  (['FYW_HOME', 'FYW_NAME'] as const).flatMap(name => {
+  (['FYW_HOME', 'FYW_NAME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT'] as const).flatMap(name => {
     const value = ports.env[name];
     return value === undefined || value === '' ? [] : [[name, value] as const];
   });

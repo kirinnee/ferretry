@@ -154,6 +154,7 @@ export class ElevenLabsReplyVoice implements ReplySpeakerApi {
       keySet: await this.keySet(),
       ...(config.voiceId === undefined ? {} : { voiceId: config.voiceId }),
       model: config.model,
+      provider: this.parts.settings().provider,
     };
   }
 
