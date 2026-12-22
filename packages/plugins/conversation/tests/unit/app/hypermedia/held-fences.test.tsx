@@ -225,7 +225,10 @@ describe('a :::tabs container is held as code (r12 H11a)', () => {
     const held = holdFences(text);
     expect(held.match(/fy-tabs-held/gu)).toHaveLength(2);
     expect(held.match(/fy-accordion-held/gu)).toHaveLength(1);
-    expect(holdFences([human, longer].join('\n\n'))).toBe([human, longer].join('\n\n'));
+    // A longer name is a container Durian does not know: it is held by nobody, and its lines are escaped so its words stay text.
+    expect(holdFences([human, longer].join('\n\n'))).toBe(
+      [human, ['\\:::tabs-x', '#### One', 'x', '\\:::'].join('\n')].join('\n\n'),
+    );
   });
 
   it('holds an accordion as the code it is: one host block, its own lines shown, no row drawn', async () => {
