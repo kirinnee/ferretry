@@ -122,13 +122,14 @@ it('withholds a frame that was already handed over when the clean scan before it
 });
 
 it('never sends a native picture again once an element was a password or code field, for however short a time', async () => {
+  // The shapes Chrome sends: a changed attribute, the inserted element itself, a shadow host’s own light children.
   const becomes: readonly [string, unknown][] = [
     ['DOM.attributeModified', { name: 'type', value: 'PASSWORD' }],
     ['DOM.attributeModified', { name: 'autocomplete', value: 'section-a one-time-code' }],
-    ['DOM.childNodeInserted', { node: { nodeType: 1, children: [{ attributes: ['id', 'x', 'type', 'password'] }] } }],
+    ['DOM.childNodeInserted', { node: { nodeType: 1, attributes: ['id', 'x', 'type', 'password'] } }],
     [
       'DOM.childNodeInserted',
-      { node: { nodeType: 1, shadowRoots: [{ attributes: ['autocomplete', 'new-password'] }] } },
+      { node: { nodeType: 1, shadowRoots: [{}], children: [{ attributes: ['autocomplete', 'new-password'] }] } },
     ],
   ];
   for (const [name, event] of becomes) {

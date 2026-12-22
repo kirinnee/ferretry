@@ -34,8 +34,9 @@ export class CaptureFrameWindow {
   }
 
   /**
-   * `secretSeen` is told the moment an element BECOMES a password or code field, ahead of any picture of it: a field that is one for less
-   * than a drawn frame is gone before a scan can look, and only this event ever says so.
+   * `secretSeen` is told when an element BECOMES a password or code field, or one is put in directly: a field that is one for less than a
+   * drawn frame can be gone before a scan looks. KNOWN GAP: Chrome reports an inserted block without its children, so a field NESTED in one
+   * that is gone again before a scan is only covered by the frame's date (`check`), which is a margin, not a proof.
    */
   async watch(session: CDPSession, secretSeen: () => void): Promise<void> {
     if (!this.watched.has(session)) {
