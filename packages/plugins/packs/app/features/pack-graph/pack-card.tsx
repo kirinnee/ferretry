@@ -18,6 +18,19 @@ import { MemberName, StateLabel } from './helper-card.tsx';
 
 type Member = PackRow | PackSelfRow;
 
+/** A ferret ABOVE "You are here": a small chip, a dot, its name (a link), no figures. */
+export const PackChip = memo(
+  function PackChip({ member }: { readonly member: Member }) {
+    return (
+      <div className="fy-tx-chip" data-pack-card={member.id} data-tone={toneOf(member)}>
+        <i aria-hidden="true" className="fy-pg-dot" data-tone={toneOf(member)} />
+        <MemberName className="fy-tx-name" member={member} />
+      </div>
+    );
+  },
+  (a, b) => stampOf(a.member) === stampOf(b.member),
+);
+
 export const PackCard = memo(
   function PackCard({ member, here }: { readonly member: Member; readonly here: boolean }) {
     const [turns, tokens, context, cost] = factsOf(member).facts;

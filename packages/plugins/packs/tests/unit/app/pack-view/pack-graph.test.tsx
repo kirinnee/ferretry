@@ -343,11 +343,13 @@ describe('the tree and the List', () => {
     expect(view?.container.querySelector('[data-pack-graph="list"] ul.fy-pg-cards > li.fy-pg-card')).not.toBeNull();
   });
   it('starts with the ferrets above, You are here and its own ferrets drawn, and nothing deeper', async () => {
+    state.table = abovePack();
     await page({ tree: true });
     const drawn = [...(view?.container.querySelectorAll('[data-pack-card]') ?? [])].map(node =>
       node.getAttribute('data-pack-card'),
     );
-    expect(drawn).toEqual(expect.arrayContaining(['f-ben', 'f-rhea', 'f-mara', 'f-tobi', 'f-ines', 'f-odo']));
+    expect(drawn).toEqual(expect.arrayContaining(['f-ada', 'f-bea', 'f-mara', 'f-tobi', 'f-odo']));
+    expect(drawn).not.toContain('f-ines');
     expect(drawn).not.toContain('f-wren');
     expect(view?.container.querySelectorAll('[data-here]')).toHaveLength(1);
   });
@@ -355,7 +357,7 @@ describe('the tree and the List', () => {
     await page({ tree: true });
     const card = view?.container.querySelector('[data-pack-card="f-tobi"]') as HTMLElement;
     expect(card.querySelector('a[data-pack-open="f-tobi"]')).not.toBeNull();
-    expect(card.textContent).toContain('Needs you');
+    expect(card.textContent).toContain('Working');
     expect(card.textContent).toContain('Sonnet 5.5');
     expect(card.textContent).toContain('~$5.98');
     expect(card.querySelector('[data-pack-figures]')?.textContent).toMatch(

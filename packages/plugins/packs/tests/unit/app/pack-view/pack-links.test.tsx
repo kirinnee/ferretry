@@ -5,6 +5,7 @@ import { act, type ComponentType, type ReactNode } from 'react';
 import type { PackTable } from '../../../../contract/index.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
 import { mockupEvents, PACK_NOW, mockupPack } from '../../support/pack-fixtures.ts';
+import { showList } from '../../support/pack-list.ts';
 import { steeredClock } from '../../support/timers.ts';
 import { mockUi, sidePanelRequests, testClock } from '../../support/ui-doubles.tsx';
 
@@ -99,6 +100,7 @@ describe('Open chat and Reply open the registered Conversation page of the machi
     await withWidth(390, async () => {
       view = await mount(draw('desktop-2'));
       await settle();
+      await showList((view as Mounted).container);
       await click(view.container.querySelector('[data-pack-fold="f-tobi"]'));
       await click(
         [...view.container.querySelectorAll('[data-node="f-wren"] button')].find(node => node.textContent === 'Reply'),
@@ -128,6 +130,7 @@ describe('Open chat and Reply open the registered Conversation page of the machi
   it('says so, and goes nowhere, when no installed plugin declares a chat page', async () => {
     view = await mount(draw('laptop', false));
     await settle();
+    await showList((view as Mounted).container);
     // With no page to go to a name is plain text, not a link that opens nothing; Reply is where the press lands.
     expect(view.container.querySelector('[data-pack-open]')).toBeNull();
     await click(view.container.querySelector('[data-pack-fold="f-tobi"]'));
@@ -153,6 +156,7 @@ describe('Open chat and Reply open the registered Conversation page of the machi
       );
     view = await mount(toggling(installed));
     await settle();
+    await showList((view as Mounted).container);
     await click(view.container.querySelector('[data-pack-fold="f-tobi"]'));
     await click(reply());
     expect(view.container.querySelector('[data-pack-unlinked]')).not.toBeNull();

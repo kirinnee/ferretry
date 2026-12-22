@@ -353,6 +353,29 @@ const aboveMember = (row: PackAncestorRow): PackSelfRow => {
   return { ...rest, depth: 0 };
 };
 
+/**
+ * The tree over `members` with the ferrets above it hung as a chain from the oldest down to the asked ferret. `root` is where
+ * the drawing starts (the oldest ferret above, else the asked ferret); `here` is the asked ferret, the one "you are here" marks.
+ * A ferret above that is also a member (a malformed table) is not drawn twice.
+ */
+export function treeWithAbove(
+  above: readonly PackSelfRow[],
+  members: readonly Member[],
+): {
+  readonly root: string | undefined;
+  readonly here: string | undefined;
+  readonly nodes: ReadonlyMap<string, PackNode>;
+} {
+  const base = treeOf(members);
+  const chain = above.filter(member => !base.nodes.has(member.id));
+  if (base.root === undefined || chain.length === 0) return { root: base.root, here: base.root, nodes: base.nodes };
+  const nodes = new Map(base.nodes);
+  chain.forEach((member, index) => {
+    nodes.set(member.id, { member, children: [chain[index + 1]?.id ?? base.root] as string[] });
+  });
+  return { root: chain[0]?.id, here: base.root, nodes };
+}
+
 /** The ferrets above the asked one, oldest first, as members. Empty when the table names none. */
 export const ancestorsOf = (table: PackTable): readonly PackSelfRow[] => (table.ancestors ?? []).map(aboveMember);
 

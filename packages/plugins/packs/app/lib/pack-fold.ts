@@ -10,7 +10,7 @@
  * open branches belongs to the panel, not to the table, so an open branch stays open when the pack is read again.
  */
 import type { PackRow, PackSelfRow } from '../../contract/index.ts';
-import { type PackNode, type PackTone, toneOf, treeOf } from './pack-model.ts';
+import { type PackNode, type PackTone, toneOf, treeOf, treeWithAbove } from './pack-model.ts';
 
 type Member = PackRow | PackSelfRow;
 
@@ -139,18 +139,13 @@ export interface PackTree {
  * (a malformed table) is not drawn twice. A repeat or a cycle is cut by {@link treeOf}.
  */
 export function packTree(above: readonly Member[], members: readonly Member[]): PackTree {
-  const base = treeOf(members);
-  if (base.root === undefined) return { root: undefined, here: undefined, nodes: new Map() };
+  const base = treeWithAbove(above as readonly PackSelfRow[], members);
   const nodes = new Map<string, PackNode>();
   for (const [id, node] of base.nodes) {
     const kids = inOrder(node.children.map(child => (base.nodes.get(child) as PackNode).member)).map(m => m.id);
     nodes.set(id, { member: node.member, children: kids });
   }
-  const chain = above.filter(member => !nodes.has(member.id));
-  chain.forEach((member, index) => {
-    nodes.set(member.id, { member, children: [chain[index + 1]?.id ?? base.root] as string[] });
-  });
-  return { root: chain[0]?.id ?? base.root, here: base.root, nodes };
+  return { root: base.root, here: base.here, nodes };
 }
 
 /** How many ferrets are under each one at any depth, and whether one of them needs you: what the "+N" button says. */

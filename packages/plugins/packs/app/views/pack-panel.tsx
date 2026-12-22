@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PackTable, PacksEndpoints } from '../../contract/index.ts';
 import { CardActionsContext, type CardActions } from '../features/pack-graph/helper-card.tsx';
 import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
-import { PackCard } from '../features/pack-graph/pack-card.tsx';
+import { PackCard, PackChip } from '../features/pack-graph/pack-card.tsx';
 import { PackGraph } from '../features/pack-graph/pack-graph.tsx';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { CostNote, costLegend, PackLedger } from '../features/pack-tree/pack-ledger.tsx';
@@ -138,7 +138,8 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const tree = useMemo(() => packTree(above, shown), [above, shown]);
     const openSet = useMemo(() => chosenOpen ?? startOpen(tree), [chosenOpen, tree]);
     const folded = useMemo(() => branchesOf(shown, openSet, CANVAS_NODE_LIMIT), [shown, openSet]);
-    const everyBranch = useMemo(() => new Set([...startOpen(tree), ...openAll(shown)]), [shown, tree]);
+    const branches = useMemo(() => openAll(shown), [shown]);
+    const everyBranch = useMemo(() => new Set([...startOpen(tree), ...branches]), [branches, tree]);
     const allOpen = everyBranch.size > 0 && [...everyBranch].every(id => openSet.has(id));
     const depths = useMemo(() => depthsOf(shown), [shown]);
     const totals = useMemo(() => totalsOf(shown), [shown]);
@@ -235,7 +236,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
               {table.rows.some(row => row.state === 'ended') ? (
                 <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
               ) : null}
-              {everyBranch.size === 0 ? null : (
+              {branches.size === 0 ? null : (
                 <OpenAllButton
                   allOpen={allOpen}
                   onToggle={() => setChosenOpen(allOpen ? startOpen(tree) : everyBranch)}
@@ -267,9 +268,12 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                             onSelect={setReport}
                             onToggle={actions.toggle}
                             open={openSet}
-                            renderCard={id => {
+                            renderCard={(id, info) => {
                               const node = tree.nodes.get(id);
-                              return node === undefined ? null : (
+                              if (node === undefined) return null;
+                              return info.chip ? (
+                                <PackChip member={node.member} />
+                              ) : (
                                 <PackCard here={id === tree.here} member={node.member} />
                               );
                             }}
