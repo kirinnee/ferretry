@@ -126,7 +126,7 @@ describe('the connectivity test', () => {
     should(await w.connectivity.retest()).equal('online');
     should(w.saved()).eql([{ since: 1_000, until: 1_000 + TEST_FRESH_MS + 1 }]);
     should(await w.connectivity.silenceFloor()).equal(1_000 + TEST_FRESH_MS + 1);
-    should(await w.connectivity.hasOpenOutage()).be.false();
+    should(w.connectivity.inOutage()).be.false();
   });
 
   it('should let an unknown test neither open nor end an outage, and an open outage never blocks an act', async () => {
@@ -135,7 +135,7 @@ describe('the connectivity test', () => {
     w.advance(TEST_FRESH_MS + 1);
     w.answers.anthropic = 'unclear';
     should(await w.connectivity.offlineNow()).be.false();
-    should(await w.connectivity.hasOpenOutage()).be.true();
+    should(w.connectivity.inOutage()).be.true();
   });
 
   it('should answer from the last test while it is under 30 s old, and test again after', async () => {
@@ -236,10 +236,20 @@ describe('disarming', () => {
 });
 
 describe('the ledger is history', () => {
-  it('should read as no outage and no floor when it cannot be read', async () => {
-    const w = world({ anthropic: 'answered', openai: 'answered' });
+  it('should never be read for a decision: an unreadable ledger changes neither the verdict nor the floor', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
     w.failures.read = true;
-    should(await w.connectivity.hasOpenOutage()).be.false();
+    should(await w.connectivity.offlineNow()).be.true();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    should(await w.connectivity.retest()).equal('online');
+    should(await w.connectivity.silenceFloor()).equal(1_000 + TEST_FRESH_MS + 1);
+  });
+
+  it('should have no floor, and no outage, before the verdict has seen one', async () => {
+    const w = world({ anthropic: 'answered', openai: 'answered' });
+    await w.connectivity.check();
+    should(w.connectivity.inOutage()).be.false();
     should(await w.connectivity.silenceFloor()).be.undefined();
   });
 
@@ -302,5 +312,210 @@ describe('a stalled ledger write', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     should(w.saved()).have.length(1);
     should(w.journal).eql(['warden.outage_began']);
+  });
+});
+
+describe('the floor is the verdict, not the ledger', () => {
+  /** A store whose WRITE waits for `release()`, as the detached close of an outage would. */
+  function held(w: ReturnType<typeof world>) {
+    const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+    const real = holder.ports.store.update;
+    let release: () => void = () => undefined;
+    holder.ports.store.update = async change => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return await real(change);
+    };
+    return { release: () => release() };
+  }
+
+  it('should give the new floor the moment the online answer is known, while the close of the outage is still held', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const close = held(w);
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    should(await w.connectivity.retest()).equal('online');
+    // The ledger still shows the outage OPEN; the floor is already from after it.
+    should(w.saved()).eql([{ since: 1_000 }]);
+    should(await w.connectivity.silenceFloor()).equal(1_000 + TEST_FRESH_MS + 1);
+    close.release();
+  });
+});
+
+describe('a ledger write that outlives its generation', () => {
+  /** The store runs `change` the moment it is asked and holds the COMMIT until `release()`: the atomic write has begun. */
+  function committing(w: ReturnType<typeof world>) {
+    const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+    let release: () => void = () => undefined;
+    let stored: readonly Outage[] = [];
+    holder.ports.store.update = async change => {
+      const next = change(stored);
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      stored = next;
+      return stored;
+    };
+    return { release: () => release(), stored: () => stored };
+  }
+
+  it('should be dropped, and said once, when it is still queued behind the store after the bound and the feature retired', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const queued = (() => {
+      const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+      const real = holder.ports.store.update;
+      let release: () => void = () => undefined;
+      holder.ports.store.update = async change => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        return await real(change);
+      };
+      return { release: () => release() };
+    })();
+    await w.connectivity.check();
+    w.expire();
+    w.connectivity.retire();
+    queued.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.saved()).eql([]);
+    should(w.journal).eql(['warden.outage_not_stored']);
+  });
+
+  it('should be dropped, with no claim of storing, when the feature retires before the store reaches it', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+    const real = holder.ports.store.update;
+    let release: () => void = () => undefined;
+    holder.ports.store.update = async change => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return await real(change);
+    };
+    await w.connectivity.check();
+    w.connectivity.retire();
+    release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.saved()).eql([]);
+    should(w.journal).eql([]);
+  });
+
+  it('should say ONE truthful line when its commit had begun before the bound: it is not claimed lost, then logged as begun', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const write = committing(w);
+    await w.connectivity.check();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    w.expire();
+    w.connectivity.retire();
+    write.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(write.stored()).have.length(1);
+    should(w.journal).eql(['warden.outage_began']);
+  });
+});
+
+describe('the verdict read without a test (offlineKnown)', () => {
+  it('should be false before any test, and never start one', () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    should(w.connectivity.offlineKnown()).be.false();
+    should(w.probed).eql([]);
+    should(w.saved()).eql([]);
+  });
+
+  it('should be true while the last test, both hosts refused, is under 30 s old, and false from 30 s on', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    const probes = w.probed.length;
+    should(w.connectivity.offlineKnown()).be.true();
+    w.advance(TEST_FRESH_MS - 1);
+    should(w.connectivity.offlineKnown()).be.true();
+    w.advance(1);
+    should(w.connectivity.offlineKnown()).be.false();
+    should(w.probed).have.length(probes);
+  });
+
+  it('should be false for an online, an unknown or a retired verdict', async () => {
+    const online = world({ anthropic: 'answered', openai: 'answered' });
+    await online.connectivity.check();
+    should(online.connectivity.offlineKnown()).be.false();
+    const unknown = world({ anthropic: 'failed', openai: 'unclear' });
+    await unknown.connectivity.check();
+    should(unknown.connectivity.offlineKnown()).be.false();
+    const retired = world({ anthropic: 'failed', openai: 'failed' });
+    await retired.connectivity.check();
+    retired.connectivity.retire();
+    should(retired.connectivity.offlineKnown()).be.false();
+  });
+
+  it('should treat a clock that went back as unknown, not as down', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.check();
+    w.advance(-1);
+    should(w.connectivity.offlineKnown()).be.false();
+  });
+});
+
+describe('the latest outage, start and end read together (recentCut)', () => {
+  it('should be nothing before any outage, and for an online verdict', async () => {
+    const w = world({ anthropic: 'answered', openai: 'answered' });
+    should(w.connectivity.recentCut()).be.undefined();
+    await w.connectivity.check();
+    should(w.connectivity.recentCut()).be.undefined();
+  });
+
+  it('should open at the instant the verdict first said offline, with no end, and keep that start while it lasts', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    should(w.connectivity.recentCut()).eql({ since: 1_000 });
+    w.advance(TEST_FRESH_MS + 1);
+    await w.connectivity.retest();
+    should(w.connectivity.recentCut()).eql({ since: 1_000 });
+  });
+
+  it('should close at the very instant silenceFloor answers, and stay readable after, whatever the ledger holds', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    w.failures.read = true;
+    w.failures.write = true;
+    await w.connectivity.offlineNow();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    await w.connectivity.retest();
+    const cut = w.connectivity.recentCut();
+    should(cut).eql({ since: 1_000, until: 1_000 + TEST_FRESH_MS + 1 });
+    should(await w.connectivity.silenceFloor()).equal(cut?.until);
+    w.advance(10 * TEST_FRESH_MS);
+    await w.connectivity.check();
+    should(w.connectivity.recentCut()).eql(cut);
+  });
+
+  it('should let an unknown verdict change nothing, and a new outage replace the closed one', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    await w.connectivity.retest();
+    const first = w.connectivity.recentCut();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.anthropic = 'unclear';
+    w.answers.openai = 'unclear';
+    await w.connectivity.retest();
+    should(w.connectivity.recentCut()).eql(first);
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.anthropic = 'failed';
+    w.answers.openai = 'failed';
+    await w.connectivity.retest();
+    should(w.connectivity.recentCut()).eql({ since: 1_000 + 3 * (TEST_FRESH_MS + 1) });
+  });
+
+  it('should be cleared, with the floor, when the feature disarms', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    w.connectivity.retire();
+    should(w.connectivity.recentCut()).be.undefined();
+    should(await w.connectivity.silenceFloor()).be.undefined();
   });
 });
