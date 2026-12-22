@@ -249,6 +249,24 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   runner, so those folders are packed as one unit each and `scripts/ci/test-group-owners.test.ts` fails when they are split.
   Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
   (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
+- **Why the integration set is 24 groups in four parts (measured 2026-12-21; the 20-minute final run, card &I39).** The final root run took 47-53 min:
+  integration part b alone was 47.2 min (five groups, then cut to THREE streams after OOM kills of the ferrets chunk), and Quick Checks 17.4 min
+  (one 8x16, one unit group of 747 files alone 769 s). CPU was never the limit: too few streams and a few huge serial units were. The int set is
+  **four parts of six groups** (`part` a-d, `FY_INT_MAX_STREAMS` 6 in every part): 14,330 s of test time (`config/test-seconds.tsv`) over 24 groups is ~600 s a
+  group, and the slowest group sets a part's wall. The groups are packed longest first: a plugin's `app/` visual tests and `packages/app` files (86 % of the
+  seconds, no `adapters/` source) are placed one by one; a plugin's other tests stay whole in one group (the int ledger judges `adapters/` and needs one group
+  to reach 100 %). **The int tier's owner is the LONGEST matching prefix**, so a pin may name one file inside a folder pin
+  (`scripts/ci/test-group-owners.ts`; two groups with the same longest prefix is still the gate's failure). **The ferrets package is split in two**: its
+  daemon tests (136 files, ~4.5 GB in one process: the measured OOM cause) and the rest; a three-way split of the daemon tests was RED in the ledger
+  (`ferrets/daemon/adapters/storage/{journal-read,session-storage,session-storage-support}.ts` reached 100 % only across chunks), so the daemon chunk is one group.
+  The three files that bind a fixed port, and everything the agenda folder holds, share one group (`test-group-owners.test.ts`). **No group is over 780 s**
+  (`bun scripts/ci/test-seconds.ts budget int` prints every group and each part's total; `group-files.sh` fails the build past 780 s, naming the group).
+  What a part costs in memory is read from `memory-<part>.log`: `bun scripts/ci/int-memory.ts coverage/ci/int/memory-<part>.log` prints each group's peak and
+  each part's largest SUM of its groups at once, and exits 1 over 13,000 MB (an 8x16 holds ~13 GB of its 16).
+- **Why Quick is two jobs, and no group is over 780 s.** The unit groups and the scripts parts add up to ~2,850 s of test time; one 8x16 ran them three at a
+  time for 17.4 min. `quick-shards` (a, b) now runs a balanced half each (~1,430 s over three slots, ~9 min on a loaded server), and the judge `Quick Checks` merges
+  both reports (ledger, guarantees, parity ticks) in ~2 min. The scripts tests are dealt by `scripts/ci/test-seconds.ts partition` (longest first, the lightest part next)
+  into `scripts-1` .. `scripts-3`, so no config lists their files; `release-guards.test.ts` (288 s) stays one file in `scripts-1`.
 - **Why `Integration Shards (b)` was red so often (measured 2026-12-17 from every `integration-parts-b` artifact GitHub kept:
   300 runs, 2026-12-14 13:49 → 2026-12-17 09:00 PT, PRs and `int-after`).** 63 of 300 runs had a failing test; no shard hit
   its ceiling and `oom_kill` was 0 in every `memory-b.log`. **39** of the 63 were one test: `layout-shift.visual.test.ts`,
@@ -305,7 +323,11 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   tick writes) passed every time behind app, cli, core and the plugins before it in one process, and missed the budget
   (128-164 ms) twice as the FIRST files of a fresh process - with six and with four processes at once, so not CPU. The
   budget is unchanged; the test keeps the position it always passed in. Rebalance from
-  `unit-timings.tsv` and the JUnit per-file times, never by guessing. A SCOPED run may leave a group with no file;
+  `unit-timings.tsv` and the JUnit per-file times, never by guessing.
+  **2026-12-21 (the 20-minute final run, "Why Quick is two jobs" below):** the unit tier is now twelve groups
+  and the repository tooling's tests three `scripts-N` parts, in two jobs; `conversation-voice` (747 files, 769 s in one process) is `voice-daemon`
+  (506 s: it must stay ONE group, because five `voice/daemon/lib/stream/*` and `engine/offline-turn.ts` files reach 100 % only with every stream test;
+  a split into `stream-s` and the rest was red in the unit ledger), `voice-app` and `conversation`; `everything-else` is two groups by plugin folder letter. A SCOPED run may leave a group with no file;
   only then is an empty group not a failure (`group-files.sh` says so, `test.sh` leaves an empty ledger and a
   `scoped-out` marker).
 - **One-folder rule.** `scripts/ci/one-folder.ts` checks that every changed file outside the PR's home package is named under `## Outside files` in the PR body, with a reason (the rule is

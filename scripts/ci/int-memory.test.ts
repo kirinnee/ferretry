@@ -27,3 +27,11 @@ test('a part is judged by the largest SUM of its groups in one sample, never the
   expect(parts.get('a')).toEqual({ sum: 6100, at: '10:00:15' }); // 11,000 would be the sum of the peaks: they never overlapped
   expect(parts.get('b')).toEqual({ sum: 1000, at: '10:00:15' });
 });
+
+test('the job cgroup column is read when the log has it, and the largest sample wins', () => {
+  const a = parseSample(`${line('10:00:00', 'shard-1:900/120')}\tcgroup_mb=7000`);
+  const b = parseSample(`${line('10:00:15', 'shard-1:100/50')}\tcgroup_mb=9100`);
+  expect(a?.cgroupMb).toBe(7000);
+  expect(parseSample(line('10:00:30', 'shard-1:1/1'))?.cgroupMb).toBeUndefined();
+  expect(report([a!, b!], new Map()).cgroup).toEqual({ mb: 9100, at: '10:00:15' });
+});
