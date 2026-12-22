@@ -168,7 +168,10 @@ export function wardenFleetSession(
         : {}),
       turn,
       // A wait the ferret declared (`fy signal waiting`): it is parked, not stuck, so nothing nudges it for silence.
-      ...(ferret.waiting === undefined || ferret.state === 'stopped' ? {} : { waiting: { ...ferret.waiting } }),
+      // (A ferret still `starting` carries the machine's start line's words in `waiting`, not a wait it declared: nothing to watch.)
+      ...(ferret.waiting === undefined || ferret.state === 'stopped' || ferret.state === 'starting'
+        ? {}
+        : { waiting: { ...ferret.waiting } }),
       // Long work it declared (`fy signal working --for`): not parked, but its silence is expected until then.
       ...(ferret.working === undefined || ferret.state === 'stopped' ? {} : { working: { ...ferret.working } }),
       ...(questionSince === undefined && ferret.state === 'working'
