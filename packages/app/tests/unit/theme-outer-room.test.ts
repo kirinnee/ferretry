@@ -120,7 +120,7 @@ describe('every style declares its outer room, and it holds what the style draws
         const map = mapOf(style.id, mode);
         const problems: string[] = [];
         for (const kind of KINDS) {
-          const drawn = drawnRoom(map, kind);
+          const drawn = drawnRoom(map, kind, readStylePackCss(style.id));
           if (!drawn.ok) {
             problems.push(`${kind}: cannot measure (${drawn.reason})`);
             continue;

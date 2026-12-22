@@ -7,6 +7,7 @@
  *
  * What it measures: the OUTER layers of a `box-shadow` list (an `inset` layer paints inside and is skipped), as
  * spread + HALF the blur on every side (a soft edge fades out; the lead's rule, 2026-12-22), moved by the offset; and a focus ring, as its width plus a positive offset.
+ * Also the hover lift (a style that moves a hovered box up and left, `hoverLift`) and the press (`--press-translate`).
  * What it does not: a tilt (a `rotate()` grows a box by an amount that depends on the box), a `filter: drop-shadow`, a pseudo-element
  * the style draws itself. Those stay in the browser check (`tests/support/browser/outer-room.ts`).
  */
@@ -137,3 +138,30 @@ export function ringRoom(width: string, offset: string): Measured {
 /** A room as the four numbers a style declares, in px. */
 export const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 export type Side = (typeof SIDES)[number];
+
+/** `css` without its comments. */
+const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//gu, '');
+
+/**
+ * What a style's HOVER moves a box by, read from its rules (`translate: -2px -2px`, `transform: translate(-2px, -2px)` in a rule whose
+ * selector says `:hover`): a box lifted up and to the left paints that much further past its top and left, shadow and all. Only the
+ * negative parts count (the positive ones move into the shadow). A rule is a `control` unless its selector names a card, panel or bubble.
+ */
+export function hoverLift(css: string): { readonly control: Room; readonly panel: Room } {
+  const controls: Room[] = [];
+  const panels: Room[] = [];
+  for (const rule of withoutComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    const selector = rule[1] as string;
+    if (!selector.includes(':hover')) continue;
+    const body = rule[2] as string;
+    const both =
+      /(?:^|[;\s])translate:\s*(-?[\d.]+)px\s+(-?[\d.]+)px/u.exec(body) ??
+      /transform:\s*translate\(\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)px\s*\)/u.exec(body);
+    if (both === null) continue;
+    const dx = Number(both[1]);
+    const dy = Number(both[2]);
+    const room: Room = { top: Math.max(0, -dy), right: 0, bottom: 0, left: Math.max(0, -dx) };
+    (/card|panel|bubble/iu.test(selector) ? panels : controls).push(room);
+  }
+  return { control: widest(controls), panel: widest(panels) };
+}
