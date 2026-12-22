@@ -49,6 +49,7 @@ function world(harnessName = 'codex') {
   let remote = false;
   let broken = false;
   let identity: string | undefined = 'invented-process';
+  let channelRead = async (): Promise<'app-server' | undefined> => 'app-server';
   let processRead = async () => identity;
   const rows: LedgerRecord[] = [];
   let records: TailRecord[] = [];
@@ -95,7 +96,7 @@ function world(harnessName = 'codex') {
     onDrained: () => () => {},
   };
   const harness = {
-    deliveryChannel: async () => 'app-server' as const,
+    deliveryChannel: async () => await channelRead(),
     processIdentity: async () => await processRead(),
   };
   let harnessRead = async (): Promise<typeof harness | undefined> => harness;
@@ -179,8 +180,11 @@ function world(harnessName = 'codex') {
     remote: () => {
       remote = true;
     },
-    broken: () => {
-      broken = true;
+    broken: (value = true) => {
+      broken = value;
+    },
+    channel: (read: typeof channelRead) => {
+      channelRead = read;
     },
     identity: (value: string | undefined) => {
       identity = value;
@@ -199,6 +203,212 @@ function world(harnessName = 'codex') {
     },
   };
 }
+
+async function preparedSize(sendId: string, patch: Partial<LedgerRecord>): Promise<number> {
+  const w = world();
+  const c = w.create();
+  let size = 0;
+  w.store.afterPut = entry => {
+    if (entry.attempts.at(-1)?.phase === 'prepared') size = encodedBytes(entry);
+  };
+  try {
+    await c.offer(w.id, w.row(sendId, patch));
+    expect(size).toBeGreaterThan(0);
+    return size;
+  } finally {
+    c.dispose();
+  }
+}
+
+async function tick(w: ReturnType<typeof world>, count: number, milliseconds = 1000): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    await w.clock.advance(milliseconds);
+    await flush();
+  }
+}
+
+for (const roomy of [true, false])
+  test(`REMOTE launch read hiccup cannot prepare B past missing A, roomy=${roomy}`, async () => {
+    const big = { message: 'B'.repeat(4000), matchText: 'B' };
+    const small = { message: 's', matchText: 's' };
+    const a = await preparedSize('A', big);
+    const b = await preparedSize('B', small);
+    const w = world();
+    w.remote();
+    let c = w.create();
+    try {
+      w.linked(false);
+      expect(await c.offer(w.id, w.row('A', big))).toMatchObject({ disposition: 'queued' });
+      expect(await c.offer(w.id, w.row('B', small))).toMatchObject({ disposition: 'queued' });
+      await tick(w, 5);
+      expect(await w.store.get('A')).toBeUndefined();
+      expect(await w.store.get('B')).toBeUndefined();
+      w.store.limit = roomy ? Infinity : 4 * a + b - 1;
+      let reads = 0;
+      w.channel(async () => (++reads === 1 ? undefined : 'app-server'));
+      w.linked(true);
+      await tick(w, 1);
+      const youngerAfterHiccup = await w.store.get('B');
+      await tick(w, 3600);
+      c.dispose();
+      c = w.create();
+      c.changed(w.id);
+      await tick(w, 3600);
+      expect(w.requests.map(request => request.sendId)).toEqual(['A', 'B']);
+      expect(youngerAfterHiccup).toBeUndefined();
+      expect(w.resumed).toEqual([]);
+      expect(w.warns).not.toContain(FULL_SENTENCE);
+    } finally {
+      c.dispose();
+    }
+  });
+
+test('LOCAL launch read hiccup keeps B behind capacity-held A and an unanswered Z', async () => {
+  const big = { message: 'B'.repeat(4000), matchText: 'B' };
+  const small = { message: 's', matchText: 's' };
+  const a = await preparedSize('A', big);
+  const b = await preparedSize('B', small);
+  const w = world();
+  let c = w.create();
+  try {
+    await c.offer(w.id, w.row('Z', { message: 'z', matchText: 'z' }));
+    expect(w.requests.map(request => request.sendId)).toEqual(['Z']);
+    w.store.fillOnSend = 'A';
+    expect(await c.offer(w.id, w.row('A', big))).toMatchObject({ disposition: 'queued' });
+    w.store.fillOnSend = undefined;
+    w.store.full = false;
+    w.store.limit = 4 * a - 1;
+    expect(await c.offer(w.id, w.row('B', small))).toMatchObject({ disposition: 'queued' });
+    await tick(w, 3);
+    expect(await w.store.get('B')).toBeUndefined();
+    let reads = 0;
+    w.channel(async () => (++reads === 1 ? undefined : 'app-server'));
+    await tick(w, 121); // Z's settlement deadline releases its unanswered hand.
+    w.store.limit = encodedBytes((await w.store.get('Z'))!) + 4 * a + b - 1;
+    await tick(w, 3600);
+    c.dispose();
+    c = w.create();
+    c.changed(w.id);
+    await tick(w, 3600);
+    expect(w.requests.map(request => request.sendId)).toEqual(['Z', 'A', 'B']);
+    expect(w.resumed).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('ordinary B waits for A preparation without a capacity warning or a one-second retry', async () => {
+  const w = world();
+  let release!: () => void;
+  const preparing = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let first = true;
+  const c = w.create({
+    mask: async text => {
+      if (first) {
+        first = false;
+        await preparing;
+      }
+      return text;
+    },
+  });
+  try {
+    const a = c.offer(w.id, w.row('A'));
+    await flush();
+    expect(w.rows.map(row => row.sendId)).toEqual(['A']);
+    expect(await c.offer(w.id, w.row('B'))).toMatchObject({ disposition: 'queued' });
+    expect(await w.store.get('B')).toBeUndefined();
+    release();
+    await a;
+    await tick(w, 5, 0);
+    expect(w.requests.map(request => request.sendId)).toEqual(['A', 'B']);
+    expect(w.warns).toEqual([]);
+  } finally {
+    release();
+    c.dispose();
+  }
+});
+
+for (const fate of ['delivered', 'cancelled', 'taken back'] as const)
+  test(`a missing row ${fate} during admission does not stop repair of the next row`, async () => {
+    const w = world();
+    const c = w.create();
+    let first = true;
+    w.channel(async () => {
+      if (!first) return 'app-server';
+      first = false;
+      const patch: Partial<LedgerRecord> = fate === 'taken back' ? { owner: 'mailbox', untyped: true } : { fate };
+      w.rows[0] = { ...w.rows[0]!, ...patch };
+      return undefined;
+    });
+    try {
+      w.rows.push(w.row('A', { owner: 'tail' }), w.row('B', { owner: 'tail' }));
+      c.changed(w.id);
+      await tick(w, 5, 0);
+      expect(await w.store.get('B')).toBeDefined();
+      if (fate === 'taken back') expect(w.resumed).toEqual(['A', 'B']);
+      else expect(w.requests.map(request => request.sendId)).toEqual(['B']);
+      expect(w.warns).toEqual([]);
+    } finally {
+      c.dispose();
+    }
+  });
+
+for (const source of ['full', 'no channel', 'remote link down', 'read failed', 'crash before append'])
+  for (const restart of [false, true])
+    test(`rule R holds for ${source}, restart=${restart}`, async () => {
+      const w = world();
+      w.remote();
+      let c = w.create();
+      const prepared: string[] = [];
+      const violations: string[] = [];
+      w.store.afterPut = entry => {
+        if (entry.attempts.at(-1)?.phase !== 'prepared' || prepared.includes(entry.sendId)) return;
+        prepared.push(entry.sendId);
+        for (const row of w.rows.slice(
+          0,
+          w.rows.findIndex(row => row.sendId === entry.sendId),
+        ))
+          if (
+            row.owner === 'tail' &&
+            (row.fate === 'accepted' || row.fate === 'queued') &&
+            !w.store.entries.has(row.sendId)
+          )
+            violations.push(`${entry.sendId} before ${row.sendId}`);
+      };
+      try {
+        if (source === 'full') w.store.fillOnSend = 'A';
+        if (source === 'no channel') w.channel(async () => undefined);
+        if (source === 'remote link down') w.linked(false);
+        if (source === 'read failed') w.broken();
+        if (source === 'crash before append') w.rows.push(w.row('A', { owner: 'tail' }));
+        else expect(await c.offer(w.id, w.row('A'))).toMatchObject({ disposition: 'queued' });
+        expect(await c.offer(w.id, w.row('B'))).toMatchObject({ disposition: 'queued' });
+        if (source !== 'crash before append') await tick(w, 5);
+        expect(await w.store.get('A')).toBeUndefined();
+        expect(await w.store.get('B')).toBeUndefined();
+        expect(w.requests).toEqual([]);
+        if (source !== 'full') expect(w.warns).not.toContain(FULL_SENTENCE);
+        w.store.fillOnSend = undefined;
+        w.store.full = false;
+        w.channel(async () => 'app-server');
+        w.linked(true);
+        w.broken(false);
+        if (restart) {
+          c.dispose();
+          c = w.create();
+        }
+        c.changed(w.id);
+        await tick(w, 3600);
+        expect(prepared).toEqual(['A', 'B']);
+        expect(violations).toEqual([]);
+        expect(w.requests.map(request => request.sendId)).toEqual(['A', 'B']);
+        expect(w.resumed).toEqual([]);
+      } finally {
+        c.dispose();
+      }
+    });
 
 test('a remote ferret cannot enter ordinary Mailbox acceptance or resume a local untyped row', async () => {
   const w = world();

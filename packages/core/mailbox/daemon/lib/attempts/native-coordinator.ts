@@ -29,7 +29,7 @@ import { nativeProofGate } from './native-proof-gate.ts';
 import { SendOwnership } from './ownership.ts';
 import { orderedTrackerRows } from './ordered-view.ts';
 import { lastAttempt, newEntry, type SendEntry } from './rules.ts';
-import { AttemptStoreFull, FULL_SENTENCE, encodedBytes, prepareEntry } from './entry-storage.ts';
+import { AttemptStoreFull, encodedBytes, prepareEntry } from './entry-storage.ts';
 import type { TailRouting } from './routing.ts';
 import type { ClaudeChannel } from '../../../contract/index.ts';
 import type { OwnedSnapshot } from './owned-acts.ts';
@@ -133,16 +133,17 @@ export class NativeCoordinator implements TailRouting {
       this.changed(ferret);
       return queued(ferret, row.sendId);
     }
-    // Acceptance may have queued another row since preflight. Never spend its missing entry's capacity.
-    held ||= await this.olderMissing(ferret, graph, row.sendId);
-    if (held) this.deps.warn(FULL_SENTENCE);
-    if (accepted.created && !held) {
+    if (accepted.created) {
       try {
-        const status = await this.sendEntry(graph, row, channel);
+        const status = await this.sendEntry(ferret, graph, row, channel);
         held = status.state === 'held';
-      } catch {
+      } catch (error) {
         held = true;
-        this.deps.warn('a committed Tail send is waiting for its attempt store; it was not handed again');
+        this.deps.warn(
+          error instanceof AttemptStoreFull
+            ? error.message
+            : 'a committed Tail send is waiting for its attempt store; it was not handed again',
+        );
       }
     }
     this.changed(ferret);
@@ -510,8 +511,14 @@ export class NativeCoordinator implements TailRouting {
     for (const row of rows) {
       if (row.owner !== 'tail' || !open(row) || (await graph.store.get(row.sendId)) !== undefined) continue;
       const channel = await this.admit(ferret, row, graph.view, graph.port);
-      if (channel === undefined) await graph.ownership.returnMissing(row.sendId);
-      else {
+      if (channel === undefined) {
+        if (!(await graph.ownership.returnMissing(row.sendId))) {
+          // The admission read may have raced settlement or a hand-back; only a still-open Tail row holds the line.
+          const current = (await this.deps.ledger.list(ferret)).find(value => value.sendId === row.sendId);
+          if (current?.owner === 'tail' && open(current)) break;
+          continue;
+        }
+      } else {
         const full = this.refusal(graph, row, channel);
         if (full !== undefined) {
           // Keep newer missing rows unprepared too; older release/idle recovery still runs after this loop.
@@ -519,7 +526,7 @@ export class NativeCoordinator implements TailRouting {
           break;
         }
         try {
-          await this.sendEntry(graph, row, channel);
+          await this.sendEntry(ferret, graph, row, channel);
         } catch (error) {
           if (!(error instanceof AttemptStoreFull)) throw error;
           this.deps.warn(error.message);
@@ -542,11 +549,20 @@ export class NativeCoordinator implements TailRouting {
     return prepared.ok ? graph.store.refusal?.(encodedBytes(prepared.value)) : undefined;
   }
 
-  private async sendEntry(graph: Graph, row: LedgerRecord, channel: 'mcp-channel' | 'app-server' | 'typed') {
+  private async sendEntry(
+    ferret: SessionId,
+    graph: Graph,
+    row: LedgerRecord,
+    channel: 'mcp-channel' | 'app-server' | 'typed',
+  ) {
     const text = row.message + (row.passiveBlock ?? '');
     const mask = this.deps.mask;
     const masked = mask === undefined ? text : await attemptRead(async () => await mask(text), this.deps.clock);
     if (masked === undefined) throw new Error('the outbound fingerprint could not be prepared');
+    // Every caller accepts its row first. Older rows are already in the ledger before newer ones, so no newer
+    // acceptance can overtake this check. Enforce FIFO here, at the one prepared-entry writer, for every caller.
+    if (await this.olderMissing(ferret, graph, row.sendId))
+      return { sendId: row.sendId, state: 'held' as const, attempts: [] };
     return await graph.session.send({ sendId: row.sendId, text, channel, matchWords: wordKey(masked) });
   }
 
