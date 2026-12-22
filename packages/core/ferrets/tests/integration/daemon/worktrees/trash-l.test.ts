@@ -92,26 +92,23 @@ test('r6 probe 2: a moved intact pending checkout keeps its live Git metadata', 
   expect(f.kept.length).toBeGreaterThan(0);
 });
 
-test.each(['edited', 'staged', 'untracked'] as const)(
-  'pending restore preserves %s work after proving readable Git status',
-  async kind => {
-    const f = await fixture();
-    await f.trash();
-    f.clock.advance(7 * 86400000);
-    let allowed = true;
-    await withJournalProbe(f, row => {
-      if (row.trash?.phase === 'purge-pending') allowed = false;
-    }).trash!.purge(saying(() => allowed));
-    const held = quarantinePath(f.row());
-    const name = kind === 'untracked' ? 'new-note' : 'README.md';
-    await Bun.write(path.join(held, name), 'valuable uncommitted work');
-    if (kind === 'staged') await setupGit(held, 'add', name);
-    await f.build().trash!.restore(f.target);
-    expect(await readFile(path.join(f.target, name), 'utf8')).toBe('valuable uncommitted work');
-    expect(f.row().trash).toBeUndefined();
-    expect((await setupGit(f.target, 'status', '--porcelain')).trim()).not.toBe('');
-  },
-);
+test('pending restore preserves edited, staged and untracked work after proving readable Git status', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  let allowed = true;
+  await withJournalProbe(f, row => {
+    if (row.trash?.phase === 'purge-pending') allowed = false;
+  }).trash!.purge(saying(() => allowed));
+  const held = quarantinePath(f.row());
+  const names = ['README.md', 'staged-note', 'new-note'];
+  for (const name of names) await Bun.write(path.join(held, name), 'valuable uncommitted work');
+  await setupGit(held, 'add', 'staged-note');
+  await f.build().trash!.restore(f.target);
+  for (const name of names) expect(await readFile(path.join(f.target, name), 'utf8')).toBe('valuable uncommitted work');
+  expect(f.row().trash).toBeUndefined();
+  expect((await setupGit(f.target, 'status', '--porcelain')).trim()).not.toBe('');
+});
 
 test('a failed root-removal receipt preserves metadata even after a durable first-unlink receipt', async () => {
   const f = await fixture();
