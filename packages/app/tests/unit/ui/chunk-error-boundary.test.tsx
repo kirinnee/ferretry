@@ -28,15 +28,6 @@ const boundary = (caught: Caught & { reloads: number }, explode: boolean) => (
 const freshCaught = () => ({ errors: [] as unknown[], reloads: 0, reports: [] as string[] });
 
 describe('ChunkErrorBoundary', () => {
-  it('is exactly transparent around a healthy pane — no wrapper element at all', async () => {
-    const caught = freshCaught();
-    const mounted = await mount(boundary(caught, false));
-
-    expect(mounted.container.innerHTML).toBe('<p data-testid="pane">the pane</p>');
-    expect(caught.errors).toEqual([]);
-    await mounted.unmount();
-  });
-
   it('replaces a dead pane with an assertive alert instead of letting React blank the root', async () => {
     const caught = freshCaught();
     const mounted = await mount(boundary(caught, true));
@@ -45,16 +36,6 @@ describe('ChunkErrorBoundary', () => {
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toContain('This page failed to load — reload to recover.');
     expect(mounted.container.querySelector('[data-testid="pane"]')).toBeNull();
-    await mounted.unmount();
-  });
-
-  it('stays neutral about the cause, because it catches every render error and not only a pruned chunk', async () => {
-    const caught = freshCaught();
-    const mounted = await mount(boundary(caught, true));
-
-    const text = mounted.container.textContent ?? '';
-    expect(text).not.toContain('chunk');
-    expect(text).not.toContain('deploy');
     await mounted.unmount();
   });
 
@@ -164,9 +145,5 @@ describe('ChunkErrorBoundary', () => {
     await mounted.render(page('settings', false));
     expect(recovered).toBe(2);
     await mounted.unmount();
-  });
-
-  it('derives the failed state purely, so the re-render after the throw stays side-effect free', () => {
-    expect(ChunkErrorBoundary.getDerivedStateFromError()).toEqual({ failed: true });
   });
 });

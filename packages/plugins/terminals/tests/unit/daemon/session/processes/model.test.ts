@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { SESSION_PROCESS_COMMAND_MAX } from '../../../../../daemon/lib/protocol/session-processes.ts';
+import { SESSION_PROCESS_COMMAND_MAX } from '../../../../../contract/index.ts';
 import should from 'should';
 import {
   cpuPercent,

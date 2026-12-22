@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err, ok } from '@ferretry/std';
@@ -30,6 +30,11 @@ import { composePrivateFiles } from '../../../manifest/privacy.ts';
  */
 
 const parents: string[] = [];
+/** Folders a describe block shares between its read-only cases: removed once, after the last of them. */
+const shared: string[] = [];
+afterAll(async () => {
+  for (const parent of shared.splice(0)) await rm(parent, { recursive: true, force: true });
+});
 afterEach(async () => {
   // Every case builds a fence over 65,536 fake sessions, and the engine left each one's garbage on the heap: this file
   // alone peaked at 2.0 GB RSS (0.5 GB collected after each case) and lifted the kernel unit group to 6.6 GB, beside
@@ -50,9 +55,9 @@ const LIST = composePrivateFiles([
 /** The step an inode of an entry on the closed device is moved by, so it is never one the fence already holds. */
 const INODE_STEP = 7_000_000_000n;
 
-async function layout() {
+async function layout(keep = false) {
   const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-private-pinned-`));
-  parents.push(parent);
+  (keep ? shared : parents).push(parent);
   const home = `${parent}/home`;
   const sessions = `${home}/state/ferrets/sessions`;
   const work = `${parent}/work`;
@@ -264,23 +269,34 @@ const DISKS: readonly { readonly name: string; readonly devices: (here: bigint) 
 ];
 
 describe.each(DISKS)('PF-budget a closed tree is closed against every root of an owner: $name', ({ devices }) => {
-  const setup = async () => {
-    const l = await layout();
+  const setup = async (keep = false) => {
+    const l = await layout(keep);
     const here = ((await REAL.identity(l.work)) as FileIdentity).device;
     const split = devices(here);
     const fs = closedDisk(l, split);
+    return { l, here, split, fs, root: workRoot(l, fs, split) };
+  };
+
+  // The cases that only READ (the table and the name verdict) share one world per disk: its 65,536 sessions are listed and
+  // fenced once, not once per case. A case that changes the disk (the remove) builds its own.
+  let world: ReturnType<typeof setup> | undefined;
+  const readOnly = () => (world ??= setup(true));
+
+  // The fence over 65,536 sessions is built once per disk here, where each case below used to build it a second time
+  // beside the root's own: this is the table's control (which devices the fence closes), and every case's refusals rest on it.
+  test('PF-budget the fence closes the sessions’ devices and not the work folder’s own', async () => {
+    const { l, here, split, fs } = await setup();
     const fence = await fenceOf(fs, l.home, LIST);
     expect(fence.closed.has(split.folder)).toBe(true);
     expect(fence.closed.has(split.file)).toBe(true);
     // The work folder is on the real disk, so it is not refused whole: the control for the table.
     expect(fence.closed.has(here)).toBe(false);
-    return { l, split, root: workRoot(l, fs, split) };
-  };
+  }, 120_000);
 
   test.each(CASES)(
     'PF-budget the unpinned root and the pinned root answer alike, and as the closed device demands: $op $rel is $answer',
     async ({ rel, op, answer }) => {
-      const { root } = await setup();
+      const { root } = await readOnly();
       const doors = [unpinnedDoor(root), await pinnedDoor(root)];
       try {
         const answers = await Promise.all(doors.map(door => door.run(op, rel)));
@@ -293,7 +309,7 @@ describe.each(DISKS)('PF-budget a closed tree is closed against every root of an
   );
 
   test('PF-budget the pinned root’s name verdict refuses an entry on the closed device, and the probe skips what sits inside it', async () => {
-    const { root } = await setup();
+    const { root } = await readOnly();
     const door = await pinnedDoor(root);
     const pinned = door.pinned as HeldRoot;
     const probe = pinned.probe();
@@ -350,7 +366,7 @@ describe('PF-budget the pinned root judges the descriptors it holds, against a f
   test('PF-budget the fence is asked for on every open of a pin: sessions that grow past the budget AFTER the pin close their device against it', async () => {
     const l = await layout();
     const devices = split(((await REAL.identity(l.work)) as FileIdentity).device);
-    let holders = 2;
+    let holders = 65_535;
     const root = workRoot(
       l,
       closedDisk(l, devices, () => holders),
@@ -358,7 +374,8 @@ describe('PF-budget the pinned root judges the descriptors it holds, against a f
     );
     const pinned = await root.pin(named(root, '.'));
     try {
-      // The control: with the sessions inside the budget their device is not closed, so the mount is an ordinary name.
+      // The control: one session inside the budget (65,535 hold the file) their device is not closed, so the mount is an ordinary name;
+      // the 65,536th, grown after the pin, is the one that closes it.
       expect(await outcome(async () => (await pinned.open('mounted.txt')).close())).toBe('allowed');
       holders = 65_536;
       expect(await outcome(async () => (await pinned.open('mounted.txt')).close())).toBe('refused:fenced');

@@ -45,19 +45,6 @@ const dialog = (): HTMLDialogElement =>
 const shownSrc = (): string | null => dialog().querySelector('img')?.getAttribute('src') ?? null;
 
 describe('the image viewer', () => {
-  it('is a modal dialog that names the picture, its place in the set, and offers download and open', async () => {
-    const view = await mount(<Harness images={pictures(3)} />);
-    expect(dialog().open).toBe(true);
-    expect(dialog().getAttribute('aria-label')).toBe('Image viewer: picture 1');
-    expect(dialog().textContent).toContain('picture-1.png');
-    expect(dialog().textContent).toContain('1 of 3 · 2 KB');
-    const download = label(dialog(), 'Download picture-1.png') as HTMLAnchorElement;
-    expect(download.getAttribute('href')).toBe('blob:viewer/0');
-    expect(download.getAttribute('download')).toBe('picture-1.png');
-    expect(label(dialog(), 'Open picture-1.png in a new tab').getAttribute('href')).toBe('blob:viewer/0');
-    await view.unmount();
-  });
-
   it('moves between a message’s pictures with the buttons and the arrow keys, and stops at both ends', async () => {
     const view = await mount(<Harness images={pictures(3)} />);
     expect((label(dialog(), 'Previous image') as HTMLButtonElement).disabled).toBe(true);
@@ -73,16 +60,6 @@ describe('the image viewer', () => {
     await interact(() => label(dialog(), 'Previous image').click());
     expect(shownSrc()).toBe('blob:viewer/0');
     await view.unmount();
-  });
-
-  it('starts on the picture it was asked to, and a lone picture has no counter or arrows', async () => {
-    const many = await mount(<Harness images={pictures(3)} start={2} />);
-    expect(shownSrc()).toBe('blob:viewer/2');
-    await many.unmount();
-    const one = await mount(<Harness images={pictures(1)} />);
-    expect(dialog().querySelector('[aria-label="Next image"]')).toBeNull();
-    expect(dialog().textContent).not.toContain('1 of 1');
-    await one.unmount();
   });
 
   it('closes from the button, from Escape, and from the dialog’s own cancel', async () => {

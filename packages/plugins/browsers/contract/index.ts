@@ -17,3 +17,4 @@ export * from './wire/stream.ts';
 export * from './wire/surface.ts';
 export * from './wire/target.ts';
 export * from './wire/remote-launch.ts';
+export * from './endpoints.ts';

@@ -1,5 +1,7 @@
-import { type ApiResponse, jsonResponse } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import type { LimitsView } from '../../protocol/limits.ts';
+import { TerminalsEndpoints } from '../../../../contract/index.ts';
+import { rowsOf } from './rows.ts';
 
 /**
  * Ferret limits: `GET /v1/cgroups/config`, read-only. `limits.yaml` is the machine's one human-editable
@@ -15,6 +17,6 @@ export interface LimitsSubsystem {
   view(): Promise<LimitsView>;
 }
 
-export function limitsHandler(subsystem: LimitsSubsystem): () => Promise<ApiResponse> {
-  return async () => jsonResponse(await subsystem.view());
+export function limitsRoutes(subsystem: LimitsSubsystem) {
+  return serveEndpoints(rowsOf(TerminalsEndpoints, 'limits'), { limits: async () => await subsystem.view() });
 }

@@ -9,6 +9,8 @@ type SessionId = FerretId;
 export interface QueueRequest {
   /** The sender's idempotency key: a retried request is answered from the message it already made. */
   readonly id: string;
+  /** Internal lineage of a person's new retry, committed with this queue acceptance. */
+  readonly retryOf?: string | undefined;
   readonly sender: SendSenderKind;
   readonly from?: string | undefined;
   readonly fromName?: string | undefined;

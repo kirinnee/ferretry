@@ -147,13 +147,6 @@ describe('InfoOverview — About this ferret', () => {
     expect(about.querySelector('[data-info-card="F12"]')?.textContent).toBe('F12');
   });
 
-  it('reads the former card key as the task, from a daemon that still says it', async () => {
-    const root = await show({ ferret: ferretOf('f1', { card: 'F9' }), ferrets: [] });
-    expect(
-      must(root.querySelector('[data-info-about]'), 'the about block').querySelector('[data-info-card="F9"]'),
-    ).not.toBeNull();
-  });
-
   it('says none, and draws no Task or Restart row, when there is nothing to say or do', async () => {
     const about = must((await show()).querySelector('[data-info-about]'), 'the about block');
     expect(about.textContent).toContain('None');

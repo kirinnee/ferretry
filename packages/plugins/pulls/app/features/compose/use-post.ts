@@ -1,17 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { ExpectedAccount, PostedAnswer } from '../../../contract/index.ts';
-import { readPullPage } from '../../lib/client.ts';
-import { fetchThreads } from '../threads/api.ts';
-import {
-  failureOf,
-  isAccountChanged,
-  isReceiptUnsure,
-  isSecretStop,
-  type PostPayload,
-  type PullAddress,
-  type PullsClient,
-  sendPost,
-} from './api.ts';
+import { type PullAddress, type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
+import { failureOf, isAccountChanged, isReceiptUnsure, isSecretStop, type PostPayload } from './api.ts';
 
 /**
  * What the person is told after a tap. One phase at a time: the screen draws exactly this.
@@ -48,14 +38,48 @@ export function mintRequestId(): string {
     .padEnd(16, '0');
 }
 
+/** Sends ONE post. Never called twice for one tap: the hook holds the request id and the in-flight flag. */
+function sendPost(
+  client: PullsClient,
+  address: PullAddress,
+  payload: PostPayload,
+  request: {
+    readonly requestId: string;
+    readonly body: string;
+    /** The account the person was shown: the daemon refuses the post when the project posts as another by then. */
+    readonly account: ExpectedAccount;
+    readonly postAnyway?: true;
+  },
+) {
+  const api = pullsApi(client);
+  const { requestId, ...fields } = request;
+  // The one id of this tap, and its only home: the daemon posts once per id, however often the call is sent.
+  const init = { params: pullParams(address), headers: { 'x-fy-request-id': requestId } };
+  switch (payload.kind) {
+    case 'comment':
+      return api.comment({ ...init, body: fields });
+    case 'reply':
+      return api.reply({ ...init, body: { ...fields, threadId: payload.threadId } });
+    case 'line': {
+      const { kind: _kind, ...line } = payload;
+      return api.lineComment({ ...init, body: { ...fields, ...line } });
+    }
+    case 'review': {
+      const { kind: _kind, comments, ...review } = payload;
+      return api.review({ ...init, body: { ...fields, ...review, comments: [...comments] } });
+    }
+  }
+}
+
 /**
  * Reads the place a post would be (the actual thread for a reply or a line comment, the page for a PR comment), fresh,
  * and says whether it could be read. It is what stands between "not sure it was posted" and "post again".
  */
 async function readWhereItWouldBe(client: PullsClient, address: PullAddress, payload: PostPayload): Promise<boolean> {
   try {
-    if (payload.kind === 'comment' || payload.kind === 'review') await readPullPage(client, address);
-    else await fetchThreads(client, address.project, address.owner, address.name, address.number);
+    if (payload.kind === 'comment' || payload.kind === 'review')
+      await pullsApi(client).page({ params: pullParams(address) });
+    else await pullsApi(client).threads({ params: pullParams(address) });
     return true;
   } catch {
     return false;

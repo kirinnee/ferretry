@@ -12,7 +12,7 @@ import { SurfaceControl } from '../../../daemon/tools/control.ts';
 import { rootFiles } from '../../../daemon/tools/files.ts';
 import { BrowserTools } from '../../../daemon/tools/service.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
-import type { BrowserToolCall } from '../../../daemon/tools/wire.ts';
+import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
 import { BrowserProfileStore } from '../../../daemon/worker/control/adapters/profile-store.ts';
 import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
 import { browserKernel } from '../../support/kernel.ts';

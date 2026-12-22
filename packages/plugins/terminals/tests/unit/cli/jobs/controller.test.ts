@@ -1,3 +1,5 @@
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../../../../contract/index.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { JobVerbs } from '../../../../cli/lib/jobs/controller.ts';
@@ -62,7 +64,12 @@ function harness(answer: (call: RecordedCall) => unknown, stdout: string | undef
     io,
     signals,
     exits,
-    sut: new JobVerbs(client, io, { self: process, signals, timers, sessionId: 's1' }),
+    sut: new JobVerbs(endpointsClient(TerminalsEndpoints, client), io, {
+      self: process,
+      signals,
+      timers,
+      sessionId: 's1',
+    }),
   };
 }
 
@@ -192,7 +199,7 @@ describe('fy job attach', () => {
     // Arrange
     const { calls, client } = recordingClient(() => ({}));
     const io = capturedIo();
-    const sut = new JobVerbs(client, io, {
+    const sut = new JobVerbs(endpointsClient(TerminalsEndpoints, client), io, {
       self: { pid: 1, cwd: () => '/', stdoutFile: () => undefined, exit: () => undefined },
       signals: new FakeSignals(),
       timers: { nowMs: () => 0, sleep: async () => undefined, deadline: () => AbortSignal.abort() },
@@ -366,8 +373,7 @@ describe('fy job: the signal deadline', () => {
     // Arrange
     const h = harness(answers(call => call.route.endsWith('/output')));
     const running = h.sut.attach(invocation(['build']));
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     // Act
     h.signals.handler?.('SIGTERM');

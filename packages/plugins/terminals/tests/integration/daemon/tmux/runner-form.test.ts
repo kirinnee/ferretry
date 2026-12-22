@@ -196,6 +196,20 @@ describe('structured questions: the runner’s form seam', () => {
     expect(keys(world)).toEqual(['Enter']);
   });
 
+  it('formKey runs the last look after the SECOND pane metadata read of the write too, so a disarm landing in it sends nothing', async () => {
+    const world = subject();
+    let armed = true;
+    const start = world.factsReads();
+    // The first read binds the pane; the write's own binding check reads the metadata a SECOND time: the disarm lands there.
+    world.afterFacts(read => {
+      if (read === start + 2) armed = false;
+    });
+    await expect(world.runner.formKey(world.handle, 'Enter', undefined, { last: () => armed })).rejects.toThrow();
+    expect(world.factsReads()).toBeGreaterThanOrEqual(start + 2);
+    expect(keys(world)).toEqual([]);
+    expect(world.guards).toEqual([]);
+  });
+
   it('formKey refuses a last look beside the unattended stop, whose own final refusal it cannot join', async () => {
     const world = subject();
     await expect(

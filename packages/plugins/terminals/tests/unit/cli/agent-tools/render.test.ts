@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { renderControlView, renderToolReport } from '../../../../cli/lib/agent-tools/render.ts';
-import type { SurfaceControlView } from '../../../../cli/lib/protocol/surface-control.ts';
+import type { SurfaceControlView } from '../../../../contract/index.ts';
 
 const AT = '2026-11-07T10:00:00.000Z';
 const emptyView = (): SurfaceControlView => ({

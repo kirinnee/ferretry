@@ -5,15 +5,15 @@
  */
 import { Badge, Button, ExternalLink, Loading, Spinner } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useRead } from '@ferretry/app';
+import { useCallback, useState } from 'react';
 import { budgetSentence, type IssuePage } from '../../../contract/index.ts';
-import { type PullsClient, reasonOf } from '../../lib/client.ts';
+import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
 import { projectPagePath } from '../../lib/paths.ts';
 import { Entry } from '../pr-page/conversation.tsx';
 import { localTime } from '../pr-page/format.ts';
 import { trimSpace } from '../pr-page/prose-model.ts';
 import { SafeProse } from '../pr-page/safe-prose.tsx';
-import { type IssueAddress, type IssuesClient, readIssuePage } from './api.ts';
 import { CardChip } from './card-chip.tsx';
 import { COMMENT_STEP, MAKING_WORDS, UNSURE_WORDS } from './model.ts';
 import { useMakeCard } from './use-make-card.ts';
@@ -24,34 +24,25 @@ type Reading =
   | { readonly status: 'paused'; readonly until: string }
   | { readonly status: 'ready'; readonly page: IssuePage; readonly stale?: string };
 
-function useReading(client: IssuesClient, address: IssueAddress): { reading: Reading; refresh: () => void } {
-  const [reading, setReading] = useState<Reading>({ status: 'loading' });
-  const [tick, setTick] = useState(0);
+/** What names one issue: the project, the repository and the number. */
+type IssueAddress = PullAddress;
+
+function useReading(client: PullsClient, address: IssueAddress): { reading: Reading; refresh: () => void } {
+  const api = pullsApi(client);
   const { project, owner, name, number } = address;
-  useEffect(() => {
-    let live = true;
-    void tick;
-    readIssuePage(client, { project, owner, name, number }).then(
-      answer => {
-        if (live)
-          setReading(
-            answer.kind === 'page' ? { status: 'ready', page: answer } : { status: 'paused', until: answer.until },
-          );
-      },
-      (cause: unknown) => {
-        if (!live) return;
-        setReading(previous =>
-          previous.status === 'ready'
-            ? { status: 'ready', page: previous.page, stale: reasonOf(cause) }
-            : { status: 'failed', message: reasonOf(cause) },
-        );
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [client, project, owner, name, number, tick]);
-  return { reading, refresh: useCallback(() => setTick(value => value + 1), []) };
+  const { value, error, refresh } = useRead(
+    call => api.issue({ params: pullParams({ project, owner, name, number }), ...call }),
+    [api, project, owner, name, number],
+  );
+  const reading: Reading =
+    value !== undefined
+      ? value.kind === 'page'
+        ? { status: 'ready', page: value, ...(error === undefined ? {} : { stale: reasonOf(error) }) }
+        : { status: 'paused', until: value.until }
+      : error === undefined
+        ? { status: 'loading' }
+        : { status: 'failed', message: reasonOf(error) };
+  return { reading, refresh: useCallback(() => void refresh(), [refresh]) };
 }
 
 /** The one action: put this issue on the project's board, or say it is there already. */
@@ -63,7 +54,7 @@ function CardBar({
   onMade,
   onOpen,
 }: {
-  readonly client: IssuesClient;
+  readonly client: PullsClient;
   readonly address: IssueAddress;
   readonly daemon: string;
   readonly page: IssuePage;
@@ -129,7 +120,7 @@ function Body({
   onOpen,
 }: {
   readonly page: IssuePage;
-  readonly client: IssuesClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   readonly address: IssueAddress;
   readonly refresh: () => void;

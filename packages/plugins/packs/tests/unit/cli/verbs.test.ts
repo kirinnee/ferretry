@@ -1,17 +1,16 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { packVerbs } from '../../../cli/lib/verbs.ts';
-import { FakePackGateway } from './fixtures.ts';
+import { FakePackClient } from './fixtures.ts';
 
 /** The verbs over a gateway whose Clean up start is refused, and the terminal they write to. */
 function refusing() {
-  const gateway = new FakePackGateway();
+  const gateway = new FakePackClient();
   gateway.started = { outcome: 'refused', message: 'Clean up has no folder to run its ferret in.' };
   const out: string[] = [];
   const err: string[] = [];
   const verbs = packVerbs({
-    client: {} as never,
-    gateway,
+    client: gateway,
     io: { out: text => out.push(text), err: text => err.push(text), isTty: false },
     host: {},
   });

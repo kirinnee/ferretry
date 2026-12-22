@@ -40,7 +40,11 @@ function reasonOf(error: unknown): string {
 }
 
 export class FetchHttp implements Http {
-  constructor(private readonly network: FetchPort) {}
+  /** `timeoutMs` is injectable only so a test can see the real deadline fire without waiting out the production 15 s. */
+  constructor(
+    private readonly network: FetchPort,
+    private readonly timeoutMs = TIMEOUT_MS,
+  ) {}
 
   async request(request: HttpRequest): Promise<HttpResponse> {
     let response: Response;
@@ -50,7 +54,7 @@ export class FetchHttp implements Http {
         headers: request.headers ?? {},
         ...(request.body === undefined ? {} : { body: request.body }),
         redirect: 'manual',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
       throw new Unreachable(reasonOf(error));

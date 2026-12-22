@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { ContextFeed, recentMessages } from '../../../daemon/lib/stream/context-feed.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await nextTurn();
 };
 
 const feedOver = (read: (ferretId: string) => Promise<readonly string[] | undefined>, enabled = () => true) => {

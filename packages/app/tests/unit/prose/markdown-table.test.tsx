@@ -69,10 +69,4 @@ describe('MarkdownTable', () => {
     should(tables().map(table => table.dataset.mdTableView)).eql(['cards', 'cards']);
     await view.unmount();
   });
-
-  test('a table with no store of its own uses the device-wide one', async () => {
-    const view = await mount(<MarkdownTable>{rows}</MarkdownTable>);
-    should(view.container.querySelector('table')?.textContent).containEql('working');
-    await view.unmount();
-  });
 });

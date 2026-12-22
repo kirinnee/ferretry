@@ -1,44 +1,32 @@
 import type { AuditActor, AuditDraft } from '@ferretry/core-gate/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
-import {
-  decodeParameter,
-  ApiError,
-  type CallContext,
-  jsonResponse,
-  type RouteHandler,
-} from '@ferretry/kernel/contract';
+import { ApiError, type CallContext } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
+  type GitAccountId,
+  GitAccountEndpoints,
   GitAccountIdSchema,
-  GitProviderSchema,
-  GitAccountListSchema,
-  GitAccountRemovedSchema,
-  GitDeviceFlowSchema,
-  GitDeviceFlowStatusSchema,
   GitFlowIdSchema,
-  GitConnectRequestSchema,
-  GitTokenConnectedSchema,
-  GitTokenRequestSchema,
   type GitProvider,
+  GitProviderSchema,
 } from '../contract/index.ts';
 import type { DeviceFlows } from './lib/device-flow.ts';
 import type { GitAccountsService } from './lib/service.ts';
 import type { TokenConnect } from './lib/token-connect.ts';
 
-/** A typed token is a page of text at most; anything longer is not one. */
-const TOKEN_BODY_BYTES = 2048;
-
 /** The provider a route names, or a 404: only a provider in `GIT_PROVIDERS` has a sign-in. */
-function providerOf(call: CallContext): GitProvider {
-  const provider = GitProviderSchema.safeParse(decodeParameter(call.params.get('provider') ?? ''));
+function providerOf(name: string): GitProvider {
+  const provider = GitProviderSchema.safeParse(name);
   if (!provider.success) throw new ApiError(404, 'no such Git provider', GIT_ACCOUNT_CODES.unknownProvider);
   return provider.data;
 }
 
-function flowIdOf(call: CallContext): string {
-  const id = GitFlowIdSchema.safeParse(decodeParameter(call.params.get('flowId') ?? ''));
-  if (!id.success) throw new ApiError(404, 'no such sign-in is open', GIT_ACCOUNT_CODES.unknownFlow);
+/** The account a route names, or a 404. */
+export function accountOf(name: string): GitAccountId {
+  const id = GitAccountIdSchema.safeParse(name);
+  if (!id.success) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
   return id.data;
 }
 
@@ -59,35 +47,16 @@ export function gitAccountRoutes(
   /** Said once per connect, after the account is stored: the project keys follow it. */
   onConnected: (id: string) => void = () => undefined,
 ) {
-  return {
-    'POST /v1/git-accounts/:provider/device': async (call: CallContext) => {
-      const provider = providerOf(call);
-      let value: unknown;
-      try {
-        const text = await call.request.text(1024);
-        value = text === '' ? {} : JSON.parse(text);
-      } catch {
-        throw new ApiError(400, 'a connect request names a signing format', GIT_ACCOUNT_CODES.invalidRequest);
-      }
-      const parsed = GitConnectRequestSchema.safeParse(value);
-      if (!parsed.success) throw new ApiError(400, 'a signing format is ssh or gpg', GIT_ACCOUNT_CODES.invalidRequest);
-      return jsonResponse(
-        GitDeviceFlowSchema.parse(
-          await flows.start(
-            provider,
-            parsed.data.signingFormat,
-            parsed.data.expectedLogin,
-            parsed.data.webhooks === true,
-          ),
-        ),
-      );
-    },
-    'GET /v1/git-accounts/:provider/device/:flowId': async (call: CallContext) => {
-      providerOf(call);
-      const flowId = flowIdOf(call);
-      const status = GitDeviceFlowStatusSchema.parse(await flows.poll(flowId));
+  return serveEndpoints(GitAccountEndpoints, {
+    startFlow: async ({ params, body }) =>
+      await flows.start(providerOf(params.provider), body.signingFormat, body.expectedLogin, body.webhooks === true),
+    pollFlow: async ({ call, params }) => {
+      providerOf(params.provider);
+      const flowId = GitFlowIdSchema.safeParse(params.flowId);
+      if (!flowId.success) throw new ApiError(404, 'no such sign-in is open', GIT_ACCOUNT_CODES.unknownFlow);
+      const status = await flows.poll(flowId.data);
       // Recorded once per connect (the first poll that sees it done takes it), with the ACCOUNT id as the subject.
-      const connected = status.status === 'done' ? flows.takeConnected(flowId) : undefined;
+      const connected = status.status === 'done' ? flows.takeConnected(flowId.data) : undefined;
       if (connected !== undefined) {
         await record({
           event: auditKind(GIT_ACCOUNT_AUDIT.added),
@@ -97,30 +66,10 @@ export function gitAccountRoutes(
         }).catch(() => undefined);
         onConnected(connected);
       }
-      return jsonResponse(status);
+      return status;
     },
-    'POST /v1/git-accounts/:provider/token': async (call: CallContext) => {
-      const provider = providerOf(call);
-      let value: unknown;
-      try {
-        value = JSON.parse(await call.request.text(TOKEN_BODY_BYTES));
-      } catch {
-        // Nothing of the body is repeated: it may hold the token.
-        throw new ApiError(400, 'send the token as JSON: { "token": "…" }', GIT_ACCOUNT_CODES.invalidRequest);
-      }
-      const parsed = GitTokenRequestSchema.safeParse(value);
-      if (!parsed.success)
-        throw new ApiError(
-          400,
-          'a token connect sends a token, and replace when asked',
-          GIT_ACCOUNT_CODES.invalidRequest,
-        );
-      const connected = await tokens.connect(
-        provider,
-        parsed.data.token,
-        parsed.data.replace,
-        parsed.data.expectedLogin,
-      );
+    connectToken: async ({ call, params, body }) => {
+      const connected = await tokens.connect(providerOf(params.provider), body.token, body.replace, body.expectedLogin);
       // The audit line names the account only: never the token, its scopes or the request.
       await record({
         event: auditKind(GIT_ACCOUNT_AUDIT.added),
@@ -129,13 +78,9 @@ export function gitAccountRoutes(
         outcome: 'succeeded',
       }).catch(() => undefined);
       onConnected(connected.accountId);
-      return jsonResponse(GitTokenConnectedSchema.parse(connected));
+      return connected;
     },
-    'GET /v1/git-accounts': async () => jsonResponse(GitAccountListSchema.parse(await accounts.list())),
-    'DELETE /v1/git-accounts/:id': async (call: CallContext) => {
-      const id = GitAccountIdSchema.safeParse(decodeParameter(call.params.get('id') ?? ''));
-      if (!id.success) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
-      return jsonResponse(GitAccountRemovedSchema.parse(await accounts.remove(id.data)));
-    },
-  } satisfies Record<string, RouteHandler>;
+    list: async () => [...(await accounts.list())],
+    remove: async ({ params }) => await accounts.remove(accountOf(params.id)),
+  });
 }

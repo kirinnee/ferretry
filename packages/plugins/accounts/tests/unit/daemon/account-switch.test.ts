@@ -5,12 +5,9 @@ import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/te
 import { ferret, testHost } from '@ferretry/kernel/testing';
 import should from 'should';
 import {
-  accountsToUpgrade,
   accountSwitchDifferences,
   accountSwitchOf,
-  announceUpgradedSwitches,
   repointAccountSwitches,
-  upgradedSwitches,
   withAccountSwitch,
 } from '../../../contract/account-switch.ts';
 import { withAccountDefault } from '../../../contract/routes/index.ts';
@@ -18,7 +15,7 @@ import accounts from '../../../daemon/index.ts';
 
 /**
  * THE ACCOUNT SWITCH (W1-10, owner ruling 17 Dec): Use automatically / Ask first / Never per account. Pure rules first
- * (the upgrade reading, what a rename or a merge does, what counts as a loosening), then the routes through the kernel:
+ * (what a rename or a merge does, what counts as a loosening), then the routes through the kernel:
  * a passkey ONLY when an account is turned to Use automatically, and never when it is turned down.
  */
 
@@ -30,7 +27,7 @@ describe('the account switch rules', () => {
     should(accountSwitchOf(undefined, 'GITHUB')).equal('ask-first');
   });
 
-  it('should carry an account a default line names to an explicit Use automatically, once, and leave the rest alone', () => {
+  it('should preserve Never beside an unmarked default-line account without granting automatic use', () => {
     const file = withAccountSwitch(
       withAccountDefault(
         withAccountDefault({}, { scope: 'sites', key: 'github.com' }, 'GITHUB'),
@@ -40,11 +37,9 @@ describe('the account switch rules', () => {
       'GITLAB',
       'never',
     );
-    should(accountsToUpgrade(file)).eql(['GITHUB']);
-    const upgraded = upgradedSwitches(file);
-    should(upgraded.switches).eql({ GITLAB: 'never', GITHUB: 'auto' });
-    should(accountSwitchOf(upgraded, 'GITHUB')).equal('auto');
-    should(upgradedSwitches(upgraded)).equal(upgraded);
+    should(accountSwitchOf(file, 'GITHUB')).equal('ask-first');
+    should(accountSwitchOf(file, 'GITLAB')).equal('never');
+    should(accountSwitchDifferences({}, file)).eql([]);
   });
 
   it('should let the owner’s own entry decide, in either direction', () => {
@@ -83,18 +78,14 @@ describe('the account switch rules', () => {
     should(accountSwitchDifferences({}, { sites })).eql([]);
   });
 
-  it('should hold any loosening judged by the switch in effect, and skip only the announced upgrade', () => {
+  it('should hold every loosening judged by the switch in effect', () => {
     should(
       accountSwitchDifferences({ switches: { A: 'ask-first', B: 'never' } }, { switches: { A: 'auto', B: 'auto' } }),
-    ).have.length(2);
-    const release = announceUpgradedSwitches(['A']);
-    try {
-      should(accountSwitchDifferences({}, { switches: { A: 'auto', B: 'auto' } })).eql([
-        'lets ferrets use B with no ask',
-      ]);
-    } finally {
-      release();
-    }
+    ).eql(['lets ferrets use A with no ask', 'lets ferrets use B with no ask']);
+    should(accountSwitchDifferences({}, { switches: { A: 'auto', B: 'auto' } })).eql([
+      'lets ferrets use A with no ask',
+      'lets ferrets use B with no ask',
+    ]);
     should(accountSwitchDifferences({}, { switches: { A: 'auto' } })).have.length(1);
   });
 
@@ -216,26 +207,21 @@ describe('the account switch routes', () => {
     should((await put('GITLAB', 'auto')).status).equal(409);
   });
 
-  it('should upgrade an account the owner already marked always-use ONCE, with no new passkey, and never read a later line as auto', async () => {
+  it('should keep default lines Ask first and require a sign-in passkey for an explicit auto entry', async () => {
     const { h, put, read, state } = await world();
     const line = async (key: string, account: string) =>
       await h.request('PUT', '/v1/accounts/defaults', { body: { scope: 'sites', key, account } });
     should((await line('github.com', 'GITHUB')).status).equal(200);
-    // A line grants nothing by itself: until the upgrade runs the account reads Ask first.
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
+    // Even an explicit entry grants nothing without a passkey-backed sign-in rule.
+    h.setConfig('accounts.yaml', { sites: { 'github.com': 'GITHUB' }, switches: { GITHUB: 'auto' } });
     state.passkey = false;
-    await h.runJob('accounts.switch-upgrade');
-    // The upgrade wrote the owner's earlier proof as an entry of its own: nothing is asked and nothing is held. An entry
-    // with no rule behind it reads Ask first, and the app is told what turns it on (the passkey on the sign-in).
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
     const note = (await h.request('GET', '/v1/accounts/switches')).json<{ paused?: Record<string, string> }>().paused;
     should(note?.['GITHUB']).containEql('needs your passkey');
     state.passkey = true;
-    // It is one-time: a line added later is never turned into auto, even after another boot step.
     should((await line('gitlab.com', 'GITLAB')).status).equal(200);
-    await h.runJob('accounts.switch-upgrade');
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
-    // Turning it down is free and stays down although the line still names it.
     state.passkey = false;
     should((await put('GITHUB', 'ask-first')).status).equal(200);
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });

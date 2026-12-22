@@ -1,3 +1,5 @@
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../../../../contract/index.ts';
 import { afterEach, describe, it } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import should from 'should';
@@ -64,7 +66,7 @@ function verbs(one: Keeper, signals = new Signals(), pid = process.pid) {
   return {
     io,
     signals,
-    sut: new JobVerbs(gatewayOver(one.service()), io, {
+    sut: new JobVerbs(endpointsClient(TerminalsEndpoints, gatewayOver(one.service())), io, {
       self: { pid, cwd: () => one.home, stdoutFile: () => undefined, exit: () => undefined },
       signals,
       timers: {

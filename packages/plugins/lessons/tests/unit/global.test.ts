@@ -13,10 +13,9 @@ import {
   globalLessonRules,
   withGlobalLessonRule,
 } from '../../contract/index.ts';
-import { LessonsController } from '../../cli/lib/controller.ts';
 import { insertLesson, lessonFileEtag } from '../../daemon/lib/index.ts';
 import manifest from '../../manifest.ts';
-import { CapturingOutput, RecordingLessonsGateway } from './cli/fixtures.ts';
+import { run } from './cli/fixtures.ts';
 import { AGENT, HOST, drive, lessonsSubsystem } from './routes-support.ts';
 import { FakeLessonsStore, lessonsWorld, proposal } from './support.ts';
 
@@ -98,38 +97,48 @@ describe('the Global lessons document (finding 5)', () => {
 });
 
 describe('fy lesson global (finding 5)', () => {
-  const run = () => {
-    const gateway = new RecordingLessonsGateway();
-    const out = new CapturingOutput();
-    return { gateway, out, controller: new LessonsController(gateway, out, 'fy') };
-  };
+  const written = (calls: Awaited<ReturnType<typeof run>>['calls']) =>
+    calls.filter(call => call.route === 'PUT /v1/lessons/global').map(call => call.init.body);
 
   it('lists the rules numbered', async () => {
-    const { controller, out } = run();
-    await controller.global({});
-    expect(out.text).toContain('1. Use bun, not Python.');
-    expect(out.text).toContain('2. Run commands through direnv exec.');
+    const { out } = await run('lesson global');
+    expect(out).toContain('1. Use bun, not Python.');
+    expect(out).toContain('2. Run commands through direnv exec.');
   });
 
   it('edit rewords one rule against the etag it read', async () => {
-    const { controller, gateway } = run();
-    await controller.globalRule('2', ['Use', 'direnv.'], {});
-    expect(gateway.globalWrites).toEqual([
-      { text: '## Lessons\n\n- Use bun, not Python.\n- Use direnv.\n', etag: 'etag-1' },
-    ]);
+    const { calls, out } = await run('lesson global edit', ['2', 'Use', 'direnv.']);
+    expect(written(calls)).toEqual([{ text: '## Lessons\n\n- Use bun, not Python.\n- Use direnv.\n', etag: 'etag-1' }]);
+    expect(out).toBe('Global rule 2 now reads: Use direnv.\n');
   });
 
   it('remove drops one rule and keeps every other line', async () => {
-    const { controller, gateway } = run();
-    await controller.globalRule('1', undefined, {});
-    expect(gateway.globalWrites[0]?.text).toBe('## Lessons\n\n- Run commands through direnv exec.\n');
+    const { calls, out } = await run('lesson global remove', ['1']);
+    expect(written(calls)).toEqual([{ text: '## Lessons\n\n- Run commands through direnv exec.\n', etag: 'etag-1' }]);
+    expect(out).toBe('Removed Global rule 1.\n');
   });
 
-  it('refuses a rule number that is not there, writing nothing', async () => {
-    const { controller, gateway } = run();
-    await expect(controller.globalRule('9', undefined, {})).rejects.toThrow('there is no Global rule 9');
-    expect(gateway.globalWrites).toEqual([]);
+  it('refuses a rule number that is not there, and a blank rewording, writing nothing', async () => {
+    const missing = await run('lesson global remove', ['9']);
+    expect([missing.code, missing.err]).toEqual([1, 'there is no Global rule 9; fy lesson global lists 2\n']);
+    const blank = await run('lesson global edit', ['1', ' ']);
+    expect([blank.code, blank.err]).toEqual([1, 'give the new wording of the rule\n']);
+    expect([...written(missing.calls), ...written(blank.calls)]).toEqual([]);
   });
+
+  it.each([[''], [undefined]])(
+    'writes nothing over a document whose etag is %j: a blind overwrite never leaves fy',
+    async etag => {
+      const document = {
+        name: GLOBAL_LESSONS_DOCUMENT,
+        text: '- Use bun.\n',
+        notes: [],
+        ...(etag === undefined ? {} : { etag }),
+      };
+      const { code, calls } = await run('lesson global remove', ['1'], {}, { 'GET /v1/lessons/global': document });
+      expect([code, calls.map(call => call.route)]).toEqual([1, ['GET /v1/lessons/global']]);
+    },
+  );
 
   it('is declared: lesson global, lesson global edit, lesson global remove', () => {
     const verbs = manifest.actions.cli.map(entry => entry.verb);

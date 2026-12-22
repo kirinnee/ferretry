@@ -68,8 +68,8 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
     currentConfig: async () => ({ enabled }),
     nowMs: () => clock.now,
     late: {
-      newDialogClear: (ref: string, armedNow?: () => boolean) => {
-        made.push(ref);
+      newDialogClear: (ref: string, armedNow?: () => boolean, inheritedRef?: string) => {
+        made.push(inheritedRef === undefined ? ref : `${ref} (also honours ${inheritedRef})`);
         if (armedNow !== undefined) armedFns.push(armedNow);
         return {
           clear: async (
@@ -176,7 +176,7 @@ describe('the hooks trust look', () => {
     const w = world({ auto1: { mode: 'auto', login: 'work' }, auto2: { mode: 'auto', login: 'work' } });
     await w.look();
     await w.look();
-    should(w.made).eql(['warden:hooks-trust-clear']);
+    should(w.made).eql(['warden:hooks-trust-clear (also honours warden:dialog-clear)']);
     should(w.trace.filter(line => line.startsWith('decline'))).eql([
       'decline auto1',
       'decline auto2',
