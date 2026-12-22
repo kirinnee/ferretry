@@ -379,7 +379,10 @@ export class ConversationLeaseStore {
    * Claims `claim`, or reports the live holder. `standing` answers whether the session an existing lease names is still
    * writing; a caller that cannot know answers `unknown`.
    */
-  async claim(claim: ConversationLeaseClaim, standing: ConversationStanding): Promise<ConversationLeaseOutcome> {
+  async claim(
+    claim: ConversationLeaseClaim,
+    standing: (session: string) => Promise<ConversationHolderStanding>,
+  ): Promise<ConversationLeaseOutcome> {
     const conversation = ConversationIdSchema.parse(claim.conversation);
     return await this.disk.exclusive(claim.harness, async () => {
       const existing = parsedLease(await this.disk.read(claim.harness, conversation), conversation);

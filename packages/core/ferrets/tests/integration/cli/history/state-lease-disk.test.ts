@@ -160,7 +160,10 @@ describe('StateLeaseDisk files', () => {
   it('should hand the process start to whoever decides', async () => {
     // Arrange
     const { port } = await home();
-    const disk = new StateLeaseDisk(port, { startOf: async pid => pid * 2 });
+    const disk = new StateLeaseDisk(port, {
+      startOf: async pid => pid * 2,
+      probe: async () => ({ state: 'unknown' as const }),
+    });
 
     // Act
     const start = await disk.startOf(21);

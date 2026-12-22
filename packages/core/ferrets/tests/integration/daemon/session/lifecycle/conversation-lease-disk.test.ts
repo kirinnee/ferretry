@@ -160,7 +160,12 @@ describe('ConversationLeaseStateDisk files', () => {
   it('should hand the process start to whoever decides', async () => {
     // Arrange
     const { port } = await home();
-    const subject = new ConversationLeaseStateDisk(port, { startOf: async pid => pid * 2 }, clock, process.platform);
+    const subject = new ConversationLeaseStateDisk(
+      port,
+      { startOf: async pid => pid * 2, probe: async () => ({ state: 'unknown' as const }) },
+      clock,
+      process.platform,
+    );
 
     // Act
     const start = await subject.startOf(21);

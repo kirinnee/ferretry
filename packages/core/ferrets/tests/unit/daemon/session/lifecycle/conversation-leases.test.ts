@@ -528,7 +528,7 @@ describe('ConversationLeases.sweep', () => {
     disk.running.set(DAEMON_PID, 1);
     // S: the registry says it runs. T: the registry says it stopped. U: no registry, a terminal document.
     // V: no registry and no document (another home's, or never recorded). W: a document that cannot be read.
-    sessions.registry.set(S, 'running');
+    sessions.registry.set(S, 'working');
     sessions.registry.set(T, 'stopped');
     sessions.states.set(U, { id: U, status: 'completed' });
     sessions.states.set(W, 'unreadable');
