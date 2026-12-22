@@ -57,6 +57,8 @@ summary). The cause lines are deliberately **not** journal events: the journal's
 
 ## Not yet (slice 2)
 
-The no-cause alert (an unwanted start held, an unwanted stop treated as a crash), the reboot revive by boot id, the
-cut-off command record and linger on Linux. A stop made through another plugin on the owner's behalf (the Board's stop
+The no-cause alert (an unwanted start held, an unwanted stop treated as a crash). The reboot revive by boot id and the
+cut-off command record are built (Warden's `reboot.ts`, `boot-revive.ts`, `cut-command.ts`). Linger on Linux is not turned on
+by setup (it may ask for a password): the doctor's `linger` row warns while it is off and names the one command
+(`loginctl enable-linger $USER`), read from `/var/lib/systemd/linger/<user>` with nothing launched (a missing marker on a running systemd means off; the sentence says systemd _normally_ stops the service at logout, since logind can be set to keep it). A stop made through another plugin on the owner's behalf (the Board's stop
 button) is recorded as that plugin's and so does not stick.

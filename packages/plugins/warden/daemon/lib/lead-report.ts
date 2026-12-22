@@ -81,6 +81,8 @@ export type LeadCause =
       /** The ferret's predicate: "died because the agent crashed (exit 2)", "was stopped and is not running". */
       readonly dying: string;
       readonly diedAt?: string;
+      /** Its cause record holds no stop for this death, so nobody asked for it: the Warden treats it as a crash (lifecycle case 15). */
+      readonly unrecorded?: true;
       readonly outcome: { readonly status: 'revived' } | { readonly status: 'left'; readonly why: LeftWhy };
     }
   | {
@@ -270,7 +272,7 @@ const MOVE_TO_ANOTHER_FOR = (ferret: LeadFerret): LeadOption => ({
 
 function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died' }>): LeadReport {
   const at = when(cause.diedAt);
-  const dying = `${cause.dying}${at === undefined ? '' : ` at ${at}`}`;
+  const dying = `${cause.dying}${at === undefined ? '' : ` at ${at}`}${cause.unrecorded === true ? '. No stop was recorded for it, so nobody asked for this and the Warden treats it as a crash' : ''}`;
   if (cause.outcome.status === 'revived')
     return {
       kind: 'died',

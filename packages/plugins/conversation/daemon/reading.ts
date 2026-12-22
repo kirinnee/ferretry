@@ -119,7 +119,6 @@ type ReadingApi = Pick<
   | 'transcriptStamp'
   | 'pendingToolUse'
   | 'transcriptLog'
-  | 'logSearch'
   | 'addAttachment'
   | 'attachment'
   | 'unlockAttachment'
@@ -397,12 +396,6 @@ export function buildReading(deps: {
       await guarded(async () => {
         await knownFerret(ferret);
         return { v: 1 as const, ferret, log: await reader.reads.logs(ferret, options?.limit) };
-      }),
-
-    logSearch: async (ferret, query, options) =>
-      await guarded(async () => {
-        await knownFerret(ferret);
-        return await reader.reads.logSearch(ferret, { q: query, ...options });
       }),
 
     addAttachment: async (ferret, upload) =>

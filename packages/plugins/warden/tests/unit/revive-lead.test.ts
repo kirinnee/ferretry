@@ -7,6 +7,7 @@ import {
   type LeadRequest,
   type ReviveEvent,
   type ReviveState,
+  type RebootRead,
   type WardenConfig,
   type WardenMoveAttempt,
   type WardenResumeOutcome,
@@ -61,6 +62,8 @@ function harness(
     autoResume?: boolean | undefined;
     withLead?: boolean;
     moveLogin?: () => Promise<WardenMoveAttempt>;
+    /** The ferret's cause record as the Ferrets read answers it; absent: the service has no cause read at all. */
+    causes?: () => RebootRead;
   } = {},
 ) {
   const told: LeadRequest[] = [];
@@ -77,6 +80,9 @@ function harness(
     notifyOwner: async () => {},
     journal: { record: () => {} },
     ...(options.moveLogin === undefined ? {} : { moveLogin: options.moveLogin }),
+    ...(options.causes === undefined
+      ? {}
+      : { boot: { bootId: async () => 'boot-1', causes: async () => options.causes?.() as RebootRead } }),
     ...(options.withLead === false
       ? {}
       : {
@@ -428,5 +434,56 @@ describe('the Warden may not start it: the lead still hears that it died, and wh
 
     // Assert
     should(h.told).have.length(0);
+  });
+});
+
+describe('a death nobody asked for (lifecycle case 15): the lead is told so, once', () => {
+  const unrecorded = (told: readonly LeadRequest[]) =>
+    (told[0]?.cause as { unrecorded?: true } | undefined)?.unrecorded;
+
+  it('should mark a death whose cause record was read cleanly and holds no stop, and revive it once', async () => {
+    // Arrange
+    const h = harness(
+      { a: [gone()] },
+      { causes: () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-1' }] }) },
+    );
+
+    // Act
+    await h.run([view('a')]);
+
+    // Assert
+    should(h.resumed).eql(['a']);
+    should(h.told).have.length(1);
+    should(unrecorded(h.told)).equal(true);
+  });
+
+  it('should not mark it when the service cannot read causes at all', async () => {
+    const h = harness({ a: [gone()] });
+    await h.run([view('a')]);
+    should(h.told).have.length(1);
+    should(unrecorded(h.told)).equal(undefined);
+  });
+
+  it('should not mark it, nor revive it, when the record is absent, damaged or unreadable: nobody can say it was nobody', async () => {
+    for (const read of [
+      { kind: 'absent' },
+      { kind: 'damaged', causes: [{ act: 'start', bootId: 'boot-1' }], unreadable: 1 },
+      { kind: 'unavailable' },
+    ] as const) {
+      const h = harness({ a: [gone()] }, { causes: () => read });
+      await h.run([view('a')]);
+      should(h.resumed).eql([]);
+      should(unrecorded(h.told)).equal(undefined);
+    }
+  });
+
+  it('should not mark a death whose last recorded act is a stop: someone asked for that one', async () => {
+    const h = harness(
+      { a: [gone()] },
+      { causes: () => ({ kind: 'read', causes: [{ act: 'stop', bootId: 'boot-1' }] }) },
+    );
+    await h.run([view('a')]);
+    should(h.resumed).eql([]);
+    should(unrecorded(h.told)).equal(undefined);
   });
 });
