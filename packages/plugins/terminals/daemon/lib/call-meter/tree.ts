@@ -63,7 +63,7 @@ export interface Book {
   readonly procs: Map<string, Seen>;
   readonly pending: Map<string, number>;
 }
-export const newBook = (): Book => ({ procs: new Map(), pending: new Map() });
+const newBook = (): Book => ({ procs: new Map(), pending: new Map() });
 
 const keyOf = (p: Pick<P, 'pid' | 'start'>): string => `${p.pid}:${p.start}`;
 const stackKey = (words: readonly CallWord[]): string => words.join('>');
