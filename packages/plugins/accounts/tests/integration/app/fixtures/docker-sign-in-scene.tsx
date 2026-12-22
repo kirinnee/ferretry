@@ -3,6 +3,7 @@
  * daemon (no account, no value: the panel holds none).
  *
  *   ?theme=<palette>-<mode>
+ *   ?program=short|long|none|refused   which docker the line shows: /usr/bin/docker, the long Nix client path, none found, or the plain client refused
  *   ?state=off|on|mac|held     off is the default; mac is a machine that is not Linux; held answers a turn-on with "waits for the owner"
  */
 import { createRoot } from 'react-dom/client';
@@ -13,7 +14,21 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const state = params.get('state') ?? 'off';
 
 let enabled = state === 'on';
-const program = { found: true as const, path: '/usr/bin/docker' };
+const shown = params.get('program') ?? 'short';
+const program =
+  shown === 'long'
+    ? {
+        found: true as const,
+        path: '/nix/store/1wwgvzgq1v3ni46v5qrc1nsrn9yqb7hq-docker-29.9.1/libexec/docker/docker',
+      }
+    : shown === 'none'
+      ? { found: false as const, why: 'No docker was found in a trusted place on this machine.' }
+      : shown === 'refused'
+        ? {
+            found: false as const,
+            why: "The plain docker client in this Nix package (/nix/store/1wwgvzgq1v3ni46v5qrc1nsrn9yqb7hq-docker-29.9.1/libexec/docker/docker) is not a root-owned file in root-owned folders, so nothing ran, and Ferretry does not fall back to the package's wrapper. Install your system's docker client package (on Ubuntu: docker.io) and put it first on Ferretry’s path.",
+          }
+        : { found: true as const, path: '/usr/bin/docker' };
 const client = {
   call: async (route: string, init?: { body?: { enabled: boolean } }) => {
     if (route === 'GET /v1/accounts/docker-sign-in') return { enabled, supported: state !== 'mac', program };
