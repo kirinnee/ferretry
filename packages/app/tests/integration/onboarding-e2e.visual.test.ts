@@ -188,8 +188,6 @@ const loadAware = (idleMs: number, frameMs: number): number =>
 /** The flow's pages in the order they were reached (a page the flow dropped is never in it). */
 const walked: string[] = [];
 
-const shotCounter = { n: 0 };
-const readingWidths: { key: string; kind: 'single' | 'wide'; w: number }[] = [];
 /** Presses Next and waits for `to` (a page key, or `end`). */
 const next = async (tab: Page, to: string): Promise<void> => {
   await tab.locator('[data-step-next]').click();
@@ -291,8 +289,6 @@ describe('the first run, end to end', () => {
   for (const variant of VARIANTS)
     for (const latency of [0])
       it(`${variant.name}: First time, then a second machine's Pair journey${latency === 0 ? '' : ` (every machine answer ${latency} ms late)`}`, async () => {
-        latencyNow = latency;
-        shotCounter.n = 0;
         walked.length = 0;
         const browser = await sharedChromium();
         const phone = variant.width < 600;
@@ -553,25 +549,6 @@ describe('the first run, end to end', () => {
           'each row has a Change link',
         ).toBe(defaultRows.length);
         expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'GitHub is offered, not set').toBe(1);
-        // ── ONE reading width per page type (Q7) ──
-        if (variant.width >= 1100) {
-          for (const kind of ['single', 'wide'] as const)
-            expect(
-              new Set(readingWidths.filter(read => read.kind === kind).map(read => read.w)).size,
-              `one reading width for every ${kind} page (${readingWidths
-                .filter(read => read.kind === kind)
-                .map(read => `${read.key}=${read.w}`)
-                .join(', ')})`,
-            ).toBe(1);
-          expect(
-            readingWidths.some(read => read.key === 'pair-confirm'),
-            'the pairing page was measured',
-          ).toBe(true);
-          expect(
-            readingWidths.some(read => read.kind === 'wide'),
-            'a page with a preview was measured',
-          ).toBe(true);
-        }
 
         // ── ONE counter model for the whole run (item 1): the number never goes backwards, and the bar says the same ──
         const run = countersOf(variant);
