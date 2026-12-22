@@ -318,7 +318,17 @@ export const configConfirmVerb: ShellVerb = async ctx => {
   return EXIT.ok;
 };
 
-/** `fy config discard <file>`: drop the edit waiting for the owner; the file goes back to the version in effect. */
+/**
+ * What a discard drops besides the loosening it names: the whole held version goes, so a person's own save (or a hand edit)
+ * that waits with it goes too. Said before and after, wherever a discard is offered or done.
+ */
+const DISCARD_ALSO_DROPS = 'This also drops everything else saved in this file since then.';
+
+/**
+ * `fy config discard <file>`: drop the edit waiting for the owner; the file goes back to the version in effect. It shows
+ * what it drops and discards exactly the etag it showed: asked y/N at a terminal, and without one only with `--etag`
+ * (the etag the person read), so a change that came in between is never dropped unseen.
+ */
 export const configDiscardVerb: ShellVerb = async ctx => {
   const { pending } = await readStatus(ctx);
   const file = ctx.invocation.args[0];
@@ -326,6 +336,29 @@ export const configDiscardVerb: ShellVerb = async ctx => {
   if (file === undefined || held === undefined) {
     ctx.world.io.err(`${file ?? 'That file'} has no change waiting for you to discard\n`);
     return EXIT.failure;
+  }
+  const shown = `${file} waits with: ${held.changes.join('; ')} (etag ${held.etag}). Discarding puts back the version in effect. ${DISCARD_ALSO_DROPS}`;
+  const named = text(ctx, 'etag');
+  if (named !== undefined && named !== held.etag) {
+    ctx.world.io.err(
+      `Nothing was discarded: ${file} changed since etag ${named}. ${shown}\nRead it again (${binary(ctx)} config show ${file}) before you discard.\n`,
+    );
+    return EXIT.failure;
+  }
+  if (named === undefined) {
+    const prompt = ctx.world.prompt;
+    if (!ctx.world.io.isTty || prompt === undefined) {
+      ctx.world.io.err(
+        `${shown}\nNothing was discarded: there is no terminal to ask. Once you have read it, run ${binary(ctx)} config discard ${file} --etag ${held.etag}\n`,
+      );
+      return EXIT.failure;
+    }
+    ctx.world.io.out(`${shown}\n`);
+    const answer = (await prompt.ask('Discard it? [y/N]')).trim().toLowerCase();
+    if (answer !== 'y' && answer !== 'yes') {
+      ctx.world.io.out('Nothing was discarded.\n');
+      return EXIT.failure;
+    }
   }
   const result = DiscardSchema.parse(
     await ctx.client(KERNEL).call('POST /v1/config/discard', { body: { path: held.path, etag: held.etag } }),
@@ -335,7 +368,7 @@ export const configDiscardVerb: ShellVerb = async ctx => {
     return EXIT.failure;
   }
   ctx.world.io.out(
-    `Discarded the change to ${file}: ${held.changes.join('; ')}. The earlier version stays in effect.\n`,
+    `Discarded the change to ${file}: ${held.changes.join('; ')}. The earlier version stays in effect, and everything else saved in this file since then is gone too.\n`,
   );
   return EXIT.ok;
 };
