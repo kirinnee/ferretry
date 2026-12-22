@@ -3,7 +3,8 @@
  * `tests/perf/host/config-real-schema-boot.test.ts` (perf: the text at the size cap, the boot timed). It reads no
  * clock: what is measured is the caller's, handed in as `timed`.
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect } from 'bun:test';
@@ -15,6 +16,7 @@ import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import type { DeclaredKind } from '../host-config/real-schemas.ts';
 import { recordingAdmission } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 /** What a boot cost as the caller measures it, in ms; the unit tier measures nothing (the cost is 0). */
 export type Timed = <T>(act: () => Promise<T>) => Promise<{ readonly ms: number; readonly value: T }>;
@@ -34,35 +36,61 @@ export async function cleanup(): Promise<void> {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 }
 
-/** A home claimed by a first boot (an unclaimed home that is not empty is refused), then holding `text` as the file. */
-async function homeWith(kind: DeclaredKind, text: string): Promise<string> {
+let claimed: Promise<string> | undefined;
+
+/**
+ * A home claimed by a first boot (an unclaimed home that is not empty is refused): the boot happens once for the whole
+ * file, in a folder of its own, and each home is a copy of it, so no test pays for a claiming boot.
+ */
+async function claimedHome(): Promise<string> {
+  claimed ??= (async () => {
+    const root = await mkdtemp(`${tmpdir()}/config-real-schema-template-`);
+    // Kept for the whole file (the tests' `cleanup` runs after each one) and removed when the process ends.
+    process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+    const at = `${root}/home`;
+    await bootOnly(at);
+    for (const host of hosts.splice(0)) await host.stop();
+    return at;
+  })();
+  const template = await claimed;
   const root = await mkdtemp(`${tmpdir()}/config-real-schema-`);
   roots.push(root);
-  const at = `${root}/home`;
-  await boot(at, kind);
-  for (const host of hosts.splice(0)) await host.stop();
+  await cp(template, `${root}/home`, { recursive: true });
+  return `${root}/home`;
+}
+
+/** A claimed home holding `text` as the file. */
+async function homeWith(kind: DeclaredKind, text: string): Promise<string> {
+  const at = await claimedHome();
   const file = `${at}/config/${kind.path}`;
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, text);
   return at;
 }
 
+/** A boot with no plugin but the gate: what claims a home. */
+const bootOnly = async (at: string): Promise<void> => void (await boot(at));
+
 /** Boots `at` with one plugin that declares `kind`'s real definition, as that kind's own plugin does. */
-async function boot(at: string, kind: DeclaredKind) {
+async function boot(at: string, kind?: DeclaredKind) {
   let service: HostConfig | undefined;
   const real = realAdapters(at, () => {}, { binary: 'fy' });
-  const holder = definePlugin({
-    ...base,
-    id: kind.plugin,
-    title: kind.plugin,
-    core: false,
-    data: { config: [kind.def] },
-  });
+  const holder =
+    kind === undefined
+      ? undefined
+      : definePlugin({
+          ...base,
+          id: kind.plugin,
+          title: kind.plugin,
+          core: false,
+          data: { config: [kind.def] },
+        });
   const outcome = await bootHost({
     home: at,
     version: '5.0.0',
     adapters: {
       ...real,
+      workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
       config: (declarations, judge) => {
@@ -72,7 +100,7 @@ async function boot(at: string, kind: DeclaredKind) {
     },
     implementations: [
       implementDaemon(gate, { build: () => ({ provides: { admission: recordingAdmission() } }) }),
-      implementDaemon(holder, { build: () => ({}) }),
+      ...(holder === undefined ? [] : [implementDaemon(holder, { build: () => ({}) })]),
     ],
   });
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
