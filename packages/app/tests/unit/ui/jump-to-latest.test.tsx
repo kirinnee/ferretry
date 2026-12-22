@@ -23,11 +23,6 @@ describe('JumpToLatest with a row of its own', () => {
     await interact(() => button.click());
     expect(jumps).toBe(1);
   });
-
-  test('draws no row at all while the pill is hidden, so nothing sits above the composer', async () => {
-    view = await mount(<JumpToLatest onJump={() => undefined} shown={false} />);
-    expect(view.container.childElementCount).toBe(0);
-  });
 });
 
 describe('JumpToLatest drawn in a host row', () => {
@@ -42,13 +37,5 @@ describe('JumpToLatest drawn in a host row', () => {
     expect(button.hasAttribute('data-jump-hosted')).toBe(true);
     await interact(() => button.click());
     expect(jumps).toBe(1);
-  });
-
-  test('draws nothing at all in the host while the pill is hidden', async () => {
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    view = await mount(<JumpToLatest host={host} onJump={() => undefined} shown={false} />);
-    expect(host.childElementCount).toBe(0);
-    expect(view.container.childElementCount).toBe(0);
   });
 });

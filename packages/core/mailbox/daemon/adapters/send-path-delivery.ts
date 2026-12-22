@@ -18,6 +18,7 @@ export interface QueuedSend {
   /** Already delivered files, retained as trusted metadata for the send ledger; never copied again here. */
   readonly attachmentIds?: readonly string[];
   readonly sendId: string;
+  readonly retryOf?: string | undefined;
   readonly message: string;
   readonly origin: LaunchOrigin;
   readonly queued: true;
@@ -167,6 +168,7 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
   if (members.length === 1)
     return {
       sendId,
+      ...(first.retryOf === undefined ? {} : { retryOf: first.retryOf }),
       message: first.text,
       ...(first.attachmentIds.length === 0 ? {} : { attachmentIds: first.attachmentIds }),
       ...(first.replyExpected === true ? { replyExpected: true } : {}),

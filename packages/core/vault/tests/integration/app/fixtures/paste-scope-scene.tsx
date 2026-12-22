@@ -32,7 +32,9 @@ const request = pasteRequest({
       },
   expiresAt: new Date(NOW + 10 * 60_000).toISOString(),
 });
-const { client } = recordingClient(async () => ({}));
+const { client, calls } = recordingClient(async () => ({}));
+// The test reads what the press sent.
+(window as unknown as { __calls: unknown[] }).__calls = calls;
 
 const root = document.getElementById('root');
 if (root !== null)

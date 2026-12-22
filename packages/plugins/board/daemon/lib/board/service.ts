@@ -40,16 +40,17 @@ import {
   standingOf,
 } from './authority.ts';
 import {
+  admitQuickStart,
   applyAction,
   type TaskOutcome,
   newTask,
   requireLocalTask,
   requireStanding,
-  withEvent,
 } from './task-actions.ts';
-import { quickFinish, quickRecordDone } from '../work/quick-path.ts';
+import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
+import { requireHandable } from './hand-over-rules.ts';
 import { queueMoved } from './queue-view.ts';
 import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
@@ -219,11 +220,13 @@ export const requireValidTask = (task: Task): Task => {
 
 export class BoardService {
   private readonly reads: BoardReads;
+  private readonly recorded: RecordedDones;
   /** A write inside the dependency section left the clash queue to a settle that has not succeeded yet: the next queue-dependent admission settles FIRST ({@link settlePending}). */
   private pending = false;
 
   constructor(private readonly ports: BoardServiceDependencies) {
     this.reads = new BoardReads(ports);
+    this.recorded = new RecordedDones(this, ports, message => ports.diagnostics.warn(message));
   }
 
   /** THE one write of a task: the store's read-decide-write; `card.moving` is asked of a lane change inside it (a no stores nothing), `board.card-moved` told once it landed. `options.archived`: a person's or a ferret's write refuses an archived board, the daemon's upkeep says `maintain`. */
@@ -545,10 +548,9 @@ export class BoardService {
   }
 
   /**
-   * Whether the lead may hand an EXISTING task to a helper (`fy new --task`): the task is here, not dropped,
-   * and the lead may reassign it. Throws the refusal otherwise; changes nothing.
+   * May the lead (none: the owner) hand an EXISTING task to a new session (`new/start --task`)? Throws the refusal, writes nothing.
    */
-  async requireHandOver(id: TaskId, lead: string): Promise<Task> {
+  async requireHandOver(id: TaskId, lead?: string): Promise<Task> {
     this.requireMachine();
     const task = await this.ports.store.get(id);
     if (task === undefined)
@@ -561,8 +563,10 @@ export class BoardService {
       );
     }
     // The assignee may hand it down; the child does not exist yet, and `handOver` proves it is the lead's own.
-    const standing = await this.standing({ kind: 'ferret', ferret: lead }, task);
+    const caller: BoardCaller = lead === undefined ? { kind: 'owner' } : { kind: 'ferret', ferret: lead };
+    const standing = await this.standing(caller, task);
     if (standing !== 'assignee') requireStanding('assign', standing, task);
+    admitQuickStart(task, await this.context(task, caller));
     return task;
   }
 
@@ -596,34 +600,28 @@ export class BoardService {
     held: TaskHolders,
   ): Promise<Task> {
     // archived: refuse (default) — a person or a ferret starting work on a task of an archived board is turned away.
-    return await this.write(id, async current => {
-      const boardTask = this.requireCard(current, id);
-      await refuseArchived(this.ports.archived, boardTask.projectId);
-      // The caller's authority survives a change of assignee (a lead keeps the task it owns, the owner has it always), so
-      // authority alone cannot tell a second start from the first: the task must still be held as the start judged it.
-      if (boardTask.owner !== held.owner || boardTask.assignee !== held.assignee) {
-        throw new BoardError(
-          'version-conflict',
-          `${formatTaskRef(boardTask)} changed hands since you chose it (now held by ${effectiveAssignee(boardTask)}); nothing was assigned`,
-        );
-      }
-      if (boardTask.dropped !== null)
-        throw new BoardError(
-          'invalid',
-          `${formatTaskRef(boardTask)} is dropped: a finished task is not handed on (a new task is a new task); you cannot ${doing}`,
-        );
-      if (taskCategory(boardTask) === 'closed')
-        throw new BoardError(
-          'invalid',
-          `${formatTaskRef(boardTask)} is done: a finished task is not handed on (a new task is a new task); you cannot ${doing}`,
-        );
-      const applied = applyAction(
-        boardTask,
-        { action: 'assign', assignee: session },
-        await this.context(boardTask, caller, session),
+    // The handover is also the work starting: admitted (the quick-start dependency rule) and assigned in ONE write of the dependency section.
+    return await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.settlePending(follow);
+      const assigned = await this.write(
+        id,
+        async current => {
+          const boardTask = this.requireCard(current, id);
+          await refuseArchived(this.ports.archived, boardTask.projectId);
+          requireHandable(boardTask, held, doing);
+          const context = await this.context(boardTask, caller, session);
+          admitQuickStart(boardTask, context);
+          const task = requireValidTask(
+            applyAction(boardTask, { action: 'assign', assignee: session }, context).task as Task,
+          );
+          return { task, result: task };
+        },
+        undefined,
+        undefined,
+        true,
       );
-      const task = requireValidTask(applied.task as Task);
-      return { task, result: task };
+      await this.settlePending(follow);
+      return assigned;
     });
   }
 
@@ -644,29 +642,26 @@ export class BoardService {
     if (focus === null || (focus.machineId !== undefined && focus.machineId !== machineId)) return null;
     const caller: BoardCaller = { kind: 'ferret', ferret };
     let before: Task | undefined;
-    const outcome = await this.ports.store.write<SignalDoneOutcome | null>(focus.id, async current => {
-      before = current;
-      if (current === undefined) return { task: null, result: null };
-      await refuseArchived(this.ports.archived, current.projectId);
-      const context = await this.context(current, caller);
-      const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
-      // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it.
-      let finished = noted;
-      const watching = this.ports.githubWatching?.() ?? true;
-      // A done that arrives while a PR of it is still open is recorded, not lost: the merge or close of its last PR finishes it.
-      const recorded = quickRecordDone(noted, context.now, watching);
-      if (recorded !== null) finished = { ...finished, work: recorded };
-      for (const step of quickFinish(noted, context.now, watching) ?? [])
-        finished = withEvent(
-          { ...finished, work: step.work, laneId: step.lane },
-          { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
-          context,
-        );
-      return { task: requireValidTask(finished), result: { task: finished } };
+    // A quick task's done is admitted like a stage move to done: it reads the STORED clash waits, so it takes the dependency section
+    // every queue-dependent admission takes, and settles first when a write there left the queue owed.
+    const outcome = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.settlePending(follow);
+      const written = await this.ports.store.write<SignalDoneOutcome | null>(focus.id, async current => {
+        before = current;
+        if (current === undefined) return { task: null, result: null };
+        await refuseArchived(this.ports.archived, current.projectId);
+        const context = await this.context(current, caller);
+        const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
+        // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
+        // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
+        const finished = doneSignalled(noted, context, this.ports.githubWatching?.() ?? true);
+        return { task: requireValidTask(finished), result: { task: finished } };
+      });
+      // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
+      if (written !== null && queueMoved(before, written.task)) await this.settleBoard(follow);
+      return written;
     });
     if (outcome === null) return null;
-    // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
-    if (queueMoved(before, outcome.task)) await this.settleAfterWrite();
     await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
   }
@@ -700,18 +695,22 @@ export class BoardService {
         undefined,
         inSection,
       );
-    const written = writesDependencyGraph(request)
-      ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
-          const done = await write(undefined, true);
-          // The queue's invariant holds for every task the write reaches, inside the same section.
-          if (!replayed && done.outcome.task !== null && queueMoved(done.card, done.outcome.task)) {
-            await this.settleBoard(follow);
-          }
-          return done;
-        })
-      : request.action === 'adopt'
-        ? await this.holdingAdopters(id, caller, write)
-        : await write();
+    // A claim may start a task nobody triaged (the quick path), which the stage rules admit against the STORED waits: it takes the section too.
+    const claiming = request.action === 'claim';
+    const written =
+      writesDependencyGraph(request) || claiming
+        ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+            if (claiming) await this.settlePending(follow);
+            const done = await write(undefined, true);
+            // The queue's invariant holds for every task the write reaches, inside the same section.
+            if (!replayed && done.outcome.task !== null && queueMoved(done.card, done.outcome.task)) {
+              await this.settleBoard(follow);
+            }
+            return done;
+          })
+        : request.action === 'adopt'
+          ? await this.holdingAdopters(id, caller, write)
+          : await write();
     if (replayed) return await this.view(id);
     const { card: task, outcome } = written;
     if (request.action === 'focus') {
@@ -1214,6 +1213,7 @@ export class BoardService {
         .changed(session, { projectId, taskIds: [task.id] })
         .catch((error: unknown) => this.warn(`could not publish board.changed for ${formatTaskRef(task)}`, error));
     }
+    await this.recorded.settled(task);
   }
 
   /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */

@@ -7,7 +7,7 @@ import { NeedApply } from '../../daemon/lib/need-apply.ts';
 import { needKey, parseNeedKey } from '../../daemon/lib/need-key.ts';
 import { ToolNeedService } from '../../daemon/lib/need-service.ts';
 import { type NeedRaised, type NeedRequest, ToolsRefused } from '../../daemon/lib/ports.ts';
-import { addRequest, ID_A, manifest, skill, world } from './support.ts';
+import { addRequest, ID_A, manifest, ownerByPath, skill, world } from './support.ts';
 
 describe('the raise key', () => {
   test('carries the project, the tool and the round, and reads back only its own shape', () => {
@@ -26,6 +26,7 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
   const raised: NeedRequest[] = [];
   const need = new ToolNeedService({
     projects: async () => [{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }],
+    projectOf: ownerByPath([{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }]),
     packages: w.packages,
     installs: w.installs,
     workFolder: async () => ('folder' in over ? over.folder : '/work/ferretry/src'),
@@ -51,6 +52,17 @@ describe('a ferret needs a tool', () => {
     expect(w.raised[0]?.about.join(' ')).toContain('AWS_SSO_START_URL');
     expect(w.raised[0]?.about.join(' ')).toContain('signs in with oauth');
     expect(w.installs.files.has(ID_A)).toBe(false);
+  });
+
+  test('the ask a person approves from carries the full address, hash, skill and secret names, before any Allow', async () => {
+    const w = needWorld();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    const pkg = manifest();
+    const shown = w.raised[0]?.about.join('\n') ?? '';
+    for (const words of [pkg.flake.ref, pkg.flake.lock, pkg.skill, 'AWS_SSO_START_URL', 'AWS_AWS_AWS_PROFILE'])
+      expect(shown).toContain(words);
+    expect(shown).toContain('names only');
   });
 
   test('a tool with no secrets says so, and a repeat is whatever the agenda answered', async () => {

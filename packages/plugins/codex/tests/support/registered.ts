@@ -41,6 +41,8 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
   let poolLost = false;
   /** How a read of the launch record fails from now on: it answers not-ok, or it throws. */
   let stateReadBreaks: 'answers' | 'throws' | undefined;
+  /** Every write of a state file but the rollouts binding fails from now on (and the fixture's state has no `remove`, so a clear fails too). */
+  let stateWriteBreaks = false;
   const pool = `${home}/state/codex/history-pool`;
   /** Every `env …` child the harness ran (`codex queue`), and what the next one answers. */
   const queueRuns: { program: string; args: readonly string[]; env: unknown; timeout: unknown }[] = [];
@@ -174,6 +176,7 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
         return stateReadBreaks === 'answers' ? err('damaged' as const) : ok(state.get(stateKey(def, name)));
       },
       write: async (def: { name: string }, value: unknown, name?: string) => {
+        if (stateWriteBreaks && def.name !== 'rollouts') throw new Error('the state cannot be written');
         state.set(stateKey(def, name), structuredClone(value));
       },
     },
@@ -336,6 +339,10 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
     /** A read of any state file fails from now on, as the kernel answers a damaged file or throws. */
     breakStateRead: (how: 'answers' | 'throws') => {
       stateReadBreaks = how;
+    },
+    /** A write of any state file fails from now on, and so does removing one: a launch record can be neither kept nor cleared. */
+    breakStateWrite: (broken = true) => {
+      stateWriteBreaks = broken;
     },
     missingCodex: () => {
       codexMissing = true;

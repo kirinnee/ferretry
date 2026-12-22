@@ -25,10 +25,11 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   the E2E tier (`relevance`, `journeys`, `summary`, `e2e-slow.yaml`, `tests/e2e`), Harness Contract
   (`harness-contract-latest.yaml` and its realworld leg), and Realworld's macOS containment, Safari and
   tmux 3.8 proofs. Realworld is nightly and dispatch only (#1573).
-- **Quick Checks** on every pull request: install (whose `postinstall` regenerates the plugin
-  registries, `scripts/local/gen.sh`), the unit tier through `config/test-groups.json` (five groups split by
-  package, run side by side, longest first) with the repository tooling's own tests beside them, and the coverage
-  ledger over every `lib/` directory at any depth.
+- **Quick Checks** on every pull request: **two shard jobs, `Quick Shards (a)` and `(b)`, then one judge named `Quick Checks`**.
+  Each shard job installs (whose `postinstall` regenerates the plugin registries, `scripts/local/gen.sh`) and runs, three at once on its own 8x16,
+  the unit groups and the repository tooling's `scripts-N` parts that `config/test-groups.json` gives its job (`quick.sh --job <a|b>`: 13 unit groups
+  split by package, 3 scripts parts dealt by measured seconds, none over 780 s); the judge downloads both jobs' reports and runs the coverage
+  ledger over every `lib/` directory at any depth, the guarantee proof and the parity ticks (`quick.sh --judge`) and is red when a shard was.
 - **Static Checks** on exactly the same events, BESIDE Quick (`quick.sh --static`): treefmt, every
   pre-commit hook (typecheck of every workspace package, `scripts/` and the v4 to v5 converter `migration/v4-to-v5` (so a contract export a pull request deletes fails THAT pull request, not the later Migration run), the 5.0 checks through
   `scripts/validate/rebuild-checks.sh`), and the build part (Nix `fy` + `fyd`, the Worker rehearsals once
@@ -91,21 +92,23 @@ model, which adds ejections and reruns, gives ~362 (~$0.54) at a cap of 15.
 
 ## Ready CI and no CI while in progress
 
+**Since 2026-12-21 (owner, task I39) GitHub CI runs only for the last train:** a pull request runs only when its head is `train/**` (base `rebuild/5.0-after`) or its base is `main`, and a push runs only on `main` (plus `workflow_dispatch`). Every other pull request into `rebuild/5.0-after`, the `ready` and `full-ci` labels included, starts **no job** (each job's `if` opens with that head guard; a trigger cannot filter by head) and is proved on the test servers. The `ready`, `ready-drop` and manual `full-ci` rows below are therefore historical until the Ready CI jobs are removed.
+
 On a pull request whose base is exactly `rebuild/5.0-after` a push starts **no Namespace job**; a reviewed pull request gets
 **one cheap run**; the full set belongs to a merge-train head. `main` and every other base keep the rows above untouched.
 The merge-train doctrine (why, the cutter, the ruleset) is `docs/standards/ci-cd/merge-train.md`; this section owns what
 `ci.yaml` does about it, and `scripts/test/ci-sets.ts` pins every row.
 
-| Event (base `rebuild/5.0-after`)                            | Runs                                                                                          | Status                                                                      |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| opened / reopened / pushed, no `ready`, head not `train/*`  | nothing (no `Full CI Pending` either)                                                         | none                                                                        |
-| pushed while `ready` is on                                  | `ready-drop` (GitHub): removes `ready`                                                        | `Ready CI` pending: "pushed after ready: re-review, then re-add ready"      |
-| `ready` labeled (or a retarget while `ready`)               | `local-proof` -> scoped `quick` + `static` + `counters`                                       | `Ready CI` pending, then success or failure                                 |
-| head `train/*`: opened, pushed, `full-ci` labeled           | the full set, always unscoped, with or without its labels yet                                 | `Full CI` with `; tree <hex>`, and `Train CI` once the head is the cutter's |
-| `full-ci` labeled by hand on a member                       | the full set (manual override, kept); `ready` on top of it starts nothing and cancels nothing | `Full CI` only, never `Train CI`                                            |
-| `reviewing`, `train-ejected`, `train-now`, `hotfix` labeled | nothing; own run-id group, cancels nothing                                                    | none                                                                        |
-| `train` labeled on a train head                             | `train-verdict` (GitHub) reads the original completed full run; no second suite               | `Train CI` copies that run’s success/failure and evidence URL               |
-| `ready` labeled on a pull request into any other base       | nothing                                                                                       | none                                                                        |
+| Event (base `rebuild/5.0-after`)                            | Runs                                                                            | Status                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| opened / reopened / pushed, no `ready`, head not `train/*`  | nothing (no `Full CI Pending` either)                                           | none                                                                        |
+| pushed while `ready` is on                                  | nothing since 2026-12-21 (was `ready-drop`)                                     | `Ready CI` pending: "pushed after ready: re-review, then re-add ready"      |
+| `ready` labeled (or a retarget while `ready`)               | nothing since 2026-12-21 (was `local-proof` -> scoped Quick)                    | `Ready CI` pending, then success or failure                                 |
+| head `train/*`: opened, pushed, `full-ci` labeled           | the full set, always unscoped, with or without its labels yet                   | `Full CI` with `; tree <hex>`, and `Train CI` once the head is the cutter's |
+| `full-ci` labeled by hand on a member                       | nothing since 2026-12-21 (a member is proved on the test servers)               | `Full CI` only, never `Train CI`                                            |
+| `reviewing`, `train-ejected`, `train-now`, `hotfix` labeled | nothing; own run-id group, cancels nothing                                      | none                                                                        |
+| `train` labeled on a train head                             | `train-verdict` (GitHub) reads the original completed full run; no second suite | `Train CI` copies that run’s success/failure and evidence URL               |
+| `ready` labeled on a pull request into any other base       | nothing                                                                         | none                                                                        |
 
 - **`Train CI`** is posted beside `Full CI` by the verdict (`full-status.sh`) only on a train head: head ref `train/*` into
   `rebuild/5.0-after`, label `train`, and a last commit that is the cutter's `chore(train): manifest` (labels and commit are read
@@ -129,20 +132,24 @@ The merge-train doctrine (why, the cutter, the ruleset) is `docs/standards/ci-cd
 every subsequent push with that label runs it again, proving the exact head SHA.
 Adding any other label uses its own concurrency group, so it cannot cancel a running set. On a train head the `train` label recovers the existing verdict without starting another suite.
 
-| Set / job                                                | PR runner           | Other events                           | Work                                                        |
-| -------------------------------------------------------- | ------------------- | -------------------------------------- | ----------------------------------------------------------- |
-| Quick Checks                                             | Namespace 8x16      | Namespace 8x16 on main; dispatch picks | six unit groups + scripts tests side by side; unit ledger   |
-| Static Checks                                            | Namespace 8x16      | Namespace 8x16                         | format, every pre-commit gate, build checks                 |
-| Integration Tests                                        | Namespace 8x16      | Namespace 8x16                         | six isolated groups, then the integration ledger            |
-| Full Gates                                               | Namespace 4x8       | GitHub                                 | both Knip checks and route agreement (Knip needs >4GB)      |
-| Compile Binaries + SIT                                   | Namespace 2x4       | GitHub                                 | cross-compile, upload the binaries, then SIT on those bytes |
-| E2E shards                                               | Namespace 2x4       | GitHub                                 | journeys and advisory policy as before                      |
-| PWA Settings / Gallery                                   | Namespace 2x4 / 4x8 | GitHub                                 | existing geometry assertions and evidence                   |
-| Realworld Tests (advisory, nightly only)                 | not run             | Namespace 8x16 (nightly, dispatch)     | machine budgets on a quiet dedicated VM                     |
-| Linux smoke and macOS jobs                               | GitHub              | GitHub                                 | stock platform proofs; existing macOS policy                |
-| Full CI Pending, Full CI, PWA/E2E relevance, E2E summary | GitHub              | GitHub                                 | seconds of API/shell work, no Nix                           |
-| Proof Reuse                                              | GitHub              | GitHub                                 | a few API calls, no Nix                                     |
-| Perf Scope                                               | GitHub              | GitHub                                 | seconds, no Nix, except a scopable PR: Nix + `bun install`  |
+| Set / job                                                | PR runner           | Other events                       | Work                                                         |
+| -------------------------------------------------------- | ------------------- | ---------------------------------- | ------------------------------------------------------------ |
+| Quick Shards (a), (b)                                    | Namespace 8x16 x2   | Namespace 8x16 x2; dispatch picks  | 13 unit groups + 3 scripts parts, three side by side per job |
+| Quick Checks (the judge)                                 | Namespace 4x8       | GitHub                             | merges both shards' reports: unit ledger, guarantees, ticks  |
+| Static Checks                                            | Namespace 8x16      | Namespace 8x16                     | format, every pre-commit gate, build checks                  |
+| Integration Shards (a), (b), (c), (d)                    | Namespace 8x16 x4   | Namespace 8x16 x4                  | 24 groups, six side by side per part                         |
+| Integration Tests (the judge)                            | Namespace 4x8       | GitHub                             | merges the four parts: integration ledger, guarantees        |
+| Counter Gates                                            | GitHub              | GitHub                             | the count gates (0.6 min): no Namespace core                 |
+| Full Gates                                               | GitHub              | GitHub                             | both Knip checks and route agreement (4 vCPU / 16 GB)        |
+| Compile Binaries + SIT                                   | Namespace 2x4       | GitHub                             | cross-compile, upload the binaries, then SIT on those bytes  |
+| E2E shards                                               | Namespace 2x4       | GitHub                             | journeys and advisory policy as before                       |
+| PWA Settings / Gallery                                   | Namespace 2x4 / 4x8 | GitHub                             | existing geometry assertions and evidence                    |
+| Realworld Tests (advisory, nightly only)                 | not run             | Namespace 8x16 (nightly, dispatch) | machine budgets on a quiet dedicated VM                      |
+| Linux smoke and macOS jobs                               | GitHub              | GitHub                             | stock platform proofs; existing macOS policy                 |
+| Full CI Pending, Full CI, PWA/E2E relevance, E2E summary | GitHub              | GitHub                             | seconds of API/shell work, no Nix                            |
+| Proof Reuse                                              | GitHub              | GitHub                             | a few API calls, no Nix                                      |
+| Folder Checks                                            | GitHub              | not run (no body)                  | git and Bun on a few files; train head and `main` PRs only   |
+| Perf Scope                                               | GitHub              | GitHub                             | seconds, no Nix, except a scopable PR: Nix + `bun install`   |
 
 The owner's **2026-11-06 direction (Go given)** supersedes the Oct 30 prohibition
 on processes inside a job for **Quick Checks and Integration Tests only**: consolidate
@@ -243,6 +250,44 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   runner, so those folders are packed as one unit each and `scripts/ci/test-group-owners.test.ts` fails when they are split.
   Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
   (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
+- **Why the integration set is 24 groups in four parts (measured 2026-12-21; the 20-minute final run, task &I39).** The final root run took 47-53 min:
+  integration part b alone was 47.2 min (five groups, then cut to THREE streams after OOM kills of the ferrets chunk), and Quick Checks 17.4 min
+  (one 8x16, one unit group of 747 files alone 769 s). CPU was never the limit: too few streams and a few huge serial units were. The int set is
+  **four parts of six groups** (`part` a-d, `FY_INT_MAX_STREAMS` 6 in every part): 14,330 s of test time (`config/test-seconds.tsv`) over 24 groups is ~600 s a
+  group, and the slowest group sets a part's wall. The groups are packed longest first: a plugin's `app/` visual tests and `packages/app` files (86 % of the
+  seconds, no `adapters/` source) are placed one by one; a plugin's other tests stay whole in one group (the int ledger judges `adapters/` and needs one group
+  to reach 100 %). **The int tier's owner is the LONGEST matching prefix**, so a pin may name one file inside a folder pin
+  (`scripts/ci/test-group-owners.ts`; two groups with the same longest prefix is still the gate's failure). **The ferrets package is split in two**: its
+  daemon tests (136 files, ~4.5 GB in one process: the measured OOM cause) and the rest; a three-way split of the daemon tests was RED in the ledger
+  (`ferrets/daemon/adapters/storage/{journal-read,session-storage,session-storage-support}.ts` reached 100 % only across chunks), so the daemon chunk is one group.
+  The three files that bind a fixed port, and everything the agenda folder holds, share one group (`test-group-owners.test.ts`). **No group is over 780 s**
+  (`bun scripts/ci/test-seconds.ts budget int` prints every group and each part's total; `group-files.sh` fails the build past 780 s, naming the group).
+  What a part costs in memory is read from `memory-<part>.log`: `bun scripts/ci/int-memory.ts coverage/ci/int/memory-<part>.log` prints each group's peak and
+  each part's largest SUM of its groups at once, and exits 1 over 13,000 MB (an 8x16 holds ~13 GB of its 16).
+- **The time gates (owner order 2026-12-21: each segment under 10 minutes, the whole run under 10; target, not yet met).** Three checks
+  run in Static (`scripts/validate/test-tiers.sh`) and read the measured seconds in `config/test-seconds.tsv`:
+  (1) **no test file over 30 s** (`scripts/ci/slow-files.ts`): a file measured over 30 s must be split, given a fake clock, or cut. The files that were
+  already over when the gate landed are in `config/slow-files.txt`, each with a cap it may not grow past; the list is a ratchet (a cut deletes a line,
+  nothing is added, a file that got fast or was deleted is a warning naming its line). `quick.sh --judge` runs the same rule over the run's own JUnit
+  reports, with 1.5x headroom for a listed file, so a NEW slow file the table never measured fails on its first run. (2) **no group over 780 s**
+  (`group-files.sh`, `test-seconds.ts budget <tier>`). (3) **no segment over its minutes** (`scripts/ci/segment-budget.ts`, budgets in `config/ci-budget.json`):
+  a segment's predicted time is its slowest job (the job's groups fitted longest-first onto the runner's slots, plus the setup seconds); the total is the slowest
+  segment plus the judge. `minutes` is the ratchet that FAILS Static (lowered with every cut that lands, never raised without a stated reason);
+  `targetMinutes` (10) only warns and prints the gap, so the cuts stay visible. Refresh the table from a real run after a batch of cuts
+  (`bun scripts/ci/test-seconds.ts refresh config/test-seconds.tsv <tier> <junit.xml...>`), then lower `minutes` to what it now predicts.
+- **`tsc` runs alone in Static (2026-12-22).** `Static Checks` died twice (trains 16 and 17) with `tsc` "Killed", exit 137: `tsc` over this workspace
+  peaks at 10-11 GB cold (3-6 GB incremental), and `quick.sh --static` ran it as one of the parallel `gates` hooks beside the format and build parts.
+  The `typecheck` hook is now its own static part (`scripts/ci/gate-hooks.ts alone`, `pre-commit.sh typecheck`), run after the pool has finished and before
+  `guards`, by itself; the pool's hook list (`gate-hooks.ts quick`) no longer holds it, and `scripts/test/ci-sets.ts` pins that quick, alone and full
+  together are every pre-commit hook exactly once. Its peak on a server run is recorded below.
+- **The nightly (`int-after.yaml`).** Pull requests run the cheap set; the night runs the whole integration set (there is no full visual grid: owner order 2026-12-22, "remove 99% of the browser tests"; the ~90 that remain have one part of their own and a count that only goes up with a written reason, `scripts/ci/browser-tests.ts`), the performance tier runs (on `main` and here, never on a pull
+  request that is not a train head), and a red night opens or comments on ONE issue assigned to the named owner (`FY_NIGHTLY_OWNER` at the top of the
+  workflow: change the name there and nowhere else), listing the failing shards and files and the perf result. `schedule` cannot fire from a non-default
+  branch, so the lane lead dispatches one run a day; the push trigger still runs it at most once per 2 h window.
+- **Why Quick is two jobs, and no group is over 780 s.** The unit groups and the scripts parts add up to ~2,850 s of test time; one 8x16 ran them three at a
+  time for 17.4 min. `quick-shards` (a, b) now runs a balanced half each (~1,430 s over three slots, ~9 min on a loaded server), and the judge `Quick Checks` merges
+  both reports (ledger, guarantees, parity ticks) in ~2 min. The scripts tests are dealt by `scripts/ci/test-seconds.ts partition` (longest first, the lightest part next)
+  into `scripts-1` .. `scripts-3`, so no config lists their files; `release-guards.test.ts` (288 s) stays one file in `scripts-1`.
 - **Why `Integration Shards (b)` was red so often (measured 2026-12-17 from every `integration-parts-b` artifact GitHub kept:
   300 runs, 2026-12-14 13:49 → 2026-12-17 09:00 PT, PRs and `int-after`).** 63 of 300 runs had a failing test; no shard hit
   its ceiling and `oom_kill` was 0 in every `memory-b.log`. **39** of the 63 were one test: `layout-shift.visual.test.ts`,
@@ -299,14 +344,18 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   tick writes) passed every time behind app, cli, core and the plugins before it in one process, and missed the budget
   (128-164 ms) twice as the FIRST files of a fresh process - with six and with four processes at once, so not CPU. The
   budget is unchanged; the test keeps the position it always passed in. Rebalance from
-  `unit-timings.tsv` and the JUnit per-file times, never by guessing. A SCOPED run may leave a group with no file;
+  `unit-timings.tsv` and the JUnit per-file times, never by guessing.
+  **2026-12-21 (the 20-minute final run, "Why Quick is two jobs" below):** the unit tier is now twelve groups
+  and the repository tooling's tests three `scripts-N` parts, in two jobs; `conversation-voice` (747 files, 769 s in one process) is `voice-daemon`
+  (506 s: it must stay ONE group, because five `voice/daemon/lib/stream/*` and `engine/offline-turn.ts` files reach 100 % only with every stream test;
+  a split into `stream-s` and the rest was red in the unit ledger), `voice-app` and `conversation`; `everything-else` is two groups by plugin folder letter. A SCOPED run may leave a group with no file;
   only then is an empty group not a failure (`group-files.sh` says so, `test.sh` leaves an empty ledger and a
   `scoped-out` marker).
-- **One-folder rule.** `one-folder.yaml` runs `scripts/ci/one-folder.ts` on a pull request into `rebuild/5.0-after`: every changed
-  file outside the PR's home package must be named under `## Outside files` in the PR body, with a reason (the rule is
-  [Architecture, "One feature, one folder"](../architecture/index.md)). It is a workflow of its own because it reads the PR body, so
-  an `edited` event re-runs it, which `ci.yaml` (no run on an edit that changed no base; Full CI needs every job it holds) cannot do.
-- **Composition guard.** The same `one-folder.yaml` job runs `scripts/ci/composition-guard.ts` as a second step (the rule is
+- **One-folder rule.** `scripts/ci/one-folder.ts` checks that every changed file outside the PR's home package is named under `## Outside files` in the PR body, with a reason (the rule is
+  [Architecture, "One feature, one folder"](../architecture/index.md)). **It is no GitHub workflow of its own any more** (owner, 2026-12-21, task I39: 831 runs, 43% red, nothing waited on it); it has exactly two callers of `scripts/ci/node-proof-folder.sh`. (1) The tree-train node proof on the test servers, beside `quick.sh --static`. A lead runs the one-liner, with the node's real base and its FULL head sha:
+  `gh pr view <n> --json body -q .body > /tmp/body && scripts/ci/node-proof-folder.sh --base <the node's base> --head <sha> --body-file /tmp/body`
+  (exit 0 all three rules hold, 1 a rule failed, 2 a broken invocation; every rule runs even after a failure). (2) The **`folder` job of `ci.yaml`** (Folder Checks), on the final train root: the train head into `rebuild/5.0-after`, on GitHub's free runner, reading the body from the event payload as data. It is a REPORT (`continue-on-error`, and `full` does not need it): a train joins many homes and cannot name one, so the nodes are where the rule binds. No other base has the rule, so the job does not start there. `edited` starts no job, so a body fixed afterwards counts on the next push or a close and reopen; a re-run replays the old payload. `scripts/test/ci-sets.ts` pins that the job exists, starts on a train head only and is the only caller in a workflow.
+- **Composition guard.** The same `node-proof-folder.sh` runs `scripts/ci/composition-guard.ts` as its second rule, and `size-churn.ts` as its third (the rule is
   [Architecture, "A feature adds files and lines; it never rewrites shared code"](../architecture/index.md)). Each package
   declares its hand-written seams and registries in `<package>/composition.tsv` (the repository root's holds `scripts/`):
   a tab-separated file, fixed header `kind, path, limit, expires, reason`, sorted by path then kind, marked `merge=union` in
@@ -318,6 +367,12 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   sorted place in a `registry`, an edit of a `composition.tsv` that only adds lines (a package declaring more files). The `ports-pending/` ledger is no composition file (one file per open line). Generated files are never
   declared (a hand edit already fails `registries.ts --check`). `bun scripts/ci/composition-guard.ts --replay <ref> [count]` reads
   history and prints which merges the rule would have failed.
+  The third rule also compares **added test lines to added product lines** over the PR's merge-base diff, never net
+  lines; unchanged renames add no lines. At 200 or more added test lines (`TEST_ADDED_FLOOR`), tests may exceed product additions only with non-empty
+  text under `## Test size` in the PR body; below 200 the ratio rule does not apply. It reuses size/churn's `.ts`/`.tsx`
+  source classification: test/support/fixture paths and `.test`/`.spec` files count as tests; other source files count
+  as product. Generated files, `node_modules`, `migration/`, declarations and non-source files count toward neither.
+  The existing node proof and `ci.yaml` `folder` job pass that body to the check; no additional job is needed.
 - **Changed-plugin scope.** A pull request into exactly `rebuild/5.0-after` without the `full-ci` label runs only the
   plugins it changes, the plugins that depend on them, and every platform package's tests (core, app, cli, std), because
   the unit tier was 86% of Quick's median 14 minutes. Everything else - a push, `main`, `rebuild/5.0`, manual dispatch, any
@@ -446,6 +501,26 @@ run ...` with one `run` / `skip` line per plugin and why, or `CI scope: FULL - <
   minutes per instance. GitHub job durations alone exclude that overhead.
 - **The pinned toolchain remains required.** The image's Node never runs builds:
   `scripts/validate/pinned-toolchain.sh` holds Node and Bun to `/nix/store`.
+
+## Where the 64 Namespace cores go
+
+The root run (a `train/*` head into `rebuild/5.0-after`, the full set) must finish in **20 minutes or less**, and Namespace gives this
+account **64 cores at once**. A job that asks for more than is free queues (8x16 jobs waited 27-34 min on train 16), so the layout is a
+budget, written here and held by `scripts/test/ci-sets.ts`:
+
+| At t=0 (every job below starts at once)  | Cores  | Runs for        |
+| ---------------------------------------- | ------ | --------------- |
+| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min          |
+| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min         |
+| `Static Checks`: 1 x 8x16                | 8      | ~5 min          |
+| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes   |
+| **Total at t=0**                         | **58** | of 64 (6 spare) |
+
+Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
+every event; `Performance Tests` (a 4x8) does not start on a pull request while `FY_TRAIN_PERF_BLOCKING` is not `'true'` (`perf-scope` answers
+`run=false`), and if the owner flips it the root asks for 62 of 64. The judges (`Quick Checks`, `Integration Tests`, `Strict Guarantees`: 4x8 each) start
+only after the shards they read have freed their cores. **One rule for the cutter: no `full-ci` label on a feature pull request while a root runs**, because
+that is the only other consumer of 8x16 cores. Adding a job to the root, or growing a part to a seventh stream, is a change to this table first.
 
 ## macOS jobs on a pull request
 
@@ -613,15 +688,18 @@ main](#proof-reuse-on-main)).
 | Job                                    | Check name                             | Work                                                                                                                                                                                                                                                                                              |
 | -------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `proof`                                | Proof Reuse                            | every event that runs anything: `proof-reuse.sh` answers `proved=true\|false` (always `false` off `main`); GitHub, no Nix; [Proof reuse on main](#proof-reuse-on-main)                                                                                                                            |
-| `quick`                                | Quick Checks                           | `quick.sh`: six unit groups and the scripts tests side by side, then the unit ledger and the guarantee/tick proofs                                                                                                                                                                                |
+| `quick-shards`                         | Quick Shards (a), (b)                  | `quick.sh --job <a\|b>`: that job's unit groups and scripts parts, three side by side on an 8x16; uploads `coverage-quick-<part>`                                                                                                                                                                 |
+| `quick`                                | Quick Checks                           | `quick.sh --judge`: downloads both shards' reports, then the unit ledger and the guarantee/tick proofs; red when a shard was                                                                                                                                                                      |
 | `static`                               | Static Checks                          | `quick.sh --static`: format, gates, Nix install bundle, four Worker dry-runs, PWA build, whole-tree guards                                                                                                                                                                                        |
+| `folder`                               | Folder Checks                          | `node-proof-folder.sh`: One Folder, the composition guard and the size/churn check against the pull request body; the train head into `rebuild/5.0-after` only; GitHub, Nix, no Namespace cores; a report, not part of Full CI                                                                    |
 | `perf-scope`                           | Perf Scope                             | does this push reach any perf test? GitHub, before the perf runner is requested; a push to `main` answers "all" in seconds with no Nix ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                                                          |
 | `perf`                                 | Performance Tests                      | `test.sh perf`: the speed/size budgets on their own runner; report-only on a PR, blocking on `main`; `needs` `perf-scope` and skips a pull request that reaches no perf test ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                    |
 | `local-proof`                          | Local Proof                            | Ready CI's first job (GitHub, Bun, no Nix): `local-proof-check.ts` finds the `Local-Proof:` trailer for THIS tree; a miss fails with `no local proof for tree <T>: run task ci:prove and push` and Quick, Static and the counters never start ([Ready CI](#ready-ci-and-no-ci-while-in-progress)) |
 | `ready-pending`, `ready-drop`, `ready` | Ready CI Pending, Drop Ready, Ready CI | the `Ready CI` status: pending on `ready`, pending again after a push removes `ready`, and the verdict; GitHub, no Nix                                                                                                                                                                            |
 | `train-verdict`                        | Recover Train CI                       | a late train label copies the original full run’s verdict, after validating the exact head and cutter identity; GitHub, no second suite                                                                                                                                                           |
 | `full-pending`                         | Full CI Pending                        | immediately posts pending `Full CI` on `github.event.pull_request.head.sha`                                                                                                                                                                                                                       |
-| `int`                                  | Integration Tests                      | `integration.sh`: six groups in parallel and their 100% ledger                                                                                                                                                                                                                                    |
+| `int-shards`                           | Integration Shards (a)–(d)             | `integration.sh shards <part>`: the six groups of that part side by side on an 8x16                                                                                                                                                                                                               |
+| `int`                                  | Integration Tests                      | `integration.sh ledger`: merges the four parts and judges their 100% ledger, the guarantees and the parity ticks                                                                                                                                                                                  |
 | `full-gates`                           | Full Gates                             | both Knip checks and route agreement, serially (format runs in Quick only)                                                                                                                                                                                                                        |
 | `compile`                              | Compile Binaries + SIT                 | compile, list and upload the binaries, then check `dist/bin` against its manifest and run SIT against those very files                                                                                                                                                                            |
 | `smoke`                                | Smoke linux-\*                         | both Linux targets                                                                                                                                                                                                                                                                                |
@@ -639,6 +717,7 @@ Lead ruling 2026-11-16. Runner load swings the same perf tests 618-2273 ms on id
 
 - **On a pull request** the `perf` job still runs and shows its result (`scripts/ci/perf-tier.sh`: a "⚠ perf: N over budget (report-only on PRs)" line, each failed test with its time, a `perf-failed: <files>` line), exits 0, and `full-status.sh` does not count it: Full CI passes whatever the job did. It is not a required check.
 - **On a push to `main`** it blocks, with ONE automatic re-run of just the failing files (one process per file). A file that passes the re-run passes (`perf-flaked:` names it); a file that fails twice fails the job, both attempts' times are printed and `perf-failed: <files>` names it. A file that shows up there twice in a row on `main` gets a fixer: the line is the whole signal, there is no bot and no issue.
+- **While `FY_TRAIN_PERF_BLOCKING` is not `true` a pull request runs no perf at all** (owner, 2026-12-21, task I39: 229 runs, 2,254 job-minutes, 0 failures, and it gates nothing in 5.0). `perf-scope-gate.sh` answers `run=false`, so the 4x8 is never requested, and `full-status.sh` already accepts a skipped perf on a pull request. `main` pushes still run the whole tier (proof reuse needs it), and flipping the flag to `true` brings the scoped run below back.
 - **A pull request runs only the perf files its change reaches, and none when it reaches none** (owner, 2026-12-17: "CI should be cheap!"). The `perf` job was ~10.5 min on a 4x8 on EVERY pull request push (run 50049742118: the step "Run the perf tier" took 621 s) = **~42 unit-minutes a push**, a quarter of a push's bill. Now `perf-scope` (`ubuntu-latest`, free, `scripts/ci/perf-scope.ts`) decides BEFORE the Namespace runner is requested, and `perf` `needs` it and starts unless its `run` output is exactly `false`. A skip bills **0 Namespace minutes** for perf (the scope job is GitHub time); a scoped run bills the job's fixed start (an estimate: 1-2 min) plus only the files it runs. The decision reuses the [changed-plugin scope](#ci-jobs)'s gate, allowlist, manifest rules and plugin graph, and every doubt runs the file. **Perf on `main`, a dispatch, any other base and a pull request with the `full-ci` label runs the whole tier exactly as before and stays blocking there**: `perf-scope-gate.sh` answers `run=true` for them in a second with no Nix, and an empty output (the scope job crashed, timed out or was cancelled) is a whole-tier run too, because `perf-scope` is `continue-on-error`. The rules, in order:
   - Not a scopable pull request, no diff, an empty diff, a path that is not a plain repository path: the whole tier.
   - Every changed path must be one of three kinds, or the whole tier runs (the allowlist is the only list): a **plugin** path (Quick's rules: a `package.json`, a manifest or fragment, a `ports-pending` record is the whole tier); a **platform** path under `packages/` (core, app, cli, std: never a `package.json`); or an **inert** path (`docs/`, a markdown file at the root, `Casks/`, the changelogs, `VERSION`, `LICENSE`, a workflow other than `ci.yaml`). `scripts/`, `nix/`, `config/`, `.github/actions/`, `ci.yaml`, `bunfig*`, `bun.lock` and every root manifest are the whole tier: they ARE the perf job's environment.
@@ -924,11 +1003,22 @@ train is open at a time and the base does not move under it, so the merge commit
 | a    | the event is a `push` to `refs/heads/rebuild/5.0-after`                                                                                                                                                                                                                                                                                |
 | b    | T = the tree of this push's `github.sha` is readable                                                                                                                                                                                                                                                                                   |
 | c    | the commit matches `merge_commit_sha` of **exactly one** pull request merged into the base, from a `train/...` branch **of this repository** (not a fork); H = its head SHA. Its raw commit has **exactly two parents**, with H as the **second parent**. Squash/rebase landings, hand pushes, hotfixes and ordinary pull requests run |
-| d    | the newest (greatest id) `Full CI` **and** `Train CI` statuses on H both exist, are `success`, are posted by `github-actions[bot]`, and cite the **same run URL**; the `Full CI` description names tree T. Missing, red, pending, untrusted or mismatched train proof is doubt                                                         |
+| d    | the newest (greatest id) `Full CI` status on H exists, is `success`, is posted by `github-actions[bot]`, and its description names tree T. `Train CI` is not required: tree-train roots do not post it. Missing, red, pending, untrusted or mismatched Full CI proof is doubt                                                          |
 | e    | the `Full CI` `target_url` is a run of **this** repository whose `path` is `.github/workflows/ci.yaml`, `event` is `pull_request`, `head_sha` is H and `conclusion` is `success`                                                                                                                                                       |
 
 A status is only a claim; rule e reads the run behind it. The decision is `Train proof reuse: YES - tree <T> passed the full set in <run url> (train PR #N head <H>)`
 or `Train proof reuse: NO - <reason>. The integration gate applies its window as before.`
+
+Rule e also binds the run to the landed PR number, head and base. Nonempty PR associations must match that identity.
+When GitHub clears the associations after merge, the gate reads the cited run's unique successful `Full CI` job and
+its verdict-step log. It requires one closed verdict group, exactly one `env:` block, and exactly one matching
+`PR_NUMBER`, `BASE_REF`, `HEAD_REF`, `HEAD_SHA` and `EVENT_NAME` field. Missing, duplicate or conflicting evidence
+falls through to the normal integration gate.
+
+**Declared GAP — log provenance.** Identity on the empty-association path comes from the run's own log, which the
+triggering revision controls; same trust as the Full CI verdict itself. A `pull_request` workflow and its verdict
+execute from that revision. Train roots are lead-made from reviewed branches, and the same-repository check excludes
+fork PRs. This path does not independently attest the workflow revision or event identity.
 
 **What a yes does.**
 
@@ -939,7 +1029,7 @@ or `Train proof reuse: NO - <reason>. The integration gate applies its window as
 
 **Numbers.** One reused landing skips ~**560 unit-min** when the window would otherwise run both parts (2 parts × ~35 min × 8 vCPU; the judge is free `ubuntu-latest`; source: this file's "Why the integration set is ten shards in two jobs" and the auto-train design §A1/§A8 for the ~560 figure). A landing already covered by the old window saves **0 integration unit-min**. The window already capped int-after at 12 runs a day (≤ 12 × 560 = 6,720 unit-min/day); with every landing a train, the base moves only on a train landing, so reuse should hit on nearly every one and the set then runs only for hand pushes, hotfixes (the next train's tree differs from its proof when the base moved) and doubt. The hit rate is **not measured yet**: it comes from the first week of trains (each decision is in the job summary).
 
-**What this does not do.** It does not prove a push that is not a train, and it never covers `main` (its own push run and [Proof reuse on main](#proof-reuse-on-main)). The tests are `scripts/test/int-after-reuse.ts` (tree match/mismatch; both statuses missing, red, pending, wrong creator or mismatched run; run not green; not a train branch; fork; squash/rebase with matching landing SHA; parent count/order; API error at each call) and the proof cases of `scripts/ci/nightly-int-verdict.test.ts`.
+**What this does not do.** It does not prove a push that is not a train, and it never covers `main` (its own push run and [Proof reuse on main](#proof-reuse-on-main)). The tests are `scripts/test/int-after-reuse.ts` (tree match/mismatch; Full CI missing, red, pending or wrong creator; Train CI absent or unrelated; associated member PRs with another landing SHA; run not green; not a train branch; fork; squash/rebase with matching landing SHA; parent count/order; API error at each call) and the proof cases of `scripts/ci/nightly-int-verdict.test.ts`.
 
 ## Targeted re-run
 

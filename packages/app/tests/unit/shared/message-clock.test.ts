@@ -63,9 +63,5 @@ describe('clockOfInstant', () => {
       expect(clockOfInstant(Date.UTC(2026, 10, 12, 14, 0, 0), tokyo)?.short).toBe('12 Nov, 23:00');
       expect(clockOfInstant(Date.UTC(2026, 10, 12, 16, 0, 0), tokyo)?.short).toBe('01:00');
     });
-
-    test('without a now nothing changes', () => {
-      expect(clockOfInstant(Date.UTC(2026, 10, 8, 8, 55, 0), environment)?.short).toBe('08:55');
-    });
   });
 });

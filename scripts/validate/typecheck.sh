@@ -105,6 +105,12 @@ if [ -z "${CI:-}" ] && [ -z "${FY_TSC_CACHE_DIR+x}" ] && [ -d node_modules ]; th
   FY_TSC_CACHE_DIR="${root_dir}/node_modules/.cache/fy-tsc"
 fi
 
+# THE CHECKERS: typescript 7's `tsc` runs 4 checkers by default, and each holds its own copy of the checked program's types. Measured on a
+# test server (2026-12-22, cold, this workspace): 4 checkers peak at 14.6 GB RSS in 80 s, 2 at 11.7 GB in 91 s, 1 at 10.3 GB in 99 s. Static
+# Checks' `tsc` was OOM-killed (exit 137) on a 16 GB runner twice (trains 16 and 17), so the default is 2: 3 GB less for ten seconds more.
+# `NODE_OPTIONS` and `--max-old-space-size` do nothing (it is not a Node program). FY_TSC_FLAGS replaces the flags (`FY_TSC_FLAGS=` for none).
+IFS=' ' read -r -a tsc_flags <<<"${FY_TSC_FLAGS---checkers 2}"
+
 # The hosts import the git-ignored generated registries, so they are regenerated before anything is checked.
 ./scripts/local/gen.sh
 
@@ -159,9 +165,9 @@ for project in "${projects[@]}"; do
   if [[ -n ${FY_TSC_CACHE_DIR:-} ]]; then
     mkdir -p "${FY_TSC_CACHE_DIR}"
     cache_name=${project//\//-}
-    "${tsc}" --noEmit --incremental --tsBuildInfoFile "${FY_TSC_CACHE_DIR}/${cache_name}.tsbuildinfo" -p "${project}"
+    "${tsc}" ${tsc_flags[@]+"${tsc_flags[@]}"} --noEmit --incremental --tsBuildInfoFile "${FY_TSC_CACHE_DIR}/${cache_name}.tsbuildinfo" -p "${project}"
   else
-    "${tsc}" --noEmit -p "${project}"
+    "${tsc}" ${tsc_flags[@]+"${tsc_flags[@]}"} --noEmit -p "${project}"
   fi
 done
 

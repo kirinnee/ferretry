@@ -24,7 +24,7 @@ export const STAGED_MARKER_CLASS = 'fy-transcript-staged';
  * page of slow messages could otherwise be held for many seconds; past this the page goes on screen as it is, and a row still
  * reading may then change height once, as before.
  */
-export const STAGING_PATIENCE_MS = 2_000;
+const STAGING_PATIENCE_MS = 2_000;
 
 /** The staging marker of `content`, if rows are staged. */
 const markerOf = (content: ParentNode): Element | null => content.querySelector(`:scope > .${STAGED_MARKER_CLASS}`);
@@ -36,7 +36,7 @@ export const isStaged = (node: Node, content: ParentNode): boolean => {
 };
 
 /** Is a staged row still waiting for its message to be read? */
-export const stagedReadingPending = (content: ParentNode): boolean =>
+const stagedReadingPending = (content: ParentNode): boolean =>
   [...content.querySelectorAll(`[${PENDING_READING_ATTRIBUTE}]`)].some(element => isStaged(element, content));
 
 /**

@@ -156,12 +156,16 @@ if (params.get('style') !== null)
     textScale: 'default',
   });
 
+const themes = new ThemePreferenceStore(storage);
+// A sweep changes the look on the LIVE page through this store, as the picker does (no reload per look).
+(window as unknown as { __fyThemes: ThemePreferenceStore }).__fyThemes = themes;
+
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
     <App
       runtime={runtime}
-      themes={new ThemePreferenceStore(storage)}
+      themes={themes}
       layouts={new DeviceLayoutStore(storage)}
       browser={window}
       scroll={new ScrollMemory(null)}

@@ -11,6 +11,11 @@ import { StateForgetter } from '../../../daemon/adapters/state-forget.ts';
 
 const AT = InstantSchema.parse('2026-12-01T00:00:00.000Z');
 const FILES = [SEEN, MODES, NUDGES, REST_NUDGES] as const;
+/**
+ * How many ferrets or asks come and go in each bounded-growth proof. A leak of even one row is tens of bytes a round against a
+ * 200-byte limit, so 2,000 shows it as surely as 30,000 does; `FY_TEST_FULL=1` (nightly) runs the full 30,000.
+ */
+const ROUNDS = process.env.FY_TEST_FULL === '1' ? 30_000 : 2_000;
 const REST = { since: AT, nudges: 1, at: AT, sendId: 's' };
 
 const world = () => {
@@ -91,14 +96,14 @@ describe('an archived ferret', () => {
     expect(Object.keys((await held(REST_NUDGES))?.ferrets ?? {})).toEqual(['f2']);
   });
 
-  test('30,000 ferrets come, are recorded and are archived: every file stays a few rows, never growing', async () => {
+  test('many ferrets come, are recorded and are archived: every file stays a few rows, never growing', async () => {
     const { seeds, sizes, forget } = world();
     let largest = 0;
-    for (let n = 0; n < 30_000; n += 1) {
+    for (let n = 0; n < ROUNDS; n += 1) {
       const ferret = `f${n}`;
       await seeds(ferret, [`A${n}`]);
       await forget.ferret(ferret);
-      if (n % 5_000 === 0) largest = Math.max(largest, ...Object.values(await sizes()));
+      if (n % Math.floor(ROUNDS / 6) === 0) largest = Math.max(largest, ...Object.values(await sizes()));
     }
     const final = await sizes();
     // Each file is `{"ok":true,"value":{"format":1,"<key>":{}}}`: tens of bytes, not the 4 MiB 30,000 rows would take.
@@ -106,20 +111,20 @@ describe('an archived ferret', () => {
     expect(largest).toBeLessThan(2_000);
   }, 120_000);
 
-  test('30,000 asks are seen and archived one by one: the seen file stays empty', async () => {
+  test('many asks are seen and archived one by one: the seen file stays empty', async () => {
     const { seeds, sizes, forget } = world();
     await seeds('f1', []);
-    for (let n = 0; n < 30_000; n += 1) {
+    for (let n = 0; n < ROUNDS; n += 1) {
       await seeds('f1', [`A${n}`]);
       await forget.ask('f1', `A${n}`);
     }
     expect((await sizes()).seen).toBeLessThan(200);
   }, 120_000);
 
-  test('30,000 MACHINE asks (no ferret: the machine board) are seen and archived one by one: the seen file stays empty', async () => {
+  test('many MACHINE asks (no ferret: the machine board) are seen and archived one by one: the seen file stays empty', async () => {
     const { seeds, sizes, held, forget } = world();
     await seeds(DAEMON_AGENDA_ID, []);
-    for (let n = 0; n < 30_000; n += 1) {
+    for (let n = 0; n < ROUNDS; n += 1) {
       await seeds(DAEMON_AGENDA_ID, [`A${n}`]);
       await forget.ask(DAEMON_AGENDA_ID, `A${n}`);
     }

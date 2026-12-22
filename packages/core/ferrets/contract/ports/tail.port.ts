@@ -9,6 +9,7 @@ import type {
 } from '../tail/older.ts';
 import type { FerretId } from '../ids.ts';
 import type { TailDelivery } from '../tail/delivery.ts';
+import type { TailSendAccess } from '../tail/send-access.ts';
 
 /**
  * One ferret's tail as a SYNCHRONOUS view, backed by the mirror's window: what a reader that answers at once (a Device Sync
@@ -29,6 +30,14 @@ export interface TailProcess {
   processOf(ferret: FerretId, record: Pick<TailRecord, 'version' | 'source'>): string | undefined;
 }
 
+/** Whether the Tail host answers at all: the difference between a conversation with no words yet and one nobody can read now. */
+export interface TailHostStanding {
+  /** `true` from the moment the host is parked (it kept ending) until it is up again. */
+  down(): boolean;
+  /** Hears each time it becomes down, until the returned function is called. */
+  onDown(listener: () => void): () => void;
+}
+
 /** The conversation, published to the plugins that read a ferret's conversation as it grows (Voice, Conversation, Device Sync). */
 export interface TailApi {
   /**
@@ -39,6 +48,8 @@ export interface TailApi {
   readonly tailFeed?: TailFeed;
   /** Additive (FT-7b): the synchronous view of one ferret's tail, or `undefined` when it has none. Absent until the mirror is wired. */
   readonly tailView?: (ferret: FerretId) => FerretTailView | undefined;
+  /** The followed ferret's delivery lane; absent when it has no Tail. Its health is admission only. */
+  readonly tailSend?: (ferret: FerretId) => TailSendAccess | undefined;
   /**
    * Additive (FT-25, old rows): the newest `max` (1 to 50) records BEFORE a version, oldest first, read from the Tail's log, so it
    * reaches past the window and answers for a ferret that has no tail attached any more (an ended one). No version: the newest.
@@ -69,6 +80,8 @@ export interface TailApi {
    * echo) and a ferret placed on another machine. It is in memory: a restart forgets it, and later rows are proved again.
    */
   readonly tailProcess?: TailProcess;
+  /** Additive: whether the Tail host is down now. Absent until the daemon has wired its mirror. */
+  readonly tailHost?: TailHostStanding;
   /** Additive (FT-25): one record whole by id, from the log; the stored words, which may be a cut text (it says so). */
   readonly tailRecord?: (ferret: FerretId, recordId: string) => Promise<TailOlderResult<TailRecordView>>;
   /**

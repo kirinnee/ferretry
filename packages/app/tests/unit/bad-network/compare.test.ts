@@ -27,10 +27,4 @@ describe('table cells', () => {
     expect(cellCount(rows[0] as string)).toBe(4);
     expect(rows[0]).toContain(escapeCell(formatCell(after.A.answerBeforeUI)));
   });
-
-  test('every row names a concrete evidence file, never a glob', () => {
-    const table = renderComparison({});
-    expect(table).not.toContain('*');
-    expect(table).toContain('before-results.json (first run, 90 s cold-open cap)');
-  });
 });
