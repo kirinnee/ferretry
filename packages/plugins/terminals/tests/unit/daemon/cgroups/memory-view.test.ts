@@ -1,0 +1,23 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { ferretMemoryView } from '../../../../daemon/lib/cgroups/memory-view.ts';
+
+const kept = { at: '2026-12-22T18:00:00.000Z', rows: [], stopped: [] };
+const linux = { enabled: true, platform: 'linux', unifiedHierarchy: true, kept };
+
+describe('when the memory of each ferret is known', () => {
+  it('should be known only on Linux with cgroup v2, limits on and one look made', () => {
+    should(ferretMemoryView(linux)).deepEqual({ known: true, ...kept });
+  });
+
+  it('should say why it is not known, in the order of what is wrong', () => {
+    should(ferretMemoryView({ ...linux, enabled: false, platform: 'darwin' })).deepEqual({
+      known: false,
+      why: 'limits-off',
+    });
+    should(ferretMemoryView({ ...linux, platform: 'darwin' })).deepEqual({ known: false, why: 'macos' });
+    should(ferretMemoryView({ ...linux, unifiedHierarchy: false })).deepEqual({ known: false, why: 'no-cgroups' });
+    should(ferretMemoryView({ ...linux, platform: 'freebsd' })).deepEqual({ known: false, why: 'no-cgroups' });
+    should(ferretMemoryView({ ...linux, kept: undefined })).deepEqual({ known: false, why: 'not-yet' });
+  });
+});

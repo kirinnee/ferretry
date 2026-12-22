@@ -84,6 +84,7 @@ import { SessionProcessService } from './lib/session/processes/service.ts';
 import { hasSessionArguments, startEmptyServerArguments } from './lib/tmux/commands.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
 import type { FerretMemoryView } from '../contract/ferret-memory.ts';
+import { ferretMemoryView } from './lib/cgroups/memory-view.ts';
 import { TmuxController } from './lib/tmux/controller.ts';
 
 /** The pane the tmux runner recorded for a ferret: its runner handle (the pane id) and the identity proving it. */
@@ -383,12 +384,12 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     tmuxScopeFinding((await serverPlacement)?.latest());
   const memory = async (): Promise<FerretMemoryView> => {
     const { host, watcher } = await built;
-    if (!resolveLimits(await limitsInEffect(), { memoryCeilingBytes: host.memoryCeilingBytes }).enabled)
-      return { known: false, why: 'limits-off' };
-    if (host.platform === 'darwin') return { known: false, why: 'macos' };
-    if (host.platform !== 'linux' || !host.unifiedHierarchy) return { known: false, why: 'no-cgroups' };
-    const kept = watcher.memoryNow();
-    return kept === undefined ? { known: false, why: 'not-yet' } : { known: true, ...kept };
+    return ferretMemoryView({
+      enabled: resolveLimits(await limitsInEffect(), { memoryCeilingBytes: host.memoryCeilingBytes }).enabled,
+      platform: host.platform,
+      unifiedHierarchy: host.unifiedHierarchy,
+      kept: watcher.memoryNow(),
+    });
   };
   return {
     scopeDoctor,

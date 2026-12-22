@@ -10,6 +10,7 @@ import { SpawnCgroupCommands } from '../../../daemon/adapters/cgroups/spawn-cgro
 import { buildTerminals } from '../../../daemon/index.ts';
 import { CgroupLaunchPlanner, EnforcementRuntime, FleetMemoryWatcher } from '../../../daemon/lib/cgroups/index.ts';
 import { GIBIBYTE, LimitsViewSchema } from '../../../daemon/lib/protocol/limits.ts';
+import { TerminalsPort } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
 import { ALL_ON, fakeFerrets, fakeVault, FERRET, ScriptedTmux } from '../../support/daemon/half.ts';
 
@@ -331,5 +332,22 @@ describe('production Terminals resource composition', () => {
     expect(view.explicit).toBe(false);
     expect(view.warnings).toContain('Ferrets does not provide effective limits; using built-in defaults.');
     await defaults.host.stop();
+  });
+});
+
+describe('what the port hands out of the limits watcher', () => {
+  it('should answer from the watcher on Linux, and say macOS does not have it', async () => {
+    const kept = {
+      at: '2026-12-22T18:00:00.000Z',
+      rows: [{ ferret: FERRET, bytes: 5, capBytes: null, slowed: false }],
+      stopped: [],
+    };
+    spyOn(FleetMemoryWatcher.prototype, 'memoryNow').mockReturnValue(kept);
+    const linux = await subject();
+    expect(await linux.host.provided(TerminalsPort).ferretMemory?.()).toEqual({ known: true, ...kept });
+    await linux.host.stop();
+    const mac = await subject(undefined, 'darwin');
+    expect(await mac.host.provided(TerminalsPort).ferretMemory?.()).toEqual({ known: false, why: 'macos' });
+    await mac.host.stop();
   });
 });
