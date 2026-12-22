@@ -2113,10 +2113,28 @@ no username matches nothing** (two missing usernames are not a match). A handle 
 (`GITHUB_2`). All accounts are filed in one all-or-nothing change, **before** the secrets, after the secrets were checked to fit, so a
 refusal by Accounts or by a full store leaves the machine untouched. Every filed account has no switch entry, so it reads **Ask first**.
 
-**A copy that stops part-way says so.** The one failure left after the accounts are filed is the secret store failing on its own. The
-import is then spent, the accounts are on this machine, and the answer (`copy_incomplete`) names, by handle and by name, the accounts
-that were filed and the secrets that were not, and says what to do: open a new import for those secrets alone. The import's one
-security-log record says the same (`incomplete`, `accountsFiled`, `secretsNotFiled`).
+**A copy that stops part-way says so.** The accounts are filed first, so a failure after them leaves the machine with the accounts and
+without some secrets. **Any** error from the secrets write at that point — a `SecretStoreError`, a raw `ENOSPC` / `EIO` / `EROFS` out of the atomic
+write, the kernel's damaged-store error — becomes `copy_incomplete`, and the import stays spent. The answer:
+
+- names every account filed, by the handle it has **here**, and the skipped ones as skipped (with the handle they are held under);
+- uses fixed words for any error that is not a `SecretStoreError` ("the secret store could not be written") and **never its message**, which
+  can hold a path, in an answer, a log or a record;
+- does not say flatly that the secrets were not filed: the atomic write renames first and syncs the folder second, so an error can arrive
+  after the new file is in place. The names are **read back**, and the answer says which are held now and which are not; if the read
+  fails too it says the secrets **could not be confirmed**;
+- tells the person the next step: **make a new copy of the secrets only, and do not copy the accounts again.** A new import of the secrets
+  alone completes the copy (a create-only write: a secret that did land comes back as `kept`). Sending the accounts again never overwrites
+  one, but an account with no username, or no site, arrives again as `NAME_2`.
+
+An error from the **accounts** write that is not Accounts' own refusal has the same doubt, since Accounts write atomically too. It is answered
+by name as **not confirmed** ("Check Accounts on this machine to see which of them are here"), with no secret filed, and recorded.
+
+**What the security log says of it.** One row per filed account, by handle, outcome `succeeded` exactly as in a full copy. One summary row
+under the import id, **also `succeeded`** with `incomplete: true`, the counts (`accounts` filed, `secrets` held, `secretsNotConfirmed`,
+`accountsNotConfirmed`) and as many whole secret names as fit (`held`, `notConfirmed`, `unconfirmedAccounts`, then `+N`). A `failed` row would
+be false for the accounts that are filed and would be folded away by Gate (failed rows of one kind from one actor within 60 seconds fold
+whatever their subject), taking the accounts and the import id with it; a `succeeded` row of this kind folds only with an identical one.
 
 **The signed offer.** The accounts part rides on the same version and the same signed offer as the secrets: the offer binds the
 source machine and the secret names, and the source seals once per offer, exactly as for secrets. A copy of accounts alone opens its import

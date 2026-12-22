@@ -102,6 +102,9 @@ const CLOCK_SKEW_MS = 60_000;
 
 const TTL_MS = SECRET_IMPORT_TTL_SECONDS * 1000;
 
+/** What a store write that failed with anything but a `SecretStoreError` is called: its own words can hold a path. */
+const STORE_WORDS = 'the secret store could not be written';
+
 /** A clone step that refused, carrying the closed reason a client words. */
 export class SecretCloneError extends Error {
   constructor(
@@ -241,14 +244,12 @@ export interface CloneAuditRecord {
   readonly accountsSkipped?: number;
   /** Import only: the accounts' seeds travelled with them. */
   readonly seeds?: boolean;
-  /** Import only: the secrets that were NOT filed because the second write failed after the accounts were (by name). */
-  readonly secretsNotFiled?: readonly string[];
-  /** Import only, a copy that stopped part-way: the secrets read back as held, and the ones that could not be confirmed (by name). */
+  /** Import only, a copy that stopped part-way: the secrets read back as held, and the ones not held or that could not be read back (by name). */
   readonly secretsHeld?: readonly string[];
   readonly secretsNotConfirmed?: readonly string[];
   /** Import only: the accounts whose filing ended in an error that does not say whether they landed (by the handle they travelled under). */
   readonly accountsNotConfirmed?: readonly string[];
-  /** Import only: the copy stopped part-way: `accounts` are here and `secretsNotFiled` are not. */
+  /** Import only: the copy stopped part-way. Its `secrets` count is what was read back as held; `secretsNotConfirmed` are the rest. */
   readonly incomplete?: true;
 }
 export type CloneAudit = (record: CloneAuditRecord) => void;
@@ -361,7 +362,8 @@ export class SecretImportService {
     // secrets unfiled too. BEFORE it, the secrets are checked to fit, so the one refusal a copy can still meet afterwards is a
     // store that fails on its own (and that is said exactly, `#fileSecretsAfter`).
     if (accounts !== undefined) await this.#checkRoom(entries);
-    const filed = accounts === undefined ? undefined : await this.#fileAccounts(accounts);
+    const filed =
+      accounts === undefined ? undefined : await this.#fileAccounts(importId, bundle.sourceDaemonId, accounts, entries);
     const result =
       filed === undefined
         ? await this.#file(importId, bundle.sourceDaemonId, entries)
@@ -394,9 +396,14 @@ export class SecretImportService {
   }
 
   /**
-   * The secrets' write AFTER the accounts were filed. If it still fails the accounts are on this machine and the import is spent, so
-   * the failure is answered (and recorded, as the import's one record) with exactly what was filed and what was not, by name,
-   * and what to do next. It is never reported as a plain failure.
+   * The secrets' write AFTER the accounts were filed. If it fails — whatever the class of the error — the accounts are on this
+   * machine and the import is spent, so the failure is answered (and recorded, as the import's one summary record) with what was
+   * filed and what is held, by name, and what to do next. It is never a plain failure.
+   *
+   * A `SecretStoreError` says its own fixed sentence; anything else (a raw `ENOSPC`, the kernel's damaged-store error) is
+   * answered in fixed words, never its message, which can hold a path. The atomic write renames first and syncs the folder second,
+   * so an error can arrive after the new file is in place: the names are READ BACK and the answer says which are held now, or that
+   * they could not be confirmed when the read fails too.
    */
   async #fileSecretsAfter(
     importId: SecretImportId,
@@ -407,29 +414,58 @@ export class SecretImportService {
     try {
       return await this.#file(importId, sourceDaemonId, entries);
     } catch (error) {
-      if (!(error instanceof SecretStoreError)) throw error;
-      const notFiled = entries.map(([name]) => name);
+      const why = error instanceof SecretStoreError ? error.message : STORE_WORDS;
+      const names = entries.map(([name]) => name);
+      const held = await this.#heldNow(names);
+      const heldNames = held ?? [];
+      const notHeld = names.filter(name => !heldNames.includes(name));
       this.deps.audit?.({
         direction: 'import',
         importId,
         peer: sourceDaemonId,
-        secrets: 0,
+        secrets: heldNames.length,
         accounts: filed.filed.imported,
         accountsSkipped: filed.filed.skipped.length,
         seeds: filed.ask.seeds,
-        secretsNotFiled: notFiled,
+        secretsHeld: heldNames,
+        secretsNotConfirmed: notHeld,
         incomplete: true,
       });
+      const skipped = filed.filed.skipped.map(one => `${one.id} (held as ${one.as})`);
+      const secrets =
+        held === undefined
+          ? `Secrets that could not be confirmed: ${names.join(', ')}.`
+          : [
+              heldNames.length > 0 ? `Secrets held now: ${heldNames.join(', ')}.` : '',
+              notHeld.length > 0
+                ? `Secrets not held: ${notHeld.join(', ')}. This import is spent: to finish, make a new copy of the secrets only.`
+                : 'Every secret is held, so none is left to copy.',
+            ]
+              .filter(part => part !== '')
+              .join(' ');
       throw new SecretCloneError(
         'copy_incomplete',
-        `This copy stopped part-way (${error.message}). These accounts were filed on this machine: ${filed.filed.imported.join(', ') || 'none'}. These secrets were not: ${notFiled.join(', ') || 'none'}. This import is spent: open a new import for those secrets alone to copy them; the accounts need not be copied again.`,
+        `This copy stopped part-way: ${why}. These accounts were filed on this machine: ${filed.filed.imported.join(', ') || 'none'}.${skipped.length === 0 ? '' : ` Skipped because this machine already held them: ${skipped.join(', ')}.`} ${secrets}${held === undefined ? ' This import is spent: to finish, make a new copy of the secrets only.' : ''} Do not copy the accounts again.`,
       );
+    }
+  }
+
+  /** Which of these secrets this machine holds now, read back; `undefined` when it cannot be read. */
+  async #heldNow(names: readonly string[]): Promise<readonly string[] | undefined> {
+    try {
+      const held = new Set<string>((await this.deps.directory.list()).map(summary => summary.name));
+      return names.filter(name => held.has(name));
+    } catch {
+      return undefined;
     }
   }
 
   /** Files the opened accounts part through Accounts' hook; its answer is parsed, so only handles and the one reason come back. */
   async #fileAccounts(
+    importId: SecretImportId,
+    sourceDaemonId: DaemonId,
     part: OpenedAccounts,
+    entries: readonly [CloneableSecretName, string][],
   ): Promise<{ readonly filed: CloneAccountsFiled; readonly ask: SecretCloneAccountsAsk }> {
     try {
       return {
@@ -437,8 +473,37 @@ export class SecretImportService {
         ask: part.ask,
       };
     } catch (error) {
-      throw refusalOfAccounts(error);
+      if (error instanceof CloneAccountsRefused) throw refusalOfAccounts(error);
+      throw this.#accountsNotConfirmed(importId, sourceDaemonId, part, entries);
     }
+  }
+
+  /**
+   * Accounts' filing ended in an error that is not its own refusal (a failed atomic write, an unreadable answer). Accounts write
+   * atomically too, so the accounts may or may not be there: they are named as NOT CONFIRMED, the secrets (not yet tried) as not
+   * filed, the copy is recorded, and the person is told to look in Accounts. The error's own words are never used: a raw one can
+   * hold a path.
+   */
+  #accountsNotConfirmed(
+    importId: SecretImportId,
+    sourceDaemonId: DaemonId,
+    part: OpenedAccounts,
+    entries: readonly [CloneableSecretName, string][],
+  ): SecretCloneError {
+    this.deps.audit?.({
+      direction: 'import',
+      importId,
+      peer: sourceDaemonId,
+      secrets: 0,
+      seeds: part.ask.seeds,
+      accountsNotConfirmed: part.ask.ids,
+      secretsNotConfirmed: entries.map(([name]) => name),
+      incomplete: true,
+    });
+    return new SecretCloneError(
+      'copy_incomplete',
+      `This copy stopped at the accounts: ${STORE_WORDS}. These accounts could not be confirmed: ${part.ask.ids.join(', ')}. No secrets were filed. This import is spent. Check Accounts on this machine to see which of them are here, then open a new import for what is missing and for the secrets.`,
+    );
   }
 
   async #openBundle(open: OpenImport, bundle: SealedSecretBundle): Promise<OpenedBundle> {

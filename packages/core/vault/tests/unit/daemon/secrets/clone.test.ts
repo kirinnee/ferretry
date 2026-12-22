@@ -905,7 +905,14 @@ class FakeAccounts implements SecretCloneAccounts {
   filed: { opened: string; ask: unknown }[] = [];
   sealCalls = 0;
   constructor(
-    private readonly behaviour: { sealTwice?: boolean; lie?: boolean; refuse?: boolean; failFile?: boolean } = {},
+    private readonly behaviour: {
+      sealTwice?: boolean;
+      lie?: boolean;
+      refuse?: boolean;
+      failFile?: boolean;
+      rawFail?: boolean;
+      skip?: boolean;
+    } = {},
   ) {}
   async seal(ask: { ids: readonly string[] }, sealer: CloneSealer) {
     this.sealCalls += 1;
@@ -916,7 +923,11 @@ class FakeAccounts implements SecretCloneAccounts {
   }
   async file(opened: Uint8Array, ask: { ids: readonly string[]; seeds: boolean }) {
     if (this.behaviour.failFile) throw new CloneAccountsRefused('accounts_refused', 'Accounts refused the part');
+    if (this.behaviour.rawFail)
+      throw new Error("ENOSPC: no space left on device, write '/home/fy/state/accounts.json'");
     this.filed.push({ opened: new TextDecoder().decode(opened), ask });
+    if (this.behaviour.skip)
+      return { imported: ['GOOGLE'], skipped: [{ id: 'GITHUB', as: 'GITHUB_9', why: 'already-here' }] };
     return { imported: [...ask.ids], skipped: [] };
   }
 }
@@ -1162,8 +1173,10 @@ describe('copying accounts with the secrets', () => {
       should(words).containEql('GITHUB');
       should(words).containEql('GOOGLE');
       should(words).containEql('API_KEY');
-      should(words).containEql('were filed');
-      should(words).containEql('were not');
+      should(words).containEql('were filed on this machine');
+      should(words).containEql('Secrets not held: API_KEY');
+      should(words).containEql('make a new copy of the secrets only');
+      should(words).containEql('Do not copy the accounts again');
       // One record for the import, true to what happened: the accounts that are there, the secret that is not.
       should(records.length).equal(1);
       should(records[0]).match({
@@ -1171,9 +1184,111 @@ describe('copying accounts with the secrets', () => {
         importId: offer.importId,
         secrets: 0,
         accounts: ['GITHUB', 'GOOGLE'],
-        secretsNotFiled: ['API_KEY'],
+        secretsHeld: [],
+        secretsNotConfirmed: ['API_KEY'],
         incomplete: true,
       });
+    });
+  });
+
+  describe('a copy that stops part-way on an error that is not a SecretStoreError', () => {
+    const rawDisk = () => new Error("ENOSPC: no space left on device, write '/home/fy/state/vault/vault.json.tmp'");
+
+    async function failing(
+      patch: (target: Awaited<ReturnType<typeof withAccounts>>['target']) => void,
+      target: SecretCloneAccounts = new FakeAccounts(),
+    ) {
+      const records: CloneAuditRecord[] = [];
+      const world = await withAccounts({ audit: record => records.push(record), target });
+      const { bundle } = await world.source.exports.seal(world.offer.importId, {
+        offer: world.offer,
+        names: named('API_KEY'),
+        accounts: ASK,
+      });
+      patch(world.target);
+      records.length = 0;
+      let failure: unknown;
+      try {
+        await world.target.imports.complete(world.offer.importId, bundle);
+      } catch (error) {
+        failure = error;
+      }
+      return { failure: failure as SecretCloneError, records, world };
+    }
+
+    it('answers in fixed words, never the error’s own, and says which secrets are held', async () => {
+      const { failure, records } = await failing(target => {
+        Object.assign(target.directory, {
+          putMissing: async () => {
+            throw rawDisk();
+          },
+        });
+      });
+
+      should(failure.refusal).equal('copy_incomplete');
+      should(failure.message).containEql('the secret store could not be written');
+      should(failure.message).containEql('Secrets not held: API_KEY');
+      should(failure.message + JSON.stringify(records)).not.containEql('ENOSPC');
+      should(failure.message + JSON.stringify(records)).not.containEql('/home/fy');
+    });
+
+    it('says "could not be confirmed" when the names cannot be read back', async () => {
+      const { failure, records } = await failing(target => {
+        Object.assign(target.directory, {
+          putMissing: async () => {
+            throw rawDisk();
+          },
+          list: async () => {
+            throw rawDisk();
+          },
+        });
+      });
+
+      should(failure.message).containEql('Secrets that could not be confirmed: API_KEY.');
+      should(records[0]).match({ secrets: 0, secretsHeld: [], secretsNotConfirmed: ['API_KEY'], incomplete: true });
+    });
+
+    it('says every secret is held when the write landed before the error, and names the skipped accounts', async () => {
+      const { failure, records } = await failing(
+        target => {
+          const real = target.directory.putMissing.bind(target.directory);
+          Object.assign(target.directory, {
+            putMissing: async (entries: Parameters<typeof real>[0]) => {
+              await real(entries);
+              throw rawDisk();
+            },
+          });
+        },
+        new FakeAccounts({ skip: true }),
+      );
+
+      should(failure.message).containEql('Secrets held now: API_KEY.');
+      should(failure.message).containEql('Every secret is held');
+      should(failure.message).containEql('Skipped because this machine already held them: GITHUB (held as GITHUB_9)');
+      should(records[0]).match({ secrets: 1, secretsHeld: ['API_KEY'], secretsNotConfirmed: [], accountsSkipped: 1 });
+    });
+
+    it('answers a raw error from Accounts by name as not confirmed, files no secret and records it', async () => {
+      const { failure, records, world } = await failing(() => undefined, new FakeAccounts({ rawFail: true }));
+
+      should(failure.refusal).equal('copy_incomplete');
+      should(failure.message).containEql('These accounts could not be confirmed: GITHUB, GOOGLE.');
+      should(failure.message).containEql('No secrets were filed.');
+      should(failure.message).containEql('Check Accounts');
+      should(failure.message + JSON.stringify(records)).not.containEql('ENOSPC');
+      should(records).deepEqual([
+        {
+          direction: 'import',
+          importId: world.offer.importId,
+          peer: world.offer.sourceDaemonId,
+          secrets: 0,
+          seeds: false,
+          accountsNotConfirmed: ['GITHUB', 'GOOGLE'],
+          secretsNotConfirmed: ['API_KEY'],
+          incomplete: true,
+        },
+      ]);
+      should(await world.target.directory.list()).deepEqual([]);
     });
   });
 

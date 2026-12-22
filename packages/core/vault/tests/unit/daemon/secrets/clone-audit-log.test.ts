@@ -89,6 +89,42 @@ describe('what a copy that stopped part-way leaves in the security log', () => {
     should(JSON.stringify(lines)).containEql('API_KEY');
   });
 
+  it('names as many whole secret names as fit one record, then how many more', () => {
+    const many = Array.from({ length: 40 }, (_, at) => `SECRET_NUMBER_${String(at).padStart(2, '0')}`);
+
+    const [summary] = cloneAuditDrafts({ ...partWay, secretsNotConfirmed: many });
+
+    const text = String(summary?.detail?.notConfirmed);
+    should(text.length).belowOrEqual(160);
+    should(text.startsWith('SECRET_NUMBER_00,SECRET_NUMBER_01,')).equal(true);
+    should(text).match(/,\+\d+$/u);
+    should(text).not.match(/SECRET_NUMBER_\d?,/u);
+    should(summary?.detail).match({ secretsNotConfirmed: 40, held: 'none' });
+  });
+
+  it('records accounts that could not be confirmed by name and count, with no account rows', () => {
+    const drafts = cloneAuditDrafts({
+      direction: 'import',
+      importId: IMPORT,
+      peer: PEER,
+      secrets: 0,
+      seeds: true,
+      accountsNotConfirmed: ['GITHUB', 'GOOGLE'],
+      secretsNotConfirmed: ['API_KEY'],
+      incomplete: true,
+    });
+
+    should(drafts.length).equal(1);
+    should(drafts[0]?.outcome).equal('succeeded');
+    should(drafts[0]?.detail).match({
+      incomplete: true,
+      seeds: true,
+      accountsNotConfirmed: 2,
+      unconfirmedAccounts: 'GITHUB,GOOGLE',
+      notConfirmed: 'API_KEY',
+    });
+  });
+
   it('writes a full copy exactly as before: the summary and 30 accounts', async () => {
     const { audit, journal } = log();
     const { incomplete: _incomplete, secretsNotConfirmed: _names, ...full } = partWay;

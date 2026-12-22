@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test';
 import type { PutAccountDefaultRequest } from '../../../contract/routes/index.ts';
 import { accountDefaultSubject } from '../../../daemon/lib/account-default-subject.ts';
 
-const line = { scope: 'project', within: 'one', key: 'example.com', account: 'WORK' } as PutAccountDefaultRequest;
+const line = {
+  scope: 'project',
+  within: 'one',
+  key: 'example.com',
+  account: 'WORK',
+} as unknown as PutAccountDefaultRequest;
 const changed = (part: object): PutAccountDefaultRequest => ({ ...line, ...part }) as PutAccountDefaultRequest;
 
 test('an account default is bound to a whole SHA-256 that every single field changes', () => {
