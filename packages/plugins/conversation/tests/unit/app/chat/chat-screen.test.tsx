@@ -189,7 +189,7 @@ describe('the chat screen', () => {
     );
     expect(client.callsTo('GET /v1/ferrets/:ferretId/conversation-rows')).toHaveLength(1);
     expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
-    expect(view.container.textContent).not.toContain('cannot read the replies');
+    expect(view.container.textContent).not.toContain('no replies can be read');
   });
 
   test('a running ferret whose log cannot be read says so instead of an empty conversation, and asks again', async () => {
@@ -205,7 +205,7 @@ describe('the chat screen', () => {
         'shared',
       );
       await waitFor(
-        () => view.container.textContent?.includes('cannot read the replies right now') === true,
+        () => view.container.textContent?.includes('no replies can be read for this ferret right now') === true,
         'the notice',
         () => view.container.textContent ?? '',
       );
