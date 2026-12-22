@@ -38,7 +38,7 @@ const cardShown = (ferret: string, kind: string, id = ID): (() => void) => {
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setTimeout(resolve, 5));
+    for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 

@@ -1191,6 +1191,30 @@ describe('copying accounts with the secrets', () => {
     });
   });
 
+  it('an accounts-only copy that stops part-way names no secret and advises no copy of secrets', async () => {
+    const { source, target, offer } = await withAccounts({ offered: [] });
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: [], accounts: ASK });
+    Object.assign(target.directory, {
+      putMissing: async () => {
+        throw new SecretStoreError('unreadable', 'the secret store could not be written');
+      },
+    });
+
+    let failure: unknown;
+    try {
+      await target.imports.complete(offer.importId, bundle);
+    } catch (error) {
+      failure = error;
+    }
+
+    should((failure as SecretCloneError).refusal).equal('copy_incomplete');
+    const words = (failure as Error).message;
+    should(words).containEql('These accounts were filed on this machine: GITHUB, GOOGLE');
+    should(words).not.containEql('Secrets');
+    should(words).not.containEql('secrets only');
+    should(words).containEql('Do not copy the accounts again.');
+  });
+
   describe('a copy that stops part-way on an error that is not a SecretStoreError', () => {
     const rawDisk = () => new Error("ENOSPC: no space left on device, write '/home/fy/state/vault/vault.json.tmp'");
 

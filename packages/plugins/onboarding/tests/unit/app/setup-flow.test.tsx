@@ -4,7 +4,7 @@
  * recorded: one page at a time, the loading cover, Back/Next/Later, a page that skips itself, the client ledger, and
  * that a plugin's segment memory (this run only) never reaches storage.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   deviceViewHarness,
   ensureDom,
@@ -17,6 +17,8 @@ import {
   type PlacedPanel,
   RouterProvider,
   WithSlotPanels,
+  installManualClock,
+  type ManualClock,
 } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -532,7 +534,24 @@ afterEach(async () => {
   view = undefined;
 });
 
-const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+/** The page's timers are a manual clock in every test here: `later(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let pageClock: ManualClock | null = null;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
+afterEach(() => {
+  pageClock?.restore();
+  pageClock = null;
+});
+const later = (ms: number): Promise<void> =>
+  interact(async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      pageClock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  });
+const settle = (): Promise<void> => later(20);
 const press = (selector: string) => interact(() => view?.container.querySelector<HTMLElement>(selector)?.click());
 const next = () => press('[data-step-next]');
 const pageKey = (): string | null | undefined =>
@@ -780,7 +799,7 @@ describe('a page under its loading cover', () => {
   it('after a silence it offers to skip the step, and skipping moves on', async () => {
     view = await mount(slow('fake-pack.silent', 30).tree);
     await settle();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 60)));
+    await later(60);
     expect(view.container.querySelector('[data-flow-silent]')?.textContent).toContain('Still checking');
     await press('[data-flow-skip]');
     await settle();

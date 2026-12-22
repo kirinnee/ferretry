@@ -78,6 +78,7 @@
       "blessMinutes": 15,
       "staleAfterMs": 30000
     },
+    "network": { "offline": false },
     "flags": [],
     "fingerprint": "",
     "triage": {
@@ -248,6 +249,7 @@
       "blessMinutes": 15,
       "staleAfterMs": 30000
     },
+    "network": { "offline": false },
     "lastSweepAt": "2026-11-06T09:00:00.000Z",
     "flags": [
       {

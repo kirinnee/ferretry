@@ -162,7 +162,7 @@ describe('a source that says the same thing again', () => {
     );
     await settleUntil(() => mounted.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
     await interact(async () => {
-      await new Promise(done => setTimeout(done, 250));
+      for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
     });
     // Each source draws once to report and once more when its own kind lands; not once per report, forever.
     expect(asks.draws).toBeLessThan(8);

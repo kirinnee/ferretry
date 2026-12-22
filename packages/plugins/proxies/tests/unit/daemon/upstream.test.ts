@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { installMemoryNet } from '../support/memory-net.ts';
 import type { Socket } from 'node:net';
 import { dial, headEnd, openThrough, type Upstream } from '../../../daemon/lib/upstream.ts';
 import { Loopback } from '../support/loopback.ts';
+
+installMemoryNet();
 
 const net = new Loopback();
 afterEach(() => net.closeAll());

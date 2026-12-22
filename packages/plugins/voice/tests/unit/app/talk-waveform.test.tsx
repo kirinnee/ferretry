@@ -3,6 +3,7 @@ import { TalkWaveform } from '../../../app/components/talk-waveform.tsx';
 import { displayLevel, unitRms } from '../../../app/lib/voice-mode/mic-level.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
 
 /**
  * The waveform in the composer: it moves with the level of the sound this device picks up (so the person SEES they are being
@@ -34,7 +35,8 @@ const recordFills = () => {
   })) as never;
   return fills;
 };
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const clockOf = pageClock();
+const sleep = (ms: number): Promise<void> => clockOf.wait(ms);
 
 describe('the level the waveform draws', () => {
   test('is measured from the samples that leave: silence is 0, speech is clearly above it, and a muted unit (zeros) is 0', () => {

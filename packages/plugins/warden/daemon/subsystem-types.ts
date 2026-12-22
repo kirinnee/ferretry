@@ -7,6 +7,7 @@ import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { TidyApi } from '@ferretry/plugin-tidy/contract';
+import type { SelfWatchRead } from './lib/sweep-silence.ts';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { McpApi } from '@ferretry/plugin-mcp/contract';
@@ -107,6 +108,8 @@ export interface WardenSubsystem {
   launched(ferret: string): void;
   /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
+  /** Whether Warden's own sweep is running as it should (the silence watch), for the status and the doctor. */
+  selfWatch(): Promise<SelfWatchRead>;
   arm(): () => void | Promise<void>;
 }
 

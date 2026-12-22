@@ -71,7 +71,7 @@ const readJson = async <Schema extends z.ZodType>(
 };
 
 /** A save waits this long for an answer: long enough for a passkey prompt, short enough that a machine asleep behind a relay frees the file. */
-export const SAVE_DEADLINE_MS = 60_000;
+const SAVE_DEADLINE_MS = 60_000;
 const NO_ANSWER = Symbol('no answer');
 const NO_ANSWER_WORDS =
   'The machine did not answer in time. Your text is kept. Press Save to try again: the machine checks the version first, so a repeat cannot overwrite anything.';

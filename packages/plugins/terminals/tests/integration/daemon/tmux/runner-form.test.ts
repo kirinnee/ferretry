@@ -179,6 +179,45 @@ describe('structured questions: the runner’s form seam', () => {
     expect(world.acts.map(act => act.op)).toEqual(['keys']);
   });
 
+  it('formKey runs the caller’s last look after the pane is bound and sends nothing when it says no', async () => {
+    const world = subject();
+    let looks = 0;
+    await expect(
+      world.runner.formKey(world.handle, 'Enter', undefined, {
+        last: () => {
+          looks += 1;
+          return false;
+        },
+      }),
+    ).rejects.toThrow();
+    expect(looks).toBe(1);
+    expect(keys(world)).toEqual([]);
+    await world.runner.formKey(world.handle, 'Enter', undefined, { last: () => true });
+    expect(keys(world)).toEqual(['Enter']);
+  });
+
+  it('formKey runs the last look after the SECOND pane metadata read of the write too, so a disarm landing in it sends nothing', async () => {
+    const world = subject();
+    let armed = true;
+    const start = world.factsReads();
+    // The first read binds the pane; the write's own binding check reads the metadata a SECOND time: the disarm lands there.
+    world.afterFacts(read => {
+      if (read === start + 2) armed = false;
+    });
+    await expect(world.runner.formKey(world.handle, 'Enter', undefined, { last: () => armed })).rejects.toThrow();
+    expect(world.factsReads()).toBeGreaterThanOrEqual(start + 2);
+    expect(keys(world)).toEqual([]);
+    expect(world.guards).toEqual([]);
+  });
+
+  it('formKey refuses a last look beside the unattended stop, whose own final refusal it cannot join', async () => {
+    const world = subject();
+    await expect(
+      world.runner.formKey(world.handle, 'Escape', undefined, { refuseOverPrompt: true, last: () => true }),
+    ).rejects.toThrow();
+    expect(keys(world)).toEqual([]);
+  });
+
   it('formKey refuses a key outside the closed set before anything is typed', async () => {
     const world = subject();
     await expect(world.runner.formKey(world.handle, 'C-c' as never)).rejects.toThrow();

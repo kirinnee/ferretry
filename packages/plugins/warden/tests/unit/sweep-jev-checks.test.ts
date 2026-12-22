@@ -148,6 +148,24 @@ describe('Jev’s checks', () => {
     should(today(subject)?.jev).deepEqual({ checks: 1, healthy: 1, acted: 0, handedOn: 0, skippedForCap: 0 });
   });
 
+  it('should carry out no act the network cannot reach: the verdict act itself asks again, after Jev has answered', async () => {
+    // Arrange: the network is fine until Jev has judged, and gone by the time its nudge would be typed.
+    const box: { subject?: ReturnType<typeof harness> } = {};
+    box.subject = harness({
+      config: layers(true),
+      fleet: [stuck()],
+      guard: [nudge(0.93)],
+      offline: async () => (box.subject?.guarded.length ?? 0) > 0,
+    });
+
+    // Act
+    await box.subject.service.run({ force: false });
+
+    // Assert
+    should(box.subject.remedies).eql([]);
+    should(today(box.subject)?.jev?.acted ?? 0).equal(0);
+  });
+
   it('should record an act Jev carried out, and one that did not take as handed on', async () => {
     // Arrange
     const acted = harness({ config: layers(true), fleet: [stuck()], guard: [nudge(0.93)] });

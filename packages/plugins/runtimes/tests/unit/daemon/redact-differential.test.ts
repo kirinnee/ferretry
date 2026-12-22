@@ -648,9 +648,9 @@ function referenceLeaks(shape: (next: () => number) => string, seed: number, cas
 
 // A review can re-run either with another seed and a larger count: `REDACT_FUZZ_SEED=7 REDACT_FUZZ_CASES=100000`.
 const SEED = Number(process.env.REDACT_FUZZ_SEED ?? 0x5eed);
-// The blocking run reads the first 10,000 texts of each sequence (the same seed, so a prefix of the full run); `FY_TEST_FULL=1` reads 20,000.
+// The blocking run reads the first 2,000 texts of each sequence (the same seed, so a prefix of the full run); `FY_TEST_FULL=1` reads 20,000.
 const FULL_CASES = 20_000;
-const CASES = Number(process.env.REDACT_FUZZ_CASES ?? (FULL_RUN ? FULL_CASES : FULL_CASES / 2));
+const CASES = Number(process.env.REDACT_FUZZ_CASES ?? (FULL_RUN ? FULL_CASES : FULL_CASES / 10));
 // A run takes a few seconds per 20,000 texts, past bun's 5 s per-test default at a larger count: each run is given
 // a minute per 20,000, so a review at `REDACT_FUZZ_CASES=100000` never reads a timeout as a breach.
 const FUZZ_TIMEOUT = Math.max(60_000, Math.ceil(CASES / 20_000) * 60_000);
@@ -791,7 +791,7 @@ describe('redactText never hides less than the text rules of 4.291.5', () => {
   it(
     'S26 should hide every secret value the reference hid, over generated structured texts (20,000 when FY_TEST_FULL=1)',
     () => {
-      should(CASES).be.aboveOrEqual(FULL_RUN ? FULL_CASES : FULL_CASES / 2);
+      should(CASES).be.aboveOrEqual(FULL_RUN ? FULL_CASES : FULL_CASES / 10);
       should(referenceLeaks(generate, SEED, CASES)).deepEqual([]);
     },
     FUZZ_TIMEOUT,

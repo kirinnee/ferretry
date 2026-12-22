@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { useRef } from 'react';
 import { ChatSearch, type ChatSearchPort, conversationSearchOf } from '../../../../app/search/chat-search.tsx';
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { CHAT_SEARCH_SETTLE_MS, type ConversationSearch } from '../../../../app/search/chat-search-model.ts';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
@@ -18,8 +19,8 @@ afterEach(async () => {
   mounted = null;
 });
 
-const settle = async (ms = CHAT_SEARCH_SETTLE_MS + 60): Promise<void> =>
-  await interact(async () => await new Promise(resolve => setTimeout(resolve, ms)));
+const clock = pageClock();
+const settle = async (ms = CHAT_SEARCH_SETTLE_MS + 60): Promise<void> => await clock.wait(ms);
 
 interface Asked {
   readonly query: string;

@@ -9,9 +9,10 @@ import { createAddMcpRowPanel } from '../../../app/views/add-mcp-row.tsx';
 import { McpServersPanel } from '../../../app/views/servers-panel.tsx';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
 import { MCP, NOW, scriptedClient } from './mcp-fixtures.ts';
-import { click, mountSettled, settle, type } from './mcp-view-support.tsx';
+import { click, mountSettled, settle, type, elapse, withManualClock } from './mcp-view-support.tsx';
 
 let mounted: Mounted | undefined;
+withManualClock();
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
@@ -178,7 +179,7 @@ describe('mcp#0 the dialog names the login and the ferret from Ferrets’ own re
     await click(root, '[data-choice="login"] input');
     await type(root, 'input[placeholder="sentry"]', 'sentry');
     await type(root, 'input[placeholder="npx -y @sentry/mcp-server"]', 'npx x');
-    await new Promise(resolve => setTimeout(resolve, 400));
+    await elapse(400);
     await settle();
     await click(root, '[data-action-submit]');
     return root;

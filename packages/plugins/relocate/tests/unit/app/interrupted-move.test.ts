@@ -3,6 +3,9 @@ import { carry, review, type Machine } from '../../../app/lib/move.ts';
 import { FERRET } from '../../support/fake-ferrets.ts';
 import { targetWorld } from '../../support/target.ts';
 import { world } from '../../support/world.ts';
+import { runOnMemoryGit } from '../../support/memory-git.ts';
+
+runOnMemoryGit();
 
 for (const expireAt of ['receipt', 'import', 'fence', 'start'] as const)
   for (const interruption of ['none', 'before-fence', 'lost-fence-answer', 'after-start'] as const)

@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ScreenHrefProvider, type ScreenHrefOf } from '@ferretry/app';
-import { interact, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
+import {
+  interact,
+  type Mounted,
+  mount,
+  WithAppHooks,
+  installManualClock,
+  type ManualClock,
+} from '@ferretry/app/testing';
 import { useCallback, useState } from 'react';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { BoardChanged, type ProjectNeeds } from '../../../contract/index.ts';
@@ -66,9 +73,22 @@ const runtimeWith = (answers: readonly unknown[]): { runtime: BoardRuntime; daem
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
   `/d/box/${plugin}/${screen}${params.ask === undefined ? '' : `/${params.ferret}/${params.ask}`}`;
 
+/** The page's timers are a manual clock in every test here: `pause(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let pageClock: ManualClock | null = null;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
+afterEach(() => {
+  pageClock?.restore();
+  pageClock = null;
+});
 const pause = async (ms: number): Promise<void> => {
   await interact(async () => {
-    await new Promise(done => setTimeout(done, ms));
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      pageClock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
   });
 };
 

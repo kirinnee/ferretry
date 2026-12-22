@@ -1,8 +1,7 @@
 import { afterEach } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import type { RootHandle } from '@ferretry/kernel/contract';
-import { diskSessionsRoot, type MemoryStateFolder } from '@ferretry/kernel/testing';
+import { diskSessionsRoots, type MemoryStateFolder } from '@ferretry/kernel/testing';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   PERSON_ORIGIN,
@@ -18,6 +17,7 @@ import { FerretsService, type FerretsPorts } from '../../../daemon/lib/ferrets/s
 import { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../daemon/lib/tokens/tokens.ts';
 import { SessionFiles } from '../../../daemon/modules/session-files.ts';
+import { fastTempParent } from './fast-temp.ts';
 import { memoryStorage } from './storage.ts';
 import { NO_ASKS } from '../no-asks.ts';
 
@@ -86,19 +86,20 @@ export async function world(
   let handles = reuse?.handles;
   let folders = reuse?.folders;
   if (handles === undefined || folders === undefined) {
-    const parent = await mkdtemp(`${tmpdir()}/fy-deliver-`);
+    const parent = await fastTempParent('fy-deliver-');
     parents.push(parent);
     const made: Record<string, RootHandle> = {};
     const where: Record<string, string> = {};
+    // One real home for every folder: the base is made once, each scope is a handle on a folder beneath it.
+    const roots = await diskSessionsRoots(parent);
     for (const id of IDS) {
-      const disk = await diskSessionsRoot(parent, id);
-      made[id] = disk.root;
-      where[id] = disk.folder;
+      made[id] = roots.root(id);
+      where[id] = roots.folderOf(id);
       // The scope a send's file writer holds: the ferret's `attachments` folder alone, on the same real home.
-      made[`${id}/attachments`] = (await diskSessionsRoot(parent, `${id}/attachments`)).root;
+      made[`${id}/attachments`] = roots.root(`${id}/attachments`);
       // And the one a plugin's made file is written through: the ferret's `media` folder alone.
-      made[`${id}/media`] = (await diskSessionsRoot(parent, `${id}/media`)).root;
-      made[`${id}/channel`] = (await diskSessionsRoot(parent, `${id}/channel`)).root;
+      made[`${id}/media`] = roots.root(`${id}/media`);
+      made[`${id}/channel`] = roots.root(`${id}/channel`);
     }
     handles = made;
     folders = where;

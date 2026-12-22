@@ -104,6 +104,7 @@ export default {
         },
       },
       gate,
+      outage: () => late.outage,
       launch: launchKey,
       present: async id => (await ferrets.get(id as FerretId)) !== undefined,
       stopBaseline: async id => {
