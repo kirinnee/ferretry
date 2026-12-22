@@ -244,7 +244,7 @@ and this is not that decision being reversed: no trigger in this document can ru
 
 ### `+` is a direct sigil with no ladder rung
 
-`+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — a project has no `@` rung, so a mode that offered only the ladder would leave projects unfindable. No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by its old handle and inserts the current one; an **archived** project is offered only when its handle is typed exactly. The legend that teaches the ladder also names `+ projects`; it is not a tier, and there is still no fifth `@@@@@`.
+`+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — a project has no `@` rung, so a mode that offered only the ladder would leave projects unfindable. No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by any of its newest four old handles and inserts the current one; an **archived** project is offered only when its handle is typed exactly. The legend that teaches the ladder also names `+ projects`; it is not a tier, and there is still no fifth `@@@@@`.
 
 ### The direct sigils are harder to open than `@`, `/` and `%`
 
@@ -432,6 +432,13 @@ A project is the one thing the others already sit in, and it needed a mark that 
 ### `+handle` in the work search
 
 In the command bar's work search, ONE known `+handle` among the words narrows the search to that project's tasks and is taken out of the words (`handshake +relay`). An unknown handle, a second one and an escaped one (`\+relay`) stay ordinary words. The filter narrows **tasks only**: an agenda item is in no project, so it passes, and the bar says so beside the rows. `+handle` alone is not a search (typing `+` already lists the projects); browsing one project's tasks from the bar, and the same for `fy search`, are not built.
+
+### Known limits of `+project`
+
+- **Copy, not add.** A project page has a **Copy +handle** button. "Add to chat" is not offered: a message box exists only while its chat is on screen, so from the Projects page there is nothing to add to. Writing into another ferret's saved draft is a possible follow-up.
+- **Lists are read once per use.** The composer's `+` list and the work-search handles are read when they are first used and kept; a project made or renamed meanwhile is offered after the next reload (`:` has the same limit). If the list cannot be read (offline, restart) a mark stays text until the next project event or chat opening.
+- **A chat reads the project list when it opens**, whether or not a message holds a `+`, and redraws its messages only when an answer a mark can give changed (a project's id, handle, old handles, name or archived state, or one coming or going).
+- **Not built:** the tasks of a project with no other word, and `+handle` in `fy search` / `search_work`.
 
 ### Who proves what, per machine
 

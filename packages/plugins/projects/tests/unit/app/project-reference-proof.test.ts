@@ -35,7 +35,7 @@ const setup = (initial: readonly ProjectInfo[]) => {
       return () => set.delete(handler);
     },
   };
-  const proof = projectReferenceProof(store, client as never, 'd1');
+  const proof = projectReferenceProof(store, client as never, 'd1', 0);
   return {
     proof,
     store,
@@ -48,6 +48,11 @@ const setup = (initial: readonly ProjectInfo[]) => {
     },
     listeners: () => [...handlers.values()].reduce((sum, set) => sum + set.size, 0),
   };
+};
+/** The pause after which a burst of events is read once (the proof is built with a quiet time of 0 here). */
+const quiet = async () => {
+  await new Promise(resolve => setTimeout(resolve, 5));
+  for (let i = 0; i < 5; i += 1) await Promise.resolve();
 };
 const settle = async () => {
   for (let i = 0; i < 5; i += 1) await Promise.resolve();
@@ -114,7 +119,7 @@ describe('the project proof (conversation.reference-proof.project)', () => {
     expect(listeners()).toBe(3);
     set([row(ID_A, 'Ferretry', 'ferretry'), row(ID_B, 'Second', 'second')]);
     fire(ProjectRegistered);
-    await settle();
+    await quiet();
     expect(reads()).toBe(2);
     expect(proof.prove('second', {})?.key).toBe('second');
     first();
@@ -122,8 +127,85 @@ describe('the project proof (conversation.reference-proof.project)', () => {
     second();
     expect(listeners()).toBe(0);
     fire(ProjectChanged);
-    await settle();
+    await quiet();
     expect(reads()).toBe(2);
+  });
+
+  test('a burst of events is ONE read, after it goes quiet', async () => {
+    const { proof, reads, fire } = setup([row(ID_A, 'Ferretry', 'ferretry')]);
+    proof.watch({});
+    await settle();
+    expect(reads()).toBe(1);
+    for (const event of [ProjectChanged, ProjectChanged, ProjectRegistered, ProjectChanged, ProjectChanged])
+      fire(event);
+    await quiet();
+    expect(reads()).toBe(2);
+  });
+
+  describe('listeners are told only when an answer a mark can give changed', () => {
+    const listened = async (initial: readonly ProjectInfo[]) => {
+      const made = setup(initial);
+      made.proof.watch({});
+      await settle();
+      let told = 0;
+      made.proof.subscribe(() => {
+        told += 1;
+      });
+      return { ...made, told: () => told };
+    };
+
+    test('the same list read again is no notice, a new object or not', async () => {
+      const { store, set, told } = await listened([row(ID_A, 'Ferretry', 'ferretry')]);
+      await store.refresh();
+      set([row(ID_A, 'Ferretry', 'ferretry')]);
+      await store.refresh();
+      expect(told()).toBe(0);
+    });
+
+    test('a change a link cannot show (the folder) is no notice either', async () => {
+      const { store, set, told } = await listened([row(ID_A, 'Ferretry', 'ferretry')]);
+      set([row(ID_A, 'Ferretry', 'ferretry', { path: '/elsewhere/ferretry' })]);
+      await store.refresh();
+      expect(told()).toBe(0);
+    });
+
+    test('a rename is ONE notice, and so are an archive, a new project and a removed one', async () => {
+      const { store, set, told } = await listened([row(ID_A, 'Ferretry', 'ferretry')]);
+      set([row(ID_A, 'Ferretry 2', 'ferretry-2', { aliases: ['ferretry'] })]);
+      await store.refresh();
+      expect(told()).toBe(1);
+      set([
+        row(ID_A, 'Ferretry 2', 'ferretry-2', {
+          aliases: ['ferretry'],
+          archivedAt: '2026-12-10T00:00:00.000Z' as never,
+        }),
+      ]);
+      await store.refresh();
+      expect(told()).toBe(2);
+      set([
+        row(ID_A, 'Ferretry 2', 'ferretry-2', {
+          aliases: ['ferretry'],
+          archivedAt: '2026-12-10T00:00:00.000Z' as never,
+        }),
+        row(ID_B, 'B', 'b'),
+      ]);
+      await store.refresh();
+      expect(told()).toBe(3);
+      set([row(ID_B, 'B', 'b')]);
+      await store.refresh();
+      expect(told()).toBe(4);
+    });
+
+    test('the first read (nothing, then the list) is one notice, not one per store tick', async () => {
+      const made = setup([row(ID_A, 'Ferretry', 'ferretry')]);
+      let told = 0;
+      made.proof.subscribe(() => {
+        told += 1;
+      });
+      made.proof.watch({});
+      await settle();
+      expect(told).toBe(1);
+    });
   });
 
   test('a refused list proves nothing and says nothing', async () => {

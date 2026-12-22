@@ -17,7 +17,8 @@ const touchedMs = (project: ProjectInfo): number => {
 };
 
 /**
- * THE `+` MENU OF A FERRET'S COMPOSER (reference.catalog, key `+`): the machine's projects, most recently active first. The
+ * THE `+` MENU OF A FERRET'S COMPOSER (reference.catalog, key `+`): the machine's projects, newest first (by its last activity
+ * when a record has one, else by when it was made). The
  * token is the project's handle, the label its name and the detail its folder; the old handles it kept are other words it
  * is found by. An ARCHIVED project is `closed`: known (so `+handle` still proves and links) but not offered until its handle
  * is typed exactly. A project with no handle is left out: it cannot be written.

@@ -66,6 +66,7 @@ import {
   type CodeReference,
   findReferences,
   parseReferenceHref,
+  REFERENCE_ARCHIVED_ATTRIBUTE,
   REFERENCE_ORIGIN_ATTRIBUTE,
   type ReferenceResolvers,
   type ResolvedReference,
@@ -201,7 +202,7 @@ export interface MarkdownProps {
   readonly taskHref?: (id: string) => string | undefined;
   /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
   readonly projectHref?: (handle: string) => string | undefined;
-  /** Opens a proved project; the handle is the project's CURRENT one, proved again before this is called. */
+  /** Opens a proved project; the handle is the project's CURRENT one (the live index is asked for its address when the link is drawn and again when it is followed). */
   readonly onProjectOpen?: (handle: string, opener?: HTMLElement | null) => void;
   readonly onCodeReferenceOpen?: (reference: CodeReference, opener?: HTMLElement | null) => void;
   readonly onAgendaOpen?: (id: AgendaId, opener?: HTMLElement | null) => void;
@@ -256,6 +257,9 @@ const renderCodeNodes = (rendering: MarkdownRendering, nodes: readonly CodeNode[
     return (
       <a
         data-fy-reference={referenceIdentity(node.reference)}
+        {...(node.reference.kind === 'project' && node.reference.archived
+          ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' }
+          : {})}
         href={rendering.destination(node.reference)}
         key={key}
         onClick={rendering.referenceClick(node.reference)}

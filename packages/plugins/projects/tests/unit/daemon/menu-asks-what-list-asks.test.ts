@@ -17,9 +17,8 @@ describe('the + menu asks what the project list asks', () => {
     expect(capability === undefined).toBe(provider.demand === undefined);
   });
 
-  test('when the list route governs a capability, the menu declares the same one', () => {
+  test('the menu declares exactly the list route’s capability, or none when the route has none', () => {
     const capability = (list as { capability?: unknown } | undefined)?.capability;
-    if (capability === undefined) return;
-    expect(provider.demand).toEqual(capability as never);
+    expect(provider.demand ?? null).toEqual((capability ?? null) as never);
   });
 });

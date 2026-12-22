@@ -1,3 +1,4 @@
+import { browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -6,7 +7,6 @@ import { startFerretHref } from '../../lib/start-href.ts';
 import type { FolderPresence } from '../move-folder/use-folder-present.ts';
 import { isArchived } from '../archive/archive-model.ts';
 import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
-import { AddProjectToChat } from '../add-to-chat/add-project-to-chat.tsx';
 import { HeaderFacts } from './header-facts.tsx';
 
 /**
@@ -17,7 +17,6 @@ export function ProjectHeader({
   client,
   daemon,
   project,
-  projects,
   runtime,
   boardOffered,
   folder,
@@ -28,8 +27,6 @@ export function ProjectHeader({
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly project: ProjectInfo;
-  /** Every project on this machine: "Add to chat" lists the ferrets the one holding their folder owns. */
-  readonly projects: readonly ProjectInfo[];
   /** The runtime a start begins with (the project's settings file), when it names one. */
   readonly runtime: string | undefined;
   /** Whether this daemon offers Board: the lane editor is Board's, so without it there is nothing for Edit lanes to open. */
@@ -61,7 +58,15 @@ export function ProjectHeader({
         <HeaderFacts project={project} />
       </div>
       <div className="flex min-w-0 max-w-full flex-wrap items-start gap-md">
-        <AddProjectToChat client={client} daemon={daemon} project={project} projects={projects} />
+        {project.handle === undefined ? null : (
+          // The mark to paste into any message: copying it needs no chat to be open, so it works from this page.
+          <CopyButton
+            label={`Copy +${project.handle}`}
+            text={`+${project.handle}`}
+            touch
+            write={browserClipboardWriter()}
+          />
+        )}
         <button
           className="kt-btn kt-btn--sm"
           type="button"

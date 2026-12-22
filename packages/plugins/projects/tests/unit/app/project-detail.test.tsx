@@ -136,6 +136,19 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
+  it('offers "Copy +handle" in the header for a project with a handle, and nothing for one without', async () => {
+    const withHandle = await mount(
+      detail(client([], { [LIST]: [{ ...PROJECT, handle: 'ferretry' }] }), PROJECT.id, 'workstation', 'ferrets'),
+    );
+    await shown(withHandle);
+    expect(withHandle.container.querySelector('[aria-label="Copy +ferretry"]')).not.toBeNull();
+    await withHandle.unmount();
+    const without = await mount(detail(client(), PROJECT.id, 'workstation', 'ferrets'));
+    await shown(without);
+    expect(without.container.querySelector('[aria-label^="Copy +"]')).toBeNull();
+    await without.unmount();
+  });
+
   it('draws the header facts, then the tabs; the sections of the old column live in the tab that owns each', async () => {
     const mounted = await mount(
       detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })]), PROJECT.id, 'workstation', 'more'),

@@ -36,7 +36,7 @@ import {
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
-import { ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
+import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 
 /** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
@@ -482,7 +482,9 @@ export default definePlugin({
   // Which folder a ferret works in, to tell which project a turn end touched. Soft: with no Ferrets, nothing refreshes early.
   // The first ferret's step (onboarding O7) reads the runtimes catalog and the setup scan to say which tools are ready and
   // which folders a tool already knows; with no Runtimes it offers a new empty project and says no tool is ready.
-  uses: { ferrets: FerretsPort, runtimes: RuntimesPort, gate: GatePort },
+  // Conversation is optional, as for every other reference.catalog provider (Skills' lead ruling, 2026-11-07): with it off, Projects
+  // boots and nothing asks it for a `+` menu.
+  uses: { ferrets: FerretsPort, runtimes: RuntimesPort, gate: GatePort, conversation: ConversationPort },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is
   // only ever `ssh -G <nickname>` (prints the resolved ssh config, connects to nothing): it tells a GitHub nickname from a host.

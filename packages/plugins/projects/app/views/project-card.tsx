@@ -13,7 +13,6 @@
  */
 import { RouteLink } from '@ferretry/app/ui';
 import { Folder, GitBranch, Pin, PinOff, Play } from 'lucide-react';
-import type { ReactNode } from 'react';
 import type { ProjectInfo } from '../../contract/index.ts';
 import { relativeTime } from '../lib/folders.ts';
 import type { MachineChip, ProjectGroup } from '../lib/machine-groups.ts';
@@ -108,7 +107,6 @@ export function ProjectCard({
   pinned = false,
   onTogglePin,
   onCopySettings,
-  addToChat,
 }: {
   readonly project: ProjectInfo;
   /** Ferrets working in this project that are not stopped. */
@@ -129,8 +127,6 @@ export function ProjectCard({
   readonly onTogglePin?: (() => void) | undefined;
   /** Opens "Copy settings to…" for this row. Given only where this machine and another both hold the project. */
   readonly onCopySettings?: (() => void) | undefined;
-  /** "Add to chat" for this row (Conversation's action), given only for a project this machine holds. */
-  readonly addToChat?: ReactNode;
 }) {
   const archived = isArchived(project);
   const Icon = project.git === undefined && (project.repos ?? []).length === 0 ? Folder : GitBranch;
@@ -213,7 +209,6 @@ export function ProjectCard({
           )}
         </div>
       )}
-      {addToChat === undefined ? null : <div className="fy-pc__actions">{addToChat}</div>}
       {!canFind && (onCopySettings === undefined || archived) ? null : (
         <div className="fy-pc__actions">
           {!canFind ? null : (

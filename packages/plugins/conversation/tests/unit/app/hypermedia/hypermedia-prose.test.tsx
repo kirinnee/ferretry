@@ -4,7 +4,7 @@
  * reference surface (`./surface-fixture.tsx`); nothing reads a network or a real home.
  */
 import { describe, expect, it } from 'bun:test';
-import { Markdown, ReferenceSurfaceProvider } from '@ferretry/app';
+import { Markdown, projectReferenceProps, type ReferenceProofView, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { DemotingProse } from '../../../../app/hypermedia/demoting-prose.tsx';
@@ -100,6 +100,60 @@ describe('the reference grammar is the app grammar: parity with the Markdown rea
     const f = fixture();
     const tokens = await tokensOf(inShell(<Markdown {...f.surface} text={CORPUS[0] as string} />));
     expect(tokens.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+/** A project list as a proof: `ferretry` is live (`old-name` is its old handle), `shelved` is archived; `state.gone` removes them all. */
+const projectView = (state: { gone: boolean }): ReferenceProofView => ({
+  prove: key => {
+    if (state.gone) return undefined;
+    const written = key.toLowerCase();
+    if (written === 'ferretry' || written === 'old-name') return { key: 'ferretry', state: 'open' };
+    if (written === 'shelved') return { key: 'shelved', state: 'archived' };
+    return undefined;
+  },
+  href: key =>
+    state.gone ? undefined : `/d/d1/projects/${key.toLowerCase() === 'shelved' ? 'id-shelved' : 'id-ferretry'}`,
+  open: () => undefined,
+});
+const PROJECT_TEXT = 'see +ferretry, +old-name, +shelved, +ghost, `+ferretry` and C++ a++b +++ +1';
+
+describe('+project in a Durian message', () => {
+  const withProjects = (state: { gone: boolean }, navigated: string[]) => {
+    const f = fixture();
+    return {
+      ...f,
+      surface: { ...f.surface, ...projectReferenceProps(projectView(state), to => void navigated.push(to)) },
+    };
+  };
+
+  it('links a live project, its old handle, an archived one (saying so) and one in code, and leaves the rest as text', async () => {
+    const { container, unmount } = await draw(PROJECT_TEXT, withProjects({ gone: false }, []));
+    const links = [...container.querySelectorAll('a[data-fy-reference]')];
+    expect(links.map(link => link.textContent)).toEqual(['+ferretry', '+old-name', '+shelved', '+ferretry']);
+    expect(links.map(link => link.getAttribute('href'))).toEqual([
+      '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-shelved',
+      '/d/d1/projects/id-ferretry',
+    ]);
+    expect(links.map(link => link.hasAttribute('data-fy-reference-archived'))).toEqual([false, false, true, false]);
+    expect(container.textContent).toContain('+ghost');
+    // Durian's own reading of `++`, a leading `+` and `+1`: none of them is a project mark.
+    expect(container.textContent).toContain('C++ a++b +++ +1');
+    await unmount();
+  });
+
+  it('opens the project on a click, and opens nothing once the project is gone', async () => {
+    const state = { gone: false };
+    const navigated: string[] = [];
+    const { container, unmount } = await draw('see +ferretry', withProjects(state, navigated));
+    const a = must(container.querySelector('a[data-fy-reference]'), 'the project link');
+    await interact(() => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
+    state.gone = true;
+    await interact(() => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
+    expect(navigated).toEqual(['/d/d1/projects/id-ferretry']);
+    await unmount();
   });
 });
 

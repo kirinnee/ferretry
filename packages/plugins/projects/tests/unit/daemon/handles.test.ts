@@ -22,6 +22,12 @@ describe('a project’s handle (+ferretry), kept by the daemon', () => {
     expect([first.handle, second.handle]).toEqual(['api', 'api-2']);
   });
 
+  test('two projects of one name made AT THE SAME TIME still get two different handles', async () => {
+    const { registry: projects } = registry(fakeMachine(['/work/a/api', '/work/b/api']));
+    const [first, second] = await Promise.all([add(projects, '/work/a/api'), add(projects, '/work/b/api')]);
+    expect([first.handle, second.handle].sort()).toEqual(['api', 'api-2']);
+  });
+
   test('a rename gives a new handle and keeps the old one as an alias (newest first)', async () => {
     const { registry: projects, changes } = registry(fakeMachine(['/work/alpha']));
     const made = await add(projects, '/work/alpha');

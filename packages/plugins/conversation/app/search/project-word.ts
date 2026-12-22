@@ -5,7 +5,7 @@
  */
 
 /** The same shape the grammar reads (`+` then a handle) as one whole word; a trailing full stop or comma is not part of it. */
-const PROJECT_WORD = /^\+([A-Za-z][A-Za-z0-9-]{0,62})$/u;
+const PROJECT_WORD = /^\+([A-Za-z][A-Za-z0-9-]{0,63})$/u;
 
 export interface ProjectWord {
   /** The words left to search, single-spaced. */
