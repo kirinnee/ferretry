@@ -3,90 +3,153 @@
  * ferret list in the real drawer slot, 40 rows): the owner's "+ New ferret" button with its hard shadow no longer has its corner cut off
  * by the box around it (22 Dec 2026: "each theme needs to describe its own space").
  *
- *   - NOTHING CUT: every painted control and panel's drawn extent (box + shadow + outline) is inside every ancestor that cuts it
- *     (`tests/support/browser/outer-room.ts`), in the styles that draw hard shadows (Neo, Anti-Posh, Gen Z, Pixel) and in Studio, with the
- *     keyboard ring on the button too.
- *   - NOTHING MOVED: in Studio the list's header, first row and button sit at the same x and y whether the room is declared or forced to 0,
- *     and the page does not scroll sideways, at 1280 and at 390.
+ *   - NOTHING CUT, IN EVERY STYLE: ONE page per width that only switches `data-style` and `data-mode`, through every style folder there
+ *     is (a new style is in by being there), light and dark. For each: every painted control and panel's drawn extent (box + shadow +
+ *     outline) is inside every ancestor that cuts it (`tests/support/browser/outer-room.ts`), at rest, under the pointer (the hover
+ *     lift) and with the keyboard ring on the button. The unit test is the fast first look; this is what the button really draws.
+ *   - NOTHING MOVED: in Studio the list's header, first row and button sit at the numbers they had BEFORE the room existed (measured on the
+ *     train tip's CSS, written down below: not new CSS against new CSS), the scroller has no padding of its own, and a box with the class
+ *     inside another one gets its own room once, never the outer box's inputs again.
  *
- * `FY_OUTER_ROOM_SHOTS_DIR=<dir>` keeps pictures there (`<width>-<style>-<scheme>-page.png`, and the button close up at 3x as
- * `...-button.png`) and widens the run to Paint and to dark; CI runs the small set.
+ * `FY_OUTER_ROOM_SHOTS_DIR=<dir>` keeps pictures there (`<width>-<style>-<scheme>-page.png` and the button close up at 3x as
+ * `...-button.png`) for the styles named in `PICTURE_STYLES`.
  */
-import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { readdirSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { measureOuterRoom, ROOM_ZEROED_CSS, settled, visualScene } from '@ferretry/app/testing/browser';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { measureOuterRoom, settled, visualScene } from '@ferretry/app/testing/browser';
 
-setDefaultTimeout(60_000);
+setDefaultTimeout(120_000);
 
 const shotsDir = process.env.FY_OUTER_ROOM_SHOTS_DIR ?? '';
 const scene = visualScene({ entry: 'fixtures/outer-room-scene.tsx', from: import.meta.dir });
 const PROBES = { newFerret: '[data-ferret-new]', firstRow: '[data-sbar-session]', header: '.fy-sbar__filters' };
-const STYLES =
-  shotsDir === ''
-    ? ['studio', 'neo', 'antiposh', 'genz', 'pixel']
-    : ['studio', 'paint', 'neo', 'antiposh', 'genz', 'pixel'];
-const SCHEMES = shotsDir === '' ? (['light'] as const) : (['light', 'dark'] as const);
+const PICTURE_STYLES = ['studio', 'paint', 'genz', 'neo', 'antiposh', 'pixel'];
+/** Every style there is: one folder each. */
+const STYLE_IDS = readdirSync(join(import.meta.dir, '../../../../../app/src/theme/packs/style'), {
+  withFileTypes: true,
+})
+  .filter(entry => entry.isDirectory())
+  .map(entry => entry.name)
+  .sort();
 const WIDTHS = [1_280, 390] as const;
-const scenePath = (style: string, scheme: string, width: number): string =>
-  `/?style=${style}&mode=${scheme}&rows=40&width=${width === 390 ? '390px' : '280px'}`;
+const scenePath = (width: number): string =>
+  `/?style=studio&mode=light&rows=40&width=${width === 390 ? '390px' : '280px'}`;
+
+/** Studio on the train tip's CSS, before this change (x, y, width, height), measured in this scene on a test server, 22 Dec 2026. */
+const STUDIO_BEFORE: Readonly<Record<number, Readonly<Record<string, readonly number[]>>>> = {
+  1_280: { header: [4, 9, 271, 32], firstRow: [4, 65, 271, 28], newFerret: [4, 764, 271, 28] },
+  390: { header: [4, 9, 381, 32], firstRow: [4, 65, 381, 44], newFerret: [4, 796, 381, 44] },
+};
 
 describe('a style keeps the room for its shadows and focus ring inside the boxes that cut', () => {
   for (const width of WIDTHS) {
-    for (const scheme of SCHEMES)
-      for (const style of STYLES)
-        it(`${style} ${scheme} at ${width}: the list and "+ New ferret" are not cut, and nothing sideways`, () =>
-          scene.open(
-            { width, scheme },
-            async (page, run) => {
-              await run.goto(scenePath(style, scheme, width));
-              await page.waitForSelector('[data-ferret-new]');
-              await settled(page);
-              const read = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
-              if (shotsDir !== '') {
-                await mkdir(shotsDir, { recursive: true });
-                await page.screenshot({ path: join(shotsDir, `${width}-${style}-${scheme}-page.png`) });
-                const box = await page.locator('[data-ferret-new]').boundingBox();
-                if (box !== null) {
-                  const x = Math.max(0, box.x - 12);
-                  const y = Math.max(0, box.y - 12);
-                  await page.screenshot({
-                    path: join(shotsDir, `${width}-${style}-${scheme}-button.png`),
-                    clip: {
-                      x,
-                      y,
-                      width: Math.min(width - x, box.width + 28),
-                      height: Math.min((page.viewportSize()?.height ?? 800) - y, box.height + 28),
-                    },
-                  });
-                }
-              }
-              expect(read.judged, 'a page that judged no painted box proved nothing').toBeGreaterThan(0);
-              expect(read.probes.newFerret, 'the button is drawn').not.toBeNull();
-              expect(read.misses, 'no shadow or ring is shaved by a box that cuts').toEqual([]);
-              expect(read.sidewaysScroll, 'no sideways scrolling').toBe(false);
-              // The ring too: focus the button and judge again.
-              await page.focus('[data-ferret-new]');
-              await page.keyboard.press('Shift+Tab');
-              await page.keyboard.press('Tab');
-              const ring = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: {} });
-              expect(ring.misses, 'its focus ring is not shaved either').toEqual([]);
-              expect(run.errors).toEqual([]);
-            },
-            shotsDir === '' ? undefined : { context: { deviceScaleFactor: 3 } },
-          ));
-
-    it(`Studio at ${width}: declaring the room moves nothing (same x and y as with every room at 0)`, () =>
+    it(`all ${STYLE_IDS.length} styles at ${width}, light and dark: "+ New ferret" and the list are not cut (rest, hover, keyboard)`, () =>
       scene.open({ width, scheme: 'light' }, async (page, run) => {
-        await run.goto(scenePath('studio', 'light', width));
+        await run.goto(scenePath(width));
         await page.waitForSelector('[data-ferret-new]');
         await settled(page);
-        const withRoom = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
-        await page.addStyleTag({ content: ROOM_ZEROED_CSS });
+        expect(STYLE_IDS.length, 'the style folders were read').toBeGreaterThanOrEqual(18);
+        const problems: string[] = [];
+        for (const mode of ['light', 'dark'] as const)
+          for (const style of STYLE_IDS) {
+            await page.evaluate(
+              ([s, m]) => {
+                const root = document.documentElement.dataset;
+                root.style = s;
+                root.mode = m;
+                root.theme = `${root.palette}-${m}`;
+              },
+              [style, mode] as const,
+            );
+            await settled(page);
+            const at = `${style} ${mode}`;
+            const rest = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
+            if (rest.judged === 0) problems.push(`${at}: no painted box judged`);
+            for (const miss of rest.misses)
+              problems.push(`${at} rest: ${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
+            if (rest.sidewaysScroll) problems.push(`${at}: the page scrolls sideways`);
+            const padding = await page.evaluate(() => {
+              const list = getComputedStyle(document.querySelector('.fy-sbar__list') as Element);
+              return [list.paddingTop, list.paddingBottom];
+            });
+            if (padding[0] !== '0px' || padding[1] !== '0px')
+              problems.push(`${at}: the list scroller has padding ${padding.join(' / ')}`);
+            if (shotsDir !== '' && PICTURE_STYLES.includes(style)) {
+              await mkdir(shotsDir, { recursive: true });
+              await page.screenshot({ path: join(shotsDir, `${width}-${style}-${mode}-page.png`) });
+              const box = await page.locator('[data-ferret-new]').boundingBox();
+              if (box !== null) {
+                const x = Math.max(0, box.x - 12);
+                const y = Math.max(0, box.y - 12);
+                await page.screenshot({
+                  path: join(shotsDir, `${width}-${style}-${mode}-button.png`),
+                  clip: {
+                    x,
+                    y,
+                    width: Math.min(width - x, box.width + 28),
+                    height: Math.min((page.viewportSize()?.height ?? 800) - y, box.height + 28),
+                  },
+                });
+              }
+            }
+            await page.hover('[data-ferret-new]');
+            await page.evaluate(() =>
+              Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined))),
+            );
+            const hover = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: {} });
+            for (const miss of hover.misses)
+              problems.push(`${at} hover: ${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
+            await page.mouse.move(0, 0);
+            await page.focus('[data-ferret-new]');
+            await page.keyboard.press('Shift+Tab');
+            await page.keyboard.press('Tab');
+            const ring = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: {} });
+            for (const miss of ring.misses)
+              problems.push(`${at} keyboard: ${miss.what} cut ${miss.by}px ${miss.side} by ${miss.cutter}`);
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+          }
+        expect(problems).toEqual([]);
+        expect(run.errors).toEqual([]);
+      }));
+
+    it(`Studio at ${width}: nothing moved against the train tip, and a nested box gets its own room once`, () =>
+      scene.open({ width, scheme: 'light' }, async (page, run) => {
+        await run.goto(scenePath(width));
+        await page.waitForSelector('[data-ferret-new]');
         await settled(page);
-        const without = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
-        expect(withRoom.probes).toEqual(without.probes);
-        expect(withRoom.sidewaysScroll).toBe(false);
+        const read = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
+        expect(read.sidewaysScroll).toBe(false);
+        const now: Record<string, readonly number[]> = {};
+        for (const [name, box] of Object.entries(read.probes))
+          now[name] = box === null ? [] : [box.x, box.y, box.width, box.height];
+        expect(now, 'the same x, y, width and height as on the train tip, before the room existed').toEqual(
+          STUDIO_BEFORE[width] as Record<string, readonly number[]>,
+        );
+        // A box carrying the class inside another one: the outer box's own inputs are not inherited (@property, inherits: false).
+        const nested = await page.evaluate(() => {
+          const outer = document.createElement('div');
+          outer.className = 'fy-outer-room';
+          outer.style.cssText = '--room-pad: 10px; --room-bleed: 0; --room-margin-top: 7px; overflow: auto;';
+          const inner = document.createElement('div');
+          inner.className = 'fy-outer-room';
+          inner.style.overflow = 'auto';
+          outer.append(inner);
+          document.body.append(outer);
+          const style = getComputedStyle(inner);
+          const out = {
+            padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft],
+            margin: [style.marginTop, style.marginRight, style.marginBottom, style.marginLeft],
+          };
+          outer.remove();
+          return out;
+        });
+        expect(nested, "Studio's room is 4px on every side, once").toEqual({
+          padding: ['4px', '4px', '4px', '4px'],
+          margin: ['-4px', '-4px', '-4px', '-4px'],
+        });
+        expect(run.errors).toEqual([]);
       }));
   }
 });

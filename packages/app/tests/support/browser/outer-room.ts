@@ -7,8 +7,7 @@
  *
  * `measureOuterRoom` runs INSIDE the page (`page.evaluate(measureOuterRoom, { root, probes })`): it takes nothing from this module, so
  * it is one self-contained function. It returns the misses, whether the page scrolls sideways, and the border boxes of the probes, so a
- * test can compare a page with its room declared against the same page with every room forced to 0 (`ROOM_ZEROED_CSS`): nothing the
- * room gives back inside a box may move a probe, in a style whose room fits the padding it already had.
+ * test can compare them with the numbers a page had before the room existed: nothing the room gives back inside a box may move a probe.
  */
 
 export interface OuterRoomMiss {
@@ -30,12 +29,6 @@ export interface OuterRoomRead {
     Record<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null>
   >;
 }
-
-/** Forces every declared room to 0: the same page as before the room was given back, for the "nothing moved" comparison. */
-export const ROOM_ZEROED_CSS =
-  ['control', 'panel']
-    .flatMap(kind => ['top', 'right', 'bottom', 'left'].map(side => `--room-${kind}-${side}: 0px !important;`))
-    .reduce((css, line) => `${css}${line}`, 'html:root[data-style] {') + '}';
 
 export function measureOuterRoom(input: {
   readonly root: string;

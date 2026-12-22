@@ -1,3 +1,67 @@
+@property --room-pad {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-pad-x {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-pad-y {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-pad-top {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-pad-right {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-pad-bottom {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-pad-left {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-bleed {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-bleed-top {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-bleed-right {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-bleed-bottom {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-bleed-left {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-margin-top {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-margin-right {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-margin-bottom {
+  syntax: '*';
+  inherits: false;
+}
+@property --room-margin-left {
+  syntax: '*';
+  inherits: false;
+}
 /* ============================================================================
    OUTER ROOM: a box that cuts (`overflow` other than visible, `contain: paint`, `clip-path`) gives its content the room the
    STYLE says it paints beyond a box (hard shadow, soft shadow, focus ring), INSIDE itself, so nothing is shaved off at the edge.
