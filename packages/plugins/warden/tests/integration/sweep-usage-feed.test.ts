@@ -75,7 +75,7 @@ const ROOMY = roomy(START);
 /** What the clock says after a demoted world waited three hours for its spawn. */
 const LATER = '2026-12-22T21:00:00.000Z';
 
-const rows = async (w: ReturnType<typeof world>) => (await w.subsystem.status()).failover.accounts;
+const rows = async (w: ReturnType<typeof world>) => (await w.subsystem.status()).failover?.accounts ?? [];
 
 describe('the sweep reads the usage feed the auto-move reads', () => {
   it('should show an account whose login is over its limit as ineligible, with the quota that says so', async () => {
