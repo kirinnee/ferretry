@@ -595,7 +595,7 @@ main()
       log(`[${ph.tag}] virtual authenticator holds ${creds.credentials.length} credentials: ${creds.credentials.map(c => `${c.rpId}#${c.signCount}`).join(' ')}`);
       for (const d of dumpDaemons) {
         const lf = join(d.home, 'logs', 'fyd.log');
-        if (existsSync(lf)) log(`daemon ${d.name} refusals: ${scrub(readFileSync(lf, 'utf8').split('\n').filter(l => /refus|error|step.?up|unlock/iu.test(l)).slice(-8).map(l => (/"message":"([^"]*)"/u.exec(l)?.[1] ?? l).slice(0, 240)).join(' | ')).slice(0, 2400)}`);
+        if (existsSync(lf)) log(`daemon ${d.name} refusals: ${scrub(readFileSync(lf, 'utf8').split('\n').filter(l => /refus|error|step.?up/iu.test(l) && !/git-accounts/u.test(l)).slice(-14).map(l => `${(/"at":"[^T]*T([^.]*)/u.exec(l)?.[1] ?? '')} ${(/"message":"([^"]*)"/u.exec(l)?.[1] ?? l).slice(0, 150)}`).join(' | ')).slice(0, 2800)}`);
       }
     }
     log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
