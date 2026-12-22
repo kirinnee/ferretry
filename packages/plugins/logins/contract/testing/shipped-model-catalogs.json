@@ -59,6 +59,13 @@
         "context": 1050000
       },
       {
+        "id": "gpt-6.3-astra",
+        "label": "GPT-6.3 Astra",
+        "tier": "best",
+        "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+        "context": 1050000
+      },
+      {
         "id": "gpt-6.2-sol",
         "label": "GPT-6.2 Sol",
         "tier": "balanced",
