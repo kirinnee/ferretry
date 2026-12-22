@@ -423,7 +423,8 @@ export class RegistryInstallService {
       item,
       provenance,
       manifest.value.revision,
-      publicDoor,
+      // A public registry keeps public intake rules even when its signed bytes arrive as a file.
+      manifest.value.visibility === 'public' ? (publicDoor ?? {}) : publicDoor,
       publishedAt,
     );
   }

@@ -3,9 +3,10 @@
  * take a while, and nothing else should wait for it. A read in flight is never joined by a second one.
  */
 import { useDocumentVisible } from '@ferretry/app/ui';
+import { endpointsClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ToolUpdatesAnswer } from '../../contract/index.ts';
-import { readUpdates, type ToolsClient } from '../lib/tools-api.ts';
+import { ToolsEndpoints, type ToolUpdatesAnswer } from '../../contract/index.ts';
+import type { ToolsClient } from '../lib/tools-api.ts';
 
 const REFRESH_MS = 10_000;
 
@@ -22,6 +23,7 @@ export function useUpdates(
   // Settles once an answer read after this call is drawn, so a row is never put back to what it was before an act.
   const load = useCallback(
     (wanted: string): Promise<void> => {
+      const api = endpointsClient(ToolsEndpoints, client);
       const running = reading.current.get(wanted);
       if (running !== undefined) {
         again.current.add(wanted);
@@ -31,7 +33,7 @@ export function useUpdates(
         try {
           do {
             again.current.delete(wanted);
-            setRead({ project: wanted, answer: await readUpdates(client, wanted) });
+            setRead({ project: wanted, answer: await api.updates({ quiet: true, query: { project: wanted } }) });
           } while (again.current.has(wanted));
         } catch {
           // The rest of the tab says what is wrong with the machine; the last versions read stay on screen.

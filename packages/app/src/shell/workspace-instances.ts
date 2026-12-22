@@ -16,6 +16,8 @@ export interface WorkspaceInstance {
   readonly glyph?: PanelInstanceGlyph;
   /** A `data:image/…` URL for the page's own icon. */
   readonly favicon?: string;
+  /** Why the stand-in icon is drawn, for the tooltip. */
+  readonly iconNote?: string;
 }
 export interface InstanceActions {
   select(): void;
@@ -30,7 +32,8 @@ const sameTab = (a: WorkspaceInstance, b: WorkspaceInstance): boolean =>
   (a.inUse ?? false) === (b.inUse ?? false) &&
   a.status === b.status &&
   a.glyph === b.glyph &&
-  a.favicon === b.favicon;
+  a.favicon === b.favicon &&
+  a.iconNote === b.iconNote;
 export class WorkspaceInstances {
   /** Panel snapshots live with this ferret and are released with its workspace. */
   readonly remembered = new Map<string, unknown>();

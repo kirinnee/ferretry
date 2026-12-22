@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
-import { fixture, ended, lineageOf } from './session-archive-commit-contract.ts';
+import { childWriter, fixture, ended, lineageOf } from './session-archive-commit-contract.ts';
 import { archiveDeadline } from './archive-deadline.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
-import { StorageSessionLifecycleRepository } from '../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
 import { createSessionArchive } from '../../../daemon/adapters/session/archive/session-archive.ts';
 import { createFoundationPaths, createSessionPaths } from './state-paths.ts';
 
@@ -211,7 +210,7 @@ export function sessionArchiveConfigRetentionContract(): void {
     writable(world);
     world.storage.upsertState = async () => ({}) as never;
     world.storage.append = async () => ({}) as never;
-    const repository = new StorageSessionLifecycleRepository(world.storage);
+    const repository = childWriter(world.storage);
     await repository.write(
       {
         config: { id: 'kid-1', parent: 'lead-1', mode: 'auto', agent: '/fleet/claude-auto' },

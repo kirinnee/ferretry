@@ -7,7 +7,7 @@ import {
   type ProcessState,
 } from '../../../contract/bus/index.ts';
 import { BusEngine, FramedTransport } from '../../../bus/index.ts';
-import { backoffMs } from '../../../host/hosted/lib/budget.ts';
+import { PARKED_RETRY_MS, backoffMs } from '../../../host/hosted/lib/budget.ts';
 import { CHILD_EXIT, runHostedChild } from '../../../host/hosted/lib/child.ts';
 import { decodeLaunched, encodeLaunched, HOSTED_ENVIRONMENT } from '../../../host/hosted/lib/launch.ts';
 import { closedPeer } from '../../../host/hosted/lib/closed-peer.ts';
@@ -169,7 +169,49 @@ describe('a hosted process that fails', () => {
     expect(epochs[1]).toBeGreaterThan(epochs[0] as number);
   });
 
-  test('three crashes in ten minutes park it: nothing restarts it, every request answers `parked`, and an owner start clears the slate', async () => {
+  test('a parked process is tried again by itself after its rest, for as long as it takes; a stop while it rests ends that', async () => {
+    const clock = clockAt();
+    let healthy = false;
+    const spawn = new FakeSpawn(started => {
+      if (healthy) wellBehaved(clock)(started);
+      else void settle(2).then(() => started.exit(64));
+    });
+    const supervisor = supervise(clock, spawn);
+    const untilParked = async (): Promise<void> => {
+      for (let crash = 0; crash < 3; crash += 1) {
+        await settle(8);
+        await run(clock, backoffMs(crash + 1));
+      }
+      await settle(8);
+    };
+
+    await supervisor.start();
+    await untilParked();
+    expect(states(supervisor)).toBe('parked');
+    expect(supervisor.status().lastExit?.sentence).toContain('refused to start (64)');
+    await clock.advance(PARKED_RETRY_MS);
+    await untilParked();
+    expect(states(supervisor)).toBe('parked');
+    expect(spawn.starts).toHaveLength(6);
+
+    healthy = true;
+    await clock.advance(PARKED_RETRY_MS);
+    await settle(8);
+    expect(states(supervisor)).toBe('up');
+    expect(supervisor.status().budget.crashes).toBe(0);
+
+    healthy = false;
+    spawn.starts.at(-1)?.exit(1);
+    await untilParked();
+    expect(states(supervisor)).toBe('parked');
+    const starts = spawn.starts.length;
+    await supervisor.stop();
+    await clock.advance(2 * PARKED_RETRY_MS);
+    await settle(8);
+    expect(spawn.starts).toHaveLength(starts);
+  });
+
+  test('three crashes in ten minutes park it: nothing restarts it while it rests, every request answers `parked`, and an owner start clears the slate', async () => {
     const clock = clockAt();
     const spawn = new FakeSpawn(started => {
       if (spawn.starts.length <= 3) void settle(2).then(() => started.exit(2));

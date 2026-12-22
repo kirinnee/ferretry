@@ -10,7 +10,7 @@
  * Skills' own door is stood in for by a recording writer (the real one is proved in Skills' own tests, which keep the
  * copy-never-bind and refusal rules); what is proved here is what Runtimes decides and hands over.
  */
-import { afterEach, expect, it } from 'bun:test';
+import { afterAll, expect, it } from 'bun:test';
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Log } from '@ferretry/kernel/contract';
@@ -46,7 +46,8 @@ import { KIT_OWNERS, REAL_KITS } from '../../support/real-kits.ts';
 import { memoryPins } from '../../support/starters.ts';
 import { kernelOver } from '../support/kernel-over.ts';
 
-afterEach(cleanupWorlds);
+// After ALL: the three variants run side by side, each in its own world, so a per-test cleanup would remove a neighbour's.
+afterAll(cleanupWorlds);
 
 const SKILLS = [
   'brief',
@@ -98,7 +99,7 @@ async function files(directory: string): Promise<Record<string, string>> {
 }
 
 /** The record an earlier import (which found no skills) left, in the shape `variant` names. */
-function recordOf(variant: 'named' | 'forgotten' | 'legacy'): string {
+function recordOf(variant: 'named' | 'forgotten'): string {
   const host = {
     harness: 'claude',
     command: '/bin/claude',
@@ -111,12 +112,8 @@ function recordOf(variant: 'named' | 'forgotten' | 'legacy'): string {
   } as unknown as HostHarnessScan;
   const first = mergeImportRecord(planImport([host], { kits: REAL_KITS, digest: text => String(Bun.hash(text)) }));
   if (variant === 'named') return JSON.stringify(first);
-  // An older record names ONE profile at the top, with no per-harness map; a forgotten one names none.
-  return JSON.stringify({
-    ...first,
-    profiles: undefined,
-    ...(variant === 'legacy' ? { profile: 'claude-default' } : {}),
-  });
+  // A forgotten record names no profile.
+  return JSON.stringify({ ...first, profiles: undefined });
 }
 
 const ITEM = (text: string): string => `${text}\n`;
@@ -182,8 +179,8 @@ async function realConfig(world: FleetWorld, skills: { current: Record<string, u
   return { configDirectory, evaluator, writer: writeAllConfigWriter(kernel.port('runtimes'), configDirectory) };
 }
 
-for (const variant of ['named', 'forgotten', 'legacy'] as const) {
-  it(`a repeat link hands the skills over and adds the skills layer to each profile in use, nothing else (record: ${variant})`, async () => {
+for (const variant of ['named', 'forgotten'] as const) {
+  it.concurrent(`a repeat link hands the skills over and adds the skills layer to each profile in use, nothing else (record: ${variant})`, async () => {
     const world = await fleetWorld();
     await lay(world.person);
     const record = recordOf(variant);
@@ -359,10 +356,6 @@ for (const variant of ['named', 'forgotten', 'legacy'] as const) {
     ).toEqual(['claude-default', 'claude-you'].map(name => at(`fy-home/config/runtimes/${name}.yaml`)));
     const recorded = JSON.parse(afterFirst[at('fy-home/fleet/setup/import.json')] ?? '{}');
     expect(Object.keys(recorded.components)).toContain(SKILLS_LAYER);
-    if (variant === 'legacy') {
-      expect(recorded.profile).toBe('claude-default');
-      expect(recorded.profiles).toBeUndefined();
-    }
 
     // The same thing again adds nothing, and says so.
     const handedBefore = handed.length;

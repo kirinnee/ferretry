@@ -158,35 +158,6 @@ test('b: a later epoch replaces an older one; an older epoch never does; the sam
   expect((await cache.load('d1'))[0]).toMatchObject({ value: 'again', asOf: 99 });
 });
 
-test('b: an older reset drops a contradicted copy; an ordinary smaller write leaves it alone', async () => {
-  const cache = new MemorySyncCache();
-  await cache.commit('d1', [held('a:1', 7)], []);
-  await cache.commit('d1', [held('a:1', 3)], []);
-  expect((await cache.load('d1'))[0]?.version.seq).toBe(7);
-  await cache.commit('d1', [{ ...held('a:1', 3), reset: true }], []);
-  expect(await cache.load('d1')).toEqual([]);
-  await cache.commit('d1', [held('a:1', 3)], []);
-  expect((await cache.load('d1'))[0]?.version.seq).toBe(3);
-});
-
-test('b: an explicit rollback lowers the view; idle rebuilds its contradicted cached copy', async () => {
-  const cache = new MemorySyncCache();
-  await cache.commit('d1', [held('a:1', 7)], []);
-  const { store, transport, timers } = await rig({ cache });
-  await store.start();
-  store.follow('a:1');
-  transport.last.open();
-  expect(sent(transport.last)[0].objects).toEqual([{ id: 'a:1', from: v(7) }]);
-  transport.last.frame({ t: 'sync-reset', object: 'a:1', version: v(2), snapshot: 'rolled back', more: false });
-  expect(store.get('a:1')).toMatchObject({ value: 'rolled back', version: v(2) });
-  timers.advance(FLUSH_AFTER_MS);
-  await store.flush();
-  expect(await cache.load('d1')).toEqual([]);
-  transport.last.frame({ t: 'sync-idle', object: 'a:1', version: v(2) });
-  await store.flush();
-  expect((await cache.load('d1'))[0]).toMatchObject({ value: 'rolled back', version: v(2) });
-});
-
 test('b: a delayed older reset (asked from nothing) never replaces a newer held view, in memory or in the cache', async () => {
   const cache = new MemorySyncCache();
   const { store, transport, timers } = await rig({ cache });

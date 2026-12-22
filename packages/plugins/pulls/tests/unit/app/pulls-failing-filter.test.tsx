@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { ScreenHrefProvider, useRouter } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { ListClient } from '../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { ProjectChecksSource } from '../../../app/features/list/project-ci.tsx';
 import type { ChecksReading } from '../../../app/features/list/project-ci-model.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
@@ -46,12 +46,12 @@ afterEach(() => {
   window.history.replaceState(null, '', startAddress);
 });
 
-const client = (): ListClient => ({
+const client = (): PullsClient => ({
   call: (async (route: string) => {
     if (route === 'GET /v1/pulls/watch') return served();
     if (route === 'GET /v1/projects') return [];
     throw new Error(`unexpected ${route}`);
-  }) as ListClient['call'],
+  }) as PullsClient['call'],
 });
 
 const href = (_daemon: string, _plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
@@ -273,12 +273,12 @@ describe('a refused read after good ones', () => {
   it('hides the red count (no stale number) instead of keeping the last one', async () => {
     let denied = false;
     let wake: (() => void) | undefined;
-    const flaky: ListClient = {
+    const flaky: PullsClient = {
       call: (async (route: string) => {
         if (route === 'GET /v1/projects') return [];
         if (denied) throw Object.assign(new Error('forbidden'), { status: 403 });
         return crowded();
-      }) as ListClient['call'],
+      }) as PullsClient['call'],
       subscribe: ((_event: unknown, handler: () => void) => {
         wake = handler;
         return () => undefined;

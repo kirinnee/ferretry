@@ -2,7 +2,7 @@ import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
 import { harnessLabel, loginScope } from '../../../../app/features/info/info-model.ts';
-import { isConvertible } from '../../../../app/features/move/conversion-model.ts';
+import { isAccountMovable } from '../../../../app/features/move/change-account.tsx';
 import {
   byRecordedHarness,
   conversionTargetOf,
@@ -78,7 +78,7 @@ describe('a ferret on a harness the contract never named', () => {
     if (summary === undefined) return;
     expect(harnessLabel(summary)).toBe(THIRD_HARNESS_KEY);
     expect(loginScope(summary)).toBe(`${THIRD_HARNESS_KEY}-only`);
-    expect(isConvertible(summary)).toBe(false);
+    expect(isAccountMovable(summary)).toBe(false);
   });
 
   test('keeps the two shipped harnesses worded as before', () => {

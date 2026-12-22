@@ -50,7 +50,7 @@ export interface StartFlags extends StartNumericFlags {
   /** What it is for (`--purpose`): one of the fixed list, refused by name here instead of as a schema issue. */
   readonly purpose?: string;
   /** An existing task the new ferret takes over (`--task`): `&F21`, or `F21`. */
-  readonly card?: string;
+  readonly task?: string;
   readonly model?: string;
   readonly effort?: string;
   /** Only set when the caller typed `--fast`/`--no-fast`; unset leaves the harness's own default (off). */
@@ -182,7 +182,7 @@ export function buildStartRequest(flags: StartFlags, environment: SessionEnviron
     ...(flags.title === undefined ? {} : { title: flags.title }),
     ...(flags.label === undefined ? {} : { label: flags.label }),
     ...(purpose === undefined ? {} : { purpose }),
-    ...(flags.card === undefined ? {} : { task: taskId(flags.card) }),
+    ...(flags.task === undefined ? {} : { task: taskId(flags.task) }),
     ...(flags.model === undefined ? {} : { model: flags.model }),
     ...(flags.effort === undefined ? {} : { effort: flags.effort }),
     ...(flags.fast === undefined ? {} : { fast: flags.fast }),

@@ -3,6 +3,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
+import { FerretResultSchema, PacksPort } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import { maskedText, maskedTexts } from '../../../daemon/lib/masked.ts';
 
@@ -70,7 +71,7 @@ describe('a summary and a table excerpt are masked through the sliced door', () 
     await expect(maskedTexts(failing, ['x'])).rejects.toThrow('the vault is unavailable');
   });
 
-  test('the result route serves a 1 MiB summary masked, through the sliced door', async () => {
+  test('the result port hands back a 1 MiB summary masked, through the sliced door', async () => {
     const ferrets = new FakeFerrets();
     const lead = ferretId('lead');
     ferrets.add({ id: lead, state: 'stopped' });
@@ -83,9 +84,7 @@ describe('a summary and a table excerpt are masked through the sliced door', () 
       fakes: { ferrets },
       redaction: slicedRedaction(calls),
     });
-    const response = await h.request('GET', '/v1/ferrets/lead/result');
-    expect(response.status).toBe(200);
-    const summary = (response.json() as { summary: string }).summary;
+    const summary = FerretResultSchema.parse(await h.provided(PacksPort).result(lead)).summary;
     expect(summary).toBe(star(big));
     expect(summary).not.toContain(SECRET);
     expect(calls.sync).toEqual([]);

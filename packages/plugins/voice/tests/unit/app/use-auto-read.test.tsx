@@ -15,6 +15,9 @@ import type { PickerRow } from '../../../app/lib/voice-chat/reply-picker.ts';
 import { createSpeechSynthesisSpeaker } from '../../../app/lib/voice-chat/speech-synthesis.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * Auto-read replies, end to end over a fake voice: off by default, reads the last message of a turn it
@@ -99,7 +102,7 @@ const tree = (r: ReturnType<typeof rig>, input: AutoReadInput): ReactElement => 
 );
 
 const settle = async (ms = 560): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+  await clockWait(ms);
 };
 /** What the controller is (or last was) saying, a caption at a time: the fake voice only plays what the test lets it. */
 const said = (r: { readonly controller: ReadAloudController }): string => r.controller.getState().segments.join(' ');

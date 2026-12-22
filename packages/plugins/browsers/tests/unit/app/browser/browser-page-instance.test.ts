@@ -40,6 +40,27 @@ describe('browserPageInstance', () => {
     expect(browserPageInstance(gone, { name: 'Kit' }, true)).toMatchObject({ state: 'ended', inUse: false });
   });
 
+  describe('its icon is the page’s own, or says why it is a globe', () => {
+    const ICON = 'data:image/png;base64,iVBORw0KGgo=';
+    test('carries the icon the daemon read, with no note', () => {
+      expect(browserPageInstance(page({ favicon: ICON }), null)).toMatchObject({ favicon: ICON });
+      expect(browserPageInstance(page({ favicon: ICON }), null).iconNote).toBeUndefined();
+    });
+    test('names the daemon’s reason, one sentence each, when there is no icon', () => {
+      const note = (faviconWhy: 'none' | 'too-large' | 'unsupported' | 'unavailable') =>
+        browserPageInstance(page({ faviconWhy }), null).iconNote;
+      expect(note('none')).toBe('no page icon (the page names none)');
+      expect(note('too-large')).toBe('page icon not shown: over 8 KiB');
+      expect(note('unsupported')).toContain('not a PNG, ICO, JPEG or WebP');
+      expect(note('unavailable')).toBe('page icon could not be read');
+    });
+    test('says nothing while the first look is still running', () => {
+      const idle = browserPageInstance(page(), null);
+      expect(idle.favicon).toBeUndefined();
+      expect(idle.iconNote).toBeUndefined();
+    });
+  });
+
   describe('its status is what the panel really reads', () => {
     test('a ferret driving it is working', () => {
       expect(browserPageInstance(page(), { name: 'Kit' }).status).toBe('working');

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { DeliverRequest } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
-import { lastAttempt, type SendEntry } from '../../../daemon/lib/attempts/index.ts';
+import { lastAttempt, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 import { flush, proofOf, rig, send, WINDOW_MS } from './support.ts';
 
 const last = (request: DeliverRequest | undefined): DeliverRequest => {

@@ -1,38 +1,24 @@
 import { DaemonCallError, FY_REQUEST_ID_HEADER } from '@ferretry/app';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
   type CloseTerminalResponse,
-  CloseTerminalResponseSchema,
   type CreateTerminalRequest,
-  CreateTerminalRequestSchema,
-  RenameTerminalRequestSchema,
+  SESSION_CONSOLE_INPUT_MAX,
   TerminalIdSchema,
   type TerminalListView,
-  TerminalListViewSchema,
+  TerminalsEndpoints,
   type TerminalView,
-  TerminalViewSchema,
 } from '../../contract/index.ts';
 import { assertScopeDaemon, type DaemonConnection, type DaemonSessionScope } from '../shell.ts';
-import {
-  SESSION_CONSOLE_INPUT_MAX,
-  SessionConsoleInputRequestSchema,
-  SessionConsoleInputResultSchema,
-} from './protocol/session-processes.ts';
 
 /** What every terminal call needs of the shell's per-daemon client: a route by its manifest key. */
 export type TerminalCalls = Pick<PluginClient, 'call'>;
 
-/** The routes the deck calls, by manifest key. */
-export const TERMINAL_ROUTES = {
-  holders: 'GET /v1/terminals',
-  closeFinished: 'POST /v1/terminals/close-finished',
-  list: 'GET /v1/ferrets/:ferretId/terminals',
-  create: 'POST /v1/ferrets/:ferretId/terminals',
-  rename: 'PATCH /v1/ferrets/:ferretId/terminals/:terminalId',
-  close: 'DELETE /v1/ferrets/:ferretId/terminals/:terminalId',
-  stream: 'GET /v1/ferrets/:ferretId/terminals/:terminalId/stream',
-  consoleInput: 'POST /v1/ferrets/:ferretId/console/input',
-} as const;
+/** The terminal stream: a socket, so it is no row of the table. */
+export const TERMINAL_STREAM_ROUTE = 'GET /v1/ferrets/:ferretId/terminals/:terminalId/stream';
+
+/** The table as calls, over the daemon this client belongs to. */
+const rows = (client: TerminalCalls) => endpointsClient(TerminalsEndpoints, client);
 
 /** A mutation carries its own idempotency id, as every mutation here always has. */
 const mutation = (): { readonly headers: { readonly 'x-fy-request-id': string } } => ({
@@ -45,13 +31,15 @@ const mismatch = (message: string): DaemonCallError => new DaemonCallError(502, 
  * Terminal identity is daemon-issued and lands in a URL path, so it is parsed
  * before use rather than trusted from whichever view supplied it.
  */
-const terminalParams = (scope: DaemonSessionScope, terminalId: string): Record<string, string> => ({
+const terminalParams = (
+  scope: DaemonSessionScope,
+  terminalId: string,
+): { readonly ferretId: string; readonly terminalId: string } => ({
   ferretId: scope.sessionId,
   terminalId: TerminalIdSchema.parse(terminalId),
 });
 
-const parseTerminal = (scope: DaemonSessionScope, body: unknown): TerminalView => {
-  const view = TerminalViewSchema.parse(body);
+const checkTerminal = (scope: DaemonSessionScope, view: TerminalView): TerminalView => {
   if (view.sessionId !== scope.sessionId) throw mismatch('daemon returned another session');
   return view;
 };
@@ -80,12 +68,10 @@ export const listSessionTerminals = async (
   options: TerminalListOptions = {},
 ): Promise<TerminalListView> => {
   assertScopeDaemon(daemon, scope);
-  const list = TerminalListViewSchema.parse(
-    await client.call(TERMINAL_ROUTES.list, {
-      params: { ferretId: scope.sessionId },
-      ...(options.explicit === true ? {} : { quiet: true }),
-    }),
-  );
+  const list = await rows(client).list({
+    params: { ferretId: scope.sessionId },
+    ...(options.explicit === true ? {} : { quiet: true }),
+  });
   if (list.sessionId !== scope.sessionId) throw mismatch('daemon listed another session');
   return list;
 };
@@ -98,11 +84,11 @@ export const createSessionTerminal = async (
   request: CreateTerminalRequest = {},
 ): Promise<TerminalView> => {
   assertScopeDaemon(daemon, scope);
-  return parseTerminal(
+  return checkTerminal(
     scope,
-    await client.call(TERMINAL_ROUTES.create, {
+    await rows(client).create({
       params: { ferretId: scope.sessionId },
-      body: CreateTerminalRequestSchema.parse(request),
+      body: TerminalsEndpoints.create.request.parse(request),
       ...mutation(),
     }),
   );
@@ -117,11 +103,11 @@ export const renameSessionTerminal = async (
   title: string,
 ): Promise<TerminalView> => {
   assertScopeDaemon(daemon, scope);
-  return parseTerminal(
+  return checkTerminal(
     scope,
-    await client.call(TERMINAL_ROUTES.rename, {
+    await rows(client).rename({
       params: terminalParams(scope, terminalId),
-      body: RenameTerminalRequestSchema.parse({ title }),
+      body: TerminalsEndpoints.rename.request.parse({ title }),
       ...mutation(),
     }),
   );
@@ -135,9 +121,7 @@ export const closeSessionTerminal = async (
   terminalId: string,
 ): Promise<CloseTerminalResponse> => {
   assertScopeDaemon(daemon, scope);
-  const closed = CloseTerminalResponseSchema.parse(
-    await client.call(TERMINAL_ROUTES.close, { params: terminalParams(scope, terminalId), ...mutation() }),
-  );
+  const closed = await rows(client).close({ params: terminalParams(scope, terminalId), ...mutation() });
   if (closed.id !== terminalId) throw mismatch('daemon closed another terminal');
   return closed;
 };
@@ -176,12 +160,12 @@ export const typeIntoSessionConsole = async (
   assertScopeDaemon(daemon, scope);
   let written = 0;
   for (const chunk of consoleInputChunks(data)) {
-    const body = await client.call(TERMINAL_ROUTES.consoleInput, {
+    const result = await rows(client).consoleInput({
       params: { ferretId: scope.sessionId },
-      body: SessionConsoleInputRequestSchema.parse({ data: chunk }),
+      body: TerminalsEndpoints.consoleInput.request.parse({ data: chunk }),
       ...mutation(),
     });
-    written += SessionConsoleInputResultSchema.parse(body).written;
+    written += result.written;
   }
   return written;
 };

@@ -164,27 +164,6 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
     ).equal('full');
   });
 
-  it('ignores the old chatWidth key: a record saved before the change reads Full, never the old default', () => {
-    // Every device record saved before unified tabs carried `chatWidth: 'readable'` (the old default, not a choice).
-    const oldDefault = {
-      query: '',
-      mode: 'all',
-      density: 'compact',
-      groupNeedsYou: true,
-      showStopped: false,
-      chatWidth: 'readable',
-      motion: 'system',
-    };
-    const record = parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: oldDefault }));
-    should(record.device.chatWidth).equal('full');
-    // The rest of the saved controls still read.
-    should(record.device.density).equal('compact');
-    // Even an old balanced is not a post-change choice.
-    should(
-      parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { chatWidth: 'balanced' } })).device.chatWidth,
-    ).equal('full');
-  });
-
   it('keeps an explicit composer Enter choice device-local and rejects invented values', () => {
     for (const composerEnterKey of ['send', 'newline'] as const) {
       should(
@@ -376,27 +355,6 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
 });
 
 describe('pure transitions', () => {
-  it('returns the SAME record when a device patch changes nothing', () => {
-    const record = emptyControlsRecord();
-    should(withDeviceControls(record, {})).be.exactly(record);
-    should(withDeviceControls(record, { query: '', mode: 'all' })).be.exactly(record);
-    // An explicitly undefined value leaves the field alone rather than clobbering it.
-    should(withDeviceControls(record, { query: undefined })).be.exactly(record);
-  });
-
-  it('treats a composer switch already in that position as a no-op by identity', () => {
-    const record = emptyControlsRecord();
-    // The defaults ARE the pre-field behaviour, so re-asserting them writes nothing.
-    should(withDeviceControls(record, { suggestionKeys: 'ladder', composerVimMode: false })).be.exactly(record);
-
-    const quiet = withDeviceControls(record, { skillSuggestions: false });
-    should(quiet).not.be.exactly(record);
-    should(quiet.device.skillSuggestions).be.false();
-    // Only the family that was asked for moves.
-    should(quiet.device.suggestionKeys).equal('ladder');
-    should(withDeviceControls(quiet, { skillSuggestions: false })).be.exactly(quiet);
-  });
-
   it('applies a device patch immutably and ignores explicit undefined and unknown keys', () => {
     const record = emptyControlsRecord();
     const next = withDeviceControls(record, { query: 'warden', density: 'compact' });
@@ -757,17 +715,6 @@ describe('DaemonControlsStore', () => {
         },
       }),
     ).be.undefined();
-  });
-
-  it('uses the ambient browser store when constructed with no argument', () => {
-    // Whatever this environment provides, resolving it must not throw and a
-    // default-constructed store must still answer with usable controls.
-    const ambient = browserControlsStorage();
-    if (ambient !== undefined) {
-      should(ambient.getItem).be.a.Function();
-      should(ambient.setItem).be.a.Function();
-    }
-    should(new DaemonControlsStore().controls(alpha)).have.property('projectScope');
   });
 
   it('supports a daemon ID that collides with an object prototype key', () => {

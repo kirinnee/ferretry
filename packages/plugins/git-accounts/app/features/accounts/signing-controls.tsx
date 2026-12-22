@@ -1,7 +1,8 @@
+import { useAction } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
-import { useRef, useState } from 'react';
-import { type GitAccount } from '../../../contract/index.ts';
-import { createSigningKey, removeSigningKey } from '../../lib/accounts-api.ts';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { useMemo, useState } from 'react';
+import { GitKeyEndpoints, type GitAccount } from '../../../contract/index.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 
@@ -32,31 +33,24 @@ export function SigningControls({
   readonly client: GitAccountsClient;
   readonly onChanged: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const api = useMemo(() => endpointsClient(GitKeyEndpoints, client), [client]);
   const [asking, setAsking] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
   const needsGpg = !account.scopes.includes('admin:gpg_key');
   const held = account.keys.signing;
-  /** Set the moment a press starts, so a second press in the same frame (before the screen redraws) sends nothing. */
-  const running = useRef(false);
-  const change = async (remove: boolean) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setFailure(null);
+  /** An SSH key is never asked for here: each project makes its own, so the one key made or removed is the GPG signing key. */
+  const change = useAction(async (remove: boolean) => {
     try {
-      if (remove) await removeSigningKey(client, account.id);
-      else await createSigningKey(client, account.id);
+      if (remove) await api.removeKey({ params: { id: account.id, purpose: 'signing' } });
+      else await api.createKey({ params: { id: account.id }, body: { purpose: 'signing', format: 'gpg' } });
       setAsking(false);
       onChanged();
     } catch (cause) {
-      setFailure(explainFailure(cause));
       onChanged();
-    } finally {
-      running.current = false;
-      setBusy(false);
+      throw cause;
     }
-  };
+  });
+  const busy = change.busy;
+  const failure = change.error === undefined ? null : explainFailure(change.error);
   return (
     <section className="flex flex-col items-start gap-2" aria-label={`Signing for @${account.login}`}>
       {held === undefined ? (
@@ -76,7 +70,7 @@ export function SigningControls({
             busy={busy}
             icon={<KeyMark />}
             disabled={needsGpg}
-            onClick={() => void change(false)}
+            onClick={() => void change.run(false)}
           >
             Create a GPG signing key
           </Button>
@@ -98,7 +92,7 @@ export function SigningControls({
                   variant="danger"
                   busy={busy}
                   icon={<KeyMark />}
-                  onClick={() => void change(true)}
+                  onClick={() => void change.run(true)}
                 >
                   Remove signing key
                 </Button>

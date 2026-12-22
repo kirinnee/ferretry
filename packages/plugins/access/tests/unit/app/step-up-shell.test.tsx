@@ -3,14 +3,30 @@
  * gates it raises, the two dialogs it mounts, and the ceremony over Access's own client by route key.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import type { PairedDaemon, PasskeyNeed, PasskeyPorts } from '@ferretry/app';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { CODE_PUBLICATION_REFUSAL } from '../../../../registry/contract/wire/shared-registry-owner.ts';
 import { currentInlineUnlock } from '../../../app/lib/inline-passkey-offer.ts';
+import { StepUpGate } from '../../../app/lib/step-up-gate.ts';
 import { daemonConnection, toBase64Url } from '../../../app/shell-grants.ts';
 import { accessPasskey, PASSKEY_UNREACHABLE, passkeyNeed } from '../../../app/step-up-shell.tsx';
 import { interact, mount, must } from '../../support/app/dom.ts';
+import { DaemonClient } from '../../../../../app/src/client/daemon-client.ts';
+import { CORE, FakeTransport, inventoryOf, json, surface } from '../../../../../app/tests/unit/client/fixtures.ts';
+import { deviceStanding } from '@ferretry/core-gate/contract/testing';
+import { owner, testArrival } from '@ferretry/kernel/testing';
+import type { CallContext } from '@ferretry/kernel/contract';
+import { AccountDirectory, LoginStoreLock } from '../../../../accounts/tests/unit/daemon/lib.ts';
+import {
+  CLOCK,
+  FakeSecretCipher,
+  MemoryLoginIndex,
+  MemorySecretDocuments,
+} from '../../../../accounts/tests/unit/daemon/support.ts';
+import { AccountImports } from '../../../../accounts/daemon/lib/import/stages.ts';
+import { importRoutes } from '../../../../accounts/daemon/routes/imports.ts';
 
 const INSTANT = '2026-10-13T10:00:00.000Z';
 const CHALLENGE = toBase64Url(Uint8Array.of(5, 6, 7, 8));
@@ -252,7 +268,169 @@ describe('G105 one prompt, one ceremony', () => {
       }
     },
   );
+  for (const [actId, act, subject] of [
+    ['reveal-value', STEP_UP_ACTS.revealValue, 'rv_0123456789abcdef01234567'],
+    ['export-accounts', STEP_UP_ACTS.exportAccounts, `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
+  ] as const)
+    it(`carries a ${actId} demand through the real gate and ceremony with its exact subject`, async () => {
+      const required = spyOn(StepUpGate.prototype, 'require');
+      const { provision, options } = harness();
+      const view = await mount(<provision.Prompts />);
+      try {
+        const need = passkeyNeed({
+          status: 403,
+          body: {
+            code: 'grant_step_up_required',
+            error: 'Confirm this disclosure.',
+            demand: { capability: 'fleet', axis: 'configure', act: actId, subject },
+          },
+        });
+        expect(need).toMatchObject({ kind: 'step-up', actId, subject });
+        let confirmed: boolean | undefined;
+        await interact(
+          () =>
+            void provision.handler.confirm(ONE, must(need, 'the reveal demand'), 'explicit').then(answer => {
+              confirmed = answer;
+            }),
+        );
+        await settle();
+        expect(required.mock.calls).toHaveLength(1);
+        expect(required.mock.calls[0]?.slice(3)).toEqual([act, subject]);
+        expect(dialogs(view.container)).toHaveLength(1);
+        await interact(() =>
+          must(view.container.querySelector<HTMLButtonElement>('[data-step-up-confirm]'), 'confirm').click(),
+        );
+        await settle();
+        expect(confirmed).toBe(true);
+        expect(options).toEqual([{ origin: 'https://app.example', act: actId, subject }]);
+      } finally {
+        required.mockRestore();
+        await view.unmount();
+      }
+    });
 
+  it('accepts subjects only for their named act in both refused requests and explicit asks', async () => {
+    const { provision, options } = harness();
+    for (const [actId, subject] of [
+      ['reveal-value', 'st_0123456789abcdef01234567'],
+      ['reveal-value', 'rv_bad'],
+      ['reveal-value', `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
+      ['export-accounts', 'rv_0123456789abcdef01234567'],
+      ['export-accounts', 'ax_bad'],
+      ['add-2fa-key', 'rv_0123456789abcdef01234567'],
+      ['approve-sign-in-rule', 'prs_0123456789abcdef01234567'],
+      ['show-terminals', 'rv_0123456789abcdef01234567'],
+    ]) {
+      expect(await provision.handler.confirm(ONE, { kind: 'step-up', actId, subject }, 'explicit')).toBe(false);
+      expect(await provision.handler.ask(ONE, { actId, subject })).toBe(false);
+    }
+    expect(options).toEqual([]);
+  });
+
+  it('should complete a real import refusal through the shell prompt and the client retry with its bound summary', async () => {
+    const { provision, options, routes, sheets } = harness([ONE]);
+    const directory = new AccountDirectory(
+      new MemoryLoginIndex(),
+      new MemorySecretDocuments(),
+      new FakeSecretCipher(),
+      CLOCK,
+      { lock: new LoginStoreLock() },
+    );
+    const imports = new AccountImports({ directory, clock: { now: () => 1 }, schedule: () => () => {} });
+    const preview = await imports.stage(
+      'Title,Url,Username,Password,OTPAuth,Favorite\nMail,mail.example,u,pw-long-enough,JBSWY3DPEHPK3PXP,0',
+    );
+    const commit = importRoutes(imports)['POST /v1/accounts/imports/:id/commit'];
+    const entries = [...CORE, surface('accounts', { routes: ['POST /v1/accounts/imports/:id/commit'] })];
+    let attempts = 0;
+    const transport = new FakeTransport(async request => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(entries));
+      if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+      attempts += 1;
+      const bound = (options.at(-1) as { subject?: string } | undefined)?.subject;
+      const call = {
+        ...deviceStanding('phone-1'),
+        governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' }) },
+        claimFreshStepUp: (act: unknown, subject: unknown) =>
+          routes.includes('POST /v1/step-up') && act === 'import-accounts' && subject === bound,
+        params: new Map([['id', preview.id]]),
+        request: {
+          method: 'POST',
+          path: request.path,
+          headers: new Map(),
+          query: new Map(),
+          arrival: testArrival(owner()),
+          text: async () => JSON.stringify(request.body),
+        },
+      } as unknown as CallContext;
+      const response = await commit(call);
+      return json(JSON.parse(String(response.body)), response.status);
+    });
+    const client = new DaemonClient({
+      transport,
+      surfaces: entries,
+      passkey: { daemon: ONE, handler: provision.handler },
+    });
+    const view = await mount(<provision.Prompts />);
+    try {
+      await client.start();
+      let result: unknown;
+      await interact(
+        () =>
+          void client
+            .forPackage('accounts')
+            .call('POST /v1/accounts/imports/:id/commit', {
+              params: { id: preview.id },
+              body: { items: [{ row: 0 }], seeds: true },
+            })
+            .then(answer => {
+              result = answer;
+            }),
+      );
+      await settle();
+      expect(attempts).toBe(1);
+      expect((await directory.list()).accounts).toHaveLength(0);
+      expect(must(dialogs(view.container)[0], 'the import prompt').textContent).toContain(
+        'Save 1 login, includes 1 code seed',
+      );
+      await interact(() =>
+        must(view.container.querySelector<HTMLButtonElement>('[data-step-up-confirm]'), 'confirm').click(),
+      );
+      await settle();
+      expect(attempts).toBe(2);
+      expect(sheets()).toBe(1);
+      expect(options).toMatchObject([
+        { act: 'import-accounts', subject: expect.stringMatching(/^imp_[0-9a-f]{24}$/u) },
+      ]);
+      expect(result).toMatchObject({ created: ['MAIL'], seeds: 1 });
+      expect((await directory.list()).accounts).toHaveLength(1);
+    } finally {
+      client.stop();
+      imports.clear();
+      await view.unmount();
+    }
+  });
+
+  it('should validate every bound act with its own shared subject schema', async () => {
+    const { provision } = harness([ONE]);
+    expect(
+      await provision.handler.ask(ONE, { actId: 'approve-sign-in-rule', subject: 'st_0123456789abcdef01234567' }),
+    ).toBe(false);
+    expect(
+      await provision.handler.confirm(
+        ONE,
+        { kind: 'step-up', actId: 'import-accounts', subject: 'srs_0123456789abcdef01234567' },
+        'explicit',
+      ),
+    ).toBe(false);
+    expect(
+      await provision.handler.confirm(
+        ONE,
+        { kind: 'step-up', actId: 'unknown', subject: 'imp_0123456789abcdef01234567' },
+        'explicit',
+      ),
+    ).toBe(false);
+  });
   it('carries the staged subject from a login refusal into its passkey challenge request', async () => {
     const { provision, options } = harness();
     const view = await mount(<provision.Prompts />);
