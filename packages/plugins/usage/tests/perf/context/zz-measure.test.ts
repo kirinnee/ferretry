@@ -119,6 +119,7 @@ const median = (values: readonly number[]): number =>
 const round = (value: number): number => Math.round(value * 10) / 10;
 
 const PACK = 40;
+let bytesRead = 0;
 const nowCpu = (before: NodeJS.CpuUsage): number => cpuMs(before);
 
 /** The cost of ONE read of Context or Pack for a pack of 40 running ferrets, each with its own 1 MiB transcript: unchanged, a 304, one moved. */
@@ -132,7 +133,7 @@ async function measure(page: 'context' | 'pack'): Promise<void> {
   for (const name of names) {
     const path = join(root, `${name}.jsonl`);
     files.set(name, path);
-    cycles.set(name, await writeTranscript(path, 1));
+    cycles.set(name, await writeTranscript(path, Number(process.env.FY_MIB ?? 1)));
     fake.add({
       id: ferretId(name),
       ...(name === 'lead' ? {} : { parent: lead }),
@@ -159,6 +160,7 @@ async function measure(page: 'context' | 'pack'): Promise<void> {
       read: async (from, length) => {
         const buffer = new Uint8Array(length);
         const result = await fd.read(buffer, 0, length, from);
+        bytesRead += result.bytesRead;
         return buffer.subarray(0, result.bytesRead);
       },
       stat: async () => {
@@ -212,7 +214,12 @@ async function measure(page: 'context' | 'pack'): Promise<void> {
     }
     const N = Number(process.env.FY_READS ?? 30);
     const idle: { cpu: number; wall: number }[] = [];
+    bytesRead = 0;
     for (let n = 0; n < N; n += 1) idle.push(await timed());
+    console.log(
+      `BYTES ${page} cycles/file ${cycles.get('lead')} requests/file ${(cycles.get('lead') ?? 0) * 2} transcript bytes read per unchanged poll ${Math.round(bytesRead / N)}`,
+    );
+    bytesRead = 0;
     const first = await get();
     const etag = first.headers.get('etag');
     const held: { cpu: number; wall: number; status: number }[] = [];
@@ -226,6 +233,7 @@ async function measure(page: 'context' | 'pack'): Promise<void> {
       await appendFile(files.get(name) as string, cycle(next));
       moved.push(await timed());
     }
+    console.log(`BYTES ${page} per poll with one moved ${Math.round(bytesRead / 8)}`);
     const med = (rows: readonly { cpu: number; wall: number }[], key: 'cpu' | 'wall'): number =>
       round(median(rows.map(row => row[key])));
     console.log(
@@ -257,3 +265,71 @@ test('what one read of Context and of Pack costs, for 40 running ferrets', async
   for (const page of (process.env.FY_PAGE ?? 'context,pack').split(',') as ('context' | 'pack')[]) await measure(page);
   expect(true).toBe(true);
 }, 3_000_000);
+
+test('weight of one long fold, and how many of 40 the cache keeps', async () => {
+  const { MemoryFoldCache, estimatedFoldBytes, FOLD_CACHE_LIMITS } = await import(
+    '../../../daemon/lib/context/fold-cache.ts'
+  );
+  const { FoldReads } = await import('../../../daemon/lib/context/fold-reads.ts');
+  const { CATALOG, call, message, result, usage, T0 } = await import('../../support/context-fixtures.ts');
+  const requests = Number(process.env.FY_REQUESTS ?? 900);
+  const pages: unknown[][] = [];
+  for (let n = 0; n < requests / 2; n += 1) {
+    const s = n * 40;
+    pages.push([
+      message(s, 'user', 400),
+      call(s + 1, `c-${String(n)}`, 'Read', `/src/file-${String(n % 300)}.ts`, 80, `key-${String(n)}`),
+      result(s + 3, `c-${String(n)}`, 4_000),
+      usage(s + 5, { messageId: `a-${String(n)}`, model: n % 2 === 0 ? 'sonnet-x' : 'opus-x' }),
+      usage(s + 20, { messageId: `b-${String(n)}`, model: 'sonnet-x' }),
+    ]);
+  }
+  const store = new MemoryFoldCache();
+  const events = async (_ferret: unknown, options: { from?: number; validateOnly?: boolean }) => {
+    const from = options.from ?? 0;
+    const page = pages[Math.floor(from / 100)];
+    const end = options.validateOnly === true || page === undefined ? from : from + 100;
+    return {
+      ok: true as const,
+      value: {
+        v: 1,
+        spendFromOffset: 0,
+        file: 'f',
+        checkpoint: 'c',
+        from,
+        end,
+        size: pages.length * 100,
+        events: end === from ? [] : page,
+      },
+    };
+  };
+  const reads = new FoldReads({
+    events: events as never,
+    store,
+    nowMs: () => T0,
+    yieldToLoop: async () => undefined,
+    pageBytes: 100,
+  });
+  const budget = { bytes: 1e12, deadline: Number.POSITIVE_INFINITY };
+  const one = await reads.read('x' as never, CATALOG, false, budget);
+  const fold = await store.read('x');
+  const weight = fold === undefined ? -1 : estimatedFoldBytes(fold);
+  const snapshotWeight = 4 * JSON.stringify(one.fold).length;
+  let kept = 0;
+  const probe = new MemoryFoldCache();
+  for (let n = 0; n < PACK; n += 1) {
+    const r = new FoldReads({
+      events: events as never,
+      store: probe,
+      nowMs: () => T0,
+      yieldToLoop: async () => undefined,
+      pageBytes: 100,
+    });
+    await r.read(`f${String(n)}` as never, CATALOG, false, budget);
+  }
+  for (let n = 0; n < PACK; n += 1) if ((await probe.read(`f${String(n)}`)) !== undefined) kept += 1;
+  console.log(
+    `WEIGHT requests ${requests} status ${one.status} fold ${weight} snapshot ${snapshotWeight} limit perFold ${FOLD_CACHE_LIMITS.perFold} total ${FOLD_CACHE_LIMITS.bytes} kept ${kept} of ${PACK} (folds only; snapshots counted in the same bytes: ${kept} x ${weight} + snapshots)`,
+  );
+  expect(true).toBe(true);
+}, 600_000);
