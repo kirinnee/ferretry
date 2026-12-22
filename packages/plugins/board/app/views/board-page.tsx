@@ -24,6 +24,7 @@ import {
   showsAgents,
 } from '../lib/board-model.ts';
 import { ferretNamer } from '../lib/board-present.ts';
+import { mayClaimNoPublicTasks } from '../lib/private-offer.ts';
 import {
   archivePage,
   archiveRows,
@@ -231,6 +232,8 @@ export function BoardPage({
     const groups = [...model.groups];
     for (const { connection, name } of machines) {
       if (filters.machine !== null && filters.machine !== connection.daemonId) continue;
+      // A machine that has not answered holds tasks the page cannot see: no row for it, never "0 tasks".
+      if (board.machines.find(read => read.daemonId === connection.daemonId)?.status !== 'ready') continue;
       for (const project of projects.get(connection.daemonId)?.projects ?? []) {
         if (filters.project !== null && filters.project !== project.id) continue;
         if (groups.some(group => group.daemonId === connection.daemonId && group.projectId === project.id)) continue;
@@ -244,7 +247,17 @@ export function BoardPage({
       }
     }
     return { ...model, groups };
-  }, [phone, view, model, machines, filters.machine, filters.project, projects]);
+  }, [phone, view, model, machines, board.machines, filters.machine, filters.project, projects]);
+  // Each view's own reads: the Archive reads closed and dropped, the List adds closed, the rest read the board.
+  const claimNoPublic = mayClaimNoPublicTasks({
+    privateShown: showsAgents(filters),
+    oneLane: phone && !archive && atLane !== null,
+    reads: archive
+      ? [...(wantClosed ? [closed] : []), ...(wantDropped ? [dropped] : [])]
+      : view === 'list'
+        ? [board, closed]
+        : [board],
+  });
   const places = useMemo(() => {
     if (!archive) return taskPlaces(model);
     return new Map([...taskPlaces(closed.model), ...taskPlaces(dropped.model)]);
@@ -260,7 +273,7 @@ export function BoardPage({
       now,
       showMachine: model.multiMachine || machines.length > 1,
       touch: phone,
-      emptyState: showsAgents(filters) ? undefined : (
+      emptyState: !claimNoPublic ? undefined : (
         <span data-private-empty="">
           No public tasks here.{' '}
           <button className="fy-board__retry" onClick={() => setFilters({ ...filters, agents: true })} type="button">
@@ -294,6 +307,7 @@ export function BoardPage({
       phone,
       board,
       closed,
+      claimNoPublic,
       filters,
       setFilters,
     ],

@@ -4,7 +4,7 @@ import { boardPrivate } from '../../../app/lib/board-private-preference.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import { boardTask, fakeDaemon, fakeEnvironment, fakePort, PROJECT } from './board-support.ts';
+import { boardTask, fakeDaemon, fakeEnvironment, fakePort, laptop, PROJECT, workstation } from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -97,4 +97,70 @@ it('keeps its own words when public tasks exist but none are linked or match the
     await view.unmount();
     view = null;
   }
+});
+
+it('makes no offer where it cannot know: one phone lane, or a machine that failed or has not answered', async () => {
+  const mount1 = async (
+    search: string,
+    phone: boolean,
+    tasks: ReturnType<typeof boardTask>[],
+    second?: 'fail' | 'wait',
+  ) => {
+    const daemon = fakeDaemon(tasks);
+    const port = { ...daemon.port };
+    const away = async <T,>(id: string, read: () => Promise<T>): Promise<T> =>
+      id !== workstation.daemonId || second === undefined
+        ? read()
+        : second === 'fail'
+          ? Promise.reject(new Error('offline'))
+          : new Promise<T>(() => undefined);
+    const { find, changes, counts } = daemon.port;
+    if (second !== undefined) {
+      port.find = (d, q, u, c) => away(d.daemonId, () => find!(d, q, u, c));
+      port.changes = (d, q, s) => away(d.daemonId, () => changes!(d, q, s));
+      port.counts = (d, q) => away(d.daemonId, () => counts!(d, q));
+    }
+    view = await mount(
+      <BoardPage
+        callsigns={new Map()}
+        machines={
+          second === undefined
+            ? [{ connection: THIS_MACHINE, name: 'This machine' }]
+            : [
+                { connection: laptop, name: 'Laptop' },
+                { connection: workstation, name: 'Workstation' },
+              ]
+        }
+        now={0}
+        onNavigate={() => undefined}
+        onSearch={() => undefined}
+        phone={phone}
+        search={search}
+        store={new DaemonBoardStore(fakePort(port), fakeEnvironment())}
+      />,
+    );
+    return view.container;
+  };
+  const base = `project=${PROJECT}&agents=0`;
+
+  // A phone narrowed to the empty Spec lane: the project holds a public task in New, so the base words stand.
+  let root = await mount1(`${base}&view=kanban&at=spec`, true, [boardTask('F1', { visibility: 'public' })]);
+  await settleUntil(
+    () => root.textContent?.includes('No task in this project right now.') === true,
+    'base words',
+    interact,
+  );
+  expect(root.querySelector('[data-private-empty]')).toBeNull();
+  await view?.unmount();
+
+  for (const second of ['fail', 'wait'] as const) {
+    root = await mount1(`${base}&view=kanban`, false, [], second);
+    // The laptop answered with nothing: its nine lanes are drawn, but the workstation is unknown, never "0 tasks".
+    await settleUntil(() => root.querySelectorAll('.fy-board-lane').length === 9, 'the laptop’s nine lanes', interact);
+    await interact(async () => undefined);
+    expect(root.querySelector('[data-private-empty]')).toBeNull();
+    expect(root.querySelectorAll('.fy-board-lane')).toHaveLength(9);
+    await view?.unmount();
+  }
+  view = null;
 });
