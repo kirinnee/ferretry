@@ -9,6 +9,8 @@ export type CommandRead =
   | { readonly kind: 'offline' };
 
 export interface CommandMachine {
+  /** The machine's own id (its daemon id): two machines may share a name. */
+  readonly id: string;
   readonly name: string;
   readonly read: CommandRead;
 }
@@ -24,9 +26,14 @@ export function CommandInsightsView({ machines }: { readonly machines: readonly 
   const waiting = machines.filter(machine => machine.read.kind === 'loading');
   const missing = machines.flatMap(machine =>
     machine.read.kind === 'refused'
-      ? [`${machine.name} did not answer: ${sentence(machine.read.why)} Its sessions are not included.`]
+      ? [
+          {
+            key: machine.id,
+            text: `${machine.name} did not answer: ${sentence(machine.read.why)} Its sessions are not included.`,
+          },
+        ]
       : machine.read.kind === 'offline'
-        ? [`${machine.name} is offline. Its sessions are not included.`]
+        ? [{ key: machine.id, text: `${machine.name} is offline. Its sessions are not included.` }]
         : [],
   );
   const counted = ready.reduce((sum, insights) => sum + insights.sessions.counted, 0);
@@ -39,14 +46,19 @@ export function CommandInsightsView({ machines }: { readonly machines: readonly 
         </p>
       )}
       {missing.map(line => (
-        <p className="cmd-warn" key={line}>
-          {line}
+        <p className="cmd-warn" key={line.key}>
+          {line.text}
         </p>
       ))}
       {ready.length === 0 ? (
         waiting.length === 0 ? (
           <p className="cmd-cap">No machine answered, so there is nothing to show. Nothing was assumed to be zero.</p>
         ) : null
+      ) : counted === 0 && notCounted > 0 ? (
+        <p className="cmd-cap" data-command-counted="">
+          None of the {notCounted} sessions in this period has been read for its commands yet. They are read in the
+          background, newest first.
+        </p>
       ) : (
         <>
           {notCounted === 0 ? null : (

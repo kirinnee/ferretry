@@ -26,15 +26,18 @@ export function CommandInsightsSection({
   useEffect(() => {
     if (from === undefined || to === undefined) return;
     let current = true;
-    const settle = (name: string, read: CommandMachine['read']): void => {
-      if (current) setReads(previous => [...previous.filter(machine => machine.name !== name), { name, read }]);
+    const settle = (id: string, name: string, read: CommandMachine['read']): void => {
+      if (current) setReads(previous => [...previous.filter(machine => machine.id !== id), { id, name, read }]);
     };
-    setReads(machines.map(machine => ({ name: machine.name, read: { kind: 'loading' } })));
+    setReads(
+      machines.map(machine => ({ id: machine.connection.daemonId, name: machine.name, read: { kind: 'loading' } })),
+    );
     void readEveryMachine(
       machines,
       connection => request(connection, from, to),
       outcome =>
         settle(
+          outcome.machine.connection.daemonId,
           outcome.machine.name,
           outcome.status === 'answered'
             ? { kind: 'ready', insights: outcome.value }
@@ -45,6 +48,7 @@ export function CommandInsightsSection({
       current = false;
     };
   }, [from, machines, request, to]);
-  const order = (machine: CommandMachine): number => machines.findIndex(known => known.name === machine.name);
+  const order = (machine: CommandMachine): number =>
+    machines.findIndex(known => known.connection.daemonId === machine.id);
   return <CommandInsightsView machines={[...reads].sort((left, right) => order(left) - order(right))} />;
 }

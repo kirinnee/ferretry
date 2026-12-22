@@ -162,7 +162,8 @@ describe('usage#0 what a row says about its failures and its missing prices', ()
       commandRow('build'),
     ];
     const reasons = commandSheet(commandCost(rows)).lines.map(line => line.reason);
-    expect(reasons).toEqual(['2 requests unpriced: No price is known for this model.', 'A cut transcript.', undefined]);
+    // The row without a price comes last.
+    expect(reasons).toEqual(['2 requests unpriced: No price is known for this model.', undefined, 'A cut transcript.']);
     expect(commandSheet(commandCost([commandRow('test', { unpricedRequests: 1, why: 'Why.' })])).lines[0]?.reason).toBe(
       '1 request unpriced: Why.',
     );
@@ -237,5 +238,28 @@ describe('usage#0 "billed yet" only when it is true', () => {
     expect(commandSentence(ended)).toContain('took the longest: <1s over 2 runs.');
     const unended = commandCost([commandRow('test', { ...zero, totalMs: 0, endUnknown: 2, runs: 2 })]);
     expect(commandSentence(unended)).toContain('took the longest: no end was recorded over 2 runs.');
+  });
+});
+
+describe('usage#0 what could be read, and where unpriced rows stand', () => {
+  it('claims "the most" only of what could be read when the answer is cut, and says read alone when both hold', () => {
+    const cut = { partial: { why: 'A transcript was cut short.' } };
+    expect(commandSentence(commandCost([commandRow('test')], cut))).toStartWith(
+      'Of what could be read, Tests cost the most: ',
+    );
+    const both = commandCost([commandRow('git'), commandRow('test', { usdFirst: null, usdCarried: null })], cut);
+    expect(commandSentence(both)).toStartWith('Of what could be read, Git costs the most: ');
+    expect(commandSentence(commandCost([commandRow('test', { unpricedRequests: 1 }), commandRow('git')]))).toStartWith(
+      'Tests and Git tie',
+    );
+  });
+
+  it('puts rows without a price last, in the order the rows were given otherwise', () => {
+    const rows = [
+      commandRow('test', { usdFirst: 1_000_000, usdCarried: 0 }),
+      commandRow('build', { usdFirst: null, usdCarried: null }),
+      commandRow('git', { usdFirst: 500_000, usdCarried: 0 }),
+    ];
+    expect(commandSheet(commandCost(rows)).lines.map(line => line.group)).toEqual(['test', 'git', 'build']);
   });
 });

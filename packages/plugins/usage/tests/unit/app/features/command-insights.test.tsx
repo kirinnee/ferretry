@@ -22,10 +22,18 @@ const insights = (cost: CommandCost, counted: number, notCounted: number): Comma
 describe('usage#0 Commands in Insights', () => {
   it('adds several machines, names one that did not answer, and counts the sessions it could not read', async () => {
     const machines: CommandMachine[] = [
-      { name: 'mac', read: { kind: 'ready', insights: insights(commandCost([commandRow('test')]), 200, 12) } },
-      { name: 'box', read: { kind: 'ready', insights: insights(commandCost([commandRow('test')]), 212, 6) } },
-      { name: 'old', read: { kind: 'refused', why: 'not allowed' } },
-      { name: 'nas', read: { kind: 'offline' } },
+      {
+        id: 'd-mac',
+        name: 'mac',
+        read: { kind: 'ready', insights: insights(commandCost([commandRow('test')]), 200, 12) },
+      },
+      {
+        id: 'd-box',
+        name: 'box',
+        read: { kind: 'ready', insights: insights(commandCost([commandRow('test')]), 212, 6) },
+      },
+      { id: 'd-old', name: 'old', read: { kind: 'refused', why: 'not allowed' } },
+      { id: 'd-nas', name: 'nas', read: { kind: 'offline' } },
     ];
     await withView(<CommandInsightsView machines={machines} />, async page => {
       const text = page.container.textContent ?? '';
@@ -38,13 +46,19 @@ describe('usage#0 Commands in Insights', () => {
   });
 
   it('says loading, and says plainly when no machine answered', async () => {
-    await withView(<CommandInsightsView machines={[{ name: 'mac', read: { kind: 'loading' } }]} />, async page => {
-      expect(page.container.textContent).toContain('Reading mac');
-      expect(page.container.querySelector('[data-commands]')).toBeNull();
-    });
-    await withView(<CommandInsightsView machines={[{ name: 'mac', read: { kind: 'offline' } }]} />, async page => {
-      expect(page.container.textContent).toContain('nothing to show');
-    });
+    await withView(
+      <CommandInsightsView machines={[{ id: 'd-mac', name: 'mac', read: { kind: 'loading' } }]} />,
+      async page => {
+        expect(page.container.textContent).toContain('Reading mac');
+        expect(page.container.querySelector('[data-commands]')).toBeNull();
+      },
+    );
+    await withView(
+      <CommandInsightsView machines={[{ id: 'd-mac', name: 'mac', read: { kind: 'offline' } }]} />,
+      async page => {
+        expect(page.container.textContent).toContain('nothing to show');
+      },
+    );
   });
 });
 
@@ -86,6 +100,37 @@ describe('usage#0 Commands section of the Insights overview', () => {
         ]);
         expect(cell(page.container, 'test', 'cost')).toBe('~$6.00');
         expect(page.container.textContent).toContain('old did not answer: timed out.');
+      },
+    );
+  });
+});
+
+describe('usage#0 Commands in Insights: nothing read yet, and two machines of one name', () => {
+  it('says the sessions are not read yet, with no table, when none of them has been read', async () => {
+    const none = insights(commandCost([]), 0, 14);
+    await withView(
+      <CommandInsightsView machines={[{ id: 'd-mac', name: 'mac', read: { kind: 'ready', insights: none } }]} />,
+      async page => {
+        expect(page.container.textContent).toContain(
+          'None of the 14 sessions in this period has been read for its commands yet. They are read in the background, newest first.',
+        );
+        expect(page.container.textContent).not.toContain('No command was run');
+        expect(page.container.querySelector('[data-commands]')).toBeNull();
+      },
+    );
+  });
+
+  it('keeps two machines of one name apart: each is waited for, and each answer counts', async () => {
+    const request: CommandRequest = async daemon =>
+      insights(commandCost([commandRow('test')]), daemon.daemonId === 'd-b' ? 5 : 10, 0);
+    const machines = ['d-a', 'd-b'].map(id => ({ connection: { daemonId: id }, name: 'studio' }));
+    await withView(
+      <CommandInsightsSection machines={machines} request={request} days={['2026-12-01', '2026-12-02']} />,
+      async page => {
+        await interact(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        });
+        expect(cell(page.container, 'test', 'runs')).toBe('20');
       },
     );
   });
