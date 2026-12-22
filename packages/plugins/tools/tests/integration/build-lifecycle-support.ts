@@ -72,17 +72,21 @@ export async function until(check: () => Promise<boolean>) {
   }
   throw new Error('The expected host state did not arrive');
 }
+/** A path removed between the listing and the read is gone, which is what the callers wait for. */
+const unlessGone = async <Value>(read: Promise<Value>, gone: Value): Promise<Value> => {
+  try {
+    return await read;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return gone;
+    throw error;
+  }
+};
 export async function links(folder: string): Promise<string[]> {
   const found: string[] = [];
-  // The daemon removes these folders while this walks them: an entry that is gone by the time it is read holds nothing.
-  const gone = (error: unknown): undefined => {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return undefined;
-  };
-  for (const entry of (await readdir(folder, { withFileTypes: true }).catch(gone)) ?? []) {
+  for (const entry of await unlessGone(readdir(folder, { withFileTypes: true }), [])) {
     const at = join(folder, entry.name);
     if (entry.isSymbolicLink()) {
-      const target = await readlink(at).catch(gone);
+      const target = await unlessGone<string | undefined>(readlink(at), undefined);
       if (target !== undefined) found.push(target);
     } else if (entry.isDirectory()) found.push(...(await links(at)));
   }
@@ -96,6 +100,7 @@ export async function lifecycleFixture() {
     release = resolve;
   });
   let started = false;
+  let newerKept = false;
   let action: (provider: RegistryPartProvider) => Promise<unknown> = async () => ({});
   const adapters = realAdapters(home, () => {}, { binary: 'fy' });
   const outcome = await bootHost({
@@ -144,6 +149,7 @@ export async function lifecycleFixture() {
               await mkdir(dirname(link), { recursive: true });
               await rm(link, { force: true });
               await symlink(out, link);
+              if (out.endsWith('new-aws')) newerKept = true;
             }
             stdout = `${out}\n`;
           }
@@ -248,6 +254,8 @@ export async function lifecycleFixture() {
     records,
     release,
     started: () => started,
+    /** The newer build has its root: before this, 'nothing is kept' is only 'nothing is kept YET'. */
+    newerKept: () => newerKept,
     install: async (bundle: boolean) => {
       if (bundle) {
         let state: Parameters<RegistryPartProvider['prepareRemove']>[0]['state'] = null;
