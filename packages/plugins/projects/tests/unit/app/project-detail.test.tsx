@@ -136,6 +136,20 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
+  it('offers "Copy +handle" in the header for a project with a handle, and nothing for one without', async () => {
+    const withHandle = await mount(
+      detail(client([], { [LIST]: [{ ...PROJECT, handle: 'ferretry' }] }), PROJECT.id, 'workstation', 'ferrets'),
+    );
+    await shown(withHandle);
+    expect(withHandle.container.querySelector('[data-project-handle="ferretry"]')?.textContent).toBe('+ferretry');
+    expect(withHandle.container.querySelector('[aria-label="Copy +ferretry"]')).not.toBeNull();
+    await withHandle.unmount();
+    const without = await mount(detail(client(), PROJECT.id, 'workstation', 'ferrets'));
+    await shown(without);
+    expect(without.container.querySelector('[aria-label^="Copy +"]')).toBeNull();
+    await without.unmount();
+  });
+
   it('draws the header facts, then the tabs; the sections of the old column live in the tab that owns each', async () => {
     const mounted = await mount(
       detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })]), PROJECT.id, 'workstation', 'more'),
@@ -258,7 +272,7 @@ describe('ProjectDetailPage', () => {
     const mounted = await mount(detail(client([], { [FERRETS]: () => pending }), PROJECT.id, 'workstation', 'ferrets'));
     await shown(mounted);
 
-    expect(mounted.container.querySelector('[data-loading="background"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-loading="panel"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-project-agents="empty"]')).toBeNull();
     await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');

@@ -29,6 +29,7 @@ export {
   useFerretWorkspace,
   useSlotHasUsablePanels,
   useReferenceSurface,
+  useProjectReferences,
   useHarnessPromptCards,
   useOptionalRouter,
   useRouter,

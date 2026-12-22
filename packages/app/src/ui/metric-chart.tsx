@@ -172,7 +172,7 @@ export function AnalyticsMetricChart({
     point.readout ?? `${point.label} · ${format(totals.get(point.key)!)}`;
 
   return (
-    <figure className="m-0 grid min-w-0 gap-sm" data-analytics-chart="">
+    <figure className="relative m-0 grid min-w-0 gap-sm" data-analytics-chart="">
       <figcaption className="flex flex-wrap items-center justify-between gap-x-md gap-y-xs">
         <span className="text-cell font-semibold text-fg">{title}</span>
         <span className="flex flex-wrap items-center gap-x-md gap-y-xs text-meta text-muted">
@@ -281,29 +281,33 @@ export function AnalyticsMetricChart({
           </>
         )}
       </div>
-      <table className="sr-only">
-        <caption>{title}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Point</th>
-            {series.map(entry => (
-              <th key={entry.key} scope="col">
-                {entry.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {points.map(point => (
-            <tr key={point.key}>
-              <th scope="row">{point.label}</th>
-              {series.map((entry, index) => (
-                <td key={entry.key}>{point.texts?.[index] ?? format(point.values[index] ?? 0)}</td>
+      {/* A table ignores the 1 px height of `sr-only` and with many rows stood thousands of pixels tall, so the page scrolled far
+          past its end: the table lives in a box that keeps the 1 px, and a screen reader still reads every row. */}
+      <div className="sr-only">
+        <table>
+          <caption>{title}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Point</th>
+              {series.map(entry => (
+                <th key={entry.key} scope="col">
+                  {entry.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {points.map(point => (
+              <tr key={point.key}>
+                <th scope="row">{point.label}</th>
+                {series.map((entry, index) => (
+                  <td key={entry.key}>{point.texts?.[index] ?? format(point.values[index] ?? 0)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }

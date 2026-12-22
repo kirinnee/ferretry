@@ -13,6 +13,27 @@ export interface MachineLoopHealth {
   readonly ioPressure?: IoPressureSource;
   readonly watchdog?: () => LoopWatchdogPort;
   readonly pressure?: () => MachinePressure;
+  /** The cached pressure-stall readings (`/proc/pressure/cpu`, `/proc/pressure/memory`); the IO one is {@link ioPressure}. Absent where the platform has none. */
+  readonly stalls?: { readonly cpu?: IoPressureSource; readonly memory?: IoPressureSource };
+}
+
+/** The machine pressure with the cached stall readings put in: a reading a source does not have is left out, never zero. */
+export function withStalls(health: MachineLoopHealth, read: () => MachinePressure): () => MachinePressure {
+  return () => {
+    const reading = read();
+    const cpu = health.stalls?.cpu?.current()?.some.avg10;
+    const memory = health.stalls?.memory?.current()?.some.avg10;
+    const io = health.ioPressure?.current()?.full?.avg10;
+    if (cpu === undefined && memory === undefined && io === undefined) return reading;
+    return {
+      ...reading,
+      stalls: {
+        ...(cpu === undefined ? {} : { cpu }),
+        ...(memory === undefined ? {} : { memory }),
+        ...(io === undefined ? {} : { io }),
+      },
+    };
+  };
 }
 
 /** One meter and one machine decision per host. Every plugin receives the same cached hold reading. */
@@ -30,7 +51,13 @@ export function createMachineLoopMeter(options: Parameters<typeof createLoopMete
         spaceReading = new MachineSpaceReading(health.diskSpace, options.monoMs ?? options.nowMs);
         spaceReading.current();
       }
-      machine ??= armMachineLoadGuard(meter, health?.pressure, options.monoMs ?? options.nowMs, log, health?.disk);
+      machine ??= armMachineLoadGuard(
+        meter,
+        health?.pressure === undefined ? undefined : withStalls(health, health.pressure),
+        options.monoMs ?? options.nowMs,
+        log,
+        health?.disk,
+      );
       return {
         blockedMs: () => (health === undefined ? 0 : meter.blockedMs()),
         observe: observer => (health === undefined ? () => undefined : meter.observe(observer)),

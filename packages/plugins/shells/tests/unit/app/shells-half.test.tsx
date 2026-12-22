@@ -212,6 +212,16 @@ describe('adding a shell is two separate presses', () => {
   });
 });
 
+describe('the first read of the shells list', () => {
+  it('draws a panel loader while the list is out, and no top bar for it', async () => {
+    const waiting = { ...fakeClient({}), call: () => new Promise(() => undefined) } as unknown as Fake;
+    const view = await open(waiting);
+    expect(view.container.querySelector('[data-loading="panel"]')?.textContent).toContain('Loading shells');
+    expect(view.container.querySelector('[data-loading="background"]')).toBeNull();
+    await view.unmount();
+  });
+});
+
 describe('a failed read releases the top bar', () => {
   it('shows the error and holds no background load once the reads have failed', async () => {
     const view = await open(fakeClient({}));

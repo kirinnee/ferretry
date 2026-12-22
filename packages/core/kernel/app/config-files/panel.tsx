@@ -382,7 +382,7 @@ export function ConfigFilesSurface({
           </Button>
         </section>
       ) : null}
-      {load.status === 'loading' ? <Loading kind="bar" label="Reading this machine’s configuration files…" /> : null}
+      {load.status === 'loading' ? <Loading kind="panel" label="Reading this machine’s configuration files…" /> : null}
       {editing === null ? null : (
         <ConfigFileEditor
           key={editing}
