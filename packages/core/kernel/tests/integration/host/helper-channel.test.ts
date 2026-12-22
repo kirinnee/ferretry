@@ -101,8 +101,10 @@ interface RigOptions {
   sealed?: boolean;
   /** Make the run folder inside this folder (through TMPDIR), so a test can swap the folder it lives in. */
   under?: string;
-  /** The bound helper program (default: this runtime's own binary). */
+  /** The bound helper program (default: this runtime's own binary, always verifying). */
   helper?: BoundProgram;
+  /** The daemon's own uid as the channel is told it (default: the real one). */
+  uid?: number;
 }
 
 /** A run folder as the caller writes it, a channel over it and, unless told not to, the seal. */
@@ -123,7 +125,7 @@ async function rig(
   const calls: { reason: HelperRefusal; count: number }[] = [];
   const answered: string[] = [];
   const channel = await helperChannelPort({
-    uid,
+    uid: options.uid ?? uid,
     facts: options.reader ?? facts,
     ...(options.parentWaitMs === undefined ? {} : { parentWaitMs: options.parentWaitMs }),
     ...(options.connectionMs === undefined ? {} : { connectionMs: options.connectionMs }),
@@ -801,5 +803,74 @@ describe('macOS: the channel does not open', () => {
     expect(error?.message).toMatch(/Linux only for now/u);
     expect(error?.message).toMatch(/docker login/u);
     expect(existsSync(`${folder.path}/h.sock`)).toBe(false);
+  });
+});
+
+describe('protections that no other test held (each fails without its line in helper-channel.ts)', () => {
+  test('the bound program is re-read from its path at every judgement: a path that no longer verifies is refused as executable', async () => {
+    let still = true;
+    const r = await rig({ helper: { ...HELPER, verify: async () => still } });
+    // The channel opened and sealed while the path still named the bound program; the peer below IS the genuine file.
+    still = false;
+    expect(await dockerWith(r).got).toBe('');
+    expect(r.refused).toEqual(['executable']);
+    expect(r.answered).toEqual([]);
+  });
+
+  test('a peer of another uid than the daemon’s is refused as uid and gets nothing', async () => {
+    const r = await rig({ uid: uid + 1 });
+    expect(await dockerWith(r).got).toBe('');
+    expect(r.refused).toEqual(['uid']);
+    expect(r.answered).toEqual([]);
+  });
+
+  test('a channel closed at the last look refuses as closed and writes nothing, and the refusal is told', async () => {
+    let docker = -1;
+    let peerLooks = 0;
+    let reached: () => void = () => undefined;
+    let letGo: () => void = () => undefined;
+    const atThird = new Promise<void>(resolve => {
+      reached = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    // The third look at the helper (the one right before the write) is held until the channel has been closed.
+    const reader: ProcessFactsReader = {
+      read: async pid => {
+        const found = await facts.read(pid);
+        if (found !== undefined && found.parent === docker) {
+          peerLooks += 1;
+          if (peerLooks === 3) {
+            reached();
+            await gate;
+          }
+        }
+        return found;
+      },
+    };
+    const r = await rig({ reader });
+    const run = dockerWith(r);
+    docker = run.docker;
+    await atThird;
+    await r.channel.close();
+    letGo();
+    expect(await run.got).toBe('');
+    expect(r.answered).toEqual([SERVER]);
+    expect(r.refused).toEqual(['closed']);
+  });
+
+  test('the one total limit ends a connection near itself: a slow sender and an answer that never settles, 0.4 s each', async () => {
+    const slow = await rig({ connectionMs: 400 });
+    const slowStart = performance.now();
+    expect(await dockerWith(slow, { mode: 'slow' }).got).toBe('');
+    expect(performance.now() - slowStart).toBeLessThan(8000);
+    expect(slow.refused).toEqual(['timeout']);
+
+    const waiting = await rig({ connectionMs: 400 }, () => new Promise<never>(() => undefined));
+    const waitingStart = performance.now();
+    expect(await dockerWith(waiting).got).toBe('');
+    expect(performance.now() - waitingStart).toBeLessThan(8000);
+    expect(waiting.refused).toEqual(['timeout']);
   });
 });
