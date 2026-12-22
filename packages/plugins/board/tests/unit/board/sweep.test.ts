@@ -593,6 +593,19 @@ describe('the board sweep tick: a task reminder is one per task', () => {
     should(world.store.current.reminded).eql({ F5: 'lead' });
   });
 
+  it('should still send the new reminder when the old recipient’s could not be taken back, and say so', async () => {
+    // Arrange
+    const world = reminderWorld(board(leadTask, stale('F5', 'lead')), remindedTo({ F5: 'other' }), new Set(['F5']));
+
+    // Act
+    await world.sweep.tick();
+
+    // Assert
+    should(world.calls).eql(['send stale F5 -> lead']);
+    should(world.warnings).eql(['could not take back the reminder of &F5 from other: queue unreadable']);
+    should(world.store.current.reminded).eql({ F5: 'lead' });
+  });
+
   it('should not take a go-ahead back or record it as a reminder, and a board without a withdraw still ticks', async () => {
     // Arrange
     const child = view(childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] }), { blockedBy: [] });
