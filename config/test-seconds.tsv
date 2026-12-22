@@ -6827,7 +6827,7 @@ int	1.7	packages/plugins/browsers/tests/integration/proxy/probe.test.ts
 int	0.1	packages/plugins/browsers/tests/integration/proxy/sign-in-relay.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/stream/viewer-transport.test.ts
 int	0.0	packages/plugins/browsers/tests/integration/tools/staged-files.test.ts
-int	75.2	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
+int	19.7	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
 int	3.9	packages/plugins/browsers/tests/integration/worker/agent-browser-clear.test.ts
 int	32.3	packages/plugins/browsers/tests/integration/worker/agent-browser-dialog-chrome.test.ts
 int	25.7	packages/plugins/browsers/tests/integration/worker/agent-browser-input-refind.test.ts

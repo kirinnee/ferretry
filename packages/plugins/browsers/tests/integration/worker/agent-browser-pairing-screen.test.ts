@@ -185,8 +185,6 @@ beforeAll(async () => {
       windows: [() => pairing],
     }),
   });
-  // Closing a session's last page ends its Chrome. This blank page stays open, so every case opens its own page in ONE Chrome.
-  await browser.openPage('s1', 'keep');
 }, 60_000);
 
 afterAll(async () => {
