@@ -686,10 +686,10 @@ button.kt-fs-row:active {
 /* A phone keeps it modest, so the code is not squeezed. */
 @media (max-width: 767px) {
   .kt-fs-code {
-    --kt-code-pad-y: var(--gap-sm);
-    --kt-code-pad-start: var(--gap-sm);
+    --kt-code-pad-y: calc(var(--gap-sm) + 2px);
+    --kt-code-pad-start: calc(var(--gap-sm) + 2px);
     --kt-code-pad-end: var(--pad-cell-x);
-    --kt-code-num-gap: var(--gap-sm);
+    --kt-code-num-gap: calc(var(--gap-sm) + 2px);
   }
 }
 
