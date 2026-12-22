@@ -98,7 +98,7 @@ describe('edit replacers', () => {
   });
 });
 
-describe('ripgrep engine, with a fake ripgrep', () => {
+describe('the JavaScript fallback engine', () => {
   const signal = new AbortController().signal;
 
   test('the fallback walk of a folder that is not there finds nothing', async () => {

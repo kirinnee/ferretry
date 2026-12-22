@@ -17,13 +17,16 @@ const scratch = mkdtempSync(join(tmpdir(), 'fy-try-lifetime-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const contract = join(import.meta.dir, '../../../contract/pairing.ts');
 
+/** One entry per build: a path no earlier build used, so the module loaded below is always a fresh graph. */
+let builds = 0;
+
 /**
  * The lifetime and the words a build of the contract carries, from a real `Bun.build` with `define`. The built file is
- * loaded HERE, in a fresh module graph of its own (one path per build), not handed to a second `bun` process: a unit test
- * starts none, and the compile is what is under proof.
+ * loaded HERE, in a fresh module graph of its own, not handed to a second `bun` process: a unit test starts none, and the
+ * compile is what is under proof.
  */
 async function lifetimeOf(define: Record<string, string>) {
-  const entry = join(scratch, `entry-${Math.random().toString(36).slice(2)}.ts`);
+  const entry = join(scratch, `entry-${String(builds++)}.ts`);
   writeFileSync(
     entry,
     `import { PAIRING_CODE_LIFETIME_WORDS, pairingCodeTtlSeconds } from ${JSON.stringify(contract)};

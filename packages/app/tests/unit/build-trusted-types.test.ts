@@ -4,9 +4,7 @@
  * `build-contract.test.ts`; the plugins live in `scripts/trusted-types-plugins.ts` and are registered in `vite.config.ts`.
  */
 
-import { describe, expect, it, spyOn } from 'bun:test';
-import type { SpawnSyncReturns } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { describe, expect, it } from 'bun:test';
 import { dirname, join } from 'node:path';
 import {
   ENTITY_DECODER,
@@ -14,35 +12,14 @@ import {
   entityDecoderWithoutDom,
   leafletTrustedTypes,
 } from '../../scripts/trusted-types-plugins.ts';
+import { loadViteConfig } from '../support/vite-config.ts';
 
 /** Leaflet and the chart libraries are Conversation's dependencies, so they resolve from its folder. */
 const CONVERSATION = join(import.meta.dir, '../../../plugins/conversation');
 
-/** The one way the config calls `spawnSync`: a script, no arguments, and `encoding: 'utf8'`, so its streams are text. */
-type SpawnText = (command: string, options: { readonly encoding: 'utf8' }) => SpawnSyncReturns<string>;
-
-/**
- * `vite.config.ts`, loaded with the two build-stamp scripts it runs answered by the test. While it loads, the config asks
- * `scripts/ci/hosted-app-origin.sh` and `scripts/ci/build-time.sh` for the values it stamps into `define`; a unit test
- * starts no process, so `spawnSync` — the one way the config reaches them — answers here, for those two scripts only.
- * What the cases below read is the plugin list, which is the same whatever the stamps say.
- */
-async function loadConfig(): Promise<typeof import('../../vite.config.ts').default> {
-  const childProcess = createRequire(import.meta.url)('node:child_process') as { spawnSync: SpawnText };
-  const answered: SpawnSyncReturns<string> = { status: 0, signal: null, output: [], stdout: '', stderr: '', pid: 0 };
-  const stamp = spyOn(childProcess, 'spawnSync').mockImplementation(script => {
-    if (/build-time\.sh$/u.test(script)) return { ...answered, stdout: '1761260800\n' };
-    if (/hosted-app-origin\.sh$/u.test(script)) return { ...answered, stdout: 'https://app.example\n' };
-    throw new Error(`a unit test starts no process: ${script}`);
-  });
-  try {
-    return (await import('../../vite.config.ts')).default;
-  } finally {
-    stamp.mockRestore();
-  }
-}
-
-const viteConfig = await loadConfig();
+// The build config, loaded with the two stamp scripts it runs answered by the test (tests/support/vite-config.ts): a unit
+// test starts no process. What the cases below read is the plugin list, which is the same whatever the stamps say.
+const viteConfig = await loadViteConfig();
 
 it('registers both plugins in the bundle', () => {
   expect(viteConfig.plugins).toContain(leafletTrustedTypes);
