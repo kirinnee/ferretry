@@ -9,7 +9,6 @@ describe('the import kit public entry point', () => {
       'useScan',
       'useScanAhead',
       'InstalledDemo',
-      'PermissionDemo',
       'StepActions',
       'StepBody',
       'StepCommand',

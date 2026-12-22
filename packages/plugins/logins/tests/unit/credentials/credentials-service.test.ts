@@ -620,11 +620,14 @@ describe('FleetCredentialsService — the refresher’s renewal', () => {
     should(seen).eql(['renew claude-work']);
   });
 
-  it('should say unavailable for a login that does not exist or has nothing to renew, never throw', async () => {
+  it('should refuse absent, unowned and unavailable logins without renewing', async () => {
     const { service } = serviceOf();
     should(await service.renewAhead('nobody')).equal('unavailable');
-    should(await service.renewAhead('glm')).equal('unavailable');
-    should(await serviceOf({}, NO_PATHS).service.renewAhead('claude-work')).equal('unavailable');
+    should(await service.renewAhead('glm')).equal('not_owned');
+    const host = serviceOf();
+    should(await host.service.renewAhead('claude-you')).equal('not_owned');
+    should(host.seen).eql([]);
+    should(await serviceOf({}, NO_PATHS).service.renewAhead('claude-work')).equal('not_owned');
   });
 });
 

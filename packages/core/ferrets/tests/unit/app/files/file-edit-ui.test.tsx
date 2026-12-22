@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
 import { WithViewPlace } from '@ferretry/app/testing';
@@ -92,6 +93,41 @@ const keystroke = async (container: HTMLElement, text: string): Promise<void> =>
 const typeFirst = async (container: HTMLElement, text: string): Promise<void> => {
   await interact(() => viewOf(container).dispatch({ changes: { from: 0, insert: text } }));
   await settle();
+};
+
+/**
+ * The conflict view's pane at `width` px (the window stays 1 280 px wide: the pane beside a chat is not the window). happy-dom has no
+ * layout, so the merge host reports this width and the test fires the resize an observer would.
+ */
+const panePx = (width: number) => {
+  const rect = HTMLElement.prototype.getBoundingClientRect;
+  const observer = globalThis.ResizeObserver;
+  let size = width;
+  const watchers = new Set<(entries: ResizeObserverEntry[]) => void>();
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.classList.contains('kt-fs-merge') ? new DOMRect(0, 0, size, 400) : rect.call(this);
+  };
+  globalThis.ResizeObserver = class {
+    constructor(callback: ResizeObserverCallback) {
+      watchers.add(entries => callback(entries, this as unknown as ResizeObserver));
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  return {
+    resize: async (next: number): Promise<void> => {
+      size = next;
+      await interact(() => {
+        for (const watcher of watchers) watcher([{ contentRect: { width: next } } as ResizeObserverEntry]);
+      });
+      await settle();
+    },
+    restore: (): void => {
+      HTMLElement.prototype.getBoundingClientRect = rect;
+      globalThis.ResizeObserver = observer;
+    },
+  };
 };
 
 describe('the Edit button', () => {
@@ -376,13 +412,7 @@ describe('what the review found', () => {
   });
 
   it('draws the conflict as one column on a phone, with the same buttons and the same text kept', async () => {
-    const real = globalThis.matchMedia;
-    globalThis.matchMedia = ((query: string) => ({
-      matches: query.includes('max-width: 767px'),
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    })) as never;
+    const pane = panePx(360);
     fixture.save = input => {
       sent.push(input);
       return new DaemonCallError(409, 'changed', 'changed', { current: { content: 'ferret\n', version: V2 } });
@@ -400,7 +430,7 @@ describe('what the review found', () => {
       await interact(() => viewOf(mounted.container).dispatch({ changes: { from: 0, insert: 'x' } }));
       expect(draftsFor(view).get('a.ts')?.text).toBe('xmine\n');
     } finally {
-      globalThis.matchMedia = real;
+      pane.restore();
       await mounted.unmount();
     }
   });
@@ -410,13 +440,7 @@ describe('what the review found', () => {
     ['Use theirs', 'reject', 'ferret\n'],
   ] as const)('the phone merge button "%s"', (words, name, text) => {
     it('says so, is a thumb high, and leaves exactly that text', async () => {
-      const real = globalThis.matchMedia;
-      globalThis.matchMedia = ((query: string) => ({
-        matches: query.includes('max-width: 767px'),
-        media: query,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-      })) as never;
+      const pane = panePx(360);
       fixture.save = input => {
         sent.push(input);
         return new DaemonCallError(409, 'changed', 'changed', { current: { content: 'ferret\n', version: V2 } });
@@ -437,7 +461,169 @@ describe('what the review found', () => {
         await settle();
         expect(draftsFor(view).get('a.ts')?.text).toBe(text);
       } finally {
-        globalThis.matchMedia = real;
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+  });
+
+  describe('the layout follows the pane, not the window (1 280 px wide here)', () => {
+    const toConflict = async (view: ReturnType<typeof scope>): Promise<Mounted> => {
+      fixture.save = input => {
+        sent.push(input);
+        return new DaemonCallError(409, 'changed', 'changed', { current: { content: 'ferret\n', version: V2 } });
+      };
+      const mounted = await openA(view);
+      await press(mounted.container, '[data-fs-edit]');
+      await keystroke(mounted.container, 'mine\n');
+      await press(mounted.container, '[data-fs-save]');
+      return mounted;
+    };
+
+    it.each([
+      [380, 'one column', 0],
+      [639, 'one column', 0],
+      [640, 'two columns', 2],
+      [1_000, 'two columns', 2],
+    ])('a pane %i px wide draws %s', async (width, _words, columns) => {
+      const pane = panePx(width);
+      const mounted = await toConflict(scope());
+      try {
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(columns);
+        expect(mounted.container.querySelector('[data-phone]') !== null).toBe(columns === 0);
+      } finally {
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+
+    it('follows a resize (Expand, then back) and keeps the typed text and the choices made', async () => {
+      const pane = panePx(380);
+      const view = scope();
+      const mounted = await toConflict(view);
+      try {
+        await press(mounted.container, '[data-conflict-merge]');
+        await interact(() => viewOf(mounted.container).dispatch({ changes: { from: 0, insert: 'typed ' } }));
+        await interact(() =>
+          must(
+            mounted.container.querySelector<HTMLButtonElement>('.cm-chunkButtons button[name="reject"]'),
+            'Use theirs',
+          ).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })),
+        );
+        await settle();
+        const chosen = draftsFor(view).get('a.ts')?.text;
+        expect(chosen).toBe('ferret\n');
+        await interact(() => viewOf(mounted.container).dispatch({ changes: { from: 0, insert: 'more ' } }));
+        expect(draftsFor(view).get('a.ts')?.text).toBe('more ferret\n');
+
+        await pane.resize(1_000);
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(2);
+        expect(draftsFor(view).get('a.ts')?.text).toBe('more ferret\n');
+        expect(mounted.container.querySelector('.cm-mergeViewEditor .cm-content')?.textContent).toContain(
+          'more ferret',
+        );
+
+        await pane.resize(380);
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(0);
+        expect(mounted.container.querySelector('.cm-content')?.textContent).toContain('more ferret');
+        expect(draftsFor(view).get('a.ts')?.text).toBe('more ferret\n');
+      } finally {
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+
+    it('keeps undo across a resize, so a wrong "Use theirs" can still be taken back, and the keyboard stays in the text', async () => {
+      const pane = panePx(380);
+      const view = scope();
+      const mounted = await toConflict(view);
+      try {
+        await press(mounted.container, '[data-conflict-merge]');
+        await interact(() =>
+          must(
+            mounted.container.querySelector<HTMLButtonElement>('.cm-chunkButtons button[name="reject"]'),
+            'Use theirs',
+          ).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })),
+        );
+        await settle();
+        expect(draftsFor(view).get('a.ts')?.text).toBe('ferret\n');
+        await interact(() => viewOf(mounted.container).focus());
+
+        await pane.resize(1_000);
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(2);
+        expect(mounted.container.querySelector('.cm-mergeViewEditor .cm-content')).toBe(document.activeElement);
+        await interact(() => undo(viewOf(mounted.container)));
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mine\n');
+
+        await pane.resize(380);
+        await interact(() => viewOf(mounted.container).dispatch({ changes: { from: 0, insert: 'x' } }));
+        await pane.resize(1_000);
+        await interact(() => undo(viewOf(mounted.container)));
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mine\n');
+      } finally {
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+
+    it('puts the cursor back where it was when the view is rebuilt, so what is typed next lands in the same place', async () => {
+      const pane = panePx(380);
+      const view = scope();
+      const mounted = await toConflict(view);
+      try {
+        await press(mounted.container, '[data-conflict-merge]');
+        await interact(() => {
+          const own = viewOf(mounted.container);
+          own.dispatch({ selection: { anchor: 4 } });
+          own.focus();
+        });
+        await pane.resize(1_000);
+        await interact(() => {
+          const own = viewOf(mounted.container);
+          own.dispatch(own.state.replaceSelection('Z'));
+        });
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mineZ\n');
+        await pane.resize(380);
+        await interact(() => {
+          const own = viewOf(mounted.container);
+          own.dispatch(own.state.replaceSelection('Y'));
+        });
+        expect(draftsFor(view).get('a.ts')?.text).toBe('mineZY\n');
+      } finally {
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+
+    it('does not flip back and forth around the line (a scrollbar appearing is a few pixels)', async () => {
+      const pane = panePx(700);
+      const mounted = await toConflict(scope());
+      try {
+        await pane.resize(630);
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(0);
+        await pane.resize(650);
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(0);
+        await pane.resize(660);
+        expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(2);
+      } finally {
+        pane.restore();
+        await mounted.unmount();
+      }
+    });
+
+    it('names the two-column arrow for what it does: Use theirs', async () => {
+      const pane = panePx(1_000);
+      const mounted = await toConflict(scope());
+      try {
+        await press(mounted.container, '[data-conflict-merge]');
+        const arrows = [...mounted.container.querySelectorAll<HTMLElement>('.cm-merge-revert button')];
+        expect(arrows.length).toBeGreaterThan(0);
+        for (const arrow of arrows) {
+          expect(arrow.getAttribute('aria-label')).toBe('Use theirs');
+          expect(arrow.getAttribute('title')).toBe('Use theirs');
+        }
+      } finally {
+        pane.restore();
         await mounted.unmount();
       }
     });

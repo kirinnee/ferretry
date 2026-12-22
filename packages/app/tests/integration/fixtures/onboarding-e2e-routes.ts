@@ -186,6 +186,14 @@ const githubRoutes = (fake: FakeDaemon): Record<string, Handler> => {
   };
 };
 
+/** What each config file now says after a PUT, per fake machine (the daemon answers a read with what the last write left). */
+const texts = new WeakMap<FakeDaemon, Map<string, string>>();
+const written = (fake: FakeDaemon): Map<string, string> => {
+  const now = texts.get(fake) ?? new Map<string, string>();
+  texts.set(fake, now);
+  return now;
+};
+
 export const extraRoutes = (fake: FakeDaemon) => {
   const table = importRoutes();
   const answer = matcher({
@@ -202,16 +210,21 @@ export const extraRoutes = (fake: FakeDaemon) => {
     'GET /v1/shells/nix': { present: true, version: '2.24.0', path: '/nix/var/nix/profiles/default/bin/nix' },
     'GET /v1/config/file': (request: TransportRequest) => ({
       path: String(request.query?.path ?? 'harness-claude-code.yaml'),
-      text: String(request.query?.path ?? '').includes('warden')
-        ? ''
-        : String(request.query?.path ?? '').includes('host')
+      // What a PUT wrote is what the next read says, as the daemon does (the Permissions page reads again after every save).
+      text:
+        written(fake).get(String(request.query?.path ?? '')) ??
+        (String(request.query?.path ?? '').includes('warden')
           ? ''
-          : 'binary: /fake/bin/claude\npermissionMode: skip\n',
+          : String(request.query?.path ?? '').includes('host')
+            ? ''
+            : 'binary: /fake/bin/claude\npermissionMode: skip\n'),
       etag: 'e1',
       exists: !/warden|host/u.test(String(request.query?.path ?? '')),
     }),
     'PUT /v1/config/file': (request: TransportRequest) => {
       fake.writes.push({ route: 'PUT /v1/config/file', body: request.body });
+      const sent = request.body as { path?: string; text?: string } | undefined;
+      if (sent?.path !== undefined && sent.text !== undefined) written(fake).set(sent.path, sent.text);
       return {
         path: (request.body as { path?: string } | undefined)?.path ?? 'file.yaml',
         etag: 'e2',

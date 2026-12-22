@@ -700,3 +700,66 @@ describe('the unlock a card runs after "Passkey added" (S-11)', () => {
     expect(await currentInlineUnlock()?.needed(connection)).toBe(true);
   });
 });
+
+describe('the second passkey prompt of a machine copy keeps the copy panel’s promise', () => {
+  const SOURCE = 'fy_daemon_ugA_1THY953Ix0HUK3vboYhWTP3kEydUdRzKhtApzJs';
+  const OTHER = 'fy_daemon_PGtnqHUA66rIyomwG4Ua75f6WJlQB6zkAgVMBoVlEaI';
+  const subject = `imp_${'e'.repeat(64)}`;
+  const refusal = (from: string) => ({
+    status: 403,
+    body: {
+      error: 'Confirm with a passkey.',
+      code: 'grant_step_up_required',
+      demand: {
+        capability: 'secrets',
+        axis: 'configure',
+        act: 'import-accounts',
+        subject,
+        summary: `Save 1 account copied from ${from}, without 2FA codes`,
+      },
+    },
+  });
+  const sheetFor = async (daemons: readonly PairedDaemon[], from: string): Promise<string> => {
+    const { provision } = harness(daemons);
+    const view = await mount(<provision.Prompts />);
+    try {
+      const need = passkeyNeed(refusal(from));
+      if (need === undefined) throw new Error('Expected a passkey need');
+      await interact(() => void provision.handler.confirm(STUDIO, need, 'explicit'));
+      await settle();
+      return must(dialogs(view.container)[0], 'the prompt').textContent ?? '';
+    } finally {
+      await view.unmount();
+    }
+  };
+
+  it('draws the id the copy panel tells the person to compare, through the shell’s own wiring', async () => {
+    // The copy panel (vault, copy-words.ts PROMPT_SHOWS_THIS) tells the person, at press 2:
+    //   "The passkey prompt on studio shows this fingerprint for this machine: <id of the machine the copy is from>"
+    // and the vault test copy-panel-review2.test.tsx pins that exact sentence on the panel's side. This is its other side:
+    // the id the panel names is in the line this sheet draws. (Access may not import the vault's app half, so the sentence is
+    // kept here as a literal.)
+    const promise = `The passkey prompt on studio shows this fingerprint for this machine: ${SOURCE}`;
+    const sheet = await sheetFor([paired(SOURCE, 'Alpha', 'https://alpha.example'), STUDIO], SOURCE);
+    // The id the panel names is in the line the sheet draws.
+    expect(sheet).toContain(promise.split(': ').pop() ?? 'no id');
+    expect(sheet).toContain(`copied from Alpha (${SOURCE})`);
+  });
+
+  it('keeps the id alone for a machine this device does not list', async () => {
+    const sheet = await sheetFor([STUDIO], SOURCE);
+    expect(sheet).toContain(`copied from ${SOURCE},`);
+  });
+
+  it('a name that holds another machine’s id does not hide the real id', async () => {
+    const sheet = await sheetFor(
+      [
+        paired(SOURCE, `Nasty ${OTHER}`, 'https://alpha.example'),
+        paired(OTHER, 'Beta', 'https://beta.example'),
+        STUDIO,
+      ],
+      SOURCE,
+    );
+    expect(sheet).toContain(`copied from Nasty ${OTHER} (${SOURCE})`);
+  });
+});

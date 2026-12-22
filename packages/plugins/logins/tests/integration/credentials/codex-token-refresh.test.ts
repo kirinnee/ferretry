@@ -143,3 +143,89 @@ describe('the Codex renewal path', () => {
     should(argv[at + 1]).equal('cli_auth_credentials_store="file"');
   });
 });
+
+describe('refresh cancellation owns the child lifetime', () => {
+  it('never spawns after cancellation', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let started = false;
+    const spawn = {
+      start: () => {
+        started = true;
+        throw new Error('unexpected spawn');
+      },
+    };
+    const result = await codexTokenRefresh(spawn as never, clock).refresh(target, never, controller.signal);
+    should(result.outcome).equal('error');
+    should(started).be.false();
+  });
+
+  it('aborts a real child even when the credential poll never answers', async () => {
+    const path = await codexOnPath('exec cat >/dev/null');
+    const controller = new AbortController();
+    const real = bunSpawn({ PATH: path });
+    let exited = false;
+    const spawn = {
+      ...real,
+      start: (...args: Parameters<typeof real.start>) => {
+        const child = real.start(...args);
+        void child.exited.then(() => {
+          exited = true;
+        });
+        return child;
+      },
+    };
+    const work = codexTokenRefresh(spawn, clock).refresh(target, () => new Promise(() => undefined), controller.signal);
+    controller.abort();
+    should((await work).outcome).equal('ran');
+    should(exited).be.true();
+  });
+
+  it('the child deadline ends a real child despite a credential poll that never answers', async () => {
+    const path = await codexOnPath('exec cat >/dev/null');
+    const quick = {
+      ...clock,
+      after: (_delay: unknown, fn: () => void) => {
+        const timer = setTimeout(fn, 50);
+        return () => clearTimeout(timer);
+      },
+    };
+    const result = await codexTokenRefresh(bunSpawn({ PATH: path }), quick as never).refresh(
+      target,
+      () => new Promise(() => undefined),
+    );
+    should(result.outcome).equal('ran');
+  });
+});
+
+describe('refresh child failures still await exit', () => {
+  for (const failure of ['write', 'kill'] as const)
+    it(`waits for a real child after ${failure} throws`, async () => {
+      const path = await codexOnPath('exec cat >/dev/null');
+      const real = bunSpawn({ PATH: path });
+      let exited = false;
+      const spawn = {
+        ...real,
+        start: (...args: Parameters<typeof real.start>) => {
+          const child = real.start(...args);
+          void child.exited.then(() => {
+            exited = true;
+          });
+          return {
+            ...child,
+            write: (chunk: string | Uint8Array) => {
+              if (failure === 'write') throw new Error('write');
+              child.write(chunk);
+            },
+            kill: (signal?: string) => {
+              child.kill(signal);
+              if (failure === 'kill') throw new Error('kill');
+            },
+          };
+        },
+      };
+      const result = await codexTokenRefresh(spawn, clock).refresh(target, async () => true);
+      should(result.outcome).equal(failure === 'write' ? 'error' : 'ran');
+      should(exited).be.true();
+    });
+});

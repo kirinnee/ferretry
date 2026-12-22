@@ -39,7 +39,7 @@ nothing and is not an entry.
 
 **Measured** (Claude Code 2.1.327, codex-cli 0.170.0, a scratch config home, a placeholder key and a local fake model server; the
 proofs are `packages/plugins/mcp/tests/integration/repo-files-real.test.ts` and
-`packages/plugins/claude-code/tests/unit/harness/project-pin-real.test.ts`, which launch the real harnesses):
+`packages/plugins/claude-code/tests/integration/project-pin-real.test.ts`, which launch the real harnesses):
 
 - _Claude, what a repository can do._ A project hook and a project `env` run with no approval at all. Hooks of every settings source
   **concatenate**: a `--settings` overlay cannot remove a project hook. `disableAllHooks` also turns off the ferret's own signal and

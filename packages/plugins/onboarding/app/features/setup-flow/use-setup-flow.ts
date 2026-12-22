@@ -59,6 +59,9 @@ import {
   END,
   isAnsweredBefore,
   isOffer,
+  doneNoLongerHeld,
+  mayRecord,
+  mergedMemory,
   markNotNeeded,
   passedOver,
   passesOffer,
@@ -392,14 +395,11 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     [sendDaemon, target],
   );
 
-  /**
-   * Writes one answer unless it would repeat what was already written. A later answer may be replaced by a final one
-   * (Later → Back → Next records done); a final answer (done, found, skipped) stands, and a repeat of any answer writes nothing.
-   */
+  /** Writes one answer unless mayRecord says no (a repeat; a final answer stands, a later one may be replaced). */
   const answer = useCallback(
     (step: FlowStep, how: HowAnswered): void => {
       const before = answeredNow.current.get(step.key);
-      if (before === how || (before !== undefined && before !== 'later')) return;
+      if (!mayRecord(step.key, before, how)) return;
       answeredNow.current.set(step.key, how);
       record(step, how);
     },
@@ -456,9 +456,14 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     [current, pages, answered, done],
   );
   const back = useCallback(
-    (key: string, visit: number): void =>
-      setRun(state => (state.at === key && state.visit === visit ? retreat(state) : state)),
-    [],
+    (key: string, visit: number): void => {
+      const here = pages.find(candidate => candidate.key === key);
+      const held = memory.current.get(here?.plugin ?? '')?.permissionAnswer;
+      if (here !== undefined && current(key, visit) && doneNoLongerHeld(key, answeredNow.current.get(key), held))
+        answer(here, 'later');
+      setRun(state => (state.at === key && state.visit === visit ? retreat(state) : state));
+    },
+    [answer, current, pages],
   );
   const retryStep = useCallback(
     (key: string): void => {
@@ -558,7 +563,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     memoryOf: plugin => memory.current.get(plugin) ?? {},
     remember: (plugin, patch) => {
       const before = memory.current.get(plugin) ?? {};
-      memory.current.set(plugin, { ...before, ...patch });
+      memory.current.set(plugin, mergedMemory(before, patch));
       // An answer that CHANGED may change what its plugin's other pages need, so they are asked again.
       if (Object.entries(patch).some(([key, value]) => before[key] !== value)) {
         setRun(state => clearNotNeeded(state, pages, plugin));

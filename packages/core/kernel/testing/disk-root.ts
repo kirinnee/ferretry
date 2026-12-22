@@ -129,3 +129,32 @@ export async function diskFolders(parent: string): Promise<(folder: string) => R
   );
   return folder => port.root('harness-home', { subfolder: folder });
 }
+
+/**
+ * A REAL `scratch` root (the kernel's own narrow, fenced implementation) over `<parent>/claude-scratch`, made `0700` as Claude
+ * Code makes `/tmp/claude-<uid>`: the handle Ferrets holds, and the base it reaches. `daemonUid` is the uid the root compares
+ * the folders' owners with (absent: this process's own); `plugin` is who asks (`ferrets` alone may hold it).
+ */
+export async function diskScratchRoot(
+  parent: string,
+  options: { readonly daemonUid?: number; readonly plugin?: string; readonly declared?: boolean } = {},
+): Promise<{ readonly root: RootHandle; readonly base: string }> {
+  const base = `${parent}/claude-scratch`;
+  await mkdir(base, { recursive: true, mode: 0o700 });
+  await mkdir(`${parent}/home/state`, { recursive: true });
+  let counter = 0;
+  const port = rootsPortFor(
+    nodeFs(() => 'x'),
+    { home: `${parent}/home`, plugin: options.plugin ?? 'ferrets', worktrees: `${parent}/worktrees`, scratch: base },
+    options.declared === false ? [] : ['scratch'],
+    () => undefined,
+    {
+      random: () => {
+        counter += 1;
+        return `t${String(counter)}`;
+      },
+      ...(options.daemonUid === undefined ? {} : { daemonUid: options.daemonUid }),
+    },
+  );
+  return { root: port.root('scratch'), base };
+}

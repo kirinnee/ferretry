@@ -1,6 +1,7 @@
 import {
   LoginsRequestReminders,
   LoginsToolRenewals,
+  RenewNowAnswerSchema,
   type HarnessLoginFlow,
   type LoginId,
 } from '../../contract/index.ts';
@@ -72,12 +73,19 @@ export default {
     f.late.health = registerHealth(f.daemon, {
       catalog: built(f.late.catalog, 'logins catalog'),
       status: built(f.late.status, 'status service'),
-      renew: id => credentials.renewAhead(id),
+      renew: (id, signal, canStart) => credentials.renewAhead(id, signal, canStart),
       forgetLists: () => credentials.forgetKeptLists(),
       store: new StateLoginHealth(f.kernel.state),
       // After the agent logins, in the same pass and in this order: the installed tools, then asking ahead. MCP servers join later.
       groups: [tools, askAhead],
     });
-    return undefined;
+    const registered = f.late.health;
+    return {
+      port: {
+        // The answer is parsed on the way out: a closed word and a closed reason, nothing else can leave this door.
+        renewNow: async (id, options) =>
+          RenewNowAnswerSchema.parse(await registered.health.renewNow(String(id), String(options.reporter))),
+      },
+    };
   },
 } satisfies LoginsFeature;

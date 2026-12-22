@@ -1395,6 +1395,41 @@ describe('ClaudeHarness', () => {
     expect(JSON.stringify(tail)).not.toContain('SECRET');
   });
 
+  test('the scratch folder is what the assigned conversation own transcript names, from its start or its end', async () => {
+    const { harness, writeHome } = build();
+    expect(await harness.scratchFolder(FERRET)).toBeUndefined();
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    // No transcript yet, then one that names nothing.
+    expect(await harness.scratchFolder(FERRET)).toBeUndefined();
+    const line = (folder: string, extra: object = {}) =>
+      JSON.stringify({
+        type: 'attachment',
+        attachment: { type: 'environment', snapshot: { scratchpadDirectory: folder } },
+        ...extra,
+      });
+    await writeHome(
+      'projects/-work/conv-1.jsonl',
+      `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: T, message: { content: 'hi' } })}\n`,
+    );
+    expect(await harness.scratchFolder(FERRET)).toBeUndefined();
+    // Stated at the start of a long conversation (beyond the tail window): found from the head.
+    const filler = JSON.stringify({ type: 'user', uuid: 'u2', timestamp: T, message: { content: 'x'.repeat(1024) } });
+    await writeHome(
+      'projects/-work/conv-1.jsonl',
+      `${line('/tmp/claude-1000/s/111111111111/scratchpad')}\n${Array.from({ length: 700 }, () => filler).join('\n')}\n`,
+    );
+    expect(await harness.scratchFolder(FERRET)).toEqual({
+      conversation: 'conv-1',
+      path: '/tmp/claude-1000/s/111111111111/scratchpad',
+    });
+    // Stated again later (and a copied parent line ignored): the newest statement wins.
+    await writeHome(
+      'projects/-work/conv-1.jsonl',
+      `${line('/tmp/claude-1000/s/111111111111/scratchpad')}\n${line('/tmp/claude-1000/s/999999999999/scratchpad', { forkedFrom: {} })}\n${line('/tmp/claude-1000/s/222222222222/scratchpad')}\n`,
+    );
+    expect((await harness.scratchFolder(FERRET))?.path).toBe('/tmp/claude-1000/s/222222222222/scratchpad');
+  });
+
   test('the tail follows a transcript that is appended to in place, and starts over for a cut or a swapped file', async () => {
     const { harness, writeHome } = build();
     await harness.start(spec(), runner({}), { names: [] } as never);

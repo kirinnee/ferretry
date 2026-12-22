@@ -308,6 +308,7 @@ function unwrap<TSnapshot>(result: WorkerSnapshotResult<TSnapshot>): TSnapshot {
  */
 export class BrowserWorkerClient implements BrowserAutomation {
   private readonly closedListeners = new Set<(pageId: string) => void>();
+  private readonly changedListeners = new Set<(pageId: string) => void>();
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly ready = deferred<void>();
@@ -349,6 +350,11 @@ export class BrowserWorkerClient implements BrowserAutomation {
 
   onPageClosed(listener: (pageId: string) => void): void {
     this.closedListeners.add(listener);
+  }
+
+  /** Told when a page's title, address or icon may have moved (a wake-up: the answer is a list read). */
+  onPageChanged(listener: (pageId: string) => void): void {
+    this.changedListeners.add(listener);
   }
 
   /** Spawns the worker and waits for its ready record, killing it if that never arrives. */
@@ -803,6 +809,15 @@ export class BrowserWorkerClient implements BrowserAutomation {
             listener(event.pageId);
           } catch {
             // A failing close watcher must not stop stdout: other closes and pending acts still need their answers.
+          }
+        }
+        return;
+      case 'page-changed':
+        for (const listener of this.changedListeners) {
+          try {
+            listener(event.pageId);
+          } catch {
+            // A failing watcher must not stop stdout.
           }
         }
         return;

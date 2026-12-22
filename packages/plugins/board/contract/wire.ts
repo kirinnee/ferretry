@@ -1138,6 +1138,8 @@ export const SweepFileSchema = z.strictObject({
   sweptAt: InstantSchema.nullable(),
   nudged: z.record(z.string(), InstantSchema),
   seen: z.record(z.string(), z.looseObject({ blockedBy: z.array(z.string()) })),
+  /** The ferret each open task's last stale reminder was queued to: where the sweep takes it back from. Absent = none. */
+  reminded: z.record(z.string(), z.string()).optional(),
 });
 export type SweepFile = z.infer<typeof SweepFileSchema>;
 

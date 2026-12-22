@@ -52,6 +52,8 @@ every located problem said, and `fy config confirm <file>` names the etag it rev
 
 `fy config confirm <file>` SHOWS what waits (the sentences name only what LOOSENS, so it says that ALL of the file goes into effect and where to read it: `fy config show <file>`; a removed file is said as that), asks `[y/N]` (No is the default) and confirms exactly what it showed: after the answer it reads the waiting change AGAIN and confirms only if the etag, the sentences and the key paths are the ones shown (every held removal has the same etag, `absent`). With no terminal it refuses, unless `--etag <full etag>` is the one waiting now (a shortened or old etag is refused; a removal has no etag of its own and is confirmed at a terminal or in Settings › Files); there is no `--yes`. **Declared GAP:** a change can still arrive between that second read and the confirm (a real etag for removals is a daemon change). `fy config confirm` with no file lists what waits, each with its full etag.
 
+`fy config show <file>` prints the file's text as the daemon holds it. When **stdout is a terminal** (stdout alone decides, not stdin; a terminal that does not say which of the two is a terminal is taken as one when it says it is a terminal at all) every control character in it (ESC, a bell, DEL, the C1 range, line and paragraph separators, invisible direction marks) is shown as a visible escape such as `\x1b`, and line breaks and tabs stay, so a comment cannot move the cursor or paint over the lines above it. A lone carriage return (one with no line feed after it) is shown too, because it can overwrite a line; a `\r\n` pair stays. Piped or redirected, the bytes are exactly what the daemon sent, so `fy config show f.yaml > f.yaml.bak` and a script that reads it are unchanged. `--json` at a terminal is the same value with the characters JSON does not escape itself (DEL, the C1 range, line and paragraph separators, direction marks) written as `\uXXXX`; piped it is untouched. `fy mcp show` and `fy harness <harness> settings|hooks show` print file text the same way. **So `fy config show f.yaml | cat` still prints the control characters raw**: `cat` is the one that reaches the terminal, and `fy` cannot see that; use `fy config show f.yaml` at the terminal, or `| cat -v`.
+
 One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
 `fy harness claude-code|codex settings|hooks ls|show|add|edit|rm <name>`. An item is a file, so an `add` or `edit`
 writes against the etag it read (`--file <path>`, or `--command`, `--arg`, `--url`, `--env` for an MCP server, which
@@ -221,7 +223,7 @@ that is not there). Three rules, in order:
    - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions shows the WAITING state without a word that it is waiting.
-   - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
+   - **Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`): GAP.** A waiting Voice change can be confirmed only in Settings › Files or with `fy config confirm`; the Voice forms have no confirm of their own. The reply voice and the clean-up form say what waits (the shared words, and "Your change waits with it" when something else already waited), read the file's `pending` state also after a reload and on a `kernel.config-changed` frame, and judge a save by the PUT alone; the Speech model form shows what the machine RUNS (the engine answer), says "Your change waits with it" after a held pick, and reads the engine again on the frame; its held line goes only when voice.yaml was READ and no longer waits (its own save's frame, which can come before the save's answer, never wipes it, and no other error is cleared). What a Voice form shows while the file waits is what is SAVED, not what is in effect, and the page says so; the daemon's ElevenLabs status does not yet carry the provider that is in effect.
 
    The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only
    the changed keys, or lines, beside a held edit.
@@ -835,6 +837,8 @@ seven-day trash, and delete trash older than seven days. Core is handed the Ward
 it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
 off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
 (or a provider missing) trash that already exists is simply kept, never purged.
+The same switch also turns on the hourly scratch cleanup for Claude Code's `/tmp/claude-<uid>` folders
+([docs/scratch-cleanup.md](scratch-cleanup.md)); it has no Tidy, Projects or Pulls dependency.
 
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses

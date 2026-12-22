@@ -1,7 +1,12 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import type { FerretId, StatePort } from '@ferretry/kernel/contract';
 import { ChildLedger, type ProcessGroups } from '../../daemon/adapters/children.ts';
-import { hostProcessGroups, parseProcStat, parsePs } from '../../daemon/adapters/process-groups.ts';
+import { parseProcStat, parsePs } from '../../daemon/adapters/process-groups.ts';
+
+/**
+ * The two parsers and the ledger over a stub process table. The host's groups over REAL processes are the integration file
+ * of this name (a unit test starts none).
+ */
 
 /** `/proc/<pid>/stat` after the command: state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice threads itrealvalue starttime. */
 const STAT = (command: string, group: number, ticks: number): string =>
@@ -17,47 +22,6 @@ describe('reading a process start mark', () => {
   test('ps: the group and the start text', () => {
     expect(parsePs('  4242 Fri Dec  2 03:22:41 2026\n')).toEqual({ group: 4242, started: 'Fri Dec  2 03:22:41 2026' });
     expect(parsePs('')).toBeUndefined();
-  });
-});
-
-describe('the host process groups (real processes)', () => {
-  const started: ReturnType<typeof Bun.spawn>[] = [];
-  afterEach(() => {
-    for (const child of started.splice(0)) {
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        child.kill();
-      }
-    }
-  });
-  const groups = hostProcessGroups();
-  const lead = () => {
-    const child = Bun.spawn(['sleep', '60'], { detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
-    started.push(child);
-    return child;
-  };
-
-  test('a group leader has a stable start mark; a process that leads no group, or is not there, has none', async () => {
-    const leader = lead();
-    const mark = await groups.startOf(leader.pid);
-    expect(mark).toMatch(/^(linux|darwin):/u);
-    expect(await groups.startOf(leader.pid)).toBe(mark);
-    // Not a group leader: a plain child of this test shares the test runner\'s group.
-    const follower = Bun.spawn(['sleep', '60'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
-    started.push(follower);
-    expect(await groups.startOf(follower.pid)).toBeUndefined();
-    expect(await groups.startOf(2 ** 22 - 3)).toBeUndefined();
-    expect(await groups.startOf(1)).toBeUndefined();
-    expect(await groups.startOf(-5)).toBeUndefined();
-  });
-
-  test('killGroup ends the group a leader leads, and answers false when nothing is there', async () => {
-    const leader = lead();
-    expect(await groups.killGroup(leader.pid)).toBe(true);
-    await leader.exited;
-    expect(await groups.killGroup(2 ** 22 - 3)).toBe(false);
-    expect(await groups.killGroup(1)).toBe(false);
   });
 });
 

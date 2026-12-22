@@ -841,3 +841,19 @@ describe('handles that move, multiply and never end', () => {
     }
   });
 });
+
+describe('a background command whose end report was queued', () => {
+  test('is drawn as long as the report says (3 s), not as far as the record it was written beside (596 s); the main lane is the same', () => {
+    const events = new Scenario()
+      .person(0)
+      .call(1, 'b1', 'Bash', { command: 'build' })
+      .result(2, 'b1', { background: 'task1' })
+      .person(596)
+      // queued while the harness was busy: it carries the end's own time (4 s) and is written after a much later record
+      .person(4, 'harness', { ended: { task: 'task1', failed: false, queued: true } }).events;
+    const state = finish(fold(events));
+    expect(state.closedBeside.map(row => [row.from - T0, row.to - T0, row.endKnown])).toEqual([[1_000, 4_000, true]]);
+    expect(shape(state)).toEqual(['model 0-1', 'build 1-2', 'idle* 2-596']);
+    expect(totalMs(state)).toBe(wallOf(state));
+  });
+});
