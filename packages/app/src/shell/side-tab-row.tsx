@@ -339,17 +339,15 @@ export function SideTabRow({
                 edges[side] ? (
                   <div
                     key={side}
-                    className={`pointer-events-none absolute inset-y-0 flex items-center ${side === 'start' ? 'left-0 justify-start bg-gradient-to-r' : 'right-0 justify-end bg-gradient-to-l'} from-surface via-surface/80 to-transparent pr-3`}
+                    className={`pointer-events-none absolute inset-y-0 flex items-stretch ${side === 'start' ? 'left-0' : 'right-0 flex-row-reverse'}`}
                     data-tab-fade={side}
                   >
-                    {touchAffected ? (
-                      <span className="w-[var(--target-min)]" />
-                    ) : (
+                    {touchAffected ? null : (
                       <button
                         type="button"
                         tabIndex={-1}
                         aria-hidden="true"
-                        className="kt-tab pointer-events-auto w-[var(--target-min)] shrink-0 justify-center !px-0"
+                        className="kt-tab pointer-events-auto w-[var(--target-min)] shrink-0 justify-center !rounded-none bg-surface !px-0"
                         data-tab-scroll={side}
                         onMouseDown={event => event.preventDefault()}
                         onClick={() => scrollBy(side === 'start' ? -1 : 1)}
@@ -361,6 +359,9 @@ export function SideTabRow({
                         )}
                       </button>
                     )}
+                    <span
+                      className={`${touchAffected ? 'w-8' : 'w-3'} ${side === 'start' ? 'bg-gradient-to-r' : 'bg-gradient-to-l'} from-surface to-transparent`}
+                    />
                   </div>
                 ) : null,
               )}

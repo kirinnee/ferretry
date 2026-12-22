@@ -17,7 +17,7 @@ export function closeTargets(tabs: readonly PhoneTab[], key: string, scope: Clos
 }
 
 /** A tab is worth a question when a ferret or a job is using it, or it is working or waiting on the person; an ended one never is. */
-export const needsQuestion = (tab: PhoneTab): boolean => {
+const needsQuestion = (tab: PhoneTab): boolean => {
   if (tab.state === 'ended') return false;
   const status = statusOf(tab);
   return tab.inUse === true || status === 'working' || status === 'needs-you';
