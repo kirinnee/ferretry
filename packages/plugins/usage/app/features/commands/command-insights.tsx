@@ -32,7 +32,7 @@ export function CommandInsightsView({ machines }: { readonly machines: readonly 
   const counted = ready.reduce((sum, insights) => sum + insights.sessions.counted, 0);
   const notCounted = ready.reduce((sum, insights) => sum + insights.sessions.notCounted, 0);
   return (
-    <div data-command-insights="">
+    <div className="cmd-ins" data-command-insights="">
       {waiting.length === 0 ? null : (
         <p className="cmd-cap" role="status">
           {ready.length === 0 ? 'Reading' : 'Still waiting for'} {waiting.map(machine => machine.name).join(', ')}…

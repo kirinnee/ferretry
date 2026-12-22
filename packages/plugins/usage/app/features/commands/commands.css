@@ -128,3 +128,7 @@
     white-space: normal;
   }
 }
+/* The Insights view sits outside the Context page's own type size: its notes read at the table's size. */
+.cmd-ins {
+  font-size: var(--text-sm);
+}
