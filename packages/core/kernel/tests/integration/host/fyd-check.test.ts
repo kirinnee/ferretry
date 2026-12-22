@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,16 +11,20 @@ import { join } from 'node:path';
  */
 const FYD = join(import.meta.dir, '../../../host/fyd.ts');
 const parents: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const parent of parents.splice(0)) rmSync(parent, { recursive: true, force: true });
 });
 
-function check(home: string, port: number, ...extra: string[]) {
-  const child = Bun.spawnSync(['bun', FYD, '--check', ...extra], {
+/** Async, so the independent tests below overlap their child hosts instead of queuing behind one blocked event loop. */
+async function check(home: string, port: number, ...extra: string[]) {
+  const child = Bun.spawn(['bun', FYD, '--check', ...extra], {
     env: { ...process.env, FY_HOME: home, FY_PORT: String(port) },
     timeout: 50_000,
+    stdout: 'pipe',
+    stderr: 'ignore',
   });
-  return { code: child.exitCode, out: child.stdout.toString() };
+  const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return { code, out };
 }
 
 const snapshot = (dir: string): string[] =>
@@ -28,18 +32,18 @@ const snapshot = (dir: string): string[] =>
     entry => `${join(entry.parentPath, entry.name)}:${statSync(join(entry.parentPath, entry.name)).mtimeMs}`,
   );
 
-test('V-0506 R689 --check on a missing home reports it would create one, creates nothing and binds nothing', async () => {
+test.concurrent('V-0506 R689 --check on a missing home reports it would create one, creates nothing and binds nothing', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'fyd-check-'));
   parents.push(parent);
   const home = join(parent, 'home');
-  const answer = check(home, 0);
+  const answer = await check(home, 0);
   expect(answer.code).toBe(0);
   expect(answer.out).toContain('would create it');
   expect(answer.out).toContain('the operating system will assign the port');
   expect(existsSync(home)).toBe(false);
 }, 60_000);
 
-test('V-0506 R689 --check on an existing home leaves every entry untouched', () => {
+test.concurrent('V-0506 R689 --check on an existing home leaves every entry untouched', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'fyd-check-'));
   parents.push(parent);
   const home = join(parent, 'home');
@@ -49,30 +53,30 @@ test('V-0506 R689 --check on an existing home leaves every entry untouched', () 
     `${JSON.stringify({ format: 1, createdBy: 'test', createdAt: '2026-01-01T00:00:00.000Z' })}\n`,
   );
   const before = snapshot(home);
-  const answer = check(home, 0);
+  const answer = await check(home, 0);
   expect(answer.code).toBe(0);
   expect(answer.out).toContain('a Ferretry home');
   expect(snapshot(home)).toEqual(before);
 }, 60_000);
 
-test('V-0506 R689 --check refuses 78 for a home that is not a Ferretry home and touches nothing', () => {
+test.concurrent('V-0506 R689 --check refuses 78 for a home that is not a Ferretry home and touches nothing', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'fyd-check-'));
   parents.push(parent);
   const home = join(parent, 'home');
   mkdirSync(home);
   writeFileSync(join(home, 'stray.txt'), 'x');
   const before = snapshot(home);
-  const answer = check(home, 0);
+  const answer = await check(home, 0);
   expect(answer.code).toBe(78);
   expect(snapshot(home)).toEqual(before);
 }, 60_000);
 
-test('V-0506 R689 --check exits 69 when something that is not this daemon holds the port', () => {
+test.concurrent('V-0506 R689 --check exits 69 when something that is not this daemon holds the port', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'fyd-check-'));
   parents.push(parent);
   const holder = Bun.serve({ port: 0, fetch: () => new Response('') });
   try {
-    const answer = check(join(parent, 'home'), holder.port as number);
+    const answer = await check(join(parent, 'home'), holder.port as number);
     expect(answer.code).toBe(69);
     expect(answer.out).toContain('not a fyd');
   } finally {
@@ -80,7 +84,7 @@ test('V-0506 R689 --check exits 69 when something that is not this daemon holds 
   }
 }, 60_000);
 
-test('V-0506 R689 --check exits 78 and says `taken — another fyd, pid N` when a live fyd recorded this port', () => {
+test.concurrent('V-0506 R689 --check exits 78 and says `taken — another fyd, pid N` when a live fyd recorded this port', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'fyd-check-'));
   parents.push(parent);
   const home = join(parent, 'home');
@@ -96,19 +100,11 @@ test('V-0506 R689 --check exits 78 and says `taken — another fyd, pid N` when 
       join(home, 'run/daemon.json'),
       `${JSON.stringify({ format: 1, socket: join(home, 'run/fyd.sock'), host: '127.0.0.1', port, pid: process.pid, version: '5.0.0' })}\n`,
     );
-    const answer = check(home, port);
+    const answer = await check(home, port);
     expect(answer.code).toBe(78);
     expect(answer.out).toContain(`taken — another fyd, pid ${process.pid}`);
     expect(answer.out).toContain('fy daemon stop');
   } finally {
     void holder.stop(true);
   }
-}, 60_000);
-
-test('V-0506 R689 --check with port 0 says the operating system will assign the port and exits 0', () => {
-  const parent = mkdtempSync(join(tmpdir(), 'fyd-check-'));
-  parents.push(parent);
-  const answer = check(join(parent, 'home'), 0);
-  expect(answer.code).toBe(0);
-  expect(answer.out).toContain('the operating system will assign the port');
 }, 60_000);
