@@ -786,3 +786,25 @@ test('a red night is assigned to the named owner: on a new issue and on one alre
   open.run(['verdict', open.parts, 'failure'], { FY_NIGHTLY_OWNER: 'night-owner' });
   expect(open.calls().some(call => call.startsWith('issue edit 7 --add-assignee night-owner'))).toBe(true);
 });
+
+test('a covering run whose integration is green but whose performance tests failed does not vouch for a skipped push', () => {
+  for (const [perf, status] of [
+    ['failure', 1],
+    ['timed_out', 1],
+    ['success', 0],
+    ['skipped', 0],
+  ] as const) {
+    const t = setup();
+    writeFileSync(
+      join(t.dir, 'jobs.json'),
+      JSON.stringify({
+        jobs: [
+          { name: 'Integration Tests', conclusion: 'success' },
+          { name: 'Performance Tests', conclusion: perf },
+        ],
+      }),
+    );
+    const result = t.run(['guard', 'success', 'skipped', 'false', '5'], { GITHUB_EVENT_NAME: 'push', ...GUARD_FAST });
+    expect(result.status, `${perf}: ${result.stderr}`).toBe(status);
+  }
+});

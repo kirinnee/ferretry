@@ -70,14 +70,17 @@ emit_output() {
 # What a run's integration part is, from GitHub: the integration set is a matrix of `Integration Shards (<part>)` jobs and one judge
 # job named `${job_name}` that needs them. Prints `success` when the judge ended green, `active` while any of it is not over (a shard
 # going, the judge not listed or not started yet), the conclusion of the first part or judge that ended NOT green (a shard that failed
-# or timed out is red at once, even while the judge still runs), and `none` when the run has none of these jobs (never reached them,
+# or timed out is red at once, even while the judge still runs; so is a nightly `Performance Tests` job that did not end green, which a green judge
+# does not cover), and `none` when the run has none of these jobs (never reached them,
 # or the gate skipped them: a skipped judge also prints `skipped`).
 int_state() {
   gh api "repos/${GITHUB_REPOSITORY:-}/actions/runs/$1/jobs" --jq "
     ([.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first) as \$judge
     | [.jobs[] | select(.name | startswith(\"Integration Shards\")) | (.conclusion // \"active\")] as \$shards
     | ([\$shards[] | select(. != \"active\" and . != \"success\")] | first) as \$bad
+    | ([.jobs[] | select(.name == \"Performance Tests\") | (.conclusion // \"active\")] | first) as \$perf
     | if \$bad != null then \$bad
+      elif \$judge == \"success\" and \$perf != null and \$perf != \"success\" and \$perf != \"skipped\" then \$perf
       elif \$judge != null and \$judge != \"active\" then \$judge
       elif \$judge == null and (\$shards | length) == 0 then \"none\"
       else \"active\" end"

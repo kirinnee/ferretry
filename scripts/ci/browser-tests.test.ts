@@ -5,6 +5,8 @@ test('a file that imports playwright or the browser test kit is a browser file; 
   expect(isBrowserFile("import type { Browser } from 'playwright-core';")).toBe(true);
   expect(isBrowserFile("import { sharedChromium } from '../support/browser/index.ts';")).toBe(true);
   expect(isBrowserFile("import { sharedChromium } from '../../support/browser';")).toBe(true);
+  expect(isBrowserFile("const { chromium } = await import('playwright-core');")).toBe(true);
+  expect(isBrowserFile("const kit = require('../support/browser/index.ts');")).toBe(true);
   expect(isBrowserFile("import { x } from './browser-helpers.ts';")).toBe(false);
   expect(isBrowserFile("// import 'playwright-core' is not used here")).toBe(false);
 });

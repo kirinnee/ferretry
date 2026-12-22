@@ -41,7 +41,10 @@ const workspace = (): { fx: Fixture; base: string } => {
     JSON.stringify({ unit: [{ name: 'all', prefixes: ['packages/'] }], scripts: [{ name: 'scripts-1' }], int: [] }),
   );
   // group-files.sh holds a group to its measured seconds: an empty table weighs every file nothing.
-  fx.write('config/test-seconds.tsv', '# empty\n');
+  fx.write(
+    'config/test-seconds.tsv',
+    '# one row per tier so no tier reads as unmeasured\nunit\t1\tdummy.test.ts\nint\t1\tdummy.test.ts\nscripts\t1\tdummy.test.ts\n',
+  );
   fx.write('docs/note.md', 'x\n');
   git(fx.root, 'init', '--quiet', '--initial-branch=main');
   // The real scripts, reached through a link the fixture repository does not track.

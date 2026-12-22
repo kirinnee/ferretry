@@ -64,7 +64,7 @@ export const parseTable = (text: string): Table => {
   for (const [index, line] of text.split('\n').entries()) {
     if (line.trim() === '' || line.startsWith('#')) continue;
     const [tier, seconds, file] = line.split('\t');
-    if (!tier || !TIERS.includes(tier) || !file || !Number.isFinite(Number(seconds)))
+    if (!tier || !TIERS.includes(tier) || !file || !Number.isFinite(Number(seconds)) || Number(seconds) < 0)
       throw new Error(
         `${TABLE_PATH}:${index + 1}: expected "<unit|int|scripts><TAB><seconds><TAB><file>", got "${line}"`,
       );
@@ -143,7 +143,15 @@ const main = async (): Promise<number> => {
   if (command === 'check') {
     const [tier, group] = args;
     if (!tier || !group || !TIERS.includes(tier)) return usage();
-    const message = overBudget(tier, group, groupSeconds(loadTable(), tier, await readStdinFiles()));
+    const table = loadTable();
+    // A tier with no rows weighs every file at zero: that would pass any group, so it is the failure, never a pass.
+    if ((table.get(tier)?.size ?? 0) === 0) {
+      console.error(
+        `❌ ${TABLE_PATH} has no ${tier} rows, so no group's seconds can be judged: refresh it (bun scripts/ci/test-seconds.ts refresh)`,
+      );
+      return 1;
+    }
+    const message = overBudget(tier, group, groupSeconds(table, tier, await readStdinFiles()));
     if (message === null) return 0;
     console.error(`❌ ${message}`);
     return 1;

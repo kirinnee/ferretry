@@ -108,6 +108,11 @@ declare -A excluded=(
 )
 # `scripts` is not a tier: it names the PARTS the repository tooling's own tests are dealt over (scripts/ci/test-seconds.ts partition),
 # checked below beside the unit groups' jobs.
+# A group name is the group's identity (its results, its ledger, its job): two entries with one name would let one hide the other's files.
+for section in unit int scripts; do
+  [[ "$(jq -r --arg s "${section}" '(.[$s] // []) | map(.name) | (length == (unique | length))' "${groups}")" == true ]] ||
+    refuse "${groups}: two '${section}' groups share one name; every group needs its own"
+done
 for tier in $(jq -r 'keys[] | select(. != "schemaVersion" and . != "scripts")' "${groups}"); do
   [[ -n ${excluded[${tier}]:-} ]] || {
     refuse "${groups}: '${tier}' is not a tier with test groups (unit and int are); realworld has none, SIT runs whole"

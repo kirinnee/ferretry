@@ -152,3 +152,14 @@ test('the CLI checks a stdin list and deals the scripts parts', () => {
   expect(cli('partition', 'scripts', '2', '3').status).toBe(2);
   expect(cli('check', 'perf', 'x').status).toBe(2);
 });
+
+test('a negative row is refused: it would let a group pass its budget', () => {
+  expect(() => parseTable('unit\t-50\ta.test.ts\n')).toThrow('expected');
+});
+
+test('a table with no rows for the tier fails the group: no row at all must never read as zero seconds', () => {
+  const root = fixture(['unit\t5.0\tsome/other.test.ts']);
+  const result = groupFiles(root);
+  expect(result.status).toBe(1);
+  expect(result.err).toContain('has no int rows');
+});

@@ -20,7 +20,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { folderOf, ownersOf, type TestGroup } from './test-group-owners.ts';
 import { isBrowserFile } from './browser-tests.ts';
-import { loadTable, weightOf } from './test-seconds.ts';
+import { LIMIT_SECONDS, loadTable, weightOf } from './test-seconds.ts';
 
 export interface Together {
   readonly why: string;
@@ -267,6 +267,13 @@ const main = (): number => {
     );
   for (const fault of faults.slice(0, 10)) console.error(`❌ ${fault}`);
   if (faults.length > 0) return 1;
+  // A layout group group-files.sh would refuse must never be written (a bundle bigger than a group is the cuts' job, not the layout's).
+  const over = laid.filter(g => g.seconds > LIMIT_SECONDS);
+  for (const g of over)
+    console.error(
+      `❌ ${g.name} would hold ${Math.round(g.seconds)} s, over the ${LIMIT_SECONDS} s a group may hold: a bundle that cannot be split (a plugin's tests, one process for the browser tests) is too big; cut or split it first`,
+    );
+  if (over.length > 0) return 1;
   if (!write) return 0;
   const target = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as Record<string, unknown>;
   target.int = laid.map(g => ({

@@ -22,7 +22,8 @@ export const CAP_PATH = 'config/browser-tests.tsv';
 /** The whole browser set on one 8-core part: three minutes of measured test time. */
 export const BROWSER_SECONDS = 180;
 
-const BROWSER_IMPORT = /from ['"](?:playwright-core|[^'"]*\/support\/browser(?:\/[^'"]*)?)['"]/;
+const BROWSER_IMPORT =
+  /(?:from|import\s*\(|require\s*\()\s*['"](?:playwright-core|[^'"]*\/support\/browser(?:\/[^'"]*)?)['"]/;
 const TEST_OPEN = /^\s*(?:it|test)(?:\.(?:only|skip|concurrent|each|todo))*\s*[(`]/;
 
 export const isBrowserFile = (source: string): boolean => BROWSER_IMPORT.test(source);

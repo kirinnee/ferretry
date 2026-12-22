@@ -26,6 +26,9 @@ judge() {
   ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
   bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
   bun scripts/validate/parity-ticks.ts --tier int --results coverage/int || status=1
+  # THE 30-SECOND FILE GATE over this run's own reports: an integration file the committed table never measured is caught on its first slow run.
+  mapfile -t slow_reports < <(find coverage/int -name junit.xml 2>/dev/null | sort)
+  if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
 }
 if [[ ${mode} == "ledger" ]]; then
   judge
