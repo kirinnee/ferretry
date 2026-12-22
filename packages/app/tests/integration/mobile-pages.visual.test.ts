@@ -51,6 +51,9 @@ const PAGES = [
 /** The one phone cell (390, light): the row the cases below run at. */
 const PHONE = { width: 390, scheme: 'light' as const };
 
+/** The failed dev socket of the scene server's Vite client: `WebSocket connection to 'ws://127.0.0.1:<port>/?token=<vite token>' failed`. */
+const VITE_DEV_SOCKET = /^WebSocket connection to 'ws:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]+' failed/u;
+
 /** Every case opens its own context and page, so cases may overlap (`bun test --concurrent`): nothing here is shared between them. */
 const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
   const context = await browser.newContext({
@@ -65,7 +68,9 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
   tab.on('console', message => {
-    if (message.type() === 'error') problems.push(message.text());
+    // Only the scene server's own Vite dev socket is ignored (its URL carries Vite's `?token=`); the app's own broken
+    // connection has another address and still fails the case.
+    if (message.type() === 'error' && !VITE_DEV_SOCKET.test(message.text())) problems.push(message.text());
   });
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);

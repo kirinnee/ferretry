@@ -165,6 +165,19 @@ describe('<VoiceCleanupSettings>', () => {
     expect(area.value).toBe(DEFAULT_VOICE_CLEANUP_PROMPTS.fix);
   });
 
+  it('keeps what was typed when the machine refuses Reset to default', async () => {
+    const { state, saved } = fakeState(
+      { ...DEFAULT_VOICE_CLEANUP, prompts: { fix: 'Saved wording' } },
+      { kind: 'refused', message: 'Nope.' },
+    );
+    const c = await show(state);
+    const area = must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'prompt');
+    await typeInto(area, 'Typed over the saved wording');
+    await interact(() => button(c, 'Reset to default').click());
+    expect(saved).toEqual([{ prompts: { fix: null } }]);
+    expect(area.value, 'a refused reset leaves the draft').toBe('Typed over the saved wording');
+  });
+
   it('will not save a blank prompt', async () => {
     const { state } = fakeState(DEFAULT_VOICE_CLEANUP);
     const c = await show(state);

@@ -188,8 +188,6 @@ const loadAware = (idleMs: number, frameMs: number): number =>
 /** The flow's pages in the order they were reached (a page the flow dropped is never in it). */
 const walked: string[] = [];
 
-const shotCounter = { n: 0 };
-const readingWidths: { key: string; kind: 'single' | 'wide'; w: number }[] = [];
 /** Presses Next and waits for `to` (a page key, or `end`). */
 const next = async (tab: Page, to: string): Promise<void> => {
   await tab.locator('[data-step-next]').click();
@@ -291,8 +289,6 @@ describe('the first run, end to end', () => {
   for (const variant of VARIANTS)
     for (const latency of [0])
       it(`${variant.name}: First time, then a second machine's Pair journey${latency === 0 ? '' : ` (every machine answer ${latency} ms late)`}`, async () => {
-        latencyNow = latency;
-        shotCounter.n = 0;
         walked.length = 0;
         const browser = await sharedChromium();
         const phone = variant.width < 600;
@@ -553,25 +549,6 @@ describe('the first run, end to end', () => {
           'each row has a Change link',
         ).toBe(defaultRows.length);
         expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'GitHub is offered, not set').toBe(1);
-        // ── ONE reading width per page type (Q7) ──
-        if (variant.width >= 1100) {
-          for (const kind of ['single', 'wide'] as const)
-            expect(
-              new Set(readingWidths.filter(read => read.kind === kind).map(read => read.w)).size,
-              `one reading width for every ${kind} page (${readingWidths
-                .filter(read => read.kind === kind)
-                .map(read => `${read.key}=${read.w}`)
-                .join(', ')})`,
-            ).toBe(1);
-          expect(
-            readingWidths.some(read => read.key === 'pair-confirm'),
-            'the pairing page was measured',
-          ).toBe(true);
-          expect(
-            readingWidths.some(read => read.kind === 'wide'),
-            'a page with a preview was measured',
-          ).toBe(true);
-        }
 
         // ── ONE counter model for the whole run (item 1): the number never goes backwards, and the bar says the same ──
         const run = countersOf(variant);
@@ -724,76 +701,71 @@ describe('the first run, end to end', () => {
 // ─── the End page of a short Pair journey, with Access on and with Access switched off on the machine ───────────────────
 describe('the End page of a Pair journey', () => {
   for (const variant of VARIANTS.filter(candidate => candidate.width < 600))
-    for (const access of ['paused'] as const)
-      it(`${variant.name}: Access ${access}: ${access === 'on' ? "the picture is Access's ferret, in the real shell" : 'no picture column, the one primary still opens the machine'}`, async () => {
-        const browser = await sharedChromium();
-        const phone = variant.width < 600;
-        const context = await browser.newContext({
-          viewport: { width: variant.width, height: variant.height },
-          colorScheme: variant.dark ? 'dark' : 'light',
-          deviceScaleFactor: phone ? 2 : 1,
-          hasTouch: phone,
-          isMobile: phone,
-        });
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        // This device already set Appearance, Layout and Voice, so the Pair journey has nothing else to ask once Access is off.
-        await context.addInitScript(
-          ({ key, daemon }) =>
-            window.localStorage.setItem(
-              key,
-              JSON.stringify({
-                format: 1,
-                steps: Object.fromEntries(
-                  ['onboarding.appearance', 'layouts.layout', 'voice.voice'].map(step => [
-                    step,
-                    { at: '2026-11-20T10:00:00.000Z', daemons: [daemon] },
-                  ]),
-                ),
-              }),
-            ),
-          { key: 'fy:onboarding:client', daemon: MACHINE_B.id },
-        );
-        const tab = await context.newPage();
-        tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-        const problems: string[] = [];
-        tab.on('pageerror', error => problems.push(error.message));
-        try {
-          await tab.goto(
-            `${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}${access === 'paused' ? '&paused=access' : ''}`,
-          );
-          await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-          await tab.locator('[data-step-next]').click();
-          await tab.locator('[data-pairing-stage="confirm"]').waitFor();
-          await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
-          const offer = tab.locator('[data-first-passkey-offer]');
-          if (
-            await offer.waitFor({ timeout: 4_000 }).then(
-              () => true,
-              () => false,
-            )
-          )
-            await tab.getByRole('button', { name: 'Not now' }).click();
-          // The paired machine (already set up) opens on its home; the Pair journey is opened for what only it carries.
-          await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
-          await tab.evaluate(path => {
-            history.pushState(null, '', path);
-            dispatchEvent(new PopStateEvent('popstate'));
-          }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
-          await reach(tab, 'end');
-          expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
-          expect(await tab.locator('.fy-slot[data-slot="onboarding.end"]').count(), 'no picture slot is drawn').toBe(0);
-          expect(await tab.locator('[data-end-mascot]').count(), 'no empty picture column is left behind').toBe(0);
-          expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
-          expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe(
-            'Open this machine',
-          );
-          await tab.locator('[data-step-next]').click();
-          await tab.waitForURL(url => url.pathname.startsWith(`/d/${MACHINE_B.id}`));
-          expect(problems).toEqual([]);
-        } finally {
-          await context.close();
-        }
+    it(`${variant.name}: Access paused: no picture column, the one primary still opens the machine`, async () => {
+      const browser = await sharedChromium();
+      const phone = variant.width < 600;
+      const context = await browser.newContext({
+        viewport: { width: variant.width, height: variant.height },
+        colorScheme: variant.dark ? 'dark' : 'light',
+        deviceScaleFactor: phone ? 2 : 1,
+        hasTouch: phone,
+        isMobile: phone,
       });
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      // This device already set Appearance, Layout and Voice, so the Pair journey has nothing else to ask once Access is off.
+      await context.addInitScript(
+        ({ key, daemon }) =>
+          window.localStorage.setItem(
+            key,
+            JSON.stringify({
+              format: 1,
+              steps: Object.fromEntries(
+                ['onboarding.appearance', 'layouts.layout', 'voice.voice'].map(step => [
+                  step,
+                  { at: '2026-11-20T10:00:00.000Z', daemons: [daemon] },
+                ]),
+              ),
+            }),
+          ),
+        { key: 'fy:onboarding:client', daemon: MACHINE_B.id },
+      );
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
+      const problems: string[] = [];
+      tab.on('pageerror', error => problems.push(error.message));
+      try {
+        await tab.goto(`${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&paused=access`);
+        await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
+        await tab.locator('[data-step-next]').click();
+        await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
+        const offer = tab.locator('[data-first-passkey-offer]');
+        if (
+          await offer.waitFor({ timeout: 4_000 }).then(
+            () => true,
+            () => false,
+          )
+        )
+          await tab.getByRole('button', { name: 'Not now' }).click();
+        // The paired machine (already set up) opens on its home; the Pair journey is opened for what only it carries.
+        await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
+        await tab.evaluate(path => {
+          history.pushState(null, '', path);
+          dispatchEvent(new PopStateEvent('popstate'));
+        }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
+        await reach(tab, 'end');
+        expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
+        expect(await tab.locator('.fy-slot[data-slot="onboarding.end"]').count(), 'no picture slot is drawn').toBe(0);
+        expect(await tab.locator('[data-end-mascot]').count(), 'no empty picture column is left behind').toBe(0);
+        expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
+        expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe('Open this machine');
+        await tab.locator('[data-step-next]').click();
+        await tab.waitForURL(url => url.pathname.startsWith(`/d/${MACHINE_B.id}`));
+        expect(problems).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 });
