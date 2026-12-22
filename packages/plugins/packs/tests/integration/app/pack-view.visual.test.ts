@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -173,50 +173,60 @@ const expectLedgerAndCardsWhole = async (tab: Awaited<ReturnType<typeof open>>['
 const sideways = async (tab: Awaited<ReturnType<typeof open>>['tab']): Promise<number> =>
   await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+/** Width x scheme: a default run takes the first phone-light and desktop-dark cell, FY_VISUAL_GRID=full all four. */
+const GRID = VIEWPORTS.flatMap(viewport =>
+  (['light', 'dark'] as const).map(scheme => ({ viewport, width: viewport.width, scheme })),
+);
+
+/** Styles: Accessible (the largest controls) on a phone and Retro (the smallest) on a desktop by default; every style under FY_VISUAL_GRID=full. */
+const STYLE_ROWS = [
+  ...STYLES.map(style => ({ style, width: 390, scheme: 'light' })),
+  ...['retro', ...STYLES.filter(style => style !== 'retro')].map(style => ({ style, width: 1_280, scheme: 'dark' })),
+];
+const SAMPLED_STYLES = [...new Set(cells(STYLE_ROWS, { sample: ['style'] }).map(row => row.style))];
+
 describe('the Pack view', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`draws the five-ferret pack whole, with no sideways scroll (${viewport.name}, ${scheme})`, async () => {
-        const { context, tab } = await open(viewport, scheme, 'mockup');
-        try {
-          const text = (await tab.evaluate(() => document.body.innerText)).toLowerCase();
-          for (const word of [
-            '5 ferrets',
-            '$0.70',
-            'ledger',
-            'last reported',
-            'state changes',
-            'i need your call',
-            'tobi’s #3874: ci failing',
-          ])
-            expect(text).toContain(word);
-          expect(await sideways(tab), 'the page does not scroll sideways').toBeLessThanOrEqual(0);
-          if (viewport.phone) {
-            expect(await tab.locator('[data-pack-list] [data-pack-row]').count()).toBe(5);
-            expect(await tab.locator('[data-pack-canvas]').count()).toBe(0);
-          } else {
-            expect(await tab.locator('[data-pack-node]').count()).toBe(5);
-            const boxes = await tab.evaluate(() =>
-              [...document.querySelectorAll('[data-pack-node]')].map(node => {
-                const r = node.getBoundingClientRect();
-                return { id: (node as HTMLElement).dataset.packNode, l: r.left, t: r.top, r: r.right, b: r.bottom };
-              }),
-            );
-            for (const a of boxes)
-              for (const b of boxes)
-                if ((a.id ?? '') < (b.id ?? ''))
-                  expect(
-                    a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t,
-                    `${a.id} and ${b.id} do not overlap`,
-                  ).toBe(true);
-            await tab.hover('[data-pack-node="f-wren"]');
-            await tab.waitForSelector('[data-pack-tip]');
-          }
-          await shoot(tab, `${viewport.name}-${scheme}-pack.png`, viewport);
-        } finally {
-          await context.close();
+  for (const { viewport, scheme } of cells(GRID))
+    it(`draws the five-ferret pack whole, with no sideways scroll (${viewport.name}, ${scheme})`, async () => {
+      const { context, tab } = await open(viewport, scheme, 'mockup');
+      try {
+        const text = (await tab.evaluate(() => document.body.innerText)).toLowerCase();
+        for (const word of [
+          '5 ferrets',
+          '$0.70',
+          'ledger',
+          'last reported',
+          'state changes',
+          'i need your call',
+          'tobi’s #3874: ci failing',
+        ])
+          expect(text).toContain(word);
+        expect(await sideways(tab), 'the page does not scroll sideways').toBeLessThanOrEqual(0);
+        if (viewport.phone) {
+          expect(await tab.locator('[data-pack-list] [data-pack-row]').count()).toBe(5);
+          expect(await tab.locator('[data-pack-canvas]').count()).toBe(0);
+        } else {
+          expect(await tab.locator('[data-pack-node]').count()).toBe(5);
+          const boxes = await tab.evaluate(() =>
+            [...document.querySelectorAll('[data-pack-node]')].map(node => {
+              const r = node.getBoundingClientRect();
+              return { id: (node as HTMLElement).dataset.packNode, l: r.left, t: r.top, r: r.right, b: r.bottom };
+            }),
+          );
+          for (const a of boxes)
+            for (const b of boxes)
+              if ((a.id ?? '') < (b.id ?? ''))
+                expect(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t, `${a.id} and ${b.id} do not overlap`).toBe(
+                  true,
+                );
+          await tab.hover('[data-pack-node="f-wren"]');
+          await tab.waitForSelector('[data-pack-tip]');
         }
-      });
+        await shoot(tab, `${viewport.name}-${scheme}-pack.png`, viewport);
+      } finally {
+        await context.close();
+      }
+    });
 
   it('opens the last-report sheet from a row on a phone, with Open chat and Reply', async () => {
     const phone = VIEWPORTS[1];
@@ -227,7 +237,7 @@ describe('the Pack view', () => {
       const buttons = await tab.locator('.fy-pk-sheet-actions button').allInnerTexts();
       expect(buttons).toEqual(['Open chat', 'Reply']);
       // The sheet is fixed to the window, so it is shot at the window's own size.
-      await tab.waitForTimeout(500); // the sheet slides in
+      await settled(tab); // the sheet slides in
       if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '390-light-sheet.png') });
     } finally {
       await context.close();
@@ -305,7 +315,7 @@ describe('the Pack view', () => {
   });
 
   // THE CONTROLS KEEP THEIR SIZE IN EVERY STYLE: a style may bevel, border or shadow a control, never shrink its hit area below 24 px.
-  for (const style of STYLES)
+  for (const style of SAMPLED_STYLES)
     it(`draws the summary controls 28 px tall, never under 24, in the ${style} style`, async () => {
       for (const viewport of VIEWPORTS) {
         const { context, tab } = await open(viewport, 'light', 'big', viewport.panel, style);

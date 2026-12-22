@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 
@@ -97,124 +97,128 @@ const regionText = (tab: Awaited<ReturnType<typeof open>>['tab']) =>
       .join(' '),
   }));
 
-describe('r11 O8: the first-run Lessons page', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const) {
-      it(`stacks the cards with the demo on the right, no bun, short words (${viewport.name}, ${mode})`, async () => {
-        const { context, tab } = await open(viewport, mode);
-        const m = await tab.evaluate(() => {
-          const box = (node: Element | null) => {
-            const r = node?.getBoundingClientRect() ?? new DOMRect();
-            return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom };
-          };
-          const body = document.querySelector('.fy-spf__body') as HTMLElement;
-          return {
-            cards: [...document.querySelectorAll('[data-choice]')].map(box),
-            demo: box(document.querySelector('[data-step-demo]')),
-            demoHasScene: document.querySelector('[data-step-demo] [data-lessons-demo]') !== null,
-            bodyText: body.innerText,
-            bodyButtons: body.querySelectorAll('button').length,
-            overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-            footer: ['[data-step-back]', '[data-step-later]', '[data-step-next]'].map(s =>
-              box(document.querySelector(s)),
-            ),
-            viewport: window.innerWidth,
-            clipped: [
-              ...document.querySelectorAll(
-                '.fy-cl__title, .fy-cl__value, .fy-lessons-step-line, .fy-lsd__said, .fy-lsd__rule',
-              ),
-            ]
-              .filter(node => node.scrollWidth > node.clientWidth)
-              .map(node => node.textContent),
-            checked: document.querySelectorAll('input[type="radio"]:checked').length,
-            tabStops: document.querySelectorAll('input[type="radio"][tabindex="0"]').length,
-          };
-        });
-        expect(m.cards).toHaveLength(2);
-        expect(m.demoHasScene).toBe(true);
-        // Stacked: one x and width, y strictly increasing.
-        expect(Math.abs((m.cards[0]?.x ?? 0) - (m.cards[1]?.x ?? 1))).toBeLessThan(0.5);
-        expect(Math.abs((m.cards[0]?.w ?? 0) - (m.cards[1]?.w ?? 1))).toBeLessThan(0.5);
-        expect(m.cards[1]?.y ?? 0).toBeGreaterThan(m.cards[0]?.bottom ?? 0);
-        if (viewport.phone) {
-          // The demo sits above the first card, and nothing scrolls sideways.
-          expect(m.demo.bottom).toBeLessThanOrEqual((m.cards[0]?.y ?? 0) + 1);
-          expect(m.demo.h).toBeLessThanOrEqual(140);
-          expect(m.overflowX).toBe(false);
-          for (const button of m.footer) {
-            expect(button.x).toBeGreaterThanOrEqual(0);
-            expect(button.right).toBeLessThanOrEqual(m.viewport);
-          }
-        } else {
-          const cardsRight = Math.max(...m.cards.map(card => card.right));
-          expect(m.demo.x).toBeGreaterThan(cardsRight + 32);
-          expect(Math.abs(m.demo.y - (m.cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
-        }
-        // The owner's words: no bun, short, nothing to press on the page itself.
-        expect(m.bodyText.toLowerCase()).not.toContain('bun');
-        // ...in the demo too (it is a sibling of the body, so the body text alone cannot see it), whichever card is picked.
-        for (const pick of [null, 'on', 'off'] as const) {
-          if (pick !== null) {
-            await tab.locator(`[data-choice="${pick}"]`).click();
-            await tab.waitForSelector(`[data-choice="${pick}"][data-selected="true"]`);
-          }
-          const regions = await regionText(tab);
-          expect(regions.demo.trim().length).toBeGreaterThan(0);
-          for (const text of [regions.body, regions.demo, regions.demoLabels])
-            expect(text.toLowerCase()).not.toContain('bun');
-        }
-        expect(m.bodyText.length).toBeLessThanOrEqual(160);
-        expect(m.bodyButtons).toBe(0);
-        expect(m.clipped).toEqual([]);
-        expect(m.checked).toBe(0);
-        expect(m.tabStops).toBe(1);
-        await tab.waitForTimeout(1_300);
-        // The settled scene fits inside the demo column: no chip is cut by its edges.
-        const cut = await tab.evaluate(() => {
-          const demo = (document.querySelector('[data-step-demo]') as HTMLElement).getBoundingClientRect();
-          return [
-            ...document.querySelectorAll(
-              '[data-step-demo] .fy-lsd, [data-step-demo] .fy-lsd__said, [data-step-demo] .fy-lsd__shelf',
-            ),
-          ].filter(node => {
-            const r = node.getBoundingClientRect();
-            return (
-              r.top < demo.top - 0.5 ||
-              r.bottom > demo.bottom + 0.5 ||
-              r.left < demo.left - 0.5 ||
-              r.right > demo.right + 0.5
-            );
-          }).length;
-        });
-        expect(cut).toBe(0);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-page-${viewport.name}-${mode}.png`) });
-        await context.close();
-      }, 60_000);
+/** Width x scheme: a default run takes the first phone-light and desktop-dark cell, FY_VISUAL_GRID=full all four. */
+const GRID = VIEWPORTS.flatMap(viewport =>
+  (['light', 'dark'] as const).map(scheme => ({ viewport, width: viewport.width, scheme })),
+);
 
-      it(`a click writes nothing and Next writes once, the demo follows the card (${viewport.name}, ${mode})`, async () => {
-        const { context, tab } = await open(viewport, mode);
-        await tab.locator('[data-choice="off"]').click();
-        await tab.waitForSelector('[data-choice="off"][data-selected="true"]');
-        // The picture now shows nothing filed; the card click alone has written nothing.
-        expect(await tab.locator('[data-step-demo] [data-lessons-demo][data-kept="false"]').count()).toBe(1);
-        expect(await tab.locator('[data-lessons-rule]').count()).toBe(0);
-        expect(await tab.evaluate(() => window.__patches)).toEqual([]);
-        await tab.waitForTimeout(700);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-off-${viewport.name}-${mode}.png`) });
-        await tab.locator('[data-choice="on"]').click();
-        await tab.waitForSelector('[data-choice="on"][data-selected="true"]');
-        await tab.waitForTimeout(1_200);
-        // After the scene played, the rule is fully shown (nothing left at opacity 0).
-        expect(await tab.locator('[data-lessons-rule]').evaluate(node => getComputedStyle(node).opacity)).toBe('1');
-        expect(await tab.evaluate(() => window.__patches)).toEqual([]);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-on-${viewport.name}-${mode}.png`) });
-        await tab.locator('[data-step-next]').click();
-        await tab.waitForFunction(() => window.__patches.length > 0);
-        await tab.waitForTimeout(200);
-        expect(await tab.evaluate(() => window.__patches)).toEqual([{ passiveDefault: true }]);
-        await context.close();
-      }, 60_000);
-    }
+describe('r11 O8: the first-run Lessons page', () => {
+  for (const { viewport, scheme: mode } of cells(GRID)) {
+    it(`stacks the cards with the demo on the right, no bun, short words (${viewport.name}, ${mode})`, async () => {
+      const { context, tab } = await open(viewport, mode);
+      const m = await tab.evaluate(() => {
+        const box = (node: Element | null) => {
+          const r = node?.getBoundingClientRect() ?? new DOMRect();
+          return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom };
+        };
+        const body = document.querySelector('.fy-spf__body') as HTMLElement;
+        return {
+          cards: [...document.querySelectorAll('[data-choice]')].map(box),
+          demo: box(document.querySelector('[data-step-demo]')),
+          demoHasScene: document.querySelector('[data-step-demo] [data-lessons-demo]') !== null,
+          bodyText: body.innerText,
+          bodyButtons: body.querySelectorAll('button').length,
+          overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          footer: ['[data-step-back]', '[data-step-later]', '[data-step-next]'].map(s =>
+            box(document.querySelector(s)),
+          ),
+          viewport: window.innerWidth,
+          clipped: [
+            ...document.querySelectorAll(
+              '.fy-cl__title, .fy-cl__value, .fy-lessons-step-line, .fy-lsd__said, .fy-lsd__rule',
+            ),
+          ]
+            .filter(node => node.scrollWidth > node.clientWidth)
+            .map(node => node.textContent),
+          checked: document.querySelectorAll('input[type="radio"]:checked').length,
+          tabStops: document.querySelectorAll('input[type="radio"][tabindex="0"]').length,
+        };
+      });
+      expect(m.cards).toHaveLength(2);
+      expect(m.demoHasScene).toBe(true);
+      // Stacked: one x and width, y strictly increasing.
+      expect(Math.abs((m.cards[0]?.x ?? 0) - (m.cards[1]?.x ?? 1))).toBeLessThan(0.5);
+      expect(Math.abs((m.cards[0]?.w ?? 0) - (m.cards[1]?.w ?? 1))).toBeLessThan(0.5);
+      expect(m.cards[1]?.y ?? 0).toBeGreaterThan(m.cards[0]?.bottom ?? 0);
+      if (viewport.phone) {
+        // The demo sits above the first card, and nothing scrolls sideways.
+        expect(m.demo.bottom).toBeLessThanOrEqual((m.cards[0]?.y ?? 0) + 1);
+        expect(m.demo.h).toBeLessThanOrEqual(140);
+        expect(m.overflowX).toBe(false);
+        for (const button of m.footer) {
+          expect(button.x).toBeGreaterThanOrEqual(0);
+          expect(button.right).toBeLessThanOrEqual(m.viewport);
+        }
+      } else {
+        const cardsRight = Math.max(...m.cards.map(card => card.right));
+        expect(m.demo.x).toBeGreaterThan(cardsRight + 32);
+        expect(Math.abs(m.demo.y - (m.cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
+      }
+      // The owner's words: no bun, short, nothing to press on the page itself.
+      expect(m.bodyText.toLowerCase()).not.toContain('bun');
+      // ...in the demo too (it is a sibling of the body, so the body text alone cannot see it), whichever card is picked.
+      for (const pick of [null, 'on', 'off'] as const) {
+        if (pick !== null) {
+          await tab.locator(`[data-choice="${pick}"]`).click();
+          await tab.waitForSelector(`[data-choice="${pick}"][data-selected="true"]`);
+        }
+        const regions = await regionText(tab);
+        expect(regions.demo.trim().length).toBeGreaterThan(0);
+        for (const text of [regions.body, regions.demo, regions.demoLabels])
+          expect(text.toLowerCase()).not.toContain('bun');
+      }
+      expect(m.bodyText.length).toBeLessThanOrEqual(160);
+      expect(m.bodyButtons).toBe(0);
+      expect(m.clipped).toEqual([]);
+      expect(m.checked).toBe(0);
+      expect(m.tabStops).toBe(1);
+      await settled(tab);
+      // The settled scene fits inside the demo column: no chip is cut by its edges.
+      const cut = await tab.evaluate(() => {
+        const demo = (document.querySelector('[data-step-demo]') as HTMLElement).getBoundingClientRect();
+        return [
+          ...document.querySelectorAll(
+            '[data-step-demo] .fy-lsd, [data-step-demo] .fy-lsd__said, [data-step-demo] .fy-lsd__shelf',
+          ),
+        ].filter(node => {
+          const r = node.getBoundingClientRect();
+          return (
+            r.top < demo.top - 0.5 ||
+            r.bottom > demo.bottom + 0.5 ||
+            r.left < demo.left - 0.5 ||
+            r.right > demo.right + 0.5
+          );
+        }).length;
+      });
+      expect(cut).toBe(0);
+      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-page-${viewport.name}-${mode}.png`) });
+      await context.close();
+    }, 60_000);
+
+    it(`a click writes nothing and Next writes once, the demo follows the card (${viewport.name}, ${mode})`, async () => {
+      const { context, tab } = await open(viewport, mode);
+      await tab.locator('[data-choice="off"]').click();
+      await tab.waitForSelector('[data-choice="off"][data-selected="true"]');
+      // The picture now shows nothing filed; the card click alone has written nothing.
+      expect(await tab.locator('[data-step-demo] [data-lessons-demo][data-kept="false"]').count()).toBe(1);
+      expect(await tab.locator('[data-lessons-rule]').count()).toBe(0);
+      expect(await tab.evaluate(() => window.__patches)).toEqual([]);
+      await settled(tab);
+      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-off-${viewport.name}-${mode}.png`) });
+      await tab.locator('[data-choice="on"]').click();
+      await tab.waitForSelector('[data-choice="on"][data-selected="true"]');
+      await settled(tab);
+      // After the scene played, the rule is fully shown (nothing left at opacity 0).
+      expect(await tab.locator('[data-lessons-rule]').evaluate(node => getComputedStyle(node).opacity)).toBe('1');
+      expect(await tab.evaluate(() => window.__patches)).toEqual([]);
+      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `after-on-${viewport.name}-${mode}.png`) });
+      await tab.locator('[data-step-next]').click();
+      await tab.waitForFunction(() => window.__patches.length > 0);
+      await tab.waitForTimeout(200);
+      expect(await tab.evaluate(() => window.__patches)).toEqual([{ passiveDefault: true }]);
+      await context.close();
+    }, 60_000);
+  }
 
   it('locks the cards while Next saves, so a slow answer cannot change the pick after it was captured', async () => {
     const { context, tab } = await open(VIEWPORTS[0], 'light', '&slow=1');

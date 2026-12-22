@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 import { type ServedScene, sceneContext, serveScene, THEMES, VIEWPORTS } from '../../support/app/scene-page.ts';
 
@@ -32,8 +32,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await served?.stop();
 });
-
-const pause = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 
 interface Measure {
   readonly overflow: number;
@@ -62,22 +60,24 @@ const expectedChip: Record<(typeof states)[number], readonly string[]> = {
 };
 
 describe('the browser side tab spends one bar on meta-information', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`${viewport.name} ${theme}: every state fits its bar budget without sideways scroll`, async () => {
-        const context = await sceneContext(browser, served.origin, viewport, theme);
-        const shot = async (name: string, tab: Page): Promise<void> => {
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${prefix}-${name}-${viewport.name}-${theme}.png`) });
-        };
-        try {
-          for (const state of states) {
-            const tab = await context.newPage();
-            await tab.goto(`${served.origin}/?theme=studio-${theme}&state=${state}`);
-            await tab.waitForSelector('[data-workspace-browser]');
-            await tab.waitForSelector('[aria-label="Shared remote browser"]');
-            await pause(400);
-            const measure = await tab.evaluate<Measure>(`(() => {
+  // Every state stays in a default run (they are the scenes of one cell); only width x scheme is sampled.
+  for (const { viewport, scheme: theme } of cells(
+    VIEWPORTS.flatMap(each => THEMES.map(scheme => ({ viewport: each, width: each.width, scheme }))),
+  ))
+    it(`${viewport.name} ${theme}: every state fits its bar budget without sideways scroll`, async () => {
+      const context = await sceneContext(browser, served.origin, viewport, theme);
+      const shot = async (name: string, tab: Page): Promise<void> => {
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${prefix}-${name}-${viewport.name}-${theme}.png`) });
+      };
+      try {
+        for (const state of states) {
+          const tab = await context.newPage();
+          await tab.goto(`${served.origin}/?theme=studio-${theme}&state=${state}`);
+          await tab.waitForSelector('[data-workspace-browser]');
+          await tab.waitForSelector('[aria-label="Shared remote browser"]');
+          await settled(tab);
+          const measure = await tab.evaluate<Measure>(`(() => {
               const frame = document.querySelector('[data-workspace-browser]');
               const screen = document.querySelector('.fy-remote-browser') ?? document.querySelector('[aria-label="Shared remote browser"] > div:last-of-type');
               const frameTop = frame.getBoundingClientRect().top;
@@ -99,47 +99,47 @@ describe('the browser side tab spends one bar on meta-information', () => {
                 spilled,
               };
             })()`);
-            expect(measure.overflow).toBeLessThanOrEqual(0);
-            expect(measure.bars).toBe(1);
-            expect(measure.leftovers).toEqual([]);
-            expect(measure.spilled).toEqual([]);
-            expect(measure.chips).toHaveLength(1);
-            expect(expectedChip[state]).toContain(measure.chips[0] as string);
-            // ONE slim row at every width (`browser.css`, owner 19 Dec): the field that types into the page is unseen and
-            // takes no row, so the page view starts right under the bar.
-            expect(measure.barHeight).toBeLessThanOrEqual(44);
-            expect(measure.pageTop - measure.frameTop).toBeLessThanOrEqual(48);
-            await shot(state, tab);
-            if (state === 'challenge' || state === 'ask' || state === 'error') {
-              await tab.click('[data-browser-chip]');
-              await tab.waitForSelector('[data-browser-chip-detail]');
-              const detail = await tab.evaluate<{ readonly text: string; readonly inside: boolean }>(`(() => {
+          expect(measure.overflow).toBeLessThanOrEqual(0);
+          expect(measure.bars).toBe(1);
+          expect(measure.leftovers).toEqual([]);
+          expect(measure.spilled).toEqual([]);
+          expect(measure.chips).toHaveLength(1);
+          expect(expectedChip[state]).toContain(measure.chips[0] as string);
+          // ONE slim row at every width (`browser.css`, owner 19 Dec): the field that types into the page is unseen and
+          // takes no row, so the page view starts right under the bar.
+          expect(measure.barHeight).toBeLessThanOrEqual(44);
+          expect(measure.pageTop - measure.frameTop).toBeLessThanOrEqual(48);
+          await shot(state, tab);
+          if (state === 'challenge' || state === 'ask' || state === 'error') {
+            await tab.click('[data-browser-chip]');
+            await tab.waitForSelector('[data-browser-chip-detail]');
+            const detail = await tab.evaluate<{ readonly text: string; readonly inside: boolean }>(`(() => {
                 const node = document.querySelector('[data-browser-chip-detail]');
                 const box = node.getBoundingClientRect();
                 return { text: node.textContent ?? '', inside: box.left >= 0 && box.right <= window.innerWidth };
               })()`);
-              expect(detail.inside).toBe(true);
-              expect(detail.text.length).toBeGreaterThan(10);
-              await shot(`${state}-detail`, tab);
-            }
-            if (state === 'driving') {
-              await tab.click('[aria-label="Browser controls"]');
-              await tab.waitForSelector('[data-browser-menu]');
-              const inside = await tab.evaluate<boolean>(
-                `(() => { const box = document.querySelector('[data-browser-menu]').getBoundingClientRect(); return box.left >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight; })()`,
-              );
-              expect(inside).toBe(true);
-              await shot('menu', tab);
-            }
-            if (state === 'idle') {
-              await tab.click('[data-browser-bar-part="page"]');
-              await tab.waitForSelector('[data-browser-pages]');
-              await shot('pages', tab);
-            }
-            await tab.close();
+            expect(detail.inside).toBe(true);
+            expect(detail.text.length).toBeGreaterThan(10);
+            await shot(`${state}-detail`, tab);
           }
-        } finally {
-          await context.close();
+          if (state === 'driving') {
+            await tab.click('[aria-label="Browser controls"]');
+            await tab.waitForSelector('[data-browser-menu]');
+            const inside = await tab.evaluate<boolean>(
+              `(() => { const box = document.querySelector('[data-browser-menu]').getBoundingClientRect(); return box.left >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight; })()`,
+            );
+            expect(inside).toBe(true);
+            await shot('menu', tab);
+          }
+          if (state === 'idle') {
+            await tab.click('[data-browser-bar-part="page"]');
+            await tab.waitForSelector('[data-browser-pages]');
+            await shot('pages', tab);
+          }
+          await tab.close();
         }
-      });
+      } finally {
+        await context.close();
+      }
+    });
 });

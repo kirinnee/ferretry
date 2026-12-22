@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -67,6 +67,10 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+/** Width x scheme: a default run takes the first phone-light and desktop-dark cell, FY_VISUAL_GRID=full all four. */
+const GRID = VIEWPORTS.flatMap(viewport =>
+  THEMES.map(theme => ({ viewport, theme, width: viewport.width, scheme: theme.endsWith('dark') ? 'dark' : 'light' })),
+);
 
 type Tab = Awaited<ReturnType<Awaited<ReturnType<typeof sharedChromium>>['newPage']>>;
 
@@ -97,13 +101,13 @@ async function open(
 const fakeOf = (tab: Tab) => tab.evaluate(() => (window as unknown as { __fake: Record<string, unknown> }).__fake);
 
 describe('the Warden first-run page: layout', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const { viewport, theme } of cells(GRID)) {
+    {
       it(`cards stack, demo on the right, buttons fixed (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme);
         try {
           expect(await tab.locator('[data-choice]').count()).toBe(3);
-          await tab.waitForTimeout(1_800);
+          await settled(tab);
           const geometry = await tab.evaluate(() => {
             const rect = (el: Element) => el.getBoundingClientRect();
             const cards = [...document.querySelectorAll('[data-choice]')].map(el => rect(el));
@@ -145,8 +149,8 @@ describe('the Warden first-run page: layout', () => {
 });
 
 describe('the Warden first-run page: the Jev key is set up here', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const { viewport, theme } of cells(GRID)) {
+    {
       it(`pick + Jev, type a key, Save, Next (${viewport.name}, ${theme})`, async () => {
         const { tab, logs, close } = await open(viewport, theme);
         try {
@@ -155,7 +159,7 @@ describe('the Warden first-run page: the Jev key is set up here', () => {
           await tab.locator('[data-choice="jev"]').click();
           const field = tab.locator('input[type=password]');
           await field.waitFor({ state: 'visible' });
-          await tab.waitForTimeout(1_800);
+          await settled(tab);
           // No road into Settings, and none of the old page's words.
           expect(await tab.locator('a[href*="speedups"]').count()).toBe(0);
           const bodyText = await tab.evaluate(() => document.body.innerText);
@@ -167,7 +171,10 @@ describe('the Warden first-run page: the Jev key is set up here', () => {
           await field.fill(FAKE_KEY);
           await tab.getByRole('button', { name: 'Save' }).click();
           await tab.locator('[data-speedup-set]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(400);
+          await tab.waitForFunction(
+            () => (window as unknown as { __fake: { puts: unknown[] } }).__fake.puts.length > 0,
+          );
+          await settled(tab);
           let fake = (await fakeOf(tab)) as { puts: { name: string; length: number }[]; tests: string[] };
           expect(fake.puts).toEqual([{ name: 'JEV_API_KEY', length: FAKE_KEY.length }]);
           // The key's text is nowhere: not in the DOM, not in either storage, not in the console.
@@ -190,7 +197,10 @@ describe('the Warden first-run page: the Jev key is set up here', () => {
           // Test spends one provider call, and it is the person's press.
           await tab.getByRole('button', { name: 'Test the Jev key' }).click();
           await tab.locator('[data-speedup-last-test]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(400);
+          await tab.waitForFunction(
+            () => (window as unknown as { __fake: { tests: unknown[] } }).__fake.tests.length > 0,
+          );
+          await settled(tab);
           fake = (await fakeOf(tab)) as typeof fake;
           expect(fake.tests.length).toBe(1);
           if (shotsDir !== '')

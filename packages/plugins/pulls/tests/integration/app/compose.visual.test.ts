@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 
 setDefaultTimeout(90_000);
@@ -105,7 +105,7 @@ async function selectIn(tab: Page, selector: string, from: number, to: number): 
 const shot = async (tab: Page, variant: (typeof VARIANTS)[number], step: string) => {
   // A shot is of a state at rest: the pointer is off the controls and the 120 ms fills have finished.
   await tab.mouse.move(0, 0);
-  await tab.waitForTimeout(300);
+  await settled(tab);
   if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${step}.png`), fullPage: true });
 };
 const noSideways = async (tab: Page) =>
@@ -116,7 +116,7 @@ const noSideways = async (tab: Page) =>
 const sent = async (tab: Page) => await tab.evaluate(() => (window as unknown as { __posts: unknown[] }).__posts);
 
 describe('quote and comment', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: Quote over a real selection, the box with a quote and its preview, and the posted state`, async () => {
       const { context, tab, problems } = await open(variant, 'ok');
       try {
@@ -278,7 +278,7 @@ describe('quote and comment', () => {
         await tab.waitForFunction(() => document.querySelector('[data-review-open]') !== null);
         await tab.locator('[data-review-open]').click();
         await tab.waitForSelector('[data-review-sheet]');
-        await tab.waitForTimeout(400); // the sheet slides in
+        await settled(tab); // the sheet slides in
         const sheet = await tab.evaluate(() => {
           const panel = document
             .querySelector('[data-review-sheet]')
