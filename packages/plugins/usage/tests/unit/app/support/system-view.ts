@@ -1,8 +1,8 @@
 /** One invented but possible scene for the System page: tests and screenshots read the SAME data. A 64 GB, 16-core machine. */
 import { type SystemView, SystemViewSchema } from '../../../../contract/index.ts';
 
-export const GB = 1024 ** 3;
-export const AT = '2026-12-22T18:42:10.000Z';
+const GB = 1024 ** 3;
+const AT = '2026-12-22T18:42:10.000Z';
 const READ_AT = '2026-12-22T18:41:52.000Z';
 
 type Last = { load: number | null; memoryFree: number | null; diskFree: number | null };

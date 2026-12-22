@@ -65,7 +65,7 @@ export interface DiskSpace {
 }
 
 /** How long a disk reading may be handed out: after this a hung or failing read is "not known", never the old number. */
-export const DISK_SPACE_FRESH_MS = 120_000;
+const DISK_SPACE_FRESH_MS = 120_000;
 /** A new read is started no sooner than this after the last one began. */
 const DISK_SPACE_EVERY_MS = 5_000;
 

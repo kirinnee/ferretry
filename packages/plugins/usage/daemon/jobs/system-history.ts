@@ -13,6 +13,7 @@ export function systemHistoryJob(kernel: HistoryKernel, history: SystemHistory):
   kernel.jobs.add({
     id: 'usage-system-history',
     schedule: { every: milliseconds(HISTORY_EVERY_MS) },
-    run: () => history.record(kernel.clock.nowMs(), kernel.loop.pressure?.(), kernel.loop.machineHealth?.()),
+    run: () =>
+      Promise.resolve(history.record(kernel.clock.nowMs(), kernel.loop.pressure?.(), kernel.loop.machineHealth?.())),
   });
 }

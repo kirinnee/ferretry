@@ -246,7 +246,7 @@ describe('"All fine" only when every reading is fine', () => {
   type Reading = 'fine' | 'bad' | 'unread';
   const readings: Reading[] = ['fine', 'bad', 'unread'];
   const scene = (load: Reading, memory: Reading, disk: Reading, daemon: Reading, ferrets: Reading) => {
-    const over: Partial<SystemSources> = {};
+    const over: { -readonly [K in keyof SystemSources]?: SystemSources[K] } = {};
     const strain: { -readonly [K in keyof MachineStrain]: MachineStrain[K] } = {};
     let p = { ...pressure };
     let h = { ...health };
@@ -306,8 +306,22 @@ describe('"All fine" only when every reading is fine', () => {
               should([label, view.load.problem]).deepEqual([label, named(load, 'load')]);
               should([label, view.memory.problem]).deepEqual([label, named(memory, 'memory')]);
               should([label, view.disk.problem]).deepEqual([label, named(disk, 'disk')]);
-              should([label, view.daemon.problem]).deepEqual([label, daemon === 'bad' && daemon !== 'unread']);
+              should([label, view.daemon.problem]).deepEqual([label, daemon === 'bad']);
             }
     should(fine).equal(1);
+  });
+});
+
+describe('what waits to restart', () => {
+  it('should name each ferret waiting, from the queue’s own name, else the list’s, else its id', () => {
+    const entry = (id: string, name?: string) => ({
+      id,
+      since: AT,
+      reason: 'mid-turn' as const,
+      onlyIfOutdated: false,
+      ...(name === undefined ? {} : { name }),
+    });
+    const view = build({ restarts: [entry('a', 'queued-name'), entry('b'), entry('zz')] as never });
+    should(view.waiting.restarts?.map(row => row.name)).deepEqual(['queued-name', 'beta', 'zz']);
   });
 });
