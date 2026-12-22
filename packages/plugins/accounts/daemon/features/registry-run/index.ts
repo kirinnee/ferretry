@@ -8,6 +8,7 @@ import type { AuditSink } from '../../lib/local-ports.ts';
 import type { JustInTimeGrants } from '../../lib/just-in-time/service.ts';
 import type { SignInRuleService } from '../../lib/sign-in-rules/service.ts';
 import { locateProgram } from './adapters/program.ts';
+import { agentToolDetail } from './lib/audit-detail.ts';
 import { RegistryAuthority } from './lib/authority.ts';
 import { RegistryRunService } from './lib/service.ts';
 import { registryRunRoutes } from './routes.ts';
@@ -15,7 +16,7 @@ import { registryRunRoutes } from './routes.ts';
 /** `DOCKER_HOST` for every docker run: the local Engine socket only. */
 const DOCKER_ENGINE = 'unix:///var/run/docker.sock';
 
-/** Compose the npm policy over Vault's one use executor. Docker stays refused until its helper channel is attested. */
+/** Compose the npm policy over Vault's one use executor. Docker runs through the kernel's attested helper channel. */
 export function buildRegistryRun(
   ctx: AccountsContext,
   core: AccountsCore,
@@ -79,14 +80,7 @@ export function buildRegistryRun(
         cause: 'daemon',
         subject: 'account run',
         outcome: entry.outcome,
-        detail: {
-          session: entry.ferret.slice(0, 64),
-          account: entry.account,
-          tool: entry.tool,
-          registry: entry.registry,
-          ...(entry.deliveries === undefined ? {} : { deliveries: entry.deliveries }),
-          ...(entry.helperRefusals === undefined ? {} : { helperRefusals: entry.helperRefusals }),
-        },
+        detail: agentToolDetail(entry),
       });
     },
   });

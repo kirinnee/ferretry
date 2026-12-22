@@ -8,6 +8,7 @@ import {
   dockerCredential,
   dockerServerKey,
 } from '../../../daemon/features/registry-run/lib/docker-files.ts';
+import { agentToolDetail } from '../../../daemon/features/registry-run/lib/audit-detail.ts';
 import { imageRegistry, refusedArgument } from '../../../daemon/features/registry-run/lib/guard.ts';
 import {
   RegistryRunService,
@@ -455,5 +456,60 @@ describe('a docker run', () => {
     await w.service.run('f1', run(['push', 'ghcr.io/alice/app'], 'ghcr.io'));
     expect(w.specs[0]?.server).toBe('ghcr.io');
     expect(JSON.parse(w.files['docker-config/config.json'] ?? '')).toEqual({ credHelpers: { 'ghcr.io': 'fy' } });
+  });
+});
+
+describe('every refusal code reaches the agent.tool record', () => {
+  // A record per code: adding a code to the kernel's union fails to compile here until it is listed.
+  const CODES: Record<HelperRefusal, true> = {
+    uid: true,
+    unreadable: true,
+    early: true,
+    parent: true,
+    reused: true,
+    executable: true,
+    loader: true,
+    request: true,
+    server: true,
+    deliveries: true,
+    closed: true,
+  };
+  for (const code of Object.keys(CODES) as HelperRefusal[])
+    test(`${code}: the run's audit entry names it and the record detail carries it`, async () => {
+      const w = world({
+        overrides: {
+          use: async () => {
+            w.specs[0]?.refused?.(code);
+            return { outcome: 'exited', exitCode: 0, stdout: '', stderr: '', truncated: false, used: [] };
+          },
+        },
+      });
+      await w.service.run('f1', run(['pull', 'alpine']));
+      expect(w.audits[0]).toMatchObject({ helperRefusals: code });
+      const detail = agentToolDetail(w.audits[0] as never);
+      expect(detail).toMatchObject({ helperRefusals: code, deliveries: 0 });
+      expect(JSON.stringify(detail)).not.toContain(TOKEN);
+    });
+
+  test('repeated refusals of one code are recorded once, in first-seen order', async () => {
+    const w = world({
+      overrides: {
+        use: async () => {
+          for (const code of ['parent', 'uid', 'parent', 'uid', 'parent'] as const) w.specs[0]?.refused?.(code);
+          return { outcome: 'exited', exitCode: 0, stdout: '', stderr: '', truncated: false, used: [] };
+        },
+      },
+    });
+    await w.service.run('f1', run(['pull', 'alpine']));
+    expect(w.audits[0]).toMatchObject({ helperRefusals: 'parent,uid' });
+  });
+
+  test('a record without a docker run carries neither field', () => {
+    expect(agentToolDetail({ ferret: 'f', account: 'a', tool: 'npm', registry: 'r' })).toEqual({
+      session: 'f',
+      account: 'a',
+      tool: 'npm',
+      registry: 'r',
+    });
   });
 });

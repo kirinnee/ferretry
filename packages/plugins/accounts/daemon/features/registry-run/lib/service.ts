@@ -68,7 +68,7 @@ export interface RegistryRunDeps {
     readonly outcome: 'succeeded' | 'failed';
     /** Docker only: how many times the helper was given the credential (a count, never a value). */
     readonly deliveries?: number;
-    /** Docker only: the reason CODES of connections the channel refused, comma-joined. */
+    /** Docker only: the distinct reason CODES of connections the channel refused (first seen first), comma-joined. */
     readonly helperRefusals?: string;
   }) => Promise<void>;
 }
@@ -214,7 +214,7 @@ export class RegistryRunService {
     if (helper === undefined)
       return refused('The product client was not found in a trusted place on this machine, so nothing ran.');
     const folder = await this.deps.folder();
-    const refusals: HelperRefusal[] = [];
+    const refusals = new Set<HelperRefusal>();
     let deliveries = 0;
     let succeeded = false;
     let channel: HelperChannel | undefined;
@@ -245,7 +245,7 @@ export class RegistryRunService {
         server: dockerServerKey(registry),
         maxDeliveries: 4,
         deadlineMs: timeoutMs + 5_000,
-        refused: reason => void refusals.push(reason),
+        refused: reason => void refusals.add(reason),
       });
       channel = opened;
       opened.serve(async () => {
@@ -311,7 +311,7 @@ export class RegistryRunService {
           registry,
           outcome: succeeded ? 'succeeded' : 'failed',
           deliveries,
-          ...(refusals.length === 0 ? {} : { helperRefusals: refusals.join(',') }),
+          ...(refusals.size === 0 ? {} : { helperRefusals: [...refusals].join(',') }),
         })
         .catch(() => undefined);
     }
