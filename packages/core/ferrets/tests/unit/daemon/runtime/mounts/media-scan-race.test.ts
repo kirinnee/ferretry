@@ -7,7 +7,7 @@ import type { ApiResponse, Redaction, RedactionScope } from '@ferretry/kernel/co
 import should from 'should';
 import { sessionFilesystemRoutes } from '../../../../../daemon/lib/runtime/mounts/session-filesystem.ts';
 import { SessionFilesystem } from '../../../../../daemon/lib/session/filesystem/index.ts';
-import { PosixSessionRootPinner } from '../../../../support/daemon/session-filesystem/index.ts';
+import { PosixSessionRootPinner } from '@ferretry/kernel/testing';
 import { refusalOf } from '../../support/calls.ts';
 import { requestOf } from '../../support/requests.ts';
 import { FakeRootPinner, FakeSessionGit, treeOf } from '../../session/filesystem/support.ts';

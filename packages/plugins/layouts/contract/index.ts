@@ -15,6 +15,7 @@ import {
 } from './wire.ts';
 
 export * from './builtins.ts';
+export * from './endpoints.ts';
 export * from './wire.ts';
 
 export const LAYOUTS_WORDS: readonly Word[] = [

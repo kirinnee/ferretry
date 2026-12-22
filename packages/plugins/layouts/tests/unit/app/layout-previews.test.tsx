@@ -33,7 +33,7 @@ describe('the scene for a layout key', () => {
   });
 
   test('a phone has no drawer on screen: only bottom adds the bar', () => {
-    expect(stateFor('phone.nav.side', 'right')).toEqual(stateFor('phone.nav.side', 'left'));
+    expect(stateFor('phone.nav.side', 'left')).toMatchObject({ drawer: 'none', bottom: false, device: 'phone' });
     expect(stateFor('phone.nav.side', 'bottom')).toMatchObject({ drawer: 'none', bottom: true, device: 'phone' });
   });
 

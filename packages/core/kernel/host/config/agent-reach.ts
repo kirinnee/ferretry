@@ -48,7 +48,7 @@ const FILES: ReadonlyMap<string, string> = new Map([
   // Each one's `loosens` holds what today's did: a new or re-aimed proxy; any time-zone change and the public feed on.
   ['browsers.yaml', "machine.yaml's browser mode and proxy (a new or re-aimed proxy is held)"],
   ['usage.yaml', "machine.yaml's time zone and public feed (a time-zone change and the feed on are held)"],
-  // Today's machine.yaml `conversations.listComputer` ("Keep in sync", docs/migration/v4-formats.md): no rule of
+  // Today's machine.yaml `conversations.listComputer`: no rule of
   // today's judged it, and 5.0's `neverLoosens` holds nothing either, so parity maps it.
   ['conversation.yaml', "machine.yaml's conversations.listComputer (keep in sync)"],
 ]);

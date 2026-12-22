@@ -47,7 +47,6 @@ async function world(initial: string) {
     config: () => port.file(PullsConfigDef),
     projects: async () => [P1, P2].map(id => ({ id, name: id, path: `/work/${id}` })) as never,
     accounts: async () => [],
-    ferretProjects: async () => [],
   });
   const patch = async (project: string, body: object) =>
     (await routes['PATCH /v1/pulls/watch/:project']({

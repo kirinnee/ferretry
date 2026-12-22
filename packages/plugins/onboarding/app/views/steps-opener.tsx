@@ -18,8 +18,8 @@
 
 import { type DeviceViewProps, useDevicePaired, useEveryDaemon, useOptionalRouter } from '@ferretry/app';
 import { useEffect, useRef } from 'react';
-import { sideOf } from '../../contract/index.ts';
-import { onboardingScreen } from '../onboarding-screen.ts';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { OnboardingEndpoints, sideOf } from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
 import { unfinishedProjectSetup } from '../features/setup-flow/project-resume.ts';
 import { browserLedgerStorage } from '../features/setup-flow/use-setup-flow.ts';
@@ -76,8 +76,8 @@ export function createStepsOpener() {
         if (!fresh || decided.current.has(row.daemon) || row.locked || !row.online) continue;
         if (!paired.some(machine => machine.daemon === row.daemon)) continue;
         decided.current.add(row.daemon);
-        onboardingScreen(row.client)
-          .load()
+        endpointsClient(OnboardingEndpoints, row.client)
+          .view()
           .then(
             view => {
               const waiting = view.steps.filter(step => sideOf(step) === 'daemon' && step.state === 'pending');

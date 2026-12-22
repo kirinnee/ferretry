@@ -42,7 +42,7 @@ describe('the words on the wire', () => {
     should(flag).eql({ kind: 'unattended_question', ferret: 'f1', state: 'idle', name: 'rae', detail: 'x' });
   });
 
-  it('should send the task an orphaned flag is about under `task`, and still read the key it had before', () => {
+  it('should send the task an orphaned flag is about under `task` and reject the former key', () => {
     // Arrange
     const anomaly = {
       kind: 'orphaned_card',
@@ -59,7 +59,8 @@ describe('the words on the wire', () => {
     // Assert
     should(flag.task).eql({ id: 'F1' });
     should(flag).not.have.property('card');
-    should(WardenFlagSchema.safeParse(oldSpelling).success).equal(true);
+    should(WardenFlagSchema.safeParse(oldSpelling).success).equal(false);
+    should(WardenFlagSchema.safeParse(flag).success).equal(true);
   });
 
   it('should carry the blessing under the ferret', () => {
@@ -82,6 +83,27 @@ describe('the words on the wire', () => {
 
     // Assert
     should(run).eql({ sweptAt: '2026-11-06T10:00:00.000Z', flags: [], message: 'nothing' });
+  });
+
+  it('should send input and inbox stuck flags through the unified run and status lists', async () => {
+    const anomalies = (['input_stuck', 'inbox_stuck'] as const).map(kind => ({
+      kind,
+      sessionId: 'f1',
+      status: 'awaiting_user' as const,
+      detail: kind,
+    }));
+    const run = toWireRun({ sweptAt: T0, anomalies });
+    const status = toWireStatus({ ...(await harness({}).service.status()), anomalies });
+    const expected = anomalies.map(anomaly => ({
+      kind: anomaly.kind,
+      ferret: 'f1',
+      state: 'idle',
+      detail: anomaly.kind,
+    }));
+    should(run.flags).eql(expected);
+    should(status.flags).eql(expected);
+    should(run).not.have.properties(['anomalies', 'stuckInput', 'stuckInbox']);
+    should(status).not.have.properties(['anomalies', 'stuckInput', 'stuckInbox']);
   });
 
   it('should restate the agenda sources in the contract words', () => {

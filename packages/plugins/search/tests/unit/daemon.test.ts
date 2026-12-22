@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import type { Log, OutboundSecretOutcome } from '@ferretry/kernel/contract';
+import { MAX_TEXT_BODY_BYTES, type Log, type OutboundSecretOutcome } from '@ferretry/kernel/contract';
 import { config as hostConfig, state as hostState } from '@ferretry/kernel/host';
 import type { DaemonImplementation, Manifest } from '@ferretry/kernel/manifest';
 import { type DrivenClock, ferret, fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -828,5 +828,26 @@ describe('a daily counter that breaks part-way through a fall-through', () => {
     });
     expect(seen).toHaveLength(1);
     await host.stop();
+  });
+});
+
+describe('search JSON route boundaries', () => {
+  test.each([
+    ['PUT', '/v1/web-search/setup', { providers: ['not-a-provider'] }],
+    ['POST', '/v1/web-search/test', { provider: 'not-a-provider' }],
+  ])('%s %s refuses an invalid or oversized body before anything is sent', async (method, path, body) => {
+    const { host, seen } = await hostFor(undefined);
+    try {
+      const invalid = await host.request(method, path, { as: owner(), body });
+      expect([invalid.status, invalid.json<{ code: string }>().code]).toEqual([400, 'invalid_request']);
+      const oversized = await host.request(method, path, {
+        as: owner(),
+        body: { extra: 'x'.repeat(MAX_TEXT_BODY_BYTES) },
+      });
+      expect([oversized.status, oversized.json<{ code: string }>().code]).toEqual([413, 'body_too_large']);
+      expect(seen).toEqual([]);
+    } finally {
+      await host.stop();
+    }
   });
 });

@@ -1,15 +1,17 @@
-import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
-  DesignAnswerSchema,
-  DesignRequestSchema,
+  type EndpointsClient,
+  endpointsClient,
+  type PluginClient,
+  type TerminalIo,
+  type VerbHandler,
+  type VerbInvocation,
+} from '@ferretry/kernel/manifest';
+import {
   EVIDENCE_KINDS,
-  FindingsAnswerSchema,
-  FindingsRequestSchema,
-  type FindingSubmission,
+  type EvidenceKind,
+  type FindingsRequest,
+  LoopsEndpoints,
   type RoundsAnswer,
-  RoundsAnswerSchema,
-  RulingSchema,
-  VerdictAnswerSchema,
 } from '../../contract/index.ts';
 import { renderDesign, renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
 
@@ -71,12 +73,12 @@ const placeOf = (at: string): { file: string; line?: number } => {
 };
 
 /** `test:the name` is a piece of evidence of kind `test`. The detail may hold colons. */
-const evidenceOf = (pair: string): { kind: string; detail: string } | undefined => {
+const evidenceOf = (pair: string): { kind: EvidenceKind; detail: string } | undefined => {
   const at = pair.indexOf(':');
   const kind = pair.slice(0, at);
   return at < 1 || !(EVIDENCE_KINDS as readonly string[]).includes(kind)
     ? undefined
-    : { kind, detail: pair.slice(at + 1) };
+    : { kind: kind as EvidenceKind, detail: pair.slice(at + 1) };
 };
 
 /** The needs a verdict addresses: each flag's words are finding ids, comma separated, each closed with the outcome the flag names. */
@@ -94,7 +96,7 @@ const idsOf = (
 const FINDING_FLAGS = ['issue', 'outside-diff', 'lens', 'severity', 'text', 'evidence', 'at', 'reach'] as const;
 
 /** The findings a person named, from flags or from `--json`, or the sentence that says what is wrong with how they asked. */
-const findingsOf = (invocation: VerbInvocation): { sha: string; findings: readonly FindingSubmission[] } | string => {
+const findingsOf = (invocation: VerbInvocation): FindingsRequest | string => {
   const sha = textOf(invocation, 'sha');
   const json = textOf(invocation, 'json');
   if (json !== undefined) {
@@ -109,7 +111,7 @@ const findingsOf = (invocation: VerbInvocation): { sha: string; findings: readon
     } catch {
       return '--json is not JSON';
     }
-    const parsed = FindingsRequestSchema.safeParse(
+    const parsed = LoopsEndpoints.submitFindings.request.safeParse(
       Array.isArray(raw) ? { sha, findings: raw } : { sha, ...(raw as object) },
     );
     if (!parsed.success)
@@ -132,7 +134,7 @@ const findingsOf = (invocation: VerbInvocation): { sha: string; findings: readon
   const at = textOf(invocation, 'at');
   const issue = textOf(invocation, 'issue');
   const reach = textOf(invocation, 'reach');
-  const parsed = FindingsRequestSchema.safeParse({
+  const parsed = LoopsEndpoints.submitFindings.request.safeParse({
     sha,
     findings: [
       {
@@ -157,8 +159,14 @@ const findingsOf = (invocation: VerbInvocation): { sha: string; findings: readon
  * this follows each cursor until both lists have ended and hands back one whole answer. The round is pinned after the first page
  * (a newer round opening between pages must not mix two rounds), and a cursor that does not move is refused rather than looped on.
  */
-const readRound = async (client: PluginClient, task: string, round: string | undefined): Promise<RoundsAnswer> => {
-  const first = await readPage(client, task, round === undefined ? {} : { round });
+const readRound = async (
+  api: EndpointsClient<typeof LoopsEndpoints>,
+  task: string,
+  round: string | undefined,
+): Promise<RoundsAnswer> => {
+  const readPage = async (query: Record<string, string>): Promise<RoundsAnswer> =>
+    await api.round({ params: { task }, ...(Object.keys(query).length === 0 ? {} : { query }) });
+  const first = await readPage(round === undefined ? {} : { round });
   let whole = first;
   let more = first.more;
   while (more.findings !== null || more.rulings !== null) {
@@ -167,7 +175,7 @@ const readRound = async (client: PluginClient, task: string, round: string | und
       findingsAfter: more.findings ?? 'end',
       rulingsAfter: more.rulings ?? 'end',
     };
-    const page = await readPage(client, task, query);
+    const page = await readPage(query);
     if (
       (more.findings !== null && page.more.findings === more.findings) ||
       (more.rulings !== null && page.more.rulings === more.rulings)
@@ -186,19 +194,12 @@ const readRound = async (client: PluginClient, task: string, round: string | und
   return { ...whole, more: { findings: null, rulings: null } };
 };
 
-const readPage = async (client: PluginClient, task: string, query: Record<string, string>): Promise<RoundsAnswer> =>
-  RoundsAnswerSchema.parse(
-    await client.call('GET /v1/rounds/:task', {
-      params: { task },
-      ...(Object.keys(query).length === 0 ? {} : { query }),
-    }),
-  );
-
 /**
  * `fy round …` (E9): what a reviewer ferret uses to give its findings and verdict, and what anyone uses to read a round. It replaces
  * the `fy loop report` the templates once mentioned. Each write mints ONE request id, so a retry is the same request.
  */
 export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<RoundVerb, VerbHandler> {
+  const api = endpointsClient(LoopsEndpoints, client);
   const usage = (message: string): number => {
     io.err(`${message}\n`);
     return USAGE;
@@ -233,13 +234,11 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
           return usage(`--evidence wants kind:detail with a kind of ${EVIDENCE_KINDS.join(', ')}, not "${pair}"`);
         given.push(piece);
       }
-      const ruling = RulingSchema.parse(
-        await client.call('POST /v1/rounds/:task/rule', {
-          params: { task },
-          body: { issue, reason, ...(given.length === 0 ? {} : { given }) },
-          headers: headers(),
-        }),
-      );
+      const ruling = await api.rule({
+        params: { task },
+        body: { issue, reason, ...(given.length === 0 ? {} : { given }) },
+        headers: headers(),
+      });
       io.out(has(invocation, 'json') ? JSON.stringify(ruling) : renderRuling(ruling));
       return OK;
     },
@@ -249,7 +248,7 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       const round = textOf(invocation, 'round');
       if (round !== undefined && !/^[1-9][0-9]{0,5}$/u.test(round)) return usage('--round is a whole number from 1');
       const json = has(invocation, 'json');
-      const answer = await readRound(client, task, round);
+      const answer = await readRound(api, task, round);
       io.out(json ? JSON.stringify(answer) : renderRound(answer));
       return OK;
     },
@@ -258,9 +257,7 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       if (task === undefined) return usage('name the task (for example F12)');
       const body = findingsOf(invocation);
       if (typeof body === 'string') return usage(body);
-      const answer = FindingsAnswerSchema.parse(
-        await client.call('POST /v1/rounds/:task/findings', { params: { task }, body, headers: headers() }),
-      );
+      const answer = await api.submitFindings({ params: { task }, body, headers: headers() });
       io.out(renderFindings(answer));
       return OK;
     },
@@ -274,24 +271,22 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
         ...idsOf(listOf(invocation, 'resolved'), 'resolved'),
         ...idsOf(listOf(invocation, 'not-reproduced'), 'not-reproduced'),
       ];
-      const answer = VerdictAnswerSchema.parse(
-        await client.call('POST /v1/rounds/:task/verdict', {
-          params: { task },
-          body: {
-            verdict: has(invocation, 'ready') ? 'ready' : 'blocked',
-            sha,
-            ...(addresses.length === 0 ? {} : { addresses }),
-          },
-          headers: headers(),
-        }),
-      );
+      const answer = await api.submitVerdict({
+        params: { task },
+        body: {
+          verdict: has(invocation, 'ready') ? 'ready' : 'blocked',
+          sha,
+          ...(addresses.length === 0 ? {} : { addresses }),
+        },
+        headers: headers(),
+      });
       io.out(renderVerdict(answer));
       return OK;
     },
     'round design': async invocation => {
       const task = taskOf(invocation);
       if (task === undefined) return usage('name the task (for example F12)');
-      const parsed = DesignRequestSchema.safeParse({
+      const parsed = LoopsEndpoints.submitDesign.request.safeParse({
         decision: textOf(invocation, 'decision'),
         invariant: textOf(invocation, 'invariant'),
         why: textOf(invocation, 'why'),
@@ -300,9 +295,7 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
         return usage(
           `the design answer is not usable: --decision patch|redesign, --invariant and --why are all required (${parsed.error.issues[0]?.path.join('.') ?? ''} ${parsed.error.issues[0]?.message ?? ''})`.trim(),
         );
-      const answer = DesignAnswerSchema.parse(
-        await client.call('POST /v1/rounds/:task/design', { params: { task }, body: parsed.data, headers: headers() }),
-      );
+      const answer = await api.submitDesign({ params: { task }, body: parsed.data, headers: headers() });
       io.out(renderDesign(answer));
       return OK;
     },

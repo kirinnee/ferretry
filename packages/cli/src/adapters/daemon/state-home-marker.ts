@@ -27,7 +27,7 @@ export const homeMarker: Pick<IStateHomeClaimPort, 'inspect'> = {
 /**
  * Why a service definition may not be written for `home`, or `undefined` when it is a Ferretry 5 home. Reads only.
  * A folder with content and no usable `home.json` (a Ferretry 4 home above all) is refused with the SAME sentence the
- * daemon gives (`decideHome`, one owner of the words): it names the carry-over prompt and the way back to Ferretry 4,
+ * daemon gives (`decideHome`, one owner of the words): it says Ferretry 5 does not read an older home,
  * and says nothing was changed. "The daemon creates it on its first start" is true only of a folder that is missing or
  * empty, so it is said only of those.
  */

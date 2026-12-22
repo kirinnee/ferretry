@@ -7,7 +7,8 @@ import { browserClipboardWriter, CopyButton, ExternalLink, Loading } from '@ferr
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import type { CiJobLog, CiLogStep } from '../../../contract/job-log.ts';
-import { type CiClient, type CiFailure, type CiScope, failureOf, fetchJobLog } from './ci-api.ts';
+import { type PullsClient, pullsApi, repoParams } from '../../lib/client.ts';
+import { type CiFailure, type CiScope, failureOf } from './ci-api.ts';
 
 type Load =
   | { readonly kind: 'idle' }
@@ -221,7 +222,7 @@ function cutNote(log: CiJobLog): string | undefined {
 }
 
 export interface JobLogProps {
-  readonly client: CiClient;
+  readonly client: PullsClient;
   readonly scope: CiScope;
   readonly jobId: number;
   readonly jobName: string;
@@ -239,14 +240,16 @@ export function JobLogView({ client, scope, jobId, jobName, githubUrl }: JobLogP
     if (round === 0) return undefined;
     const abort = new AbortController();
     setLoad({ kind: 'loading' });
-    fetchJobLog(reading.current.client, reading.current.scope, jobId, abort.signal).then(
-      log => {
-        if (!abort.signal.aborted) setLoad({ kind: 'ready', log });
-      },
-      (cause: unknown) => {
-        if (!abort.signal.aborted) setLoad({ kind: 'failed', failure: failureOf(cause) });
-      },
-    );
+    pullsApi(reading.current.client)
+      .jobLog({ params: { ...repoParams(reading.current.scope), jobId: String(jobId) }, signal: abort.signal })
+      .then(
+        log => {
+          if (!abort.signal.aborted) setLoad({ kind: 'ready', log });
+        },
+        (cause: unknown) => {
+          if (!abort.signal.aborted) setLoad({ kind: 'failed', failure: failureOf(cause) });
+        },
+      );
     return () => abort.abort();
   }, [round, jobId]);
   return (
