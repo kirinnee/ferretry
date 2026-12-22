@@ -24,6 +24,8 @@ export * from './kernel.ts';
 export * from './notification-filter.ts';
 export * from './once.ts';
 export * from './pacer.ts';
+export * from './config-waiting.ts';
+export * from './terminal-line.ts';
 export * from './plugin-switch.ts';
 export * from './policy.ts';
 export * from './pinned.ts';

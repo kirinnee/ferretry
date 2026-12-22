@@ -4,8 +4,9 @@
  * the ticked ones. CHECK lists what is added and what each runs: sign in where a server asks for it, then the footer's
  * act tests the untested ones, which is the yes to starting them. A server that needs a sign-in is not tested until the
  * sign-in is finished; a tested one can be tried again from its row.
- * With nothing to pick and nothing added the page skips itself. The shell owns the frame (title, progress, Back, Later);
- * Skip leaves the step without adding anything.
+ * With nothing to pick and nothing added the page skips itself. The shell owns the frame (title, progress, Back, *Skip for now*);
+ * the page has no skip of its own: *Skip for now* leaves the step without adding anything and records it as left for later (a quiet
+ * "Skip" of its own recorded it done, and the end page then ticked a step nobody did).
  */
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { Button, ExternalLink, SegmentedChoice } from '@ferretry/app/ui';
@@ -321,7 +322,6 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
             busy,
             busyLabel: label.startsWith('Test') ? 'Testing…' : 'Adding…',
             onClick: () => handler.current(),
-            quiet: { label: 'Skip', disabled: busy, onClick: () => host.current?.next() },
           },
     );
   }, [label, disabled, busy]);

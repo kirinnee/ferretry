@@ -462,7 +462,7 @@ describe('the /pair page', () => {
       const { Page } = setup(idle, [machine]);
       const moves: Navigation[] = [];
       view = await mount(<Page {...props(PAGE, moves)} />);
-      expect(must(back(), 'Back').textContent).toBe('Back');
+      expect(must(back(), 'Back').getAttribute('aria-label')).toBe('Back');
       await interact(() => must(back(), 'Back').click());
       expect(moves).toEqual([{ to: `/d/${DAEMON}`, replace: undefined }]);
     });

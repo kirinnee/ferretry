@@ -51,8 +51,15 @@ describe('the connector on a real daemon, at its own address', () => {
   });
 
   test('the owner confirms it at the machine, and the listener opens LIVE (no restart)', async () => {
-    const put = await daemon.call('PUT', '/v1/config/file', { path: 'connector.yaml', text: CONFIG });
-    expect(put.status, put.text).toBe(200);
+    // Saving the held text again no longer confirms it (docs/config-files.md rule 3): the owner confirms by the etag that was reviewed.
+    const read = await daemon.call('GET', '/v1/config/file?path=connector.yaml');
+    expect(read.status, read.text).toBe(200);
+    const confirmed = await daemon.call('POST', '/v1/config/confirm', {
+      path: 'connector.yaml',
+      etag: (JSON.parse(read.text) as { etag: string }).etag,
+    });
+    expect(confirmed.status, confirmed.text).toBe(200);
+    expect(JSON.parse(confirmed.text)).toMatchObject({ confirmed: true });
     for (let wait = 0; wait < 50; wait++) {
       if ((await fetch(`${ORIGIN}/oauth/authorize/wait`).catch(() => undefined))?.status === 400) break;
       await Bun.sleep(100);

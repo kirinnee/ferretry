@@ -104,10 +104,9 @@ const lastAct = (harness: Recorder) => {
   return call?.kind === 'act' ? call.spec : null;
 };
 
-/** The footer's primary ('add') or its one quiet action ('later' = Not now) as the page registered them. */
-const action = (harness: Recorder, id: 'add' | 'later') => {
-  const spec = must(lastAct(harness), 'the page registered no act');
-  const part = id === 'add' ? spec : must(spec.quiet, 'the quiet action');
+/** The footer's primary as the page registered it (the way past is the frame's *Skip for now*, never the page's). */
+const action = (harness: Recorder, _id: 'add') => {
+  const part = must(lastAct(harness), 'the page registered no act');
   return {
     label: part.label,
     disabled: part.disabled === true,
@@ -127,13 +126,14 @@ describe('the access.passkey client step', () => {
     expect(panel?.slot).toBe('onboarding.step');
   });
 
-  it('hands the footer two actions (add / not now) and draws no button in the body, with the minutes left', async () => {
+  it('hands the footer one action (add) and no quiet one of its own, and draws no button in the body, with the minutes left', async () => {
     const { harness, screen } = await draw(OPEN);
     try {
       expect(harness.decision).toBe('shown');
       const root = must(screen.container.querySelector<HTMLElement>('[data-passkey-step]'), 'the step');
       expect(action(harness, 'add').label).toBe('Add a passkey');
-      expect(action(harness, 'later').label).toBe('Not now');
+      // The way past is the frame's *Skip for now* (it records the page as left for later): a quiet "Not now" here recorded it done.
+      expect(lastAct(harness)?.quiet).toBeUndefined();
       expect(root.textContent).toContain('7 minutes left');
       expect(root.querySelectorAll('button').length).toBe(0);
       expect(root.querySelector('input[type="radio"]')).toBeNull();
@@ -241,11 +241,11 @@ describe('the access.passkey client step', () => {
     }
   });
 
-  it('"Not now" is the whole answer: it moves on at once and records nothing on the ledger', async () => {
+  it('has no "Not now" of its own: nothing it hands the footer moves on or records anything', async () => {
     const { harness, paths, screen } = await draw(OPEN);
     try {
-      await interact(() => action(harness, 'later').click());
-      expect(harness.count('next')).toBe(1);
+      expect(lastAct(harness)?.quiet).toBeUndefined();
+      expect(harness.count('next')).toBe(0);
       expect(harness.count('done')).toBe(0);
       expect(paths).toEqual(['/v1/passkeys']);
     } finally {

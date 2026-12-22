@@ -1,28 +1,17 @@
 /**
- * THE LAST PAGE: a real ending, not a box. The picture is the `onboarding.end` slot's (Access places the cheering ferret,
- * which answers a hover or a tap; Onboarding imports nothing of it) and fills the frame's demo column: the right half on a
- * desktop, above the page on a phone. The body is the two borderless checklists (this machine, this device;
+ * THE LAST PAGE: a real ending, not a box. The ferret on the frame's ledge cheers when everything is done (and thinks while
+ * the machine is still being read). The body is the two borderless checklists (this machine, this device;
  * `setup-summary.tsx`), then the way on:
  * ONE primary button (the footer's "Open this machine") and the two ways to start work as secondary buttons, all three
  * ONE width (`end-page.css`): a project, or a conversation without one. Those two buttons and the sentence about working
  * projectless are the Home card's (`../stepper/project-action.ts`), so the words never differ between the two places.
  * Either one missing (its plugin is paused) leaves the other; both missing leaves just the way to the machine's Home.
  */
-import {
-  daemonHomeHref,
-  daemonSettingsHref,
-  PanelSlot,
-  StepDemo,
-  StepPageFrame,
-  useOptionalRouter,
-  useScreenHref,
-  useSlotHasUsablePanels,
-} from '@ferretry/app';
+import { daemonHomeHref, daemonSettingsHref, StepPageFrame, useOptionalRouter, useScreenHref } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 import './end-page.css';
-import { ONBOARDING_END_SLOT } from '../../../contract/index.ts';
 import type { Unsaved } from './use-setup-flow.ts';
 import { type ReactNode, useMemo } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
@@ -31,27 +20,6 @@ import { DefaultsSummary } from './defaults-summary.tsx';
 import { leftToFinish, SetupSummary } from './setup-summary.tsx';
 import { RouterLink } from '../../views/steps-screen.tsx';
 import { addProjectHref, continueConversationHref, projectAction } from '../stepper/project-action.ts';
-
-/** The picture, in the frame's demo column. */
-function Picture({ children }: { readonly children: ReactNode }): ReactNode {
-  return (
-    <StepDemo>
-      <div className="fy-end__mascot" data-end-mascot="" aria-hidden="true">
-        {children}
-      </div>
-    </StepDemo>
-  );
-}
-
-/** The `onboarding.end` slot's panels; with none usable (Access off) the page draws no column. */
-function SlotPicture({ daemon }: { readonly daemon: string }): ReactNode {
-  const usable = useSlotHasUsablePanels(daemon, ONBOARDING_END_SLOT);
-  return usable ? (
-    <Picture>
-      <PanelSlot daemon={daemon} slot={ONBOARDING_END_SLOT} />
-    </Picture>
-  ) : null;
-}
 
 /** The step whose page is an offer on this page rather than a default (`projects.github`: an account is the person's to connect). */
 const GITHUB_OFFER = 'projects.github';
@@ -78,7 +46,6 @@ export function EndPage({
   runtimesRead = 'made',
   onRetry,
   offers = [],
-  picture,
 }: {
   readonly daemon: string;
   /** Where project setup left the person (the project it registered): the way on is then "Open <project>", not a second project button. */
@@ -92,8 +59,6 @@ export function EndPage({
   readonly offers?: readonly string[];
   /** Where the machine's runtime check stands: until it has answered (or when it could not), the heading claims nothing. */
   readonly runtimesRead?: RuntimesRead;
-  /** Stands in for the `onboarding.end` slot's picture (a browser scene has no shell); `null` is no picture. */
-  readonly picture?: ReactNode;
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();
@@ -119,6 +84,7 @@ export function EndPage({
     <StepPageFrame
       title={heading.title}
       line={heading.line}
+      pose={unsure ? 'think' : left.length === 0 ? 'cheer' : 'sit'}
       {...(onBack === undefined ? {} : { back: { onClick: onBack } })}
       next={{ label: opens?.label ?? 'Open this machine', onClick: home }}
     >
@@ -139,11 +105,6 @@ export function EndPage({
               ))}
             </ul>
           </div>
-        )}
-        {picture === undefined ? (
-          <SlotPicture daemon={daemon} />
-        ) : picture === null ? null : (
-          <Picture>{picture}</Picture>
         )}
         <SetupSummary daemon={daemon} steps={summary} />
         <p className="fy-end__note" data-flow-end-conversations="">
