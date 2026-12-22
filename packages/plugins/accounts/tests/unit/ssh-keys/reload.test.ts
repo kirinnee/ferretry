@@ -7,6 +7,7 @@ import accounts from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
 import { SshGrants } from '../../../daemon/lib/ssh-keys/grants.ts';
 import { GrantAgents } from '../../../daemon/lib/ssh-keys/grant-agents.ts';
+import { aHostKey } from './world.ts';
 
 const undo: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -95,12 +96,57 @@ test.each(['timeout', 'failed'] as const)(
   async mode => {
     const w = await world();
     const entered = Promise.withResolvers<void>();
-    const stopping = Promise.withResolvers<void>();
-    const stop = spyOn(GrantAgents.prototype, 'prepareAccountEnd').mockImplementation(() => {
-      entered.resolve();
-      return mode === 'timeout' ? stopping.promise : Promise.reject(new Error('sensitive subprocess output'));
+    const exit = Promise.withResolvers<number>();
+    const rows: unknown[] = [];
+    const old = new GrantAgents({
+      spawn: {
+        start: () =>
+          ({
+            pid: 77,
+            exited: exit.promise,
+            kill: () => undefined,
+            stdout: new ReadableStream({ start: c => c.close() }),
+            stderr: new ReadableStream({ start: c => c.close() }),
+          }) as never,
+      },
+      clock: w.clock,
+      program: async () => '/usr/bin/ssh-agent',
+      load: async () => undefined,
+      createFolder: async () => ({
+        path: '/run/old-grant',
+        publish: async () => undefined,
+        destroy: async () => undefined,
+        disconnect: async () => undefined,
+      }),
+      audit: async event => void rows.push(event),
     });
-    const unconfirmed = spyOn(GrantAgents.prototype, 'auditUnconfirmed');
+    await old.forGrant(
+      {
+        id: 'old-grant',
+        ferret: 'old-ferret',
+        account: 'DEPLOY',
+        server: need.server,
+        expiresAt: w.clock.nowMs() + 10_000,
+      },
+      { id: need.server, user: 'deploy', host: 'box', hostKeys: [aHostKey()] },
+      'public',
+      async () => 'private',
+    );
+    undo.push(async () => {
+      exit.resolve(0);
+      await old.stopAll();
+    });
+    const prepare = GrantAgents.prototype.prepareAccountEnd;
+    const audit = GrantAgents.prototype.auditUnconfirmed;
+    const stop = spyOn(GrantAgents.prototype, 'prepareAccountEnd').mockImplementation(account => {
+      const stopping = prepare.call(old, account);
+      if (mode === 'failed') exit.reject(new Error('sensitive subprocess output'));
+      entered.resolve();
+      return stopping;
+    });
+    const unconfirmed = spyOn(GrantAgents.prototype, 'auditUnconfirmed').mockImplementation(account =>
+      audit.call(old, account),
+    );
     undo.push(
       () => stop.mockRestore(),
       () => unconfirmed.mockRestore(),
@@ -117,7 +163,15 @@ test.each(['timeout', 'failed'] as const)(
     await reload;
     expect(w.effective()).toMatchObject({ switches: { DEPLOY: 'never' } });
     expect(unconfirmed).toHaveBeenCalledWith('DEPLOY');
+    expect(rows).toContainEqual({
+      kind: 'unconfirmed',
+      account: 'DEPLOY',
+      server: need.server,
+      ferret: 'old-ferret',
+      pid: 77,
+    });
+    expect(JSON.stringify(rows)).not.toContain('sensitive subprocess output');
     expect(await w.grants.need(need)).toMatchObject({ kind: 'unavailable' });
-    stopping.resolve();
+    exit.resolve(0);
   },
 );
