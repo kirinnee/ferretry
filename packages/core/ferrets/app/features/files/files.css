@@ -1077,3 +1077,52 @@ button.kt-fs-row:active {
     flex-direction: column;
   }
 }
+
+/* The plain-text fallbacks (the editor or the merge view could not be loaded): the same font and ground as the code. */
+.kt-fs-plain {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 40vh;
+  padding: var(--gap-md);
+  border: 0;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: 1.65;
+  tab-size: 2;
+  white-space: pre;
+  resize: none;
+}
+
+.kt-fs-plain-pair {
+  display: flex;
+  flex-direction: row;
+}
+
+.kt-fs-plain-pair > label {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.kt-fs-plain-pair > label > span {
+  display: block;
+  padding: var(--gap-xs) var(--gap-md);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+@media (max-width: 767px) {
+  .kt-fs-plain-pair {
+    flex-direction: column;
+  }
+
+  /* Stacked, the per-block "pull this in" strip has no height of its own and its buttons land over the other text: on a phone the
+     person edits their side directly instead (Use theirs still takes theirs whole). */
+  .kt-fs-merge .cm-merge-revert {
+    display: none;
+  }
+}

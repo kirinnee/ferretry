@@ -8,7 +8,7 @@
 import { MergeView } from '@codemirror/merge';
 import { Compartment } from '@codemirror/state';
 import { useEffect, useRef } from 'react';
-import { editorKit, languageFor } from './file-editor-kit.ts';
+import { editorKit, languageFor, separatorOf } from './file-editor-kit.ts';
 
 export interface FileMergeProps {
   readonly path: string;
@@ -40,6 +40,7 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
         extensions: [
           editorKit({
             label: `Your text of ${file}`,
+            ...(separatorOf(left) === undefined ? {} : { lineSeparator: separatorOf(left) }),
             readOnly: !edit,
             ...(edit ? { onChange: (text: string) => report.current(text) } : {}),
           }),
@@ -48,7 +49,14 @@ export default function FileMerge({ path, mine, theirs, merging, onMine }: FileM
       },
       b: {
         doc: right,
-        extensions: [editorKit({ label: `${file} as it is now`, readOnly: true }), language.of([])],
+        extensions: [
+          editorKit({
+            label: `${file} as it is now`,
+            readOnly: true,
+            ...(separatorOf(right) === undefined ? {} : { lineSeparator: separatorOf(right) }),
+          }),
+          language.of([]),
+        ],
       },
       highlightChanges: true,
       gutter: true,

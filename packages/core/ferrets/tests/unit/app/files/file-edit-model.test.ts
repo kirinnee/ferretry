@@ -4,6 +4,7 @@ import {
   type EditState,
   editOffer,
   hasUnsaved,
+  lineEndings,
   phaseWords,
   reduceEdit,
   startEdit,
@@ -112,6 +113,37 @@ describe('the edit state machine', () => {
       { type: 'merged', text: 'x' },
     ] as const)
       expect(reduceEdit(clean, event)).toBe(clean);
+  });
+});
+
+describe('text typed back to the old text', () => {
+  it('is still unsaved while a save is on its way, in a conflict and after a lost connection', () => {
+    const inFlight = typed(saving(), 'one\n');
+    expect(inFlight.text).toBe(inFlight.base);
+    expect(hasUnsaved(inFlight)).toBe(true);
+    const conflict = typed(
+      reduceEdit(saving(), { type: 'changed', current: { content: 'f\n', version: V2 } }),
+      'one\n',
+    );
+    expect(hasUnsaved(conflict)).toBe(true);
+    const offline = typed(reduceEdit(saving(), { type: 'offline', note: 'x' }), 'one\n');
+    expect(offline).toMatchObject({ phase: 'offline', text: 'one\n' });
+    expect(hasUnsaved(offline)).toBe(true);
+  });
+  it('after a lost connection Save stays allowed even with the text back at the old one: the repeat is how the person learns', () => {
+    const offline = typed(reduceEdit(saving(), { type: 'offline', note: 'x' }), 'one\n');
+    expect(canSave(offline)).toBe(true);
+    expect(reduceEdit(offline, { type: 'save-start' }).phase).toBe('saving');
+  });
+});
+
+describe('line endings', () => {
+  it('tells LF, CRLF and mixed (a lone CR included) apart', () => {
+    expect(lineEndings('a\nb\n')).toBe('lf');
+    expect(lineEndings('abc')).toBe('lf');
+    expect(lineEndings('a\r\nb\r\n')).toBe('crlf');
+    expect(lineEndings('a\r\nb\n')).toBe('mixed');
+    expect(lineEndings('a\rb')).toBe('mixed');
   });
 });
 

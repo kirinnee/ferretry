@@ -2,16 +2,18 @@
  * THE DRAFTS OF ONE FERRET'S FILES: what a person has typed and not yet saved, kept for as long as the workspace lives.
  *
  * A draft must outlive the pane that shows it: the Files pane unmounts when a phone closes its sheet or another tab takes
- * the screen, and a save in flight must still land and still be heard. So the registry is a plain store, held in
- * `WorkspaceInstances.remembered` (released with the workspace, never written to IndexedDB or localStorage: file text is
- * not put on this device's disk), and the save runs here, not in a component.
+ * the screen, and a save in flight must still land and still be heard. It must also outlive the WORKSPACE: picking another
+ * ferret in the drawer or pressing Back replaces the workspace without asking anybody (only some links ask), so a draft held by the
+ * workspace would go with it. So the registry is a plain store in PAGE MEMORY, per daemon client and ferret (`draftsFor`),
+ * never written to IndexedDB or localStorage (file text is not put on this device's disk), and the save runs here, not in a
+ * component. Coming back to the ferret finds the draft; the page warns before a reload or a closed tab while any is unsaved.
  *
  * It decides nothing about WHAT a state means (`file-edit-model.ts`) and draws nothing. It does three things: holds the
  * state per path, runs a save and feeds its answer back, and warns the browser while anything is unsaved.
  */
 import { fsApi } from './files-api.ts';
 import { type EditEvent, type EditState, hasUnsaved, reduceEdit, startEdit } from './file-edit-model.ts';
-import { type FilesScope, scopeKey } from './scope.ts';
+import type { FilesScope } from './scope.ts';
 
 interface Draft {
   readonly scope: FilesScope;
@@ -20,12 +22,18 @@ interface Draft {
 
 export interface DraftSnapshot {
   readonly drafts: ReadonlyMap<string, EditState>;
+  /**
+   * How many times each path's disk state changed under a draft (a save landed, the draft ended). A reading view keyed on it
+   * reads the file again, so it never shows the text from before a save.
+   */
+  readonly generations: ReadonlyMap<string, number>;
 }
 
-const EMPTY: DraftSnapshot = { drafts: new Map() };
+const EMPTY: DraftSnapshot = { drafts: new Map(), generations: new Map() };
 
 export class DraftRegistry {
   #drafts = new Map<string, Draft>();
+  #generations = new Map<string, number>();
   #listeners = new Set<() => void>();
   #snapshot: DraftSnapshot = EMPTY;
   #warning: ((event: BeforeUnloadEvent) => void) | null = null;
@@ -49,7 +57,10 @@ export class DraftRegistry {
   }
 
   #publish(): void {
-    this.#snapshot = { drafts: new Map([...this.#drafts].map(([path, draft]) => [path, draft.state])) };
+    this.#snapshot = {
+      drafts: new Map([...this.#drafts].map(([path, draft]) => [path, draft.state])),
+      generations: new Map(this.#generations),
+    };
     this.#warnWhileUnsaved();
     for (const listener of this.#listeners) listener();
   }
@@ -78,6 +89,7 @@ export class DraftRegistry {
     if (next === draft.state) return;
     const before = draft.state;
     draft.state = next;
+    if (event.type === 'saved') this.#generations.set(path, (this.#generations.get(path) ?? 0) + 1);
     // Typing inside one phase changes only the text, which the editor itself holds: nobody redraws for it.
     if (event.type === 'type' && before.phase === next.phase) return;
     this.#publish();
@@ -171,30 +183,19 @@ export class DraftRegistry {
 
   /** Leaves the editor and forgets the draft. The caller asks first when `hasUnsaved`. */
   drop(path: string): void {
-    if (this.#drafts.delete(path)) this.#publish();
+    if (this.#drafts.delete(path)) {
+      this.#generations.set(path, (this.#generations.get(path) ?? 0) + 1);
+      this.#publish();
+    }
   }
 }
 
-const detached = new WeakMap<FilesScope['client'], Map<string, DraftRegistry>>();
+const registries = new WeakMap<FilesScope['client'], Map<string, DraftRegistry>>();
 
-/**
- * The registry of one ferret on one daemon: in the workspace's `remembered` map when there is a workspace (so it is
- * released with it), else in page memory beside the client (a picker with no workspace).
- */
-export const draftsFor = (
-  scope: FilesScope,
-  owner: { readonly remembered: Map<string, unknown> } | null,
-): DraftRegistry => {
-  if (owner !== null) {
-    const key = `${scopeKey(scope)}#drafts`;
-    const held = owner.remembered.get(key);
-    if (held instanceof DraftRegistry) return held;
-    const made = new DraftRegistry();
-    owner.remembered.set(key, made);
-    return made;
-  }
-  const own = detached.get(scope.client) ?? new Map<string, DraftRegistry>();
-  detached.set(scope.client, own);
+/** The registry of one ferret on one daemon, in page memory beside its client (see the head of this file for why not the workspace). */
+export const draftsFor = (scope: FilesScope): DraftRegistry => {
+  const own = registries.get(scope.client) ?? new Map<string, DraftRegistry>();
+  registries.set(scope.client, own);
   const held = own.get(scope.ferretId);
   if (held !== undefined) return held;
   const made = new DraftRegistry();

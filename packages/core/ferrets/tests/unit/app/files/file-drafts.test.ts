@@ -148,12 +148,11 @@ describe('saving a draft', () => {
 });
 
 describe('what a draft survives', () => {
-  it('is the same registry for the same workspace, and a begun draft is never replaced by a second begin', () => {
-    const owner = { remembered: new Map<string, unknown>() };
+  it('is the same registry for the same ferret on the same daemon (so a new workspace finds it), and a begun draft is never replaced by a second begin', () => {
     const scope = scopeOf(fsClient(() => ({})));
-    const registry = draftsFor(scope, owner);
+    const registry = draftsFor(scope);
     made.push(registry);
-    expect(draftsFor(scope, owner)).toBe(registry);
+    expect(draftsFor(scope)).toBe(registry);
     registry.begin(scope, 'a.ts', 'one\n', V1);
     registry.type('a.ts', 'typed\n');
     registry.begin(scope, 'a.ts', 'one\n', V1);

@@ -11,7 +11,16 @@
  */
 
 import { ArrowLeft, Code2, GitCompareArrows, X } from 'lucide-react';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { formatCodeReference } from '@ferretry/app';
 import { useInputModality } from '@ferretry/app/ui';
 import type { DraftRegistry } from './file-drafts.ts';
@@ -103,8 +112,14 @@ export const useFileInstanceSurface = ({
     useCallback((signal, press) => fsApi.diff(scope, diffPath ?? '', signal, press), [scope, diffPath]),
   );
   const filePath = tab === null || diffActive ? null : tab.path;
+  // A save that landed, or a draft that ended, changes what is on disk: the reading view reads the file again instead of showing
+  // the text from before.
+  const generation = useSyncExternalStore(
+    drafts.subscribe,
+    () => drafts.snapshot().generations.get(filePath ?? '') ?? 0,
+  );
   const file = useFsResource<FsFile>(
-    filePath ? `file:${key}:${filePath}` : null,
+    filePath ? `file:${key}:${filePath}:${String(generation)}` : null,
     useCallback((signal, press) => fsApi.file(scope, filePath ?? '', undefined, signal, press), [scope, filePath]),
   );
 
@@ -137,7 +152,6 @@ export const useFileInstanceSurface = ({
     if (offer.kind !== 'edit') return;
     drafts.begin(scope, tab.path, offer.content, offer.version);
   };
-  const leaveEditor = (): void => file.refresh();
 
   const bar = (
     <div className="kt-fs-bar">
@@ -154,9 +168,7 @@ export const useFileInstanceSurface = ({
         <span className="kt-fs-title-path">{title}</span>
       </span>
       <span className="kt-fs-actions">
-        {draft !== undefined && (
-          <EditActions registry={drafts} path={tab.path} state={draft} onLeave={leaveEditor} discardAsk={discardAsk} />
-        )}
+        {draft !== undefined && <EditActions registry={drafts} path={tab.path} state={draft} discardAsk={discardAsk} />}
         {draft === undefined && !diffActive && offer.kind !== 'none' && (
           <EditButton
             onPress={() => (offer.kind === 'edit' ? startEdit() : setWhyOpen(open => !open))}
@@ -225,7 +237,15 @@ export const useFileInstanceSurface = ({
   const body = (
     <>
       {draft !== undefined ? (
-        <EditBody registry={drafts} path={tab.path} state={draft} autoFocus={!touchAffected} onLeave={leaveEditor} />
+        // Keyed by the file: two files in edit must never share one editor (its text is read once, when it mounts).
+        <EditBody
+          key={tab.path}
+          registry={drafts}
+          path={tab.path}
+          state={draft}
+          autoFocus={!touchAffected}
+          discardAsk={discardAsk}
+        />
       ) : null}
       {/* Retained content is checked FIRST: the reader keeps the bytes and the scroll offset while a reload runs
               or after it fails. */}

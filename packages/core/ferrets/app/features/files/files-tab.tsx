@@ -189,15 +189,26 @@ export const FilesTab = ({
   );
 
   // What was typed and not saved lives beyond this pane (`file-drafts.ts`); the pane only reads it.
-  const drafts = useMemo(() => draftsFor(scope, workspaceOwner), [scope, workspaceOwner]);
+  const drafts = useMemo(() => draftsFor(scope), [scope]);
   const draftSnapshot = useSyncExternalStore(drafts.subscribe, drafts.snapshot, drafts.snapshot);
   const discardAsk = useDiscardAsk();
   const unsavedPaths = useMemo(
     () => [...draftSnapshot.drafts].filter(([, state]) => hasUnsaved(state)).map(([path]) => path),
     [draftSnapshot],
   );
-  // The app's own guard asks before a navigation away from this page (another ferret, another machine, Back).
+  // The app's own guard asks before the navigations that go through it (a link to another page). The ones that do not (the
+  // ferret list, the browser's Back) cannot lose the text either: drafts live in page memory, not in this workspace, and the
+  // tabs of unsaved drafts are opened again below when this ferret's files are shown again.
   useReportUnsaved(unsavedPaths.length > 0);
+  // A file with text nobody saved always has its tab: coming back to this ferret (after another ferret, Back or a remount)
+  // opens the tabs of its drafts again, so the text is one press away and the close question still guards it.
+  useEffect(() => {
+    if (!stateMatchesScope || hostOwnsTabs) return;
+    setTabs(current => {
+      const missing = unsavedPaths.filter(path => !current.some(tab => tab.path === path));
+      return missing.length === 0 ? current : [...current, ...missing.map(path => ({ path, view: 'normal' as const }))];
+    });
+  }, [hostOwnsTabs, stateMatchesScope, unsavedPaths]);
 
   const closeFile = useCallback(
     (path: string) => {

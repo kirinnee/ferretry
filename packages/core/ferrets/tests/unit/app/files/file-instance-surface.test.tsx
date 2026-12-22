@@ -65,7 +65,7 @@ describe('the file instance surface', () => {
         onClearSelection: () => undefined,
         focusRequest: 0,
         focusedRequest: useRef(0),
-        drafts: draftsFor(view, null),
+        drafts: draftsFor(view),
         discardAsk: { ask: async () => true, element: null },
       });
       return null;
@@ -94,7 +94,7 @@ describe('the file instance surface', () => {
         onClearSelection: () => undefined,
         focusRequest: 0,
         focusedRequest: useRef(0),
-        drafts: draftsFor(view, null),
+        drafts: draftsFor(view),
         discardAsk: { ask: async () => true, element: null },
       });
       return (

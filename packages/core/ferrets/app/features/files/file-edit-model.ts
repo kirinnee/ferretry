@@ -64,8 +64,17 @@ export const startEdit = (path: string, content: string, version: string): EditS
   phase: 'clean',
 });
 
-/** Whether anything would be lost by leaving: text that is not on disk, or a text whose file is gone. Total on every phase. */
-export const hasUnsaved = (state: EditState): boolean => state.text !== state.base || state.phase === 'gone';
+/**
+ * Whether anything would be lost by leaving: text that is not on disk, or a text whose disk state is not known to match
+ * `base`. While a save is on its way, in a conflict, after a lost connection (the save may have landed) and when the file is
+ * gone, typing back to `base` does NOT make the draft clean: the disk may hold the sent text or somebody else's. Total on every phase.
+ */
+export const hasUnsaved = (state: EditState): boolean =>
+  state.text !== state.base ||
+  state.phase === 'gone' ||
+  state.phase === 'saving' ||
+  state.phase === 'conflict' ||
+  state.phase === 'offline';
 
 /** Whether a save can be started now: something to save, and no save already on its way. */
 export const canSave = (state: EditState): boolean =>
@@ -73,7 +82,9 @@ export const canSave = (state: EditState): boolean =>
   state.phase !== 'gone' &&
   // A conflict is settled by a choice, not by pressing Save over it.
   state.phase !== 'conflict' &&
-  state.text !== state.base;
+  // After a lost connection the file may already hold the sent text, so Save stays allowed even when the text is back to base:
+  // the repeat is safe (the daemon answers a text it already holds with 200), and it is the only way to learn what is on disk.
+  (state.text !== state.base || state.phase === 'offline');
 
 const afterTyping = (state: EditState, text: string): EditState => {
   switch (state.phase) {
@@ -84,6 +95,9 @@ const afterTyping = (state: EditState, text: string): EditState => {
       return { ...state, text };
     case 'saved':
       return text === state.base ? { ...state, text } : { ...state, text, phase: 'dirty' };
+    // The save may have landed: typing never makes this clean, only a save that is answered does.
+    case 'offline':
+      return { ...state, text };
     default: {
       const { note: _note, ...rest } = state;
       return { ...rest, text, phase: text === state.base ? 'clean' : 'dirty' };
@@ -156,11 +170,27 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
   }
 };
 
+/**
+ * The line endings of a text: `lf` (also a text with no line break), `crlf` (every break is CRLF), or `mixed` (anything else,
+ * a lone CR included). The editor keeps CRLF exactly (CodeMirror joins its lines with the separator it is told), and a text
+ * it could not give back byte for byte is not offered for editing at all.
+ */
+export const lineEndings = (text: string): 'lf' | 'crlf' | 'mixed' => {
+  const crlf = (text.match(/\r\n/gu) ?? []).length;
+  const lf = (text.match(/\n/gu) ?? []).length;
+  const cr = (text.match(/\r/gu) ?? []).length;
+  if (cr !== crlf) return 'mixed';
+  if (crlf === 0) return 'lf';
+  return crlf === lf ? 'crlf' : 'mixed';
+};
+
 /** Why a shown text file has no Edit button, in the words the button's tooltip uses. */
 const READ_ONLY_WORDS: Readonly<Record<string, string>> = {
   masked: 'This file holds a private value, so it is shown masked and cannot be edited here.',
   'not-text': 'This file is not plain text the editor can save back exactly.',
   'too-large': 'This file is too large to edit here (over 1 MB).',
+  mixed:
+    'This file mixes line endings (or holds a lone carriage return), so an editor could not give it back exactly as it is.',
   linked: 'This file has more than one name (a hard link), so a save could change another file too.',
 };
 
@@ -172,8 +202,10 @@ export type EditOffer =
 
 export const editOffer = (file: FsFile | null): EditOffer => {
   if (file === null) return { kind: 'none' };
-  if (file.version !== undefined && file.content !== undefined && file.redacted !== true)
+  if (file.version !== undefined && file.content !== undefined && file.redacted !== true) {
+    if (lineEndings(file.content) === 'mixed') return { kind: 'read-only', why: READ_ONLY_WORDS.mixed ?? '' };
     return { kind: 'edit', version: file.version, content: file.content };
+  }
   if (file.redacted === true) return { kind: 'read-only', why: READ_ONLY_WORDS.masked ?? '' };
   if (file.readOnly !== undefined) return { kind: 'read-only', why: READ_ONLY_WORDS[file.readOnly] ?? '' };
   // A refused, ignored, binary or denied file already says why in its own notice; a revision view has no version either.

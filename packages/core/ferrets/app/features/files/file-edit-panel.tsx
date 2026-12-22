@@ -11,6 +11,7 @@ import {
   type ReactNode,
   Suspense,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -30,9 +31,13 @@ const FileMerge = lazy(() => import('./file-merge.tsx'));
 export const useDraft = (registry: DraftRegistry, path: string): EditState | undefined =>
   useSyncExternalStore(registry.subscribe, () => registry.snapshot().drafts.get(path));
 
-/** A chunk that cannot be fetched (offline, or a deploy removed it) says so and offers another try; the text is not at risk. */
+/**
+ * A chunk that cannot be fetched (offline, or a deploy removed it) shows `fallback` instead: the same text, as plain text the
+ * person can still type in, copy and save. A retry is not offered: `React.lazy` caches a rejection and so does the browser for the
+ * same address, so "Try again" could never work. The text is never at risk, and the next time the editor is opened it loads.
+ */
 class ChunkBoundary extends Component<
-  { readonly children: ReactNode; readonly onLeave: () => void },
+  { readonly children: ReactNode; readonly fallback: ReactNode },
   { failed: boolean }
 > {
   override state = { failed: false };
@@ -43,24 +48,48 @@ class ChunkBoundary extends Component<
     console.error('the editor could not load', error, info.componentStack);
   }
   override render(): ReactNode {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <Note tone="err" role="alert">
-        <span>The editor could not be loaded. Nothing was changed.</span>
-        <button
-          type="button"
-          className="kt-btn kt-btn--sm kt-fs-retry"
-          onClick={() => this.setState({ failed: false })}
-        >
-          Try again
-        </button>
-        <button type="button" className="kt-btn kt-btn--sm" onClick={this.props.onLeave}>
-          Back to reading
-        </button>
-      </Note>
-    );
+    return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
+
+/** The editor's fallback: a plain text box on the same draft (no highlighting, no search), so nothing typed depends on a chunk. */
+const PlainEditor = ({ registry, path }: { readonly registry: DraftRegistry; readonly path: string }) => (
+  <>
+    <Note tone="warn" role="status">
+      The full editor could not be loaded, so this is a plain text box. Your text is kept and Save works as usual.
+    </Note>
+    <textarea
+      className="kt-fs-plain"
+      aria-label={`Editing ${path}`}
+      defaultValue={registry.get(path)?.text ?? ''}
+      onChange={event => registry.type(path, event.currentTarget.value)}
+      autoCorrect="off"
+      autoCapitalize="off"
+      spellCheck={false}
+      wrap="off"
+    />
+  </>
+);
+
+/** The conflict view's fallback: both texts as read-only plain text; Use mine and Use theirs still work. */
+const PlainTexts = ({ mine, theirs }: { readonly mine: string; readonly theirs: string }) => (
+  <>
+    <Note tone="warn" role="status">
+      The side-by-side view could not be loaded, so both versions are shown as plain text. Use mine and Use theirs still
+      work.
+    </Note>
+    <div className="kt-fs-plain-pair">
+      <label>
+        <span>Yours</span>
+        <textarea className="kt-fs-plain" readOnly value={mine} spellCheck={false} wrap="off" />
+      </label>
+      <label>
+        <span>On disk now</span>
+        <textarea className="kt-fs-plain" readOnly value={theirs} spellCheck={false} wrap="off" />
+      </label>
+    </div>
+  </>
+);
 
 export interface DiscardAsk {
   /** Settles `true` to discard, `false` to keep editing. */
@@ -83,6 +112,15 @@ export const useDiscardAsk = (): DiscardAsk => {
       setAsking(paths);
     });
   }, []);
+  // A pane that unmounts with the question open (a rotation across the breakpoint) answers it "keep": a promise nobody settles would
+  // hold the tab's close for ever.
+  useEffect(
+    () => () => {
+      settle.current?.(false);
+      settle.current = null;
+    },
+    [],
+  );
   const answer = useCallback((discard: boolean): void => {
     const resolve = settle.current;
     settle.current = null;
@@ -169,20 +207,17 @@ export interface EditActionsProps {
   readonly registry: DraftRegistry;
   readonly path: string;
   readonly state: EditState;
-  /** Leave the editor (the draft is dropped; the reading view re-reads). */
-  readonly onLeave: () => void;
   readonly discardAsk: DiscardAsk;
 }
 
 /** The bar while editing: what is happening, then Discard and Save, or Done when there is nothing to save. */
-export const EditActions = ({ registry, path, state, onLeave, discardAsk }: EditActionsProps) => {
+export const EditActions = ({ registry, path, state, discardAsk }: EditActionsProps) => {
   const unsaved = hasUnsaved(state);
   const words = phaseWords(state);
   const label = BAR_WORDS[state.phase];
   const discard = async (): Promise<void> => {
     if (unsaved && !(await discardAsk.ask([path]))) return;
     registry.drop(path);
-    onLeave();
   };
   return (
     <>
@@ -198,7 +233,14 @@ export const EditActions = ({ registry, path, state, onLeave, discardAsk }: Edit
       </span>
       {unsaved ? (
         <>
-          <button type="button" className="kt-btn kt-btn--sm" onClick={() => void discard()} data-fs-discard="">
+          {/* Not while saving: the request is already sent and will land, so "Discard" would say the changes are lost when they are not. */}
+          <button
+            type="button"
+            className="kt-btn kt-btn--sm"
+            onClick={() => void discard()}
+            disabled={state.phase === 'saving'}
+            data-fs-discard=""
+          >
             Discard
           </button>
           <Button
@@ -214,16 +256,7 @@ export const EditActions = ({ registry, path, state, onLeave, discardAsk }: Edit
           </Button>
         </>
       ) : (
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          data-fs-done=""
-          onClick={() => {
-            registry.drop(path);
-            onLeave();
-          }}
-        >
+        <Button type="button" variant="primary" size="sm" data-fs-done="" onClick={() => registry.drop(path)}>
           Done
         </Button>
       )}
@@ -237,13 +270,13 @@ export const EditBody = ({
   path,
   state,
   autoFocus,
-  onLeave,
+  discardAsk,
 }: {
   readonly registry: DraftRegistry;
   readonly path: string;
   readonly state: EditState;
   readonly autoFocus: boolean;
-  readonly onLeave: () => void;
+  readonly discardAsk: DiscardAsk;
 }) => {
   const [copied, setCopied] = useState(false);
   const note =
@@ -271,16 +304,11 @@ export const EditBody = ({
       </Note>
     ) : null;
   if (state.phase === 'conflict')
-    return <ConflictView registry={registry} path={path} state={state} onLeave={onLeave} />;
+    return <ConflictView registry={registry} path={path} state={state} discardAsk={discardAsk} />;
   return (
     <>
       {note}
-      <ChunkBoundary
-        onLeave={() => {
-          registry.drop(path);
-          onLeave();
-        }}
-      >
+      <ChunkBoundary fallback={<PlainEditor registry={registry} path={path} />}>
         <Suspense fallback={<Loading what="the editor" kind="page" />}>
           <div className="kt-fs-code scroll-thin" data-edit-frame="">
             <FileEditor
@@ -302,16 +330,26 @@ const ConflictView = ({
   registry,
   path,
   state,
-  onLeave,
+  discardAsk,
 }: {
   readonly registry: DraftRegistry;
   readonly path: string;
   readonly state: EditState;
-  readonly onLeave: () => void;
+  readonly discardAsk: DiscardAsk;
 }) => {
   const [merging, setMerging] = useState(false);
+  // The person's own text as it was when they chose to merge by hand: Back returns it, so pulling blocks in is never a one-way door.
+  const original = useRef(state.text);
   const merged = useRef(state.text);
   const theirs = state.theirs ?? null;
+  const back = async (): Promise<void> => {
+    const now = registry.get(path)?.text ?? original.current;
+    if (now !== original.current && !(await discardAsk.ask([path]))) return;
+    registry.type(path, original.current);
+    merged.current = original.current;
+    setMerging(false);
+  };
+  const mine = registry.get(path)?.text ?? state.text;
   return (
     <div className="kt-fs-conflict" data-conflict="">
       <Note tone="warn" role="alert">
@@ -333,7 +371,7 @@ const ConflictView = ({
                 >
                   Save merged
                 </Button>
-                <button type="button" className="kt-btn kt-btn--sm" onClick={() => setMerging(false)}>
+                <button type="button" className="kt-btn kt-btn--sm" data-conflict-back="" onClick={() => void back()}>
                   Back
                 </button>
               </>
@@ -356,12 +394,14 @@ const ConflictView = ({
                 >
                   Use theirs
                 </button>
+                {/* The phone has no room to pull a block across; it can still type in the merge, and Use theirs keeps theirs whole. */}
                 <button
                   type="button"
                   className="kt-btn kt-btn--sm"
                   data-conflict-merge=""
                   onClick={() => {
-                    merged.current = registry.get(path)?.text ?? state.text;
+                    original.current = registry.get(path)?.text ?? state.text;
+                    merged.current = original.current;
                     setMerging(true);
                   }}
                 >
@@ -370,12 +410,12 @@ const ConflictView = ({
               </>
             )}
           </div>
-          <ChunkBoundary onLeave={onLeave}>
+          <ChunkBoundary fallback={<PlainTexts mine={mine} theirs={theirs.content} />}>
             <Suspense fallback={<Loading what="both versions" kind="page" />}>
               <FileMerge
                 key={merging ? 'merge' : 'view'}
                 path={path}
-                mine={merging ? merged.current : (registry.get(path)?.text ?? state.text)}
+                mine={merging ? merged.current : mine}
                 theirs={theirs.content}
                 merging={merging}
                 onMine={text => {

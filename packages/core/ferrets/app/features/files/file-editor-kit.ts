@@ -16,6 +16,7 @@ import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/sea
 import { type Extension, EditorState } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { lineEndings } from './file-edit-model.ts';
 
 /** Syntax colours: one role to one `--syn-*` token, the same roles the reading view's highlighter draws. */
 const palette = HighlightStyle.define([
@@ -88,10 +89,13 @@ export interface KitOptions {
   /** What a screen reader calls the editing surface. */
   readonly label: string;
   readonly readOnly?: boolean;
+  /** The text's own line separator, when it is not \n: CodeMirror joins its lines with it, so a CRLF file stays CRLF on Save. */
+  readonly lineSeparator?: string;
 }
 
 /** The extensions of one editing surface. */
-export const editorKit = ({ onChange, onSave, label, readOnly = false }: KitOptions): Extension[] => [
+export const editorKit = ({ onChange, onSave, label, readOnly = false, lineSeparator }: KitOptions): Extension[] => [
+  ...(lineSeparator === undefined ? [] : [EditorState.lineSeparator.of(lineSeparator)]),
   lineNumbers(),
   history(),
   drawSelection(),
@@ -132,10 +136,14 @@ export const editorKit = ({ onChange, onSave, label, readOnly = false }: KitOpti
     ? []
     : [
         EditorView.updateListener.of(update => {
-          if (update.docChanged) onChange(update.state.doc.toString());
+          // sliceDoc joins the lines with the text's own separator; doc.toString() would always write \n.
+          if (update.docChanged) onChange(update.state.sliceDoc());
         }),
       ]),
 ];
+
+/** The separator an editor is told for a text: CRLF only when every break is CRLF (a mixed text is never offered for editing). */
+export const separatorOf = (text: string): string | undefined => (lineEndings(text) === 'crlf' ? '\r\n' : undefined);
 
 const extension = (path: string): string =>
   path

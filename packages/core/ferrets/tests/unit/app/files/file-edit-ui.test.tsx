@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
+import { useDiscardAsk } from '../../../../app/features/files/file-edit-panel.tsx';
 import { draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
 import { resetFilesTabStates } from '../../../../app/features/files/files-tab-model.ts';
@@ -30,6 +32,8 @@ beforeEach(() => {
     files: { 'a.ts': { path: 'a.ts', content: 'one\n', version: V1 } },
     save: input => {
       sent.push(input);
+      // The daemon now holds what was sent: a later read answers it.
+      fixture.files = { ...fixture.files, [input.path]: { path: input.path, content: input.content, version: V2 } };
       return { version: V2 };
     },
   };
@@ -41,7 +45,7 @@ afterEach(() => {
   resetFsProbes();
   // A draft holds a page-wide 'leave?' warning while it has unsaved text: none may outlive its test.
   for (const made of scopes.splice(0)) {
-    const drafts = draftsFor(made, null);
+    const drafts = draftsFor(made);
     for (const path of drafts.unsavedPaths()) drafts.drop(path);
   }
 });
@@ -65,8 +69,18 @@ const openA = async (view: ReturnType<typeof scope>): Promise<Mounted> => {
   await settle();
   return mounted;
 };
-const keystroke = async (view: ReturnType<typeof scope>, text: string): Promise<void> => {
-  await interact(() => draftsFor(view, null).type('a.ts', text));
+/** Types as a person does: into the CodeMirror view on screen (the draft hears it only through the editor). */
+const viewOf = (container: HTMLElement): EditorView =>
+  must(EditorView.findFromDOM(must(container.querySelector<HTMLElement>('.cm-editor'), 'the editor')), 'its view');
+const keystroke = async (container: HTMLElement, text: string): Promise<void> => {
+  await interact(() => {
+    const view = viewOf(container);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+  });
+  await settle();
+};
+const typeFirst = async (container: HTMLElement, text: string): Promise<void> => {
+  await interact(() => viewOf(container).dispatch({ changes: { from: 0, insert: text } }));
   await settle();
 };
 
@@ -109,7 +123,7 @@ describe('editing and saving', () => {
       expect(mounted.container.querySelector('.cm-content')?.getAttribute('autocorrect')).toBe('off');
       expect(mounted.container.querySelector('.cm-content')?.getAttribute('spellcheck')).toBe('false');
       expect(mounted.container.querySelector('[data-fs-done]')).not.toBeNull();
-      await keystroke(view, 'two\n');
+      await keystroke(mounted.container, 'two\n');
       expect(mounted.container.querySelector('.kt-fs-edit-status')?.textContent).toBe('Unsaved changes');
       await press(mounted.container, '[data-fs-save]');
       expect(sent).toEqual([{ path: 'a.ts', content: 'two\n', version: V1 }]);
@@ -117,6 +131,9 @@ describe('editing and saving', () => {
       // Nothing left to save: Done leaves the editor.
       await press(mounted.container, '[data-fs-done]');
       expect(mounted.container.querySelector('.cm-content')).toBeNull();
+      // The reading view shows what was saved, never the text from before.
+      expect(mounted.container.textContent).toContain('two');
+      expect(mounted.container.textContent).not.toContain('one');
     } finally {
       await mounted.unmount();
     }
@@ -133,7 +150,7 @@ describe('editing and saving', () => {
     const mounted = await openA(view);
     try {
       await press(mounted.container, '[data-fs-edit]');
-      await keystroke(view, 'two\n');
+      await keystroke(mounted.container, 'two\n');
       await press(mounted.container, '[data-fs-save]');
       expect(mounted.container.textContent).toContain('passkey');
       expect(mounted.container.querySelector('.cm-content')).not.toBeNull();
@@ -158,17 +175,17 @@ describe('a conflict', () => {
     const mounted = await openA(view);
     try {
       await press(mounted.container, '[data-fs-edit]');
-      await keystroke(view, 'mine\n');
+      await keystroke(mounted.container, 'mine\n');
       await press(mounted.container, '[data-fs-save]');
       expect(mounted.container.querySelector('[data-conflict]')).not.toBeNull();
       expect(mounted.container.querySelector('[data-conflict-mine]')).not.toBeNull();
       expect(mounted.container.querySelector('[data-conflict-merge]')).not.toBeNull();
       expect(mounted.container.querySelector('.kt-fs-edit-status')?.textContent).toBe('Changed on disk');
       expect(mounted.container.querySelectorAll('.cm-mergeViewEditor')).toHaveLength(2);
-      expect(draftsFor(view, null).get('a.ts')?.text).toBe('mine\n');
+      expect(draftsFor(view).get('a.ts')?.text).toBe('mine\n');
       await press(mounted.container, '[data-conflict-theirs]');
       expect(mounted.container.querySelector('[data-conflict]')).toBeNull();
-      expect(draftsFor(view, null).get('a.ts')).toMatchObject({ text: 'ferret\n', phase: 'clean' });
+      expect(draftsFor(view).get('a.ts')).toMatchObject({ text: 'ferret\n', phase: 'clean' });
     } finally {
       await mounted.unmount();
     }
@@ -187,7 +204,7 @@ describe('a conflict', () => {
     const mounted = await openA(view);
     try {
       await press(mounted.container, '[data-fs-edit]');
-      await keystroke(view, 'mine\n');
+      await keystroke(mounted.container, 'mine\n');
       await press(mounted.container, '[data-fs-save]');
       await press(mounted.container, '[data-conflict-mine]');
       expect(sent.map(input => input.version)).toEqual([V1, V2]);
@@ -208,7 +225,7 @@ describe('a deleted file', () => {
     const mounted = await openA(view);
     try {
       await press(mounted.container, '[data-fs-edit]');
-      await keystroke(view, 'mine\n');
+      await keystroke(mounted.container, 'mine\n');
       await press(mounted.container, '[data-fs-save]');
       expect(mounted.container.textContent).toContain('was deleted while you were editing');
       expect(mounted.container.textContent).toContain('Copy my text');
@@ -225,18 +242,18 @@ describe('throwing text away', () => {
     const mounted = await openA(view);
     try {
       await press(mounted.container, '[data-fs-edit]');
-      await keystroke(view, 'two\n');
+      await keystroke(mounted.container, 'two\n');
       await press(mounted.container, '[data-fs-discard]');
       expect(document.body.querySelector('[data-discard-words]')?.textContent).toContain('a.ts has changes');
       await interact(() =>
         must(document.body.querySelector<HTMLElement>('[data-discard-keep]'), 'Keep editing').click(),
       );
       await settle();
-      expect(draftsFor(view, null).get('a.ts')?.text).toBe('two\n');
+      expect(draftsFor(view).get('a.ts')?.text).toBe('two\n');
       await press(mounted.container, '[data-fs-discard]');
       await interact(() => must(document.body.querySelector<HTMLElement>('[data-discard-confirm]'), 'Discard').click());
       await settle();
-      expect(draftsFor(view, null).get('a.ts')).toBeUndefined();
+      expect(draftsFor(view).get('a.ts')).toBeUndefined();
     } finally {
       await mounted.unmount();
     }
@@ -247,7 +264,7 @@ describe('throwing text away', () => {
     const mounted = await openA(view);
     try {
       await press(mounted.container, '[data-fs-edit]');
-      await keystroke(view, 'two\n');
+      await keystroke(mounted.container, 'two\n');
       await press(mounted.container, '[aria-label="Close a.ts"]');
       expect(document.body.querySelector('[data-discard-words]')).not.toBeNull();
       await interact(() =>
@@ -255,14 +272,141 @@ describe('throwing text away', () => {
       );
       await settle();
       expect(mounted.container.querySelector('[aria-label="Open files"]')).not.toBeNull();
-      expect(draftsFor(view, null).get('a.ts')?.text).toBe('two\n');
+      expect(draftsFor(view).get('a.ts')?.text).toBe('two\n');
       await press(mounted.container, '[aria-label="Close a.ts"]');
       await interact(() => must(document.body.querySelector<HTMLElement>('[data-discard-confirm]'), 'Discard').click());
       await settle();
       expect(mounted.container.querySelector('[aria-label="Open files"]')).toBeNull();
-      expect(draftsFor(view, null).get('a.ts')).toBeUndefined();
+      expect(draftsFor(view).get('a.ts')).toBeUndefined();
     } finally {
       await mounted.unmount();
     }
+  });
+});
+
+describe('what the review found', () => {
+  const two = (): void => {
+    fixture.listings = {
+      '': {
+        entries: [
+          { name: 'a.ts', type: 'file', size: 4 },
+          { name: 'b.ts', type: 'file', size: 4 },
+        ],
+      },
+    };
+    fixture.files = {
+      'a.ts': { path: 'a.ts', content: 'AAA\n', version: V1 },
+      'b.ts': { path: 'b.ts', content: 'BBB\n', version: V1 },
+    };
+  };
+
+  it('keeps two files in edit apart: a keystroke in one never lands in the other', async () => {
+    two();
+    const view = scope();
+    const mounted = await mount(<FilesTab scope={view} />);
+    await settle();
+    try {
+      await interact(() => byLabel(mounted.container, 'Open file a.ts, 4 B').click());
+      await settle();
+      await press(mounted.container, '[data-fs-edit]');
+      await typeFirst(mounted.container, 'x');
+      await interact(() => byLabel(mounted.container, 'Back to the file list').click());
+      await settle();
+      await interact(() => byLabel(mounted.container, 'Open file b.ts, 4 B').click());
+      await settle();
+      await press(mounted.container, '[data-fs-edit]');
+      expect(mounted.container.querySelector('.cm-content')?.textContent).toContain('BBB');
+      await typeFirst(mounted.container, 'y');
+      expect(draftsFor(view).get('a.ts')?.text).toBe('xAAA\n');
+      expect(draftsFor(view).get('b.ts')?.text).toBe('yBBB\n');
+      // Back to a.ts: its editor shows a's text, and a save sends a's text with a's version.
+      await press(mounted.container, '[aria-label="Show a.ts"]');
+      expect(mounted.container.querySelector('.cm-content')?.textContent).toContain('xAAA');
+      await press(mounted.container, '[data-fs-save]');
+      expect(sent).toEqual([{ path: 'a.ts', content: 'xAAA\n', version: V1 }]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps a CRLF file CRLF: one typed character does not rewrite every line ending', async () => {
+    fixture.files = { 'a.ts': { path: 'a.ts', content: 'one\r\ntwo\r\n', version: V1 } };
+    const view = scope();
+    const mounted = await openA(view);
+    try {
+      await press(mounted.container, '[data-fs-edit]');
+      await typeFirst(mounted.container, 'x');
+      await press(mounted.container, '[data-fs-save]');
+      expect(sent[0]?.content).toBe('xone\r\ntwo\r\n');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('does not offer to edit a file whose line endings an editor could not give back exactly', async () => {
+    fixture.files = { 'a.ts': { path: 'a.ts', content: 'one\r\ntwo\n', version: V1 } };
+    const view = scope();
+    const mounted = await openA(view);
+    try {
+      const button = must(mounted.container.querySelector<HTMLElement>('[data-fs-edit]'), 'the Edit button');
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(button.getAttribute('title')).toContain('line endings');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('finds the draft again after the pane is gone: its tab comes back, with the text', async () => {
+    const view = scope();
+    const first = await openA(view);
+    try {
+      await press(first.container, '[data-fs-edit]');
+      await typeFirst(first.container, 'x');
+    } finally {
+      await first.unmount();
+    }
+    resetFilesTabStates();
+    const second = await mount(<FilesTab scope={view} />);
+    await settle();
+    try {
+      expect(second.container.querySelector('[aria-label="Show a.ts"]')).not.toBeNull();
+      expect(draftsFor(view).get('a.ts')?.text).toBe('xone\n');
+    } finally {
+      await second.unmount();
+    }
+  });
+
+  it('counts a file as unsaved when its save is in flight and the person typed back to the old text', async () => {
+    const view = scope();
+    const drafts = draftsFor(view);
+    fixture.save = input => {
+      sent.push(input);
+      return { version: V2 };
+    };
+    const mounted = await openA(view);
+    try {
+      await press(mounted.container, '[data-fs-edit]');
+      await typeFirst(mounted.container, 'x');
+      void drafts.save('a.ts');
+      // Saving: typing back to the old text is still unsaved (the sent text may land).
+      await interact(() => drafts.type('a.ts', 'one\n'));
+      expect(drafts.unsavedPaths()).toEqual(['a.ts']);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the question before text is thrown away', () => {
+  it('is answered "keep" when the pane unmounts with it open, so a close is never held for ever', async () => {
+    let asked: Promise<boolean> | undefined;
+    const Probe = () => {
+      const ask = useDiscardAsk();
+      asked ??= ask.ask(['a.ts']);
+      return ask.element;
+    };
+    const mounted = await mount(<Probe />);
+    await mounted.unmount();
+    expect(await asked).toBe(false);
   });
 });
