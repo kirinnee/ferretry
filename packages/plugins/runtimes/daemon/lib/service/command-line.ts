@@ -13,7 +13,7 @@
  * refuses is a word no Runtimes view shows, whatever the cutter learned or forgot.
  *
  * A text shown AS WRITTEN (an MCP server's `command` and `url`) is netted by {@link writtenWithheld}, and a value shown
- * under a name (an environment value, a settings value) is hidden when {@link valueRefused} says W refuses it: so every
+ * under a name (an environment value, a settings value) is hidden when {@link refusedUnder} says W refuses it: so every
  * field a Runtimes view shows is netted or is a name or a path (docs/secrets.md lists them).
  *
  * Pure.
@@ -22,17 +22,38 @@ import {
   findFlagSecrets,
   findRawSecrets,
   HIDDEN_VALUE_TEXT,
+  hiddenValue,
+  refusedUnder,
   isShellPointer,
   looksSecret,
   type ShownWord,
   SHOWN_TESTS,
   shownWord,
-  shownWords,
+  shownWords as cutterWords,
 } from '@ferretry/std/credential-words';
 import { answeredOnce } from './answered-once.ts';
 import { sha256Hex } from '../foreign.ts';
 
-export { type ShownWord, shownWords } from '@ferretry/std/credential-words';
+export type { ShownWord } from '@ferretry/std/credential-words';
+
+/**
+ * A command line's words as they may be shown: the cutter's reading ({@link cutterWords}), then THE NET of the one masking
+ * rule — a word it showed that {@link hiddenValue} hides is hidden whole. A word the write rule refuses is left as it is:
+ * it withholds the whole list ({@link refusedIndexes}), which is stricter. Every read of a list (the detail, the Resolved
+ * view, the edit that keeps a hidden word by its position) goes through here, so they all agree on which word is hidden.
+ */
+export const shownWords = (words: readonly string[], first?: string): readonly ShownWord[] => {
+  const read = cutterWords(words, first);
+  // Refusal is judged on the cutter's reading, BEFORE the net: a name the net replaced would no longer be seen by the
+  // header and flag rules. A list the write rule refuses is returned as read, and every view withholds it whole.
+  if (refusedIndexes(read).size > 0) return read;
+  return read.map(word =>
+    word.hidden || !hiddenValue('', word.text, 'words') ? word : { text: HIDDEN_VALUE_TEXT, hidden: true },
+  );
+};
+
+/** How many words before a word are read with it: enough for a key, its separator and a split header. */
+const CONTEXT_WORDS = 3;
 
 /**
  * The indexes of the words the write rule still refuses once the cutter has had its say. W judges a flag's value with
@@ -42,6 +63,19 @@ export function refusedIndexes(shown: readonly ShownWord[]): ReadonlySet<number>
   const args = shown.map(word => word.text);
   const found = [...findFlagSecrets({ args }), ...findRawSecrets({ args })];
   const refused = new Set(found.map(finding => finding.path[1]).filter((at): at is number => typeof at === 'number'));
+  // A word the masking rule hides only BECAUSE of the words right before it (`password` `=>` <words>, a private key header
+  // split over three arguments): it is the value of what came before, so the list is refused whole, as for the write rule.
+  shown.forEach((word, index) => {
+    if (word.hidden || refused.has(index)) return;
+    const before = args.slice(Math.max(0, index - CONTEXT_WORDS), index).join(' ');
+    if (
+      before !== '' &&
+      !hiddenValue('', word.text, 'words') &&
+      hiddenValue('', `${before} ${word.text}`, 'words') &&
+      !hiddenValue('', before, 'words')
+    )
+      refused.add(index);
+  });
   args.forEach((word, index) => {
     if (
       valueOfNonPointerCredentialFlag(args[index - 1], word) ||
@@ -139,29 +173,15 @@ function valueOfNonPointerCredentialFlag(before: string | undefined, word: strin
   );
 }
 
-/**
- * Whether the write rule refuses `value` as the value of a field called `name` (a token shape, a flag secret in it).
- * The PARSED value is judged, never its JSON text: a list or a nested document is read by the list and nested-key rules.
- */
-const valueRefused = (name: string, value: unknown): boolean =>
-  findRawSecrets({ [name]: value }).length > 0 || findFlagSecrets({ [name]: value }).length > 0;
-
 /** What stands in a sentence in place of a value the write rule refuses. */
 export const NOT_SHOWN_VALUE = '(a value that is not shown)';
 
 /**
- * Whether a value shown under a settings key (`permissions.defaultMode`, `env.API_KEY`) is one the write rule refuses:
- * judged under the key as written and under its last part, the name the document holds it under. The ONE rule for every
+ * A value in words, as a string or as its JSON text; `NOT_SHOWN_VALUE` when {@link hiddenValue}, THE ONE rule for every
  * place a value of any shape is shown beside its name (a detail, the Resolved view, a conflict sentence, a fixed row).
  */
-export const valueWithheld = (key: string, value: unknown): boolean => {
-  const name = key.slice(key.lastIndexOf('.') + 1);
-  return valueRefused(key, value) || (name !== key && valueRefused(name, value));
-};
-
-/** A value in words, as a string or as its JSON text; `NOT_SHOWN_VALUE` when {@link valueWithheld}. */
 export const valueSaid = (key: string, value: unknown): string =>
-  valueWithheld(key, value) ? NOT_SHOWN_VALUE : typeof value === 'string' ? value : JSON.stringify(value);
+  hiddenValue(key, value, 'settings') ? NOT_SHOWN_VALUE : typeof value === 'string' ? value : JSON.stringify(value);
 
 /** A command split at its blanks: the words the write rule reads, so `srv --token` is two words and not one. */
 export const commandWordsOf = (command: string): readonly string[] => command.split(/\s+/u).filter(word => word !== '');
@@ -172,7 +192,7 @@ export const commandWordsOf = (command: string): readonly string[] => command.sp
  * the arguments are judged by their own net, not here.)
  */
 export const writtenWithheld = (name: string, text: string): boolean =>
-  valueRefused(name, text) || shownWord(text, undefined).hidden;
+  refusedUnder(name, text) || hiddenValue(name, text, 'words') || shownWord(text, undefined).hidden;
 
 /** A pair of quotes around a word, or none. */
 const QUOTED = /^(["'])([\s\S]*)\1$/u;
@@ -282,7 +302,9 @@ function cutsAValue(text: string, before?: string): boolean {
 export const commandWithheld = (command: string): boolean => {
   const words = commandWordsOf(command);
   return (
-    valueRefused('command', command) ||
+    refusedUnder('command', command) ||
+    hiddenValue('command', command, 'words') ||
+    words.some(word => hiddenValue('', word, 'words')) ||
     refusedIndexes(words.map(word => ({ text: word, hidden: false }))).size > 0 ||
     cutsAValue(command) ||
     // Read word by word too, as a list of arguments is: each word with the one before it.
