@@ -31,7 +31,7 @@ import { definitionDigest } from '../../daemon/lib/catalog/digest.ts';
 import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
 import { mcpProjectKey } from '../../daemon/lib/inventory/folders.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
-import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
+import { tokenBindingSubject } from '../../daemon/lib/token-bindings.ts';
 import manifest from '../../manifest.ts';
 import { repoApproved } from '../support/trust.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
@@ -229,13 +229,16 @@ async function setup(
   const at = new Date(w.clock.at).toISOString();
   const runner = 'project-test-runner';
   const tokenBindings = {
-    format: 1,
-    launches: {
-      [WORKER]: {
-        launchId: credentialDigest(JSON.stringify([runner, at])),
+    format: 2,
+    evidence: [
+      {
+        ferret: WORKER,
+        attempt: 'project-test',
+        at: w.clock.at - 1,
+        subject: tokenBindingSubject({ ferret: WORKER, harness: 'claude-code', folder: SUBFOLDER } as never),
         bindings: { [names.variable]: names.access },
       },
-    },
+    ],
   };
   const carried = w.state.document;
   const record = carried.connections[subject];

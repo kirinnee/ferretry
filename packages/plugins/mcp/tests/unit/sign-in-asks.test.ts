@@ -210,7 +210,7 @@ describe('current-state sign-in reconciliation', () => {
       write: async next => {
         file = next;
       },
-      open: async () => [],
+      open: async () => [{ key: 'old', id: 'A1', suppressed: false }],
       recover: async () => (lookup ? null : undefined),
       raise: async () => (raises ? 'A2' : undefined),
       close: async () => closes,
@@ -320,4 +320,75 @@ describe('Asks adapter and state index', () => {
       EMPTY_MCP_SIGN_IN_ASKS,
     );
   });
+});
+
+test('unbinding an open need advances its durable identity, but unbinding after Not now remains silent', async () => {
+  for (const dismissed of [false, true]) {
+    const w = world();
+    await w.boot().retry();
+    if (dismissed) await w.store.view('host').close('A1' as never, { reason: 'dismissed' }, { requestId: 'owner' });
+    w.desired([]);
+    await w.boot().retry();
+    expect(w.open()).toHaveLength(0);
+    w.desired([need]);
+    await w.boot().retry();
+    expect(w.open().map(row => String(row.full.id))).toEqual(dismissed ? [] : ['A2']);
+    expect(Object.values(w.file().sequences ?? {})).toEqual(dismissed ? [] : [1]);
+  }
+});
+
+test('a crash after seq+1 but before withdrawal converges across restart without advancing twice', async () => {
+  const w = world();
+  await w.boot().retry();
+  const adapter = new AsksSignIn(() => w.store.view('mcp'));
+  let desired: readonly SignInNeed[] = [];
+  const ports = {
+    desired: async () => desired,
+    read: async () => w.file(),
+    write: (value: McpSignInAsksFile) => w.state.write(undefined, structuredClone(value)),
+    open: () => adapter.open(),
+    recover: (key: string) => adapter.recover(key),
+    raise: (request: Parameters<AsksSignIn['raise']>[0]) => adapter.raise(request),
+    nameOf: (server: string) => server,
+  };
+  const broken = new SignInAsks({
+    ...ports,
+    close: async () => {
+      throw new Error('daemon stopped');
+    },
+  });
+  await expect(broken.reconcile()).rejects.toThrow('daemon stopped');
+  expect(Object.values(w.file().sequences ?? {})).toEqual([1]);
+  expect(w.open()).toHaveLength(1);
+  desired = [need];
+  await new SignInAsks({ ...ports, close: (id, note) => adapter.close(id, note) }).reconcile();
+  expect(w.open().map(row => String(row.full.id))).toEqual(['A2']);
+  expect(Object.values(w.file().sequences ?? {})).toEqual([1]);
+});
+
+test('a failed counter save leaves the open ask intact until the next pass can persist the new identity', async () => {
+  const w = world();
+  await w.boot().retry();
+  w.desired([]);
+  w.failWrite(true);
+  await w.boot().retry();
+  expect(w.open().map(row => String(row.full.id))).toEqual(['A1']);
+  expect(Object.values(w.file().sequences ?? {})).toEqual([]);
+  w.failWrite(false);
+  await w.boot().retry();
+  w.desired([need]);
+  await w.boot().retry();
+  expect(w.open().map(row => String(row.full.id))).toEqual(['A2']);
+});
+
+test('a lost raise acknowledgement followed by an owner dismissal recovers the suppression', async () => {
+  const w = world();
+  w.failWrite(true);
+  await w.boot().retry();
+  await w.store.view('host').close('A1' as never, { reason: 'dismissed' }, { requestId: 'owner' });
+  w.failWrite(false);
+  await w.boot().retry();
+  expect(w.file().suppressed).toHaveLength(1);
+  expect(w.open()).toHaveLength(0);
+  expect(w.store.asks.size).toBe(1);
 });
