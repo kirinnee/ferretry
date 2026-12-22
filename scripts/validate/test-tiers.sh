@@ -43,6 +43,7 @@ bun scripts/ci/test-seconds.ts budget int >/dev/null
 bun scripts/ci/test-seconds.ts budget scripts >/dev/null
 bun scripts/ci/segment-budget.ts
 bun scripts/ci/browser-tests.ts check
+bun scripts/ci/full-tests.ts check
 
 failures=0
 refuse() {

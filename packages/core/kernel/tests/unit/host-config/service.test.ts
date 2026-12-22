@@ -454,6 +454,51 @@ describe('config files: collections, claims and refusals', () => {
 });
 
 describe('config files: live reading and watching', () => {
+  test.each([false, true])(
+    'effective changes notify listeners before pending diagnostics (failure: %s)',
+    async fails => {
+      const memory = createMemoryHostFs();
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let pause = false;
+      const fs = new Proxy(memory, {
+        get(target, key) {
+          if (key === 'list')
+            return async (path: string) => {
+              if (pause && path === `${HOME}/config`) {
+                // The reload's earlier fingerprint scan must complete; pause only its post-publication diagnostics.
+                if (limitOf(h) === 4) {
+                  entered.resolve();
+                  await release.promise;
+                  if (fails) throw new Error('diagnostics unavailable');
+                }
+              }
+              return await target.list(path);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const h = configHarness(fs);
+      h.fs.seed(h.path('updates.yaml'), 'limit: 5\n');
+      await h.files.reload();
+      const seen: number[] = [];
+      h.files.port('updates').watch(updatesDef, () => seen.push(limitOf(h) as number));
+      h.fs.seed(h.path('updates.yaml'), 'limit: 4\n');
+      pause = true;
+      const loading = h.files.reload();
+      await entered.promise;
+      try {
+        expect(limitOf(h)).toBe(4);
+        expect(seen).toEqual([4]);
+      } finally {
+        release.resolve();
+        await loading;
+      }
+      expect(seen).toEqual([4]);
+    },
+  );
+
   test('a listener still hears a reload whose folder could not be listed for stray files (BG-010)', async () => {
     const memory = createMemoryHostFs();
     let listing = 'works';

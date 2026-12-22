@@ -4,7 +4,7 @@ import { WorkerProxyApprovals } from '../../daemon/lib/worker-approvals.ts';
 import { ProxiesFileSchema } from '../../contract/index.ts';
 
 const worker = `fy_device_id_${'a'.repeat(22)}`;
-const entry = { url: 'http://proxy.test:8080', username: '${secret:PROXY_U}', password: '${secret:PROXY_P}' };
+const entry = { url: 'http://proxy.test:8080', username: '${secret:PROXY_POOL_U}', password: '${secret:PROXY_POOL_P}' };
 function world() {
   let file = ProxiesFileSchema.parse({ pool: { home: entry }, machine: { via: 'home' } });
   let saved: unknown;
@@ -58,7 +58,12 @@ describe('worker proxy consent', () => {
           ? {}
           : change === 'rename'
             ? { other: entry }
-            : { home: { ...entry, [change]: change === 'url' ? 'http://other.test:8080' : '${secret:PROXY_OTHER}' } };
+            : {
+                home: {
+                  ...entry,
+                  [change]: change === 'url' ? 'http://other.test:8080' : '${secret:PROXY_POOL_OTHER}',
+                },
+              };
       set({ pool });
       set({ pool: { home: entry }, machine: { via: 'home' } });
       // Assert

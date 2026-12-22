@@ -30,6 +30,7 @@ const ticked = (root: ParentNode): string[] =>
     .map(row => row.textContent ?? '');
 
 interface World {
+  readonly sshKey?: boolean;
   readonly current?: 'auto' | 'ask-first' | 'never';
   readonly paused?: string;
   /** Whether the rule in force makes the codes here. */
@@ -65,7 +66,12 @@ const draw = async (world: World = {}) => {
     throw new Error(`no answer for ${call.route}`);
   });
   const view = await mount(
-    <AccountSwitchPanel account="GITHUB" client={onMachine(fake.client, DAEMON)} seeds={world.seeds ?? 0} />,
+    <AccountSwitchPanel
+      account="GITHUB"
+      client={onMachine(fake.client, DAEMON)}
+      seeds={world.seeds ?? 0}
+      sshKey={world.sshKey}
+    />,
   );
   mounted.push(view);
   await settle();
@@ -77,6 +83,14 @@ const draw = async (world: World = {}) => {
 };
 
 describe('the account switch on an account', () => {
+  it('offers an SSH key only Ask first and Never, even when an inherited website rule reads automatic', async () => {
+    const shown = await draw({ current: 'auto', sshKey: true });
+    expect(rows(shown.view.container)).toHaveLength(2);
+    expect(shown.view.container.textContent).not.toContain('Use automatically');
+    expect(ticked(shown.view.container).join(' ')).toContain('Ask first');
+    expect(shown.writes()).toEqual([]);
+  });
+
   it('draws the three choices, each with one plain sentence, and ticks what the daemon reads', async () => {
     const shown = await draw({ current: 'never' });
     expect(rows(shown.view.container)).toHaveLength(3);

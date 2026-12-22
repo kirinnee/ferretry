@@ -181,8 +181,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'Could not be moved',
     test: 'a move fails once. Retried on another login; no card.',
-    status: 'pending',
-    slice: 'slice 12 (revive backoff and move)',
+    status: 'scenario',
   },
   {
     id: 'limits-6',

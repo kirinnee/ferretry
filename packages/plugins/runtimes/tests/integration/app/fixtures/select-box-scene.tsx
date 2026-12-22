@@ -2,8 +2,10 @@
  * The browser entry for "the runtime lists are the app's own SelectBox" (r11 S3e), over fake data and the REAL components:
  *
  *   ?scene=start     New ferret's runtime field: the real `new-ferret-account` panel (nine runtimes, five Claude and four
- *                    Codex, so the list is long enough for a search field) inside a start form that POSTs to the page's own
+ *                    Codex, drawn as TILES, every one at once) inside a start form that POSTs to the page's own
  *                    origin (`/v1/ferrets`), where the test's fake route records the exact request
+ *   ?scene=move      The Move page's runtime field: the real `move-account` panel (the four Codex runtimes) as the app's closed
+ *                    SelectBox, in the same start form
  *   ?scene=default   Settings › Runtimes › "Default for new agents": the real Runtimes tab over a scripted machine; the
  *                    calls the tab makes are on `window.__calls`
  *   &theme=<family>-<mode>
@@ -14,7 +16,7 @@ import type { ChosenFerretAccount } from '@ferretry/core-ferrets/contract';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { RuntimesTab } from '../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
 import type { LiveRuntimesClient } from '../../../../app/lib/client.ts';
-import { createNewFerretAccountPanel } from '../../../../app/views/account-picker-panels.tsx';
+import { createMoveAccountPanel, createNewFerretAccountPanel } from '../../../../app/views/account-picker-panels.tsx';
 import {
   CHANGE_ID,
   COMMITTED,
@@ -30,6 +32,7 @@ import { loginList, loginView, runtimeCatalog, runtimeView } from '../../../unit
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const scene = params.get('scene') ?? 'start';
+const moving = scene === 'move';
 
 const calls: Call[] = [];
 (window as unknown as { __calls: Call[] }).__calls = calls;
@@ -57,7 +60,7 @@ function Start() {
     ),
     subscribe: () => () => undefined,
   } as unknown as LiveRuntimesClient;
-  const [Panel] = useState(() => createNewFerretAccountPanel(client));
+  const [Panel] = useState(() => (moving ? createMoveAccountPanel(client) : createNewFerretAccountPanel(client)));
   const [value, setValue] = useState('');
   const [chosen, setChosen] = useState<ChosenFerretAccount | null>(null);
   const onChosen = useCallback((next: ChosenFerretAccount | null) => setChosen(next), []);
@@ -87,6 +90,7 @@ function Start() {
         onChosen={onChosen}
         onValueChange={setValue}
         subject="new"
+        {...(moving ? { harness: 'codex' } : {})}
         value={value}
       />
       <p data-chosen="">{chosen === null ? 'none chosen' : `model: ${chosen.defaultModel ?? 'default'}`}</p>

@@ -1,7 +1,7 @@
 /**
  * WORDS HANDED TO THE NEW FERRET PAGE, inside the app only. A plugin's page that wants a new ferret to be asked something
  * gives the words here and then opens New ferret, which shows them in the ordinary, editable "what to do" box; nothing
- * starts until the person presses Create. Never through the address: an outside link must not be able to put words into a
+ * starts until the person presses Start ferret. Never through the address: an outside link must not be able to put words into a
  * ferret's instructions. Held in memory for one machine, read once, and gone on a reload.
  */
 export interface NewFerretHandoff {
