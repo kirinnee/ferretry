@@ -66,6 +66,9 @@ const CONFIRM_EVERY_MS = 1_000;
  * (`device:inode`) rename and removal through the kernel's narrow `scratch` root. This class decides WHICH folders; it deletes
  * nothing itself and holds no path it was not given by a proof.
  */
+/** The owners blessed (kept) right now, read strictly: a list that cannot be read throws and keeps everything. */
+export type Blessed = () => Promise<ReadonlySet<string>>;
+
 export class ScratchTrash {
   private purging: Promise<void> | undefined;
   private recordAfter: string | undefined;
@@ -329,14 +332,14 @@ export class ScratchTrash {
 
   // ─── purge ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-  purge(authorization: TrashAuthorization): Promise<void> {
-    this.purging ??= this.purgeOnce(authorization).finally(() => {
+  purge(authorization: TrashAuthorization, blessed?: Blessed): Promise<void> {
+    this.purging ??= this.purgeOnce(authorization, blessed).finally(() => {
       this.purging = undefined;
     });
     return this.purging;
   }
 
-  private purgeOnce(authorization: TrashAuthorization): Promise<void> {
+  private purgeOnce(authorization: TrashAuthorization, blessed: Blessed | undefined): Promise<void> {
     const allowed = async () => {
       if (!(await confirmed(authorization))) refuseUnauthorized();
     };
@@ -347,7 +350,7 @@ export class ScratchTrash {
       if (!(await confirmed(authorization))) return;
       for (const listed of (await this.needs.registry.read()).trash) {
         if (!(await confirmed(authorization))) return;
-        await this.purgeOne(listed, allowed, permit).catch(error =>
+        await this.purgeOne(listed, allowed, permit, blessed).catch(error =>
           this.needs.kept?.(
             listed.path,
             error instanceof WorktreeError ? error.message : 'the trash could not be verified',
@@ -357,7 +360,40 @@ export class ScratchTrash {
     });
   }
 
-  private async purgeOne(listed: Row, allowed: () => Promise<void>, permit: () => void): Promise<void> {
+  /**
+   * The whole ownership proof again, for the purge: every ferret read, exactly one owner, still ended and archived with the end
+   * time the journal names, no other ferret naming the conversation, the folder still this ferret's, and no blessing. A ferret that
+   * came back to life, or whose owner is blessed meanwhile, answers 'back' (its folder is put back); anything else unknown,
+   * incomplete or changed throws a refusal. Absence is not proof.
+   */
+  private async recheck(row: Row, blessed: Blessed | undefined): Promise<'ok' | 'back'> {
+    const roster = await this.needs.roster(row.ferret);
+    if (!roster.complete) return refuse('kept: the ferrets could not all be read');
+    const owners = roster.facts.filter(fact => fact.id === row.ferret);
+    if (owners.length !== 1) return refuse('kept: the owner is not proved');
+    const blessing = blessed === undefined ? new Set<string>() : await blessed();
+    if (owners[0]!.state !== 'stopped' || blessing.has(row.ferret)) return 'back';
+    const unit = unitOf(this.needs.base, row.path);
+    if (unit === undefined) return refuse('kept: this is not a scratch folder');
+    this.prove(unit, row.ferret, roster, await this.needs.registry.read(), row.endedAt);
+    return 'ok';
+  }
+
+  /** Puts a held folder back for an owner that is running again or blessed: only into a free name, and never one half removed. */
+  private async putBack(row: Row): Promise<void> {
+    if ((await this.needs.disk.look(row.path)).kind !== 'missing' || row.phase === 'purging')
+      return refuse('kept: the owner is running again, blessed or no longer provably ended');
+    const restoring = await this.phase(row, 'restoring');
+    await this.needs.disk.put(restoring.held, restoring.path, this.identityOf(restoring));
+    await this.drop(restoring);
+  }
+
+  private async purgeOne(
+    listed: Row,
+    allowed: () => Promise<void>,
+    permit: () => void,
+    blessed: Blessed | undefined,
+  ): Promise<void> {
     let row = listed;
     await this.settle(row);
     const current = (await this.needs.registry.read()).trash.find(entry => entry.path === row.path);
@@ -370,27 +406,8 @@ export class ScratchTrash {
       this.needs.kept?.(row.path, 'the held folder vanished by itself');
       return await this.drop(row, true);
     }
-    // The owner is proved AGAIN before the first delete, as it was before the move, and an owner that is missing, unread or
-    // changed keeps the folder (absence is not proof). A ferret that came back to life (a revive) is not ours to clear: its folder
-    // is put back when the name is free.
-    const roster = await this.needs.roster(row.ferret);
-    if (!roster.complete) return refuse('kept: the ferrets could not all be read');
-    const owners = roster.facts.filter(fact => fact.id === row.ferret);
-    if (owners.length !== 1) return refuse('kept: the owner is not proved');
-    const owner = owners[0]!;
-    const same = this.ended(owner) && new Date(owner.endedAtMs!).toISOString() === row.endedAt;
-    if (!same) {
-      if (
-        owner.state !== 'stopped' &&
-        (await this.needs.disk.look(row.path)).kind === 'missing' &&
-        row.phase !== 'purging'
-      ) {
-        const restoring = await this.phase(row, 'restoring');
-        await this.needs.disk.put(restoring.held, restoring.path, this.identityOf(restoring));
-        return await this.drop(restoring);
-      }
-      return refuse('kept: the owner is running again, ended again or no longer provably ended');
-    }
+    // The owner is proved again before anything else is looked at, and once more as the very first act of the walk (beforeDelete).
+    if ((await this.recheck(row, blessed)) === 'back') return await this.putBack(row);
     if ((await this.needs.inUse(row.held)) !== false)
       return refuse('a process has it open, or this cannot be told; kept');
     const scan = await this.needs.disk.scan(row.held);
@@ -403,15 +420,19 @@ export class ScratchTrash {
       permit();
     }
     let confirmedAt = this.needs.clock.nowMs();
+    let proved = false;
     let latest = row;
     const result = await this.needs.disk.remove(row.held, this.identityOf(row), {
       resumed: row.phase === 'purging',
       permit,
       beforeDelete: async () => {
         const now = this.needs.clock.nowMs();
-        if (now - confirmedAt >= CONFIRM_EVERY_MS) {
+        if (!proved || now - confirmedAt >= CONFIRM_EVERY_MS) {
           confirmedAt = now;
           await allowed();
+          // Before the first delete, then every second: a ferret revived or blessed meanwhile stops the walk (the next pass puts it back).
+          if ((await this.recheck(latest, blessed)) === 'back') refuse('kept: the owner is running again or blessed');
+          proved = true;
           const again = (await this.needs.registry.read()).trash.find(entry => entry.path === latest.path);
           if (again === undefined || again.phase === 'moving' || again.phase === 'restoring')
             refuse('the trash row changed');

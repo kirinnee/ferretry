@@ -40,7 +40,9 @@ anywhere on the path, a folder not owned by the daemon's user and a base anyone 
 purge; a same-user process that cannot be read, or a host that cannot look, keeps it); anything written in the last seven
 days; a changed `device:inode`; a held name that is taken; a roster that could not be read in full; the switch turned off
 or Warden disarmed (a purge stops where it is and resumes later); a journal write that fails (nothing is moved or deleted).
-**The purge proves the owner again as the last step before the first delete**: every ferret read, exactly one owner record, still ended and archived, and the very end time the journal names; a missing, unread, doubled or changed owner keeps the folder (absence is not proof), and an owner running again gets it put back. A blessing given while a folder is held also puts it back before the purge.
+**The whole owner proof is repeated by the purge** — before it looks at anything, as the first act of the delete walk (before the first delete) and every second after: every ferret read, exactly one owner record, still ended and archived with the very end time the journal names, no other ferret naming the conversation, the folder still the owner's, the owner not blessed (Warden hands the purge its blessed list; one that cannot be read keeps everything). A missing, unread, doubled or changed owner keeps the folder (absence is not proof); an owner running again, or blessed meanwhile, gets it put back; a walk already begun stops and keeps the rest.
+
+**Own conversation is proved positively**: the ferret's record must carry a first launch that began a NEW conversation, with no later launch naming another and no adoption. A start that failed (not found, a failed resume or lease), a start that only continued a conversation, and a record from before launch evidence existed prove nothing, so their conversation folder is never theirs.
 
 A fork never takes its parent's `s/<id>`: the environment line the fork copies is marked as copied (`forkedFrom`), and a scratch folder is read only from the conversation's own lines.
 
@@ -48,6 +50,7 @@ A fork never takes its parent's `s/<id>`: the environment line the fork copies i
 
 - Only ferrets of the **5.0 daemon** are provable; v4 ferrets are never touched.
 - A ferret that lived under an hour may not have had its `s/<id>` recorded (kept).
+- A task or agenda item attached to a ferret after it was archived does not un-archive it (see session-archive.md), so it does not stop a purge; a pin does.
 - `restoreScratch` has no route or CLI verb yet: "restorable" means Core can put it back (a revive, a blessing), not that a person can ask.
 - A revive does not restore a held folder on its own (`restoreScratch` does); if Claude has already made a new folder at the
   name, the held one is kept.

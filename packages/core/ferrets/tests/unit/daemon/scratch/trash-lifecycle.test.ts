@@ -332,6 +332,54 @@ describe('purge', () => {
     test('two records for one owner keep it', async () => {
       await kept(w => w.setFacts([owner(), owner()]));
     });
+    test('an owner revived during the open-file check loses nothing: the walk stops before its first delete', async () => {
+      const w = await held();
+      w.advance(SCRATCH_TRASH_KEEP_MS);
+      w.state.onInUse = () => w.setFacts([owner({ state: 'busy', endedAtMs: undefined })]);
+      await w.trash.purge(yes);
+      expect(w.state.deletes).toBe(0);
+      expect(w.nodes.has(w.held())).toBe(true);
+    });
+    test('an owner revived in the middle of a long walk stops it, keeping the rest', async () => {
+      const w = await held();
+      w.advance(SCRATCH_TRASH_KEEP_MS);
+      w.state.msPerDelete = 600;
+      w.state.purgeEntries = Array.from({ length: 10 }, (_, index) => `f${String(index)}`);
+      const reviving = {
+        confirm: async () => {
+          if (w.state.deletes >= 3) w.setFacts([owner({ state: 'busy', endedAtMs: undefined })]);
+          return true;
+        },
+        authorized: () => true,
+      };
+      await w.trash.purge(reviving);
+      expect(w.state.deletes).toBeGreaterThan(0);
+      expect(w.state.deletes).toBeLessThan(10);
+    });
+    test('another ferret that names the same conversation during the hold keeps it', async () => {
+      await kept(w => w.setFacts([owner(), owner({ id: 'live2', state: 'busy', endedAtMs: undefined })]));
+    });
+    test('an owner blessed meanwhile gets its folder back, and a blessing list that cannot be read keeps everything', async () => {
+      const w = await held();
+      w.advance(SCRATCH_TRASH_KEEP_MS);
+      await w.trash.purge(yes, async () => new Set(['ended1']));
+      expect(w.state.deletes).toBe(0);
+      expect(w.nodes.has(UNIT)).toBe(true);
+      expect(w.doc.trash).toEqual([]);
+      const broken = await held();
+      broken.advance(SCRATCH_TRASH_KEEP_MS);
+      await broken.trash.purge(yes, async () => {
+        throw new Error('blessings damaged');
+      });
+      expect(broken.state.deletes).toBe(0);
+      expect(broken.nodes.has(broken.held())).toBe(true);
+    });
+    test('an unblessed owner is purged as before', async () => {
+      const w = await held();
+      w.advance(SCRATCH_TRASH_KEEP_MS);
+      await w.trash.purge(yes, async () => new Set(['someone-else']));
+      expect(w.state.deletes).toBeGreaterThan(0);
+    });
     test('an owner that stopped being provably ended (adopted, on a machine) keeps it', async () => {
       await kept(w => w.setFacts([owner({ adopted: true })]));
       await kept(w => w.setFacts([owner({ machine: 'other' })]));

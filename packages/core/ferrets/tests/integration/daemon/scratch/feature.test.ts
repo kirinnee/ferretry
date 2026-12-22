@@ -28,6 +28,7 @@ const summary = (over: Record<string, unknown> & { id: string }): FerretSummary 
     folder: '/work/proj',
     harness: 'claude-code',
     harnessConversation: ENDED,
+    launches: [{ at: old.toISOString(), fresh: true }],
     ...over,
   }) as unknown as FerretSummary;
 
@@ -119,10 +120,20 @@ describe('the scratch feature on the real kernel root', () => {
     expect(SCRATCH_TRASH_KEEP_MS).toBe(DAY);
   });
 
-  test('a ferret that only continued a conversation (the launch evidence says so) does not own that conversation folder', async () => {
-    const f = await fresh();
-    f.archived.set('ended1', summary({ id: 'ended1', earlierConversation: true }));
-    expect(await f.port!.scratchTrashCandidates!()).toEqual([]);
+  test('only a recorded first launch that began a NEW conversation proves the ferret owns it', async () => {
+    const owns = async (over: Record<string, unknown>) => {
+      const f = await fresh();
+      f.archived.set('ended1', summary({ id: 'ended1', ...over }));
+      return (await f.port!.scratchTrashCandidates!())?.length;
+    };
+    expect(await owns({})).toBe(1);
+    // A start that failed ("not found", a failed resume, a lease): the record names the conversation, no launch was recorded.
+    expect(await owns({ launches: undefined })).toBe(0);
+    expect(await owns({ launches: [] })).toBe(0);
+    // A first launch that only continued a conversation, or a later launch that began another.
+    expect(await owns({ launches: [{ at: old.toISOString(), fresh: false }] })).toBe(0);
+    expect(await owns({ earlierConversation: true })).toBe(0);
+    expect(await owns({ transcript: { identity: 'adopted' } })).toBe(0);
   });
 
   test('an archived ferret that cannot be read, or an incomplete lineage, proves nothing', async () => {

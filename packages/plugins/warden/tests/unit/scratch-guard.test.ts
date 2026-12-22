@@ -19,7 +19,8 @@ function world() {
   const log: string[] = [];
   const records: { folder: string; trashed: boolean; reason: string }[] = [];
   let move = async (_request: Candidate, _authorized: TrashAuthorization) => ({ expiresAt: 'later' });
-  let purge = async (_authorized: TrashAuthorization): Promise<void> => undefined;
+  let purge = async (_authorized: TrashAuthorization, _blessed?: () => Promise<ReadonlySet<string>>): Promise<void> =>
+    undefined;
   let recording = async (_authorized: TrashAuthorization): Promise<void> => undefined;
   const deps: ConstructorParameters<typeof WardenScratchGuard>[0] = {
     enabled: async () => enabled,
@@ -38,9 +39,9 @@ function world() {
         log.push(`move ${request.path}`);
         return (await move(request, authorized)) as never;
       },
-      purgeScratch: async authorized => {
+      purgeScratch: async (authorized, blessed) => {
         log.push('purge');
-        await purge(authorized);
+        await purge(authorized, blessed);
       },
     },
     kept: async () => {
@@ -67,13 +68,6 @@ function world() {
     },
     keptFails: () => {
       keptFails = true;
-    },
-    holds: (...owners: string[]) => {
-      const ferrets = deps.ferrets as unknown as Record<string, unknown>;
-      ferrets.listTrashedScratch = async () => owners.map(owner => ({ path: `/held/${owner}`, owner }));
-      ferrets.restoreScratch = async (path: string) => {
-        log.push(`restore ${path}`);
-      };
     },
     rows: (next: readonly Candidate[]) => {
       rows = next;
@@ -121,16 +115,18 @@ test('a blessed owner is never moved, and a blessing list that cannot be read mo
   expect(unreadable.log.some(line => line.startsWith('move'))).toBe(false);
 });
 
-test('a folder held for an owner blessed meanwhile is put back before the purge', async () => {
+test('the purge is handed the blessed owners, read afresh each time, so Core can keep or put back a blessed owner', async () => {
   const w = world();
-  w.holds('ended-0', 'other');
-  w.bless('ended-0');
+  let asked: (() => Promise<ReadonlySet<string>>) | undefined;
+  w.onPurge(async (_authorized, blessed) => {
+    asked = blessed;
+  });
   await w.guard.look(w.stopped);
-  expect(w.log.slice(0, 3)).toEqual(['record', 'restore /held/ended-0', 'purge']);
-  const none = world();
-  none.holds('ended-0');
-  await none.guard.look(none.stopped);
-  expect(none.log).not.toContain('restore /held/ended-0');
+  expect([...(await asked!())]).toEqual([]);
+  w.bless('ended-0');
+  expect([...(await asked!())]).toEqual(['ended-0']);
+  w.keptFails();
+  await expect(asked!()).rejects.toThrow('blessings damaged');
 });
 
 test('Core is handed an authorization that says no once the switch is off or Warden stops, and for a blessed owner', async () => {

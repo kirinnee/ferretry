@@ -13,6 +13,16 @@ import type { FerretsFeature } from './types.ts';
 /** How many archived ferrets one proof reads from disk: the rest are looked at on later passes. */
 const ARCHIVED_PER_LOOK = 50;
 
+/**
+ * POSITIVE proof that the ferret opened its own conversation: a launch that began a NEW one is recorded, no later launch named
+ * another, and nothing says the conversation was adopted. A failed start, a start that only continued a conversation and a
+ * record from before launch evidence existed leave no such proof, so their folder is never theirs.
+ */
+const ownConversation = (summary: FerretSummary): boolean =>
+  summary.transcript?.identity !== 'adopted' &&
+  summary.earlierConversation !== true &&
+  summary.launches?.some(launch => launch.fresh) === true;
+
 const factOf = (summary: FerretSummary, archived: boolean): OwnerFact => ({
   id: summary.id,
   folder: summary.folder,
@@ -24,7 +34,7 @@ const factOf = (summary: FerretSummary, archived: boolean): OwnerFact => ({
   conversation: summary.harnessConversation,
   // A conversation the request named (a start that continues one) or that a later launch replaced is not proved to be this
   // ferret's own: `earlierConversation` is set when the first launch did not open its conversation.
-  adopted: summary.transcript?.identity === 'adopted' || summary.earlierConversation === true,
+  adopted: !ownConversation(summary),
   archived,
 });
 
@@ -106,7 +116,7 @@ export default {
           await trash.trash(ScratchTrashRequestSchema.parse(request), authorization).catch(refuse),
         listTrashedScratch: async () => await trash.list().catch(refuse),
         restoreScratch: async path => await trash.restore(path).catch(refuse),
-        purgeScratch: async authorization => await trash.purge(authorization).catch(refuse),
+        purgeScratch: async (authorization, blessed) => await trash.purge(authorization, blessed).catch(refuse),
       },
     };
   },

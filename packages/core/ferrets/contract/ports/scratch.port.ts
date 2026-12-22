@@ -18,6 +18,10 @@ export interface ScratchApi {
   listTrashedScratch?(): Promise<readonly TrashedScratch[]>;
   /** Puts a held unit back under its own name; refuses when the name is taken. */
   restoreScratch?(path: string): Promise<void>;
-  /** Removes units held longer than a day in one pass; `authorization` is asked before every delete. */
-  purgeScratch?(authorization: TrashAuthorization): Promise<void>;
+  /**
+   * Removes units held longer than a day in one pass; `authorization` is asked before every delete, and the owner's whole proof
+   * (and `blessed`, the owners kept right now, read strictly: a read that throws keeps everything) is repeated before the first
+   * delete and every second after. An owner running again or blessed gets its folder put back; anything unknown keeps it.
+   */
+  purgeScratch?(authorization: TrashAuthorization, blessed?: () => Promise<ReadonlySet<string>>): Promise<void>;
 }
