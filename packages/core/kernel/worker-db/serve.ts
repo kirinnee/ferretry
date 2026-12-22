@@ -41,15 +41,15 @@ declare const self: DbScope;
 let taking: ((options: ServeOptions) => void) | undefined;
 /**
  * The options a worker module serves with, for a host that runs the database in its own thread (the test host): `load`
- * imports the module, and its one `serveWorkerDb` call is answered here instead of opening anything. One load at a time.
+ * imports the module, and its one `serveWorkerDb` call is answered here instead of opening anything.
  */
-export async function takeServed(load: () => Promise<void>): Promise<ServeOptions> {
+export function takeServed(load: () => void): ServeOptions {
   let taken: ServeOptions | undefined;
   taking = options => {
     taken = options;
   };
   try {
-    await load();
+    load();
   } finally {
     taking = undefined;
   }
