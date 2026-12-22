@@ -50,7 +50,9 @@ limit=${FY_CI_QUICK_PARALLEL:-2}
   echo "❌ FY_CI_QUICK_PARALLEL must be a positive integer" >&2
   exit 2
 }
-[[ ${CI:-} != true && ${limit} -gt 2 ]] && limit=2
+# A laptop or a shared agent box runs at most FY_CI_LOCAL_CAP (default 2) parts at once; CI and the 32-vCPU test servers (FY_CI_LOCAL_CAP=8) run what FY_CI_QUICK_PARALLEL asks.
+local_cap=${FY_CI_LOCAL_CAP:-2}
+[[ ${CI:-} != true && ${limit} -gt ${local_cap} ]] && limit=${local_cap}
 
 # THE STATIC PARTS - formatting, every pre-commit gate (typecheck included) and the build checks - judge the whole
 # tree whatever the scope, and none of them reads a test result. CI runs them as their own job (`Static Checks`,
