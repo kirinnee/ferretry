@@ -104,7 +104,9 @@ describe('the setup flow', () => {
             await settled(tab);
           } else if (scene === 'transition') {
             // A frame MID slide-in is the point of this scene: settled() would finish the slide, so the page gets three frames only.
-            await settled(tab);
+            await tab.evaluate(async () => {
+              for (let frame = 0; frame < 3; frame += 1) await new Promise(done => requestAnimationFrame(done));
+            });
           } else await settled(tab);
           const overflow = await tab.evaluate(
             () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

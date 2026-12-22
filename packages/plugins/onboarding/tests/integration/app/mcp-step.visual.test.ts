@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -82,13 +82,13 @@ const open = async (variant: Variant) => {
   tab.on('pageerror', error => problems.push(error.message));
   await tab.goto(`${origin}/?theme=studio-${variant.scheme}`);
   await tab.waitForSelector('[data-testid="mcp-step"]');
-  await tab.waitForTimeout(400);
+  await settled(tab);
   return { tab, problems, close: async () => await context.close() };
 };
 
 const shot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
   // JPEG at CSS pixels: small enough to fetch from a test server. The wait lets a control's transition finish.
-  if (shotsDir !== '') await tab.waitForTimeout(350);
+  if (shotsDir !== '') await settled(tab);
   if (shotsDir !== '')
     await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.jpg`), quality: 72, scale: 'css' });
 };
