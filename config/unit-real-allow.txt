@@ -90,9 +90,6 @@ wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
 wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
 wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/unified-browser-surface.test.tsx
-wait	packages/plugins/browsers/tests/unit/target/worker-seam.test.ts
-wait	packages/plugins/browsers/tests/unit/tools/pairing-screen-evidence.test.ts
-wait	packages/plugins/browsers/tests/unit/tools/pairing-screen.test.ts
 server	packages/plugins/browsers/tests/unit/worker/host.test.ts
 wait	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
 wait	packages/plugins/claude-code/tests/unit/app/async-actions.test.tsx

@@ -138,7 +138,7 @@ describe('P1-1: a wait on what a page shows is a read of it', () => {
   const NON_CONTENT_WAITS: readonly BrowserToolCall[] = [
     { tool: 'browser.wait_for', name: 'app', url: 'example' },
     { tool: 'browser.wait_for', name: 'app', load: 'load' },
-    { tool: 'browser.wait_for', name: 'app', time: 100 },
+    { tool: 'browser.wait_for', name: 'app', time: 1 },
   ];
 
   it('should refuse a wait on text, text gone or an element of a marked page, and answer neither matched nor not', async () => {
