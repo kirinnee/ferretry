@@ -13,15 +13,17 @@ reader is a later change). A reader must work without the port.
 `rows(ferret, file)` returns, for the shell calls recorded in transcript file `file` (a tail record's
 `source.identity`), one row per call, found by `offset` (the tail record's `source.offset`).
 
-| Field          | Meaning                                                                                                                                                                                                                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `offset`       | where the call's record sits in `file`                                                                                                                                                                                                                                                  |
-| `start`, `end` | epoch ms from the transcript's own times; `end` is `null` when none was seen                                                                                                                                                                                                            |
-| `how`          | `seen` (a number), `shared` (no number: it cannot be told which command was whose), `none` (no number)                                                                                                                                                                                  |
-| `cpuMs`        | **AT LEAST** this much CPU, or `null`                                                                                                                                                                                                                                                   |
-| `peakBytes`    | **AT LEAST** this much: the resident memory of the largest single process of the command at one look, or `null` (never a sum: forked children share pages)                                                                                                                              |
-| `seenMs`       | how long from the command's start the looks saw it: the numbers hold for that stretch; `null` if no number                                                                                                                                                                              |
-| `why`          | `together` (calls sent together, or a script that ran several commands), `other` (other work began beside it, or its command was gone long before the call ended), `running` (still running after its call and not asked for), `short` (too short to measure), or `null` (not measured) |
+| Field          | Meaning                                                                                                                                                                                                                                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `offset`       | where the call's record sits in `file`                                                                                                                                                                                                                                                                                                                          |
+| `start`, `end` | epoch ms from the transcript's own times; `end` is `null` when none was seen                                                                                                                                                                                                                                                                                    |
+| `how`          | `seen` (a number), `shared` (no number: it cannot be told which command was whose), `none` (no number)                                                                                                                                                                                                                                                          |
+| `cpuMs`        | **AT LEAST** this much CPU, or `null`                                                                                                                                                                                                                                                                                                                           |
+| `peakBytes`    | **AT LEAST** this much: the resident memory of the largest single process of the command at one look, or `null` (never a sum: forked children share pages)                                                                                                                                                                                                      |
+| `seenMs`       | how long from the command's start the looks saw it: the numbers hold for that stretch; `null` if no number                                                                                                                                                                                                                                                      |
+| `tree`         | the **command tree**: the stacks of program words from the leader down (`direnv > bash > bun`), at most 20, each with AT LEAST its CPU (`cpuMs`), how long a process there was seen alive (`seenMs`) and the resident memory of its largest single process (`peakBytes`, null when none old enough was seen); `null` when not measured (see "The command tree") |
+| `away`         | `true` when a program that may have worked on another computer or in a service (`nix`, `docker`, `ssh`, `aws`) ran in the command: its small CPU here is NOT the whole truth ("built elsewhere, not measured"); `null` when not measured                                                                                                                        |
+| `why`          | `together` (calls sent together, or a script that ran several commands), `other` (other work began beside it, or its command was gone long before the call ended), `running` (still running after its call and not asked for), `short` (too short to measure), or `null` (not measured)                                                                         |
 
 **The numbers mean "at least".** What a running process has used so far is a true lower bound at every look, so a row
 never claims more than the command used; it can be lower (CPU spent after the last look, a peak between looks). The
@@ -36,7 +38,7 @@ Calls begin and end in the **tail feed** (`tool-call` / `tool-result` share `too
 an edge can be about a second late. The pane's root process is the agent (`processIdentity()` is `handle:pid:start`). **ACP ferrets are not measured**: their runner records a start that is an instant, not a process start, so they have no root.
 
 1. **A look** reads the whole tree under the root every time (at most 500 processes and 256 threads in one; **over a cap there is no
-   look**, never a cut tree read as a whole): per process its start, parent, session, `utime+stime`, `cutime+cstime`
+   look**, never a cut tree read as a whole): per process its start, parent, session, program word (see "The command tree"), `utime+stime`, `cutime+cstime`
    (`/proc/<pid>/stat`), resident pages (`statm`) and children (`task/*/children`). It is stamped after the reads.
 2. **One command is one leader**: a process below the root that leads its own session (stat field 6 is its pid) with
    no other leader between it and the root. The agent, its MCP and language servers and older background builds are
@@ -83,10 +85,42 @@ an edge can be about a second late. The pane's root process is the agent (`proce
    last call is over 10 minutes old (a followed command that long; the 80% coverage rule still holds, its end is only seen up to
    10 s late). Shed: every 2 s, 4 s and 20 s. Their cost is measured and stated in the pull request.
 
+## The command tree
+
+`tree` answers "what inside the command cost the time": nix itself, or the program under it. Code: `daemon/lib/call-meter/tree.ts`.
+
+- **A program word per process.** The name field of `/proc/<pid>/stat` (in the line the look already reads) is compared, inside
+  `parseStat` and nowhere else, with a CLOSED list (`CALL_WORDS` in `contract/call-meter.ts`: nix, direnv, bash, bun, node, git, rg,
+  gh, docker, cargo, tsc ...); a name on no line is `other`. A name can hold spaces and brackets, so it is cut between the first `(` and
+  the last `)`; `.name-wrapped` (a Nix wrapper) reads as `name`; `MainThread` (what node's main thread is called) as `node`. **A program can
+  set any name**, which is why the list is closed: a word means "a process that calls itself this", never what it is. `short` is
+  not a program: it stands for children too short to be seen.
+- **A stack** is the words from the command's leader down, equal neighbours joined (`bash > bash > bun` is `bash > bun`), at most 8 deep
+  (a deeper process is counted at its ancestor of depth 8). A process younger than 100 ms still shows its parent's name, so it takes
+  its parent's word and no memory.
+- **CPU by increase, no tick twice.** A process's own CPU goes to its stack by its INCREASE since the last look, to the word it has at THIS look
+  (`nix` that becomes `bun` moves on at the look that sees it). When a child ends, its ticks MOVE into its parent's `cutime`: what was
+  already counted for the children that went away (with everything living under them) is subtracted from that rise first; what is
+  left belongs to children too short to be seen and is the stack `<parent's stack> > short`. A child that was killed with nobody waiting
+  moves nothing, so what it used stays counted where it was seen and later short children of the same parent may be counted a little low:
+  lower, never higher.
+- **Time seen alive** is added only for a process seen at two looks (same pid and start), by the stretch between them, once for
+  parallel processes of one stack: a different process at each look never adds up into one.
+- **The stacks never hold more than the command's number.** The command's `cpuMs` is the larger of the living tree at one look and what its
+  stacks hold (both are lower bounds, so the larger is one too); the rest, `cpuMs` minus the stacks, is "not told apart". At most 20
+  stacks leave the meter (the largest 19 and `other`, which takes the rest); while a command runs it holds at most 64.
+- **Built elsewhere.** `nix build` runs in the system's nix service as root, docker in its own, and our test servers are other computers
+  (`ssh`, `aws`): their CPU cannot be seen here. A command that ran one of these words has `away: true`, and a page must say "built
+  elsewhere, not measured" beside it and never show its small CPU as the whole truth. Matching such a build to its caller by time alone is
+  NOT done.
+- **Size.** The tree is one text column per row (`direnv>bash>bun,<cpu ms>,<seen ms>,<bytes or ->`, stacks joined by `;`): about 40 bytes a stack.
+
 ## Never read
 
-A command line, a path, a process name, an environment, a file descriptor or the call's text. The look opens `stat`,
-`statm`, `task/*/children` and `/proc/uptime` and nothing else, and skips the name in `stat` by position. The main thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one word: how its command is found (`stamped`, `codex`, `script`), chosen from the tool's name, which is compared with a closed list and dropped, and, from Claude, the one time `startedAt`. The call's text is never read. A row is numbers and one word; the file is owner-only (`0600`).
+A command line, a path, an environment, a file descriptor or the call's text, and no process name is KEPT: the look opens `stat`,
+`statm`, `task/*/children` and `/proc/uptime` and nothing else. The name inside `stat` is read in `parseStat` only to be turned into one
+word of the closed list (or `other`) and dropped there: it is not stored, logged, thrown, sent to the main thread or shown, and no test
+reads a real one. What leaves the reader is a word of that list, never the name. The main thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one word: how its command is found (`stamped`, `codex`, `script`), chosen from the tool's name, which is compared with a closed list and dropped, and, from Claude, the one time `startedAt`. The call's text is never read. A row is numbers and one word; the file is owner-only (`0600`).
 
 ## Limits
 
@@ -103,7 +137,7 @@ A command line, a path, a process name, an environment, a file descriptor or the
 | A call with no result                       | leaves the main thread's table after 6 hours or at a relaunch; when 64 are open the OLDEST goes (counted, one log line an hour: never silent)                                                   |
 | Clock                                       | the reader stamps each look with `Date.now()` beside the uptime read: the same clock that stamps Claude's own records, corrected by itself after a suspend                                      |
 | A start heard late                          | a call heard over 3 s after its own time is a replay and is dropped; a call is one row (`ferret`, `file`, `offset` are unique, a second insert is ignored)                                      |
-| The file                                    | a change of its format (`CallMeterStore.format`) wipes the rows: it is a cache                                                                                                                  |
+| The file                                    | a change of its format (`CallMeterStore.format`) wipes the rows: it is a cache (format 3 added the tree; rows of format 2 are dropped)                                                          |
 
 ## Gaps
 

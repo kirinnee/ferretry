@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import type { CallWord } from '../../../../contract/call-meter.ts';
 import {
   type Heard,
   judge,
@@ -8,6 +9,7 @@ import {
   type P,
   track,
 } from '../../../../daemon/lib/call-meter/rule.ts';
+import { treeOf } from '../../../../daemon/lib/call-meter/tree.ts';
 
 /** A seeded generator, so a failing seed can be replayed. */
 const rng = (seed: number) => () => {
@@ -30,6 +32,8 @@ interface SP {
   shared: number;
   alive: boolean;
   owner: string;
+  /** The program word its name has now. */
+  word: CallWord;
 }
 
 /** A made-up machine: 10 ms steps, CPU in ticks, a child's whole CPU moving into its parent's `kids` when it is waited for. */
@@ -53,6 +57,7 @@ class World {
       pages: 100,
       shared: 0,
       alive: true,
+      word: 'bash',
       ...o,
     };
     p.sid ||= p.pid;
@@ -104,6 +109,7 @@ class World {
             cpu: p.ticks,
             kids: p.kids,
             pages: p.pages + p.shared,
+            word: p.word,
           }) satisfies P,
       ),
     };
@@ -425,6 +431,9 @@ const call = (id: string, start: number, end?: number, mode: HeardMode = 'stampe
   mode,
 });
 const leader = (over: Partial<Leader> = {}): Leader => ({
+  stacks: new Map(),
+  attributed: 0,
+  away: false,
   key: '5:1',
   startMs: 1_000,
   seenAt: 9_000,
@@ -445,6 +454,8 @@ describe('the rule by `call-started`, case by case', () => {
       cpuMs: 3_000,
       peakBytes: 40_960,
       seenMs: 7_480,
+      tree: [],
+      away: false,
     });
     // moved to the background: the call ended, the command goes on, and is followed to its end
     expect(judged(claude(), [mine({ goneAt: undefined })])).toEqual({ wait: true });
@@ -490,6 +501,7 @@ describe('the rule by `call-started`, case by case', () => {
       cpu: 1,
       kids: 0,
       pages: 100_000,
+      word: 'other',
     });
     const leaders = new Map<string, Leader>();
     track(leaders, { at: 1_050, procs: [p(99, 1, 0), p(102, 99, 1_000)] }, 99); // 50 ms old: between fork and exec
@@ -536,6 +548,7 @@ describe('the rule by `call-started`, case by case', () => {
       cpu,
       kids: 0,
       pages,
+      word: 'other',
     });
     const leaders = new Map<string, Leader>();
     const tree = [
@@ -555,5 +568,82 @@ describe('the rule by `call-started`, case by case', () => {
       ['102:1', 2_000],
       ['102:9', undefined],
     ]);
+  });
+});
+
+/**
+ * One command's tree on a made-up machine: programs that start children (some too short for any look), run other programs
+ * (exec), end with their children waited for, and, in a lossy run, are killed with nobody waiting, or leave their children
+ * behind. Looks come every 1 to 40 steps, some fail.
+ */
+function treeRun(seed: number, lossy: boolean) {
+  const rand = rng(seed * 7 + (lossy ? 1 : 0));
+  const w = new World(rand);
+  const words: CallWord[] = ['bash', 'bun', 'git', 'nix', 'direnv', 'rg', 'other'];
+  const pick = <T>(a: readonly T[]): T => a[Math.floor(rand() * a.length)] as T;
+  const head = w.add({ ppid: 100, owner: 'cmd', rate: 0.03, word: 'direnv' });
+  const due = new Map<SP, number>();
+  const leaders = new Map<string, Leader>();
+  const kidsOf = (p: SP): SP[] => w.live.filter(q => q.ppid === p.pid);
+  const finish = (p: SP): void => {
+    if (lossy && rand() < 0.15) return w.kill(p); // nobody waits for it or what is under it
+    if (lossy && rand() < 0.1) return w.exit(p); // its children are left behind, outside the tree
+    for (const c of kidsOf(p)) finish(c);
+    w.exit(p);
+  };
+  const every = 1 + Math.floor(rand() * 40);
+  const checks: { sum: number; truth: number; ticks: number; shown: number; at: number }[] = [];
+  for (let i = 0; i < 1_500; i++) {
+    w.step();
+    if (i % every === 0 && rand() > 0.1) {
+      const look = w.look();
+      track(leaders, look, 99);
+      const rec = leaders.get(`${head.pid}:${head.born}`);
+      if (rec !== undefined)
+        checks.push({
+          sum: [...rec.stacks.values()].reduce((n, s) => n + s.ticks, 0),
+          truth: w.all.filter(p => p.owner === 'cmd').reduce((n, p) => n + p.ticks, 0),
+          ticks: rec.ticks,
+          shown: treeOf(rec.stacks).reduce((n, s) => n + s.cpuMs, 0),
+          at: look.at,
+        });
+    }
+    const mine = w.live.filter(p => p.owner === 'cmd');
+    if (rand() < 0.2) {
+      const reused = w.all.find(p => !p.alive && p.owner === 'cmd' && !w.get(p.pid));
+      const child = w.add({
+        ppid: pick(mine).pid,
+        owner: 'cmd',
+        sid: head.pid,
+        rate: rand(),
+        word: pick(words),
+        ...(reused !== undefined && rand() < 0.3 ? { pid: reused.pid } : {}),
+      });
+      due.set(child, i + 1 + Math.floor(rand() * (rand() < 0.5 ? 3 : 200)));
+    }
+    if (rand() < 0.05) pick(mine).word = pick(words); // runs another program
+    for (const [p, at] of due)
+      if (at <= i) {
+        due.delete(p);
+        if (p.alive) finish(p);
+      }
+  }
+  return checks;
+}
+
+describe('the tree of a command: no stack is above the truth, no tick is counted twice, and the stacks stay inside the number', () => {
+  it('holds over seeded machines (every tick counted exactly once when every child is waited for)', () => {
+    let looks = 0;
+    for (let seed = 1; seed <= Number(process.env.SEEDS ?? 150); seed++)
+      for (const lossy of [false, true])
+        for (const c of treeRun(seed, lossy)) {
+          looks++;
+          // never above the truth of that command; with every child waited for, EXACTLY the truth at each look
+          if (lossy) expect({ seed, over: c.sum - c.truth <= 0 }).toEqual({ seed, over: true });
+          else expect({ seed, sum: c.sum }).toEqual({ seed, sum: c.truth });
+          expect(c.ticks).toBeGreaterThanOrEqual(c.sum);
+          expect(c.shown).toBeLessThanOrEqual(c.ticks * 10);
+        }
+    expect(looks).toBeGreaterThan(1_000);
   });
 });

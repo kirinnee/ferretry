@@ -1,0 +1,167 @@
+/**
+ * THE TREE OF ONE COMMAND (docs/call-meter.md): what the processes under a command's leader used, by STACK of program words
+ * from the leader down (`direnv > bash > bun`; equal neighbours joined). Every number is "at least", and no tick is counted twice:
+ *
+ * - A process's own CPU is attributed by its INCREASE since the last look, to the stack it has at THIS look (a process that
+ *   runs another program, `nix` becoming `bun`, moves on to the new word from then on).
+ * - When a child ends, its ticks move into its parent's `cutime`. What was already counted for children that went away is
+ *   subtracted from that rise first; what is left belongs to children too short to be seen, and goes to the stack
+ *   `<parent's stack> > short` (never to the parent itself).
+ * - A process younger than 100 ms still shows its parent's name (between fork and exec): it takes its parent's word and no memory.
+ *
+ * Numbers and closed words only: this file never sees a name, a path or a command line.
+ */
+import { AWAY_WORDS, type CallTreeStack, type CallWord } from '../../../contract/call-meter.ts';
+import { PAGE_BYTES, TICK_MS } from './proc.ts';
+import type { Leader, Look, P } from './rule.ts';
+
+/** A process younger than this at a look still shows its parent's name and memory. */
+export const YOUNG_MS = 100;
+export const LIMITS = {
+  /** Stacks a leader keeps while it runs; the rest are added to `other`. */
+  held: 64,
+  /** Stacks a row keeps: the largest 19 and `other`. */
+  row: 20,
+  /** Words deep a stack goes; a deeper process is counted at its ancestor of this depth. */
+  depth: 8,
+  /** Absent this long, a process's book entry is dropped (a process that has gone never comes back: its start ticks are in its key). */
+  forgetMs: 60_000,
+} as const;
+const OTHER: readonly CallWord[] = ['other'];
+
+export interface Stack {
+  readonly words: readonly CallWord[];
+  /** Ticks (1/100 s) attributed to the stack. */
+  ticks: number;
+  /** Ms a process at this stack was seen alive across two looks. */
+  aliveMs: number;
+  /** Resident pages of the largest single old-enough process seen at the stack. */
+  pages: number;
+}
+
+interface Seen {
+  own: number;
+  kids: number;
+  at: number;
+  /**
+   * Its living children at the last look, and what each one's whole tree had used (`utime+stime+cutime+cstime` of the child and
+   * of everything living under it): when the child ends together with what is under it, all of that moves into this process's
+   * `cutime`, and all of it was counted already.
+   */
+  children: Map<string, number>;
+}
+
+/** What a leader's tree remembers between looks: per process what was counted, per parent what went away uncounted-against. */
+export interface Book {
+  readonly procs: Map<string, Seen>;
+  readonly pending: Map<string, number>;
+}
+export const newBook = (): Book => ({ procs: new Map(), pending: new Map() });
+
+const keyOf = (p: Pick<P, 'pid' | 'start'>): string => `${p.pid}:${p.start}`;
+const stackKey = (words: readonly CallWord[]): string => words.join('>');
+const isAway = (w: CallWord): boolean => AWAY_WORDS.includes(w);
+
+/** `words` plus `word`, an equal neighbour joined and the depth capped. */
+const push = (words: readonly CallWord[], word: CallWord): readonly CallWord[] =>
+  words.at(-1) === word || words.length >= LIMITS.depth ? words : [...words, word];
+
+function stackOf(rec: Leader, words: readonly CallWord[]): Stack {
+  const key = stackKey(words);
+  const known = rec.stacks.get(key);
+  if (known !== undefined) return known;
+  const held = rec.stacks.size >= LIMITS.held - 1; // one place stays free for `other`
+  const use = held ? OTHER : words;
+  const useKey = stackKey(use);
+  const have = rec.stacks.get(useKey);
+  if (have !== undefined) return have;
+  const made: Stack = { words: use, ticks: 0, aliveMs: 0, pages: 0 };
+  rec.stacks.set(useKey, made);
+  return made;
+}
+
+/**
+ * Folds one look of ONE leader's living tree into its stacks. Returns the tree's own living sum (`utime+stime+cutime+cstime` of
+ * every process in it, in ticks), which the caller keeps as the leader's CPU beside the sum the stacks hold.
+ */
+export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<number, readonly P[]>): number {
+  const book = (rec.book ??= newBook());
+  const nodes: { p: P; words: readonly CallWord[]; young: boolean; word: CallWord }[] = [];
+  const queue: { p: P; words: readonly CallWord[]; word: CallWord }[] = [{ p: top, words: [], word: 'other' }];
+  while (queue.length > 0) {
+    const { p, words: above, word: parent } = queue.shift() as (typeof queue)[number];
+    const young = look.at - p.startMs < YOUNG_MS;
+    const word = young ? parent : p.word;
+    const words = push(above, word);
+    nodes.push({ p, words, young, word });
+    for (const c of kids.get(p.pid) ?? []) queue.push({ p: c, words, word });
+  }
+  const present = new Set(nodes.map(n => keyOf(n.p)));
+  const whole = new Map<string, number>();
+  for (const { p } of [...nodes].reverse())
+    whole.set(keyOf(p), p.cpu + p.kids + (kids.get(p.pid) ?? []).reduce((n, c) => n + (whole.get(keyOf(c)) ?? 0), 0));
+  const alive = new Map<string, number>();
+  let living = 0;
+  for (const { p, words, young, word } of nodes) {
+    living += p.cpu + p.kids;
+    const k = keyOf(p);
+    const before = book.procs.get(k);
+    const own = Math.max(0, p.cpu - (before?.own ?? 0));
+    const rise = Math.max(0, p.kids - (before?.kids ?? 0));
+    let avail = book.pending.get(k) ?? 0;
+    for (const [child, used] of before?.children ?? []) if (!present.has(child)) avail += used;
+    const taken = Math.min(rise, avail);
+    book.pending.set(k, avail - taken);
+    const short = rise - taken;
+    if (own > 0) stackOf(rec, words).ticks += own;
+    if (short > 0) stackOf(rec, [...words, 'short']).ticks += short;
+    rec.attributed += own + short;
+    if (isAway(word)) rec.away = true;
+    const stack = stackOf(rec, words);
+    if (!young) stack.pages = Math.max(stack.pages, p.pages);
+    if (before !== undefined) {
+      const sk = stackKey(stack.words);
+      alive.set(sk, Math.max(alive.get(sk) ?? 0, look.at - before.at));
+    }
+    const children = new Map<string, number>();
+    for (const c of kids.get(p.pid) ?? []) children.set(keyOf(c), whole.get(keyOf(c)) ?? 0);
+    book.procs.set(k, { own: p.cpu, kids: p.kids, at: look.at, children });
+  }
+  for (const [sk, ms] of alive) {
+    const s = rec.stacks.get(sk);
+    if (s !== undefined) s.aliveMs += ms;
+  }
+  for (const [k, s] of book.procs)
+    if (!present.has(k) && look.at - s.at > LIMITS.forgetMs) {
+      book.procs.delete(k);
+      book.pending.delete(k);
+    }
+  return living;
+}
+
+/** The stacks of a row: the largest 19 by CPU and `other` (what did not fit, and any stack that was already `other`), largest first. Never more CPU than the leader's own. */
+export function treeOf(stacks: ReadonlyMap<string, Stack>): CallTreeStack[] {
+  const bigger = (a: Stack, b: Stack): number => b.ticks - a.ticks || b.aliveMs - a.aliveMs;
+  const all = [...stacks.values()].filter(s => s.ticks > 0 || s.aliveMs > 0).sort(bigger);
+  const isOther = (s: Stack): boolean => stackKey(s.words) === 'other';
+  let shown = all;
+  if (all.length > LIMITS.row) {
+    const head = all.slice(0, LIMITS.row - 1);
+    const merged = [...all.slice(LIMITS.row - 1), ...head.filter(isOther)];
+    shown = [
+      ...head.filter(s => !isOther(s)),
+      {
+        words: OTHER,
+        ticks: merged.reduce((n, s) => n + s.ticks, 0),
+        aliveMs: merged.reduce((n, s) => Math.max(n, s.aliveMs), 0),
+        pages: merged.reduce((n, s) => Math.max(n, s.pages), 0),
+      },
+    ].sort(bigger);
+  }
+  return shown.map(s => ({
+    words: s.words,
+    cpuMs: s.ticks * TICK_MS,
+    seenMs: s.aliveMs,
+    peakBytes: s.pages === 0 ? null : s.pages * PAGE_BYTES,
+  }));
+}

@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { parseResident, parseStat } from '../../../../daemon/lib/call-meter/proc.ts';
-import { RowsStore } from '../../../../daemon/lib/call-meter/rows-store.ts';
+import { decodeTree, encodeTree, RowsStore } from '../../../../daemon/lib/call-meter/rows-store.ts';
 
 export const sqlite = (): SqliteHandle => {
   const db = new Database(':memory:');
@@ -25,6 +25,8 @@ const row = (i: number, ferret: string, start: number) => ({
   seenMs: 1,
   how: 'seen' as const,
   why: null,
+  tree: null,
+  away: null,
 });
 
 describe('what the meter keeps', () => {
@@ -49,9 +51,44 @@ describe('what the meter keeps', () => {
     expect(store.write([])).toBe(true);
   });
 
+  it('keeps the tree and the away mark with a row, and null for a row that was not measured', () => {
+    const store = new RowsStore(sqlite());
+    const tree = [
+      { words: ['direnv', 'bash', 'bun'] as const, cpuMs: 1_200, seenMs: 3_400, peakBytes: 50_000 },
+      { words: ['nix'] as const, cpuMs: 30, seenMs: 0, peakBytes: null },
+    ];
+    store.write([
+      { ...row(1, 'f', 1), tree, away: true },
+      { ...row(2, 'f', 2), tree: [], away: false },
+      row(3, 'f', 3),
+    ]);
+    expect(store.rows('f', 'x').map(r => [r.tree, r.away])).toEqual([
+      [tree, true],
+      [[], false],
+      [null, null],
+    ]);
+  });
+
+  it('writes a tree as closed words and numbers and reads a damaged or foreign one as little as it can', () => {
+    expect(encodeTree([{ words: ['bash', 'bun'], cpuMs: 5, seenMs: 6, peakBytes: null }])).toBe('bash>bun,5,6,-');
+    expect(decodeTree('bash>bun,5,6,-;evil-tool>bun,1,2,3')).toEqual([
+      { words: ['bash', 'bun'], cpuMs: 5, seenMs: 6, peakBytes: null },
+      { words: ['other', 'bun'], cpuMs: 1, seenMs: 2, peakBytes: 3 }, // a word not on the list is `other`, never what it was
+    ]);
+    expect(decodeTree('')).toEqual([]);
+    expect(decodeTree('bash,x,1,-;bash,1,2,z;,1,2,3;bash,1,2')).toEqual([]);
+  });
+
   it('reads /proc text as numbers and refuses what is not', () => {
     const f = ['S', 3, 4, 5, ...Array(7).fill(0), 7, 8, 9, 10, ...Array(4).fill(0), 99];
-    expect(parseStat(`1 (a name) ${f.join(' ')}`)).toEqual({ ppid: 3, sid: 5, cpu: 15, kids: 19, start: 99 });
+    expect(parseStat(`1 (a name) ${f.join(' ')}`)).toEqual({
+      ppid: 3,
+      sid: 5,
+      cpu: 15,
+      kids: 19,
+      start: 99,
+      word: 'other',
+    });
     expect(parseStat('no parenthesis')).toBeUndefined();
     expect(parseStat('1 (x) S nope')).toBeUndefined();
     expect(parseResident('100 50 30 0')).toBe(50);
