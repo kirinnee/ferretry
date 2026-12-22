@@ -489,15 +489,6 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     });
   });
 
-  const seen: RouteHandler = guarded(async call => {
-    pathFerret(call);
-    pathAsk(call);
-    // Seen marks are not kept in 5.0 (the store has no place for a device's last-seen version): the app tolerates it.
-    return { status: 204, headers: new Map(), body: '' };
-  });
-
-  const replies: RouteHandler = guarded(async () => gone('held replies'));
-
   const apply: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
     const raw = await parseBody(
@@ -674,7 +665,5 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     'GET /v1/ferrets/:ferretId/agenda/:id/conversation': conversation,
     'GET /v1/ferrets/:ferretId/agenda/:id/versions': versions,
     'GET /v1/ferrets/:ferretId/agenda/:id/versions/:version': version,
-    'PUT /v1/ferrets/:ferretId/agenda/:id/seen': seen,
-    'POST /v1/ferrets/:ferretId/agenda/replies': replies,
   } as const;
 }

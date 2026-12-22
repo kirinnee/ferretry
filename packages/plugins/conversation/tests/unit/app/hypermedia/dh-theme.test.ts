@@ -9,7 +9,7 @@
  *  - NO CYCLE: a token both sides name is never set to itself (`--surface: var(--surface)` is invalid CSS).
  *  - `look.ts` reads the style's shape and header keywords once per change of the root's theme attributes.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -34,20 +34,11 @@ const LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(
 
 describe('the hypermedia folder draws no colour of its own', () => {
   const sources = readdirSync(folder).filter(name => /\.(?:css|tsx?)$/u.test(name));
-  // `stage-colours.ts` writes the FORMAT `rgb(r, g, b)` around channels it reads from the page; it holds no colour. It is read below.
-  const own = 'stage-colours.ts';
   it('has the files it is checking', () => {
     expect(sources).toContain('dh-theme.css');
     expect(sources).toContain('hypermedia.css');
   });
-  it(`${own} holds no colour: no hex, hsl() or named colour, and its only rgb() is the template that writes one resolved`, () => {
-    const lines = withoutComments(readFileSync(join(folder, own), 'utf8'))
-      .split('\n')
-      .filter(line => /:\s|['"`]/u.test(line))
-      .filter(line => !line.includes('`rgb(${r}, ${g}, ${b})`'));
-    expect(lines.filter(line => LITERAL.test(line))).toEqual([]);
-  });
-  for (const name of sources.filter(each => each !== own))
+  for (const name of sources)
     it(`${name} has no hex, rgb(), hsl() or named colour`, () => {
       const text = withoutComments(readFileSync(join(folder, name), 'utf8'))
         // A `#anchor`, a CSS id selector or an entity is not a colour: only declarations and string literals are read.
@@ -103,8 +94,17 @@ describe('look.ts', () => {
   const saved = ['data-style', 'data-palette', 'data-mode', 'data-theme'].map(
     name => [name, root.getAttribute(name)] as const,
   );
+  // `readLook` keeps its last answer under the root's axes, in module state every file of one process shares: a look another file
+  // read under the same axes would be answered here as it was then. A sentinel axis value no test uses makes the next read real,
+  // before this file reads and after it, so it neither sees nor leaves a stale look.
+  const forgetLook = (): void => {
+    root.setAttribute('data-style', 'zz-forget-the-last-look');
+    readLook();
+  };
+  beforeEach(forgetLook);
   afterEach(() => {
     root.style.removeProperty('--hm-shape');
+    forgetLook();
     root.style.removeProperty('--hm-header');
     for (const [name, value] of saved) {
       if (value === null) root.removeAttribute(name);
@@ -153,7 +153,7 @@ describe('the hypermedia stylesheets read the app only through the renderer cont
     withoutComments(readFileSync(join(folder, name), 'utf8')),
   );
   const text = sheets.join('\n');
-  /** Every custom property either stylesheet declares. The 3D stage's `--stage-<name>` values are set by `stage-colours.ts` from the recipes here. */
+  /** Every custom property either stylesheet declares. */
   const own = new Set([...text.matchAll(/(--[\w-]+)\s*:/gu)].map(match => (match[1] as string).slice(2)));
   const read = [...new Set([...text.matchAll(/var\(\s*--([\w-]+)/gu)].map(match => match[1] as string))];
   const foreign = read.filter(name => !own.has(name) && !name.startsWith('stage-'));

@@ -13,6 +13,10 @@ import { lazyComponent } from './lazy.ts';
 import type { DeviceViewProps } from '@ferretry/app';
 
 const loadDownload = (): Promise<Record<string, unknown>> => import('./views/download-link-view.tsx');
+const publicRegistryScreen = (ports: DaemonlessPorts): DaemonlessViews[string] =>
+  lazyComponent<DaemonlessScreenProps>(async () =>
+    (await import('./views/public-registry-view.tsx')).createPublicRegistryScreen(ports),
+  ) as DaemonlessViews[string];
 const downloadScreen = (ports: DaemonlessPorts): DaemonlessViews[string] =>
   lazyComponent<DaemonlessScreenProps>(async () =>
     (
@@ -124,6 +128,7 @@ export default provideToShell(
           join: daemonlessPlaceholder,
           shared: daemonlessPlaceholder,
           get: daemonlessPlaceholder,
+          registry: daemonlessPlaceholder,
         },
         panels: {
           'add-skills': addSkillsPanel(client),
@@ -147,6 +152,7 @@ export default provideToShell(
     fragments: [
       { form: 'path', screen: 'join' },
       { form: 'path', screen: 'get' },
+      { form: 'path', screen: 'registry' },
     ],
     device: {
       'download-pair-return': downloadPairReturn as NonNullable<
@@ -155,6 +161,7 @@ export default provideToShell(
     },
     daemonless: ports => ({
       get: downloadScreen(ports),
+      registry: publicRegistryScreen(ports),
       join: daemonlessScreen(views => (views.createJoinScreen as DaemonlessFactory)()),
       shared: daemonlessScreen(views => (views.createSharedScreen as SharedFactory)(ports)),
     }),

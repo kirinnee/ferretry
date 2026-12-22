@@ -10,7 +10,6 @@ import {
   MAX_AGENDA_CONTENT_LENGTH,
   MAX_AGENDA_RESPONSE_LENGTH,
   ResolvedAgendaItemSchema,
-  agendaBadgeCount,
   agendaWakeAt,
   readsAgendaHeaders,
   agendaBriefRequiredProblems,
@@ -320,18 +319,6 @@ describe('AgendaParkedSchema', () => {
   });
 });
 
-describe('agendaBadgeCount', () => {
-  it('should count the open items that wait on someone, leaving parked ones out', () => {
-    const at = '2026-10-30T10:00:00.000Z';
-    should(agendaBadgeCount({ items: [] })).equal(0);
-    should(
-      agendaBadgeCount({
-        items: [{}, { parked: { reason: 'replied', at } }, { parked: { reason: 'snoozed', at, until: at } }, {}],
-      }),
-    ).equal(2);
-  });
-});
-
 describe('agendaWakeAt', () => {
   const until = '2026-10-27T09:00:00.000Z';
   const snoozed = { reason: 'snoozed', at: AT, until } as const;
@@ -433,20 +420,6 @@ describe('the bounds of an owner response', () => {
     should(refused.success).equal(false);
     should(MAX_AGENDA_CONTENT_LENGTH).be.above(MAX_AGENDA_RESPONSE_LENGTH);
   });
-});
-
-it('sheds oldest history when it crowds the transport bound, retaining gate receipts', async () => {
-  const { fitAgendaItem, MAX_AGENDA_ITEM_LENGTH } = await import('../../../../contract/snapshot/agenda.ts');
-  const item = {
-    body: 'b'.repeat(MAX_AGENDA_ITEM_LENGTH - 100),
-    history: [
-      { kind: 'replied', note: 'r'.repeat(500) },
-      { kind: 'gate-answered', note: 'gate:F12' },
-    ],
-  };
-  const fitted = fitAgendaItem(item);
-  should(fitted.history).deepEqual([{ kind: 'gate-answered', note: 'gate:F12' }]);
-  should(JSON.stringify(fitted).length).be.below(MAX_AGENDA_ITEM_LENGTH);
 });
 
 describe('reading resolved agenda headers', () => {

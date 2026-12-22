@@ -1,7 +1,7 @@
 import { afterAll, describe, it } from 'bun:test';
 import path from 'node:path';
 import should from 'should';
-import { PosixSessionRootPinner, ProcfsSessionRootPinner } from '../../../support/daemon/session-filesystem/index.ts';
+import { PosixSessionRootPinner, ProcfsSessionRootPinner } from '@ferretry/kernel/testing';
 import {
   GitWorktreeGateway,
   ManagedWorktreeAdapter,

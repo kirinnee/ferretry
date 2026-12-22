@@ -7,14 +7,14 @@
 import { useOptionalRouter } from '@ferretry/app';
 import { Loading, useNow } from '@ferretry/app/ui';
 import { useState } from 'react';
-import type { ListClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { countsOf, FILTER_WORDS, FILTERS, type Filter, folded, orderProjects, PROJECT_PAGE } from './model.ts';
 import { currentAddress, readScope, withScope } from './list-url.ts';
 import { ProjectBlock } from './project-block.tsx';
 import { type Reading, useOverview } from './use-overview.ts';
 
 export interface PullsListProps {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   /** Where a tap on a PR goes (the shell's router in the app, anything in a harness). */
   readonly onNavigate: (to: string) => void;
@@ -65,7 +65,7 @@ export function PullsList({ client, daemon, onNavigate, nowMs }: PullsListProps)
 }
 
 interface BodyProps {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   readonly reading: Reading;
   readonly filter: Filter;

@@ -1,3 +1,4 @@
+import { ownerValueAlert } from './lib/push/owner-value-alert.ts';
 import { CORE_IDS } from '@ferretry/kernel/contract';
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { HOSTED_APP_ORIGIN, StepUpStages, WORKER_KEY_ROTATION_ROUTE } from '../contract/index.ts';
@@ -81,6 +82,7 @@ export default implementDaemon(manifest, {
         'POST /v1/unlock/options': route('POST /v1/unlock/options'),
       },
       subscribers: {
+        'gate.owner-value-disclosed': async event => await ownerValueAlert(access.port, event),
         // A raise, a close or a change: an ask that is a buzzing moment (a card's ask, a notice that asked for the phone) makes its one buzz.
         // A change that names no ask (machine-wide) is not a raise, so it buzzes nothing.
         'asks.v2.changed': async ({ ask }) => {

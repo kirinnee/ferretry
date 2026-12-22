@@ -43,9 +43,8 @@ A hidden panel reopens when the take lands, so a finished transcript is never st
 
 A per-device choice in Settings › Voice (`afterDictation` in `lib/stt/stt-settings.ts`, shown with the
 **This device** badge; the settings palette finds it as "review first", "insert straight away", "preview"
-or "inject"). The default is **Review first**, everything above. The settings payload is version 2; a
-version 1 payload still reads, with the new field defaulting to `review`, and the next save writes
-version 2.
+or "inject"). The default is **Review first**, everything above. Settings use the current `format: 1`
+envelope; an unknown format uses the defaults.
 
 **Insert straight away** changes only what happens when the cleaned text is ready:
 

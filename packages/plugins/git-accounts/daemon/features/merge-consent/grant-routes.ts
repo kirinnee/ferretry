@@ -1,16 +1,11 @@
 import { ferretOf, OWNER_ONLY_CODE } from '@ferretry/core-gate/contract';
-import {
-  ApiError,
-  type CallContext,
-  decodeParameter,
-  jsonResponse,
-  type RouteHandler,
-} from '@ferretry/kernel/contract';
+import { ApiError, type CallContext } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   GIT_ACCOUNT_CODES,
+  GitMergeGrantEndpoints,
   MERGE_GRANTS_ENDED,
   MergeGrantFerretSchema,
-  MergeGrantsAnswerSchema,
 } from '../../../contract/index.ts';
 import type { EndedGrants } from './grants.ts';
 
@@ -35,9 +30,8 @@ export function mergeGrantRoutes(deps: MergeGrantRouteDeps) {
     if (ferretOf(call) !== undefined)
       throw new ApiError(403, 'Only the owner can read or delete the old merge grants.', OWNER_ONLY_CODE);
   };
-  const answer = async () => jsonResponse(MergeGrantsAnswerSchema.parse({ grants: await deps.grants.list() }));
-  const ferretOfCall = async (call: CallContext): Promise<string> => {
-    const reference = decodeParameter(call.params.get('ferret') ?? '') ?? '';
+  const answer = async () => ({ grants: [...(await deps.grants.list())] });
+  const ferretOfCall = async (reference: string): Promise<string> => {
     const found = await deps.resolve(reference);
     if (found.kind === 'ambiguous') throw new ApiError(409, found.message, GIT_ACCOUNT_CODES.invalidRequest);
     if (found.kind === 'ferret') return found.id;
@@ -45,19 +39,19 @@ export function mergeGrantRoutes(deps: MergeGrantRouteDeps) {
     if (MergeGrantFerretSchema.safeParse(reference).success) return reference;
     throw new ApiError(404, 'No ferret has that id or callsign.', GIT_ACCOUNT_CODES.invalidRequest);
   };
-  return {
-    'GET /v1/git-accounts/merge-grants': async (call: CallContext) => {
+  return serveEndpoints(GitMergeGrantEndpoints, {
+    grants: async ({ call }) => {
       ownerOnly(call);
       return await answer();
     },
-    'PUT /v1/git-accounts/merge-grants/:ferret': async (call: CallContext) => {
+    grant: async ({ call }) => {
       ownerOnly(call);
       throw new ApiError(410, MERGE_GRANTS_ENDED, GIT_ACCOUNT_CODES.invalidRequest);
     },
-    'DELETE /v1/git-accounts/merge-grants/:ferret': async (call: CallContext) => {
+    revoke: async ({ call, params }) => {
       ownerOnly(call);
-      await deps.grants.remove(await ferretOfCall(call));
+      await deps.grants.remove(await ferretOfCall(params.ferret));
       return await answer();
     },
-  } satisfies Record<string, RouteHandler>;
+  });
 }

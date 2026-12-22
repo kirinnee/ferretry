@@ -309,3 +309,20 @@ describe('a ferret on a linked machine, which has no folder here', () => {
     expect(ferretDirectory({ ...linked, machineFolder: undefined })).toBe(' on a linked machine');
   });
 });
+
+describe('a focus on one folder', () => {
+  const inApp = ferret('main', { mode: 'interactive', folder: '/work/app' });
+  const elsewhere = ferret('far', {
+    mode: 'interactive',
+    folder: '/work/solo',
+    pinnedAt: '2026-11-01T10:00:00.000Z',
+  });
+  const focus = { scope: '/work/app', known: true, groupOf: () => null } as const;
+
+  test('counts the whole list but draws neither the groups nor the Pinned of any other folder', () => {
+    const view = ferretListView([inApp, elsewhere], { mode: 'all', showStopped: false }, undefined, undefined, focus);
+    expect(view.counts.all).toBe(2);
+    expect(view.groups.flatMap(group => group.rows).map(row => String(row.id))).toEqual(['main']);
+    expect(view.pinned).toEqual([]);
+  });
+});

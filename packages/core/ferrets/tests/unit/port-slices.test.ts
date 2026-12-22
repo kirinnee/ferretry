@@ -27,6 +27,7 @@ import type {
   FerretFolderListing,
   FerretHarness,
   FerretIngestEvidence,
+  FerretLoginTimeline,
   FerretPaneLimit,
   FerretPrompt,
   FerretRuntimeRecord,
@@ -110,6 +111,7 @@ interface FerretsApiAtBase {
   lastAutoResume?(): Promise<AutoResumeReport | null>;
   displayModel?(ferret: FerretId): Promise<string | undefined>;
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
+  loginTimeline?(ferret: FerretId): Promise<FerretLoginTimeline | undefined>;
   turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined>;
   harness?(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined>;
   turns?(ferret: FerretId, caller?: FerretId): Promise<FerretTurns | undefined>;
@@ -143,12 +145,14 @@ interface FerretsApiAtBase {
   launchRecord?(ferret: FerretId): Promise<LaunchRecord | undefined>;
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly tailSend?: TailApi['tailSend'];
   readonly tailPage?: TailApi['tailPage'];
   readonly tailAfter?: TailApi['tailAfter'];
   readonly tailAround?: TailApi['tailAround'];
   readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
   readonly tailProcess?: TailApi['tailProcess'];
+  readonly tailHost?: TailApi['tailHost'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }
 

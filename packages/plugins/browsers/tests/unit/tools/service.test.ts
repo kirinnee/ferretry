@@ -30,7 +30,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { holdSentence, PageHeld } from '../../../daemon/holds/index.ts';
 import { controlRoutes, toolHandler } from '../../../daemon/tools/index.ts';
-import type { BrowserToolCall } from '../../../daemon/tools/wire.ts';
+import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
 import { BrowserToolError, BrowserTools, type BrowserToolPorts } from '../../../daemon/tools/service.ts';
 import { BrowserTransportError } from '../../../daemon/worker/protocol.ts';
 import { callOf } from '../../support/call.ts';

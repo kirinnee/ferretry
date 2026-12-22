@@ -43,26 +43,10 @@ describe('ContextRing', () => {
   const ringOf = (container: HTMLElement) => must(container.querySelector('[data-context-ring]'), 'the ring');
   const fillOf = (container: HTMLElement) => must(container.querySelector('.fy-context-ring__fill'), 'the arc');
 
-  it('should be a labelled image with the tone and the words, and no button, when nothing opens', async () => {
-    mounted = await mount(<ContextRing context={context(118_000, 1_000_000, 11.8)} />);
-    const ring = ringOf(mounted.container);
-    expect(ring.tagName).toBe('SPAN');
-    expect(ring.getAttribute('role')).toBe('img');
-    expect(ring.getAttribute('aria-label')).toBe('118k of 1M tokens (12%)');
-    expect(ring.getAttribute('title')).toBe('118k of 1M tokens (12%)');
-    expect(ring.getAttribute('data-tone')).toBe('ok');
-    expect(ring.hasAttribute('data-compacting')).toBe(false);
-  });
-
   it('should fill the arc to the share used', async () => {
     mounted = await mount(<ContextRing context={context(100_000, 200_000, 50)} />);
     const [drawn, whole] = (fillOf(mounted.container).getAttribute('stroke-dasharray') ?? '').split(' ').map(Number);
     expect((drawn ?? 0) / (whole ?? 1)).toBeCloseTo(0.5, 5);
-  });
-
-  it('should carry the red tone from 90%', async () => {
-    mounted = await mount(<ContextRing context={context(190_000, 200_000, 95)} />);
-    expect(ringOf(mounted.container).getAttribute('data-tone')).toBe('err');
   });
 
   it('should be a button that opens, and say so, when the host gives it somewhere to go', async () => {

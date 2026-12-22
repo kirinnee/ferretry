@@ -2320,6 +2320,7 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
 
       // Assert: the same raise was replayed, then the unreadable identity held the move.
       should(raiseKey).be.a.String();
+      should(proposedOf(it_.ledger())?.raiseKey).equal(raiseKey);
       should(it_.recorded.proposed).have.length(1);
       should(held.actions[0]?.detail).match(/could not be checked/);
       should(it_.recorded.moves).deepEqual([]);

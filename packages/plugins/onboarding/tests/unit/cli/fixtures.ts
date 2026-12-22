@@ -1,6 +1,12 @@
 import type { Instant } from '@ferretry/std';
-import type { OnboardingView, StepAnswerRequest, StepState, StepView } from '../../../contract/index.ts';
-import type { OnboardClient, OnboardOutput, OnboardPrompt } from '../../../cli/lib/ports.ts';
+import {
+  ONBOARDING_CODES,
+  type OnboardingView,
+  type StepAnswerRequest,
+  type StepState,
+  type StepView,
+} from '../../../contract/index.ts';
+import type { OnboardOutput, OnboardPrompt } from '../../../cli/lib/ports.ts';
 import type { OnboardDeps } from '../../../cli/lib/controller.ts';
 
 const AT = '2026-11-06T09:00:00.000Z' as Instant;
@@ -34,7 +40,7 @@ export class Sequence {
 }
 
 /** The daemon, in memory: the steps, what each route answers, and what was asked of it. */
-export class FakeDaemon implements OnboardClient {
+export class FakeDaemon {
   readonly calls: string[] = [];
   readonly checked: string[] = [];
   readonly recorded: { plugin: string; id: string; state: StepAnswerRequest['state']; linked?: true }[] = [];
@@ -47,6 +53,19 @@ export class FakeDaemon implements OnboardClient {
     /** Route key to answer; an `Error` is thrown; a `Sequence` plays several in order. */
     private readonly answers: Record<string, unknown | Error> = {},
   ) {}
+
+  readonly api = {
+    view: async (): Promise<OnboardingView> => await this.view(),
+    answer: async ({ params, body }: { params: { plugin: string; stepId: string }; body: StepAnswerRequest }) => {
+      const recorded = await this.record(params.plugin, params.stepId, body);
+      if (recorded === undefined)
+        throw Object.assign(new Error(`There is no first-run step ${params.plugin}:${params.stepId}.`), {
+          code: ONBOARDING_CODES.unknownStep,
+        });
+      return recorded;
+    },
+    reset: async () => await this.reset(),
+  } as unknown as OnboardDeps['api'];
 
   async view(): Promise<OnboardingView> {
     this.calls.push('view');
@@ -118,7 +137,13 @@ export function deps(
   };
   return {
     recorded,
-    deps: { client: daemon, prompt: input.interactive === true ? prompt : undefined, out, bin: 'fy' },
+    deps: {
+      api: daemon.api,
+      check: route => daemon.check(route),
+      prompt: input.interactive === true ? prompt : undefined,
+      out,
+      bin: 'fy',
+    },
   };
 }
 

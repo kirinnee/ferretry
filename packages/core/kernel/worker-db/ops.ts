@@ -216,6 +216,12 @@ export function upgradeProgress(db: SqliteHandle, run: UpgradeRun, at = cursorOf
 }
 
 /**
+ * What may be appended to the plugin's list for a file that exists. A daemon's store takes `creates` alone: a column there is a
+ * FORMAT STEP. A store with no format step (`local.ts`, the Tail log) also takes a plain ADD COLUMN, metadata only like a step's.
+ */
+export type SchemaAppends = 'creates' | 'creates-and-columns';
+
+/**
  * The plugin's schema is an APPEND-ONLY list: add a table or an index by appending its CREATE; never edit or reorder a
  * statement. The standard tables and the plugin's own are built in a file that holds no table at all, with the hash of
  * the full list (that list may hold anything). A file that holds tables must carry the hash of the plugin list or of a
@@ -249,6 +255,7 @@ export function openSchema(
   plugin: readonly string[],
   file = 'worker-db',
   step?: SqliteStep,
+  appends: SchemaAppends = 'creates',
 ): { readonly run: UpgradeRun | undefined; readonly tail: TailRun } {
   if (step !== undefined) checkStep(step, file);
   const list = [...plugin, ...(step?.add ?? [])];
@@ -276,10 +283,13 @@ export function openSchema(
       ? undefined
       : { step: { ...step, backfill }, format: step.from + 1, file, active: true };
   const tail = list.slice(have).map((statement, at) => ({ statement, add: have + at >= plugin.length }));
-  const refused = tail.find(entry => !entry.add && !isCreate(entry.statement));
+  const columnsToo = appends === 'creates-and-columns';
+  const mayAppend = (statement: string): boolean =>
+    isCreate(statement) || (columnsToo && addRefusal(statement, false) === undefined);
+  const refused = tail.find(entry => !entry.add && !mayAppend(entry.statement));
   if (refused !== undefined)
     throw new Error(
-      `${file}: a schema statement added to an existing file must be ONE CREATE TABLE, INDEX, VIEW, TRIGGER or fts5 VIRTUAL TABLE (no ; and no comment); refused, nothing was run: ${refused.statement.trim()}`,
+      `${file}: a schema statement added to an existing file must be ONE CREATE TABLE, INDEX, VIEW, TRIGGER or fts5 VIRTUAL TABLE${columnsToo ? ', or one ALTER TABLE … ADD COLUMN that scans nothing' : ''} (no ; and no comment); refused, nothing was run: ${refused.statement.trim()}`,
     );
   const columns = tail.some(entry => entry.add && !isCreate(entry.statement));
   if (columns && (step === undefined || resumed || versionOf(db) !== step.from))
@@ -354,8 +364,9 @@ export function installSchema(
   plugin: readonly string[],
   file = 'worker-db',
   step?: SqliteStep,
+  appends: SchemaAppends = 'creates',
 ): UpgradeRun | undefined {
-  const opened = openSchema(db, plugin, file, step);
+  const opened = openSchema(db, plugin, file, step, appends);
   while (tailPending(opened.tail)) runTailStep(db, opened.tail);
   return opened.run;
 }

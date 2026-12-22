@@ -4,7 +4,7 @@ import { defineState } from '../../../../contract/index.ts';
 export const TailStore = defineState({ name: 'wdbt', path: 'wdbt.sqlite', store: 'sqlite', format: 1 });
 
 export const TAIL_BASE: readonly string[] = ['CREATE TABLE cards (id INTEGER PRIMARY KEY, title TEXT NOT NULL)'];
-/** ~2.5 ms a row: over 1,200 rows the build takes seconds, long enough to see the open return while it runs. */
+/** ~2.5 ms a row: over the 500 rows the tests use the build takes over a second, long enough to see the open return while it runs. */
 export const SLOW_INDEX =
   "CREATE INDEX cards_slow ON cards (length(replace(hex(zeroblob(200000 + id % 2)), '0', 'a')))";
 export const TAIL_SCHEMA: readonly string[] = [...TAIL_BASE, SLOW_INDEX, 'CREATE INDEX cards_title ON cards (title)'];

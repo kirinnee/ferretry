@@ -17,8 +17,7 @@ import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
-import { parity } from '../../../packages/core/kernel/testing/parity.ts';
-import { readChanges } from '../../validate/descriptor-parity.ts';
+import { fieldsOfFormat, looseningFindings, routeSecurityFindings } from '../../validate/route-security.ts';
 import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
 import {
   check as guarantees,
@@ -819,6 +818,20 @@ describe('contract-consumes', () => {
     expect(found).toContain('fetch bypasses the generated client');
     expect(found).toContain('calls GET /v1/beta of beta');
   });
+  test('planted: an endpoint table with a row for another package’s route', async () => {
+    const f = ws(
+      [
+        withRoute('alpha', {
+          contract: `const row = (key: string) => ({ kind: 'endpoint', key });\nexport const AlphaEndpoints = { mine: row('GET /v1/alpha'), theirs: row('GET /v1/beta') };\n`,
+        }),
+        withRoute('beta'),
+      ],
+      { pending: ['alpha', 'beta'] },
+    );
+    const found = messages(await run(contractConsumes, f));
+    expect(found).toContain('AlphaEndpoints.theirs is GET /v1/beta, which is not a route of alpha');
+    expect(found).not.toContain('AlphaEndpoints.mine');
+  });
   test('a declared consumption passes', async () => {
     const f = ws(
       [
@@ -951,17 +964,15 @@ describe('source scans', () => {
     expect(messages(found)).not.toContain('byteCompatible');
   });
 
-  test('no-compat allowlist: only the CARRY_OVER_PROMPT text in the kernel home contract is exempt', () => {
+  test('no-compat allowlist: only the named constant in its own file is exempt', () => {
+    const at = 'packages/plugins/accounts/contract/routes/two-factor.ts';
     f.write(
-      'packages/core/kernel/contract/home.ts',
-      "export const CARRY_OVER_PROMPT = 'follow docs/migration/clean-slate-prompt.md';\nexport const OTHER = 'docs/migration';\n",
+      at,
+      "export const AUTHENTICATOR_EXPORT_SCHEME = 'otpauth-migration://';\nexport const OTHER = 'otpauth-migration';\n",
     );
-    const found = compatIn(
-      join(f.root, 'packages/core/kernel/contract/home.ts'),
-      'packages/core/kernel/contract/home.ts',
-    );
+    const found = compatIn(join(f.root, at), at);
     expect(found.length).toBe(1);
-    expect(found[0]?.where).toBe('packages/core/kernel/contract/home.ts:2');
+    expect(found[0]?.where).toBe(`${at}:2`);
   });
 
   test('catalog retirement wording stays scoped and does not allow format converters', () => {
@@ -1187,48 +1198,97 @@ describe('pins', () => {
   });
 });
 
-// ─── descriptor parity, guarantees ────────────────────────────────────────────────────────────────────────────────
+// ─── route security, guarantees ───────────────────────────────────────────────────────────────────────────────────
 
-describe('descriptor-parity', () => {
-  const today = [
+describe('route-security', () => {
+  const S = 'scripts/validate/route-security.json';
+  const snapshot = [
     {
       table: 'route' as const,
       key: 'GET /v1/a',
-      minimum: 'authenticated',
-      caller: 'any',
-      capability: 'unresolved:CAP',
+      minimum: 'operator',
+      caller: 'person',
+      noStore: true,
+      guard: 'secrets',
     },
-    { table: 'route' as const, key: 'GET /v1/gone', minimum: 'authenticated', caller: 'any' },
-    { table: 'tool' as const, key: 'x_read' },
+    { table: 'route' as const, key: 'GET /v1/gone', minimum: 'authenticated', caller: 'any', guard: 'none' },
+    {
+      table: 'route' as const,
+      key: 'POST /v1/c',
+      capability: { capability: 'fleet', axis: 'configure' },
+      demand: { capability: 'fleet', axis: 'configure' },
+      guard: 'none',
+    },
+    { table: 'tool' as const, key: 'x_read', capability: { capability: 'terminal', axis: 'use' } },
   ];
-  test('planted: a changed field, a missing route, a new route, a stale recorded change', () => {
-    const next = [
-      { table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', caller: 'any' },
-      { table: 'route' as const, key: 'GET /v1/new', minimum: 'authenticated', caller: 'any' },
-      {
-        table: 'tool' as const,
-        key: 'x_read',
-        minimum: 'authenticated',
-        caller: 'any',
-        capability: { capability: 'terminal', axis: 'use' },
-      },
+  test('planted: a lowered minimum, a dropped noStore, a lost secrets guard, a new route and a gone one', () => {
+    const now = [
+      { table: 'route' as const, key: 'GET /v1/a', minimum: 'authenticated', caller: 'person', guard: 'none' },
+      { table: 'route' as const, key: 'GET /v1/new', minimum: 'authenticated', caller: 'any', guard: 'none' },
+      snapshot[2]!,
+      { table: 'tool' as const, key: 'x_read' },
     ];
-    const changes = readChanges('route\tGET /v1/x\tremoved\tnever existed\n');
-    const result = parity(today, next, changes);
-    const found = messages(result.findings);
-    expect(found).toContain('route GET /v1/a: minimum authenticated → operator');
-    expect(found).toContain('route GET /v1/gone: today has it');
-    expect(found).toContain('route GET /v1/new: new in 5.0');
-    expect(found).toContain('recorded as removed but that no longer holds');
-    expect(result.unresolved).toBe(1);
+    const found = messages(routeSecurityFindings(snapshot, now, []));
+    expect(found).toContain(
+      `route GET /v1/a: loosened against ${S}: minimum operator → authenticated; noStore true → ∅; guard secrets → none`,
+    );
+    expect(found).toContain(`tool x_read: loosened against ${S}: capability`);
+    expect(found).toContain(`route GET /v1/new: not in ${S}`);
+    expect(found).toContain('route GET /v1/gone: gone');
   });
-  test('recorded changes with reasons pass', () => {
-    const next = [
-      { table: 'route' as const, key: 'GET /v1/a', minimum: 'authenticated', caller: 'any' },
-      { table: 'tool' as const, key: 'x_read', minimum: 'authenticated', caller: 'any' },
+  test('planted: a proof field of the demand changes while the capability row stays the same', () => {
+    const now = [
+      snapshot[0]!,
+      snapshot[1]!,
+      { ...snapshot[2]!, demand: { capability: 'fleet', axis: 'configure', promptsAsUse: true } },
+      snapshot[3]!,
     ];
-    const changes = readChanges('# reasons\nroute\tGET /v1/gone\tremoved\tthe older peer is gone (A452)\n');
-    expect(parity(today, next, changes).findings).toEqual([]);
+    expect(messages(routeSecurityFindings(snapshot, now, []))).toContain(
+      `route POST /v1/c: loosened against ${S}: demand`,
+    );
+  });
+  test('the base snapshot catches a loosening that was also written into the committed snapshot', () => {
+    const now = [{ ...snapshot[0]!, minimum: 'authenticated' }];
+    expect(routeSecurityFindings(now, now, [])).toEqual([]);
+    expect(messages(looseningFindings(snapshot, now, 'origin/base', []))).toContain(
+      'route GET /v1/a: loosened against origin/base: minimum operator → authenticated',
+    );
+  });
+  test('a renamed path parameter is the same endpoint, so a loosening behind the rename is still found', () => {
+    const was = [{ table: 'route' as const, key: 'GET /v1/x/:id', minimum: 'operator', guard: 'secrets' }];
+    const now = [{ table: 'route' as const, key: 'GET /v1/x/:itemId', minimum: 'authenticated', guard: 'secrets' }];
+    expect(messages(looseningFindings(was, now, 'origin/base', []))).toContain(
+      'route GET /v1/x/:itemId: loosened against origin/base: minimum operator → authenticated',
+    );
+    expect(routeSecurityFindings(was, [{ ...now[0]!, minimum: 'operator' }], [])).toEqual([]);
+  });
+  test('a format-1 base is compared on the fields it carries; an unknown format refuses', () => {
+    const v1 = [{ table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', noStore: true }];
+    const now = [{ ...v1[0]!, guard: 'none', demand: { capability: 'fleet', axis: 'use' } }];
+    expect(looseningFindings(v1, now, 'origin/base', [], fieldsOfFormat(undefined))).toEqual([]);
+    expect(
+      messages(
+        looseningFindings(v1, [{ ...now[0]!, noStore: undefined }], 'origin/base', [], fieldsOfFormat(undefined)),
+      ),
+    ).toContain('route GET /v1/a: loosened against origin/base: noStore true → ∅');
+    expect(() => fieldsOfFormat(3)).toThrow('format 3');
+  });
+  test('a tightening passes, consultsGrants added does not, and a LOOSENINGS line excuses exactly its field', () => {
+    const tighter = [
+      { ...snapshot[0]!, minimum: 'admin-token', privilegedOnly: true },
+      { ...snapshot[1]!, caller: 'person', guard: 'secrets', capability: { capability: 'fleet', axis: 'use' } },
+      snapshot[2]!,
+      snapshot[3]!,
+    ];
+    expect(routeSecurityFindings(snapshot, tighter, [])).toEqual([]);
+    const granted = [...tighter.slice(0, 3), { ...tighter[3]!, consultsGrants: true }];
+    expect(messages(routeSecurityFindings(snapshot, granted, []))).toContain(
+      `tool x_read: loosened against ${S}: consultsGrants`,
+    );
+    const accepted = [{ table: 'tool', key: 'x_read', field: 'consultsGrants', reason: 'owner ok' }];
+    expect(routeSecurityFindings(snapshot, granted, accepted)).toEqual([]);
+    const other = [{ table: 'tool', key: 'x_read', field: 'noStore', reason: 'a different field' }];
+    expect(routeSecurityFindings(snapshot, granted, other)).not.toEqual([]);
   });
 });
 

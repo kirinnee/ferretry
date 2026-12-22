@@ -1,7 +1,7 @@
 import { FakeFerrets } from '../../../../contract/testing/index.ts';
 import { FerretIdSchema, FerretConfigFile, FerretStateFile, type FerretId } from '../../../../contract/index.ts';
 import { SessionFiles } from '../../../../daemon/modules/session-files.ts';
-import { diskPaths } from '@ferretry/kernel/testing';
+
 import { memoryStorage } from '../../../support/daemon/storage.ts';
 import { describe, expect, test } from 'bun:test';
 import { launchFacts } from '../../../../daemon/lib/ferrets/launch-facts.ts';
@@ -96,7 +96,6 @@ for (const implementation of ['session-files', 'fake'] as const) {
         },
         clock: { now: () => LATER },
         sleep: async () => undefined,
-        paths: diskPaths(),
         fleet: () => [],
         log: { warn: () => {} },
       });

@@ -17,14 +17,6 @@ export default fragment({
       audit: audit(LOGINS_AUDIT.changeStage),
       guard: { none: 'a staged change names an intent and secret NAMES; a raw secret is refused, no value is held' },
     }),
-    route('GET /v1/logins/changes/:changeId', {
-      minimum: 'operator',
-      caller: 'any',
-      capability: cap('fleet', 'configure'),
-      noStore: true,
-      audit: { skip: 'a read of a staged change' },
-      guard: { none: 'a staged change names an intent and secret NAMES; no value is held' },
-    }),
     route('POST /v1/logins/changes/:changeId/apply', {
       minimum: 'operator',
       caller: 'person',

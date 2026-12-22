@@ -108,7 +108,7 @@ describe('a declared option', () => {
 
   it('should pass when it is hidden: accepted, not listed', async () => {
     // Act
-    const result = await typed('start', '--runtime', 'r1', '--card', 'c1', 'do it');
+    const result = await typed('start', '--runtime', 'r1', '--task', 'F1', 'do it');
 
     // Assert
     should(result.err).not.containEql('unknown option');
