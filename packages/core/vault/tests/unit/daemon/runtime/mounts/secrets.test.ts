@@ -918,7 +918,7 @@ describe('one offer is for one source and one selection, and seals once (the who
     should((refused.reason as ApiError).code).equal('import_spent');
   });
 
-  it('refuses an open that names no source or no names, extra fields, or this very machine as the source', async () => {
+  it('refuses an open that names no source, extra fields, or a name that repeats', async () => {
     const { target } = await machines();
     const ids = await makeIdentity();
     const bad: readonly unknown[] = [
@@ -926,7 +926,7 @@ describe('one offer is for one source and one selection, and seals once (the who
       {},
       { names: ['API_KEY'] },
       { sourceDaemonId: ids.daemonId },
-      { sourceDaemonId: ids.daemonId, names: [] },
+      { sourceDaemonId: ids.daemonId, names: ['API_KEY', 'API_KEY'] },
       { sourceDaemonId: ids.daemonId, names: ['API_KEY'], scope: 'ferret' },
     ];
 
@@ -934,6 +934,16 @@ describe('one offer is for one source and one selection, and seals once (the who
       const error = await refusal(target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), body)));
       should(error.status).equal(400);
     }
+  });
+
+  it('opens an import with no names, for a copy of accounts alone, and signs the empty selection into the offer', async () => {
+    const { target } = await machines();
+    const ids = await makeIdentity();
+
+    const opened = await target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(ids, [])));
+
+    should(opened.status).equal(201);
+    should(JSON.parse(opened.body)).match({ names: [], sourceDaemonId: ids.daemonId });
   });
 
   it('refuses an open that names this machine as the source: a machine cannot copy secrets to itself', async () => {
