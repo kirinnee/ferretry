@@ -238,7 +238,10 @@ async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
   await p.page.evaluate(f => {
     window.location.hash = f;
   }, fragment);
-  await p.page.getByRole('button', { name: 'Connect' }).click({ timeout: 60_000 });
+  await p.page.getByRole("button", { name: "Connect", exact: true }).first().click({ timeout: 60_000 });
+  await sleep(1500);
+  const confirmButton = p.page.getByRole("dialog").getByRole("button", { name: "Connect", exact: true });
+  if (await confirmButton.isVisible().catch(() => false)) await confirmButton.click();
   const add = p.page.locator("[data-first-passkey-add]");
   await add.waitFor({ timeout: 45_000 }).catch(async error => {
     await shot(p, "pair-stuck");
