@@ -159,6 +159,8 @@ describe('the command of a Codex script that is no plain JSON string', () => {
     expect(run('cmd: `git status\\nbun test`')).toBe('git status\nbun test');
     expect(commandKindOf(run('cmd: `git status\\nbun test`') as string)).toBe('test');
     expect(run("cmd: 'a\\tb'")).toBe('a\tb');
+    // a heredoc's end line is found, so the command after it is read (not swallowed)
+    expect(commandKindOf(run("cmd: `cat > f <<'EOF'\\nnote\\nEOF\\nbun test`") as string)).toBe('test');
     expect(run('cmd: `a\\\nb`')).toBe('ab');
     expect(commandKindOf(run('cmd: String.raw`rg a\\;make x`') as string)).toBe('search');
   });
