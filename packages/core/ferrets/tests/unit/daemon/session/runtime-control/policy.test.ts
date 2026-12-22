@@ -120,7 +120,7 @@ describe('what a pane refuses', () => {
   it('should refuse a pane that is not at an idle prompt', () => {
     // Act / Assert
     should(paneRefusal({ alive: true, dead: false, promptReady: false })).match({
-      failure: 'refused',
+      failure: 'busy',
       message: /waiting at an idle prompt/u,
     });
   });
