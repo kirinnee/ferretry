@@ -124,7 +124,7 @@ describe('connecting with a token', () => {
     const github = new FakeGithub();
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.host.clock.advance(5000);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     const list = (await world.request('GET', '/v1/git-accounts')).json<Array<{ connectedBy?: string }>>();
@@ -277,7 +277,7 @@ describe('an account that is already connected', () => {
     const github = new FakeGithub();
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.host.clock.advance(5000);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     classic(github);
