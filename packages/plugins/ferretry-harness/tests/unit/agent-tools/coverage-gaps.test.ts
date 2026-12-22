@@ -1,7 +1,8 @@
-// The branches the ported suites do not reach: stray lines in a patch, escapes, a fake ripgrep that fails or
-// lies, an unreadable folder, a WebP header, a dangling link. Each case states the behaviour it pins.
+// The branches the ported suites do not reach: stray lines in a patch, escapes, an unreadable folder, a WebP header, a
+// dangling link. Each case states the behaviour it pins. A unit test starts no process: the branches that need a ripgrep
+// child (one that cannot start, fails or lies) are tests/integration/agent-tools/search.test.ts.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -98,38 +99,7 @@ describe('edit replacers', () => {
 });
 
 describe('ripgrep engine, with a fake ripgrep', () => {
-  const fake = (body: string): string => {
-    const file = join(tmp(), 'rg');
-    writeFileSync(file, `#!/bin/sh\n${body}\n`);
-    chmodSync(file, 0o755);
-    return file;
-  };
   const signal = new AbortController().signal;
-
-  test('a ripgrep that cannot start is an error, not a hang', async () => {
-    const searcher = createSearcher(join(tmp(), 'missing-rg'));
-    await expect(searcher.glob(tmp(), '*', 10, signal)).rejects.toThrow();
-  });
-
-  test('a failing ripgrep says what it printed, for glob and for grep', async () => {
-    const searcher = createSearcher(fake('echo boom >&2; exit 3'));
-    await expect(searcher.glob(tmp(), '*', 10, signal)).rejects.toThrow('boom');
-    await expect(searcher.grep(tmp(), { pattern: 'x', limit: 10 }, signal)).rejects.toThrow('boom');
-  });
-
-  test('lines that are not match records are ignored', async () => {
-    const lines = [
-      'not json',
-      '{"type":"begin","data":{}}',
-      '{"type":"match"}',
-      '{"type":"match","data":{"path":{"text":5},"lines":{"text":"x"},"line_number":1}}',
-      '{"type":"match","data":{"path":{"text":"./a.txt"},"lines":{"text":"hit\\n"},"line_number":4}}',
-    ];
-    const searcher = createSearcher(fake(`cat <<'EOF'\n${lines.join('\n')}\nEOF`));
-    expect(await searcher.grep(tmp(), { pattern: 'hit', limit: 10 }, signal)).toEqual([
-      { path: 'a.txt', line: 4, text: 'hit' },
-    ]);
-  });
 
   test('the fallback walk of a folder that is not there finds nothing', async () => {
     expect(await createSearcher(false).glob(join(tmp(), 'gone'), '*', 10, signal)).toEqual([]);

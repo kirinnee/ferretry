@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { ProxySignInRelay } from '../../../daemon/proxy/adapters/sign-in-relay.ts';
 import { type HostChild, type HostPorts, startHost } from '../../../daemon/worker/host.ts';
 import { REMOTE_BROWSER_LAUNCH_VERSION, type RemoteBrowserLaunch } from '../../../contract/index.ts';
 
@@ -137,23 +138,44 @@ describe('the browser host on a worker machine', () => {
 
   test('the proxy sign-in stays in this process: Chrome is pointed at a loopback relay, and no argument or environment holds it', async () => {
     const w = world();
-    const host = await startHost(
-      w.ports,
-      go({
-        proxy: {
-          url: 'http://proxy.example:8080',
-          bypass: ['<local>'],
+    // The relay's listener is the one real socket this host opens, and the host reaches it through `ProxySignInRelay.start`:
+    // that is what stands in, a relay on a known port that records what it was handed (the real listener is
+    // tests/integration/proxy/sign-in-relay.test.ts).
+    const started: { endpoint: unknown; credentials: unknown }[] = [];
+    const start = spyOn(ProxySignInRelay, 'start').mockImplementation(async (endpoint, credentials) => {
+      started.push({ endpoint, credentials });
+      return { port: 9444, close: async () => undefined } as unknown as ProxySignInRelay;
+    });
+    try {
+      const host = await startHost(
+        w.ports,
+        go({
+          proxy: {
+            url: 'http://proxy.example:8080',
+            bypass: ['<local>'],
+            credentials: { username: 'alice', password: 'hunter2' },
+          },
+        }),
+      );
+      const args = w.started[0]?.args.join('\n') ?? '';
+      expect(args).toMatch(/--proxy-server=http:\/\/127\.0\.0\.1:\d+/u);
+      const everything = JSON.stringify([w.started, w.workers.map(worker => [worker.args, worker.env])]);
+      expect(everything).not.toContain('hunter2');
+      expect(everything).not.toContain('alice');
+      // Chrome is pointed at THE relay's port, never at the proxy's own address, and the credentials reached the relay alone.
+      expect(args).toContain('--proxy-server=http://127.0.0.1:9444');
+      expect(args).not.toContain('proxy.example');
+      expect(started).toEqual([
+        {
+          endpoint: { scheme: 'http', host: 'proxy.example', port: 8080 },
           credentials: { username: 'alice', password: 'hunter2' },
         },
-      }),
-    );
-    const args = w.started[0]?.args.join('\n') ?? '';
-    expect(args).toMatch(/--proxy-server=http:\/\/127\.0\.0\.1:\d+/u);
-    const everything = JSON.stringify([w.started, w.workers.map(worker => [worker.args, worker.env])]);
-    expect(everything).not.toContain('hunter2');
-    expect(everything).not.toContain('alice');
-    w.workers[0]?.child.exit(0);
-    await host?.ended;
+      ]);
+      w.workers[0]?.child.exit(0);
+      await host?.ended;
+    } finally {
+      start.mockRestore();
+    }
   });
 
   test('a real window on a Linux machine with no display is refused in a sentence, before anything starts', async () => {
