@@ -6,7 +6,8 @@
  * heading when the page changes, so a second Enter reaches nothing.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { holdPageTime } from '../../support/page-time.ts';
 import { StepPageFrame } from '../../../src/compose/step-page-frame.tsx';
 
 let mounted: Mounted | undefined;
@@ -18,7 +19,10 @@ afterEach(async () => {
   mounted = undefined;
 });
 
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+ensureDom(); // before the clock: the first DOM registration replaces the global timers
+// The page's timers, `Date.now` and `performance.now` are a hand-moved clock: the settle costs no real time.
+const time = holdPageTime();
+const wait = (ms: number): Promise<void> => interact(() => time.wait(ms));
 
 const page = (options: {
   readonly page: string;

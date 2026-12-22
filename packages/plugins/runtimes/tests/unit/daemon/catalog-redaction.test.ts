@@ -631,7 +631,7 @@ describe('component text redaction', () => {
         ),
       ),
     );
-    // The blocking run reads a sample of each family (every key once, every third shape); `FY_TEST_FULL=1` reads all.
+    // The blocking run reads a sample of each family (every key and axis value once, a scrambled 1 in 40); `FY_TEST_FULL=1` reads all.
     const family = blockingSample(
       fullFamily,
       shape => shape.key,

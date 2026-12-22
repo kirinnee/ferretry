@@ -4,6 +4,7 @@
  * per streaming message. Every worker here is a fake the test drives, and every clock is a manual one: nothing waits, and
  * the only "slow parse" is a worker that never answers.
  */
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { describe, expect, it } from 'bun:test';
 import {
   CACHE_WEIGHT,
@@ -75,7 +76,7 @@ class FakeWorker implements WorkerLike {
   }
 }
 
-const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+const settle = (): Promise<void> => nextTurn();
 
 /** A reader over a fake clock, handing out the fake workers it starts. */
 function rig(options: { cacheWeight?: number; failSpawn?: boolean } = {}) {
@@ -115,6 +116,8 @@ function rig(options: { cacheWeight?: number; failSpawn?: boolean } = {}) {
     },
   };
 }
+
+const clock = pageClock({ dom: false });
 
 describe('a message that reads in time', () => {
   it('is pending, then rich with the document the worker sent, its drawable bodies and its id prefix', async () => {
@@ -256,7 +259,7 @@ describe('with the real clock', () => {
     reader.want(hung, 'hung', false);
     await settle();
     workers[0]?.ready();
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await clock.wait(60);
     expect(workers[0]?.terminated).toBe(true);
     expect(reader.snapshot(hung, 'hung', false)).toEqual({ kind: 'plain', reason: 'slow' });
     const fine = reader.slot();
@@ -266,7 +269,7 @@ describe('with the real clock', () => {
     workers[1]?.answer(workers[1]?.asked[0]?.id ?? 0);
     expect(reader.snapshot(fine, 'fine', true).kind).toBe('rich');
     reader.want(fine, 'fine and more', true);
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await clock.wait(10);
     expect(workers[1]?.asked.length).toBe(2);
   });
 });

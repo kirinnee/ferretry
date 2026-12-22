@@ -5,10 +5,13 @@ import type { TimeAnalysis } from '../../../contract/index.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { fakeClient, type RecordedCall, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
+import { pageClock } from './support/page-clock.ts';
 
 const ROUTE = 'GET /v1/ferrets/:ferretId/time';
 const text = (container: HTMLElement): string => container.textContent ?? '';
-const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+// The page's timers run on a hand-moved clock: a debounce or a settle costs no real time.
+const clock = pageClock();
+const pause = (ms: number) => clock.wait(ms);
 
 const open = async (answer: (call: RecordedCall) => unknown) => {
   const client = fakeClient({ [ROUTE]: answer });

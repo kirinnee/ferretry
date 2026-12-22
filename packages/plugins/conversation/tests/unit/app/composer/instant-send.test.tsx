@@ -1,3 +1,4 @@
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
@@ -23,7 +24,7 @@ beforeEach(() => writeMdComposePref('off'));
 afterEach(() => writeMdComposePref('on'));
 
 const noCarrier = (): Error => Object.assign(new Error('no carrier'), { name: 'RelayRequestNotSentError' });
-const tick = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 0));
+const tick = async (): Promise<void> => await nextTurn();
 const input = (message: string) => ({ daemonId: 'd1', ferretId: 's1', message });
 
 /** A machine whose answer to a send is held until the test lets it go. */
@@ -55,6 +56,8 @@ const outboxWith = (sender: OutboxSender | null, extra: { now?: () => number } =
     ...extra,
   });
 };
+
+const clock = pageClock();
 
 describe('the outbox shows a message the moment it is sent', () => {
   test('the row is in the snapshot before anything is awaited, while the shared-draft clear is still pending', () => {
@@ -396,7 +399,7 @@ describe('closing right after Send does not lose the words', () => {
     await runAsync(async () => await tick());
     expect(again.box()).toBe('refused words\na new draft');
     // Past the box's own 400 ms save, and in a later page too.
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 450)));
+    await clock.wait(450);
     run(() => again.tree.unmount());
     tabClosed();
     const later = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);

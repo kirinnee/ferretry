@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { installMemoryNet } from '../support/memory-net.ts';
 import { OwnSecret } from '@ferretry/kernel/contract';
 import { FORWARDER_USER, type MachineSwitch, type ProxyResolution } from '../../../contract/index.ts';
 import { MachineForwarder } from '../../../daemon/lib/forwarder.ts';
 import { FakeSocket } from '../support/fake-socket.ts';
 import { Client, Loopback } from '../support/loopback.ts';
+
+installMemoryNet();
 
 const TOKEN = 'a'.repeat(64);
 const net = new Loopback();

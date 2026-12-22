@@ -16,7 +16,7 @@ import {
   REDIRECT,
   scriptedClient,
 } from './mcp-fixtures.ts';
-import { click, mountSettled, settle, text, type } from './mcp-view-support.tsx';
+import { click, mountSettled, settle, text, type, elapse, withManualClock } from './mcp-view-support.tsx';
 
 const FLOW = 'POST /v1/mcp/auth/flows/:flowId';
 const CANCEL = 'DELETE /v1/mcp/auth/flows/:flowId';
@@ -25,6 +25,7 @@ const FLOW_PARAMS = { flowId: 'mcp-flow-one' };
 const methods = (calls: readonly Call[]): string[] => calls.map(call => call.route.split(' ')[0] ?? '');
 
 let mounted: Mounted | undefined;
+withManualClock();
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
@@ -263,7 +264,7 @@ describe('McpSignInSheet — the paste way and expiry', () => {
       },
       { now: () => expired },
     );
-    await settle();
+    await elapse(1);
     expect(phase(opened.root)).toBe('expired');
     expect(opened.root.textContent).toContain('This sign-in expired. Start again.');
 
@@ -358,9 +359,7 @@ for (const fail of [false, true]) {
       button.click();
       button.click();
     });
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 170));
-    });
+    await elapse(170);
     expect(opened.calls.filter(call => call.route === START)).toHaveLength(1);
     expect(button.disabled).toBe(true);
     expect(button.querySelector('[data-spinner]')).not.toBeNull();
@@ -386,9 +385,7 @@ for (const fail of [false, true]) {
       button.click();
       button.click();
     });
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 170));
-    });
+    await elapse(170);
     expect(opened.calls.filter(call => call.route === CANCEL)).toHaveLength(1);
     expect(button.disabled).toBe(true);
     expect(button.querySelector('[data-spinner]')).not.toBeNull();
