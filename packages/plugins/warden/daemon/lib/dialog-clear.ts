@@ -101,6 +101,11 @@ export interface DialogClearPorts {
   screenState?(sessionId: string): Promise<ScreenState>;
   /** `[dialogId]` per ferret already keyed this episode. */
   readonly memory: MachineMembersStore;
+  /**
+   * Warden Activity: ONE line per dismissal, called once after the confirming key went (never per retry, never when nothing
+   * was sent). `detail` names the harness, the kind and the rule's id, never pane text.
+   */
+  acted(sessionId: string, action: 'dismiss_dialog', outcome: 'done', detail: string): void;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
 
@@ -266,6 +271,12 @@ export class WardenDialogClear {
     if (!(await send(plan.confirm, onRow))) return failed();
     const nudge = this.ports.nudgeOf?.(rule.id);
     if (nudge !== undefined) this.ports.nudge(sessionId, nudge);
+    this.ports.acted(
+      sessionId,
+      'dismiss_dialog',
+      'done',
+      `Dismissed a ${rule.harness} ${dialog.kind} screen (rule ${rule.id}).`,
+    );
     this.ports.record('fleet.warden_dialog_autocleared', {
       sessionId,
       harness: rule.harness,

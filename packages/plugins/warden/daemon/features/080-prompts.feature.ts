@@ -78,6 +78,14 @@ function register({
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
+    acted: (sessionId, action, outcome, detail) => {
+      acted(sessionId, action, outcome);
+      void late.service
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+        .catch(error =>
+          kernel.log.info('fleet.warden_dialog_dismiss_unlisted', { reason: String(error).slice(0, 200) }),
+        );
+    },
     record: (type, data) => kernel.log.info(type, data),
   });
   const pane = ferretClearPane(ferrets);
