@@ -10,7 +10,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { FerretsPort, Harnesses, Runners } from '../../../../contract/index.ts';
+import { type FerretId, FerretsPort, Harnesses, Runners } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 import { waitFor } from '../support/wait-for.ts';
@@ -189,7 +189,7 @@ describe('a boot whose lineage database cannot be read', () => {
     // Reconciled once: the archived and the half-purged ferret left memory; the live one stayed. The database is untouched.
     expect(await listed()).toEqual([live]);
     // Read now: the archived ferret is named (the half-purged one is not), and the database is untouched.
-    expect(archivedFerrets()).toEqual([archived]);
+    expect(archivedFerrets()).toEqual([archived as FerretId]);
     expect(snapshot()).toEqual(before);
     // The purge pass now runs: it finds the half-done purge by its tombstone FIRST (then the archived ferret, which is merely
     // old enough), and finishes the half-done one.

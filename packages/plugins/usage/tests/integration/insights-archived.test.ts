@@ -26,19 +26,30 @@ import usage from '../../daemon/index.ts';
 // Usage wiring in one host; only the harness and the terminal runner are stood in.
 
 const HOUR_MS = 3_600_000;
-const plugin = (id: string, hook: typeof Harnesses | typeof Runners, key: string, value: unknown) =>
-  implementDaemon(
-    definePlugin({
-      id,
-      title: id,
-      version: '5.0.0',
-      api: 5,
-      core: false,
-      kinds: [],
-      hooks: { takes: [{ hook, key }] },
-    }),
-    { build: () => ({ hooks: { [`${hook === Harnesses ? 'harnesses' : 'runners'}:${key}`]: value } }) },
-  );
+const harnessPlugin = implementDaemon(
+  definePlugin({
+    id: 'claude-code',
+    title: 'Claude Code (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
+  }),
+  { build: () => ({ hooks: { 'harnesses:claude-code': new FakeHarness() } }) },
+);
+const runnerPlugin = implementDaemon(
+  definePlugin({
+    id: 'terminals',
+    title: 'Terminals (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+  }),
+  { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
+);
 
 /** Board and Agenda each say what keeps a ferret live; the archive waits for both. Neither holds anything here. */
 const keeper = (id: 'board' | 'agenda', item: ArchiveKeepSource) =>
@@ -61,8 +72,8 @@ const world = async () =>
     plugins: [
       ferrets,
       usage,
-      plugin('claude-code', Harnesses, 'claude-code', new FakeHarness()),
-      plugin('terminals', Runners, 'tmux', new FakeRunner()),
+      harnessPlugin,
+      runnerPlugin,
       keeper('board', { kind: 'board', cards: async () => [] }),
       keeper('agenda', { kind: 'agenda', hasOpenItem: async () => false }),
     ],
