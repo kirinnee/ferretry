@@ -230,3 +230,34 @@ it('machine answer before or after the file’s: right in the end, and no false 
     expect(page.row('Ferretry settings')).toMatchObject({ on: 'true', keep: false });
   }
 });
+
+it('"X was not saved: reason" stays when the file is read again after a 409; it goes when a save starts or THAT switch is flipped', async () => {
+  const world: World = { effect: BASE, text: '', state: 'ok' };
+  let calls = 0;
+  const page = await open(world);
+  world.save = () => {
+    calls += 1;
+    if (calls === 2) throw new Error('limits.yaml changed since it was read; read it again and redo the change');
+    world.effect = { ...BASE, terminals: false };
+    world.text = 'agentControl:\n  terminals: false\n';
+    return answer(world);
+  };
+  await page.click(flip('Terminals'));
+  await page.click(flip('Page scripts'));
+  await page.click('[data-change-submit]');
+  expect(page.text('[data-agent-control-not-saved]')).toContain('Page scripts was not saved');
+  // Whoever moved the file (that is what the 409 said): the file is read again, in another state, under another etag.
+  world.etag = 'e-moved';
+  world.state = 'pending';
+  world.text = 'agentControl:\n  terminals: false\n  files: false\n  ferretrySettings: true\n';
+  await page.frame();
+  expect(page.text('[data-agent-control-not-saved]'), 'the refusal is still said').toContain(
+    'Page scripts was not saved',
+  );
+  // Flipping ANOTHER switch does not take it away.
+  await page.click(flip('Browsers'));
+  expect(page.text('[data-agent-control-not-saved]')).toContain('Page scripts was not saved');
+  // Flipping THAT switch does.
+  await page.click(flip('Page scripts'));
+  expect(page.view.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+});
