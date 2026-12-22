@@ -58,6 +58,7 @@ export function TimeTimeline({
   onWindow,
   dimGroup,
   reveal,
+  onRevealed,
   partial,
   mode,
   onMode,
@@ -73,6 +74,8 @@ export function TimeTimeline({
   readonly onWindow: (window: TimelineWindow) => void;
   readonly dimGroup: string | null;
   readonly reveal: { readonly key: string; readonly n: number } | undefined;
+  /** The chart lit the jump's bar (its number): the page does not hand the same jump over again. */
+  readonly onRevealed: (n: number) => void;
   /** Only the first part of the ferret was read: the range says so instead of "All of it". */
   readonly partial: boolean;
   /** In order, or added up (which needs the daemon's exact sum: the page asks for it while this is chosen). */
@@ -208,14 +211,21 @@ export function TimeTimeline({
             beside={beside}
             dimKind={dimGroup}
             empty="Everything is left out. Tick a kind to see it."
+            commandNote={shortMayHold && left.commands.size > 0}
             filters={filters}
             formatAxis={at => axis(at)}
             minSpan={MIN_SPAN_MS}
             range={isWhole(window, analysis.wallMs) ? (partial ? 'Read so far' : 'All of it') : 'Zoomed in'}
             crumbs={orderCrumbs}
             onZoom={next =>
-              onWindow(next === undefined ? { from: 0, to: analysis.wallMs } : { from: next.view.lo, to: next.view.hi })
+              onWindow(
+                next === undefined
+                  ? { from: 0, to: analysis.wallMs }
+                  : clampWindow({ from: next.view.lo, to: next.view.hi }, analysis.wallMs, MIN_SPAN_MS),
+              )
             }
+            zoomed={!isWhole(window, analysis.wallMs)}
+            onRevealed={onRevealed}
             reveal={reveal}
             scope="the time shown"
             title="What the ferret was doing, in order"
@@ -226,9 +236,11 @@ export function TimeTimeline({
           <FlameChart
             dimKind={dimGroup}
             empty="Everything is left out. Tick a kind to see it."
+            commandNote={shortMayHold && left.commands.size > 0}
             filters={filters}
             minSpan={1}
             crumbs={addedCrumbs}
+            zoomed={addedZoomView !== undefined}
             range={addedZoomView !== undefined ? 'Zoomed in' : partial ? 'Read so far' : 'All of it'}
             onZoom={setZoom}
             reveal={undefined}

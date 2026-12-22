@@ -71,7 +71,12 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
   const surfaces = provided
     ? [{ id: 'conversation', title: 'conversation', core: false, contract: 'h', consumes: [], manifest, app }]
     : [];
-  const runtime = { surfaces, standing: () => ({ state: 'allowed' }), subscribe: () => () => undefined };
+  const runtime = {
+    surfaces,
+    standing: () => ({ state: 'allowed' }),
+    subscribe: () => () => undefined,
+    appHook: () => undefined,
+  };
   return (
     <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
       <WithViewPlace place={{ daemon, machine: 'Durian' } as never}>{child}</WithViewPlace>

@@ -342,8 +342,10 @@ export function PackView({
               <FlameChart
                 dimKind={null}
                 empty="Everything is left out. Tick a kind to see it."
+                commandNote={floorKinds.size > 0 && left.commands.size > 0}
                 filters={packFilters}
                 crumbs={addedCrumbs}
+                zoomed={addedZoomView !== undefined}
                 minSpan={1}
                 onZoom={setZoom}
                 range={

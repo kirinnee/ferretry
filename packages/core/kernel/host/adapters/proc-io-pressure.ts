@@ -5,6 +5,9 @@ import { type IoPressure, type IoPressureSource, parseIoPressure } from '../loop
 
 /** The kernel's pressure-stall file for IO. */
 export const PROC_IO_PRESSURE_PATH = '/proc/pressure/io';
+/** The kernel's pressure-stall files for CPU and memory: the same format, read by the same reader (`procIoPressure(clock, path)`). */
+export const PROC_CPU_PRESSURE_PATH = '/proc/pressure/cpu';
+export const PROC_MEMORY_PRESSURE_PATH = '/proc/pressure/memory';
 /** How often the reading is refreshed: well inside the 10-second window the verdict is made on. */
 export const IO_PRESSURE_REFRESH_MS = 5_000;
 

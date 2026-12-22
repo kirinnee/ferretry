@@ -28,6 +28,9 @@ afterEach(async () => {
 });
 
 const open = async (profileName: string) => {
+  // A test that opens a second page must not orphan the first: `mounted` holds only the last, and a root nobody unmounts
+  // stays in `document`, where a later file's whole-page query (config-file-editor's `[data-profile-yaml]`) reads it.
+  await mounted?.unmount();
   mounted = await mountSettled(<ProfilesTab {...tabProps(scriptedMachine())} />);
   await click(mounted.container, `[data-profile-row="${profileName}"]`);
   return mounted.container;

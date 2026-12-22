@@ -1,4 +1,5 @@
 import type { FerretId } from '../../../contract/index.ts';
+import type { QueueWaitingFor } from '../../../contract/state/start-queue.state.ts';
 import type { LinkedStartAuthority } from './linked-authority.ts';
 
 /**
@@ -13,6 +14,10 @@ export interface StartAdmission {
   /** Trusted harness fork output; the public start request has no such field. */
   readonly spendFromOffset?: number;
   readonly ferret?: FerretId;
+  /** Set by the service itself, never by a caller: this start waits in the line for the machine (`StartLine`) instead of launching. */
+  readonly queue?: QueueWaitingFor;
+  /** Set by the service itself: a waiting start whose turn came; it was decided when it queued, so it is not decided again. */
+  readonly released?: { readonly notice?: string };
   /** The authority to run the ferret on a linked machine, minted from an admitted person's call (`mintLinkedAuthority`); the plugin port never sets it. */
   readonly linked?: LinkedStartAuthority;
 }

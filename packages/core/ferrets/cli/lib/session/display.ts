@@ -81,6 +81,8 @@ const endedWhy = (view: FerretSummary): string | undefined =>
 function stateCell(view: FerretSummary): string {
   const cause = view.cause;
   if (view.state === 'idle') return view.waiting === undefined ? view.state : `${view.state} (waiting)`;
+  // Still `starting` with a wait: it is in the start line, and says what it waits for and where it stands.
+  if (view.state === 'starting' && view.waiting?.condition !== undefined) return view.waiting.condition;
   if (view.state !== 'stopped') return view.state;
   if (view.finishedAt !== undefined) return `${view.state} (completed)`;
   if (cause === undefined) return view.state;
@@ -135,11 +137,13 @@ function detailLines(view: FerretSummary, live: FerretLiveRead | undefined): str
     ...(turns === undefined && context === undefined ? [] : [`  ${[turns, context].filter(Boolean).join('; ')}`]),
     ...(wait === undefined
       ? []
-      : [
-          `  waiting${wait.condition === undefined ? '' : ` on ${wait.condition}`}${
-            wait.peerName === undefined ? '' : ` for ${wait.peerName}`
-          }${wait.until === undefined ? '' : ` until ${wait.until}`}`,
-        ]),
+      : view.state === 'starting' && wait.condition !== undefined
+        ? [`  ${wait.condition}`]
+        : [
+            `  waiting${wait.condition === undefined ? '' : ` on ${wait.condition}`}${
+              wait.peerName === undefined ? '' : ` for ${wait.peerName}`
+            }${wait.until === undefined ? '' : ` until ${wait.until}`}`,
+          ]),
     ...(view.task === undefined && view.title === undefined
       ? []
       : [`  task ${[view.task, view.title].filter(Boolean).join(': ')}`]),

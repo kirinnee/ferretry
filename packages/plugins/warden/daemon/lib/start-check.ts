@@ -51,6 +51,14 @@ export interface StartCheckPorts {
   readonly nowMs: () => number;
 }
 
+/**
+ * Whether a ferret is slow to start on its own account: `starting` and not waiting. A ferret `starting` WITH a wait is in the
+ * machine's start line (`docs/ferret-limits.md`): it has not begun to start, so its lead is never told to stop and restart it
+ * (that would lose its place in the line).
+ */
+export const startsOnItsOwn = (ferret: { readonly state: string; readonly waiting?: unknown }): boolean =>
+  ferret.state === 'starting' && ferret.waiting === undefined;
+
 export const startCauseKey = (ferret: StartingFerret): string => `starting:${ferret.id}@${ferret.stateAt}`;
 
 export class WardenStartCheck {

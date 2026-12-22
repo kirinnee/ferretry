@@ -31,13 +31,17 @@ import { lentAgents, tmpRunFolder } from './run-folder.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 
 const folders: Array<ReturnType<typeof tmpRunFolder>> = [];
-/** True once the running test is over: a wait for a condition stops there (it ends with the test, never with a count of turns). */
-let testOver = false;
+/**
+ * One token per test: a wait for a condition holds the token of the test that began it and stops when THAT test is over
+ * (never with a count of turns). A shared flag would be reset by the next test's `beforeEach`, and a wait left running by a
+ * test that timed out would run on, its message lost.
+ */
+let token = { over: false };
 beforeEach(() => {
-  testOver = false;
+  token = { over: false };
 });
 afterEach(() => {
-  testOver = true;
+  token.over = true;
 });
 afterAll(() => {
   for (const folder of folders) folder.destroy();
@@ -245,7 +249,8 @@ async function boot(
     GitProjectKeysAnswerSchema.parse((await request('GET', '/v1/git-accounts/project-keys')).json());
   /** The reconcile after an event runs on its own; wait until `done` says it has landed (no count of turns: a busy server only makes it later). */
   const until = async (done: (answer: GitProjectKeysAnswer) => boolean): Promise<GitProjectKeysAnswer> => {
-    while (!testOver) {
+    const mine = token;
+    while (!mine.over) {
       await host.settle();
       const answer = await read();
       if (done(answer) && answer.keys.every(key => key.complete)) return answer;
@@ -255,8 +260,9 @@ async function boot(
   };
   /** The sealed halves once they are exactly `expected`. The list drops a key a moment before its sealed half is gone, so this waits for the end of the retire; a half that stays holds the wait until the test ends (its own time limit), and then fails the caller. */
   const sealedNames = async (expected: readonly string[]): Promise<readonly string[]> => {
+    const mine = token;
     let names = (await sealed.keys?.names()) ?? [];
-    while (!testOver && !Bun.deepEquals(names, expected)) {
+    while (!mine.over && !Bun.deepEquals(names, expected)) {
       await host.settle();
       await new Promise(resolve => setTimeout(resolve, 1));
       names = (await sealed.keys?.names()) ?? [];
@@ -548,7 +554,8 @@ describe('a launch gets the project’s key', () => {
     // NO hook: the daemon runs exactly as in production, where nobody watches the boot. Only its own boot can sweep or warm.
     const world = await boot(github, [app({ accounts: [A] })], new StickySealed(), { watch: false, table });
     const until = async (done: () => boolean): Promise<boolean> => {
-      while (!testOver) {
+      const mine = token;
+      while (!mine.over) {
         await world.host.settle();
         if (done()) return true;
         await new Promise(resolve => setTimeout(resolve, 1));

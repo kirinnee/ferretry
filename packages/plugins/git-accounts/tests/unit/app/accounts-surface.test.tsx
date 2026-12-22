@@ -304,12 +304,16 @@ describe('connecting an account', () => {
   it('stops waiting when the code’s own clock has run out, without asking the daemon again', async () => {
     const script = scriptedGithub();
     let clock = NOW;
-    const mounted = await mount(<AccountsSurface client={script.client} pollDelay={() => 5} now={() => clock} />);
+    // The code runs out DURING the first wait: the clock moves when the page asks how long to wait, never a moment later.
+    const pollDelay = () => {
+      clock = Date.parse(EXPIRES) + 1;
+      return 5;
+    };
+    const mounted = await mount(<AccountsSurface client={script.client} pollDelay={pollDelay} now={() => clock} />);
     mounts.push(mounted);
     await settle();
     await click(buttonNamed(mounted.container, 'Connect a GitHub account'));
     await click(buttonNamed(mounted.container, 'Continue to GitHub'));
-    clock = Date.parse(EXPIRES) + 1;
     await settleUntil(() => mounted.container.querySelector('[data-testid="git-expired"]') !== null);
     expect(mounted.container.querySelector('[data-testid="git-expired"]')).not.toBeNull();
     expect(script.calls.filter(c => c.route.startsWith('GET /v1/git-accounts/:provider/device'))).toHaveLength(0);

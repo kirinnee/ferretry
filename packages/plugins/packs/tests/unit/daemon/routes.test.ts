@@ -34,6 +34,26 @@ function stand() {
         ? { root: { id: 'f1', name: 'f1' }, at: '2026-12-20T12:00:00.000Z', total: 0, events: [] }
         : undefined;
     },
+    messages: async (
+      ferret: string,
+      caller: string | undefined,
+      options: { limit: number; includeFerretry: boolean },
+    ) => {
+      reached.push(`messages ${ferret} ${String(caller)} ${options.limit} ${String(options.includeFerretry)}`);
+      return ferret === 'f1'
+        ? {
+            root: { id: 'f1', name: 'f1' },
+            at: '2026-12-20T12:00:00.000Z',
+            members: [],
+            total: 0,
+            messages: [],
+            ferretryTotal: 0,
+            fromOutsideTotal: 0,
+            unreadable: 0,
+            notRead: 0,
+          }
+        : undefined;
+    },
     setSwitch: async (ferret: string, enabled: boolean) => {
       reached.push(`switch ${ferret} ${String(enabled)}`);
       return undefined;
@@ -225,6 +245,35 @@ describe('the pack events route', () => {
       status: 404,
       code: 'not-found',
     });
+  });
+});
+
+describe('the pack messages route', () => {
+  const call = (ferret: string, query: readonly (readonly [string, string[]])[] = []) =>
+    ({ request: { query: new Map(query) }, params: new Map([['ferretId', ferret]]) }) as never;
+  const path = 'GET /v1/ferrets/:ferretId/pack/messages';
+
+  test('reads limit and the Ferretry switch from the query, clamping the limit', async () => {
+    const { reached, routes } = stand();
+    const response = (await routes[path](
+      call('f1', [
+        ['limit', ['9']],
+        ['ferretry', ['1']],
+      ]),
+    )) as { status: number };
+    await routes[path](call('f1'));
+    await routes[path](call('f1', [['limit', ['9999']]]));
+    expect(response.status).toBe(200);
+    expect(reached).toEqual([
+      'messages f1 undefined 9 true',
+      'messages f1 undefined 200 false',
+      'messages f1 undefined 500 false',
+    ]);
+  });
+
+  test('is 404 for a ferret that is not there', async () => {
+    const { routes } = stand();
+    expect(await refused(routes[path](call('nobody')))).toMatchObject({ status: 404, code: 'not-found' });
   });
 });
 

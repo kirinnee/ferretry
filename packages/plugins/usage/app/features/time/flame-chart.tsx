@@ -21,6 +21,7 @@ import {
   targetOfRect,
   type ZoomTarget,
   foldedReadout,
+  groupIsFloor,
   frameReadout,
   layoutFrames,
   makeAxis,
@@ -70,6 +71,8 @@ export interface FlameChartProps {
   readonly onZoom: (target: ZoomTarget | undefined) => void;
   /** The way back from the view, top first: the caller holds it, because a zoom may cut the frames drawn here. */
   readonly crumbs: readonly Crumb[];
+  /** The view is a part of the whole: "All" is always there while it is, and Escape always goes a step back (the crumbs may be none). */
+  readonly zoomed?: boolean;
   /** What a share is "of": `the whole time`, `this pack`. */
   readonly scope: string;
   readonly title: string;
@@ -81,6 +84,10 @@ export interface FlameChartProps {
   readonly beside?: readonly BesideBar[];
   readonly dimKind: string | null;
   readonly reveal: { readonly key: string; readonly n: number } | undefined;
+  /** The jump has lit its bar: say so (its number), so the page keeps the jump from happening again. */
+  readonly onRevealed?: (n: number) => void;
+  /** A command is ticked off and short or unnamed stretches may still hold some of it: said under the chart, not only in the filter panel. */
+  readonly commandNote?: boolean;
   /** The thinnest a zoom reaches, in axis units (1 s in order). */
   readonly minSpan: number;
   /** What the table's time column says; `ms` everywhere here. */
@@ -128,6 +135,7 @@ export function FlameChart(props: FlameChartProps) {
     view,
     onZoom,
     crumbs,
+    zoomed = crumbs.length > 0,
     scope,
     title,
     formatAxis,
@@ -135,6 +143,8 @@ export function FlameChart(props: FlameChartProps) {
     beside = [],
     dimKind,
     reveal,
+    onRevealed,
+    commandNote = false,
     minSpan,
     empty,
     filters,
@@ -183,10 +193,16 @@ export function FlameChart(props: FlameChartProps) {
 
   const zoomTo = useCallback(
     (next: ZoomTarget | undefined): void => {
-      if (next === undefined) return onZoom(undefined);
+      if (next === undefined) {
+        onZoom(undefined);
+        return;
+      }
       // never thinner than the finest view a read can answer
       const span = next.view.hi - next.view.lo;
-      if (span >= minSpan) return onZoom(next);
+      if (span >= minSpan) {
+        onZoom(next);
+        return;
+      }
       const middle = (next.view.lo + next.view.hi) / 2;
       onZoom({ ...next, view: { lo: middle - minSpan / 2, hi: middle + minSpan / 2 } });
     },
@@ -205,6 +221,7 @@ export function FlameChart(props: FlameChartProps) {
     const frame = findRevealed(tree, reveal.key);
     if (frame === undefined) return;
     jumped.current = reveal.n;
+    onRevealed?.(reveal.n);
     setRevealed(frame.id);
     setFocusId(frame.id);
     setActive(frame.id);
@@ -213,7 +230,27 @@ export function FlameChart(props: FlameChartProps) {
         ?.querySelector<SVGElement>(`[data-frame="${CSS.escape(frame.id)}"]`)
         ?.focus?.({ preventScroll: false }),
     );
-  }, [reveal, tree]);
+  }, [reveal, tree, onRevealed]);
+
+  // A drawn bar holds a match when it, a member of it (a group of thin bars), or anything under it that is not drawn on its own matches.
+  const drawn = useMemo(() => {
+    const ids = new Set<string>();
+    for (const rect of rects) {
+      if (rect.folded === undefined) ids.add(rect.id);
+      else for (const each of rect.folded.ids) ids.add(each);
+    }
+    return ids;
+  }, [rects]);
+  const deepHas = (id: string): boolean =>
+    found.ids.has(id) || (tree.byId.get(id)?.children.some(child => deepHas(child)) ?? false);
+  const holds = (rect: Rect): boolean => {
+    if (found.ids.size === 0) return false;
+    if (rect.folded !== undefined) return rect.folded.ids.some(each => deepHas(each));
+    return (
+      found.ids.has(rect.id) ||
+      (tree.byId.get(rect.id)?.children.some(child => !drawn.has(child) && deepHas(child)) ?? false)
+    );
+  };
 
   const moveFocus = (to: string | undefined): void => {
     if (to === undefined) return;
@@ -232,7 +269,7 @@ export function FlameChart(props: FlameChartProps) {
       return;
     }
     if (event.key === 'Escape' || event.key === 'Backspace') {
-      if (crumbs.length > 0) {
+      if (zoomed) {
         event.preventDefault();
         zoomTo(stepBack(crumbs, view));
       }
@@ -261,7 +298,7 @@ export function FlameChart(props: FlameChartProps) {
     shown === undefined
       ? undefined
       : shown.folded !== undefined
-        ? foldedReadout(tree, shown.folded.ms, shown.folded.ids.length, scope)
+        ? foldedReadout(tree, shown.folded.ms, shown.folded.ids.length, scope, groupIsFloor(tree, shown.folded.ids))
         : (() => {
             const frame = tree.byId.get(shown.id);
             return frame === undefined ? undefined : frameReadout(tree, frame, scope);
@@ -274,12 +311,35 @@ export function FlameChart(props: FlameChartProps) {
 
   // Nothing to draw: the box stays (it is measured once, and a chart drawn later must find its width), and so does the bar, or the filter panel
   // would close under the hand that is ticking a kind back.
+  // The way back: "All" is always there while the view is a part of the whole (also on an empty chart), then the steps that are known.
+  const nav = !zoomed ? null : (
+    <nav aria-label="Zoomed to" className="fy-fl-crumbs" data-flame-crumbs="">
+      <button onClick={() => zoomTo(undefined)} type="button">
+        All
+      </button>
+      {crumbs.map((crumb, index) => (
+        <span className="fy-fl-crumb" key={crumb.id}>
+          <span aria-hidden="true">›</span>
+          <button
+            aria-current={index === crumbs.length - 1 ? 'true' : undefined}
+            onClick={() => zoomTo(crumb.target)}
+            type="button"
+          >
+            {crumb.name}
+          </button>
+        </span>
+      ))}
+    </nav>
+  );
   if (tree.frames.length === 0)
     return (
       <div className="fy-fl" data-flame="" ref={host}>
-        {filters === undefined ? null : <div className="fy-fl-bar">{filters}</div>}
+        <div className="fy-fl-bar">
+          {filters}
+          {nav}
+        </div>
         <p className="tm-cap" data-flame-empty="">
-          {empty}
+          {zoomed ? 'Everything in this part is left out.' : empty}
         </p>
       </div>
     );
@@ -293,26 +353,7 @@ export function FlameChart(props: FlameChartProps) {
     <div className="fy-fl" data-down={down ? '' : undefined} data-flame="" ref={host}>
       <div className="fy-fl-bar">
         {filters}
-        {/* the way back is shown only once there is somewhere to go back from */}
-        {crumbs.length === 0 ? null : (
-          <nav aria-label="Zoomed to" className="fy-fl-crumbs" data-flame-crumbs="">
-            <button onClick={() => zoomTo(undefined)} type="button">
-              All
-            </button>
-            {crumbs.map((crumb, index) => (
-              <span className="fy-fl-crumb" key={crumb.id}>
-                <span aria-hidden="true">›</span>
-                <button
-                  aria-current={index === crumbs.length - 1 ? 'true' : undefined}
-                  onClick={() => zoomTo(crumb.target)}
-                  type="button"
-                >
-                  {crumb.name}
-                </button>
-              </span>
-            ))}
-          </nav>
-        )}
+        {nav}
         <label className="fy-fl-search">
           <span className="fy-fl-sr">Search</span>
           <input
@@ -341,6 +382,7 @@ export function FlameChart(props: FlameChartProps) {
         {down ? 'Left to right' : 'Top to bottom'}: {tree.levels.join(', ')}.
       </p>
       <div className="fy-fl-box">
+        {/* biome-ignore lint/a11y/useSemanticElements: the chart is an <svg>; a fieldset cannot hold one's bars, so the group role names it */}
         <svg
           aria-label={title}
           height={chartH}
@@ -362,8 +404,7 @@ export function FlameChart(props: FlameChartProps) {
             const failed = !folded && frame.failed > 0;
             const along = down ? place.h : place.w;
             // a match inside a group of thin bars lights the group: the bar that holds it is the one drawn
-            const holdsMatch =
-              rect.folded === undefined ? found.ids.has(frame.id) : rect.folded.ids.some(each => found.ids.has(each));
+            const holdsMatch = holds(rect);
             const dim =
               (dimKind !== null && frame.kind !== undefined && frame.kind !== dimKind) ||
               (found.ids.size > 0 && !holdsMatch);
@@ -377,10 +418,17 @@ export function FlameChart(props: FlameChartProps) {
               : labelFor(frame, down ? columnW : place.w, failed);
             const room = down ? place.h >= 14 : place.h >= 14;
             return (
+              // biome-ignore lint/a11y/useSemanticElements: a bar is a <g> inside the chart's <svg>; SVG has no <button>, so it takes the role, a tab stop, and Enter and Space (onKeyDown)
               <g
                 aria-label={
                   folded
-                    ? foldedReadout(tree, rect.folded?.ms ?? 0, rect.folded?.ids.length ?? 0, scope)
+                    ? foldedReadout(
+                        tree,
+                        rect.folded?.ms ?? 0,
+                        rect.folded?.ids.length ?? 0,
+                        scope,
+                        groupIsFloor(tree, rect.folded?.ids ?? []),
+                      )
                     : frameReadout(tree, frame, scope)
                 }
                 className="fy-fl-frame"
@@ -391,7 +439,7 @@ export function FlameChart(props: FlameChartProps) {
                 data-turn={turn ? '' : undefined}
                 data-lit={lit ? '' : undefined}
                 data-revealed={revealed === frame.id ? '' : undefined}
-                key={`${rect.id}${folded ? '+' : ''}`}
+                key={rect.id}
                 onClick={() => {
                   setFocusId(rect.id);
                   setActive(rect.id);
@@ -417,7 +465,7 @@ export function FlameChart(props: FlameChartProps) {
                 {frame.waiting && !folded ? (
                   <rect fill={`url(#${stripe})`} height={place.h} pointerEvents="none" rx={3} width={place.w} />
                 ) : null}
-                {label !== '' && room ? (
+                {label !== '' && room && !folded ? (
                   <text className="fy-fl-label" dominantBaseline="central" x={5} y={Math.min(place.h / 2, 13)}>
                     {label}
                   </text>
@@ -436,6 +484,26 @@ export function FlameChart(props: FlameChartProps) {
               />
             </g>
           ))}
+          {rects.map(rect => {
+            if (rect.folded === undefined) return null;
+            const place = coordinates(rect);
+            const along = down ? place.h : place.w;
+            if (along < 24 || place.h < 14) return null;
+            return (
+              <text
+                aria-hidden="true"
+                className="fy-fl-label"
+                dominantBaseline="central"
+                key={`n-${rect.id}`}
+                pointerEvents="none"
+                tabIndex={-1}
+                x={place.x + 5}
+                y={place.y + Math.min(place.h / 2, 13)}
+              >
+                {`+${String(rect.folded.ids.length)}`}
+              </text>
+            );
+          })}
         </svg>
       </div>
       {kinds.length === 0 ? null : (
@@ -454,6 +522,11 @@ export function FlameChart(props: FlameChartProps) {
       {tree.leftOutMs > 0 ? (
         <p className="tm-cap" data-flame-left-out="">
           {leftOutSentence(tree.leftOutMs, axis.marks.length, axis.unmarked.count)}
+        </p>
+      ) : null}
+      {commandNote ? (
+        <p className="tm-cap" data-flame-chart-note="">
+          Short or unnamed stretches may still hold some of a command that is left out.
         </p>
       ) : null}
       {axis.marks.length === 0 ? null : (
@@ -484,7 +557,10 @@ export function FlameChart(props: FlameChartProps) {
               {top.map(frame => (
                 <tr key={frame.id}>
                   <th scope="row">{pathOf(tree, frame)}</th>
-                  <td>{formatDuration(frame.self)}</td>
+                  <td>
+                    {frame.atLeast === true ? 'at least ' : ''}
+                    {formatDuration(frame.self)}
+                  </td>
                   <td>
                     {frame.atLeast === true ? 'at least ' : ''}
                     {formatDuration(frame.ms)}

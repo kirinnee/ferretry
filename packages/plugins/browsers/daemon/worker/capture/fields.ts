@@ -152,28 +152,23 @@ export class CaptureFields {
             attrs.set(word(attributes[i]).toLowerCase(), word(attributes[i + 1]));
           const key = `${frameId}:${nodeId}`;
           const value = inputs.get(at) ?? '';
-          const text = word(nodes.nodeValue?.[at]);
-          if (text !== '') {
+          /** Kept with its place, and compared with the known values only once every page is read: another page may hold them. */
+          const shows = (text: string): void => {
             const box = layout.get(at);
-            if (box !== undefined) {
-              if (session !== main || document !== snapshot.documents[0]) childTexts.push(text);
-              else {
-                const [x, y, w, h] = box;
-                if (
-                  x === undefined ||
-                  y === undefined ||
-                  w === undefined ||
-                  h === undefined ||
-                  !box.every(Number.isFinite)
-                )
-                  throw new Error('a private text box could not be measured');
-                textBoxes.push({
-                  text,
-                  rect: { x: x - (document.scrollOffsetX ?? 0), y: y - (document.scrollOffsetY ?? 0), w, h },
-                });
-              }
+            if (text === '' || box === undefined) return;
+            if (session !== main || document !== snapshot.documents[0]) {
+              childTexts.push(text);
+              return;
             }
-          }
+            const [x, y, w, h] = box;
+            if (x === undefined || y === undefined || w === undefined || h === undefined || !box.every(Number.isFinite))
+              throw new Error('a private text box could not be measured');
+            textBoxes.push({
+              text,
+              rect: { x: x - (document.scrollOffsetX ?? 0), y: y - (document.scrollOffsetY ?? 0), w, h },
+            });
+          };
+          shows(word(nodes.nodeValue?.[at]));
           const native =
             this.nativeNodes.has(key) ||
             attrs.get('type')?.toLowerCase() === 'password' ||
@@ -181,7 +176,11 @@ export class CaptureFields {
               .toLowerCase()
               .split(/\s+/u)
               .some(hint => HINTS.has(hint));
-          if (!native && !this.nodes.has(key) && !(value !== '' && this.contextValues.text(value) !== value)) continue;
+          if (!native && !this.nodes.has(key) && !(value !== '' && this.contextValues.text(value) !== value)) {
+            // An ordinary field so far. The value it shows may be one a page still being read turns out to hold.
+            shows(value);
+            continue;
+          }
           this.nodes.add(key);
           if (native) {
             this.nativeNodes.add(key);

@@ -20,19 +20,25 @@ startClosed();
 const TIME = 'GET /v1/ferrets/:ferretId/time';
 const PACK = 'GET /v1/ferrets/:ferretId/time/pack';
 
+// Both prototypes: a file that ran before this one may have left its own on HTMLElement, which would hide the one on Element.
 let realRect: typeof Element.prototype.getBoundingClientRect;
+let realHtmlRect: typeof HTMLElement.prototype.getBoundingClientRect;
 const widthOf = (px: number): void => {
-  Element.prototype.getBoundingClientRect = function () {
+  const fake = function () {
     return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
   };
+  Element.prototype.getBoundingClientRect = fake;
+  HTMLElement.prototype.getBoundingClientRect = fake;
 };
 beforeEach(() => {
   realRect = Element.prototype.getBoundingClientRect;
+  realHtmlRect = HTMLElement.prototype.getBoundingClientRect;
   timeHow.write('added');
   packHow.write('added');
 });
 afterEach(() => {
   Element.prototype.getBoundingClientRect = realRect;
+  HTMLElement.prototype.getBoundingClientRect = realHtmlRect;
 });
 
 const answerOf = (base: ReturnType<typeof timeAnalysis>, call: { query?: Record<string, string> }) => {
@@ -100,19 +106,19 @@ describe('the flame chart on its page: its box', () => {
   });
 });
 
-describe('the flame chart on its page: what is a floor and what is exact', () => {
-  const withOther = () => {
-    const base = timeAnalysis();
-    // the daemon poured a lot of short build commands into "other" (the kind has an other cell), nothing of CI
-    return {
-      ...base,
-      breakdown: [
-        ...(base.breakdown ?? []),
-        { kind: 'build' as const, waiting: false, other: true as const, ms: 20 * 60_000, count: 90 },
-      ],
-    };
+const withOther = () => {
+  const base = timeAnalysis();
+  // the daemon poured a lot of short build commands into "other" (the kind has an other cell), nothing of CI
+  return {
+    ...base,
+    breakdown: [
+      ...(base.breakdown ?? []),
+      { kind: 'build' as const, waiting: false, other: true as const, ms: 20 * 60_000, count: 90 },
+    ],
   };
+};
 
+describe('the flame chart on its page: what is a floor and what is exact', () => {
   it('says "at least" on a name whose kind has an "other" cell, and only on that', async () => {
     const { view, container } = await open(withOther);
     const tests = frames(container, /^Tests/);
@@ -395,4 +401,360 @@ describe('the flame chart on its page: what the reader is told', () => {
     for (let at = 1; at < fills.length; at += 1) expect(fills[at]).not.toBe(fills[at - 1]);
     await view.unmount();
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- the second look
+
+const keyOn = async (node: Element, key: string): Promise<void> => {
+  await interact(() => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  await clock.wait(600);
+};
+const row = (tool: string, ms: number, extra: Record<string, unknown> = {}) => ({
+  kind: 'command' as const,
+  waiting: false,
+  tool,
+  ms,
+  count: 1,
+  ...extra,
+});
+const stateOf = (container: HTMLElement) => ({
+  axis: axisOf(container),
+  crumbs: crumbsOf(container),
+  bars: container.querySelectorAll('[data-frame]').length,
+  empty: container.querySelector('[data-flame-empty]')?.textContent,
+});
+let tick = 0;
+const live = (base: ReturnType<typeof timeAnalysis>) => {
+  tick += 1;
+  return { ...base, live: true, computedAt: new Date(Date.parse(base.computedAt) + tick * 1000).toISOString() };
+};
+
+describe('the flame chart on its page, second look: a way back is always there', () => {
+  it('after a jump from any of the longest waits, All is there and Escape goes one step back', async () => {
+    for (const at of [0, 1, 2]) {
+      const { view, container } = await open(() => timeAnalysis());
+      const wait = [...container.querySelectorAll('[data-time-waits] button')][at] as HTMLElement;
+      await tap(wait);
+      expect(crumbsOf(container)[0]).toBe('All');
+      const lit = container.querySelector('[data-revealed]') ?? (container.querySelector('[data-frame]') as Element);
+      await keyOn(lit, 'Escape');
+      // one step back: still a way back, or all of it, never nothing at all
+      const after = stateOf(container);
+      expect(after.bars > 0 || (after.empty ?? '') !== '').toBe(true);
+      expect(after.crumbs.length === 0 || after.crumbs[0] === 'All').toBe(true);
+      await view.unmount();
+    }
+  });
+
+  it('in order, ticking off the kind you are zoomed to keeps All, and says only this part is left out', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    await tap(callOf(container, /^gh/));
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-kind="ci"]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-empty]')?.textContent).toBe('Everything in this part is left out.');
+    const all = [...container.querySelectorAll<HTMLElement>('[data-flame-crumbs] button')].find(
+      button => button.textContent === 'All',
+    );
+    expect(all).toBeDefined();
+    await interact(() => all?.click());
+    await clock.wait(600);
+    expect(container.querySelector('[data-flame-empty]')).toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page, second look: a call in the middle of a run', () => {
+  const run = () => {
+    const base = timeAnalysis();
+    const main: Record<string, unknown>[] = [];
+    let at = 0;
+    const add = (kind: string, minutes: number, extra: Record<string, unknown> = {}) => {
+      main.push({ kind, waiting: false, from: at, to: at + minutes * 60_000, turn: 1, ...extra });
+      at += minutes * 60_000;
+    };
+    add('model', 10);
+    add('build', 10, { tool: 'Bash', target: 'bun', command: 'test' });
+    add('build', 10, { tool: 'Bash', target: 'tsc', command: 'typecheck' });
+    add('build', 10, { tool: 'Bash', target: 'bun', command: 'build' });
+    add('model', 10);
+    return { ...base, main, wallMs: at, window: { from: 0, to: at }, beside: [], longestWaits: [] } as never;
+  };
+
+  it('keeps the focus, the words, and tells the run by its whole time, not the part in view', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => run() as ReturnType<typeof timeAnalysis>);
+    const second = [...container.querySelectorAll<HTMLElement>('[data-frame*="/s:"]')][1] as HTMLElement;
+    const name = second.getAttribute('aria-label')?.split(' · ')[0] as string;
+    await interact(() => second.focus());
+    await keyOn(second, 'Enter');
+    expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+    expect(container.querySelector('[data-flame-readout]')?.textContent).toContain(name);
+    const kind = [...container.querySelectorAll<HTMLElement>('[data-frame*="/k:build"]')].find(
+      node => !node.getAttribute('data-frame')?.includes('/s:'),
+    );
+    expect(kind?.getAttribute('aria-label')).toMatch(/in view/);
+    expect(kind?.getAttribute('aria-label')).not.toMatch(/total 10 min/);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page, second look: a group of thin bars that change order', () => {
+  const crowded = (first: () => number) => () => {
+    const base = timeAnalysis();
+    return live({
+      ...base,
+      breakdown: [...(base.breakdown ?? []), row('AAA', first()), row('BBB', 2_400), row('CCC', 2_300)],
+    });
+  };
+
+  it('a refresh that swaps two of its bars leaves the zoom on the same bars, never a blank', async () => {
+    let first = 2_600;
+    const client = fakeClient({ [TIME]: (call: never) => answerOf(crowded(() => first)(), call) });
+    const view = await mount(<TimePanel client={client} pollMs={2000} subject={FERRET} />);
+    const container = view.container;
+    await clock.wait(50);
+    await openAllSections(container);
+    await clock.wait(50);
+    await tap(container.querySelector('[data-folded]:not([data-turn])') as HTMLElement);
+    const before = stateOf(container);
+    expect(before.bars).toBeGreaterThan(0);
+    first = 2_100;
+    await clock.wait(5_000);
+    const after = stateOf(container);
+    expect(after.bars).toBeGreaterThan(0);
+    expect(frames(container, /^AAA/).length + frames(container, /^BBB/).length).toBeGreaterThan(0);
+    await view.unmount();
+  });
+
+  it('when the first bar of the group grows past the others, the zoom goes to the parent, not to bars nobody tapped', async () => {
+    let first = 2_600;
+    const client = fakeClient({ [TIME]: (call: never) => answerOf(crowded(() => first)(), call) });
+    const view = await mount(<TimePanel client={client} pollMs={2000} subject={FERRET} />);
+    const container = view.container;
+    await clock.wait(50);
+    await openAllSections(container);
+    await clock.wait(50);
+    await tap(container.querySelector('[data-folded]:not([data-turn])') as HTMLElement);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(true);
+    first = 600_000;
+    await clock.wait(5_000);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(false);
+    expect(container.querySelectorAll('[data-frame]').length).toBeGreaterThan(0);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page, second look: at least', () => {
+  const rows = [
+    {
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'test' as const,
+      target: 'bun',
+      ms: 600_000,
+      count: 4,
+    },
+    { kind: 'build' as const, waiting: false, other: true as const, ms: 1_200_000, count: 90 },
+    {
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'typecheck' as const,
+      target: 'tsc',
+      ms: 1_000,
+      count: 1,
+    },
+    {
+      kind: 'build' as const,
+      waiting: false,
+      tool: 'Bash',
+      command: 'lint' as const,
+      target: 'biome',
+      ms: 900,
+      count: 1,
+    },
+    { kind: 'model' as const, waiting: false, ms: 60_000, count: 9 },
+  ];
+
+  it('the table says at least on Own as well as on Total', async () => {
+    const { view, container } = await open(() => ({ ...timeAnalysis(), breakdown: rows }));
+    const details = container.querySelector('details') as HTMLDetailsElement;
+    await interact(() => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    const bun = [...container.querySelectorAll('[data-flame-table] tbody tr')].find(each =>
+      /bun/.test(each.querySelector('th')?.textContent ?? ''),
+    ) as Element;
+    const cells = [...bun.querySelectorAll('td')].map(cell => cell.textContent ?? '');
+    expect(cells[0]).toMatch(/^at least/);
+    expect(cells[1]).toMatch(/^at least/);
+    await view.unmount();
+  });
+
+  it('a group of thin bars that holds a floor says at least', async () => {
+    const { view, container } = await open(() => ({ ...timeAnalysis(), breakdown: rows }));
+    const groups = [...container.querySelectorAll<HTMLElement>('[data-folded]:not([data-turn])')];
+    const mine = groups.filter(group => /short bars together/.test(group.getAttribute('aria-label') ?? ''));
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.some(group => /at least/.test(group.getAttribute('aria-label') ?? ''))).toBe(true);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page, second look: smaller things', () => {
+  const typeInto = async (container: HTMLElement, value: string): Promise<void> => {
+    const input = container.querySelector('input[type="search"]') as HTMLInputElement;
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  it('a search lights the drawn bar that holds the match, also when the match is in a thin bar under it', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    await typeInto(container, 'bun');
+    const lit = container.querySelectorAll('[data-frame][data-lit]').length;
+    const dim = container.querySelectorAll('[data-frame][data-dim]').length;
+    expect(lit).toBeGreaterThan(0);
+    expect(dim).toBeGreaterThan(0);
+    await view.unmount();
+  });
+
+  it('Enter on a "+N" keeps the focus on a bar', async () => {
+    const { view, container } = await open(() => {
+      const base = timeAnalysis();
+      return {
+        ...base,
+        breakdown: [...(base.breakdown ?? []), row('AAA', 2_600), row('BBB', 2_400), row('CCC', 2_300)],
+      };
+    });
+    const group = container.querySelector('[data-folded]:not([data-turn])') as HTMLElement;
+    await interact(() => group.focus());
+    await keyOn(group, 'Enter');
+    expect(document.activeElement?.hasAttribute('data-frame')).toBe(true);
+    await view.unmount();
+  });
+
+  it('a very short bar at the start does not ask the daemon for a window from before the ferret began', async () => {
+    timeHow.write('order');
+    const asked: number[] = [];
+    const base = timeAnalysis();
+    const main = [
+      { kind: 'command', waiting: false, from: 0, to: 200, turn: 1, tool: 'Read', target: 'a.ts' },
+      { kind: 'model', waiting: false, from: 200, to: 20_000, turn: 1 },
+    ];
+    const client = fakeClient({
+      [TIME]: (call: { query?: Record<string, string> }) => {
+        if (call.query?.from !== undefined) asked.push(Number(call.query.from));
+        return { ...base, main, wallMs: 20_000, window: { from: 0, to: 20_000 }, beside: [], longestWaits: [] };
+      },
+    });
+    const view = await mount(<TimePanel client={client} subject={FERRET} />);
+    await clock.wait(50);
+    await openAllSections(view.container);
+    await clock.wait(50);
+    await tap(view.container.querySelector('[data-frame*="/s:"]') as HTMLElement);
+    expect(asked.every(from => from >= 0)).toBe(true);
+    await view.unmount();
+  });
+
+  it('says under the chart, not only in the filter panel, that short stretches may still hold a command left out', async () => {
+    const { view, container } = await open(withOther);
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-command="test"]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-chart-note]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('a jump shows In order for this visit only: the next visit starts as the reader left it', async () => {
+    const first = await open(() => timeAnalysis());
+    await tap(first.container.querySelector('[data-time-waits] button') as HTMLElement);
+    expect(first.container.querySelector('[data-segment="order"]')?.getAttribute('aria-checked')).toBe('true');
+    await first.view.unmount();
+    const second = await open(() => timeAnalysis());
+    expect(second.container.querySelector('[data-segment="added"]')?.getAttribute('aria-checked')).toBe('true');
+    await second.view.unmount();
+  });
+
+  it('a jump to a wait whose command is ticked off says so and takes no focus, now or later', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-command="ci"]') as HTMLElement).click());
+    const wait = [...container.querySelectorAll<HTMLElement>('[data-time-waits] button')].find(button =>
+      /CI/.test(button.textContent ?? ''),
+    );
+    if (wait === undefined) {
+      // the page already hides a wait whose kind is left out: nothing to say, nothing to jump to
+      await view.unmount();
+      return;
+    }
+    await tap(wait);
+    expect(container.querySelector('[data-time-jump-left-out]')?.textContent).toBe(
+      'This one is left out by the filter.',
+    );
+    expect(container.querySelector('[data-revealed]')).toBeNull();
+    await view.unmount();
+  });
+});
+
+// Every way INTO a zoom, then a refresh, the filter off, another style: "All" is there, Escape works, the focus is on a bar or where it was,
+// and the chart is never blank without a sentence.
+describe('the flame chart on its page, second look: every way into a zoom', () => {
+  const ways: Record<string, (container: HTMLElement) => Promise<void>> = {
+    'a tap on a bar': async container => {
+      await tap(container.querySelector('[data-frame]:not([data-folded]):not([data-turn])') as HTMLElement);
+    },
+    'the Enter key on a bar': async container => {
+      const bar = container.querySelector('[data-frame]:not([data-folded]):not([data-turn])') as HTMLElement;
+      await interact(() => bar.focus());
+      await keyOn(bar, 'Enter');
+    },
+    'a tap on a +N': async container => {
+      const group = container.querySelector('[data-folded]:not([data-turn])') as HTMLElement | null;
+      if (group !== null) await tap(group);
+    },
+    'a jump from Longest waits': async container => {
+      await tap(container.querySelector('[data-time-waits] button') as HTMLElement);
+    },
+  };
+  const makeBase = () => {
+    const base = timeAnalysis();
+    return { ...base, breakdown: [...(base.breakdown ?? []), row('AAA', 2_600), row('BBB', 2_400), row('CCC', 2_300)] };
+  };
+  const aftermath: Record<string, (container: HTMLElement) => Promise<void>> = {
+    'nothing more': async () => undefined,
+    'a refresh': async () => {
+      await clock.wait(5_000);
+    },
+    'the filter turned on a kind': async container => {
+      await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+      const kind = container.querySelector('[data-flame-kind]') as HTMLElement | null;
+      if (kind !== null) await interact(() => kind.click());
+    },
+  };
+  for (const [wayName, way] of Object.entries(ways)) {
+    for (const [afterName, after] of Object.entries(aftermath)) {
+      it(`${wayName}, then ${afterName}: a way back is there, Escape works and the chart is never blank without a sentence`, async () => {
+        const { view, container } = await open(() => live(makeBase()));
+        await way(container);
+        await after(container);
+        const state = stateOf(container);
+        const zoomedNow = container.querySelector('[data-flame-axis]')?.textContent?.startsWith('Zoomed in') === true;
+        if (zoomedNow) expect(crumbsOf(container)[0]).toBe('All');
+        expect(state.bars > 0 || (state.empty ?? '') !== '').toBe(true);
+        const bar = container.querySelector('[data-frame]');
+        if (bar !== null && zoomedNow) {
+          await keyOn(bar, 'Escape');
+          const next = stateOf(container);
+          expect(next.bars > 0 || (next.empty ?? '') !== '').toBe(true);
+        }
+        await view.unmount();
+      });
+    }
+  }
 });

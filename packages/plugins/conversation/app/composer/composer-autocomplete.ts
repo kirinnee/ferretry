@@ -68,6 +68,7 @@ export type ComposerAutocompleteKind =
   | 'directory'
   | 'task'
   | 'attention'
+  | 'project'
   | 'surface';
 
 export interface ComposerReferenceTierLegendItem {
@@ -98,6 +99,14 @@ export const COMPOSER_REFERENCE_TIERS: readonly ComposerReferenceTierLegendItem[
   { tier: 2, trigger: '@@', label: 'Agents', direct: ':' },
   { tier: 3, trigger: '@@@', label: 'Asks', direct: ASK_REFERENCE_SIGIL },
   { tier: 4, trigger: '@@@@', label: 'Tasks', direct: '&' },
+];
+
+/**
+ * The marks that have NO rung on the `@` ladder, taught beside it: `+` opens a project menu in every "Open suggestions with" mode.
+ * Kept apart from {@link COMPOSER_REFERENCE_TIERS} on purpose: a tier is reached by repeating `@`, and there is no fifth.
+ */
+export const COMPOSER_DIRECT_ONLY_MARKS: readonly { readonly trigger: string; readonly label: string }[] = [
+  { trigger: '+', label: 'Projects' },
 ];
 
 /** The reader's choice of keys (`SuggestionKeys`, owned by `lib/controls.ts`), as the switches the providers answer from. */
@@ -166,7 +175,8 @@ export function composerSuggestionsAllow(
   if (match.trigger === '@')
     return suggestions.mentionSuggestions && ((match.referenceTier ?? 1) <= 1 || suggestions.ladderSuggestions);
   if (match.trigger === '$') return suggestions.skillSuggestions;
-  if (match.trigger === '/' || match.trigger === '%') return true;
+  // `+` has no `@` rung, so a mode that offers only the ladder would leave nobody a way to find a project: it opens in EVERY mode.
+  if (match.trigger === '/' || match.trigger === '%' || match.trigger === '+') return true;
   return suggestions.directReferenceSuggestions;
 }
 

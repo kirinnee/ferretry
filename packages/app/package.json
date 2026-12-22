@@ -20,7 +20,6 @@
     "./references/grammar": "./src/references/grammar.ts",
     "./testing/browser": "./tests/support/browser/index.ts",
     "./testing/settings-shell": "./tests/support/browser/settings-shell.tsx",
-    "./testing/theme-colours": "./tests/support/theme-colours.ts",
     "./pair-client": "./src/connect/pair-client.ts"
   },
   "scripts": {
