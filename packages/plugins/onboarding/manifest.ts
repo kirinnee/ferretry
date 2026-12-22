@@ -179,7 +179,8 @@ export default definePlugin({
     { id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools', stepHost: true },
     { id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in', stepHost: true },
     { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true, asked: false },
-    { id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', stepHost: true, asked: false },
+    // A real question a person answers (no "Skip for now": the setup flow leaves it out), asked after sign-in.
+    { id: 'permissions', title: 'How much may ferrets do alone?', order: 6, group: 'This machine', stepHost: true },
     // Only SHOWS what is missing, so a finished setup is never reopened by it (`informational`).
     {
       id: 'host-tools',

@@ -26,6 +26,8 @@ const ConfigFileViewSchema = z.looseObject({
   exists: z.boolean(),
   text: z.string(),
   etag: NonEmpty,
+  /** `pending`: an edit waits for the owner (the text is then the waiting one); `invalid`: the file does not check; `ok`. */
+  state: z.string().optional(),
   issues: z.array(ConfigIssueSchema).optional(),
 });
 export type ConfigFileView = z.infer<typeof ConfigFileViewSchema>;
@@ -36,32 +38,13 @@ const ConfigPendingSchema = z.looseObject({
   etag: NonEmpty,
   changes: z.array(NonEmpty).min(1),
 });
-export type ConfigPending = z.infer<typeof ConfigPendingSchema>;
-
-/** What a write did: `applied` (in effect now), or `pending` (written, held for the owner's confirmation). */
-const ConfigFilePutResultSchema = z.looseObject({
-  path: NonEmpty,
-  etag: NonEmpty,
-  outcome: z.enum(['applied', 'pending']),
-  pending: ConfigPendingSchema.optional(),
-});
-export type ConfigFilePutResult = z.infer<typeof ConfigFilePutResultSchema>;
+type ConfigPending = z.infer<typeof ConfigPendingSchema>;
 
 const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 
 /** One file as it is on disk. */
 export async function readConfigFile(client: UsageClient, path: string): Promise<ConfigFileView> {
   return ConfigFileViewSchema.parse(await client.call('GET /v1/config/file', { query: { path } }));
-}
-
-/** Write one file against the digest it was edited from; refused unless it checks. */
-export async function writeConfigFile(
-  client: UsageClient,
-  path: string,
-  text: string,
-  etag: string,
-): Promise<ConfigFilePutResult> {
-  return ConfigFilePutResultSchema.parse(await client.call('PUT /v1/config/file', { body: { path, text, etag } }));
 }
 
 /** What a confirm says when the edit it named is no longer the one waiting. */

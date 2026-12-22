@@ -340,6 +340,31 @@ export function progressOf(
 
 /** The default with real authority (autonomous permissions) settles first, and is the closing summary's first row. */
 const AUTHORITY_FIRST = 'onboarding.permissions';
+
+/**
+ * Pages a person must answer: the frame draws no "Skip for now" on them (Back stays). The question decides how much a ferret may do
+ * alone, so "later" would be a silent answer; the page itself makes sure nobody is stuck (it turns Next on when no file can be read
+ * or written, and after a save held for the owner). Onboarding's own flow decides this, so no contract changes.
+ */
+const NO_SKIP: ReadonlySet<string> = new Set([AUTHORITY_FIRST]);
+export const canSkip = (key: string): boolean => !NO_SKIP.has(key);
+/** A step whose record is always its LAST answer: later replaces done, done replaces later (what is in effect decides, not the first answer). */
+const lastAnswerWins = (key: string): boolean => key === AUTHORITY_FIRST;
+/** A done whose answer the page no longer holds (a pick did not take, a tool was added): Back records later, so the record follows the machine. */
+export const doneNoLongerHeld = (key: string, how: string | undefined, held: unknown): boolean =>
+  lastAnswerWins(key) && how === 'done' && held === undefined;
+/** A page's memory after it remembers a patch: a new pick of which AI tools are in use drops the permission answer (it was about other tools). */
+export const mergedMemory = <M extends Readonly<Record<string, string | number | boolean | undefined>>>(
+  before: M,
+  patch: M,
+): M => ({
+  ...before,
+  ...patch,
+  ...(patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn ? { permissionAnswer: undefined } : {}),
+});
+/** Whether an answer may be written over the one before it: a repeat never, a later one by a final one, a final one only where the last answer wins. */
+export const mayRecord = (key: string, before: string | undefined, how: string): boolean =>
+  before !== how && (before === undefined || before === 'later' || lastAnswerWins(key));
 export const byAuthority = (a: FlowStep, b: FlowStep): number =>
   Number(b.key === AUTHORITY_FIRST) - Number(a.key === AUTHORITY_FIRST);
 

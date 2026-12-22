@@ -1461,7 +1461,7 @@ describe('the secret routes: copying accounts (W4-4b)', () => {
       should(demand.act).equal('import-accounts');
       should(demand.subject).match(IMPORT_SUBJECT);
       should(demand.summary).containEql('1 account');
-      should(demand.summary).containEql('with 2FA seeds');
+      should(demand.summary).containEql('with 2FA codes');
       should(asked).deepEqual([['import-accounts', demand.subject]]);
       // A refused passkey leaves the import usable until it expires.
       const later = await file(target, governed(act => act === 'import-accounts')({ bundle }, offer.importId));
@@ -1615,7 +1615,7 @@ describe('the secret routes: copying accounts is the owner’s act (copy-account
     should(demand.subject).match(SUBJECT);
     should(demand.summary).containEql(offer.daemonId);
     should(demand.summary).containEql('1 account');
-    should(demand.summary).containEql('with 2FA seeds');
+    should(demand.summary).containEql('with 2FA codes');
     should(asked).deepEqual([['copy-accounts', demand.subject]]);
     should(source.seals()).equal(0);
   });

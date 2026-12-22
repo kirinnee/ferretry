@@ -394,7 +394,23 @@ describe('identity signer: secret-import offers (Vault)', () => {
     expect((await signerFor('vault', signer).signSecretOffer(request)).signature).toBe(signed.signature);
     await expect(signer.signSecretOffer({ ...request, importId: '' })).rejects.toThrow(TypeError);
     await expect(signer.signSecretOffer({ ...request, sourceDaemonId: '' })).rejects.toThrow(TypeError);
-    await expect(signer.signSecretOffer({ ...request, names: [] })).rejects.toThrow(TypeError);
+    // A name that is empty or not a string is still refused; an EMPTY LIST is not (a copy of accounts alone names no secret).
+    await expect(signer.signSecretOffer({ ...request, names: [''] })).rejects.toThrow(TypeError);
+    await expect(signer.signSecretOffer({ ...request, names: [7 as unknown as string] })).rejects.toThrow(TypeError);
+  });
+
+  it('an offer for NO names is signed, and that signature is no other selection’s: one name added does not verify', async () => {
+    const identity = await newDaemonIdentity();
+    const none = { ...request, names: [] as string[] };
+    const signed = await createIdentitySigner(identity).signSecretOffer(none);
+    const offer = { ...none, ...signed };
+    expect(await verifySecretOfferSignature(relayCrypto, offer)).toBe(true);
+    // The count is signed with each name, so "0 names" is a definite statement and cannot become another selection.
+    for (const moved of [{ names: ['OPENAI_API_KEY'] }, { names: [''] }, { names: ['OPENAI_API_KEY', 'STRIPE_KEY'] }])
+      expect(await verifySecretOfferSignature(relayCrypto, { ...offer, ...moved })).toBe(false);
+    // The reverse: an offer that named one secret never verifies as the empty selection.
+    const one = await createIdentitySigner(identity).signSecretOffer({ ...request, names: ['OPENAI_API_KEY'] });
+    expect(await verifySecretOfferSignature(relayCrypto, { ...request, ...one, names: [] })).toBe(false);
   });
 });
 

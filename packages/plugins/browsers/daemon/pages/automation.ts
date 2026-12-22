@@ -43,6 +43,8 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
   readonly unexpectedExit: Promise<number>;
   /** Synchronous notification when Chrome closes a page, independent of any request or snapshot. */
   onPageClosed?(listener: (pageId: string) => void): void;
+  /** Synchronous notification that a page's title, address or icon may have moved; it carries none of them. */
+  onPageChanged?(listener: (pageId: string) => void): void;
   /** Where this browser sends its traffic, when the owner chose a proxy: the address, never a credential. */
   readonly proxy?: BrowserProxyStatus;
   navigate(pageId: string, url: string): Promise<BrowserPageActed>;

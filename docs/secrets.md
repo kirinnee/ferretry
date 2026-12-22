@@ -2398,7 +2398,7 @@ not proved** (the bundle is not signed by the source's identity).
   id it names, its expiry, that it is not this machine and that it was opened for this machine and these names) and from the exact
   request the daemon then seals. A proof for another list, for "no seeds", for another machine or for another offer pays for nothing
   else; one proof, one use. The prompt names the target (its daemon id, in full, to compare with the fingerprint that machine
-  shows), the number of accounts and secrets, and "with 2FA seeds" or "without 2FA seeds". It never shows a value, and it never shows
+  shows), the number of accounts and secrets, and "with 2FA codes" or "without 2FA codes". It never shows a value, and it never shows
   a name the caller supplied.
 - **Who may ask.** Only a **governed paired device** holding **both `secrets.configure` and `fleet.configure`**, checked as a reveal
   or an export is. The host's admin token over loopback (which every ferret holds) is refused, a device short of either grant is refused,

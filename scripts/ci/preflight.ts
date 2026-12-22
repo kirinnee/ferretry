@@ -16,14 +16,14 @@
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
  * It copies no rule: the checks, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
- * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers,
+ * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the strict guarantee proof from test results, the whole-repo ledgers,
  * SIT, the browser tier. A changed or deleted TEST runs its owner group (a red one is a gap) but the ledger of its package's source files is not judged for it (a note says so).
  *
  * Which groups: a file reaches 100% in ONE group, so the groups run are the owners (config/test-groups.json, the CI owner rule) of every
  * test of that tier that lives in the file's package or imports it by name. A file only a test in another package reaches is the one gap
  * this heuristic can miss, and the report names the groups it ran so the author can add the group.
  */
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
 export type Kind = 'adapter' | 'lib';
@@ -37,6 +37,8 @@ export interface Pick {
 
 export interface Plan {
   readonly checks: boolean;
+  /** Any non-doc file changed or deleted: the test-tiers gate (groups, seconds, segment budget, browser-test cap, slow files) is judged. */
+  readonly tiers: boolean;
   readonly manifests: readonly string[];
   readonly picks: readonly Pick[];
   readonly extraUnit: ReadonlyMap<string, readonly string[]>;
@@ -143,6 +145,14 @@ export const plan = (
     /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
   );
   const isDoc = (f: string): boolean => f.startsWith('docs/') || f.endsWith('.md');
+  // The tiers gate scans EVERY file under packages/ and scripts/ (a README there is read for a probe-port helper or a real-time escape), so only docs/ and a
+  // root *.md are exempt from it; any other change runs it (a minute, static).
+  const tiers = touched.some(f => !(f.startsWith('docs/') || /^[^/]+\.md$/u.test(f)));
+  // Files the gate judges COMPLETELY (a table or budget it checks end to end): not "not judged". test-groups.json (the ledger's one-group rule),
+  // test-quarantine.json and ci.yaml (action pins, job ceilings) have other gates the gate does not run, so they stay named.
+  const tiersRead = (f: string): boolean =>
+    tiers &&
+    /^config\/(test-seconds\.tsv|ci-budget\.json|browser-tests\.tsv|slow-files\.txt|full-tests\.txt)$/u.test(f);
   const pickedFiles = new Set(picks.map(pick => pick.file));
   const testGroups = new Map<Tier, Map<string, string[]>>();
   const addGroup = (tier: Tier, owner: string, why: string): void => {
@@ -167,13 +177,14 @@ export const plan = (
   const scriptTests: string[] = [];
   const unjudged: string[] = [];
   for (const file of changed) {
-    if (file.startsWith('packages/') || isDoc(file)) continue;
+    if (file.startsWith('packages/') || isDoc(file) || tiersRead(file)) continue;
     const sibling = file.replace(/\.[^./]+$/u, '.test.ts');
     if (file.startsWith('scripts/') && /\.test\.tsx?$/u.test(file)) scriptTests.push(file);
     else if (file.startsWith('scripts/') && finder.exists(sibling)) scriptTests.push(sibling);
     else unjudged.push(file);
   }
-  for (const file of deleted) if (!file.startsWith('packages/') && !isDoc(file)) unjudged.push(`${file} (deleted)`);
+  for (const file of deleted)
+    if (!file.startsWith('packages/') && !isDoc(file) && !tiersRead(file)) unjudged.push(`${file} (deleted)`);
   // A changed test runs in its owner group (a red changed test fails there); a deleted one runs its group too (the rest of it must still pass).
   // What those tests covered is the ledger of the package's lib/adapters files: not judged here, and it says so.
   const notes: string[] = [];
@@ -194,6 +205,7 @@ export const plan = (
   }
   return {
     checks,
+    tiers,
     manifests,
     picks,
     extraUnit,
@@ -217,7 +229,10 @@ export const groupsOf = (p: Plan, tier: Tier): string[] => {
 };
 
 export const render = (p: Plan): string => {
-  const lines = [`5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`];
+  const lines = [
+    `5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`,
+    `test tiers gate (scripts/validate/test-tiers.sh): ${p.tiers ? 'yes' : 'no (docs only, or nothing changed)'}`,
+  ];
   for (const pick of p.picks)
     lines.push(`${pick.tier} ledger: ${pick.file} <- groups ${[...pick.groups.keys()].join(', ') || '(none)'}`);
   if (p.visualGroups.size > 0)
@@ -314,7 +329,7 @@ const gitFinder = (): Finder => {
 };
 
 const NOT_JUDGED =
-  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the 30 s slow-files gate, the whole-repo ledgers, SIT, the browser tier.";
+  "Not judged here: Static's tsc/knip (quick.sh --static), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
@@ -340,6 +355,9 @@ const main = async (): Promise<number> => {
   if (process.argv.includes('--plan')) return 0;
 
   mkdirSync('coverage/preflight', { recursive: true });
+  mkdirSync('coverage/scripts/preflight', { recursive: true });
+  mkdirSync('coverage/scripts/preflight-gen', { recursive: true });
+  const startedAt = Date.now() - 1000;
   const gaps = [...p.gaps];
   if (p.checks) {
     console.log('▶️  5.0 checks');
@@ -349,14 +367,36 @@ const main = async (): Promise<number> => {
         `5.0 checks failed (scripts/validate/rebuild-checks.sh; route-security, manifests, guarantees...):\n${tail(r.text, 20)}`,
       );
   }
+  if (p.tiers) {
+    console.log('▶️  test tiers gate');
+    // Through the pre-commit hook GitHub runs (a-test-tiers), which has ONLY the validator runtime on its PATH: a tool the devshell has and the hook does not
+    // (curl, diff, node, tar...) is red there and would be green when the script is run bare. The hook config is generated by the devshell.
+    const r = sh(
+      ['pre-commit', 'run', 'a-test-tiers', '--all-files'],
+      { SKIP: '' },
+      'coverage/preflight/test-tiers.log',
+    );
+    if (!r.ok)
+      gaps.push(
+        `test tiers gate failed (scripts/validate/test-tiers.sh: tiers, test-groups, test-seconds, segment budget, browser-test cap, slow files):\n${tail(r.text, 20)}`,
+      );
+  }
   if (p.manifests.length > 0) {
     console.log('▶️  scripts/gen tests (a manifest changed)');
-    const r = sh(['bun', 'test', 'scripts/gen'], {}, 'coverage/preflight/gen-tests.log');
+    const r = sh(
+      ['bun', 'test', 'scripts/gen', '--reporter=junit', '--reporter-outfile=coverage/scripts/preflight-gen/junit.xml'],
+      {},
+      'coverage/preflight/gen-tests.log',
+    );
     if (!r.ok) gaps.push(`scripts/gen tests failed (a manifest changed):\n${tail(r.text)}`);
   }
   if (p.scriptTests.length > 0) {
     console.log(`▶️  repository tooling tests: ${p.scriptTests.join(', ')}`);
-    const r = sh(['bun', 'test', ...p.scriptTests], {}, 'coverage/preflight/scripts-tests.log');
+    const r = sh(
+      ['bun', 'test', ...p.scriptTests, '--reporter=junit', '--reporter-outfile=coverage/scripts/preflight/junit.xml'],
+      {},
+      'coverage/preflight/scripts-tests.log',
+    );
     if (!r.ok) gaps.push(`repository tooling tests failed:\n${trouble(r.text)}`);
   }
   const raw = process.env.FY_PREFLIGHT_PARALLEL ?? '3';
@@ -418,8 +458,25 @@ const main = async (): Promise<number> => {
     else console.log(tail(r.text, 1));
   }
 
+  // THE 30-SECOND FILE GATE on this run's own reports (quick.sh and integration.sh run it the same way): test-tiers.sh only checks the committed table, so
+  // a file the table never measured, or a stale row, is caught here on the groups that just ran.
+  const reports = ['coverage/unit', 'coverage/int', 'coverage/scripts']
+    .filter(existsSync)
+    .flatMap(dir => [...new Bun.Glob('**/junit.xml').scanSync({ cwd: dir, absolute: false })].map(f => `${dir}/${f}`))
+    .filter(f => statSync(f).mtimeMs >= startedAt)
+    .sort();
+  if (reports.length === 0 && groupsOf(p, 'unit').length + p.scriptTests.length > 0)
+    gaps.push(
+      'slow-files gate: tests ran but left no junit report under coverage/unit or coverage/scripts, so the 30 s gate judged nothing',
+    );
+  if (reports.length > 0) {
+    console.log(`▶️  slow files (30 s gate) over ${String(reports.length)} report(s) of this run`);
+    const r = sh(['bun', 'scripts/ci/slow-files.ts', 'junit', ...reports], {}, 'coverage/preflight/slow-files.log');
+    if (!r.ok) gaps.push(`slow-files gate (scripts/ci/slow-files.ts junit) failed:\n${tail(r.text, 20)}`);
+  }
+
   if (gaps.length === 0) {
-    const judged = `${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)`;
+    const judged = `${p.checks ? '5.0 checks, ' : ''}${p.tiers ? 'test tiers gate, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)`;
     const open = [...p.notes, ...p.unjudged.map(file => `${file} is not judged by anything here`)];
     // Plain READY only when nothing in the diff went unjudged: a note, a changed test or an unjudged file is named in the LAST lines.
     console.log(

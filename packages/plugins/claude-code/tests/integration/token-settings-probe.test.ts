@@ -3,7 +3,7 @@ import * as net from 'node:net';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_TOKEN_HANDOFF_ENV, HOME_FILES, homeText, launchCommand } from '../../../daemon/lib/harness/launch.ts';
+import { CLAUDE_TOKEN_HANDOFF_ENV, HOME_FILES, homeText, launchCommand } from '../../daemon/lib/harness/launch.ts';
 
 /**
  * Security reviews 1 and 2, the probes turned into tests: a repo's `.claude/settings.json` (and the agent-writable

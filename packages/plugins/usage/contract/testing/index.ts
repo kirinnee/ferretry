@@ -58,7 +58,7 @@ export function fakeUsage(options: { readonly paused?: readonly LoginPause[] } =
     sessionCostUsd: async () => undefined,
     pauses: () => paused,
     pauseOf: login => paused.find(entry => entry.login === login),
-    budgets: async () => ({ budgets: [] }),
+    budgets: async () => ({ budgets: [], limits: {}, etag: 'etag-0' }),
     quota: async () => undefined,
     readings: async request =>
       UsageReadingsRequestSchema.parse(request).logins.map(login => ({ login, source: 'cached-native' as const })),
