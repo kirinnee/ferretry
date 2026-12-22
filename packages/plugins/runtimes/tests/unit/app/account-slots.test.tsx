@@ -12,7 +12,12 @@ import { RuntimesChanged } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
-import { choose, openBox, optionsOpen } from '../support/select-box.ts';
+import { openBox, optionsOpen } from '../support/select-box.ts';
+
+/** New ferret draws its runtimes as tiles: every one at once, a radio group. */
+const tilesOf = (container: HTMLElement): HTMLElement[] => [
+  ...container.querySelectorAll<HTMLElement>('[data-runtime-tile]'),
+];
 import { loginList, loginView, runtimeCatalog, runtimeView } from './support/picker.ts';
 
 /**
@@ -107,30 +112,25 @@ describe('Ferrets’ account slots and Runtimes’ panels', () => {
 });
 
 describe('the new-ferret account slot, Usage on', () => {
-  it('lists each runtime under its harness, with health and Usage’s quota, and fills in the first usable one', async () => {
+  it('draws every runtime as a tile, with health and Usage’s quota, and fills in the first usable one', async () => {
     const calls: Call[] = [];
     const page: Page = { value: '', chosen: undefined };
     const view = await draw(panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...READS, 'GET /v1/usage': FEED }, calls), page);
-    await openBox(view.container);
-    expect([...document.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label'))).toEqual([
-      'Claude',
-      'Codex',
-    ]);
-    const rows = optionsOpen();
-    expect(rows).toHaveLength(2);
+    const tiles = tilesOf(view.container);
+    expect(tiles).toHaveLength(2);
+    expect(view.container.querySelector('[role="combobox"]'), 'no closed box on New ferret').toBeNull();
     const claude = must(
-      rows.find(row => row.textContent?.includes('Claude · signed in on this machine')),
+      tiles.find(tile => tile.textContent?.includes('Claude · signed in on this machine')),
       'claude',
     );
-    expect(claude.textContent).toContain('5h 42%');
+    expect(claude.textContent).toContain('5h 42% used');
+    expect(claude.querySelector('[title^="resets in"]'), 'with its reset time').not.toBeNull();
     const codex = must(
-      rows.find(row => row.textContent?.includes('Codex · signed in on this machine')),
+      tiles.find(tile => tile.textContent?.includes('Codex · signed in on this machine')),
       'codex',
     );
     expect(codex.textContent).toContain('needs sign-in');
     expect(codex.textContent).not.toContain('5h');
-    // The chosen runtime's quota is also drawn under the box, in its tone, with its reset time.
-    expect(view.container.querySelector('[data-runtime-quota]')?.getAttribute('title')).toStartWith('resets in');
     expect(calls.map(call => call.route)).toContain('GET /v1/usage');
     expect(page.value).toBe('claude-a');
   });
@@ -141,7 +141,9 @@ describe('the new-ferret account slot, Usage on', () => {
     expect(page.chosen?.wrapper).toBe('claude-a');
     expect(page.chosen?.kind).toBe('claude-code');
     expect(Object.keys(page.chosen ?? {}).sort()).toEqual(['defaultModel', 'displayName', 'kind', 'models', 'wrapper']);
-    await choose(view.container, 'Codex · signed in on this machine');
+    await interact(() =>
+      must(view.container.querySelector<HTMLElement>('[data-runtime-tile="codex-b"]'), 'codex').click(),
+    );
     expect(page.value).toBe('codex-b');
   });
 
@@ -205,6 +207,22 @@ describe('the new-ferret account slot, Usage on', () => {
     expect(calls.some(call => call.route.startsWith('POST'))).toBe(false);
   });
 
+  it('offers none after a conversation is picked either: that names a harness here too, and "Check now" stays on Move', async () => {
+    const calls: Call[] = [];
+    const view = await draw(
+      panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...READS, 'GET /v1/usage': FEED }, calls),
+      { value: '', chosen: undefined },
+      { harness: 'codex' },
+    );
+    // The picked conversation limits the offer to its harness, and nothing else changes.
+    expect(tilesOf(view.container).map(tile => tile.dataset.runtimeTile)).toEqual(['codex-b']);
+    expect(view.container.querySelector('[data-picker-health]')).toBeNull();
+    expect(
+      Array.from(view.container.querySelectorAll('button')).some(button => button.textContent?.includes('Check now')),
+    ).toBe(false);
+    expect(calls.some(call => call.route.startsWith('POST'))).toBe(false);
+  });
+
   it('draws nothing for props that are not the slot’s, rather than a half-wired picker', async () => {
     const Panel = panelFor(NEW_FERRET_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
@@ -222,11 +240,10 @@ describe('the new-ferret account slot, Usage off', () => {
   it('draws the picker without quota and without a complaint when Usage is off on the daemon', async () => {
     const page: Page = { value: '', chosen: undefined };
     const view = await draw(panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...READS, 'GET /v1/usage': usageOff() }), page);
-    await openBox(view.container);
-    expect(optionsOpen()).toHaveLength(2);
-    expect(view.container.querySelector('[data-runtime-quota]')).toBeNull();
+    expect(tilesOf(view.container)).toHaveLength(2);
+    expect(view.container.textContent).not.toContain('%');
     expect(view.container.querySelector('[data-picker-advisory]')).toBeNull();
-    expect(optionsOpen().some(option => option.textContent?.includes('needs sign-in'))).toBe(true);
+    expect(tilesOf(view.container).some(tile => tile.textContent?.includes('needs sign-in'))).toBe(true);
     expect(page.value).toBe('claude-a');
   });
 
@@ -235,9 +252,8 @@ describe('the new-ferret account slot, Usage off', () => {
       panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...READS, 'GET /v1/usage': new Error('the feed is warming up') }),
       { value: '', chosen: undefined },
     );
-    await openBox(view.container);
-    expect(optionsOpen()).toHaveLength(2);
-    expect(view.container.querySelector('[data-runtime-quota]')).toBeNull();
+    expect(tilesOf(view.container)).toHaveLength(2);
+    expect(view.container.textContent).not.toContain('%');
     expect(view.container.querySelector('[data-picker-advisory]')?.textContent).toContain(
       'Quota could not be read (the feed is warming up).',
     );

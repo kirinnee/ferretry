@@ -13,7 +13,6 @@ import { useId, useMemo, useState } from 'react';
 import type { ClipboardWriter } from './copy-button.tsx';
 import { type LiveModelList, type LiveModelPicker, liveModelPicker } from './live-model-list.ts';
 import { CUSTOM_MODEL_ID, contextWords, groupByTier, type ModelTier } from './model-tiers.ts';
-import { Button } from './primitives.tsx';
 import { LocalModelsNote, localNote } from './local-models-note.tsx';
 import { SelectBox, type SelectOption } from './select-box.tsx';
 
@@ -69,6 +68,12 @@ export interface ModelSelectProps {
   readonly local?: LocalModelsSnapshot | null;
   /** The login's live model list, when it has one or may be asked for one. */
   readonly live?: LiveModels;
+  /**
+   * The one quiet line a form wants under the picker from its first draw, said while no live list has been read (the
+   * list's own line then replaces it). With it the line is always there, so it never appears or vanishes when the
+   * list answers. Absent: the line exists only for a login with a live list.
+   */
+  readonly idleNote?: string;
   /** The clipboard the note's copy button writes to; the browser's by default. */
   readonly write?: ClipboardWriter;
 }
@@ -146,6 +151,7 @@ export function ModelSelect({
   models,
   live,
   local,
+  idleNote,
   onChange,
   value,
   write,
@@ -197,7 +203,7 @@ export function ModelSelect({
         options={options}
         value={custom ? CUSTOM : value}
       />
-      <LiveListLine live={live} picker={picker} />
+      <LiveListLine idleNote={idleNote} live={live} picker={picker} />
       <LocalModelsNote id={noteId} local={local} {...(write === undefined ? {} : { write })} />
       {custom ? (
         <>
@@ -226,32 +232,50 @@ export function ModelSelect({
 /**
  * One quiet line under the field about the live list: how old it is (flagged when it is a day or more, which means the
  * provider could not be asked again) and "Refresh list" when this browser may press it. Nothing at all when there is no
- * list and no way to ask for one.
+ * list, no way to ask for one and no `idleNote`.
+ *
+ * The line is as tall with the link as without it (the link's touch target is the line's own minimum, pulled up on a phone the
+ * way the links under Works in are), so the field below
+ * never moves when the list answers.
  */
 function LiveListLine({
   live,
   picker,
+  idleNote,
 }: {
   readonly live: LiveModels | undefined;
   readonly picker: LiveModelPicker | undefined;
+  readonly idleNote: string | undefined;
 }) {
-  if (live === undefined || (picker === undefined && live.refresh === undefined)) return null;
+  const refresh = live?.refresh;
+  if (picker === undefined && refresh === undefined && idleNote === undefined) return null;
+  const words =
+    picker === undefined
+      ? (idleNote ?? `No model list from ${live?.providerLabel ?? 'the provider'} yet.`)
+      : picker.stale
+        ? `List out of date: read ${picker.readAgo}.`
+        : `List read ${picker.readAgo}.`;
   return (
     <div
-      className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted"
-      data-live-model-list={picker === undefined ? 'none' : picker.stale ? 'stale' : 'fresh'}
+      className="-mb-3 flex min-h-[var(--target-floor)] min-w-0 flex-wrap items-center gap-x-2 text-meta leading-base text-muted sm:mb-0 sm:mt-1.5"
+      data-live-model-list={live === undefined || picker === undefined ? 'none' : picker.stale ? 'stale' : 'fresh'}
     >
-      <span className={picker?.stale === true ? 'text-warn' : undefined}>
-        {picker === undefined
-          ? `No model list from ${live.providerLabel} yet.`
-          : picker.stale
-            ? `List out of date: read ${picker.readAgo}.`
-            : `List read ${picker.readAgo}.`}
-      </span>
-      {live.refresh === undefined ? null : (
-        <Button busy={live.refresh.busy} busyLabel="Refreshing…" onClick={live.refresh.run} size="sm" type="button">
-          Refresh list
-        </Button>
+      <span className={picker?.stale === true ? 'text-warn' : undefined}>{words}</span>
+      {refresh === undefined ? null : (
+        // A plain link, not a button-shaped one. Pressed, it is `aria-disabled` rather than `disabled`, so it keeps focus
+        // and a second press does nothing.
+        <button
+          aria-busy={refresh.busy || undefined}
+          aria-disabled={refresh.busy || undefined}
+          className="min-h-[var(--target-floor)] whitespace-nowrap font-medium underline hover:text-fg"
+          data-live-model-refresh=""
+          onClick={() => {
+            if (!refresh.busy) refresh.run();
+          }}
+          type="button"
+        >
+          {refresh.busy ? 'Refreshing…' : 'Refresh list'}
+        </button>
       )}
     </div>
   );

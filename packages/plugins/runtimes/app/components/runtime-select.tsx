@@ -18,23 +18,28 @@
  * EVERY MISSING FACT STAYS MISSING. A runtime's row shows quota only when the cached feed has a row for it and health only when
  * the login's status was read; an unread fact draws nothing rather than "quota —" or "never checked". The chosen runtime's
  * quota and health are also drawn under the box, in their tones, so they are seen without opening the list.
+ *
+ * TWO WAYS TO DRAW ONE CHOICE. `tiles` (New ferret) puts every runtime on the page as a radio group instead of a closed box
+ * (`runtime-tiles.tsx`); the roster, the draft and what the page is told are the same code either way.
  */
 
-import { daemonSettingsHref } from '@ferretry/app';
+import { daemonSettingsHref, viewerClock, viewerTime } from '@ferretry/app';
 import { Loading, SelectBox, type SelectOption } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { Activity } from 'lucide-react';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAccountPickerSlice } from '../hooks/use-account-picker.ts';
 import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
 import { quotaParts } from '../lib/quota-text.ts';
+import { blockedReason, tileOrder } from '../lib/runtime-tile-model.ts';
 import { currentDaemon, followInApp } from '../features/fleet/shell/machine-route.ts';
 import { supportedHarnessKeys } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
 import { Button, cn } from '../ui.ts';
+import { RuntimeTiles } from './runtime-tiles.tsx';
 import {
   type AccountPickerOption,
   accountPickerOptions,
@@ -96,7 +101,13 @@ export interface RuntimeSelectProps {
   /** The page's visible label element: the box announces (and titles its dialog with) that text, not a generic word. */
   readonly labelId?: string;
   readonly fallbackPlaceholder: string;
+  /** Draw every runtime at once as tiles, one that is out of quota or signed out greyed too, instead of a closed box. */
+  readonly tiles?: boolean;
 }
+
+const DAY_MS = 86_400_000;
+/** When a limit lifts, on the reader's own clock: the time alone within a day, else with its date. */
+const liftTime = (at: number, now: number): string => (at - now < DAY_MS ? viewerClock(at) : viewerTime(at));
 
 /** The harness groups that have something to show, in a fixed order. A harness with none is not drawn. */
 const harnessGroups = (options: readonly AccountPickerOption[]) =>
@@ -225,16 +236,31 @@ export function RuntimeSelect({
   fallbackId,
   labelId,
   fallbackPlaceholder,
+  tiles = false,
 }: RuntimeSelectProps): ReactNode {
   const label = useVisibleLabel(labelId);
   const slice = useAccountPickerSlice(store, client);
   const published = slice.catalog?.accounts ?? null;
   const health = slice.health;
   // Every runtime can run a ferret: the mode (auto | interactive) is chosen per launch, never built into a runtime.
-  const offered = useMemo(() => {
+  const rostered = useMemo(() => {
     const all = accountPickerOptions(published, usage, health);
     return harness === undefined ? all : sameHarnessAccountOptions(all, harness);
   }, [published, usage, health, harness]);
+  // Tiles also refuse a runtime whose login is spent or signed out. Held as one string, so the clock's tick changes the
+  // offer only when a reason does.
+  const held = JSON.stringify(
+    tiles && rostered !== null ? rostered.map(option => blockedReason(option, now, at => liftTime(at, now))) : [],
+  );
+  const offered = useMemo(() => {
+    if (!tiles || rostered === null) return rostered;
+    const reasons = JSON.parse(held) as readonly (string | null)[];
+    return rostered.map((option, index) => {
+      const reason = reasons[index] ?? null;
+      return { ...option, available: reason === null, unavailableReason: reason };
+    });
+  }, [tiles, rostered, held]);
+  const order = useRef<readonly string[]>([]);
   const suggested = hintedAccountOption(offered, preferred) ?? firstUsableAccountOption(offered);
   const selected = useMemo(
     () => offered?.find(option => option.available && option.wrapper === value) ?? null,
@@ -289,24 +315,39 @@ export function RuntimeSelect({
     );
   }
   if (offered.length === 0) return noAccounts;
+  if (tiles) order.current = tileOrder(offered, option => option.available, order.current);
 
   return (
     <div className="grid gap-xs">
-      <div className="grid min-w-0 max-w-sm gap-xs" data-runtime-select="">
-        <SelectBox
-          className={cn('w-full', WRAPPING_SELECT)}
+      {tiles ? (
+        <RuntimeTiles
           id={fallbackId}
-          label={label}
+          labelId={labelId}
+          now={now}
           onChange={onValueChange}
-          options={harnessGroups(offered).flatMap(group =>
-            group.options.map(account => ({ ...optionOf(account, now), group: group.label })),
-          )}
-          placeholder="Choose a runtime"
+          tiles={order.current.flatMap(wrapper => {
+            const option = offered.find(candidate => candidate.wrapper === wrapper);
+            return option === undefined ? [] : [{ option, blocked: option.unavailableReason }];
+          })}
           value={selected?.wrapper ?? ''}
         />
-        {selected === null ? null : <ChosenReadout account={selected} now={now} />}
-        <BlockedNote blocked={offered.filter(option => !option.available)} />
-      </div>
+      ) : (
+        <div className="grid min-w-0 max-w-sm gap-xs" data-runtime-select="">
+          <SelectBox
+            className={cn('w-full', WRAPPING_SELECT)}
+            id={fallbackId}
+            label={label}
+            onChange={onValueChange}
+            options={harnessGroups(offered).flatMap(group =>
+              group.options.map(account => ({ ...optionOf(account, now), group: group.label })),
+            )}
+            placeholder="Choose a runtime"
+            value={selected?.wrapper ?? ''}
+          />
+          {selected === null ? null : <ChosenReadout account={selected} now={now} />}
+          <BlockedNote blocked={offered.filter(option => !option.available)} />
+        </div>
+      )}
       {offerHealthCheck ? (
         <div className="flex flex-wrap items-center gap-sm" data-picker-health={slice.healthStatus}>
           <Button

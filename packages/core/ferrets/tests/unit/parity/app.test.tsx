@@ -96,8 +96,8 @@ describe('the new-ferret screen (the page a ferret is started from)', () => {
     expect(root.querySelector('#fy-new-ferret-runtime')).not.toBeNull();
     expect(root.querySelector('#fy-new-ferret-folder')).not.toBeNull();
     expect(root.querySelector('#fy-new-ferret-prompt')).not.toBeNull();
-    const create = [...root.querySelectorAll('button')].find(button => button.textContent === 'Create ferret');
-    expect(must(create, 'the Create ferret button').disabled).toBe(true);
+    const create = [...root.querySelectorAll('button')].find(button => button.textContent === 'Start ferret');
+    expect(must(create, 'the Start ferret button').disabled).toBe(true);
   });
 });
 
