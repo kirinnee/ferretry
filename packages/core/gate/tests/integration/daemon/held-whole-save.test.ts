@@ -12,10 +12,11 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contract';
-import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
+import { config, currentActor, currentStanding, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { configItemVerbs } from '@ferretry/kernel/manifest';
+import { PROJECT_SETTINGS_CONFIG } from '../../../../../plugins/projects/contract/index.ts';
 import { MCP_CONFIG } from '../../../../../plugins/mcp/contract/index.ts';
 import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway.ts';
 import { savePermissionMode } from '../../../../../plugins/runtimes/app/lib/harness-permission-files.ts';
@@ -23,6 +24,7 @@ import { CLAUDE_CODE_CONFIG } from '../../../../../plugins/claude-code/contract/
 import { CODEX_CONFIG } from '../../../../../plugins/codex/contract/index.ts';
 import { effectiveAgentControl, LimitsConfigFile } from '../../../../ferrets/contract/state/limits.state.ts';
 import { setAgentControl } from '../../../../../cli/src/lib/commands/machine.ts';
+import { agentControlSave } from '../../../../ferrets/daemon/lib/agent-control/save.ts';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
 import { stepUpProvider } from '../../../../../plugins/access/daemon/step-up-provider.ts';
 import { fixture, phone } from '../../../../../plugins/access/tests/support/daemon/step-up-fixture.ts';
@@ -140,6 +142,9 @@ async function machine(setup: Setup = LIMITS) {
     clock: fixedClock('2026-12-22T12:00:00Z'),
     log: scopedLog(() => {}, 'test'),
     binary: 'fy',
+    // The judge the daemon hands the writer: Gate's own, asked of the call in progress (the field-save route asks it).
+    judge: input =>
+      gate.judgeConfigWrite({ ...input, actor: currentActor(), standing: currentStanding() } as never) === 'apply',
   });
   for (const [path, text] of Object.entries(setup.seed)) await fs.writeAtomic(`/home/fy/config/${path}`, text, 0o600);
   await files.reload();
@@ -158,10 +163,17 @@ async function machine(setup: Setup = LIMITS) {
     binary: 'fy',
   });
 
+  // Ferrets' own route that saves ONE agent-control switch, where the machine holds `limits.yaml`.
+  const fieldRoutes: Record<string, (call: { request: ApiRequest }) => Promise<any>> = setup.defs.some(
+    d => d.plugin === 'ferrets',
+  )
+    ? { 'PATCH /v1/ferrets/agent-control': async call => await agentControlSave(files.port('ferrets'))(call.request) }
+    : {};
+
   /** One call of the real route, admitted by the real Gate, run inside its own call scope. */
   const call = async (
     who: Who,
-    method: 'GET' | 'PUT' | 'POST',
+    method: 'GET' | 'PUT' | 'PATCH' | 'POST',
     path: string,
     init: { body?: unknown; query?: [string, string][] } = {},
   ) => {
@@ -183,7 +195,10 @@ async function machine(setup: Setup = LIMITS) {
     };
     try {
       const response = await runInCall({ actor: decision.actor, standing: decision.standing }, () =>
-        handlers[`${method} ${path}` as keyof typeof handlers]({ request: served, params: new Map() } as never),
+        (fieldRoutes[`${method} ${path}`] ?? handlers[`${method} ${path}` as keyof typeof handlers])({
+          request: served,
+          params: new Map(),
+        } as never),
       );
       return { status: response.status, json: JSON.parse(response.body) as Record<string, any> };
     } catch (error) {
@@ -206,7 +221,7 @@ async function machine(setup: Setup = LIMITS) {
   /** The route's own client as a form or a setter holds it: `call(route, { query, body })`, throwing on a refusal. */
   const client = (who: Who) => ({
     call: async (route: string, options: { query?: Record<string, string>; body?: unknown } = {}) => {
-      const [method, path] = route.split(' ') as ['GET' | 'PUT' | 'POST', string];
+      const [method, path] = route.split(' ') as ['GET' | 'PUT' | 'PATCH' | 'POST', string];
       const answered = await call(who, method, path, {
         body: options.body,
         query: Object.entries(options.query ?? {}),
@@ -234,12 +249,18 @@ describe('a whole-text save over a waiting edit never puts that edit into effect
     expect(m.files.writer().held()).toHaveLength(1);
   });
 
-  test('e) the host admin, through `fy`’s own setter path (GET the disk text, edit one switch, PUT the whole text)', async () => {
+  test('e) the host admin, through `fy`’s own setter path (ONE switch sent to the field route): in effect, the waiting edit stays waiting', async () => {
     const m = await machine();
-    // The setter's own code (`ClientMachineGateway.setAgentControl`), its kernel client talking to the real route.
-    const gateway = new ClientMachineGateway({ call: async () => ({}) } as never, m.client('host-admin') as never);
+    // The setter's own code (`ClientMachineGateway.setAgentControl`), its client talking to the real route.
+    const gateway = new ClientMachineGateway(
+      { call: async () => ({}) } as never,
+      m.client('host-admin') as never,
+      m.client('host-admin') as never,
+    );
     const result = await gateway.setAgentControl('browsers', false);
-    expect(result).toBe('held');
+    expect(result.outcome).toBe('applied');
+    expect(result.agentControl).toMatchObject({ browsers: false, ferretrySettings: false });
+    expect(result.waiting).toHaveLength(1);
     expect(m.files.writer().held()).toHaveLength(1);
   });
 
@@ -410,6 +431,40 @@ describe('the settings forms and the fy setters, end to end', () => {
   });
 });
 
+const PID = '0b6c9f4e-3a1d-4c52-9e7a-5d2f8a1b6c30';
+describe('Projects › Merging: a Never or an Ask saved over a waiting Always takes effect at once and drops it', () => {
+  /** A project's settings file with the owner's Ask in effect, and a ferret's Always written beside it (held: it loosens). */
+  const projectMachine = () =>
+    machine({
+      defs: [{ plugin: 'projects', def: PROJECT_SETTINGS_CONFIG }],
+      seed: { [`projects/${PID}.yaml`]: 'consent:\n  merge: ask\n' },
+      ferret: { [`projects/${PID}.yaml`]: 'consent:\n  merge: always\n' },
+    });
+
+  for (const choice of ['never', 'ask'] as const) {
+    test(`the screen's own save of ${choice}: applied, the waiting Always is gone, the file says ${choice}`, async () => {
+      const m = await projectMachine();
+      await m.prove();
+      expect((await m.readDisk('fresh-phone', `projects/${PID}.yaml`)).text).toContain('always');
+      // What the Merging screen saves: the whole text with the one choice changed (read from the disk text, as every form does).
+      const saved = await m.save('fresh-phone', `consent:\n  merge: ${choice}\n`, undefined, `projects/${PID}.yaml`);
+      expect(saved.json.outcome).toBe('applied');
+      expect(m.files.writer().held()).toEqual([]);
+      const after = (await m.readDisk('fresh-phone', `projects/${PID}.yaml`)).text;
+      expect(after).toContain(choice);
+      expect(after).not.toContain('always');
+    });
+  }
+
+  test('an Always saved over the waiting Always stays waiting: nothing is put into effect', async () => {
+    const m = await projectMachine();
+    await m.prove();
+    const saved = await m.save('fresh-phone', 'consent:\n  merge: always\n', undefined, `projects/${PID}.yaml`);
+    expect(saved.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+});
+
 describe('a ferret’s edit that is INVALID on disk is not held, and a repair of it is still not a yes to its loosening', () => {
   /** A loosening beside a bad value: the file does not check, so the last good version stays in effect and nothing is "held". */
   const INVALID = 'enabled: true\nagentControl:\n  ferretrySettings: true\nfleet:\n  tasksMax: banana\n';
@@ -545,16 +600,25 @@ describe('the lock covers every way a change can wait: an invalid edit with a nu
     expect(m.access.registry.freshlyHeld(phone, NOW_MS)).toBe(true);
   });
 
-  test('2) the real fy setter over `agentControl: null` beside a raise: held', async () => {
+  test('2) the real fy setter over `agentControl: null` beside a raise: the switch is in effect at once, the raise stays waiting (PR 4234’s writer)', async () => {
     const m = await machine({
       defs: LIMITS.defs,
       seed: { [FILE]: CAPPED },
       ferret: { [FILE]: `${CAPPED.replace('1000', '5000')}agentControl: null\n` },
       held: 0,
     });
-    const gateway = new ClientMachineGateway({ call: async () => ({}) } as never, m.client('host-admin') as never);
-    expect(await gateway.setAgentControl('browsers', false)).toBe('held');
+    const gateway = new ClientMachineGateway(
+      { call: async () => ({}) } as never,
+      m.client('host-admin') as never,
+      m.client('host-admin') as never,
+    );
+    // The ferret's text is INVALID (never held, never in effect). The person's patch of the key it got wrong repairs the text,
+    // and the writer holds the raise in it: the switch is OFF at once, the raise waits.
+    expect((await gateway.setAgentControl('browsers', false)).outcome).toBe('applied');
     expect(m.files.writer().held()).toHaveLength(1);
+    const inEffect = m.files.port('ferrets').file(LimitsConfigFile);
+    expect(effectiveAgentControl(inEffect).browsers).toBe(false);
+    expect(inEffect?.fleet?.tasksMax).toBe(1000);
   });
 
   test('4) a held REMOVAL, then a save that loosens: held, nothing goes into effect', async () => {
@@ -571,7 +635,7 @@ describe('the lock covers every way a change can wait: an invalid edit with a nu
   });
 });
 
-describe('what `fy machine set agent-control` says about a held switch is TRUE: read from the version in effect', () => {
+describe('what `fy machine set agent-control` says is TRUE: the daemon’s own answer, the version in effect', () => {
   // The built-in defaults, written here on purpose: the test does not repeat the product's own table.
   const DEFAULTS = {
     terminals: true,
@@ -599,55 +663,77 @@ describe('what `fy machine set agent-control` says about a held switch is TRUE: 
     ),
   );
 
-  test('the table: every switch x every in-effect state it can be in (unstated, true, false) x both directions', async () => {
-    expect(cases).toHaveLength(26);
-    for (const { field, stated, asked } of cases) {
-      // A ferret raises ANOTHER switch that is off in effect: that edit loosens, so it waits.
-      const raised: Field = field === 'ferretrySettings' ? 'pageScripts' : 'ferretrySettings';
-      const inEffect =
-        stated === 'unstated' ? 'enabled: true\n' : `enabled: true\nagentControl:\n  ${field}: ${stated}\n`;
-      const waiting =
-        stated === 'unstated'
-          ? `enabled: true\nagentControl:\n  ${raised}: true\n`
-          : `enabled: true\nagentControl:\n  ${field}: ${stated}\n  ${raised}: true\n`;
-      const m = await machine({ ...LIMITS, seed: { [FILE]: inEffect }, ferret: { [FILE]: waiting } });
-      const gateway = new ClientMachineGateway({ call: async () => ({}) } as never, m.client('host-admin') as never);
-      // The daemon's own answer: what Runtimes publishes is the version IN EFFECT with every default filled in.
-      const view = { agentControl: effectiveAgentControl(m.files.port('ferrets').file(LimitsConfigFile)) };
-      (gateway as unknown as { machine: () => Promise<unknown> }).machine = async () => view;
-      const lines: string[] = [];
-      let exit = 0;
-      await setAgentControl(
-        {
-          gateway,
-          out: {
-            success: (text: string) => lines.push(text),
-            report: (text: string) => lines.push(text),
-            warn: (text: string) => lines.push(text),
-            error: (text: string) => lines.push(text),
-            setExitCode: (code: number) => {
-              exit = code;
-            },
+  /** `fy machine set agent-control` as the person runs it, against the real route, as `who`. */
+  async function run(m: Awaited<ReturnType<typeof machine>>, who: Who, word: string, on: boolean) {
+    const gateway = new ClientMachineGateway(
+      { call: async () => ({}) } as never,
+      m.client(who) as never,
+      m.client(who) as never,
+    );
+    const lines: string[] = [];
+    let exit = 0;
+    await setAgentControl(
+      {
+        gateway,
+        out: {
+          success: (text: string) => lines.push(text),
+          report: (text: string) => lines.push(text),
+          warn: (text: string) => lines.push(text),
+          error: (text: string) => lines.push(text),
+          setExitCode: (code: number) => {
+            exit = code;
           },
-          prompt: { ask: async () => 'y' },
-          interactive: false,
-          readText: async () => '',
-          binaryName: 'fy',
-        } as never,
-        [WORDS[field], asked ? 'on' : 'off'],
-        false,
-      );
-      const said = lines.join('\n');
-      // What is TRULY in effect: the file's own statement, else the built-in default.
-      const effective = stated === 'unstated' ? DEFAULTS[field] : stated === 'true';
-      const label = `${field} stated ${stated}, asked ${asked ? 'on' : 'off'}`;
-      expect({ label, exit }).toEqual({ label, exit: 1 });
-      if (effective === asked)
-        expect(said).toContain(`${WORDS[field]} was already ${asked ? 'on' : 'off'} for agents; something else`);
-      else expect(said).toContain(`${WORDS[field]} is STILL ${effective ? 'ON' : 'OFF'} for agents.`);
-      // The waiting edit is still waiting, whatever was said: nothing went into effect.
-      expect(m.files.writer().held()).toHaveLength(1);
-      expect(effectiveAgentControl(m.files.port('ferrets').file(LimitsConfigFile))[raised]).toBe(DEFAULTS[raised]);
+        },
+        prompt: { ask: async () => 'y' },
+        interactive: false,
+        readText: async () => '',
+        binaryName: 'fy',
+      } as never,
+      [word, on ? 'on' : 'off'],
+      false,
+    );
+    return { said: lines.join('\n'), exit };
+  }
+
+  test('the table: every switch x every in-effect state x both directions x the host admin and the app with only its unlock', async () => {
+    expect(cases).toHaveLength(26);
+    for (const caller of ['host-admin', 'unlocked-phone'] as const) {
+      for (const { field, stated, asked } of cases) {
+        // A ferret raises ANOTHER switch that is off in effect: that edit loosens, so it waits.
+        const raised: Field = field === 'ferretrySettings' ? 'pageScripts' : 'ferretrySettings';
+        const inEffect =
+          stated === 'unstated' ? 'enabled: true\n' : `enabled: true\nagentControl:\n  ${field}: ${stated}\n`;
+        const waiting =
+          stated === 'unstated'
+            ? `enabled: true\nagentControl:\n  ${raised}: true\n`
+            : `enabled: true\nagentControl:\n  ${field}: ${stated}\n  ${raised}: true\n`;
+        const m = await machine({ ...LIMITS, seed: { [FILE]: inEffect }, ferret: { [FILE]: waiting } });
+        if (caller === 'unlocked-phone') await m.unlock();
+        const { said, exit } = await run(m, caller, WORDS[field], asked);
+        // What is TRULY in effect before: the file's own statement, else the built-in default.
+        const before = stated === 'unstated' ? DEFAULTS[field] : stated === 'true';
+        const label = `${caller}: ${field} stated ${stated}, asked ${asked ? 'on' : 'off'}`;
+        const after = effectiveAgentControl(m.files.port('ferrets').file(LimitsConfigFile));
+        // The ferret's waiting raise is neither in effect nor gone, whatever was said.
+        expect(m.files.writer().held(), label).toHaveLength(1);
+        expect(after[raised], label).toBe(DEFAULTS[raised]);
+        const widens = asked && !before;
+        if (caller === 'unlocked-phone' && widens) {
+          // The app with only its unlock may not widen: the person's own raise is HELD, and the words say where it stands.
+          expect({ label, exit, said: said.includes(`${WORDS[field]} is STILL OFF for agents.`) }).toEqual({
+            label,
+            exit: 1,
+            said: true,
+          });
+          expect(after[field], label).toBe(false);
+        } else {
+          // Everything else is in effect at once, and the words say that and what still waits.
+          expect({ label, exit }).toEqual({ label, exit: 0 });
+          expect(after[field], label).toBe(asked);
+          expect(said, label).not.toContain('STILL');
+          expect(said, label).toContain('agents may now control');
+        }
+      }
     }
   });
 });

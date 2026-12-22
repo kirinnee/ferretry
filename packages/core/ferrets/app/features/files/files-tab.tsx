@@ -32,6 +32,7 @@ import {
 import { FILES_SEARCH_SLOT, type FilesSearchSlotProps, isOpenablePath } from '@ferretry/core-ferrets/contract';
 import { useLayoutMode } from '@ferretry/app/ui';
 import { daemonOfRoute } from '../header/header-paths.ts';
+import { DraftOffers } from './file-draft-notice.tsx';
 import { draftsFor } from './file-drafts.ts';
 import { hasUnsaved } from './file-edit-model.ts';
 import { useDiscardAsk } from './file-edit-panel.tsx';
@@ -197,7 +198,7 @@ export const FilesTab = ({
     [draftSnapshot],
   );
   // The app's own guard asks before the navigations that go through it (a link to another page). The ones that do not (the
-  // ferret list, the browser's Back) cannot lose the text either: drafts live in page memory, not in this workspace, and the
+  // ferret list, the browser's Back) cannot lose the text either: drafts live in page memory (and sealed on the device, `file-drafts.ts`), not in this workspace, and the
   // tabs of unsaved drafts are opened again below when this ferret's files are shown again.
   useReportUnsaved(unsavedPaths.length > 0);
   // A file with text nobody saved always has its tab: coming back to this ferret (after another ferret, Back or a remount)
@@ -209,6 +210,22 @@ export const FilesTab = ({
       return missing.length === 0 ? current : [...current, ...missing.map(path => ({ path, view: 'normal' as const }))];
     });
   }, [hostOwnsTabs, stateMatchesScope, unsavedPaths]);
+
+  // Drafts the device kept (the app was killed, the page reloaded): the machine is asked about each file first and nothing is shown
+  // until it answers. Asked again whenever the page comes back or the network does, which is when a locked or offline machine can answer.
+  useEffect(() => {
+    if (!stateMatchesScope) return;
+    void drafts.recover();
+    const again = (): void => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') void drafts.recover();
+    };
+    document.addEventListener('visibilitychange', again);
+    window.addEventListener('online', again);
+    return () => {
+      document.removeEventListener('visibilitychange', again);
+      window.removeEventListener('online', again);
+    };
+  }, [drafts, stateMatchesScope]);
 
   const closeFile = useCallback(
     (path: string) => {
@@ -429,7 +446,17 @@ export const FilesTab = ({
       {/* Directly above the content it is about, and OUTSIDE the scroller: the
           reading position is part of what a reload preserves. */}
       {instance === null ? (
-        <StaleNotice dismissible what={dir || 'the ferret’s root'} status={listing} onRetry={reload} />
+        <>
+          <DraftOffers
+            registry={drafts}
+            discardAsk={discardAsk}
+            onContinue={path => {
+              drafts.continueEditing(path);
+              openFile(path);
+            }}
+          />
+          <StaleNotice dismissible what={dir || 'the ferret’s root'} status={listing} onRetry={reload} />
+        </>
       ) : (
         instance.notice
       )}

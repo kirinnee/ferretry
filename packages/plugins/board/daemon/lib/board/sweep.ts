@@ -82,6 +82,14 @@ export interface SweepPlan {
   readonly nudges: readonly BoardNudge[];
   /** The open tasks whose ferret ended and that have a live lead above it: they go back to that lead. */
   readonly returns: readonly TaskReturn[];
+  /** Reminders whose task is no longer open and stale: any still waiting in the ferret's queue is taken back. */
+  readonly withdrawals: readonly Withdrawal[];
+}
+
+/** One reminder to take back: `ferret`'s queue may still hold the one it was sent about `cardId`. */
+interface Withdrawal {
+  readonly cardId: TaskId;
+  readonly ferret: string;
 }
 
 /** One task going back: to `lead`, because `from` (its ferret) ended. */
@@ -193,6 +201,14 @@ export const planSweep = (
   const byId = new Map(board.views.map(view => [view.id, view]));
   const seen: Record<string, TaskMark> = {};
   const nudged: Record<string, string> = {};
+  const reminded: Record<string, string> = {};
+  const withdrawals: Withdrawal[] = [];
+  for (const [id, ferret] of Object.entries(memory.reminded ?? {})) {
+    const view = byId.get(id as TaskId);
+    // A reminder says "no activity": once the task closed, was dropped or moved again it is no longer true.
+    if (view !== undefined && isOpen(view) && view.activity === 'stale') reminded[id] = ferret;
+    else withdrawals.push({ cardId: id as TaskId, ferret });
+  }
   const nudges: BoardNudge[] = [];
   const returns: TaskReturn[] = [];
   for (const view of board.views) {
@@ -220,7 +236,7 @@ export const planSweep = (
       message: nudgeMessage(view, idle, workLaneName(view.laneId)),
     });
   }
-  return { memory: { format: 1, sweptAt: now, nudged, seen }, nudges, returns };
+  return { memory: { format: 1, sweptAt: now, nudged, seen, reminded }, nudges, returns, withdrawals };
 };
 
 // ---------------------------------------------------------------------------------------------------
@@ -236,8 +252,16 @@ export interface SweepMemoryStore {
 
 /** Queues a message to a session through the ordinary send path, as the board's. */
 interface BoardNudgeSender {
-  /** `kind` lets a sender treat a stale nudge (already routed to its recipient) apart from a go-ahead. */
-  send(ferret: string, message: string, kind: BoardNudge['kind']): Promise<void>;
+  /**
+   * `kind` lets a sender treat a stale nudge (already routed to its recipient) apart from a go-ahead. A stale one is a
+   * REMINDER: one key per task (`cardId`), so it replaces the task's reminder still waiting in the queue.
+   */
+  send(ferret: string, message: string, kind: BoardNudge['kind'], cardId: TaskId): Promise<void>;
+  /**
+   * Takes back the task's reminder if it is still waiting in the ferret's queue; resolves when none is (never one already
+   * delivered, never any other message). Rejects only when the queue could not be read or changed. Optional: a test board has none.
+   */
+  withdraw?(ferret: string, cardId: TaskId): Promise<void>;
 }
 
 export interface BoardSweepPorts {
@@ -296,6 +320,10 @@ export class BoardSweep {
     }
   }
 
+  private async withdraw(ferret: string, cardId: TaskId): Promise<void> {
+    await this.ports.nudges.withdraw?.(ferret, cardId);
+  }
+
   private async sweep(signal?: AbortSignal): Promise<SweepReport> {
     const [memory, board, roster] = await Promise.all([
       this.ports.memory.read(),
@@ -308,10 +336,32 @@ export class BoardSweep {
     const nudged: TaskId[] = [];
     const unblocked: TaskId[] = [];
     const seen = { ...plan.memory.seen };
+    const reminded: Record<string, string> = { ...plan.memory.reminded };
+    // First: a reminder taken back that could not be stays recorded, so the next tick tries again.
+    for (const { cardId, ferret } of plan.withdrawals) {
+      signal?.throwIfAborted();
+      await this.withdraw(ferret, cardId).catch((error: unknown) => {
+        reminded[cardId] = ferret;
+        this.ports.diagnostics.warn(
+          `could not take back the reminder of &${cardId} from ${ferret}: ${messageOf(error)}`,
+        );
+      });
+    }
     for (const nudge of plan.nudges) {
       signal?.throwIfAborted();
-      await this.ports.nudges.send(nudge.ferret, nudge.message, nudge.kind).then(
-        () => (nudge.kind === 'stale' ? nudged : unblocked).push(nudge.cardId),
+      const prior = nudge.kind === 'stale' ? reminded[nudge.cardId] : undefined;
+      // The reminder moved to another ferret: the old one's is taken back, so a task has at most one waiting.
+      if (prior !== undefined && prior !== nudge.ferret)
+        await this.withdraw(prior, nudge.cardId).catch((error: unknown) =>
+          this.ports.diagnostics.warn(
+            `could not take back the reminder of &${nudge.cardId} from ${prior}: ${messageOf(error)}`,
+          ),
+        );
+      await this.ports.nudges.send(nudge.ferret, nudge.message, nudge.kind, nudge.cardId).then(
+        () => {
+          if (nudge.kind === 'stale') reminded[nudge.cardId] = nudge.ferret;
+          (nudge.kind === 'stale' ? nudged : unblocked).push(nudge.cardId);
+        },
         (error: unknown) => {
           const previous = memory.seen[nudge.cardId];
           if (nudge.kind === 'unblocked' && previous !== undefined) seen[nudge.cardId] = previous;
@@ -337,7 +387,7 @@ export class BoardSweep {
       this.ports.diagnostics.warn(`could not keep the stacked tasks: ${messageOf(error)}`);
     });
     const marks = Object.fromEntries(nudged.map(id => [id, now]));
-    await this.ports.memory.write({ ...plan.memory, seen, nudged: { ...plan.memory.nudged, ...marks } });
+    await this.ports.memory.write({ ...plan.memory, seen, reminded, nudged: { ...plan.memory.nudged, ...marks } });
     return { nudged, unblocked, returned };
   }
 }

@@ -55,7 +55,11 @@ export type FleetTokenRefreshAttempt =
 
 /** Driving one harness down its non-inference authenticated path. The only impure side of this. */
 export interface FleetTokenRefreshPort {
-  refresh(target: FleetTokenRefreshTarget, settled: FleetTokenRefreshSettled): Promise<FleetTokenRefreshAttempt>;
+  refresh(
+    target: FleetTokenRefreshTarget,
+    settled: FleetTokenRefreshSettled,
+    signal?: AbortSignal,
+  ): Promise<FleetTokenRefreshAttempt>;
 }
 
 /**
