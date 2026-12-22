@@ -9,7 +9,9 @@ describe('the reference-proof hooks Conversation offers and the shape @ferretry/
   test('the name the readers use is the name Conversation declares', () => {
     expect(CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK).toBe(referenceProofHookName('project'));
     expect(Object.keys(CONVERSATION_REFERENCE_PROOF_HOOKS).sort()).toEqual(
-      ['project', 'task', 'attention'].map(kind => referenceProofHookName(kind as 'project')).sort(),
+      ['project', 'task', 'attention', 'skill', 'terminal', 'browser']
+        .map(kind => referenceProofHookName(kind as 'project'))
+        .sort(),
     );
   });
 

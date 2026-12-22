@@ -31,6 +31,15 @@ export const CONVERSATION_REFERENCE_PROOF_TASK_HOOK = 'conversation.reference-pr
 /** `conversation.reference-proof.attention`: `^A3`, provided by Agenda. */
 export const CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK = 'conversation.reference-proof.attention' as const;
 
+/** `conversation.reference-proof.skill`: `/name` and `$name`, provided by Skills. */
+export const CONVERSATION_REFERENCE_PROOF_SKILL_HOOK = 'conversation.reference-proof.skill' as const;
+
+/** `conversation.reference-proof.terminal`: `%terminal:<key>`, provided by Terminals. */
+export const CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK = 'conversation.reference-proof.terminal' as const;
+
+/** `conversation.reference-proof.browser`: `%browser:<key>`, provided by Browsers. */
+export const CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK = 'conversation.reference-proof.browser' as const;
+
 /** `conversation.reference-proof.project`: `+handle`, provided by Projects. */
 export const CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK = 'conversation.reference-proof.project' as const;
 
@@ -39,4 +48,7 @@ export const CONVERSATION_REFERENCE_PROOF_HOOKS = {
   [CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_TASK_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_SKILL_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK]: isConversationReferenceProof,
 } as const;
