@@ -1354,30 +1354,33 @@ describe('the secret routes: copying accounts (W4-4b)', () => {
     const offer = JSON.parse(opened.body) as { readonly importId: string };
     return { source, target, offer };
   }
-  const governed = (claim: (act?: unknown) => boolean) => ({
-    ...deviceStanding('phone', undefined, true),
-    governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' as const }) },
-    claimFreshStepUp: claim,
-  });
+  /** A paired device over a remote session holding secrets.configure AND fleet.configure, with Gate's real grant rule. */
+  function governed(
+    claim: (act?: unknown, bound?: unknown) => boolean,
+  ): (body: unknown, importId: string) => CallContext {
+    return (body, importId) => {
+      const standing = governedDeviceStanding('phone', {});
+      const base = call({ ...standing, claimFreshStepUp: claim as never }, body, { importId });
+      const principal = standing.credential?.tokenClass === 'device' ? standing.credential.principal : undefined;
+      return { ...base, request: { ...base.request, arrival: testArrival(testDevice('phone')), principal } };
+    };
+  }
 
   it('asks a governed device for the passkey for this act before it seals any account, every time', async () => {
     const { source, offer } = await machines();
     const asked: unknown[] = [];
 
     const answer = await source.handlers['POST /v1/secrets/exports/:importId'](
-      call(
-        governed(act => {
-          asked.push(act);
-          return false;
-        }) as never,
-        { offer, names: [], accounts: ASK },
-        { importId: offer.importId },
-      ),
+      governed((act, bound) => {
+        asked.push([act, bound]);
+        return false;
+      })({ offer, names: [], accounts: ASK }, offer.importId),
     );
 
     should(answer.status).equal(403);
-    should(JSON.parse(answer.body)).match({ code: 'grant_step_up_required', demand: { act: 'clone-secrets' } });
-    should(asked).deepEqual(['clone-secrets']);
+    const { demand } = JSON.parse(answer.body) as { demand: { act: string; subject: string } };
+    should(demand.act).equal('copy-accounts');
+    should(asked).deepEqual([['copy-accounts', demand.subject]]);
     should(source.seals()).equal(0);
   });
 
@@ -1385,11 +1388,7 @@ describe('the secret routes: copying accounts (W4-4b)', () => {
     const { source, target, offer } = await machines();
 
     const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
-      call(
-        governed(act => act === 'clone-secrets') as never,
-        { offer, names: [], accounts: ASK },
-        { importId: offer.importId },
-      ),
+      governed(act => act === 'copy-accounts')({ offer, names: [], accounts: ASK }, offer.importId),
     );
     const { bundle } = JSON.parse(sealed.body) as { bundle: unknown };
     const filed = await target.handlers['POST /v1/secrets/imports/:importId'](

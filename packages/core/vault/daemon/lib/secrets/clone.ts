@@ -508,8 +508,26 @@ export interface SecretExportDependencies {
 export class SecretExportService {
   constructor(private readonly deps: SecretExportDependencies) {}
 
-  async seal(importId: SecretImportId, request: SecretExportRequest): Promise<SecretExportResponse> {
-    const { offer, names, accounts: ask } = request;
+  /**
+   * The target of ONE request, once the offer has been checked: its signature, that the key hashes to the daemon id it names,
+   * its expiry, that the target is not this machine, that it was opened for this machine and for exactly these names. The route
+   * names the target's id to the owner (and binds the passkey to them) before it seals, so what the owner approves, what
+   * the digest covers and the key the bundle is sealed to are all read from the one offer that passed. Nothing is claimed or sealed.
+   */
+  async verifiedTarget(
+    importId: SecretImportId,
+    request: SecretExportRequest,
+  ): Promise<{ readonly daemonId: DaemonId; readonly publicKey: string }> {
+    await this.#checkOffer(importId, request);
+    return { daemonId: request.offer.daemonId, publicKey: request.offer.publicKey };
+  }
+
+  /** Every check an offer must pass before anything is opened, claimed or sealed; answers this machine's id and the offer's key. */
+  async #checkOffer(
+    importId: SecretImportId,
+    request: SecretExportRequest,
+  ): Promise<{ readonly ownId: DaemonId; readonly offerKey: Uint8Array }> {
+    const { offer, names } = request;
     const ownId = await ownDaemonId(this.deps.identity);
     if (offer.importId !== importId)
       throw new SecretCloneError('offer_invalid', 'the offer is for another import than the one asked for');
@@ -520,6 +538,12 @@ export class SecretExportService {
       throw new SecretCloneError('offer_invalid', 'the offer was opened for another machine than this one');
     if (names.join('\n') !== offer.names.join('\n'))
       throw new SecretCloneError('offer_invalid', 'the offer was opened for other secrets than the ones asked for');
+    return { ownId, offerKey };
+  }
+
+  async seal(importId: SecretImportId, request: SecretExportRequest): Promise<SecretExportResponse> {
+    const { offer, names, accounts: ask } = request;
+    const { ownId, offerKey } = await this.#checkOffer(importId, request);
     // Before anything is opened or sealed, so nothing is half-sent.
     const provider = ask === undefined ? undefined : this.deps.accounts?.();
     if (ask !== undefined && provider === undefined)

@@ -3,6 +3,7 @@ import {
   ferretOf,
   isFerretCall,
   openLooseningAct,
+  ownerValueDevice,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
@@ -21,6 +22,7 @@ import {
   type SecretSummary,
   SecretUseRequestSchema,
 } from '../../../../contract/index.ts';
+import { copyAccountsWords, copyAccountsSubject } from '../../secrets/copy-accounts-subject.ts';
 import type { SecretCaller } from '../../secrets/resolve.ts';
 import { parseBody } from '../../api/body.ts';
 import { SecretCloneError, type SecretExportService, type SecretImportService } from '../../secrets/clone.ts';
@@ -195,6 +197,49 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
     throw new ApiError(500, 'this daemon cannot say who is asking, so it is refusing', 'internal_error');
   const importId = pathImportId(call);
   const request = await parseBody(call.request, SecretExportRequestSchema);
+  // A COPY THAT CARRIES ACCOUNTS HANDS THE TARGET EVERY ACCOUNT VALUE, so it is the owner's value-returning act and not "copy
+  // secrets" (docs/grants.md, `copy-accounts`). The "target" is whoever signed the offer and any identity can mint one: no
+  // check here can tell the owner's machine from a made-up one, so the PASSKEY IS THE PROOF — bound to the machine's whole
+  // daemon id (read from the one offer that verified), the key, the names, the accounts and the seeds. Only a governed paired
+  // device holding BOTH secrets.configure and fleet.configure may ask; the admin token and every ferret are refused, and no
+  // build skips the passkey.
+  if (request.accounts !== undefined) {
+    ownerValueDevice(call, 'secrets');
+    ownerValueDevice(call, 'fleet');
+    try {
+      const verified = await exports.verifiedTarget(importId, request);
+      const copy = {
+        importId,
+        targetDaemonId: verified.daemonId,
+        publicKey: verified.publicKey,
+        names: request.names,
+        accounts: request.accounts.ids,
+        seeds: request.accounts.seeds,
+      };
+      const subject = copyAccountsSubject(copy);
+      // CLAIMED before anything is sealed: of two requests on one proof exactly one seals, and a seal that then fails has used it up.
+      if (call.claimFreshStepUp?.(STEP_UP_ACTS.copyAccounts, subject) !== true)
+        return jsonResponse(
+          {
+            error:
+              'copying these accounts to that machine needs a passkey confirmation for exactly this copy, from this device',
+            code: STEP_UP_REQUIRED_CODE,
+            demand: {
+              capability: 'secrets',
+              axis: 'configure',
+              act: 'copy-accounts',
+              subject,
+              summary: copyAccountsWords(copy),
+            },
+          } satisfies StepUpRequiredBody,
+          403,
+          { 'Cache-Control': 'no-store' },
+        );
+      return jsonResponse(SecretExportResponseSchema.parse(await exports.seal(importId, request)));
+    } catch (error) {
+      return reraise(error);
+    }
+  }
   // ONE PROOF, ONE ACT: a governed caller's proof is CLAIMED here, before anything is sealed, never read off the
   // admission snapshot and spent after — of two requests admitted on one proof exactly one seals. No restore: a seal
   // that then fails has used the proof up, and the person confirms again. The owner at the machine claims nothing.
