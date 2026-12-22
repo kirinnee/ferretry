@@ -12,7 +12,11 @@ import { createCodexTranslator } from '../../tail/lib/translator.ts';
 
 const FERRET = ferretId('tail-demo');
 
-function world(busy = false, launched: 'typed' | 'protocol' = 'protocol') {
+function world(
+  busy = false,
+  launched: 'typed' | 'protocol' = 'protocol',
+  sleep?: (signal?: AbortSignal) => Promise<void>,
+) {
   const calls: { method: string; params: unknown }[] = [];
   const cli: string[] = [];
   let channel = launched;
@@ -86,6 +90,7 @@ function world(busy = false, launched: 'typed' | 'protocol' = 'protocol') {
         after: () => () => {
           cancelled += 1;
         },
+        sleep: async (_delay: unknown, signal?: AbortSignal) => await (sleep ?? (async () => {}))(signal),
       },
       log: { warn: () => {} },
       spawn: {
@@ -277,4 +282,58 @@ test('an unreadable launch channel is unknown and dispatches nothing', async () 
   expect(await w.part.deliveryChannel!(FERRET)).toBeUndefined();
   expect(w.calls).toEqual([]);
   expect(w.cli).toEqual([]);
+});
+
+// The server started the queued item itself: start says "not found", delete says deleted:false, and the history has no turn of ours yet.
+const consumed = (w: ReturnType<typeof world>) => {
+  const link = w.thread.link as { request: (method: string, params: unknown) => Promise<CodexRequestResult> };
+  link.request = async (method, params) => {
+    w.calls.push({ method, params });
+    switch (method) {
+      case 'thread/queue/add':
+        return {
+          ok: true,
+          result: {
+            queuedSubmission: {
+              id: 'queue-demo',
+              clientUserMessageId: (params as { clientUserMessageId: string }).clientUserMessageId,
+            },
+          },
+        };
+      case 'thread/queue/start':
+        return {
+          ok: false,
+          reason: 'refused',
+          method,
+          code: -32600,
+          message: 'queued submission not found: queue-demo',
+        };
+      case 'thread/queue/delete':
+        return { ok: true, result: { deleted: false } };
+      case 'thread/queue/list':
+        return { ok: true, result: { data: [], nextCursor: null } };
+      default:
+        return { ok: true, result: { thread: { id: 'thread-demo', turns: [{ id: 'turn-open', items: [] }] } } };
+    }
+  };
+};
+
+test('an item the server started itself and whose turn never records our message is uncertain WITH its key, never unavailable, and is added once', async () => {
+  const w = world(false, 'protocol', async () => {});
+  consumed(w);
+  const result = await w.part.sendProtocol!(FERRET, 'Invented note.');
+  expect(result).toMatchObject({ outcome: 'uncertain', key: expect.stringMatching(/^[0-9a-f-]{36}$/u) });
+  expect(w.calls.filter(call => call.method === 'thread/queue/add')).toHaveLength(1);
+  expect(w.calls.filter(call => call.method === 'thread/read')).toHaveLength(25);
+});
+
+test('an abort while it waits for the turn to appear stays uncertain with the key, and nothing is added again', async () => {
+  const w = world(false, 'protocol', async () => {
+    throw new Error('aborted');
+  });
+  consumed(w);
+  const result = await w.part.sendProtocol!(FERRET, 'Invented note.');
+  expect(result).toMatchObject({ outcome: 'uncertain', key: expect.stringMatching(/^[0-9a-f-]{36}$/u) });
+  expect(w.calls.filter(call => call.method === 'thread/queue/add')).toHaveLength(1);
+  expect(w.calls.filter(call => call.method === 'thread/read')).toHaveLength(1);
 });
