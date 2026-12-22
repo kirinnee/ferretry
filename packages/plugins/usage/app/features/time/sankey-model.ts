@@ -927,10 +927,12 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
     // the program that ran most under it, from the cells that pass through it, folded ones too; a tool (Edit, Read) and "Other names" are no program
     const programs = new Map<string, number>();
     let others = 0;
+    // a picked type: names poured into "Other names" never pass through the type's node, so all of its KIND's "Other names" may hold it
+    const kindId = node.column === 2 && node.kind !== undefined ? `k:${node.kind}` : undefined;
     for (const cell of graph.cells) {
-      if (!cell.path.includes(node.id)) continue;
-      if (cell.other === true) others += cell.ms;
-      if (cell.program === undefined) continue;
+      if (cell.other === true && (cell.path.includes(node.id) || (kindId !== undefined && cell.path.includes(kindId))))
+        others += cell.ms;
+      if (!cell.path.includes(node.id) || cell.program === undefined) continue;
       programs.set(cell.program, (programs.get(cell.program) ?? 0) + cell.ms);
     }
     const ranked = [...programs].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));

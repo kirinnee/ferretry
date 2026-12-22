@@ -329,6 +329,23 @@ describe('the sankey graph', () => {
     }
   });
 
+  it('for a picked type, counts all "Other names" of its kind: poured runs never pass through the type', () => {
+    const graph = one([
+      row({ kind: 'build', command: 'test', target: 'bun', ms: 40 * MIN }),
+      row({ kind: 'build', other: true, ms: 30 * MIN }),
+    ]);
+    const tests = col(graph, 2).find(node => node.name === 'Tests') as SankeyNode;
+    const said = nodeSentence(graph, tests);
+    expect(said).not.toContain('All of it ran');
+    expect(said).toContain('Most used program: bun.');
+    // with more hidden than the lead, nothing is said
+    const more = one([
+      row({ kind: 'build', command: 'test', target: 'bun', ms: 40 * MIN }),
+      row({ kind: 'build', other: true, ms: 50 * MIN }),
+    ]);
+    expect(nodeSentence(more, col(more, 2).find(node => node.name === 'Tests') as SankeyNode)).not.toContain('program');
+  });
+
   it('counts a ferret as read only when something of it is drawn, says "time" when idle is counted, and "at least" for what is left out beside "Other names"', () => {
     const pack = buildSankey(
       [
