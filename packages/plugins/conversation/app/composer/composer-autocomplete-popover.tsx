@@ -33,6 +33,7 @@ import {
   Bot,
   FileText,
   Folder,
+  FolderKanban,
   ListChecks,
   type LucideIcon,
   SearchX,
@@ -44,11 +45,12 @@ import {
 import { useEffect, useRef } from 'react';
 import { Spinner, useInputModality } from '@ferretry/app/ui';
 import { isTaskMenuLabel } from './composer-autocomplete-providers.ts';
-import type {
-  ComposerAutocompleteCandidate,
+import {
+  COMPOSER_DIRECT_ONLY_MARKS,
+  type ComposerAutocompleteCandidate,
   ComposerAutocompleteController,
   ComposerAutocompleteKind,
-  ComposerReferenceTierLegendItem,
+  type ComposerReferenceTierLegendItem,
 } from './composer-autocomplete.ts';
 
 /**
@@ -80,6 +82,7 @@ const KIND_ICON: Record<ComposerAutocompleteKind, LucideIcon> = {
   directory: Folder,
   task: ListChecks,
   attention: Bell,
+  project: FolderKanban,
   // A surface is a live thing in this ferret; the square glyph reads as the pane
   // it lives in, which is what the reader is about to point an agent at.
   surface: SquareTerminal,
@@ -196,7 +199,7 @@ function TierLadder({
 }) {
   if (legend === undefined) return null;
   return (
-    <span className="fy-ac-ladder" title="The ladder: one more @ moves to the next kind">
+    <span className="fy-ac-ladder" title="The ladder: one more @ moves to the next kind. + opens projects on its own.">
       {legend.map((item, index) => (
         <span
           className="fy-ac-tier"
@@ -206,6 +209,13 @@ function TierLadder({
         >
           {index === 0 ? null : ' · '}
           {item.trigger} {item.label.toLowerCase()}
+        </span>
+      ))}
+      {/* Marks with no rung on the ladder are taught here too: they open in every mode and are never reached by repeating @. */}
+      {COMPOSER_DIRECT_ONLY_MARKS.map(mark => (
+        <span className="fy-ac-tier" data-direct-only="" key={mark.trigger}>
+          {' · '}
+          {mark.trigger} {mark.label.toLowerCase()}
         </span>
       ))}
     </span>

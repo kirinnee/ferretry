@@ -17,6 +17,7 @@ import {
   ProjectCloneUrlUnsupportedMessage,
   type ProjectId,
   type ProjectInfo,
+  type ProjectsFile,
   type ProjectRef,
   type ProjectRegistration,
   type ProjectRepo,
@@ -24,8 +25,11 @@ import {
   type TombstoneRef,
   ProjectPathSchema,
   type ProjectRefusal,
+  renameHandles,
   repoCommonDirectories,
   type RegisterProjectRequest,
+  takenHandles,
+  withHandles,
 } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
 import { describeRemoteVia, parseGitRemote } from '../features/repos/remote.ts';
@@ -58,6 +62,8 @@ const sameRepository = (
 const tombstoneOf = (project: ProjectInfo, deletedAt: ProjectTombstone['deletedAt']): ProjectTombstone => ({
   id: project.id,
   name: project.name,
+  ...(project.handle === undefined ? {} : { handle: project.handle }),
+  ...(project.aliases === undefined || project.aliases.length === 0 ? {} : { aliases: project.aliases }),
   folder: project.path,
   repos: (project.repos ?? []).flatMap(repo => (repo.remote === undefined ? [] : [repo.remote])),
   deletedAt,
@@ -216,7 +222,14 @@ export interface RegistryDeps {
 export class ProjectRegistry {
   constructor(private readonly deps: RegistryDeps) {}
 
+  /**
+   * Every project, each with its handle. A record written before handles has none: it is given one here, in the one serial
+   * step, so the list a caller reads always has them and a second reader finds them already made.
+   */
   async list(): Promise<readonly ProjectInfo[]> {
+    const read = await this.deps.store.read();
+    if (read.every(project => project.handle !== undefined)) return read;
+    await this.deps.store.update(current => withHandles(current));
     return await this.deps.store.read();
   }
 
@@ -307,11 +320,32 @@ export class ProjectRegistry {
         createdAt: this.deps.clock.now(),
         ...(git === undefined ? {} : { git }),
       };
-      created = record;
-      answer = record;
       const { tombstones: before, ...rest } = current;
       const tombstones = (before ?? []).filter(tombstone => tombstone.id !== restored?.id);
-      return { ...rest, projects: [...current.projects, record], ...(tombstones.length === 0 ? {} : { tombstones }) };
+      // A brought-back board keeps the handles it had (its tombstone held them, so nobody else was given them); a new project, or
+      // an old record with none, is given its handle by `withHandles` in this same step.
+      const kept: ProjectInfo =
+        restored?.handle === undefined
+          ? record
+          : {
+              ...record,
+              ...renameHandles({
+                name: record.name,
+                handle: restored.handle,
+                aliases: restored.aliases ?? [],
+                taken: takenHandles({ projects: current.projects, tombstones: before ?? [] }),
+              }),
+            };
+      const filled = withHandles({
+        ...rest,
+        projects: [...current.projects, kept],
+        ...(tombstones.length === 0 ? {} : { tombstones }),
+      });
+      // The record as written, handle included.
+      const written = filled.projects.find(project => project.id === kept.id) ?? kept;
+      created = written;
+      answer = written;
+      return filled;
     });
     if (refused !== undefined) return err(refused);
     if (created !== undefined) this.deps.registered(created.id);
@@ -402,7 +436,17 @@ export class ProjectRegistry {
    * project's and stay. A name that is the same is not a write.
    */
   async rename(id: ProjectId, name: string): Promise<Result<ProjectInfo, ProjectRefusal>> {
-    return await this.change(id, project => ({ ...project, name }));
+    // A new name is a new handle; the old ones stay as aliases (`renameHandles`), and a handle or alias in use is never taken.
+    return await this.change(id, (project, file) => ({
+      ...project,
+      name,
+      ...renameHandles({
+        name,
+        handle: project.handle ?? '',
+        aliases: project.aliases ?? [],
+        taken: takenHandles(file),
+      }),
+    }));
   }
 
   /**
@@ -636,15 +680,17 @@ export class ProjectRegistry {
   /** One project record rewritten in the one serial store step; the write is skipped when the record is unchanged. */
   private async change(
     id: ProjectId,
-    edit: (project: ProjectInfo) => ProjectInfo,
+    edit: (project: ProjectInfo, file: ProjectsFile) => ProjectInfo,
   ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     let answer: ProjectInfo | undefined;
     let wrote = false;
-    await this.deps.store.update(current => {
+    await this.deps.store.update(before => {
+      // A record with no handle is given one first, so every edit sees a file where each project has its own.
+      const current = withHandles(before);
       const at = current.projects.findIndex(project => project.id === id);
       const project = current.projects[at];
       if (project === undefined) return current;
-      const next = edit(project);
+      const next = edit(project, current);
       answer = next;
       if (JSON.stringify(next) === JSON.stringify(project)) return current;
       wrote = true;

@@ -36,6 +36,7 @@ import {
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
+import { ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 
 /** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
@@ -64,7 +65,15 @@ export default definePlugin({
 
   // `launch.roots`: which folders are known projects decides whether a governed device's start is an ordinary act or
   // terminal access. `ferret.started`: a ferret started in an unregistered repository gets that folder suggested (never registered). Neither grants anything.
-  hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }, { hook: StartDecide }] },
+  hooks: {
+    takes: [
+      { hook: LaunchRoots, key: 'projects' },
+      { hook: FerretStarted },
+      { hook: StartDecide },
+      // The `+` menu of a ferret's composer: the machine's projects, by handle (Conversation reads it back through its one references route).
+      { hook: ReferenceCatalog, key: '+' },
+    ],
+  },
 
   /**
    * How a ferret makes a worktree (docs/project-worktrees.md): every ferret, lead or helper, Claude or Codex, so the
@@ -368,15 +377,20 @@ export default definePlugin({
           { flag: '--json', help: 'print the project as JSON, with whether it was created' },
         ],
       }),
+      verb('project show', {
+        summary: 'one project: its name, handle, id and folder (a message’s `+ferretry` is `project show +ferretry`)',
+        args: [{ name: 'project', help: 'the project’s `+handle`, name, id or folder' }],
+        options: [{ flag: '--json', help: 'print the project as JSON' }],
+      }),
       verb('project list', {
-        summary: 'every registered project: name, id and folder',
+        summary: 'every registered project: name, handle, id and folder',
         args: [],
         options: [{ flag: '--json', help: 'print the registry as JSON' }],
       }),
       verb('project move', {
         summary: 'point a project at the folder you moved it to; it keeps its id, name, board and settings',
         args: [
-          { name: 'project', help: 'the project’s name, id or old folder' },
+          { name: 'project', help: 'the project’s +handle, name, id or old folder' },
           { name: 'folder', help: 'the folder it is in now, such as `.`' },
         ],
         options: [
@@ -390,17 +404,17 @@ export default definePlugin({
       }),
       verb('project archive', {
         summary: 'hide a project: no new ferret starts in it and its board is read-only; nothing is deleted',
-        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        args: [{ name: 'project', help: 'the project’s +handle, name, id or folder' }],
         options: [{ flag: '--json', help: 'print the project as JSON' }],
       }),
       verb('project unarchive', {
         summary: 'put an archived project back in the list',
-        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        args: [{ name: 'project', help: 'the project’s +handle, name, id or folder' }],
         options: [{ flag: '--json', help: 'print the project as JSON' }],
       }),
       verb('project remove', {
         summary: 'forget a registered project, showing its worktrees first; the folder itself is left alone',
-        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        args: [{ name: 'project', help: 'the project’s +handle, name, id or folder' }],
         options: [
           {
             flag: '--remove-worktrees',

@@ -9,12 +9,15 @@ import { lazyComponent } from './lazy.ts';
 import { createListScope, ferretListRoutes } from './lib/list-scope.ts';
 import { readManagedCheckouts } from './features/worktrees/worktrees-api.ts';
 import { browserScopeNavigation } from './lib/project-scope.ts';
+import { projectReferenceProof } from './lib/project-reference-proof.ts';
 import { workProjectNamesList } from './lib/work-project-names.ts';
 import { projectsStoreFor } from './views/context.ts';
 import { projectNavShortcuts } from './features/project-switch/nav-shortcuts.ts';
 
 /** Conversation's hook (`CONVERSATION_WORK_PROJECT_NAMES_HOOK`), given by name: the name and the shape are the whole agreement. */
 const WORK_PROJECT_NAMES_HOOK = 'conversation.work-project-names';
+/** Conversation's reference-proof hook for `+handle` (`CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK`), given by name like the one above. */
+const PROJECT_REFERENCE_PROOF_HOOK = 'conversation.reference-proof.project';
 
 const listScopes = new WeakMap<object, FerretsListScope>();
 
@@ -105,6 +108,9 @@ export default provideToShell(
     // Conversation's work search names a card's project: the one list of project names, read once per daemon.
     hooks: {
       [WORK_PROJECT_NAMES_HOOK]: ({ client }) => workProjectNamesList(client),
+      // `+handle` in a chat, an ask or a task: proved against the one list this half keeps per machine, on THIS machine only.
+      [PROJECT_REFERENCE_PROOF_HOOK]: ({ client, daemon }) =>
+        projectReferenceProof(projectsStoreFor(client), client, daemon),
       // Ferrets' list groups by registered project and can focus one folder (`ferrets.list-scope`): the registry and the
       // folder-mode machine are this half's, so this half answers it, once per client.
       [FERRETS_LIST_SCOPE_HOOK]: ({ client }) => listScopeOf(client),
