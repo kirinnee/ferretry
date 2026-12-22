@@ -154,7 +154,8 @@ describe('the host', () => {
   });
 
   test('the generic bound applies to a tool without its own (a 3000-line grep result)', async () => {
-    const rig = makeRig();
+    // The JavaScript fallback engine: the bound is what is under test, and a unit test starts no process.
+    const rig = makeRig({ ripgrep: false });
     writeFileSync(join(rig.cwd, 'f.txt'), `${'x'.repeat(30000)}\n`);
     const out = await rig.call('glob', { pattern: '*' });
     expect(out.ok).toBe(true);

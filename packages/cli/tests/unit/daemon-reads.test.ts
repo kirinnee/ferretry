@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,7 +92,11 @@ describe('which process holds the daemon lock (V-0244, V-0237, V-0236)', () => {
       const lock = join(root, 'daemon.lock');
       await writeFile(lock, '');
       const process = new BunDaemonProcess({ procDirectory: join(root, 'no-proc'), lsof: join(root, 'no-lsof') });
+      // Without /proc the port asks `lsof` through its own `run`, so that is what stands in: `run` answers 127 for a program
+      // it cannot launch (a REAL missing lsof is tests/integration/daemon/process-adapters.test.ts).
+      const run = spyOn(process, 'run').mockResolvedValue({ code: 127, stdout: '', stderr: '' });
       expect(await process.holdsOpen(4321, lock)).toBeUndefined();
+      expect(run).toHaveBeenCalledWith([join(root, 'no-lsof'), '-t', '-a', '-p', '4321', '--', lock]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
