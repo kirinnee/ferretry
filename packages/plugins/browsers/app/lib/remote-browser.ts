@@ -2,20 +2,19 @@ import { FY_REQUEST_ID_HEADER } from '@ferretry/app';
 import { STEP_UP_REQUIRED_CODE, UNLOCK_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { SOCKET_CLOSES } from '@ferretry/kernel/contract';
 import { BROWSER_MAX_PAGE_ID_LENGTH, BROWSER_VIEWER_QUERY, BrowserStreamHelloSchema } from '../../contract/index.ts';
-import {
-  type BrowserAction,
-  type BrowserActionResult,
-  BrowserActionResultSchema,
-  type BrowserInputEvent,
-  type BrowserPageSummary,
-  type BrowserStatus,
-  BrowserStatusSchema,
+import type {
+  BrowserAction,
+  BrowserActionResult,
+  BrowserInputEvent,
+  BrowserPageSummary,
+  BrowserStatus,
 } from '../../contract/wire/browser.ts';
 import {
   assembleBrowserStream,
   type BrowserStreamAssembly,
   EMPTY_BROWSER_STREAM_ASSEMBLY,
 } from '../../contract/wire/stream.ts';
+import { browsersApi } from './clients.ts';
 import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, canOpenSocket } from './scope.ts';
 
 /**
@@ -50,12 +49,8 @@ export interface RemoteBrowserFrame {
 
 export type RemoteViewportMode = 'responsive' | 'desktop';
 
-/** The route of one session's browser: its status on GET, an action on POST. */
-const SESSION_BROWSER_ROUTES = {
-  status: 'GET /v1/ferrets/:ferretId/browser',
-  act: 'POST /v1/ferrets/:ferretId/browser',
-  stream: 'GET /v1/ferrets/:ferretId/browser/stream',
-} as const;
+/** The stream's route: the one browser route that is a socket, so it is not a row of the table. */
+const SESSION_BROWSER_STREAM = 'GET /v1/ferrets/:ferretId/browser/stream';
 
 const sessionParams = (scope: BrowserSessionScope): Readonly<Record<string, string>> => ({
   ferretId: scope.sessionId,
@@ -85,14 +80,12 @@ class CrossedBrowserAnswerError extends Error {
  * caller can act on it — a slow or crossed response must not publish another
  * session's state.
  */
-const parseBrowserStatus = (scope: BrowserSessionScope, body: unknown): BrowserStatus => {
-  const status = BrowserStatusSchema.parse(body);
+const checkedBrowserStatus = (scope: BrowserSessionScope, status: BrowserStatus): BrowserStatus => {
   if (status.sessionId !== scope.sessionId) throw new CrossedBrowserAnswerError();
   return status;
 };
 
-const parseBrowserActionResult = (scope: BrowserSessionScope, body: unknown): BrowserActionResult => {
-  const result = BrowserActionResultSchema.parse(body);
+const checkedBrowserActionResult = (scope: BrowserSessionScope, result: BrowserActionResult): BrowserActionResult => {
   if (result.status.sessionId !== scope.sessionId) throw new CrossedBrowserAnswerError();
   return result;
 };
@@ -103,13 +96,9 @@ export const fetchRemoteBrowserStatus = async (
   scope: BrowserSessionScope,
 ): Promise<BrowserStatus> => {
   assertScopeDaemon(daemon, scope);
-  return parseBrowserStatus(
+  return checkedBrowserStatus(
     scope,
-    await daemon.client.call(SESSION_BROWSER_ROUTES.status, {
-      params: sessionParams(scope),
-      ...viewerQuery(scope),
-      quiet: true,
-    }),
+    await browsersApi(daemon.client).status({ params: sessionParams(scope), ...viewerQuery(scope), quiet: true }),
   );
 };
 
@@ -133,9 +122,9 @@ export const runRemoteBrowserAction = async (
 ): Promise<BrowserActionResult> => {
   assertScopeDaemon(daemon, scope);
   const act = async (body: BrowserAction): Promise<BrowserActionResult> =>
-    parseBrowserActionResult(
+    checkedBrowserActionResult(
       scope,
-      await daemon.client.call(SESSION_BROWSER_ROUTES.act, {
+      await browsersApi(daemon.client).act({
         params: sessionParams(scope),
         ...viewerQuery(scope),
         body,
@@ -354,7 +343,7 @@ export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (daemon, s
   }
   try {
     socket.attach(
-      daemon.client.socket(SESSION_BROWSER_ROUTES.stream, sessionParams(scope), {
+      daemon.client.socket(SESSION_BROWSER_STREAM, sessionParams(scope), {
         ...options,
         onOpen: () => socket.opened(),
         onFrame: frame => socket.receive(frame),

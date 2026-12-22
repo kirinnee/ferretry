@@ -3,10 +3,15 @@
  * handed the half's own client, so a call meant for machine A is never sent to machine B.
  */
 
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
+import { BrowsersEndpoints } from '../../contract/index.ts';
 
 export type CallClient = Pick<PluginClient, 'call'>;
+
+/** The browser routes of the daemon this client reaches: one function per row of the table the daemon serves. */
+export const browsersApi = (client: CallClient): EndpointsClient<typeof BrowsersEndpoints> =>
+  endpointsClient(BrowsersEndpoints, client);
 
 /** The daemon's refusal as a sentence a person can read, or a stand-in when it said nothing. */
 export const reasonOf = (cause: unknown): string => {
