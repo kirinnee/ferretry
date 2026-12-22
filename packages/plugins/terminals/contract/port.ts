@@ -8,6 +8,7 @@ import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contrac
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import type { CallMeterApi } from './call-meter.ts';
+import type { FerretMemoryView } from './ferret-memory.ts';
 import { type TerminalHoldersView, TerminalIdSchema, type TerminalView } from './wire.ts';
 
 /**
@@ -95,6 +96,12 @@ export interface TerminalsApi {
   paneWatchers(ferret: FerretId): Promise<PaneWatchers>;
   /** The CPU and memory of a ferret's calls (docs/call-meter.md). Absent: nothing is measured. */
   readonly callMeter?: CallMeterApi;
+  /**
+   * What the ferret-limits watcher kept at its last look (every 30 seconds): each running ferret's memory, its cap, whether it is slowed,
+   * and who was stopped for memory. Hands out what is already held and reads nothing. It does NOT check who asks: the route that
+   * serves it must (a ferret may not read other ferrets' names). Absent on a host with no limits at all.
+   */
+  ferretMemory?(): Promise<FerretMemoryView>;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

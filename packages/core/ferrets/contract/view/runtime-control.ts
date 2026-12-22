@@ -54,6 +54,7 @@ export const RuntimeModelCatalogSchema = z.object({
 });
 export type RuntimeModelCatalog = z.infer<typeof RuntimeModelCatalogSchema>;
 
+/** `expectedHandle` pins a queued settings step to its admitted launch; checked under the lifecycle lock before effects. */
 export const RuntimeControlRequestSchema = z.discriminatedUnion('action', [
   // Codex's native picker can be opened without selecting a target. It is a
   // real control operation, but deliberately makes no claim about the eventual
@@ -62,12 +63,17 @@ export const RuntimeControlRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('model'),
     model: z.string().min(1).optional(),
     effort: z.string().min(1).optional(),
+    expectedHandle: z.string().min(1).optional(),
   }),
-  z.strictObject({ action: z.literal('effort'), effort: z.string().min(1) }),
+  z.strictObject({
+    action: z.literal('effort'),
+    effort: z.string().min(1),
+    expectedHandle: z.string().min(1).optional(),
+  }),
   // Fast mode is a switch, not a level: `true` turns it on and `false` off, and either is applied
   // with the harness's own command at an idle prompt and confirmed by what the harness then reports.
-  z.strictObject({ action: z.literal('fast'), fast: z.boolean() }),
-  z.strictObject({ action: z.literal('compact') }),
+  z.strictObject({ action: z.literal('fast'), fast: z.boolean(), expectedHandle: z.string().min(1).optional() }),
+  z.strictObject({ action: z.literal('compact'), expectedHandle: z.string().min(1).optional() }),
 ]);
 export type RuntimeControlRequest = z.infer<typeof RuntimeControlRequestSchema>;
 
@@ -79,6 +85,7 @@ export type RuntimeControlFailure =
   | 'invalid'
   | 'not_found'
   | 'refused'
+  | 'busy'
   | 'unsupported'
   | 'catalog_unavailable'
   | 'conflict'
