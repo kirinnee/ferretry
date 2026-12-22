@@ -1145,3 +1145,28 @@ button.kt-fs-row:active {
   min-height: 36px;
   min-width: 36px;
 }
+
+/* Accept / Reject of a changed block, from our own tokens (CodeMirror's are saturated green and red, white text) and kept off the
+   deleted line they sit beside. */
+.kt-fs-merge .cm-chunkButtons button {
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-3);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-merge .cm-chunkButtons button[name='accept'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.kt-fs-merge .cm-chunkButtons button[name='reject'] {
+  color: var(--err);
+}
+
+.kt-fs-merge[data-phone][data-merging] .cm-deletedChunk .cm-line {
+  padding-inline-end: 140px;
+}
