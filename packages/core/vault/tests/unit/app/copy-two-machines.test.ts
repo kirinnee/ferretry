@@ -109,7 +109,7 @@ function kernelSignedIdentity(identity: DaemonIdentity): SecretCloneIdentitySour
     createIdentitySigner({
       daemonId: identity.daemonId,
       publicKeySpki: identity.publicKeySpki,
-      sign: async message => new Uint8Array(await crypto.subtle.sign('Ed25519', identity.privateKey, message)),
+      sign: async message => await CRYPTO.signEd25519(identity.privateKey, message),
     }),
   );
   return {
