@@ -42,7 +42,10 @@ export function LongestWaits({
               <span className="tm-item-text">
                 {spanLabel(span)}
                 <small>
-                  {KIND_WORD[span.kind]} · {clock(span.from)}
+                  {/* A gap's title is already its kind: say the time alone rather than the same words twice. */}
+                  {spanLabel(span) === KIND_WORD[span.kind]
+                    ? clock(span.from)
+                    : `${KIND_WORD[span.kind]} · ${clock(span.from)}`}
                 </small>
               </span>
               <span className="tm-n">{formatDuration(span.to - span.from)}</span>

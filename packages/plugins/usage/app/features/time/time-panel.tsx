@@ -172,6 +172,7 @@ export function TimePanel({ client, subject }: { readonly client: UsageClient; r
                 analysis={analysis}
                 dimGroup={chosen}
                 onWindow={onWindow}
+                partial={analysis.status === 'partial'}
                 picture={picture ?? analysis}
                 reveal={reveal}
                 unit={unit}

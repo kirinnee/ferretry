@@ -12,7 +12,10 @@ export type TimeRead =
 /** Why a read failed, in a sentence a person can act on. A daemon that is busy says so and is asked again. */
 export function timeRefusal(error: unknown): { why: string; busy: boolean } {
   const refusal = callRefusal(error);
-  if (refusal !== undefined) return { why: refusal.message, busy: refusal.code.endsWith('_busy') };
+  // A daemon that is busy says so in one sentence of ours, whatever words it used: the page asks again by itself.
+  if (refusal?.code.endsWith('_busy') === true)
+    return { why: 'The machine is busy reading another ferret. Try again in a moment.', busy: true };
+  if (refusal !== undefined) return { why: refusal.message, busy: false };
   return {
     why: error instanceof Error ? `The daemon's answer could not be read: ${error.message}` : 'The read failed.',
     busy: false,

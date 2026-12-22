@@ -26,6 +26,7 @@ export function TimeTimeline({
   onWindow,
   dimGroup,
   reveal,
+  partial,
 }: {
   readonly analysis: TimeAnalysis;
   /** The read that draws the bars: a finer one for the window when it has arrived, else the whole one. */
@@ -36,6 +37,8 @@ export function TimeTimeline({
   readonly onWindow: (window: TimelineWindow) => void;
   readonly dimGroup: string | null;
   readonly reveal: { readonly key: string; readonly n: number } | undefined;
+  /** Only the first part of the ferret was read: the range says so instead of "All of it". */
+  readonly partial: boolean;
 }) {
   const startMs = analysis.startedAt === null ? 0 : Date.parse(analysis.startedAt);
   const clockAt = useCallback(
@@ -64,6 +67,7 @@ export function TimeTimeline({
         formatSpan={isTime ? formatDuration : usdText}
         lanes={isTime ? time : cost.lanes}
         legend={isTime}
+        {...(partial ? { wholeWord: 'Read so far' } : {})}
         {...(strip === undefined ? {} : { overview: strip })}
         length={isTime ? analysis.wallMs : cost.length}
         {...(isTime ? { minSpan: MIN_SPAN_MS } : {})}

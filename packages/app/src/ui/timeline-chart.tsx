@@ -56,6 +56,8 @@ export interface TimelineChartProps {
   readonly dimGroup?: string | null;
   /** What the strip over the whole length is drawn from, when that is not the first lane (a chart that draws a finer picture of part of it). */
   readonly overview?: readonly OverviewBar[];
+  /** What the range line calls the whole length when all of it is in view (default "All of it"). */
+  readonly wholeWord?: string;
   /** Say what solid, striped and ✕ mean under the chart (default); a chart that draws none of them leaves it off. */
   readonly legend?: boolean;
   /** The line shown when most bars on screen are too thin to read. */
@@ -211,7 +213,7 @@ export function TimelineChart(props: TimelineChartProps) {
       <div className="fy-tl-bar-row">
         <span className="fy-tl-range" data-timeline-range="">
           {whole
-            ? `All of it: ${formatAxis(0)} to ${formatAxis(length)}`
+            ? `${props.wholeWord ?? 'All of it'}: ${formatAxis(0)} to ${formatAxis(length)}`
             : `${formatAxis(window.from)} to ${formatAxis(window.to)}`}
         </span>
         <span className="fy-tl-zoom">

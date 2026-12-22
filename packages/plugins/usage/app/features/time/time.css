@@ -185,26 +185,9 @@
   text-underline-offset: 2px;
   cursor: pointer;
 }
-.tm-cool {
-  display: flex;
-  justify-content: center;
-}
-.tm-cool > * {
-  width: 100%;
-}
-/* Below about 480px of PANE the ring sits above full-width rows, not beside a squeezed list. */
-@container (max-width: 479px) {
-  .tm-cool [data-donut] > div {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .tm-cool [data-donut] > div > div[aria-hidden='true'] {
-    margin-inline: auto;
-  }
-  .tm-cool [data-donut] ul {
-    width: 100%;
-    min-width: 0;
-  }
+/* The ring and its list fill the row, so the title stands over both (the kit caps its own width at 620px). */
+.tm-cool [data-donut] {
+  max-width: none;
 }
 @container (min-width: 560px) {
   .tm-row {

@@ -10,7 +10,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { TimelineChart, type TimelineBar } from '@ferretry/app/ui';
 import { TimePanel } from '../../../../app/features/time/time-panel.tsx';
-import type { UsageClient } from '../../../../app/shell.ts';
+import { DaemonCallError, type UsageClient } from '../../../../app/shell.ts';
 import { bigTimeAnalysis, FERRET, timeAnalysis } from '../../../unit/app/support/time-analysis.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -82,7 +82,7 @@ const answer = () => {
 const client = {
   call: async () => {
     if (scene === 'loading') return new Promise(() => undefined);
-    if (scene === 'error') throw new Error('The daemon is busy reading another ferret; try again in a moment.');
+    if (scene === 'error') throw new DaemonCallError(409, 'time_busy', 'busy');
     return answer();
   },
 } as unknown as UsageClient;

@@ -33,6 +33,8 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(bars).toContain('✕ Tests (bun)');
     expect(bars).toContain('Read time.ts');
     expect(view.container.querySelector('[data-tl-lane="beside"]')).not.toBeNull();
+    // A wait's detail line is its time alone when its title already names its kind.
+    expect(view.container.querySelector('[data-time-waits] small')?.textContent).toBe('9:11 AM');
     await view.unmount();
   });
 
@@ -120,6 +122,11 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(text(partial.view.container)).toContain('Only the first 2 h 5 min were read. The rest is not counted yet.');
     expect(text(partial.view.container)).toContain('stopped after 20 s');
     expect(text(partial.view.container)).toContain('went on builds');
+    // The range does not claim to be all of it.
+    expect(partial.view.container.querySelector('[data-timeline-range]')?.textContent).toContain(
+      'Read so far: 9:00 AM',
+    );
+    expect(partial.view.container.querySelector('[data-timeline-range]')?.textContent).not.toContain('All of it');
     await partial.view.unmount();
 
     const unreadable = await open(() =>
@@ -153,6 +160,14 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(text(refused.container)).toContain('This device may not read time.');
     expect(refused.container.querySelector('[role="alert"] button')?.textContent).toBe('Try again');
     await refused.unmount();
+
+    const busy = await mount(
+      <TimePanel client={refusingClient(409, 'time_busy', 'time read in progress')} subject={FERRET} />,
+    );
+    await pause(20);
+    expect(text(busy.container)).toContain('The machine is busy reading another ferret. Try again in a moment.');
+    expect(text(busy.container)).not.toContain('could not be read');
+    await busy.unmount();
     expect(new DaemonCallError(409, 'time_busy', 'busy').code).toBe('time_busy');
   });
 });
