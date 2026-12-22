@@ -34,7 +34,10 @@ import {
   settle,
   text,
   type WorldOptions,
+  onFixtureClock,
 } from '../../support/app/copy-world.tsx';
+
+onFixtureClock();
 
 let mounted: Mounted | undefined;
 // The page's timers and `Date.now` are a hand-moved clock: an offer that runs out costs no real time (the DOM first: its registration replaces the timers).
