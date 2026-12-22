@@ -169,7 +169,7 @@
 .fy-end__summary {
   order: 2;
 }
-/* "Set for you": the whole row is the link, so the tap target is the row (never smaller than 44px) and the focus ring goes round the row. */
+/* "Change any time": the whole row is the link, so the tap target is the row (never smaller than 44px) and the focus ring goes round the row. */
 .fy-end__row[data-defaults-row] {
   padding-block: 0;
 }

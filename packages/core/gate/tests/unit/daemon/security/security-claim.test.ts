@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext, CallStanding, ConfigWriteJudgement } from '@ferretry/kernel/contract';
-import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE, type SecuritySettings } from '../../../../contract/index.ts';
+import {
+  DEFAULT_SECURITY_SETTINGS,
+  STEP_UP_ACTS,
+  STEP_UP_REQUIRED_CODE,
+  type SecuritySettings,
+} from '../../../../contract/index.ts';
 import { judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
 import { gateRoutes } from '../../../../daemon/lib/routes.ts';
 import { SecuritySettingsService } from '../../../../daemon/lib/security/service.ts';
@@ -30,7 +35,10 @@ function setup() {
   });
   const writes: SecuritySettings[] = [];
   const security = new SecuritySettingsService({
-    document: { read: () => ({ kind: 'defaults' }), write: async settings => void writes.push(settings) },
+    document: {
+      read: () => ({ kind: 'defaults' }),
+      write: async changed => void writes.push({ ...DEFAULT_SECURITY_SETTINGS, ...changed }),
+    },
     history: { record: async () => undefined, recent: async () => ({ entries: [], unreadable: 0, truncated: false }) },
     clock: { now: () => '2026-11-07T12:00:00.000Z' },
     widenCommand: 'fy daemon security set',
@@ -90,6 +98,31 @@ describe('G114 G115 PATCH /v1/security takes the proof it widens on, in the queu
     expect(JSON.parse(refused?.body ?? '{}')).toMatchObject({ code: STEP_UP_REQUIRED_CODE });
     expect(writes).toHaveLength(1);
     expect(taken()).toBe(1);
+  });
+
+  test('a raise whose right is gone by its turn is refused FIRST, and the proof is not spent', async () => {
+    const { taken, writes, routes, callAs } = setup();
+    const raise = callAs({ unlockValidityHours: 12 });
+    // The device lost the right between admission and its turn: the route's own governance now says no.
+    const call = {
+      ...raise.call,
+      governance: { governed: true, decide: () => ({ allowed: false, refusal: 'device-not-granted' }) },
+    } as unknown as CallContext;
+    expect(await refusedWith(routes['PATCH /v1/security'](call))).toBe(403);
+    expect(taken()).toBe(0);
+    expect(writes).toHaveLength(0);
+    // the same caller, right intact, still raises with its proof
+    expect(await answered(routes['PATCH /v1/security'](raise.call))).toBe(200);
+    expect(taken()).toBe(1);
+  });
+
+  test('a remote raise whose call carries no governance answer is refused, no proof is taken, nothing is written', async () => {
+    const { taken, writes, routes, callAs } = setup();
+    const raise = callAs({ unlockValidityHours: 12 });
+    const call = { ...raise.call, governance: undefined } as unknown as CallContext;
+    expect(await refusedWith(routes['PATCH /v1/security'](call))).toBe(403);
+    expect(taken()).toBe(0);
+    expect(writes).toHaveLength(0);
   });
 
   test('G114 G115 G131 a loosen-security proof never confirms a config loosening, judged first or not: the raise still takes it', async () => {

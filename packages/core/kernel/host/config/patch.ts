@@ -17,6 +17,11 @@
  *   defaults the unnamed sub-key changes meaning. No declared schema has that shape; a schema that does must name every
  *   sub-key it cares about in the patch.
  *
+ * - `deep` (only `ConfigFilesWriter.write`, and only together with `within`) merges one level further: a sub-key whose new
+ *   value is a mapping merges into the mapping already under that sub-key, each deeper key it names replaced (`undefined`
+ *   removes it), every one it does not name kept. A sub-key whose value is not a mapping (a scalar, a list) or whose current
+ *   value is not one is replaced whole; a list is never merged.
+ *
  * The result is built from entries, never by assignment, so a key spelled `__proto__` is an ordinary key (a value
  * inherited from the prototype has no entries of its own, so nothing is merged from one).
  */
@@ -25,13 +30,14 @@ export function patchedValue(
   patch: Readonly<Record<string, unknown>>,
   within: readonly string[] = [],
   base: Readonly<Record<string, unknown>> = current,
+  deep = false,
 ): Record<string, unknown> {
   // A `within` that is not a list (untyped JS) names nothing: a string must never be read as its letters.
   const named = new Set(Array.isArray(within) ? within : []);
   const entries = new Map(Object.entries(current));
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) entries.delete(key);
-    else entries.set(key, named.has(key) ? mergedMapping(base[key], value) : value);
+    else entries.set(key, named.has(key) ? mergedMapping(base[key], value, deep) : value);
   }
   return Object.fromEntries(entries);
 }
@@ -42,13 +48,23 @@ export const isWithinList = (within: unknown): boolean => within === undefined |
 const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** One level: `change`'s sub-keys over `existing`'s, `undefined` removing one; anything but two mappings is `change`. */
-function mergedMapping(existing: unknown, change: unknown): unknown {
+/** What an edit may ask of the merge: the sections to merge, and whether they merge one level deeper. */
+export interface MergeRule {
+  readonly within?: readonly string[];
+  readonly deep?: true;
+}
+
+/** Whether a merge rule is what the contract says; `deep` without `within`, or not `true`, is refused, never guessed at. */
+export const isMergeRule = (rule: { readonly within?: unknown; readonly deep?: unknown }): boolean =>
+  isWithinList(rule.within) && (rule.deep === undefined || (rule.deep === true && rule.within !== undefined));
+
+/** One level (two with `deep`): `change`'s sub-keys over `existing`'s, `undefined` removing one; anything but two mappings is `change`. */
+function mergedMapping(existing: unknown, change: unknown, deep: boolean): unknown {
   if (!isMapping(change)) return change;
   const entries = new Map(Object.entries(isMapping(existing) ? existing : {}));
   for (const [key, value] of Object.entries(change)) {
     if (value === undefined) entries.delete(key);
-    else entries.set(key, value);
+    else entries.set(key, deep ? mergedMapping(entries.get(key), value, false) : value);
   }
   return Object.fromEntries(entries);
 }

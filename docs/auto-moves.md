@@ -1,6 +1,6 @@
 # Automatic moves between allowed logins
 
-The Warden moves a ferret to another login when its own login hit a limit, passed its hard budget, or ended
+The Warden moves a ferret to another login when its own login hit a limit or ended
 (`autoMove` in `warden.yaml`). **It moves the ferret by itself only between two logins the owner marked "allowed for
 automatic moves".** Any other pair is a proposal: one approval, "Move X to Y?", and the move is made when the owner
 approves it. The owner's words (17 Dec 2026): "Move by itself, but only between logins I mark as allowed."

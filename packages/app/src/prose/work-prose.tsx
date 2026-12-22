@@ -54,6 +54,7 @@ export function WorkProse({
   className,
   terms,
   docKey,
+  fileKey,
   heights = deviceHeights,
   postProcessing,
 }: {
@@ -63,6 +64,8 @@ export function WorkProse({
   readonly terms?: readonly ProseTerm[];
   /** Names this document within its machine (`agenda:A12:why`, `task:F12:brief`), so a rewrite of it keeps the box's height. Absent: the words themselves name it. */
   readonly docKey?: string;
+  /** The text is a FILE's (see `ProseProps.fileKey`): read without the chat's pre-parse limits, and its last drawing kept while a rewrite of the same key is read. */
+  readonly fileKey?: string;
   /** Where this device remembers heights. Absent: the browser's own storage. */
   readonly heights?: RenderedHeights;
   /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
@@ -90,6 +93,7 @@ export function WorkProse({
             className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
             {...(terms === undefined ? {} : { terms })}
             {...(postProcessing === undefined ? {} : { postProcessing })}
+            {...(fileKey === undefined ? {} : { fileKey })}
             text={text}
           />
         </ReferenceSurfaceProvider>

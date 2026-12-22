@@ -112,6 +112,29 @@ export class SessionSpendReader {
     return out;
   }
 
+  /**
+   * What each session has spent as LAST READ, and nothing more: no read is queued, no entry is touched, no clock is read. This is
+   * what a poll that must never cause a transcript read asks (Insights' running ferrets). A session not read yet, or read under
+   * another launch than `generations` names, is `pending` with its sentence: never a figure from before a relaunch, never a 0.
+   */
+  peek(sessions: readonly string[], generations?: ReadonlyMap<string, string>): ReadonlyMap<string, SessionSpend> {
+    const out = new Map<string, SessionSpend>();
+    for (const session of sessions) {
+      if (out.has(session)) continue;
+      const entry = this.#entries.get(session);
+      const generation = generations?.get(session);
+      if (entry === undefined)
+        out.set(session, { status: 'pending', note: 'Not read yet: nothing has asked for its transcript.' });
+      else if (entry.generation !== undefined && generation !== undefined && entry.generation !== generation)
+        out.set(session, {
+          status: 'pending',
+          note: 'Not read yet: this ferret was launched again, so its figures are being read again.',
+        });
+      else out.set(session, entry.spend);
+    }
+    return out;
+  }
+
   /** The cost cells of a session as last read (memory only, nothing is queued); `undefined` when it has not been read. */
   windowsOf(session: string): SessionWindows | undefined {
     return this.#entries.get(session)?.windows;
@@ -228,6 +251,7 @@ export class SessionSpendReader {
         calls: fold.totals.calls,
         inputTokens: fold.totals.inCache + fold.totals.inNew,
         cachedInputTokens: fold.totals.inCache,
+        ...(fold.totals.inWrite === undefined ? {} : { cacheWriteInputTokens: fold.totals.inWrite }),
         outputTokens: fold.totals.out,
         cost: costOfFolds([fold]),
       },

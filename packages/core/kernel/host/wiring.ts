@@ -209,6 +209,8 @@ function loopHealthFor(
   return {
     pressure: machinePressure,
     disk: () => diskFreeFraction(facts, home),
+    diskSpace: () => facts.diskSpace(home),
+    machine: { cpus: facts.cpus, totalMemoryBytes: facts.totalMemoryBytes },
     ioPressure: procIoPressure(clock),
     ...(watchdogLimitMs > 0
       ? { watchdog: () => workerLoopWatchdog({ limitMs: watchdogLimitMs, nowMs: clock.nowMs, prefix: 'fyd ' }) }

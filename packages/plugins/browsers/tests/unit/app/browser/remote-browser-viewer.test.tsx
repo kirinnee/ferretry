@@ -1671,3 +1671,151 @@ describe('RemoteBrowserViewer pictures that wait to be decoded', () => {
     expect(must(cover(renderer), 'the cover').findAllByType('button')).toHaveLength(0);
   });
 });
+
+describe('RemoteBrowserViewer a picture that arrives before the status names its page', () => {
+  /** A viewer on page A with no picture yet; every picture's URL is numbered in the order one is made for the screen. */
+  function early() {
+    const sockets: FakeSocket[] = [];
+    const created: string[] = [];
+    const socketFactory = () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    };
+    const createObjectUrl = () => {
+      created.push(`blob:early-${String(created.length + 1)}`);
+      return created.at(-1) ?? '';
+    };
+    const revokeObjectUrl = () => undefined;
+    const measureFrame = () => frameRect;
+    const tree = (pageId: string, daemon: DaemonConnection = daemonA) => (
+      <RemoteBrowserViewer
+        daemon={daemon}
+        scope={daemonSessionScope(daemon, 'session-a')}
+        status={running('session-a', pageId)}
+        interactive
+        measureFrame={measureFrame}
+        now={() => 1_000}
+        socketFactory={socketFactory}
+        createObjectUrl={createObjectUrl}
+        revokeObjectUrl={revokeObjectUrl}
+      />
+    );
+    const renderer = render(tree('page-a'));
+    const open = (index: number): FakeSocket => {
+      const socket = sockets[index];
+      if (socket === undefined) throw new Error('no socket was opened');
+      run(() => {
+        socket.readyState = 1;
+        socket.emit('open', new Event('open'));
+      });
+      return socket;
+    };
+    const arrive = (socket: FakeSocket, pageId: string) =>
+      run(() => socket.emit('message', new MessageEvent('message', { data: frame(pageId) })));
+    const waiting = () => text(renderer.root).includes('Waiting for the first frame');
+    return { renderer, sockets, created, tree, open, arrive, waiting };
+  }
+
+  it('shows the picture once the status names its page, and input still waits for it to be painted', () => {
+    const { renderer, created, tree, open, arrive, waiting } = early();
+    const socket = open(0);
+
+    // Act — page B's picture arrives while the status still names A: nothing is shown, then the status names B
+    arrive(socket, 'page-b');
+    expect(waiting()).toBe(true);
+    expect(created).toEqual([]);
+    run(() => renderer.update(tree('page-b')));
+
+    // Assert — it is on screen with no second picture from the daemon, and a person's input names no page until it has painted
+    expect(created).toEqual(['blob:early-1']);
+    expect(waiting()).toBe(false);
+    for (const surface of renderer.root.findAll(node => node.props.className === 'fy-remote-browser-input'))
+      run(() => surface.props.onPointerMove(pointerEvent({ buttons: 0 })));
+    expect(socket.pages()).toEqual([]);
+    painted(renderer, 'blob:early-1');
+    const surface = renderer.root.find(node => node.props.className === 'fy-remote-browser-input').props;
+    run(() => surface.onPointerMove(pointerEvent({ buttons: 0 })));
+    expect(socket.pages()).toEqual(['page-b']);
+  });
+
+  it('keeps only the newest early picture', () => {
+    const { renderer, created, tree, open, arrive, waiting } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    arrive(socket, 'page-c');
+    run(() => renderer.update(tree('page-c')));
+    expect(created).toEqual(['blob:early-1']);
+    expect(waiting()).toBe(false);
+  });
+
+  it('gives an early picture up when the status names another page, and never shows it for that one', () => {
+    const { renderer, created, tree, open, arrive, waiting } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() => renderer.update(tree('page-c')));
+    expect(waiting()).toBe(true);
+    run(() => renderer.update(tree('page-b')));
+    // B is named after C was: the early picture of B is gone, so B waits for a picture of its own.
+    expect(waiting()).toBe(true);
+    expect(created).toEqual([]);
+    arrive(socket, 'page-b');
+    expect(waiting()).toBe(false);
+    expect(created).toEqual(['blob:early-1']);
+  });
+
+  it('gives an early picture up on a new connection', () => {
+    const { renderer, sockets, created, tree, open, arrive, waiting } = early();
+    arrive(open(0), 'page-b');
+    run(() => renderer.update(tree('page-a', daemonB)));
+    expect(sockets).toHaveLength(2);
+    open(1);
+    run(() => renderer.update(tree('page-b', daemonB)));
+    expect(waiting()).toBe(true);
+    expect(created).toEqual([]);
+  });
+  it('a held picture does not take back “the picture stopped” for its page', () => {
+    const { renderer, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() =>
+      socket.emit('message', new MessageEvent('message', { data: JSON.stringify({ pictureStopped: 'page-b' }) })),
+    );
+    run(() => renderer.update(tree('page-b')));
+    expect(text(renderer.root)).toContain('The live picture stopped.');
+  });
+
+  it('a held picture does not mark a stream the daemon refused (1008) live, nor take its reason and passkey button away', () => {
+    const { renderer, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1008, reason: 'grant_step_up_required' })));
+    expect(renderer.root.findAll(node => node.props['data-remote-browser-confirm'] === '').length).toBeGreaterThan(0);
+    run(() => renderer.update(tree('page-b')));
+    expect(renderer.root.findAll(node => node.props['data-remote-browser-confirm'] === '').length).toBeGreaterThan(0);
+    expect(renderer.root.findAll(node => node.props['data-display-state'] === 'disconnected').length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('a held picture is not drawn as live after the page closed (1000)', () => {
+    const { renderer, created, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1000, reason: 'the page closed' })));
+    run(() => renderer.update(tree('page-b')));
+    expect(created).toEqual([]);
+    expect(renderer.root.findAll(node => node.props['data-display-state'] === 'disconnected').length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('a held picture is not shown on a dropped stream (1006), nor after the reconnect', () => {
+    const { renderer, created, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1006 })));
+    run(() => renderer.update(tree('page-b')));
+    expect(created).toEqual([]);
+  });
+});

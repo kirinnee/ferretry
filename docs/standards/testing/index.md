@@ -734,7 +734,7 @@ an overlay with split devices and `xino` off (a container, some CI runners) the 
 
 Every unit test is cleaned up after: roots that `mount` / `render` made are unmounted and `document.body` is swept
 (`packages/app/tests/support/dom-leak-guard.ts`, preloaded by `bunfig.unit.toml`), and the network globals happy-dom replaces (`fetch`, `Request`, `Response`, `Headers`, `WebSocket`, `AbortController`, `AbortSignal`) are put back, because the whole tier runs in ONE process and a
-leftover screen fails some later file. A group that sets `"leakGuard": true` in `config/test-groups.json` also
+leftover screen fails some later file. The same guard stops every `DaemonClient` an earlier file left running the moment the next file's first test begins (a client that is never stopped redials its event feed for as long as the process lives, and its wait fires inside whatever file runs then), and prints one line naming the file that left it; that is a notice, never a failure. A group that sets `"leakGuard": true` in `config/test-groups.json` also
 **fails** the test that still leaves nodes in the body or an interval of ours running. `pwa-features` has it; turn
 it on for another group once its leaks are fixed. Outside `test.sh` set `FY_DOM_LEAK_GUARD=enforce`.
 
@@ -883,6 +883,23 @@ The product keeps the same line: `fy daemon stop`'s escalation is `systemctl --u
 group ends every agent.
 
 ---
+
+## Settle before you match, in a concurrent file
+
+Bun 1.4.4 runs `.rejects` / `.resolves` by re-entering the event loop inside the matcher. The nested wait overwrites the
+ready list the outer loop is walking, and a child's one-shot pipe close is lost: a git process another case started has
+exited, but its read never settles until a timeout (13 of 16 runs hung with the raw matcher, none of 8,000 with the
+promise settled first). It needs overlap, so it lives in files that run cases concurrently. In a file with `.concurrent`,
+hand the matcher a promise that has already settled:
+
+```ts
+import { settled } from '@ferretry/kernel/testing';
+await expect((await settled(startFerret(draft))).promise).rejects.toThrow('fetch failed');
+```
+
+Pass a promise, not a function. `scripts/validate/settle-before-match.sh` refuses a raw `.rejects` / `.resolves` in such a
+file, naming `path:line`; `settle-before-match.allow` lists a file another change is making serial. Bun 1.5.0 fixes the
+loop, and the helper and the gate go with that bump.
 
 ## Quick Checklist
 

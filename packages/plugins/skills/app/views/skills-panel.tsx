@@ -151,7 +151,7 @@ function SkillsList({
         onRetry={() => void reload()}
       />
     );
-  if (inventory === undefined) return <Loading kind="page" label="Reading skills…" />;
+  if (inventory === undefined) return <Loading kind="panel" label="Reading skills…" />;
 
   const skills = sortedSkills(inventory.skills);
   const chips = skillChips(skills, query);

@@ -22,7 +22,7 @@ import type { PacksClient } from '../../lib/client.ts';
 import type { ConfigFiles } from '../../lib/pack-config.ts';
 import type { PackConfigPatch } from '../../lib/pack/pack-files.ts';
 import { ChoiceCards, SettingGroup, SettingRow, useAction } from '@ferretry/app';
-import { Button, cn, Loading } from '../../ui.ts';
+import { Button, cn, daemonOfClient, Loading } from '../../ui.ts';
 import { RoutingPromptCard } from './routing-prompt-card.tsx';
 import { type MachinePack, useMachinePack } from './use-machine-pack.ts';
 
@@ -210,7 +210,15 @@ function NumbersForm({
   );
 }
 
-function PackPanel({ view, state }: { readonly view: PackView; readonly state: MachinePack }) {
+function PackPanel({
+  view,
+  state,
+  daemon,
+}: {
+  readonly view: PackView;
+  readonly state: MachinePack;
+  readonly daemon?: string;
+}) {
   const { config } = view;
   /** The card the owner has picked but not applied: arrow keys move through the cards, so a pick alone saves nothing. */
   const [pick, setPick] = useState<PackDecisionMode | null>(null);
@@ -321,12 +329,12 @@ function PackPanel({ view, state }: { readonly view: PackView; readonly state: M
         </p>
       ) : null}
 
-      <RoutingPromptCard view={view} state={state} />
+      <RoutingPromptCard view={view} state={state} {...(daemon === undefined ? {} : { daemon })} />
     </div>
   );
 }
 
-function PackSettingsView({ state }: { readonly state: MachinePack }) {
+function PackSettingsView({ state, daemon }: { readonly state: MachinePack; readonly daemon?: string }) {
   const { read } = state;
   if (read.kind === 'loading') return <Loading kind="bar" label="Reading Pack mode…" />;
   if (read.kind === 'failed')
@@ -335,7 +343,7 @@ function PackSettingsView({ state }: { readonly state: MachinePack }) {
         {read.message}
       </p>
     );
-  return <PackPanel view={read.view} state={state} />;
+  return <PackPanel view={read.view} state={state} {...(daemon === undefined ? {} : { daemon })} />;
 }
 
 function ConnectedPackSettings({
@@ -345,7 +353,7 @@ function ConnectedPackSettings({
   readonly client: PacksClient;
   readonly configFiles: ConfigFiles;
 }) {
-  return <PackSettingsView state={useMachinePack(client, configFiles)} />;
+  return <PackSettingsView daemon={daemonOfClient(client)} state={useMachinePack(client, configFiles)} />;
 }
 
 /** The panel: an injected state (tests, harness) or the machine's own, read through the per-daemon client. */
@@ -361,7 +369,7 @@ export function PackSettingsSurface({
   return state === undefined ? (
     <ConnectedPackSettings client={client} configFiles={configFiles} />
   ) : (
-    <PackSettingsView state={state} />
+    <PackSettingsView daemon={daemonOfClient(client)} state={state} />
   );
 }
 

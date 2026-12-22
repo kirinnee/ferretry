@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { type ReactElement, type ReactNode, use } from 'react';
 import { PROSE_TAKERS, provideToShell, registeredProse } from '../../../src/connect/provides.ts';
-import { ProseView } from '../../../src/prose/prose-view.tsx';
+import { ProseView, STAND_IN_PARSE_LIMIT } from '../../../src/prose/prose-view.tsx';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import type { Standing } from '../../../src/client/inventory.ts';
 import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
@@ -21,8 +21,8 @@ const providerOf = (id: string, mark: string): SurfaceEntry => {
   return entryOf(
     manifest,
     provideToShell(implementApp(manifest, { build: () => ({}) }), {
-      prose: ({ text, className }) => (
-        <section data-mark={mark} className={className}>
+      prose: ({ text, className, fileKey }) => (
+        <section data-mark={mark} className={className} data-file={fileKey}>
           {text}
         </section>
       ),
@@ -75,6 +75,25 @@ describe('shell.prose', () => {
     expect(drawn?.getAttribute('data-mark')).toBe('conversation');
     expect(drawn?.className).toBe('fy-seg');
     expect(drawn?.textContent).toBe('hello');
+  });
+
+  test('hands the provided view the key of the file it is drawing, and none otherwise', async () => {
+    const surfaces = [providerOf('conversation', 'conversation')];
+    view = await mount(inShell(surfaces, <ProseView text="hi" fileKey="file:a.md" />));
+    expect(view.container.querySelector('section')?.getAttribute('data-file')).toBe('file:a.md');
+    await view.unmount();
+    view = await mount(inShell(surfaces, <ProseView text="hi" />));
+    expect(view.container.querySelector('section')?.hasAttribute('data-file')).toBe(false);
+  });
+
+  test('a text over the parse limit is shown as it is, never parsed on the page', async () => {
+    const big = `**bold** ${'x '.repeat(STAND_IN_PARSE_LIMIT)}`;
+    view = await mount(<ProseView text={big} />);
+    expect(view.container.querySelector('strong')).toBeNull();
+    expect(view.container.querySelector('pre')?.textContent).toBe(big);
+    await view.unmount();
+    view = await mount(<ProseView text="**bold** words" />);
+    expect(view.container.querySelector('strong')?.textContent).toBe('bold');
   });
 
   test('draws the shell Markdown when nobody provides it, and outside a shell', async () => {

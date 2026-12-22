@@ -221,6 +221,14 @@ export function RemoteBrowserViewer({
   const screenRef = useRef(0);
   /** Ends every picture still waiting to be decoded or shown (the lane of the attached socket, if any). */
   const dropPendingRef = useRef<(() => void) | null>(null);
+  /**
+   * The newest picture of a page the status has not named yet (a click can be answered before the status that says so), kept as bytes only. It is
+   * shown when the status then names ITS page, and given up when another page is named, on a new connection and when the stream ends; a page that
+   * stands still sends no second picture, so a picture thrown away here is a pane that waits for ever.
+   */
+  const earlyFrameRef = useRef<NonNullable<ReturnType<typeof decodeRemoteBrowserFrame>> | null>(null);
+  /** Shows the early picture if it is the active page's (and gives it up either way); set by the attached stream, which owns the lane. */
+  const showEarlyRef = useRef<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [frameRevision, setFrameRevision] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -462,6 +470,7 @@ export function RemoteBrowserViewer({
     if (previousUrlRef.current !== null) revokeObjectUrl(previousUrlRef.current);
     previousUrlRef.current = null;
     previousPageRef.current = currentPageId;
+    earlyFrameRef.current = null;
     pressedKeysRef.current.clear();
     pressedPointersRef.current.clear();
     clickRunRef.current = null;
@@ -477,6 +486,7 @@ export function RemoteBrowserViewer({
     previousPageRef.current = currentPageId;
     // A picture still being decoded for the old page must not draw under the new one, nor bind input to the old page.
     dropPendingRef.current?.();
+    showEarlyRef.current?.();
     pressedKeysRef.current.clear();
     pressedPointersRef.current.clear();
     clickRunRef.current = null;
@@ -534,6 +544,22 @@ export function RemoteBrowserViewer({
       },
     });
     dropPendingRef.current = () => lane.drop();
+    earlyFrameRef.current = null;
+    const offerFrame = (frame: NonNullable<ReturnType<typeof decodeRemoteBrowserFrame>>): void => {
+      arrivalRef.current += 1;
+      lane.offer({
+        url: createObjectUrl(new Blob([frame.jpegBytes], { type: 'image/jpeg' })),
+        scale: frame.scale,
+        arrival: arrivalRef.current,
+        pageId: frame.pageId,
+        screen: screenRef.current,
+      });
+    };
+    showEarlyRef.current = () => {
+      const held = earlyFrameRef.current;
+      earlyFrameRef.current = null;
+      if (held !== null && held.pageId === activePageRef.current && !superseded()) offerFrame(held);
+    };
     socket.addEventListener('open', () => {
       if (!superseded()) {
         confirmationRef.current = false;
@@ -549,6 +575,7 @@ export function RemoteBrowserViewer({
       if (typeof event.data === 'string') {
         const pageId = stoppedRemotePicture(event.data);
         if (pageId === undefined) return;
+        if (earlyFrameRef.current?.pageId === pageId) earlyFrameRef.current = null;
         if (pageId === activePageRef.current) {
           // A picture still being decoded is older than this word and would take it back. What is held down is let go of while input still
           // counts as painted; from here nothing is painted, so nothing is sent to a page nobody can see.
@@ -567,16 +594,12 @@ export function RemoteBrowserViewer({
       if (frame.pageId !== livePageId) {
         // It still says that page's picture runs again.
         setStopped(current => (current?.pageId === frame.pageId ? null : current));
+        // The status may be about to name this page: keep the newest such picture and show it then.
+        earlyFrameRef.current = frame;
         return;
       }
-      arrivalRef.current += 1;
-      lane.offer({
-        url: createObjectUrl(new Blob([frame.jpegBytes], { type: 'image/jpeg' })),
-        scale: frame.scale,
-        arrival: arrivalRef.current,
-        pageId: frame.pageId,
-        screen: screenRef.current,
-      });
+      earlyFrameRef.current = null;
+      offerFrame(frame);
     });
     socket.addEventListener('error', () => {
       if (!superseded()) setError('The authenticated remote display connection failed.');
@@ -585,6 +608,7 @@ export function RemoteBrowserViewer({
       if (superseded()) return;
       // A picture that was still being decoded when the stream ended must not mark it live again, or clear the reason it ended.
       lane.drop();
+      earlyFrameRef.current = null;
       confirmationRef.current = false;
       setConfirming(false);
       setDisplayState('disconnected');
@@ -611,6 +635,8 @@ export function RemoteBrowserViewer({
       disposed = true;
       lane.drop();
       if (dropPendingRef.current !== null && socketRef.current === socket) dropPendingRef.current = null;
+      if (socketRef.current === socket) showEarlyRef.current = null;
+      earlyFrameRef.current = null;
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
       if (socket.readyState === 1) releasePressedKeys();
       pressedPointersRef.current.clear();

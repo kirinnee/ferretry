@@ -45,6 +45,7 @@ export function RouterLink({
   children,
   button,
   className,
+  onFollow,
   ...marks
 }: {
   readonly href: string;
@@ -53,10 +54,13 @@ export function RouterLink({
   readonly button?: true;
   /** Replaces the link's own classes (a row that is itself the link). */
   readonly className?: string;
+  /** Called when the link is followed (a click on it, a new tab and a middle click included). */
+  readonly onFollow?: () => void;
   readonly [mark: `data-${string}` | `aria-${string}`]: string;
 }): ReactNode {
   const router = useOptionalRouter();
   const go = (event: MouseEvent<HTMLAnchorElement>): void => {
+    onFollow?.();
     if (router === null || event.defaultPrevented || event.button !== 0) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -66,6 +70,9 @@ export function RouterLink({
     <a
       href={href}
       onClick={go}
+      onAuxClick={event => {
+        if (event.button === 1) onFollow?.();
+      }}
       className={
         className ??
         (button === true ? 'kt-btn min-h-11 px-4 no-underline' : 'inline-flex min-h-11 items-center text-cell')
@@ -89,6 +96,10 @@ export interface SummaryStep {
   readonly phase?: 'daemon' | 'client';
   /** `false`: the step is never asked; its own default answered it (`OnboardingDecl.asked`), so it is listed as set for the person, with a Change link. */
   readonly asked?: false;
+  /** This run answered the step (any answer): what an earlier run did is not this. */
+  readonly ranHere?: true;
+  /** A save the page registered ran and resolved in this run (and nobody took the row over since): only then may its row say what the default is. */
+  readonly appliedHere?: true;
 }
 
 /** Where a machine's setup is: the flow, which resumes at the first page still to answer. */
