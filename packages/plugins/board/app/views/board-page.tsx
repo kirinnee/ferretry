@@ -275,7 +275,7 @@ export function BoardPage({
       touch: phone,
       emptyState: !claimNoPublic ? undefined : (
         <span data-private-empty="">
-          No public tasks here.{' '}
+          No public tasks in this view.{' '}
           <button className="fy-board__retry" onClick={() => setFilters({ ...filters, agents: true })} type="button">
             Show private tasks
           </button>

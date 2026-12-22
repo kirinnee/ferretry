@@ -33,8 +33,10 @@ it('offers private tasks only in an empty filtered view, including Archive, and 
       view = await mount(page(search));
       const root = view.container;
       await settleUntil(() => root.querySelector('[data-private-empty]') !== null, 'public empty state', interact);
-      expect(root.querySelector('[data-private-empty]')?.textContent).toBe('No public tasks here. Show private tasks');
-      if (kind === 'kanban') expect(root.querySelectorAll('.fy-board-lane')).toHaveLength(phone ? 0 : 9);
+      expect(root.querySelector('[data-private-empty]')?.textContent).toBe(
+        'No public tasks in this view. Show private tasks',
+      );
+      if (kind === 'kanban') expect(root.querySelectorAll('.fy-board-lane')).toHaveLength(phone ? 0 : 8);
       await interact(() =>
         must(root.querySelector<HTMLButtonElement>('[data-private-empty] button'), 'Show private tasks').click(),
       );
@@ -93,7 +95,7 @@ it('keeps its own words when public tasks exist but none are linked or match the
     }
     await settleUntil(() => root.textContent?.includes(words) === true, words, interact);
     expect(root.querySelector('[data-private-empty]')).toBeNull();
-    expect(root.textContent).not.toContain('No public tasks here');
+    expect(root.textContent).not.toContain('No public tasks in this view');
     await view.unmount();
     view = null;
   }
@@ -155,12 +157,40 @@ it('makes no offer where it cannot know: one phone lane, or a machine that faile
 
   for (const second of ['fail', 'wait'] as const) {
     root = await mount1(`${base}&view=kanban`, false, [], second);
-    // The laptop answered with nothing: its nine lanes are drawn, but the workstation is unknown, never "0 tasks".
-    await settleUntil(() => root.querySelectorAll('.fy-board-lane').length === 9, 'the laptop’s nine lanes', interact);
+    // The laptop answered with nothing: its eight open lanes are drawn, but the workstation is unknown, never "0 tasks".
+    await settleUntil(
+      () => root.querySelectorAll('.fy-board-lane').length === 8,
+      'the laptop’s eight open lanes',
+      interact,
+    );
     await interact(async () => undefined);
     expect(root.querySelector('[data-private-empty]')).toBeNull();
-    expect(root.querySelectorAll('.fy-board-lane')).toHaveLength(9);
+    expect(root.querySelectorAll('.fy-board-lane')).toHaveLength(8);
     await view?.unmount();
   }
   view = null;
+});
+
+it('draws no Done column in an open view, even where the only public task is Done', async () => {
+  const done = boardTask('F1', {
+    visibility: 'public',
+    lane: 'done',
+    laneId: 'done',
+    work: { kind: 'make', stage: 'done' },
+  });
+  view = await mount(
+    <BoardPage
+      callsigns={new Map()}
+      machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
+      now={0}
+      onNavigate={() => undefined}
+      onSearch={() => undefined}
+      phone={false}
+      search={`project=${PROJECT}&view=kanban&agents=0`}
+      store={new DaemonBoardStore(fakePort(fakeDaemon([done]).port), fakeEnvironment())}
+    />,
+  );
+  const root = view.container;
+  await settleUntil(() => root.querySelectorAll('.fy-board-lane').length === 8, 'the eight open lanes', interact);
+  expect([...root.querySelectorAll('.fy-board-lane')].some(lane => lane.textContent?.startsWith('Done'))).toBe(false);
 });
