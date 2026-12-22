@@ -1,2 +1,3 @@
 # The browser-test cap (scripts/ci/browser-tests.ts): the LAST row is the cap. date, browser test files, tests (it/test openings), seconds, reason.
 2026-12-22	344	1315	10892	baseline before the owner order (2026-12-22): every real-Chrome test the repository ran; the cap drops to the ~90 that stay when the deletions land
+2026-12-22	63	256	571	visual cut 2026-12-22: the full visual grid and 280 browser files removed; 63 files / 256 tests left, measured in ONE process on a server: 325 passing, 625 s wall incl. one 150 s file
