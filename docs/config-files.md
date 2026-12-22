@@ -109,16 +109,20 @@ that is not there). Three rules, in order:
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
    one field never puts that held edit into effect; a WHOLE text saved over a held edit that still loosens is held whole, see below). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
-   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app (Settings › Files) with a
-   passkey proved for that act (`loosen-config`) — so a confirmation can never put into effect an edit nobody saw.
-   No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)), and the daemon
-   does not yet tell the owner that an edit is held: a declared GAP there. The owner DISCARDS a held edit (the file goes
-   back to the version in effect, or is removed when it never was in effect) with `fy config discard <file>`, the
-   **Discard** button beside Confirm in Settings › Files, or `POST /v1/config/discard`: a person's only (an agent
-   credential is refused), and it asks no passkey of its own, because it only tightens. A discard drops the whole
-   waiting version, so it **also drops everything else saved in the file since then** (the person's own save that waits
-   with it, a hand edit), and both say so before: the button asks once more, and `fy config discard` shows what it drops
-   (and says it again after) and discards exactly that etag — asked y/N at a terminal, and without one only with `--etag <etag>`.
+   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app with a passkey
+   proved for that act (`loosen-config`), from Settings › Files or the Requests screen — so a confirmation can never
+   put into effect an edit nobody saw. No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+   The owner DISCARDS a held edit (the file goes back to the version in effect, or is removed when it never was in
+   effect) with `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, or
+   `POST /v1/config/discard`: a person's only (an agent credential is refused), and it asks no passkey of its own,
+   because it only tightens. A discard drops the whole waiting version, so it **also drops everything else saved in
+   the file since then** (the person's own save that waits with it, a hand edit), and every surface says so before:
+   the button and the Request's Refuse ask once more, and `fy config discard` shows what it drops (and says it again
+   after) and discards exactly that etag — asked y/N at a terminal, and without one only with `--etag <etag>`.
+   **The daemon also asks the owner itself:** it raises one Request per held edit, names who made it from the session
+   credential, and ends it when the edit is confirmed, discarded or changed ([agenda.md](agenda.md#the-daemon-asks-the-owner-itself)).
+   Answering that Request confirms nothing: **Allow** is `POST /v1/config/confirm` and **Refuse** is `POST /v1/config/discard`,
+   both a person's, from the Requests screen or Settings › Files.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone

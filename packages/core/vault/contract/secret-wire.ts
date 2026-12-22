@@ -291,3 +291,27 @@ export const SECRET_CLONE_REFUSALS = [
 ] as const;
 export const SecretCloneRefusalSchema = z.enum(SECRET_CLONE_REFUSALS);
 export type SecretCloneRefusal = z.infer<typeof SecretCloneRefusalSchema>;
+
+/**
+ * WHAT A COPY THAT STOPPED PART-WAY LEFT BEHIND, as facts beside the sentence (`copy_incomplete`). Names only: no value, no
+ * path, no disk error. The sentence stays for an API caller; a screen draws these as short lines. `accounts.skipped` is an
+ * account the target already held (`as` is the handle it is held under). `secrets.notConfirmed` are the secrets whose state
+ * could not be read back, and `accounts.notConfirmed` the accounts whose filing ended in an error that does not say whether
+ * they landed.
+ */
+export const CopyIncompleteFactsSchema = z.strictObject({
+  accounts: z.strictObject({
+    filed: z.array(CloneAccountIdSchema).max(MAX_CLONE_ACCOUNTS).readonly(),
+    notConfirmed: z.array(CloneAccountIdSchema).max(MAX_CLONE_ACCOUNTS).readonly(),
+    skipped: z
+      .array(z.strictObject({ id: CloneAccountIdSchema, as: CloneAccountIdSchema }))
+      .max(MAX_CLONE_ACCOUNTS)
+      .readonly(),
+  }),
+  secrets: z.strictObject({
+    held: z.array(CloneableSecretNameSchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
+    notHeld: z.array(CloneableSecretNameSchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
+    notConfirmed: z.array(CloneableSecretNameSchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
+  }),
+});
+export type CopyIncompleteFacts = z.infer<typeof CopyIncompleteFactsSchema>;

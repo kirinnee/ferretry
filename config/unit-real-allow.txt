@@ -4,6 +4,8 @@ process	packages/app/tests/unit/ui/public-facilities.test.tsx
 process	packages/app/tests/unit/vite-config-node-load.test.ts
 process	packages/app/tests/unit/worker/service-worker.test.ts
 process	packages/cli/tests/unit/daemon-reads.test.ts
+wait	packages/core/kernel/tests/unit/host-config/held-requests.test.ts
+wait	packages/core/vault/tests/unit/app/copy-panel.test.tsx
 process	packages/plugins/access/tests/unit/contract/pairing-try-lifetime.test.ts
 process	packages/plugins/accounts/tests/unit/ssh-agents/agents.test.ts
 process	packages/plugins/accounts/tests/unit/ssh-agents/api.test.ts
@@ -21,6 +23,7 @@ process	packages/plugins/codex/tests/unit/harness-parts.test.ts
 process	packages/plugins/connections/tests/unit/worker/hosted-deploy-seed.test.ts
 process	packages/plugins/connections/tests/unit/worker/relay-config.test.ts
 process	packages/plugins/connections/tests/unit/worker/tunnel-pool-config.test.ts
+wait	packages/plugins/conversation/tests/unit/daemon/harness-seam.test.ts
 process	packages/plugins/feed/tests/unit/bootstrap-script.test.ts
 process	packages/plugins/feed/tests/unit/clock-script.test.ts
 process	packages/plugins/feed/tests/unit/sign.test.ts

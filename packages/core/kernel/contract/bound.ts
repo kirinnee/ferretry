@@ -357,6 +357,12 @@ export type AgentControlKind = (typeof AGENT_CONTROL_KINDS)[number];
  */
 export interface AgentControlReader {
   allows(ferret: FerretId, kind: AgentControlKind): Promise<boolean>;
+  /**
+   * The callsign a reference proves a ferret by (`:callsign`, docs/reference-standard.md), from Ferrets' registry; `undefined`
+   * for a ferret it does not hold. A sentence that names a ferret to the owner (the held-change Request) names it by this, never
+   * by its id. Absent on a reader that cannot say (a stand-in): the sentence then names the id with no link.
+   */
+  callsignOf?(ferret: FerretId): string | undefined;
 }
 
 export const AgentControlPort = defineBoundPort<AgentControlReader>('agent-control', 'ferrets');
