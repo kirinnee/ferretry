@@ -7892,3 +7892,11 @@ int	1.1	packages/plugins/conversation/tests/integration/app/fy-render-frame.visu
 int	0.6	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
 int	0.6	packages/plugins/accounts/tests/integration/app/account-password.visual.test.ts
 int	0.6	packages/plugins/usage/tests/integration/app/context-view.visual.test.ts
+int	3.0	packages/core/ferrets/tests/integration/daemon/scratch/feature.test.ts
+int	1.0	packages/core/ferrets/tests/integration/daemon/scratch/real-disk.test.ts
+int	1.0	packages/core/ferrets/tests/integration/daemon/scratch/scratch-use.test.ts
+int	1.0	packages/core/ferrets/tests/integration/daemon/scratch/state-registry.test.ts
+int	1.0	packages/core/gate/tests/integration/daemon/agent-control-field-save.test.ts
+int	1.0	packages/core/kernel/tests/integration/host/root-scratch.test.ts
+int	1.0	packages/plugins/board/tests/integration/daemon/reminder-queue.test.ts
+int	1.0	packages/plugins/warden/tests/integration/stray-logins.test.ts
