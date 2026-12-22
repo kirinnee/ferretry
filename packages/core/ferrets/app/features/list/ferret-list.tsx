@@ -252,7 +252,7 @@ export function FerretListBody({
           </button>
         </div>
       )}
-      <div className="fy-sbar__list scroll-thin fy-outer-room" {...freeze.handlers}>
+      <div className="fy-sbar__list scroll-thin fy-outer-room" data-room-axis="x" {...freeze.handlers}>
         {empty ? (
           <div className="fy-sbar__empty fy-room" data-with-ferret="">
             {/* Asleep only when nothing runs: with other ferrets live behind the filter, the line stands alone. */}

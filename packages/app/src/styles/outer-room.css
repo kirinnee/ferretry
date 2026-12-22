@@ -13,6 +13,7 @@
        padding is raised to the room instead (content moves only in a style whose room is bigger than the padding it had).
      - `--room-bleed-top` (or -right, -bottom, -left) sets one side only: a box with a border on that side (the drawer's list slot,
        its divider on top) stops that side growing outward, and its padding is raised instead.
+     - `data-room-axis="x"` on a scroller gives the room left and right only: its rows would show in the band above and below it.
      - A sticky header inside it sticks at `top: var(--room-ex-top)`-below the scrollport's edge; a scroll bar sits after the
        padding, never on a shadow.
    ============================================================================ */
@@ -53,4 +54,10 @@
   --_rr: var(--room-panel-right);
   --_rb: var(--room-panel-bottom);
   --_rl: var(--room-panel-left);
+}
+/* A SCROLLER'S OWN AXIS: `data-room-axis="x"` gives the room on the left and right only. On the scroll axis the list's rows would show in the
+   band of room above and below it (a row poking past the divider under it), and the first and last row are cut by the scrolling itself. */
+.fy-outer-room[data-room-axis='x'] {
+  --_rt: 0px;
+  --_rb: 0px;
 }
