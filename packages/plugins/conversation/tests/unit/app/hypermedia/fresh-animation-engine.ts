@@ -7,12 +7,17 @@
  * had already filled. A test that needs the engine HERE loads its own instance (a query string is a new module to Bun),
  * so the process-wide one is only ever read, never filled.
  */
-type Door = typeof import('../../../../app/hypermedia/animation-engine.ts');
+import type { loadAnimationEngine } from '../../../../app/hypermedia/animation-engine.ts';
+
+/** `loadAnimationEngine` is named by a type import because the unused-code check cannot follow the computed path below. */
+type Door = typeof import('../../../../app/hypermedia/animation-engine.ts') & {
+  readonly loadAnimationEngine: typeof loadAnimationEngine;
+};
 
 let copies = 0;
 
 /** A new, never-loaded instance of the door. */
-export async function freshAnimationEngine(): Promise<Door> {
+async function freshAnimationEngine(): Promise<Door> {
   copies += 1;
   const path = `../../../../app/hypermedia/animation-engine.ts?fresh=${copies}`;
   return (await import(path)) as Door;
