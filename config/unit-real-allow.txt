@@ -51,7 +51,6 @@ process	packages/core/ferrets/tests/unit/daemon/session/filesystem/redacted-diff
 wait	packages/core/ferrets/tests/unit/parity/jobs.test.ts
 process	packages/core/ferrets/tests/unit/parity/routes-write.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
-wait	packages/core/kernel/tests/unit/host-sync/carrier.test.ts
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules-press.test.tsx
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules.test.tsx
 wait	packages/plugins/accounts/tests/unit/app/waiting-actions-spinner.test.tsx
