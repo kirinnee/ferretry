@@ -1,13 +1,12 @@
 /** One SKILL.md, read when opened and shown as the document it is: the front matter as its lines, the body as Markdown. */
-import { Markdown } from '@ferretry/app';
-import { ContextFailure, Loading, type ReadPress, useContextRead } from '@ferretry/app/ui';
-import { useCallback } from 'react';
+import { Markdown, type ReadCall, useRead } from '@ferretry/app';
+import { ContextFailure, Loading, loadFailureReason } from '@ferretry/app/ui';
 import type { SkillEntry, SkillFile } from '../../contract/index.ts';
 import { splitFrontMatter } from '../lib/skills-model.ts';
 import { SkillSheet } from './skill-sheet.tsx';
 
 /** Reads one SKILL.md for Open. */
-export type SkillFileLoader = (path: string, signal: AbortSignal, press: ReadPress) => Promise<SkillFile>;
+export type SkillFileLoader = (path: string, call: ReadCall) => Promise<SkillFile>;
 
 /** The front matter as the lines it is, then the body as the document it is. */
 function SkillDocument({ content }: { readonly content: string }) {
@@ -38,24 +37,20 @@ export function SkillFileSheet({
   readonly machineName: string;
   readonly onClose: () => void;
 }) {
-  const reader = useCallback(
-    (signal: AbortSignal, press: ReadPress) => load(skill.path, signal, press),
-    [load, skill.path],
-  );
-  const file = useContextRead(reader, true);
+  const file = useRead(call => load(skill.path, call), [load, skill.path]);
   return (
     <SkillSheet name="file" title={skill.name} closeLabel="Close SKILL.md" onClose={onClose}>
       <div className="flex min-w-0 flex-col gap-sm" data-context-skill-file={skill.name}>
         <p className="m-0 break-all font-mono text-2xs text-faint">{skill.path}</p>
-        {file.load.kind === 'failed' ? (
+        {file.error !== undefined ? (
           <ContextFailure
             machineName={machineName}
             what={`open ${skill.name}’s SKILL.md`}
-            reason={file.load.reason}
-            onRetry={file.reload}
+            reason={loadFailureReason(file.error)}
+            onRetry={() => void file.reload()}
           />
-        ) : file.load.kind === 'ready' ? (
-          <SkillDocument content={file.load.value.content} />
+        ) : file.value !== undefined ? (
+          <SkillDocument content={file.value.content} />
         ) : (
           <Loading kind="page" label="Reading SKILL.md…" />
         )}

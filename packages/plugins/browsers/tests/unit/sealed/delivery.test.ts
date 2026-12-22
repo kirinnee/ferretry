@@ -13,11 +13,11 @@ import { SealedPages } from '../../../daemon/sealed/page-guards.ts';
 import type { FrameClock, FrameTimer } from '../../../daemon/stream/contracts.ts';
 import { sealedDelivery } from '../../../daemon/stream/delivery.ts';
 import { heldViewerHost } from '../../../daemon/stream/held-host.ts';
-import {
-  type BrowserViewerHost,
-  type ViewerDownstream,
-  type ViewerStreamOptions,
-  type ViewerTerminalSignal,
+import type {
+  BrowserViewerHost,
+  ViewerDownstream,
+  ViewerStreamOptions,
+  ViewerTerminalSignal,
 } from '../../../daemon/stream/viewer-contracts.ts';
 import { BrowserViewerStream } from '../../../daemon/stream/viewer-stream.ts';
 import { quietPairingUses } from '../../support/no-pairing-screen.ts';
@@ -290,15 +290,10 @@ describe('R1: the HTTP picture and read leave only if no value began to live mea
 
   it('should let a person have the same picture', async () => {
     const { host, tabs, copy } = await ready();
-    tabs.automation.screenshot = async pageId => {
+    const picture = tabs.automation.screenshot;
+    tabs.automation.screenshot = async (pageId, options) => {
       copy.sealed.hold('f1' as FerretId, 'token', [SOURCE], LIVE);
-      return {
-        url: 'https://dash.example.test/',
-        title: '',
-        pages: [],
-        actedPageId: pageId,
-        screenshotBase64: 'iVBOR',
-      } as never;
+      return await picture(pageId, options);
     };
 
     const person = await host.request('POST', ACT, { body: { action: 'screenshot' } });

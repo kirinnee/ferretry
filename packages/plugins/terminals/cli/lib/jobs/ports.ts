@@ -1,8 +1,3 @@
-import type { PluginClient } from '@ferretry/kernel/manifest';
-
-/** The one way to the daemon: declared routes, through the plugin's client. */
-export type IJobGateway = Pick<PluginClient, 'call'>;
-
 /** The attachment's own process, as the verbs need it. The adapter reads the real one; tests hand in a fake. */
 export interface IJobProcess {
   readonly pid: number;

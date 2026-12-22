@@ -2,11 +2,8 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
-import { attachHandler } from '../../../../../daemon/lib/runtime/mounts/session-attach.ts';
-import { consoleInputHandler } from '../../../../../daemon/lib/runtime/mounts/session-console-input.ts';
 import { NO_TERMINAL_SENTENCE, paneFerret } from '../../../../../daemon/lib/runtime/mounts/ferret-path.ts';
-import { processHandlers } from '../../../../../daemon/lib/runtime/mounts/session-processes.ts';
-import { answer, attachSubsystem } from './processes-support.ts';
+import { answer, attachHandler, attachSubsystem, consoleInputHandler, processHandlers } from './processes-support.ts';
 
 /**
  * A ferret on the ACP runner (dsh) has no pane: attach, the Console's keys and the Processes list refuse it with one plain

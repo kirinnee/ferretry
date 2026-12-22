@@ -18,8 +18,6 @@ import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
  * times in a rolling hour (the next death is left dead and the owner is told once); a fleet-wide death (three sessions inside ten
  * seconds — the tmux server went) is revived in waves, leads first, children after their lead; and two revived sessions that die
  * again within two minutes (or more than half of a wave doing so) open a circuit breaker that stops every revive for a while.
- * (The old per-session cooldown and "a crash is revived once ever" are gone: the backoff and the move are what they were for, and
- * `revive.cooldownMinutes` is no longer read.)
  *
  * GAP (declared): no out-of-memory evidence is recorded anywhere today — a kill by the kernel's OOM killer
  * looks like SIGKILL (or exit 137) and is worded as exactly that. Nothing here claims "out of memory"; the

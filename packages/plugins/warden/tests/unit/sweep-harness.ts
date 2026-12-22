@@ -260,8 +260,6 @@ export function harness(
   options: {
     readonly investigationsHeld?: () => boolean;
     readonly config?: unknown;
-    /** The settings no longer read the file in effect still states. */
-    readonly unread?: readonly string[];
     readonly state?: unknown;
     readonly fleet?: readonly WardenFleetSession[];
     readonly settings?: Partial<WardenSweepSettings>;
@@ -497,7 +495,6 @@ export function harness(
     },
     config: {
       read: async () => configDocument,
-      unreadKeys: () => options.unread ?? [],
       write: async (value, patch) => {
         configDocument = JSON.parse(JSON.stringify(value));
         return options.held?.(patch) ?? [];

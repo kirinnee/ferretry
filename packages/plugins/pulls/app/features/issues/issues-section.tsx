@@ -15,7 +15,7 @@ import { repoSegment } from '../../../contract/repo-segment.ts';
 import { folded } from '../list/model.ts';
 import { localTime } from '../pr-page/format.ts';
 import { safeGithubUrl } from '../threads/place.ts';
-import type { IssuesClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { CardChip } from './card-chip.tsx';
 import {
   ageLabel,
@@ -155,7 +155,7 @@ function RepoIssues({ entry, shared }: { readonly entry: IssueRepoEntry; readonl
 }
 
 export interface IssuesSectionProps extends Shared {
-  readonly client: IssuesClient;
+  readonly client: PullsClient;
 }
 
 export function IssuesSection({ client, ...shared }: IssuesSectionProps) {

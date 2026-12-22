@@ -117,7 +117,6 @@ test('a SCOPED run lists the changed plugin, what mentions it and the platform t
   expect(has(lines, 'DRY RUN scope mode: scoped')).toBe(true);
   expect(has(lines, 'DRY RUN always-run parts: format gates typecheck build guards scripts-1')).toBe(true);
   expect(has(lines, 'DRY RUN check.ts guarantees --strict --tier unit --existence-only')).toBe(true);
-  expect(has(lines, 'DRY RUN check.ts parity-ticks --tier unit')).toBe(true);
   expect(has(lines, 'coverage ledger: SCOPED')).toBe(true);
   expect(has(lines, 'NOT the complete unit production ledger')).toBe(true);
   expect(has(lines, 'complete unit production ledger') && !has(lines, 'ledger: complete')).toBe(true);
@@ -143,9 +142,6 @@ test('a change outside the plugins is FULL: every unit test, the complete ledger
   expect(has(lines, 'DRY RUN scope mode: full')).toBe(true);
   expect(
     has(lines, 'DRY RUN check.ts guarantees --strict --tier unit --results coverage/unit --results coverage/scripts'),
-  ).toBe(true);
-  expect(
-    has(lines, 'DRY RUN check.ts parity-ticks --tier unit --results coverage/unit --results coverage/scripts'),
   ).toBe(true);
   expect(has(lines, 'DRY RUN coverage ledger: complete unit production ledger')).toBe(true);
   expect(has(lines, 'SCOPED')).toBe(false);

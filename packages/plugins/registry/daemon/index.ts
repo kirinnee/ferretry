@@ -1,5 +1,4 @@
 import { ApiError, type RouteHandler, type MemberRouteHandler } from '@ferretry/kernel/contract';
-import { buildGitHubRoutes } from './features/share/index.ts';
 import { RegistryPublicIntake } from './lib/registry-installs/public-intake.ts';
 import { PublicGitHubReader } from './adapters/public-github-reader.ts';
 import { GitHubIntake } from './lib/share/github.ts';
@@ -437,7 +436,6 @@ export default implementDaemon(manifest, {
       await findIndex.close();
     });
     const main = [
-      ...buildGitHubRoutes(kernel),
       ...publicInstallRoutes(installs),
       ...registrySiteRoutes({
         list: async () => await sites.list(),

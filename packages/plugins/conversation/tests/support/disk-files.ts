@@ -12,10 +12,9 @@ import { HarnessBytesRuntime, type TranscriptBytesHandle } from '../../daemon/re
 import type { TranscriptParser } from '../../daemon/reader/lib/transcript/types.ts';
 
 /**
- * The real-disk twin of `memory-files.ts`: the same names and semantics (`writeFile` on an existing file REWRITES it
- * in place and keeps its inode, `rename` and `link` keep it, `truncate` extends a file sparsely), over real files in a
- * real temporary folder, read through the production {@link HarnessBytesRuntime} by handles that hold a real file
- * descriptor. The integration tier uses it, so the same scenarios as the unit tier run against an actual file system.
+ * Real files in a real temporary folder, read through the production {@link HarnessBytesRuntime} by handles that hold a
+ * real file descriptor (`writeFile` on an existing file REWRITES it in place and keeps its inode, `rename` and `link`
+ * keep it, `truncate` extends a file sparsely). The adapter's cases live in the integration tier only.
  */
 
 const code = (value: string): Error => Object.assign(new Error(value), { code: value });
