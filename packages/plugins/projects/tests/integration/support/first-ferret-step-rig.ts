@@ -25,10 +25,12 @@ import {
   blockCentred,
   onePrimary,
   sceneBuilder,
+  settled,
   sharedChromium,
   textContrast,
   walkFocusRings,
 } from '@ferretry/app/testing/browser';
+import { setLook } from './live-look.ts';
 
 /** The part of the matrix one file runs: the blocking file a few looks, the realworld file all of them (assertions are the same). */
 export interface FirstFerretStepOptions {
@@ -136,29 +138,28 @@ export function registerFirstFerretStep(options: FirstFerretStepOptions): void {
     return { context, tab };
   };
 
+  /**
+   * Draws one look. `live` puts the look on the page that is already open (the scene reads style and palette once, into
+   * attributes on <html>); the first look of a case loads the page for real, so the state (scene) is always read at boot.
+   */
   const load = async (
     tab: Page,
     scene: SceneName,
     style: string,
     palette: string,
     mode: 'light' | 'dark',
+    live: boolean,
   ): Promise<void> => {
-    await tab.goto(
-      `${server?.url.origin ?? ''}/?state=${scene}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
-    );
-    await tab.waitForSelector('[data-scene-ready] [data-first-ferret-job]');
-    await tab.waitForTimeout(300);
+    if (live) await setLook(tab, style, palette);
+    else {
+      await tab.goto(
+        `${server?.url.origin ?? ''}/?state=${scene}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
+      );
+      await tab.waitForSelector('[data-scene-ready] [data-first-ferret-job]');
+    }
     // Every read after this one (contrast, geometry) is of a settled page: a 120 ms colour transition still in flight on a loaded
-    // runner gave "Start ferret" 1.92:1 once in CI. A looping animation (a spinner) never ends, so only the finite ones are waited for.
-    await tab.evaluate(
-      async () =>
-        await Promise.all(
-          document
-            .getAnimations()
-            .filter(animation => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY)
-            .map(animation => animation.finished.catch(() => undefined)),
-        ),
-    );
+    // runner gave "Start ferret" 1.92:1 once in CI. settled() ends every finite animation and leaves a looping one (a spinner) alone.
+    await settled(tab);
   };
 
   /** What the page itself says, read off the DOM. */
@@ -190,8 +191,9 @@ export function registerFirstFerretStep(options: FirstFerretStepOptions): void {
     palette: string,
     mode: 'light' | 'dark',
     loud: boolean,
+    live: boolean,
   ): Promise<Row> => {
-    await load(tab, scene, style, palette, mode);
+    await load(tab, scene, style, palette, mode, live);
     const fails: string[] = [];
     const warns: string[] = [];
     const centre = await blockCentred(tab);
@@ -252,7 +254,7 @@ export function registerFirstFerretStep(options: FirstFerretStepOptions): void {
           const { context, tab } = await session(width, mode);
           const failed: string[] = [];
           try {
-            for (const entry of styleList) {
+            for (const [index, entry] of styleList.entries()) {
               const row = await measureLook(
                 tab,
                 scene,
@@ -261,6 +263,7 @@ export function registerFirstFerretStep(options: FirstFerretStepOptions): void {
                 entry.defaultPalette,
                 mode,
                 entry.loud === true,
+                index > 0,
               );
               rows.push(row);
               if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
@@ -285,8 +288,8 @@ export function registerFirstFerretStep(options: FirstFerretStepOptions): void {
             const { context, tab } = await session(width, mode);
             const failed: string[] = [];
             try {
-              for (const palette of PALETTES) {
-                const row = await measureLook(tab, 'one', width, 'studio', palette.id, mode, false);
+              for (const [index, palette] of PALETTES.entries()) {
+                const row = await measureLook(tab, 'one', width, 'studio', palette.id, mode, false, index > 0);
                 rows.push(row);
                 if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
               }
