@@ -407,7 +407,8 @@ export class ConversationLeaseStore {
   }
 
   /**
-   * Removes every lease `session` holds, in every pool. Returns the conversations it released.
+   * Removes every lease `session` holds, in every pool, but the one of `except` (a ferret that went on in another conversation
+   * keeps the lease of the one it writes). Returns the conversations it released.
    *
    * The pool's lock is held for ONE lease at a time, never for work that grows with the number of lease files: the
    * session's leases are found first, without the lock (a list and a read of each file), and each is then re-read under
@@ -417,7 +418,7 @@ export class ConversationLeaseStore {
    * the sweep removes what is left after a day. One lease that cannot be read or removed is skipped and the rest go on:
    * what is returned is what was released.
    */
-  async releaseSession(session: string): Promise<readonly string[]> {
+  async releaseSession(session: string, except?: ConversationId): Promise<readonly string[]> {
     const released: string[] = [];
     for (const harness of HistoryHarnessSchema.options) {
       const mine: ConversationId[] = [];
@@ -425,7 +426,7 @@ export class ConversationLeaseStore {
       for (const name of names) {
         // The lock, a temporary, and any name this store never writes.
         const conversation = ConversationIdSchema.safeParse(name).data;
-        if (conversation === undefined) continue;
+        if (conversation === undefined || conversation === except) continue;
         try {
           const lease = parsedLease(await this.disk.read(harness, conversation), conversation);
           if (lease?.holder.session === session) mine.push(conversation);

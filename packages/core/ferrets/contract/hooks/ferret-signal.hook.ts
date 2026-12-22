@@ -1,5 +1,6 @@
 import { defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { ConversationIdSchema } from '../conversation-lease.ts';
 import { FerretIdSchema } from '../ids.ts';
 
 /**
@@ -22,11 +23,29 @@ export const FerretSignalKindSchema = z.enum(FERRET_SIGNAL_KINDS);
 export type FerretSignalKind = z.infer<typeof FerretSignalKindSchema>;
 
 /**
+ * A report that is NOT a state of the turn but a fact about WHICH conversation the harness is in now (Claude's
+ * `SessionStart` for every source and its `UserPromptSubmit` carry the id in their payload). It is deliberately not one of
+ * {@link FERRET_SIGNAL_KINDS}: those reach the `ferret.signal` hook, which the Warden hears as "a turn ended" or "a question
+ * waits" and sweeps on, and an id report is neither. It reaches no hook at all: Ferrets itself judges it
+ * (`daemon/lib/ferrets/followed-conversation.ts`), and it counts against its OWN rate window, so a prompt-heavy ferret
+ * can never push a `turn-done` out of the limit.
+ */
+export const CONVERSATION_SEEN_KIND = 'conversation-seen';
+
+/**
  * The one thing a hook script may send: `POST /v1/ferrets/hook-event`. Strict, so a body that names a ferret, carries
  * text from the transcript or a command, or adds anything else is refused whole: WHICH ferret it is about is decided by
- * the caller's own credential, never by the body, and WHEN it happened by the daemon's own clock.
+ * the caller's own credential, never by the body, and WHEN it happened by the daemon's own clock. The one extra field is
+ * the harness's own conversation id, and only a `conversation-seen` report carries it (and must).
  */
-export const FerretSignalRequestSchema = z.strictObject({ kind: FerretSignalKindSchema });
+export const FerretSignalRequestSchema = z
+  .strictObject({
+    kind: z.enum([...FERRET_SIGNAL_KINDS, CONVERSATION_SEEN_KIND]),
+    conversation: ConversationIdSchema.optional(),
+  })
+  .refine(request => (request.kind === CONVERSATION_SEEN_KIND) === (request.conversation !== undefined), {
+    message: 'only a conversation-seen report carries a conversation, and it must',
+  });
 export type FerretSignalRequest = z.infer<typeof FerretSignalRequestSchema>;
 
 export const FerretSignalPayloadSchema = z.strictObject({
