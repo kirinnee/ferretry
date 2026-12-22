@@ -4,6 +4,7 @@ process	packages/app/tests/unit/ui/public-facilities.test.tsx
 process	packages/app/tests/unit/vite-config-node-load.test.ts
 process	packages/app/tests/unit/worker/service-worker.test.ts
 process	packages/cli/tests/unit/daemon-reads.test.ts
+wait	packages/core/ferrets/tests/unit/app/files/file-edit-ui.test.tsx
 process	packages/plugins/access/tests/unit/contract/pairing-try-lifetime.test.ts
 process	packages/plugins/accounts/tests/unit/ssh-agents/agents.test.ts
 process	packages/plugins/accounts/tests/unit/ssh-agents/api.test.ts
@@ -41,3 +42,4 @@ process	packages/plugins/git-accounts/tests/unit/project-key-recovery.test.ts
 process	packages/plugins/git-accounts/tests/unit/push-check.test.ts
 process	packages/plugins/kiro/tests/unit/harness.test.ts
 wait	packages/plugins/warden/tests/unit/app/warden-lib.test.tsx
+wait	packages/plugins/warden/tests/unit/network-status.test.ts
