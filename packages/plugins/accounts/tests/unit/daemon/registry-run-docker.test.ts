@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { SecretUseBoundary, SecretUseCommand } from '@ferretry/core-vault/contract';
 import type { HelperChannel, HelperChannelSpec, HelperRefusal } from '@ferretry/kernel/contract';
+import { type DockerSignInState, DOCKER_SIGN_IN_WORDS } from '../../../contract/docker-sign-in.ts';
 import { AccountListSchema } from '../../../contract/routes/index.ts';
 import { RegistryRunRequestSchema } from '../../../contract/registry-run.ts';
 import {
@@ -70,6 +71,8 @@ function world(
   let parent: number | undefined;
   let closedChannel = 0;
   let closedFolder = 0;
+  let signIn: DockerSignInState = 'on';
+  let enabledReads = 0;
   let live = true;
   const folder: RunFolder = {
     path: '/scratch/run7',
@@ -131,6 +134,10 @@ function world(
         options.noHelper === true
           ? undefined
           : { program: '/home/u/.local/bin/fy', check: { argv: [], expected: '' }, verify: async () => true },
+      enabled: () => {
+        enabledReads += 1;
+        return signIn;
+      },
       username: async () => {
         if (options.noUsername === true) throw new Error('none');
         return options.username ?? 'octocat';
@@ -144,6 +151,7 @@ function world(
   });
   return {
     service,
+    folder,
     files,
     links,
     directories,
@@ -158,6 +166,10 @@ function world(
     revoke: () => {
       live = false;
     },
+    setSignIn: (state: DockerSignInState) => {
+      signIn = state;
+    },
+    enabledReads: () => enabledReads,
   };
 }
 const run = (args: string[], registry?: string) =>
@@ -511,5 +523,68 @@ describe('every refusal code reaches the agent.tool record', () => {
       tool: 'npm',
       registry: 'r',
     });
+  });
+});
+
+describe('docker sign-in is off unless the owner turned it on', () => {
+  test('off: refused before an account is picked, with nothing made: no folder, no channel, no helper', async () => {
+    const w = world();
+    w.setSignIn('off');
+    const answer = await w.service.run('f1', run(['pull', 'alpine']));
+    expect(answer).toEqual({ status: 'refused', why: DOCKER_SIGN_IN_WORDS.refusedOff });
+    expect([w.directories.length, w.specs.length, w.commands.length, Object.keys(w.links).length]).toEqual([
+      0, 0, 0, 0,
+    ]);
+    expect(w.closed()).toEqual({ channel: 0, folder: 0 });
+    expect(w.audits).toEqual([]);
+  });
+  test('off on a machine that is not Linux says so, and still makes nothing', async () => {
+    const w = world();
+    w.setSignIn('linux-only');
+    expect(await w.service.run('f1', run(['push', 'alice/app']))).toEqual({
+      status: 'refused',
+      why: DOCKER_SIGN_IN_WORDS.refusedLinuxOnly,
+    });
+    expect(w.directories).toEqual([]);
+    expect(w.specs).toEqual([]);
+  });
+  test('turned off after the run began but before docker starts: nothing is spawned', async () => {
+    const w = world({
+      overrides: {
+        folder: async () => {
+          w.setSignIn('off');
+          return w.folder;
+        },
+      },
+    });
+    const answer = await w.service.run('f1', run(['pull', 'alpine']));
+    expect(answer.status).toBe('refused');
+    expect(w.commands).toEqual([]);
+  });
+  test('turned off between the boundary check and a delivery: the helper is told not found', async () => {
+    const w = world({
+      overrides: {
+        use: async (_ferret, _command, boundary) => {
+          boundary.started?.({ pid: 4242 });
+          w.setSignIn('off');
+          return { outcome: 'exited', exitCode: 1, stdout: '', stderr: 'denied', truncated: false, used: [] };
+        },
+      },
+    });
+    await w.service.run('f1', run(['pull', 'alpine']));
+    expect(await w.ask()).toBeUndefined();
+    expect(w.audits[0]).toMatchObject({ deliveries: 0 });
+  });
+  test('on: runs as before, and the setting is read before the folder and again before docker starts', async () => {
+    const w = world();
+    const answer = await w.service.run('f1', run(['pull', 'alpine']));
+    expect(answer).toMatchObject({ status: 'ran', exitCode: 0 });
+    expect(w.enabledReads()).toBeGreaterThanOrEqual(2);
+  });
+  test('npm is untouched by the switch', async () => {
+    const w = world();
+    w.setSignIn('off');
+    const answer = await w.service.run('f1', RegistryRunRequestSchema.parse({ tool: 'npm', args: ['whoami'] }));
+    expect(answer).not.toEqual({ status: 'refused', why: DOCKER_SIGN_IN_WORDS.refusedOff });
   });
 });

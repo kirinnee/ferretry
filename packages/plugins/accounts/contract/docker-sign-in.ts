@@ -1,0 +1,60 @@
+import { z } from 'zod';
+import type { AccountsConfig } from './wire.ts';
+
+/**
+ * DOCKER SIGN-IN, THE ONE SWITCH (W3-3a2, owner ruling 22 Dec): `dockerSignIn` in `accounts.yaml`. It is OFF unless the
+ * file says `true`, and it is on only where docker sign-in can be made safe: Linux.
+ *
+ * - Off means off everywhere: no helper, no channel, no run folder. A missing, broken or unreadable setting is off.
+ * - Turning it ON is a loosening (the owner's passkey, or the machine, confirms it); turning it OFF never is.
+ */
+
+/** What the daemon reads: `on`, `off`, or `linux-only` (this machine is not one where it can be made safe). */
+export type DockerSignInState = 'on' | 'off' | 'linux-only';
+
+/**
+ * The state in effect. `fileState` is the config file's state: `invalid` is off even though the kernel keeps the last
+ * good lines in effect, because a setting that cannot be read cannot be trusted to still mean yes.
+ */
+export function dockerSignInState(input: {
+  readonly platform: string;
+  readonly fileState: 'absent' | 'valid' | 'invalid' | 'held';
+  readonly file: Pick<AccountsConfig, 'dockerSignIn'> | undefined;
+}): DockerSignInState {
+  if (input.platform !== 'linux') return 'linux-only';
+  return input.fileState !== 'invalid' && input.file?.dockerSignIn === true ? 'on' : 'off';
+}
+
+/** The sentence a loosening edit is held under, or none: only off → on counts. */
+export function dockerSignInDifferences(
+  before: Pick<AccountsConfig, 'dockerSignIn'>,
+  after: Pick<AccountsConfig, 'dockerSignIn'> | undefined,
+): readonly string[] {
+  return before.dockerSignIn !== true && after?.dockerSignIn === true ? ['turns docker sign-in on'] : [];
+}
+
+/** The words on the screen and in the refusals: short, one idea each. */
+export const DOCKER_SIGN_IN_WORDS = {
+  title: 'Docker sign-in',
+  /** The one plain line about the risk, where a person turns it on. */
+  limit: 'Another program running as your user could catch the login while docker signs in.',
+  linuxOnly: "Linux only for now. On a Mac, use docker's own login on that machine.",
+  /** What a run says while the switch is off. */
+  refusedOff: 'Docker sign-in is off. Turn it on in Settings › Accounts.',
+  /** What a run, or a change, says on a machine that is not Linux. */
+  refusedLinuxOnly: "Docker sign-in works on Linux only for now. On this machine, use docker's own login.",
+  waiting: 'Waiting for your OK. Confirm it to turn docker sign-in on.',
+} as const;
+
+/** `GET /v1/accounts/docker-sign-in`: what the screen draws. `held` is true while a turn-on waits for the owner. */
+export const DockerSignInViewSchema = z.strictObject({
+  enabled: z.boolean(),
+  /** False off Linux: the switch is shown disabled with the Linux-only sentence. */
+  supported: z.boolean(),
+  held: z.boolean(),
+});
+export type DockerSignInView = z.infer<typeof DockerSignInViewSchema>;
+
+/** `PUT /v1/accounts/docker-sign-in`. */
+export const PutDockerSignInRequestSchema = z.strictObject({ enabled: z.boolean() });
+export type PutDockerSignInRequest = z.infer<typeof PutDockerSignInRequestSchema>;

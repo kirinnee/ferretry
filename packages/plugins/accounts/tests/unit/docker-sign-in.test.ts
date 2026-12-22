@@ -1,0 +1,59 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  DOCKER_SIGN_IN_WORDS,
+  PutDockerSignInRequestSchema,
+  dockerSignInDifferences,
+  dockerSignInState,
+} from '../../contract/docker-sign-in.ts';
+import { AccountsConfigSchema } from '../../contract/wire.ts';
+
+const state = (over: Partial<Parameters<typeof dockerSignInState>[0]> = {}) =>
+  dockerSignInState({ platform: 'linux', fileState: 'valid', file: { dockerSignIn: true }, ...over });
+
+describe('the state in effect', () => {
+  test('is off by default: no file, no line, or a line that says false', () => {
+    expect(state({ fileState: 'absent', file: undefined })).toBe('off');
+    expect(state({ file: {} })).toBe('off');
+    expect(state({ file: { dockerSignIn: false } })).toBe('off');
+  });
+  test('is on only for a valid (or held-beside) file that says true on Linux', () => {
+    expect(state()).toBe('on');
+    expect(state({ fileState: 'held' })).toBe('on');
+  });
+  test('a broken file is off, even though the last good lines stay in effect', () => {
+    expect(state({ fileState: 'invalid' })).toBe('off');
+  });
+  test('anywhere but Linux it is linux-only, whatever the file says', () => {
+    expect(state({ platform: 'darwin' })).toBe('linux-only');
+    expect(state({ platform: 'win32', file: {} })).toBe('linux-only');
+  });
+});
+
+describe('turning it on is the loosening', () => {
+  test('off to on is held; on to off, on to on and off to off never are', () => {
+    expect(dockerSignInDifferences({}, { dockerSignIn: true })).toEqual(['turns docker sign-in on']);
+    expect(dockerSignInDifferences({ dockerSignIn: false }, { dockerSignIn: true })).toHaveLength(1);
+    expect(dockerSignInDifferences({ dockerSignIn: true }, { dockerSignIn: false })).toEqual([]);
+    expect(dockerSignInDifferences({ dockerSignIn: true }, {})).toEqual([]);
+    expect(dockerSignInDifferences({ dockerSignIn: true }, { dockerSignIn: true })).toEqual([]);
+    expect(dockerSignInDifferences({}, {})).toEqual([]);
+    expect(dockerSignInDifferences({}, undefined)).toEqual([]);
+  });
+});
+
+describe('the file line and the words', () => {
+  test('accounts.yaml accepts a boolean and nothing else', () => {
+    expect(AccountsConfigSchema.safeParse({ dockerSignIn: true }).success).toBe(true);
+    expect(AccountsConfigSchema.safeParse({ dockerSignIn: 'yes' }).success).toBe(false);
+    expect(PutDockerSignInRequestSchema.safeParse({ enabled: false }).success).toBe(true);
+    expect(PutDockerSignInRequestSchema.safeParse({ enabled: 1 }).success).toBe(false);
+    expect(PutDockerSignInRequestSchema.safeParse({ enabled: true, x: 1 }).success).toBe(false);
+  });
+  test('the limit line names the real risk, in the owner’s words', () => {
+    expect(DOCKER_SIGN_IN_WORDS.limit).toBe(
+      'Another program running as your user could catch the login while docker signs in.',
+    );
+    expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('Linux only for now');
+    expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('on a Mac'.replace('on', 'On'));
+  });
+});
