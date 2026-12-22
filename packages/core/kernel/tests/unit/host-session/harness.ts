@@ -389,6 +389,17 @@ export class TestClient {
     }
   }
 
+  /**
+   * Pumps until a record of `kind` has come (or the session ended). {@link pump} stops after a short silence, and on a busy box
+   * the crypto behind an answer can take longer than that silence: a test that needs an answer waits for the answer.
+   */
+  async pumpFor(kind: string): Promise<void> {
+    for (let round = 0; round < 100 && this.end === undefined; round += 1) {
+      if (this.records.some(record => record['t'] === kind)) return;
+      await this.pump();
+    }
+  }
+
   async #receive(bytes: Uint8Array): Promise<void> {
     const decoded = decodeFrame(bytes);
     if (!decoded.ok) throw new Error(decoded.reason);
