@@ -279,8 +279,16 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         if (given === undefined) return undefined;
         try {
           // 3. Looked at a third time, right before the write: the peer, its parent, the folder seal and the channel.
-          const last = closed ? undefined : await look(peer, [first, second]);
+          const looking = closed ? undefined : look(peer, [first, second]);
+          // A look nobody waits for any more settles on its own; its outcome is dropped.
+          looking?.catch(() => undefined);
+          const last = looking === undefined ? undefined : await Promise.race([looking, connection.stopped]);
           if (last === undefined) return 'closed';
+          if (last === 'expired' || last === 'closed') {
+            // The connection stopped while the look was stuck: the answer's bytes are wiped NOW, not when the look settles.
+            given.fill(0);
+            return undefined;
+          }
           if ('refusal' in last) return last.refusal;
           // Nothing is written to a connection that ended while it was looked at: its descriptor number may be another's now.
           return (await writeAll(connection, given)) ? undefined : 'timeout';
