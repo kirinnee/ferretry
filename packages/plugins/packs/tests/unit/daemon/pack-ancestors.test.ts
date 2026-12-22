@@ -187,3 +187,23 @@ describe('readPackTable ancestors: the oldest one the caller may see', () => {
     should((table.ancestors ?? []).map(row => row.parent)).deepEqual([undefined, 'grand']);
   });
 });
+
+describe('readPackTable ancestors: a sitrep that cannot be read', () => {
+  it('still lists the ancestor, as one with no card, PR or open ask, and the rest of the table is whole', async () => {
+    const table = await readPackTable({
+      root: HELPER,
+      ferrets: ALL,
+      sitrep: async ferretId => {
+        if (ferretId === 'lead') throw new Error('sitrep unreadable');
+        return { lines: [], blockers: 0 };
+      },
+      redact: async texts => texts,
+      nowMs: NOW,
+    });
+    const lead = (table.ancestors ?? []).find(row => row.id === 'lead');
+    should(lead?.state).equal('running');
+    should(lead?.task).be.undefined();
+    should(lead?.pr).be.undefined();
+    should(table.rows.map(row => row.id)).deepEqual(['leaf']);
+  });
+});
