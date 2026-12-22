@@ -42,7 +42,11 @@ const run = (root: string, only: readonly string[]) => {
   const result = spawnSync(
     'bash',
     ['./scripts/ci/coverage-ledger.sh', 'int', 'coverage/int/groups/g1/lcov.info', 'coverage/int/groups/g2/lcov.info'],
-    { cwd: root, encoding: 'utf8', env: { ...process.env, FY_LEDGER_ONLY: join(root, 'only.txt'), GITHUB_STEP_SUMMARY: '/dev/null' } },
+    {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, FY_LEDGER_ONLY: join(root, 'only.txt'), GITHUB_STEP_SUMMARY: '/dev/null' },
+    },
   );
   return { status: result.status, text: `${result.stdout}${result.stderr}` };
 };

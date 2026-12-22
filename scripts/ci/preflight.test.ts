@@ -15,8 +15,14 @@ const groups = {
 } as never;
 
 const finder = (tests: readonly string[]): Finder => ({
-  inPackage: (root, tier) => tests.filter(t => t.startsWith(`${root}/tests/${tier === 'int' ? 'integration' : 'unit'}/`)),
-  byName: (file, tier) => tests.filter(t => t.includes(`/${tier === 'int' ? 'integration' : 'unit'}/`) && t.includes(file.replace(/^.*\//u, '').replace(/\.[^.]+$/u, ''))),
+  inPackage: (root, tier) =>
+    tests.filter(t => t.startsWith(`${root}/tests/${tier === 'int' ? 'integration' : 'unit'}/`)),
+  byName: (file, tier) =>
+    tests.filter(
+      t =>
+        t.includes(`/${tier === 'int' ? 'integration' : 'unit'}/`) &&
+        t.includes(file.replace(/^.*\//u, '').replace(/\.[^.]+$/u, '')),
+    ),
 });
 
 test('kindOf: adapters are the int ledger, lib the unit ledger, tests and other files are neither', () => {
@@ -32,8 +38,16 @@ test('kindOf: adapters are the int ledger, lib the unit ledger, tests and other 
 });
 
 test('plan: a changed adapter picks the int groups of its package tests and of tests naming it; a lib file the unit groups', () => {
-  const tests = ['packages/plugins/x/tests/integration/one.test.ts', 'packages/plugins/y/tests/integration/names-a.test.ts', 'packages/plugins/x/tests/unit/two.test.ts'];
-  const p = plan(['packages/plugins/x/daemon/adapters/a.ts', 'packages/plugins/x/daemon/lib/l.ts', 'docs/x.md'], finder(tests), groups);
+  const tests = [
+    'packages/plugins/x/tests/integration/one.test.ts',
+    'packages/plugins/y/tests/integration/names-a.test.ts',
+    'packages/plugins/x/tests/unit/two.test.ts',
+  ];
+  const p = plan(
+    ['packages/plugins/x/daemon/adapters/a.ts', 'packages/plugins/x/daemon/lib/l.ts', 'docs/x.md'],
+    finder(tests),
+    groups,
+  );
   expect(p.gaps).toEqual([]);
   expect(groupsOf(p, 'int')).toEqual(['i-x', 'i-y']);
   expect(groupsOf(p, 'unit')).toEqual(['u-x']);

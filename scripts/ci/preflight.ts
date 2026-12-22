@@ -78,7 +78,11 @@ export const pickGroups = (file: string, tier: Tier, finder: Finder, groups: rea
   return { file, tier, groups: picked };
 };
 
-export const plan = (changed: readonly string[], finder: Finder, groups: { unit: TestGroup[]; int: TestGroup[] }): Plan => {
+export const plan = (
+  changed: readonly string[],
+  finder: Finder,
+  groups: { unit: TestGroup[]; int: TestGroup[] },
+): Plan => {
   const picks: Pick[] = [];
   const gaps: string[] = [];
   for (const file of [...changed].sort()) {
@@ -86,15 +90,21 @@ export const plan = (changed: readonly string[], finder: Finder, groups: { unit:
     if (kind === undefined) continue;
     const tier: Tier = kind === 'adapter' ? 'int' : 'unit';
     const pick = pickGroups(file, tier, finder, tier === 'int' ? groups.int : groups.unit);
-    if (pick.groups.size === 0) gaps.push(`${file}: no ${tier} test in its package or naming it, so no group can reach it (the ${tier} ledger needs one)`);
+    if (pick.groups.size === 0)
+      gaps.push(
+        `${file}: no ${tier} test in its package or naming it, so no group can reach it (the ${tier} ledger needs one)`,
+      );
     picks.push(pick);
   }
   const manifests = changed.filter(isManifest);
   const extraUnit = new Map<string, readonly string[]>();
   if (manifests.length > 0)
     for (const probe of ['packages/app/tests/unit/x.test.ts', 'packages/plugins/usage/tests/unit/x.test.ts'])
-      for (const owner of ownersOf('unit', probe, groups.unit).slice(0, 1)) extraUnit.set(owner, [...(extraUnit.get(owner) ?? []), `manifest changed (${probe.split('/tests/')[0]})`]);
-  const checks = changed.some(f => /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f));
+      for (const owner of ownersOf('unit', probe, groups.unit).slice(0, 1))
+        extraUnit.set(owner, [...(extraUnit.get(owner) ?? []), `manifest changed (${probe.split('/tests/')[0]})`]);
+  const checks = changed.some(f =>
+    /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
+  );
   return { checks, manifests, picks, extraUnit, gaps };
 };
 
@@ -110,7 +120,10 @@ export const render = (p: Plan): string => {
   const lines = [`5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`];
   for (const pick of p.picks)
     lines.push(`${pick.tier} ledger: ${pick.file} <- groups ${[...pick.groups.keys()].join(', ') || '(none)'}`);
-  if (p.manifests.length > 0) lines.push(`manifest changed (${p.manifests.join(', ')}): scripts/gen tests + unit groups ${[...p.extraUnit.keys()].join(', ')}`);
+  if (p.manifests.length > 0)
+    lines.push(
+      `manifest changed (${p.manifests.join(', ')}): scripts/gen tests + unit groups ${[...p.extraUnit.keys()].join(', ')}`,
+    );
   return lines.join('\n');
 };
 
@@ -126,9 +139,12 @@ const sh = (args: readonly string[], env: Record<string, string> = {}, log?: str
 const tail = (text: string, n = 12): string => text.trim().split('\n').slice(-n).join('\n');
 
 const gitFinder = (): Finder => {
-  const spec = (tier: Tier): string => (tier === 'int' ? 'packages/**/tests/integration/**' : 'packages/**/tests/unit/**');
+  const spec = (tier: Tier): string =>
+    tier === 'int' ? 'packages/**/tests/integration/**' : 'packages/**/tests/unit/**';
   const list = (args: readonly string[]): string[] =>
-    sh(['git', ...args]).text.split('\n').filter(f => /\.test\.tsx?$/u.test(f));
+    sh(['git', ...args])
+      .text.split('\n')
+      .filter(f => /\.test\.tsx?$/u.test(f));
   return {
     inPackage: (root, tier) => list(['ls-files', `${root}/tests/${tier === 'int' ? 'integration' : 'unit'}`]),
     byName: (file, tier) => {
@@ -144,13 +160,18 @@ const gitFinder = (): Finder => {
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
-  if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok) sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
+  if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
+    sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
   const mergeBase = sh(['git', 'merge-base', base, 'HEAD']).text.trim();
   if (mergeBase === '') {
-    console.error(`❌ NOT READY: no merge-base of ${base} and HEAD here; fetch the base (git fetch origin rebuild/5.0-after)`);
+    console.error(
+      `❌ NOT READY: no merge-base of ${base} and HEAD here; fetch the base (git fetch origin rebuild/5.0-after)`,
+    );
     return 1;
   }
-  const changed = sh(['git', 'diff', '--name-only', '--no-renames', '--diff-filter=d', `${mergeBase}...HEAD`]).text.split('\n').filter(Boolean);
+  const changed = sh(['git', 'diff', '--name-only', '--no-renames', '--diff-filter=d', `${mergeBase}...HEAD`])
+    .text.split('\n')
+    .filter(Boolean);
   const groups = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as { unit: TestGroup[]; int: TestGroup[] };
   const p = plan(changed, gitFinder(), groups);
   console.log(`🛫 preflight: ${String(changed.length)} changed file(s) since ${mergeBase.slice(0, 10)}\n${render(p)}`);
@@ -161,7 +182,10 @@ const main = async (): Promise<number> => {
   if (p.checks) {
     console.log('▶️  5.0 checks');
     const r = sh(['./scripts/validate/rebuild-checks.sh'], {}, 'coverage/preflight/checks.log');
-    if (!r.ok) gaps.push(`5.0 checks failed (scripts/validate/rebuild-checks.sh; route-security, manifests, guarantees...):\n${tail(r.text, 20)}`);
+    if (!r.ok)
+      gaps.push(
+        `5.0 checks failed (scripts/validate/rebuild-checks.sh; route-security, manifests, guarantees...):\n${tail(r.text, 20)}`,
+      );
   }
   if (p.manifests.length > 0) {
     console.log('▶️  scripts/gen tests (a manifest changed)');
@@ -186,8 +210,14 @@ const main = async (): Promise<number> => {
         }
       }),
     );
-    for (const g of failed) gaps.push(`${tier} group ${g} FAILED (see coverage/preflight/${tier}-${g}.log):\n${tail(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`);
-    ran.set(tier, names.filter(g => !failed.includes(g)));
+    for (const g of failed)
+      gaps.push(
+        `${tier} group ${g} FAILED (see coverage/preflight/${tier}-${g}.log):\n${tail(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
+      );
+    ran.set(
+      tier,
+      names.filter(g => !failed.includes(g)),
+    );
     const files = p.picks.filter(pick => pick.tier === tier).map(pick => pick.file);
     if (files.length === 0) continue;
     const lcovs = (ran.get(tier) ?? []).map(g => `coverage/${tier}/groups/${g}/lcov.info`).filter(existsSync);
@@ -199,12 +229,16 @@ const main = async (): Promise<number> => {
     writeFileSync(only, `${files.join('\n')}\n`);
     const r = sh(['./scripts/ci/coverage-ledger.sh', tier, ...lcovs], { FY_LEDGER_ONLY: only });
     if (!r.ok)
-      gaps.push(`${tier} ledger (groups run: ${(ran.get(tier) ?? []).join(', ')}):\n${tail(r.text, 20)}\n   fix: test the missed lines in the group that owns the file; if another group's test reaches it, run that group too (FY_PREFLIGHT_BASE / add the test to the same package)`);
+      gaps.push(
+        `${tier} ledger (groups run: ${(ran.get(tier) ?? []).join(', ')}):\n${tail(r.text, 20)}\n   fix: test the missed lines in the group that owns the file; if another group's test reaches it, run that group too (FY_PREFLIGHT_BASE / add the test to the same package)`,
+      );
     else console.log(tail(r.text, 1));
   }
 
   if (gaps.length === 0) {
-    console.log(`\n✅ READY: every gate this diff touches passed (${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)). Not judged here: Static's tsc/knip, the whole-repo ledgers, SIT.`);
+    console.log(
+      `\n✅ READY: every gate this diff touches passed (${p.checks ? '5.0 checks, ' : ''}${String(p.picks.length)} ledger file(s), ${String(groupsOf(p, 'int').length + groupsOf(p, 'unit').length)} group(s)). Not judged here: Static's tsc/knip, the whole-repo ledgers, SIT.`,
+    );
     return 0;
   }
   console.log(`\n❌ NOT READY: ${String(gaps.length)} gap(s)`);
