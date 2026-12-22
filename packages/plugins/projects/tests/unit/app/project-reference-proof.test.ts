@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
 import { ProjectChanged, type ProjectInfo, ProjectRegistered } from '../../../contract/index.ts';
 import { projectReferenceProof } from '../../../app/lib/project-reference-proof.ts';
 import { ProjectsStore } from '../../../app/lib/projects-store.ts';
@@ -143,19 +144,26 @@ describe('the project proof (conversation.reference-proof.project)', () => {
   });
 
   test('a steady stream of events is still read: the gathering is not pushed back, and the last event is read too', async () => {
-    const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-    const made = setup([row(ID_A, 'Ferretry', 'ferretry')], 200);
-    made.proof.watch({});
-    await settle();
-    const first = made.reads();
-    made.fire(ProjectChanged); // t = 0: starts the gathering that ends at t = 200
-    await pause(100);
-    made.fire(ProjectChanged); // t = 100: inside it, not a new gathering and not a push back
-    await pause(150); // t = 250: the read of t = 200 has happened, once
-    expect(made.reads()).toBe(first + 1);
-    made.fire(ProjectChanged); // t = 250: after a read, so it is followed by one
-    await pause(300);
-    expect(made.reads()).toBe(first + 2);
+    const clock = installManualClock();
+    try {
+      const made = setup([row(ID_A, 'Ferretry', 'ferretry')], 200);
+      made.proof.watch({});
+      await settle();
+      const first = made.reads();
+      made.fire(ProjectChanged); // t = 0: starts the gathering that ends at t = 200
+      clock.advance(100);
+      made.fire(ProjectChanged); // t = 100: inside it, not a new gathering and not a push back
+      clock.advance(100); // t = 200: the gathering ends
+      await settle();
+      expect(made.reads()).toBe(first + 1);
+      clock.advance(50);
+      made.fire(ProjectChanged); // t = 250: after a read, so it is followed by one
+      clock.advance(200);
+      await settle();
+      expect(made.reads()).toBe(first + 2);
+    } finally {
+      clock.restore();
+    }
   });
 
   describe('listeners are told only when an answer a mark can give changed', () => {
