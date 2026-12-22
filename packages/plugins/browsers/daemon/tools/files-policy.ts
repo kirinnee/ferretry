@@ -3,7 +3,7 @@ import {
   AGENT_TOOL_MAX_UPLOAD_CALL_BYTES,
   AGENT_TOOL_MAX_UPLOAD_FILE_BYTES,
   AGENT_TOOL_MAX_UPLOAD_FILES,
-} from './limits.ts';
+} from '../../contract/wire/tool-limits.ts';
 
 /**
  * Safety policy for reclaiming an expired session's non-daemon files.

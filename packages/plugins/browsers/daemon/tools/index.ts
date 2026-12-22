@@ -1,15 +1,15 @@
 import { DEVICE_ACTOR_PREFIX, ferretOf } from '@ferretry/core-gate/contract';
-import { ApiError, type CallContext, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
-import type { ToolHandler, ToolResult } from '@ferretry/kernel/manifest';
-import { SurfaceControlRequestSchema } from '../../contract/index.ts';
+import { ApiError, type CallContext } from '@ferretry/kernel/contract';
+import { serveEndpoints, type ToolHandler, type ToolResult } from '@ferretry/kernel/manifest';
+import { BrowsersEndpoints } from '../../contract/index.ts';
 import { PageHeld } from '../holds/index.ts';
-import { parseBody, parseValue } from '../pages/body.ts';
-import { sessionIdOf } from '../pages/routes.ts';
+import { parseValue } from '../pages/body.ts';
+import { ferretIdOf } from '../pages/routes.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { SurfaceController } from '../../contract/wire/control.ts';
 import { type BrowserToolAnswer, BrowserToolError, type BrowserTools } from './service.ts';
 import type { ToolCaller } from './types.ts';
-import { type BrowserToolCall, BrowserToolCallSchema, type BrowserToolName } from './wire.ts';
+import { type BrowserToolCall, BrowserToolCallSchema, type BrowserToolName } from '../../contract/wire/tool-call.ts';
 
 /** The MCP name of each browser tool (`browser_navigate`) and the call it carries (`browser.navigate`). */
 const toolOf = (name: string): BrowserToolName => `browser.${name.slice('browser_'.length)}` as BrowserToolName;
@@ -131,28 +131,24 @@ export async function refusing<T>(work: () => Promise<T>): Promise<T> {
 
 /** The surface control routes and the person's tool route (today's `agent-tools.ts` browser surface routes). */
 export function controlRoutes(tools: BrowserTools) {
-  return {
-    // A person sees every record; a ferret only its own ferret's, and in it only its own pages (others' are left out).
-    'GET /v1/ferrets/:ferretId/surfaces/browser/control': (async call => {
-      const ferret = ferretOf(call);
-      const target = sessionIdOf(call);
-      return jsonResponse(
-        await refusing(
+  const { controlView, control, tools: call } = BrowsersEndpoints;
+  return serveEndpoints(
+    { controlView, control, tools: call },
+    {
+      // A person sees every record; a ferret only its own ferret's, and in it only its own pages (others' are left out).
+      controlView: async ({ call, params }) => {
+        const ferret = ferretOf(call);
+        const target = ferretIdOf(params.ferretId);
+        return await refusing(
           async () =>
             await (ferret === undefined ? tools.controlView(target) : tools.ferretControlView(ferret, target)),
-        ),
-      );
-    }) satisfies RouteHandler,
-    'POST /v1/ferrets/:ferretId/surfaces/browser/control': (async call => {
-      const request = await parseBody(call.request, SurfaceControlRequestSchema);
-      return jsonResponse(
-        await refusing(async () => await tools.control(sessionIdOf(call), request, controllerOf(call))),
-      );
-    }) satisfies RouteHandler,
-    'POST /v1/ferrets/:ferretId/surfaces/browser/tools': (async call => {
-      const parsed = await parseBody(call.request, BrowserToolCallSchema);
-      const answer = await refusing(async () => await tools.call(callerOf(call, sessionIdOf(call)), parsed));
-      return jsonResponse(toolResult(answer));
-    }) satisfies RouteHandler,
-  } as const;
+        );
+      },
+      control: async ({ call, params, body }) =>
+        await refusing(async () => await tools.control(ferretIdOf(params.ferretId), body, controllerOf(call))),
+      tools: async ({ call, params, body }) => ({
+        ...toolResult(await refusing(async () => await tools.call(callerOf(call, ferretIdOf(params.ferretId)), body))),
+      }),
+    },
+  );
 }

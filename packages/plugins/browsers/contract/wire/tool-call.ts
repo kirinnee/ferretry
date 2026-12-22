@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BrowserIdentityKeySchema, SurfaceKeySchema, SurfaceNameSchema } from '../../contract/index.ts';
+import { BrowserIdentityKeySchema, SurfaceKeySchema, SurfaceNameSchema } from '../wire.ts';
 import {
   BROWSER_CONSOLE_MAX_LIMIT,
   BROWSER_DIALOG_PROMPT_MAX_CHARS,
@@ -14,7 +14,7 @@ import {
   BrowserLoadStateSchema,
   BrowserRequestIdSchema,
   BrowserResourceTypeSchema,
-} from '../../contract/wire/page-lifecycle.ts';
+} from './page-lifecycle.ts';
 import {
   BROWSER_MAX_SCROLL_TEXT_CHARS,
   BrowserMouseActionSchema,
@@ -28,7 +28,7 @@ import {
   refineBrowserHighlight,
   refineBrowserMouse,
   refineBrowserScroll,
-} from '../../contract/wire/pointer.ts';
+} from './pointer.ts';
 import {
   BROWSER_MAX_FIND_CHARS,
   BROWSER_MAX_SNAPSHOT_DEPTH,
@@ -41,7 +41,7 @@ import {
   refineBrowserRead,
   refineBrowserScreenshot,
   refineBrowserTarget,
-} from '../../contract/wire/target.ts';
+} from './target.ts';
 import {
   AGENT_TOOL_MAX_PATH_CHARS,
   AGENT_TOOL_MAX_SCRIPT_CHARS,
@@ -49,8 +49,8 @@ import {
   AGENT_TOOL_MAX_SELECTOR_CHARS,
   AGENT_TOOL_MAX_TEXT_CHARS,
   AGENT_TOOL_MAX_UPLOAD_FILES,
-} from './limits.ts';
-import { AGENT_TOOL_MAX_URL_CHARS, AskOwnerMessageSchema, isWebUrl, WEB_URL_ONLY } from '../../contract/wire/limits.ts';
+} from './tool-limits.ts';
+import { AGENT_TOOL_MAX_URL_CHARS, AskOwnerMessageSchema, isWebUrl, WEB_URL_ONLY } from './limits.ts';
 
 /**
  * The browser tools' calls (§3.3 `tool(... input)`), copied field for field from today's `AgentToolCallSchema`
