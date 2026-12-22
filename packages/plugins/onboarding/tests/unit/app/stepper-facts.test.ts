@@ -43,8 +43,8 @@ const SET_UP = {
   'GET /v1/config/file': { exists: true, text: 'name: "Studio"\n', etag: 'e' },
   'GET /v1/onboarding': {
     steps: [
-      { plugin: 'claude-code', id: 'harness', state: 'done' },
-      { plugin: 'codex', id: 'harness', state: 'found' },
+      { plugin: 'claude-code', id: 'harness', title: 'A step', order: 1, state: 'done' },
+      { plugin: 'codex', id: 'harness', title: 'A step', order: 1, state: 'found' },
     ],
     complete: true,
     setUp: true,
@@ -58,8 +58,8 @@ const FRESH = {
   'GET /v1/config/file': { exists: false, text: '', etag: 'e' },
   'GET /v1/onboarding': {
     steps: [
-      { plugin: 'claude-code', id: 'harness', state: 'pending' },
-      { plugin: 'codex', id: 'harness', state: 'pending' },
+      { plugin: 'claude-code', id: 'harness', title: 'A step', order: 1, state: 'pending' },
+      { plugin: 'codex', id: 'harness', title: 'A step', order: 1, state: 'pending' },
     ],
     complete: false,
     setUp: true,
@@ -122,8 +122,8 @@ describe('reading the stepper facts', () => {
       ...SET_UP,
       'GET /v1/onboarding': {
         steps: [
-          { plugin: 'claude-code', id: 'sign-in', state: 'done' },
-          { plugin: 'claude-code', id: 'ready', state: 'pending' },
+          { plugin: 'claude-code', id: 'sign-in', title: 'A step', order: 1, state: 'done' },
+          { plugin: 'claude-code', id: 'ready', title: 'A step', order: 1, state: 'pending' },
         ],
         complete: true,
         setUp: true,
@@ -134,7 +134,7 @@ describe('reading the stepper facts', () => {
   });
 
   it('a machine whose plugins declare no step has nothing to ask here, so setup holds', async () => {
-    const answers = { ...FRESH, 'GET /v1/onboarding': { steps: [], complete: true } };
+    const answers = { ...FRESH, 'GET /v1/onboarding': { steps: [], complete: true, setUp: true } };
     expect(await batch(clientOf(answers).client)).toMatchObject({ setup: true, project: false });
   });
 
