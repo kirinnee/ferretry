@@ -161,7 +161,7 @@ export class CommandCostFiller {
     try {
       this.parts.store.writeCommandCosts(entries);
       return entries;
-    } catch {
+    } catch (error) {
       const written: CommandCostEntry[] = [];
       for (const entry of entries) {
         try {
@@ -171,6 +171,8 @@ export class CommandCostFiller {
           // This one stays unwritten and is read again; the others are kept.
         }
       }
+      // A store that refuses everything is broken, not one bad row: the job sees it (and paces itself) instead of re-reading every 20 s.
+      if (written.length === 0) throw error;
       return written;
     }
   }

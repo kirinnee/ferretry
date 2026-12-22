@@ -188,6 +188,19 @@ describe('what a pass refuses to store', () => {
   });
 });
 
+describe('a store that refuses everything', () => {
+  test('is raised to the job, not swallowed', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [session('a', 3 * HOUR, HOUR), session('b', 3 * HOUR, HOUR)];
+    store.writeCommandCosts = () => {
+      throw new Error('disk full');
+    };
+    const { source } = sourceOf({});
+
+    await expect(filler(store, source).pass({ idle: true })).rejects.toThrow('disk full');
+  });
+});
+
 describe('how long a pass may hold', () => {
   test('stops starting reads once it has held a second in all, and the rest wait for the next pass', async () => {
     const store = new MemoryCommandStore();

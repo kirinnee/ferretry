@@ -50,7 +50,9 @@ export class MemoryCommandStore implements CommandCostStore {
           readAt: entry.readAt,
           rulesVersion: entry.rulesVersion,
           pricedWith: entry.pricedWith,
-          unpriced: entry.cost?.rows.some(row => row.unpricedRequests > 0) ?? false,
+          unpriced:
+            entry.cost !== undefined &&
+            (entry.cost.rows.some(row => row.unpricedRequests > 0) || entry.cost.partial !== null),
         },
       ]),
     );
