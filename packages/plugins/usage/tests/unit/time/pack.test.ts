@@ -150,7 +150,11 @@ describe('the pack timeline', () => {
       { id: 'c', parent: 'lead', born: 70 },
     ]);
     const mayTouch = (caller: FerretId, ferret: FerretId): boolean => ferret === caller || ferret === 'b';
-    const call = { params: new Map([['ferretId', 'a']]), credential: { tokenClass: 'ferret', ferret: 'a' } } as never;
+    const call = {
+      params: new Map([['ferretId', 'a']]),
+      credential: { tokenClass: 'ferret', ferret: 'a' },
+      request: { query: new Map<string, string[]>(), headers: new Headers() },
+    } as never;
     const handler = timePackHandler(pack, { mayTouch });
     const body = JSON.parse(String(((await handler(call)) as { body: string }).body)) as {
       lanes: { ferret: string }[];

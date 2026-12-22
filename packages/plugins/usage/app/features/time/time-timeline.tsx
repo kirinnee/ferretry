@@ -94,8 +94,8 @@ export function TimeTimeline({
   const isTime = unit === 'time';
   const part = useMemo(() => ({ from: window.from, to: window.to }), [window.from, window.to]);
   const order = useMemo(
-    () => (isTime ? buildInOrder(picture.main, left, part) : undefined),
-    [isTime, picture.main, left, part],
+    () => (isTime ? buildInOrder(picture.main, left, part, { from: 0, to: analysis.wallMs }) : undefined),
+    [isTime, picture.main, left, part, analysis.wallMs],
   );
   const added = useMemo(
     () =>

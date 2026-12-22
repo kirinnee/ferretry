@@ -26,6 +26,32 @@ describe('Time flame chart', () => {
           const fits = () =>
             page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           expect(await fits()).toBe(0);
+          if (process.env.FY_TIME_DEBUG === '1')
+            console.log(
+              'DEBUG',
+              width,
+              look.name,
+              JSON.stringify(
+                await page.evaluate(() => {
+                  const box = (selector: string) => {
+                    const element = document.querySelector(selector);
+                    const rect = element?.getBoundingClientRect();
+                    return rect === undefined
+                      ? null
+                      : [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)];
+                  };
+                  return {
+                    page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+                    flame: box('[data-flame]'),
+                    svg: box('[data-flame] svg'),
+                    filters: box('[data-flame-filters]'),
+                    bar: box('.fy-fl-bar'),
+                    frames: document.querySelectorAll('[data-frame]').length,
+                    html: document.querySelector('[data-flame]')?.outerHTML.slice(0, 400),
+                  };
+                }),
+              ),
+            );
           await run.shot(page, `${String(width)}-${look.name}-order`, { fullPage: true });
           // idle starts left out: the thin mark is there
           expect(await page.locator('.fy-fl-cut').count()).toBeGreaterThan(0);

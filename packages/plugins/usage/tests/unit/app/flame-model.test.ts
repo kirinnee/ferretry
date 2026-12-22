@@ -7,6 +7,7 @@ import {
   chainOf,
   commandsPresent,
   CUT_PX,
+  MAX_MARKS,
   cutWords,
   foldedReadout,
   frameReadout,
@@ -145,6 +146,10 @@ describe('the tree in order', () => {
     expect(tree.total).toBe(130);
     expect(tree.from).toBe(50);
     expect(tree.to).toBe(180);
+    // told the whole timeline, the tree's extent is that, so a window inside it is a zoom
+    const zoomed = buildInOrder(spans, none, { from: 50, to: 180 }, { from: 0, to: 260 });
+    expect([zoomed.from, zoomed.to]).toEqual([0, 260]);
+    expect(chainOf(zoomed, { lo: 50, hi: 180 }).length).toBe(0);
     const folded = tree.frames.find(frame => frame.folded === 7);
     expect(folded?.name).toBe('7 short stretches');
     expect(folded?.count).toBe(7);
@@ -269,7 +274,7 @@ describe('the tree added up', () => {
   });
 
   it('lists the command words that appear, in the order they are read', () => {
-    expect(commandsPresent(rows)).toEqual(['test', 'ci']);
+    expect(commandsPresent(rows)).toEqual(['git', 'test', 'ci']);
     expect(commandsPresent([{ command: 'git' }, { command: undefined }, { command: 'build' }])).toEqual([
       'build',
       'git',
@@ -314,6 +319,21 @@ describe('the axis', () => {
     expect(axis.t(axis.x(800))).toBeCloseTo(800, 3);
     expect(axis.t(axis.x(250))).toBeCloseTo(100, 6);
     expect(axis.t(10_000)).toBe(1_000);
+  });
+
+  it('marks only the largest few cuts, so sixty small gaps are not sixty marks', () => {
+    const many = Array.from({ length: 30 }, (_, n) => ({
+      from: n * 100 + 10,
+      to: n * 100 + 10 + 30 + n,
+      ms: 30 + n,
+      by: [{ kind: 'idle' as const, ms: 30 + n }],
+    }));
+    const axis = makeAxis(0, 3_000, many, 900);
+    expect(axis.marks.length).toBe(MAX_MARKS);
+    // the thickest are the ones marked, and the rest are counted as too thin
+    expect(Math.min(...axis.marks.map(mark => mark.cut.ms))).toBe(30 + 18);
+    expect(axis.unmarked.count).toBe(30 - MAX_MARKS);
+    expect(axis.length).toBeCloseTo(900, 5);
   });
 
   it('is a straight line with no cuts, and clips a cut to the view', () => {

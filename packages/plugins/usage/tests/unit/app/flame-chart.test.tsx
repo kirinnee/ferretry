@@ -93,7 +93,9 @@ describe('the flame chart', () => {
 
     const tiny = await chart(tree, whole, { minSpan: 120_000 });
     const small = tree.frames.find(frame => frame.name === 'Read time.ts');
-    await interact(() => (frameOf(tiny.view.container, 'Read time.ts') as HTMLElement).click());
+    await interact(() =>
+      frameOf(tiny.view.container, 'Read time.ts').dispatchEvent(new MouseEvent('click', { bubbles: true })),
+    );
     const asked = tiny.views.at(-1);
     expect((asked?.hi ?? 0) - (asked?.lo ?? 0)).toBe(120_000);
     expect(small).toBeDefined();

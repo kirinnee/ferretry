@@ -59,7 +59,9 @@ export function FlameFilters({
                     type="checkbox"
                   />
                   <span>{commandWord(command)}</span>
-                  <span className="tm-mut">{formatDuration(commandMs.get(command) ?? 0)}</span>
+                  {commandMs.has(command) ? (
+                    <span className="tm-mut">{formatDuration(commandMs.get(command) ?? 0)}</span>
+                  ) : null}
                 </label>
               </li>
             ))}

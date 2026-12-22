@@ -241,6 +241,8 @@ export function buildInOrder(
   spans: readonly TimeSpan[],
   left: Filters,
   window: { readonly from: number; readonly to: number },
+  /** The whole timeline, so a zoom is told from "all of it"; the window itself when it is not given. */
+  whole?: { readonly from: number; readonly to: number },
 ): FlameTree {
   const roots: Draft[] = [];
   const cuts: { from: number; to: number; ms: number; kinds: Map<TimeKind, number> }[] = [];
@@ -333,7 +335,7 @@ export function buildInOrder(
     ms: cut.ms,
     by: [...cut.kinds.entries()].map(([k, ms]) => ({ kind: k, ms })).sort((a, b) => b.ms - a.ms),
   }));
-  return treeOf('order', roots, merged, { from: Math.min(extentFrom, extentTo), to: extentTo }, leftOutMs);
+  return treeOf('order', roots, merged, whole ?? { from: Math.min(extentFrom, extentTo), to: extentTo }, leftOutMs);
 }
 
 const SHELL_TOOL = /^(bash|shell|exec_command|local_shell|exec)$/i;
@@ -479,8 +481,10 @@ export function commandsPresent(items: readonly { readonly command?: string | un
 // ---------------------------------------------------------------------------------------------------------------- the axis
 
 /** What a cut mark is wide on the screen, and the thinnest cut that gets a mark at all (a share of the time kept). */
-export const CUT_PX = 8;
-const CUT_MIN_SHARE = 1 / 300;
+export const CUT_PX = 4;
+/** A cut gets a mark only when it is at least this share of the time kept, and only the largest few do: sixty small idle gaps would otherwise be sixty marks. */
+const CUT_MIN_SHARE = 1 / 50;
+export const MAX_MARKS = 12;
 
 export interface Mark {
   /** Where it starts on the axis, in pixels, and what it left out. */
@@ -512,7 +516,10 @@ export function makeAxis(lo: number, hiAsked: number, cuts: readonly Cut[], leng
     .filter(entry => entry.to > entry.from);
   const cutMs = clipped.reduce((sum, entry) => sum + (entry.to - entry.from), 0);
   const keptMs = Math.max(1, span - cutMs);
-  const marked = clipped.filter(entry => entry.to - entry.from >= keptMs * CUT_MIN_SHARE);
+  const marked = clipped
+    .filter(entry => entry.to - entry.from >= keptMs * CUT_MIN_SHARE)
+    .sort((a, b) => b.to - b.from - (a.to - a.from) || a.from - b.from)
+    .slice(0, MAX_MARKS);
   const markedSet = new Set(marked);
   const unmarkedList = clipped.filter(entry => !markedSet.has(entry));
   const room = Math.max(1, length - marked.length * CUT_PX);
