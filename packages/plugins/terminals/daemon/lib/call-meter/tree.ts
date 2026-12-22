@@ -1,12 +1,15 @@
 /**
  * THE TREE OF ONE COMMAND (docs/call-meter.md): what the processes under a command's leader used, by STACK of program words
- * from the leader down (`direnv > bash > bun`; equal neighbours joined). Every number is "at least", and no tick is counted twice:
+ * from the leader down (`direnv > bash > bun`; equal neighbours joined). No tick is counted twice, and the SUM of the stacks is
+ * never above what the command used. One stack alone is not a lower bound (see the second point):
  *
- * - A process's own CPU is attributed by its INCREASE since the last look, to the stack it has at THIS look (a process that
- *   runs another program, `nix` becoming `bun`, moves on to the new word from then on).
- * - When a child ends, its ticks move into its parent's `cutime`. What was already counted for children that went away is
- *   subtracted from that rise first; what is left belongs to children too short to be seen, and goes to the stack
- *   `<parent's stack> > short` (never to the parent itself).
+ * - A process's own CPU is attributed by its INCREASE since the last look, to the stack it has at THIS look. When its word changed
+ *   since the last look (it ran another program: `nix` became `bun`), that increase could belong to either word, so it is attributed
+ *   to NONE: it stays in "not told apart", and no number leans to one side.
+ * - When a child ends, its ticks move into its parent's `cutime`. What was already counted for the children that went away
+ *   (with everything under them, and what was still waiting to be matched) is subtracted from that rise first; what is left belongs
+ *   to children too short to be seen AND to the last stretch of children that were seen (what they used after the look that last
+ *   saw them), and goes to the stack `<parent's stack> > short` (never to the parent itself).
  * - A process younger than 100 ms still shows its parent's name (between fork and exec): it takes its parent's word and no memory.
  *
  * Numbers and closed words only: this file never sees a name, a path or a command line.
@@ -33,7 +36,7 @@ export interface Stack {
   readonly words: readonly CallWord[];
   /** Ticks (1/100 s) attributed to the stack. */
   ticks: number;
-  /** Ms a process at this stack was seen alive across two looks. */
+  /** Ms a process at this stack was seen alive across two looks (never more than the time between the first and the last look that saw it). */
   aliveMs: number;
   /** Ms of that with nothing running under it (no child at either look, none ended between them). */
   selfMs: number;
@@ -45,6 +48,8 @@ interface Seen {
   own: number;
   kids: number;
   at: number;
+  /** The word it had at that look: a different one now means it ran another program since. */
+  word: CallWord;
   /**
    * Its living children at the last look, and what each one's whole tree had used (`utime+stime+cutime+cstime` of the child and
    * of everything living under it): when the child ends together with what is under it, all of that moves into this process's
@@ -100,8 +105,6 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
   }
   const present = new Set(nodes.map(n => keyOf(n.p)));
   const whole = new Map<string, number>();
-  for (const { p } of [...nodes].reverse())
-    whole.set(keyOf(p), p.cpu + p.kids + (kids.get(p.pid) ?? []).reduce((n, c) => n + (whole.get(keyOf(c)) ?? 0), 0));
   const alive = new Map<string, number>();
   const alone = new Map<string, number>();
   let living = 0;
@@ -109,7 +112,9 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
     living += p.cpu + p.kids;
     const k = keyOf(p);
     const before = book.procs.get(k);
-    const own = Math.max(0, p.cpu - (before?.own ?? 0));
+    const grew = Math.max(0, p.cpu - (before?.own ?? 0));
+    // It ran another program since the last look: its increase could be either's, so it is attributed to neither.
+    const own = before !== undefined && before.word !== p.word ? 0 : grew;
     const rise = Math.max(0, p.kids - (before?.kids ?? 0));
     let avail = book.pending.get(k) ?? 0;
     for (const [child, used] of before?.children ?? []) if (!present.has(child)) avail += used;
@@ -124,14 +129,27 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
     if (!young) stack.pages = Math.max(stack.pages, p.pages);
     if (before !== undefined) {
       const sk = stackKey(stack.words);
-      alive.set(sk, Math.max(alive.get(sk) ?? 0, look.at - before.at));
-      // Alone: no child at either look and none ended in between (its `cutime` did not move), so all of that stretch was its own.
+      // From the look before this one at the earliest: a process a look missed does not add the time of that look twice (two side by side).
+      const since = look.at - Math.max(before.at, rec.seenAt);
+      alive.set(sk, Math.max(alive.get(sk) ?? 0, since));
+      // Alone, ABOUT: no child at either look and none whose ticks reached its `cutime` in between. A child that used under 10 ms moves
+      // nothing there, so this is a good guess of the process's own time, not a lower bound.
       if (before.children.size === 0 && !kids.has(p.pid) && rise === 0)
-        alone.set(sk, Math.max(alone.get(sk) ?? 0, look.at - before.at));
+        alone.set(sk, Math.max(alone.get(sk) ?? 0, since));
     }
-    const children = new Map<string, number>();
-    for (const c of kids.get(p.pid) ?? []) children.set(keyOf(c), whole.get(keyOf(c)) ?? 0);
-    book.procs.set(k, { own: p.cpu, kids: p.kids, at: look.at, children });
+    book.procs.set(k, { own: p.cpu, kids: p.kids, at: look.at, word: p.word, children: new Map() });
+  }
+  // What each one's tree had used, now that every `pending` is settled: a child that ends WITH what was waiting under it moves all of that
+  // into its parent's `cutime`, so the parent must subtract all of it (a grandchild that ended between its parent's read and its own is in here).
+  for (const { p } of [...nodes].reverse()) {
+    const k = keyOf(p);
+    const children = (book.procs.get(k) as Seen).children;
+    let all = p.cpu + p.kids + (book.pending.get(k) ?? 0);
+    for (const c of kids.get(p.pid) ?? []) {
+      children.set(keyOf(c), whole.get(keyOf(c)) ?? 0);
+      all += whole.get(keyOf(c)) ?? 0;
+    }
+    whole.set(k, all);
   }
   for (const [sk, ms] of alive) {
     const s = rec.stacks.get(sk);

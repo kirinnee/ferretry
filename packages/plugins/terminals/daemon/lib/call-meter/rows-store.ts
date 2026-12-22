@@ -1,9 +1,9 @@
-/** The meter's rows on disk (docs/call-meter.md): numbers only, kept 30 days and 2,000,000 rows, oldest first in steps of 5,000. */
+/** The meter's rows on disk (docs/call-meter.md): numbers and words of a closed list, kept 30 days, 2,000,000 rows and about 500 MB, oldest first in steps of 5,000. */
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { CALL_WORDS, type CallMeterRow, type CallTreeStack, type CallWord } from '../../../contract/call-meter.ts';
 import type { MeterRow } from './meter.ts';
 
-const KEEP = { days: 30, rows: 2_000_000, step: 5_000, answer: 20_000 } as const;
+const KEEP = { days: 30, rows: 2_000_000, step: 5_000, answer: 20_000, bytes: 500_000_000 } as const;
 const HOW = ['seen', 'shared', 'none'] as const;
 const WHY = [null, 'together', 'other', 'running', 'short'] as const;
 
@@ -45,7 +45,13 @@ export function decodeTree(text: string): CallTreeStack[] {
 export class RowsStore {
   constructor(
     private readonly db: SqliteHandle,
-    private readonly keep: { readonly days: number; readonly rows: number; readonly step: number } = KEEP,
+    private readonly keep: {
+      readonly days: number;
+      readonly rows: number;
+      readonly step: number;
+      /** What the rows may hold (data pages in use, indexes included); default {@link KEEP}.bytes. */
+      readonly bytes?: number;
+    } = KEEP,
   ) {
     db.run(
       'CREATE TABLE IF NOT EXISTS calls (ferret TEXT NOT NULL, file TEXT NOT NULL, off INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER, cpu INTEGER, peak INTEGER, seen INTEGER, how INTEGER NOT NULL, why INTEGER NOT NULL, tree TEXT, away INTEGER)',
@@ -103,7 +109,17 @@ export class RowsStore {
     if (old) return true;
     // Row ids only grow, so those past the newest `rows` ids are the oldest rows: they go, one step at a time.
     const over = 'SELECT rowid FROM calls WHERE rowid <= (SELECT MAX(rowid) FROM calls) - ? LIMIT ?';
-    return this.step(`DELETE FROM calls WHERE rowid IN (${over})`, [this.keep.rows, this.keep.step]);
+    if (this.step(`DELETE FROM calls WHERE rowid IN (${over})`, [this.keep.rows, this.keep.step])) return true;
+    // Rows have a size too (a tree can be 2 KB): past the byte limit the oldest rows go, one step at a time.
+    if (this.usedBytes() <= (this.keep.bytes ?? KEEP.bytes)) return false;
+    this.db.run('DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls ORDER BY rowid LIMIT ?)', [this.keep.step]);
+    return true;
+  }
+  /** What the rows hold now: the pages in use (the free ones a delete leaves are not counted: they are used again). */
+  usedBytes(): number {
+    const one = (pragma: string): number =>
+      Object.values(this.db.query<Record<string, number>>(`PRAGMA ${pragma}`)[0] ?? {})[0] ?? 0;
+    return (one('page_count') - one('freelist_count')) * one('page_size');
   }
   private step(sql: string, params: readonly unknown[]): boolean {
     return this.db.run(sql, params).changes >= this.keep.step;

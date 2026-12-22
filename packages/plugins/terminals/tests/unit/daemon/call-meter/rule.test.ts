@@ -22,7 +22,7 @@ const rng = (seed: number) => () => {
 
 /** What a process of each word calls itself in `/proc`; `other` is a hostile name (brackets, spaces) that must never come out. */
 const NAMES: Readonly<Record<CallWord, string>> = Object.fromEntries(
-  CALL_WORDS.map(w => [w, w === 'other' ? 'secret) (tool' : w]),
+  CALL_WORDS.map(w => [w, w === 'other' ? 'secret) (tool' : w === 'nix' ? 'nix-build' : w]),
 ) as Record<CallWord, string>;
 /** Start ticks are the born time plus this, so a process born "before the look began" still has a start tick that is not negative. */
 const START_BASE = 100_000;
@@ -82,11 +82,16 @@ class World {
   }
   /** The most memory each owner's processes held at once: their own pages, and the shared region once. */
   mem = new Map<string, number>();
+  /** The CPU (ticks) each owner's processes used while their name was each word: `owner:word`. */
+  byWord = new Map<string, number>();
   step(): void {
     this.t += 10;
     const now = new Map<string, { priv: number; shared: number }>();
     for (const p of this.live) {
-      if (this.rand() < p.rate) p.ticks++;
+      if (this.rand() < p.rate) {
+        p.ticks++;
+        this.byWord.set(`${p.owner}:${p.word}`, (this.byWord.get(`${p.owner}:${p.word}`) ?? 0) + 1);
+      }
       const m = now.get(p.owner) ?? { priv: 0, shared: 0 };
       now.set(p.owner, { priv: m.priv + p.pages, shared: Math.max(m.shared, p.shared) });
     }
@@ -602,12 +607,16 @@ describe('the rule by `call-started`, case by case', () => {
  * (exec), end with their children waited for, and, in a lossy run, are killed with nobody waiting, or leave their children
  * behind. Looks come every 1 to 40 steps, some fail.
  */
-function treeRun(seed: number, lossy: boolean) {
-  const rand = rng(seed * 7 + (lossy ? 1 : 0));
+function treeRun(seed: number, lossy: boolean, exec: boolean) {
+  const rand = rng(seed * 7 + (lossy ? 1 : 0) + (exec ? 3 : 0));
   const w = new World(rand);
   const words: CallWord[] = ['bash', 'bun', 'git', 'nix', 'direnv', 'rg', 'other'];
   const pick = <T>(a: readonly T[]): T => a[Math.floor(rand() * a.length)] as T;
-  const head = w.add({ ppid: 100, owner: 'cmd', rate: 0.03, word: 'direnv' });
+  // Old enough at every look (the 100 ms rule has its own cases): a process's name is then the program that really used the CPU.
+  const head = w.add({ ppid: 100, owner: 'cmd', rate: 0.03, word: 'direnv', born: -1_000 });
+  const looked = new Set<SP>();
+  const had = new Map<SP, Set<CallWord>>([[head, new Set<CallWord>(['direnv'])]]);
+  const depth = (p: SP): number => (p.ppid === head.pid ? 1 : 1 + depth(w.get(p.ppid) ?? head));
   const due = new Map<SP, number>();
   const leaders = new Map<string, Leader>();
   const kidsOf = (p: SP): SP[] => w.live.filter(q => q.ppid === p.pid);
@@ -626,6 +635,8 @@ function treeRun(seed: number, lossy: boolean) {
     at: number;
     selfOver: boolean;
     raced: boolean;
+    /** A word whose stacks hold more than the processes with that name used. */
+    wordOver: string | undefined;
     words: readonly string[];
     leaked: boolean;
   }[] = [];
@@ -639,6 +650,7 @@ function treeRun(seed: number, lossy: boolean) {
       const race = rand() < 0.2 && leaves.length > 0 ? pick(leaves) : undefined;
       const look = w.look(race);
       track(leaders, look, 99);
+      for (const p of w.live) if (p.owner === 'cmd') looked.add(p);
       const rec = leaders.get(`${head.pid}:${head.born + START_BASE}`);
       if (rec !== undefined)
         checks.push({
@@ -648,28 +660,42 @@ function treeRun(seed: number, lossy: boolean) {
           shown: treeOf(rec.stacks).reduce((n, s) => n + s.cpuMs, 0),
           selfOver: [...rec.stacks.values()].some(s => s.selfMs > s.aliveMs),
           raced: race !== undefined,
+          wordOver: words.find(word => {
+            if (word === 'other') return false; // the stacks past the 64th fall into `other`, whatever they were
+            const held = [...rec.stacks.values()].filter(s => s.words.at(-1) === word).reduce((n, s) => n + s.ticks, 0);
+            return held > (w.byWord.get(`cmd:${word}`) ?? 0);
+          }),
           words: [...rec.stacks.values()].flatMap(stack => stack.words),
           leaked: JSON.stringify(treeOf(rec.stacks)).includes('secret'),
           at: look.at,
         });
     }
     const mine = w.live.filter(p => p.owner === 'cmd');
+    const shallow = mine.filter(p => p === head || depth(p) < 6);
     if (rand() < 0.2) {
       const reused = w.all.find(p => !p.alive && p.owner === 'cmd' && !w.get(p.pid));
       const child = w.add({
-        ppid: pick(mine).pid,
+        ppid: pick(shallow).pid,
         owner: 'cmd',
         sid: head.pid,
         rate: rand(),
+        born: w.t - 200,
         word: pick(words),
         ...(reused !== undefined && rand() < 0.3 ? { pid: reused.pid } : {}),
       });
+      had.set(child, new Set<CallWord>([child.word]));
       due.set(child, i + 1 + Math.floor(rand() * (rand() < 0.5 ? 3 : 200)));
     }
-    if (rand() < 0.05) {
-      const p = pick(mine); // runs another program
-      p.word = pick(words);
-      p.name = NAMES[p.word];
+    if (exec && rand() < 0.05) {
+      // runs another program: never one it already was (going back to a name between two looks cannot be seen)
+      // and only one a look has seen: a fork that runs another program within the same instant has used nothing worth saying
+      const p = pick(mine.filter(q => looked.has(q)));
+      const next = p === undefined ? [] : words.filter(word => !had.get(p)?.has(word));
+      if (p !== undefined && next.length > 0) {
+        p.word = pick(next);
+        p.name = NAMES[p.word];
+        had.get(p)?.add(p.word);
+      }
     }
     for (const [p, at] of due)
       if (at <= i) {
@@ -685,21 +711,24 @@ describe('the tree of a command: no stack is above the truth, no tick is counted
     let looks = 0;
     for (let seed = 1; seed <= Number(process.env.SEEDS ?? 150); seed++)
       for (const lossy of [false, true])
-        for (const c of treeRun(seed, lossy)) {
-          looks++;
-          // never above the truth of that command; with every child waited for, EXACTLY the truth at each look
-          // A look in which a process ended between its parent's read and its own cannot see all of it: never above the truth; the
-          // next look is whole again, and with every child waited for the stacks hold EXACTLY the truth.
-          if (lossy || c.raced) expect({ seed, over: c.sum - c.truth <= 0 }).toEqual({ seed, over: true });
-          else expect({ seed, sum: c.sum }).toEqual({ seed, sum: c.truth });
-          expect({ seed, high: c.ticks > c.truth }).toEqual({ seed, high: false }); // the command's own number too
-          // only words of the closed list leave the meter, and no name the machine gave a process does
-          expect(c.words.every(word => (CALL_WORDS as readonly string[]).includes(word))).toBe(true);
-          expect(c.leaked).toBe(false);
-          expect(c.ticks).toBeGreaterThanOrEqual(c.sum);
-          expect(c.shown).toBeLessThanOrEqual(c.ticks * 10);
-          expect(c.selfOver).toBe(false); // a program's own time is part of the time it was alive
-        }
+        for (const exec of [false, true])
+          for (const c of treeRun(seed, lossy, exec)) {
+            looks++;
+            // never above the truth of that command; with every child waited for, EXACTLY the truth at each look
+            // A look in which a process ended between its parent's read and its own cannot see all of it: never above the truth; the
+            // next look is whole again, and with every child waited for the stacks hold EXACTLY the truth.
+            if (lossy || c.raced || exec) expect({ seed, over: c.sum - c.truth <= 0 }).toEqual({ seed, over: true });
+            else expect({ seed, sum: c.sum }).toEqual({ seed, sum: c.truth });
+            expect({ seed, high: c.ticks > c.truth }).toEqual({ seed, high: false }); // the command's own number too
+            // only words of the closed list leave the meter, and no name the machine gave a process does
+            expect(c.words.every(word => (CALL_WORDS as readonly string[]).includes(word))).toBe(true);
+            expect(c.leaked).toBe(false);
+            // no word is above the CPU the processes with that name used, also when processes run other programs
+            expect({ seed, exec, word: c.wordOver }).toEqual({ seed, exec, word: undefined });
+            expect(c.ticks).toBeGreaterThanOrEqual(c.sum);
+            expect(c.shown).toBeLessThanOrEqual(c.ticks * 10);
+            expect(c.selfOver).toBe(false); // a program's own time is part of the time it was alive
+          }
     expect(looks).toBeGreaterThan(1_000);
   });
 });

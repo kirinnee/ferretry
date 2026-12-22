@@ -32,6 +32,8 @@ describe('the program word of a process', () => {
     expect(wordOf('direnv')).toBe('direnv');
     expect(wordOf('.direnv-wrapped')).toBe('direnv');
     expect(wordOf('MainThread')).toBe('node');
+    for (const front of ['nix-build', 'nix-shell', 'nix-store']) expect(wordOf(front)).toBe('nix'); // so a real build is marked `away`
+    expect(wordOf('python3')).toBe('python');
     expect(wordOf('next-server (v1')).toBe('next');
     expect(wordOf('my-secret-tool')).toBe('other');
     expect(wordOf('other')).toBe('other');
@@ -84,17 +86,20 @@ describe('the tree of one command, by stack of program words', () => {
     expect(l.ticks).toBeGreaterThanOrEqual(l.attributed);
   });
 
-  it('gives each look’s increase to the word of that look when a process runs another program', () => {
+  it('leaves the increase of a process that ran another program in "not told apart", so no number leans to nix or to what follows it', () => {
     const l = run(
       look(1_000, proc(10, 1, 'nix', { cpu: 10 })),
-      look(2_000, proc(10, 1, 'bun', { cpu: 30 })), // the same process (same pid and start): nix became bun
+      look(2_000, proc(10, 1, 'bun', { cpu: 30 })), // the same process (same pid and start): nix became bun, and 20 could be either's
+      look(3_000, proc(10, 1, 'bun', { cpu: 35 })), // the word is the same as at the look before: this 5 is bun's
     );
-    expect(stacksOf(l)).toEqual({ nix: 10, bun: 20 });
+    expect(stacksOf(l)).toEqual({ nix: 10, bun: 5 });
+    expect(l.attributed).toBe(15);
+    expect(l.ticks).toBe(35); // the command's number holds all of it
     expect(l.away).toBe(true);
-    expect(l.stacks.get('bun')?.aliveMs).toBe(1_000);
+    expect(l.stacks.get('bun')?.aliveMs).toBe(2_000);
   });
 
-  it('counts a child that ended once: what was seen is subtracted from its parent’s rise, the rest was too short to be seen', () => {
+  it('counts a child that ended once: what was seen is subtracted from its parent’s rise; the rest (too short to be seen, and the last stretch of the child) is `short`', () => {
     const l = run(
       look(1_000, proc(10, 1, 'bash', { cpu: 5 }), proc(11, 10, 'bun', { cpu: 40 })),
       // the child ended after the look: its 47 ticks (40 seen + 7 since) moved into the parent's cutime
@@ -127,6 +132,28 @@ describe('the tree of one command, by stack of program words', () => {
     );
     expect(stacksOf(l)).toEqual({ bash: 1, 'bash>bun': 2, 'bash>bun>git': 5, 'bash>short': 4 });
     expect(l.attributed).toBe(12); // 1 + 3 + 8 were used
+  });
+
+  it('does not count twice when a grandchild ended between its parent’s read and its own, and the parent ended before the next look', () => {
+    const l = run(
+      look(1_000, proc(10, 1, 'task'), proc(11, 10, 'bash'), proc(12, 11, 'bun', { cpu: 4_000 })),
+      // bun ended after bash's line was read: bash shows the old numbers, and bun's line is not there
+      look(2_000, proc(10, 1, 'task'), proc(11, 10, 'bash')),
+      // bash has ended too: all of bun's 4,000 moved up through it into the leader's cutime
+      look(3_000, proc(10, 1, 'task', { kids: 4_000 })),
+    );
+    expect(stacksOf(l)).toEqual({ 'task>bash>bun': 4_000 });
+    expect(l.attributed).toBe(4_000);
+    expect(l.ticks).toBe(4_000);
+  });
+
+  it('does not add the time of a look twice for two processes of one stack when a look missed one of them', () => {
+    const l = run(
+      look(1_000, proc(10, 1, 'bash'), proc(11, 10, 'bun'), proc(12, 10, 'bun')),
+      look(3_000, proc(10, 1, 'bash'), proc(11, 10, 'bun')), // the other one was not read
+      look(5_000, proc(10, 1, 'bash'), proc(11, 10, 'bun'), proc(12, 10, 'bun')),
+    );
+    expect(l.stacks.get('bash>bun')?.aliveMs).toBe(4_000); // from 1 s to 5 s, never 6 s
   });
 
   it('does not count twice when the child was missed by a look and the parent’s rise comes a look later', () => {
