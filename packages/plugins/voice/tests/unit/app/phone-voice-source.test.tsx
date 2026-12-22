@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import { PhoneVoiceHearIt, PHONE_SAMPLE_LINE } from '../../../app/features/settings/phone-voice.tsx';
-import { ReplyVoiceSourceRow, type ReplyVoiceSourceState } from '../../../app/features/settings/elevenlabs-voice.tsx';
+import {
+  ReplyVoiceSourceRow,
+  type ReplySaveOutcome,
+  type ReplyVoiceSourceState,
+} from '../../../app/features/settings/elevenlabs-voice.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { DEFAULT_REPLY_VOICE_CHOICE } from '../../../app/lib/reply-voice-config.ts';
 import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
@@ -36,19 +41,25 @@ const fakeSpeaker = (supported = true) => {
   return { speaker, spoken, unlocks: () => unlocks, finish: (event: SpeakerEvent) => finish?.(event) };
 };
 
-const source = (provider: ReplyProvider = 'kokoro', took = true) => {
+const source = (
+  provider: ReplyProvider = 'kokoro',
+  outcome: ReplySaveOutcome = 'applied',
+  over: Partial<ReplyVoiceSourceState> = {},
+) => {
   const saved: unknown[] = [];
   const state: ReplyVoiceSourceState = {
     choice: { ...DEFAULT_REPLY_VOICE_CHOICE, provider },
+    filePending: false,
     status: null,
-    waiting: false,
     voices: null,
     busy: null,
     error: null,
     pending: null,
+    readProblem: null,
+    ...over,
     save: async patch => {
       saved.push(patch);
-      return took;
+      return outcome;
     },
     loadVoices: async () => undefined,
   };
@@ -201,6 +212,45 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
     await interact(() => Promise.resolve());
     expect(saved).toEqual([{ provider: 'elevenlabs' }]);
     expect(store.get().replyOnPhone).toBe(true);
+  });
+
+  test('a yes the machine HOLDS keeps the phone voice: the change is not in effect, so nothing is left for it', async () => {
+    const { state, saved } = source('kokoro', 'pending');
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    await interact(() => Promise.resolve());
+    expect(saved).toEqual([{ provider: 'elevenlabs' }]);
+    expect(store.get().replyOnPhone).toBe(true);
+  });
+
+  test('while the file waits (read so, also after a reload) no choice is called on: the shared held words stand, the row says Waiting for you, nothing to hear', async () => {
+    const { state } = source('elevenlabs', 'applied', { filePending: true, pending: HELD_SAVE_WORDS });
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    expect(q('[data-voice-reply-pending]')?.textContent).toBe(HELD_SAVE_WORDS);
+    expect(q('[data-setting-hint]')?.textContent ?? document.body.textContent).toContain('Waiting for you');
+    expect(q('[data-voice-eleven-ask]')).toBeNull();
+  });
+
+  test('a yes while the file already names ElevenLabs and waits writes nothing and keeps the phone voice', async () => {
+    const { state, saved } = source('elevenlabs', 'applied', { filePending: true, pending: HELD_SAVE_WORDS });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    expect(saved).toEqual([]);
+    expect(store.get().replyOnPhone).toBe(true);
+  });
+
+  test('a read that failed after a save says so on its own line', async () => {
+    const { state } = source('kokoro', 'applied', {
+      readProblem: 'Saved, but voice.yaml could not be read again: network',
+    });
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    expect(q('[data-voice-reply-read-problem]')?.textContent).toContain('could not be read again');
   });
 
   test('the text behind the (i) reads as sentences: a space between the phone voice line and the ElevenLabs sentence', async () => {

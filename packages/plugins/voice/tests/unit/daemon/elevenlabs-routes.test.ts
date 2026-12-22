@@ -165,4 +165,36 @@ describe('what loosens in the reply voice is held for the owner', () => {
       voiceLoosens(base, voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } })),
     ).toEqual([]);
   });
+
+  test('the cap and the model are judged whatever the provider is: taking the provider away never lets a higher limit through', () => {
+    const inEffect = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 10_000 } });
+    // A ferret's edit raises the cap to 200,000 and takes ElevenLabs away in the same text: the cap still waits.
+    const away = voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 200_000 } });
+    expect(voiceLoosens(inEffect, away)).toEqual([
+      'the most ElevenLabs may speak in a day rises to 200,000 characters',
+    ]);
+    // The same from a machine that has no voice.yaml yet: a higher cap than the default is held even on Kokoro.
+    expect(voiceLoosens(undefined, voiceWith({ elevenlabs: { voiceId: VOICE, dailyChars: 200_000 } }))).toEqual([
+      'the most ElevenLabs may speak in a day rises to 200,000 characters',
+    ]);
+    // A pricier model on Kokoro is named too.
+    expect(
+      voiceLoosens(
+        inEffect,
+        voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
+      ),
+    ).toEqual(['spoken lines now use the ElevenLabs model eleven_v3']);
+    // A move to ElevenLabs names its model beside the cost sentence.
+    const off = voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 10_000 } });
+    const moved = voiceLoosens(
+      off,
+      voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
+    );
+    expect(moved[0]).toBe('spoken lines now use the ElevenLabs model eleven_v3');
+    expect(moved).toHaveLength(2);
+    // Lowering the cap, or going back to Kokoro with nothing higher, never loosens.
+    expect(
+      voiceLoosens(inEffect, voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } })),
+    ).toEqual([]);
+  });
 });

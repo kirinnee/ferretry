@@ -31,13 +31,16 @@ function Probe({ client }: { readonly client: Parameters<typeof useReplyVoiceSou
 describe('the message after a held move to ElevenLabs', () => {
   test('says what changes, then the cost, ends in one full stop, and never joins sentences with ".;"', async () => {
     const changes = voiceLoosens(undefined, ON);
+    let held = false;
     const client = {
       request: async (path: string, _schema: unknown, init?: { method?: string }) => {
-        if (init?.method === 'PUT') return { outcome: 'pending', pending: { changes } };
-        if (path === '/v1/config/status') return { pending: [] };
+        if (init?.method === 'PUT') {
+          held = true;
+          return { outcome: 'pending', pending: { changes } };
+        }
         if (path === ELEVENLABS_PATH)
           return { usage: { day: '2026-12-21', usedChars: 0, dailyChars: 20_000 }, keySet: false, model: 'm' };
-        return { text: '', etag: 'e1' };
+        return { text: '', etag: 'e1', ...(held ? { state: 'pending' } : {}) };
       },
     } as unknown as Parameters<typeof useReplyVoiceSource>[0];
     const page = await mount(<Probe client={client} />);

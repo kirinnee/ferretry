@@ -164,16 +164,16 @@ export function voiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig
 
 /**
  * The reply voice's loosenings: a ferret's spoken lines newly sent to ElevenLabs, said with the one cost sentence (they leave this machine and are billed
- * per character), a different model (priced differently), and a higher daily character cap. Moving back to Kokoro, picking
- * another voice and a lower cap never loosen.
+ * per character), a different model (priced differently), and a higher daily character cap. The model and the cap are judged WHATEVER THE
+ * PROVIDER IS (a text that takes the provider away must not let a higher limit through, and a move names its model too). Moving back to
+ * Kokoro, picking another voice and a lower cap never loosen.
  */
 function replyVoiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig | undefined): readonly string[] {
   const from = (before ?? DEFAULT_VOICE_CONFIG).replyVoice;
   const to = (after ?? DEFAULT_VOICE_CONFIG).replyVoice;
-  if (to.provider !== 'elevenlabs') return [];
-  const moved = from.provider !== 'elevenlabs';
+  const moved = to.provider === 'elevenlabs' && from.provider !== 'elevenlabs';
   return [
-    ...(!moved && to.elevenlabs.model !== from.elevenlabs.model
+    ...(to.elevenlabs.model !== from.elevenlabs.model
       ? [`spoken lines now use the ElevenLabs model ${to.elevenlabs.model}`]
       : []),
     ...(to.elevenlabs.dailyChars > from.elevenlabs.dailyChars

@@ -259,6 +259,17 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
       <p className="fy-vs-note" data-voice-cleanup-shared="">
         Shared by every device.
       </p>
+      {/* While voice.yaml holds a change for the owner, what is shown below is what is SAVED, not what is in effect. */}
+      {state.waiting === null ? null : (
+        <p role="status" className="fy-vs-note text-warn" data-voice-cleanup-waiting="">
+          {state.waiting}
+        </p>
+      )}
+      {state.readProblem === null ? null : (
+        <p role="status" className="fy-vs-note text-warn" data-voice-cleanup-read-problem="">
+          {state.readProblem}
+        </p>
+      )}
       <SettingGroup
         label="Clean-up style"
         saves="on-save"

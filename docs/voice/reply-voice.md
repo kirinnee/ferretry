@@ -144,7 +144,7 @@ model, dailyChars }`). It is read **at each line**, so a change is heard from th
   put in a URL path.
 - **What loosens is held for the owner** (docs/config-files.md rule 2): moving the lines to ElevenLabs (they leave this machine
   and are billed per character), a different model, and a higher `dailyChars`. The page says what waits (the kernel's `waitingChangeWords`, the
-  same words every form says) and keeps speaking in Kokoro (and keeps Kokoro's Hear it) until then.
+  same words every form says) and keeps speaking in Kokoro (and keeps Kokoro's Hear it) until then. A form reads the file's `pending` state when it opens (so it says so after a reload, with the generic held words, because the file read carries no sentence), on a `kernel.config-changed` frame, and after a save; it judges the save by the PUT alone (a failing read afterwards says so on its own line), says "Your change waits with it" when something else already waited, and leaves the phone's own voice only when the machine APPLIED the move. A waiting Voice change can be confirmed only in Settings › Files or with `fy config confirm`. The held sentence of the ElevenLabs move (286 characters) arrives whole in the Files panel and `fy config status` (the kernel's line cap is 320).
 - **The cost is said before the first paid use, in one sentence with one owner.** `ELEVENLABS_COST_SENTENCE` (voice contract,
   `reply-elevenlabs.ts`) is the held change `voiceLoosens` names for a move to ElevenLabs (what changes, then the cost), so the
   Settings confirmation, the Files panel, `fy config confirm` and a ferret's `config.write` answer show the same words. Settings asks

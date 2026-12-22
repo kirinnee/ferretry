@@ -1,3 +1,4 @@
+import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import '../../../../support/app/dom.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { DEFAULT_VOICE_CLEANUP_PROMPTS } from '../../../../../contract/index.ts';
@@ -39,6 +40,8 @@ const fakeState = (
     state: {
       cleanup,
       loaded: true,
+      waiting: null,
+      readProblem: null,
       save: async patch => {
         saved.push(patch);
         return answer;
@@ -393,5 +396,21 @@ describe('Voice clean-up is filed in Audio · machine and says so in one plain l
   it('opens with "Shared by every device."', async () => {
     const container = await show(fakeState(DEFAULT_VOICE_CLEANUP).state);
     expect(container.querySelector('[data-voice-cleanup-shared]')?.textContent).toBe('Shared by every device.');
+  });
+});
+
+describe('while voice.yaml holds a change for the owner', () => {
+  it('says so in the shared held words at the top, and a read problem on its own line', async () => {
+    const base = fakeState(DEFAULT_VOICE_CLEANUP).state;
+    const container = await show({
+      ...base,
+      waiting: HELD_SAVE_WORDS,
+      readProblem: 'Could not read voice.yaml: network',
+    });
+    expect(container.querySelector('[data-voice-cleanup-waiting]')?.textContent).toBe(HELD_SAVE_WORDS);
+    expect(container.querySelector('[data-voice-cleanup-read-problem]')?.textContent).toContain('network');
+    const quiet = await show(base);
+    expect(quiet.querySelector('[data-voice-cleanup-waiting]')).toBeNull();
+    expect(quiet.querySelector('[data-voice-cleanup-read-problem]')).toBeNull();
   });
 });
