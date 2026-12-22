@@ -53,6 +53,23 @@ beforeAll(() => {
     client,
     `const out: Uint8Array[] = [];
 const mode = process.env.HELPER_MODE ?? 'send';
+if (mode === 'deaf') {
+  const { dlopen, FFIType, ptr } = await import('bun:ffi');
+  const { writeSync } = await import('node:fs');
+  const libc = dlopen('libc.so.6', {
+    socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+    connect: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  }).symbols;
+  const fd = libc.socket(1, 1, 0);
+  const address = Buffer.alloc(110);
+  address.set([1, 0]);
+  address.write(process.env.HELPER_SOCKET!, 2);
+  if (libc.connect(fd, ptr(address), 110) < 0) process.exit(3);
+  writeSync(fd, (process.env.HELPER_LINE ?? '') + '\\n');
+  // It never reads a byte of the answer, and leaves by itself.
+  setTimeout(() => process.exit(0), 4000);
+  await new Promise(() => undefined);
+}
 await Bun.connect({
   unix: process.env.HELPER_SOCKET!,
   socket: {
@@ -174,7 +191,7 @@ const seal = async (channel: HelperChannel): Promise<void> =>
 
 interface DockerOptions {
   line?: string;
-  mode?: 'send' | 'slow' | 'silent';
+  mode?: 'send' | 'slow' | 'silent' | 'deaf';
   env?: Record<string, string>;
   /** Run this program (by absolute path) instead of the one the link names. */
   program?: string;
@@ -439,6 +456,79 @@ describe('connections: judged before a byte is read, one time limit, a few at on
     stop();
     expect(r.refused).toEqual(['parent', 'parent']);
     expect(r.answered).toEqual([]);
+  });
+});
+
+describe('ITEM 4: the one time limit ENDS the connection, with the channel still open', () => {
+  const big = async (): Promise<Uint8Array> => new Uint8Array(16 * 1024 * 1024).fill(97);
+
+  for (const mode of ['silent', 'slow', 'deaf'] as const) {
+    test(`a ${mode} peer is gone within 2 s of a 400 ms limit, and the channel stays open`, async () => {
+      const r = await rig({ connectionMs: 400 }, big);
+      const started = performance.now();
+      const docker = dockerWith(r, { mode });
+      await eventually(() => r.refused.length > 0, 8000);
+      expect(performance.now() - started).toBeLessThan(2000);
+      expect(r.refused).toEqual(['timeout']);
+      expect(existsSync(r.channel.path)).toBe(true);
+      await docker.got;
+    });
+  }
+
+  test('eight silent peers hold eight slots only until the limit: all eight are timed out within 3 s', async () => {
+    const r = await rig({ connectionMs: 400 });
+    const started = performance.now();
+    const docker = dockerWith(r, { mode: 'silent', times: 8, parallel: true });
+    await eventually(() => r.calls.some(call => call.reason === 'timeout' && call.count === 8), 8000);
+    expect(performance.now() - started).toBeLessThan(3000);
+    expect(r.refused).not.toContain('busy');
+    expect(existsSync(r.channel.path)).toBe(true);
+    await docker.got;
+  });
+
+  test('a fact read that never settles is ended by the limit too, and the refusal is a timeout', async () => {
+    let docker = -1;
+    const hung: ProcessFactsReader = {
+      read: async (pid, depth) => {
+        const found = await facts.read(pid, depth);
+        // Any look at the helper (a child of docker) waits for ever.
+        if (found !== undefined && found.parent === docker) return await new Promise<never>(() => undefined);
+        return found;
+      },
+    };
+    const r = await rig({ reader: hung, connectionMs: 400 });
+    const started = performance.now();
+    const run = dockerWith(r);
+    docker = run.docker;
+    await eventually(() => r.refused.length > 0, 8000);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(r.refused).toEqual(['timeout']);
+    expect(existsSync(r.channel.path)).toBe(true);
+    await run.got;
+  });
+
+  test('STAGES: a peer of another uid is never read at all; a peer that is not the parent\u2019s child is never asked for its file, arguments or environment', async () => {
+    const asked: string[] = [];
+    const spy: ProcessFactsReader = {
+      read: async (pid, depth) => {
+        asked.push(depth ?? 'full');
+        return await facts.read(pid, depth);
+      },
+    };
+    const other = await rig({ uid: uid + 1, reader: spy });
+    asked.length = 0;
+    expect(await dockerWith(other).got).toBe('');
+    expect(other.refused).toEqual(['uid']);
+    // Only the parent was read (when it was named), and only for its start time.
+    expect(asked.filter(depth => depth !== 'stat')).toEqual([]);
+
+    asked.length = 0;
+    const r = await rig({ reader: spy });
+    const stop = idleDocker(r.channel);
+    expect(await sibling(r, `get ${SERVER}`)).toBe('');
+    stop();
+    expect(r.refused).toEqual(['parent']);
+    expect(asked.filter(depth => depth !== 'stat')).toEqual([]);
   });
 });
 
@@ -712,6 +802,7 @@ describe('the approval is rechecked at delivery', () => {
     await r.channel.close();
     release();
     expect(await docker.got).toBe('');
+    expect(r.refused).toEqual(['closed']);
   });
 
   test('the answer’s own bytes are wiped once they were written', async () => {
@@ -878,9 +969,9 @@ describe('protections that no other test held (each fails without its line in he
     });
     // The third look at the helper (the one right before the write) is held until the channel has been closed.
     const reader: ProcessFactsReader = {
-      read: async pid => {
-        const found = await facts.read(pid);
-        if (found !== undefined && found.parent === docker) {
+      read: async (pid, depth) => {
+        const found = await facts.read(pid, depth);
+        if (found !== undefined && found.parent === docker && (depth ?? 'full') === 'full') {
           peerLooks += 1;
           if (peerLooks === 3) {
             reached();

@@ -82,6 +82,25 @@ describe('a fixture /proc tree', () => {
     expect(await tree({ stat: 'garbage', cmdline: 'a\0', environ: 'X=1\0' }).read(7)).toBeUndefined();
   });
 
+  test('the stages read only what they are asked for: stat alone needs no cmdline or environ, the file stage no more than the file', async () => {
+    const onlyStat = await tree({ stat }).read(7, 'stat');
+    expect(onlyStat).toEqual({
+      pid: 7,
+      parent: 4242,
+      startedAt: 1005,
+      depth: 'stat',
+      executable: undefined,
+      arguments: [],
+      environment: [],
+    });
+    const withFile = await tree({ stat }).read(7, 'executable');
+    expect(withFile?.depth).toBe('executable');
+    expect(withFile?.executable).toBeDefined();
+    expect(withFile?.arguments).toEqual([]);
+    expect((await tree({ stat, cmdline: 'a\0', environ: 'X=1\0' }).read(7, 'full'))?.depth).toBe('full');
+    expect(await tree({ stat }).read(7, 'full')).toBeUndefined();
+  });
+
   test('an environment larger than 1 MiB is unknown, never read whole', async () => {
     const huge = `X=${'a'.repeat(1_048_600)}\0`;
     expect(await tree({ stat, cmdline: 'a\0', environ: huge }).read(7)).toBeUndefined();
