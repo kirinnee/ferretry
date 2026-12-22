@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import should from 'should';
-import { bootAgendaDaemon, boardReader, raise } from './support/agenda-daemon.ts';
+import { type Board, bootAgendaDaemon, boardReader, type Item, raise } from './support/agenda-daemon.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
 
 /**
