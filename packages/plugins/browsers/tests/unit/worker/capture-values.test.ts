@@ -23,6 +23,7 @@ describe('worker-private capture masks', () => {
       },
       async work => await work,
       () => 0,
+      async () => undefined,
     );
     capture.rememberInput(page, {
       expected: { ...seen.facts, sessionAccount: 'octo' },
