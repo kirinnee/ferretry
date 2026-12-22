@@ -304,7 +304,7 @@ async function setup(
     manifest,
     needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
-    hooks: {} as never,
+    hooks: { contributions: () => [] },
     kernel: {
       hosted: NO_HOSTED_PORT,
       jobs: { add: () => undefined },
@@ -439,18 +439,17 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
     },
   );
 
-  test('a Codex ferret in that project gets the repository’s Claude server in Codex’s own format, signed in by variable', async () => {
-    // Arrange — the repository's file is Claude's; the ferret runs Codex.
+  test('a Codex ferret in that project is not given the repository’s signed-in legacy /sse server: Codex speaks no SSE and reads a token variable once', async () => {
+    // Arrange — the repository's file is Claude's (its `docs` server is an /sse address); the ferret runs Codex.
     const s = await setup({ projects: await registered() });
 
     // Act
     const parts = await s.launch.parts(spec(SUBFOLDER, 'codex'));
 
-    // Assert — the `[mcp_servers.docs]` table Codex's home writes: an address and the variable its token is read from.
-    expect(serverParts(parts)).toEqual([
-      { name: 'docs', config: { url: s.w.provider.serverUrl, bearer_token_env_var: s.variable } },
-    ]);
-    expect(envOf(parts)).toEqual({ [s.variable]: optionalSecretReference(s.access) });
+    // Assert — left out, with no variable bound for it.
+    expect(serverParts(parts)).toEqual([]);
+    expect(envOf(parts)).toEqual({});
+    expect(JSON.stringify(parts)).not.toContain(s.variable);
   });
 
   test('a server nobody approved is not written, and nothing is renewed or bound for it', async () => {
@@ -505,7 +504,7 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
     const off = serverParts(parts).filter(part => part.config.enabled === false);
     expect(off.map(part => part.name)).toEqual(['sneaky', 'hollow', 'loud']);
     const pinned = parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [part.name] : []));
-    expect(pinned).toEqual(['docs', 'sneaky', 'hollow', 'loud']);
+    expect(pinned).toEqual(['sneaky', 'hollow', 'loud']);
     expect(JSON.stringify(parts)).not.toContain('MY_KEY');
   });
 
