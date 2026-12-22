@@ -14,9 +14,22 @@ export const FERRETS_FILE_OPEN_HOOK = 'ferrets.file-open' as const;
 /** The plugin that provides {@link FERRETS_FILE_OPEN_HOOK}: a caller reads it from there and from nowhere else. */
 export const FERRETS_PLUGIN = 'ferrets' as const;
 
+/**
+ * The lines a caller wants shown: 1-based, `endLine` inclusive. Files itself decides whether it is a selection it can draw
+ * (`selectionFromReference`), so a zero, a fraction or an end before the start opens the file with no selection.
+ */
+export interface FerretsFileOpenSelection {
+  readonly line: number;
+  readonly endLine?: number;
+}
+
 export interface FerretsFileOpen {
-  /** Asks Files to show `path` (relative to the ferret's folder) of `ferretId`; `false` when the path was refused. */
-  readonly open: (ferretId: string, path: string) => boolean;
+  /**
+   * Asks Files to show `path` (relative to the ferret's folder) of `ferretId`, with `selection` marked and on screen when one
+   * is given; `false` when the path was refused. THE THIRD ARGUMENT IS OPTIONAL BOTH WAYS: a caller that never passes it still opens
+   * the file, and a provider from before it existed ignores it (the file opens at the top), so neither half has to move first.
+   */
+  readonly open: (ferretId: string, path: string, selection?: FerretsFileOpenSelection) => boolean;
 }
 
 export const isFerretsFileOpen = (value: unknown): value is FerretsFileOpen =>

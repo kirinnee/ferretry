@@ -5,6 +5,7 @@
  * mount by surprise.
  */
 import { useRef, useSyncExternalStore } from 'react';
+import type { FerretsFileOpenSelection } from '../../../contract/index.ts';
 import type { CodeReferenceOpenRequest } from './files-tab-model.ts';
 import { type FilesScope, scopeKey } from './scope.ts';
 
@@ -12,11 +13,22 @@ const latest = new Map<string, CodeReferenceOpenRequest>();
 const listeners = new Map<string, Set<() => void>>();
 let sequence = 0;
 
-/** Asks the Files panel of this ferret to open `path` (relative to the ferret's folder). */
-export const requestFileOpen = (scope: FilesScope, path: string): void => {
+/**
+ * Asks the Files panel of this ferret to open `path` (relative to the ferret's folder), with `selection` marked when given. The
+ * numbers are passed on as they came: the Files panel reads them through `selectionFromReference`, the one place that decides
+ * whether a line is one it can draw.
+ */
+export const requestFileOpen = (scope: FilesScope, path: string, selection?: FerretsFileOpenSelection): void => {
   const key = scopeKey(scope);
   sequence += 1;
-  latest.set(key, { sequence, reference: { path } });
+  latest.set(key, {
+    sequence,
+    reference: {
+      path,
+      ...(selection === undefined ? {} : { line: selection.line }),
+      ...(selection?.endLine === undefined ? {} : { endLine: selection.endLine }),
+    },
+  });
   for (const listener of listeners.get(key) ?? []) listener();
 };
 

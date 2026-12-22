@@ -24,7 +24,12 @@
  */
 
 import { createSurfaceReferenceResolver, type ReferenceSurface } from '@ferretry/app';
-import { type FerretsFileOpen, provedAgentReference, resolveFilePaths } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretsFileOpen,
+  openReferencedFile,
+  provedAgentReference,
+  resolveFilePaths,
+} from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { fyRenderFences } from '../render/fences.tsx';
 import { readWorkspaceMedia } from '../render/fy-render-workspace-media.ts';
@@ -69,7 +74,7 @@ export function chatFileProof(
     resolveFilePaths: async (candidates, signal) =>
       new Map(await resolveFilePaths(client, ferretId, candidates, cwd, signal)),
     onCodeReferenceOpen: reference => {
-      if (fileOpen.open(ferretId, reference.path)) showFiles?.();
+      if (openReferencedFile(fileOpen, ferretId, reference)) showFiles?.();
     },
   };
 }
