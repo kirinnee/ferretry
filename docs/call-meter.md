@@ -1,7 +1,7 @@
 # Call meter
 
 The call meter keeps **at least how much CPU and memory each shell command of a ferret used**, as numbers, for 30
-days. It is a reader and a store: no page, no route, no setting. Usage shows it later. The code is
+days. It is a reader and a store: no page, no route, no setting. Usage's Time page shows it as Calls (`docs/time.md`). The code is
 `packages/plugins/terminals/daemon/{lib,adapters}/call-meter/` and the thread `daemon/worker/call-meter.worker.ts`;
 the port member is `TerminalsApi.callMeter?.rows(ferret, file)`.
 
