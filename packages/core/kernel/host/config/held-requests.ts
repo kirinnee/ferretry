@@ -28,7 +28,7 @@
  *   plugin. A test in Asks parses what is built here with Asks' own schema, so the two cannot drift.
  */
 import { createHash } from 'node:crypto';
-import { rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import { hiddenValue, rawTextHoldsSecret } from '@ferretry/std/credential-words';
 import { definePort } from '../../contract/define.ts';
 import type { HeldConfig as HeldConfigEdit, Log } from '../../contract/ports.ts';
 import type { ConfigFileMove } from './state-change.ts';
@@ -128,7 +128,7 @@ export const HIDDEN_SENTENCE = 'a change that involves a credential (its value i
 export function heldSentence(sentence: string): string {
   const line = sentence.replaceAll(/[\p{C}\s]+/gu, ' ').trim();
   if (line === '') return 'a change this machine did not describe';
-  if (rawTextHoldsSecret(line)) return HIDDEN_SENTENCE;
+  if (rawTextHoldsSecret(line) || hiddenValue('', line)) return HIDDEN_SENTENCE;
   return line.length > MAX_SENTENCE ? `${line.slice(0, MAX_SENTENCE - 1)}…` : line;
 }
 

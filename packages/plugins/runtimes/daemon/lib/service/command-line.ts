@@ -28,12 +28,26 @@ import {
   type ShownWord,
   SHOWN_TESTS,
   shownWord,
-  shownWords,
+  shownWords as cutterWords,
 } from '@ferretry/std/credential-words';
 import { answeredOnce } from './answered-once.ts';
 import { sha256Hex } from '../foreign.ts';
 
-export { type ShownWord, shownWords } from '@ferretry/std/credential-words';
+export type { ShownWord } from '@ferretry/std/credential-words';
+
+/**
+ * A command line's words as they may be shown: the cutter's reading ({@link cutterWords}), then THE NET of the one masking
+ * rule — a word it showed that {@link hiddenValue} hides is hidden whole. A word the write rule refuses is left as it is:
+ * it withholds the whole list ({@link refusedIndexes}), which is stricter. Every read of a list (the detail, the Resolved
+ * view, the edit that keeps a hidden word by its position) goes through here, so they all agree on which word is hidden.
+ */
+export const shownWords = (words: readonly string[], first?: string): readonly ShownWord[] => {
+  const read = cutterWords(words, first);
+  const refused = refusedIndexes(read);
+  return read.map((word, index) =>
+    word.hidden || refused.has(index) || !hiddenValue('', word.text) ? word : { text: HIDDEN_VALUE_TEXT, hidden: true },
+  );
+};
 
 /**
  * The indexes of the words the write rule still refuses once the cutter has had its say. W judges a flag's value with
@@ -166,7 +180,7 @@ export const commandWordsOf = (command: string): readonly string[] => command.sp
  * the arguments are judged by their own net, not here.)
  */
 export const writtenWithheld = (name: string, text: string): boolean =>
-  valueRefused(name, text) || shownWord(text, undefined).hidden;
+  valueRefused(name, text) || hiddenValue(name, text) || shownWord(text, undefined).hidden;
 
 /** A pair of quotes around a word, or none. */
 const QUOTED = /^(["'])([\s\S]*)\1$/u;
@@ -277,6 +291,8 @@ export const commandWithheld = (command: string): boolean => {
   const words = commandWordsOf(command);
   return (
     valueRefused('command', command) ||
+    hiddenValue('command', command) ||
+    words.some(word => hiddenValue('', word)) ||
     refusedIndexes(words.map(word => ({ text: word, hidden: false }))).size > 0 ||
     cutsAValue(command) ||
     // Read word by word too, as a list of arguments is: each word with the one before it.
