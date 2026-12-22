@@ -550,6 +550,14 @@ describe('BudgetEditor · saving', () => {
     expect(words).not.toContain('typed');
     expect(words).not.toContain('Save');
     expect(patches(client.calls), 'one send, no automatic second one').toHaveLength(1);
+    // usage.yaml is deleted meanwhile and its removal waits: Keep is not offered, so the words do not send the person to it.
+    file = { text: '', state: 'pending', exists: false } as never;
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'held', etag: 'etag-deleted' }));
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-keep]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-save="conflict"]')?.textContent).toBe(
+      'The budgets file changed on the machine, so nothing was saved. Check what is in effect now.',
+    );
     // The waiting change goes (confirmed or taken out elsewhere): no Keep button, so no "then press Keep".
     file = { text: USAGE_TEXT, state: 'ok' };
     await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'applied', etag: 'etag-elsewhere' }));

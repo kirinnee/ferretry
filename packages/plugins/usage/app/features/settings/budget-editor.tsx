@@ -599,7 +599,7 @@ export function BudgetEditor({
             ) : null}
             {save.status === 'conflict' ? (
               <p role="alert" className="m-0 text-cell leading-base text-warn" data-budget-save="conflict">
-                {save.keep === true ? keepConflictWords(thisLoginWaits) : CONFLICT_WORDS}
+                {save.keep === true ? keepConflictWords(keepOffered) : CONFLICT_WORDS}
               </p>
             ) : null}
             {save.status === 'conflict' && conflictRead?.failed === true ? (

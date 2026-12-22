@@ -240,6 +240,15 @@ const lowerWeekly = (w: Awaited<ReturnType<typeof world>>, hard: number) =>
   });
 const lastJson = (w: Awaited<ReturnType<typeof world>>) => JSON.parse(w.out.at(-1) ?? '{}') as Record<string, any>;
 
+test('F1d --json after a plain successful budget save names the budget the ANSWER says is in effect (daily 10), not the one read first', async () => {
+  const w = await world();
+  expect(await w.fy({ 'daily-hard': '10', json: true })).toBe(0);
+  const out = lastJson(w);
+  expect(out).toMatchObject({ outcome: 'applied', budgetOutcome: 'applied' });
+  expect(out.budget?.daily?.hard).toBe(10);
+  await w.host.stop();
+});
+
 test('F1a --json, the zone only: a 409, read again, saved: the budget named is what is in effect now (weekly 60), never the one read first (100)', async () => {
   const w = await world();
   let patched = false;
