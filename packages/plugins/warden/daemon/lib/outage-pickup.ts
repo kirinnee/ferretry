@@ -18,11 +18,12 @@ interface Cut {
   readonly since: number;
   readonly until: number;
 }
-/** One ended turn of one launch of one ferret: the identity a pick-up is owed to. */
+/** One launch of one ferret in one cut: a pick-up is owed once to it, whatever turn it shows later. */
 interface Pickup {
   readonly ferret: string;
   readonly launch: string;
-  readonly endedAt: number;
+  /** `since` of the cut that owes it. */
+  readonly cut: number;
   readonly sendId: string;
   readonly attemptedAt: number;
   readonly accepted: boolean;
@@ -70,8 +71,8 @@ export const cutTurn = (cut: Cut, reading: PickupReading | undefined): reading i
   cutAt(cut, reading.endedAt);
 
 const inWindow = (cut: Cut, now: number): boolean => now >= cut.until && now - cut.until <= PICKUP_WINDOW_MS;
-const same = (pickup: Pickup, reading: PickupReading): boolean =>
-  pickup.ferret === reading.id && pickup.launch === reading.launch && pickup.endedAt === reading.endedAt;
+const same = (pickup: Pickup, reading: PickupReading, cut: Cut | undefined): boolean =>
+  cut !== undefined && pickup.ferret === reading.id && pickup.launch === reading.launch && pickup.cut === cut.since;
 
 export interface PickupPorts {
   /** The shared verdict's latest cut: memory only, never read back from network history. */
@@ -98,6 +99,8 @@ export class OutagePickup {
   private running = false;
   private generation = 0;
   private cuts: readonly Cut[] = [];
+  /** `since` of the last cut taken: one that was dropped is never taken again, even if the clock goes back into it. */
+  private taken: number | undefined;
   private records: readonly Pickup[] = [];
   private waveAt = Number.NEGATIVE_INFINITY;
   constructor(private readonly ports: PickupPorts) {}
@@ -106,6 +109,7 @@ export class OutagePickup {
   retire(): void {
     this.generation += 1;
     this.cuts = [];
+    this.taken = undefined;
     this.records = [];
     this.waveAt = Number.NEGATIVE_INFINITY;
   }
@@ -120,12 +124,18 @@ export class OutagePickup {
     try {
       const observed = this.ports.recentCut();
       if (observed !== undefined && observed.until === undefined) return 0; // the internet is down right now
-      if (observed?.until !== undefined && !this.cuts.some(cut => cut.since === observed.since))
-        this.cuts = [...this.cuts, { since: observed.since, until: observed.until }];
+      if (observed?.until !== undefined && observed.since !== this.taken) {
+        this.taken = observed.since;
+        // A newer cut forgets an older one whose close now lies in the future: the clock stepped back past it.
+        this.cuts = [
+          ...this.cuts.filter(cut => cut.until <= this.ports.nowMs()),
+          { since: observed.since, until: observed.until },
+        ];
+      }
       // Forget what no cut still in its window could match. A cut is dropped only once its window is over, never
       // because the clock reads earlier than its close: a backward step sends nothing but must not forget a send.
       this.cuts = this.cuts.filter(cut => this.ports.nowMs() - cut.until <= PICKUP_WINDOW_MS);
-      this.records = this.records.filter(row => this.cuts.some(cut => cutAt(cut, row.endedAt)));
+      this.records = this.records.filter(row => this.cuts.some(cut => cut.since === row.cut));
       if (this.cuts.length === 0 || !live()) return 0;
       const cutOf = (reading: PickupReading | undefined): Cut | undefined =>
         this.cuts.find(cut => inWindow(cut, this.ports.nowMs()) && cutTurn(cut, reading));
@@ -136,7 +146,9 @@ export class OutagePickup {
       );
       const candidates = readings.filter(
         (r): r is PickupReading =>
-          r !== undefined && cutOf(r) !== undefined && !this.records.some(row => same(row, r) && row.accepted),
+          r !== undefined &&
+          cutOf(r) !== undefined &&
+          !this.records.some(row => same(row, r, cutOf(r)) && row.accepted),
       );
       const unreadable = new Set<string>();
       // Reconcile even if the recipient is now working or has disappeared from the idle fleet.
@@ -149,9 +161,10 @@ export class OutagePickup {
         }
       }
       const waiting = candidates.filter(
-        r => !this.records.some(row => same(row, r) && (row.accepted || unreadable.has(row.sendId))),
+        r => !this.records.some(row => same(row, r, cutOf(r)) && (row.accepted || unreadable.has(row.sendId))),
       );
-      const attemptAt = (r: PickupReading): number => this.records.find(row => same(row, r))?.attemptedAt ?? -Infinity;
+      const attemptAt = (r: PickupReading): number =>
+        this.records.find(row => same(row, r, cutOf(r)))?.attemptedAt ?? -Infinity;
       const oldest = Math.min(...waiting.map(attemptAt));
       // Complete a round before retries, then retry the oldest attempted wave. Never starve a later refusal.
       const round = waiting.filter(r => attemptAt(r) === oldest);
@@ -166,11 +179,13 @@ export class OutagePickup {
         if (!(await this.ports.onlineNow())) break;
         if (!(await this.ports.settings()).enabled || !live()) break;
         // Remember the identity and its stable id BEFORE any call which might type; a retry reuses it.
-        const old = this.records.find(row => same(row, candidate));
+        const cut = cutOf(candidate);
+        if (cut === undefined) continue;
+        const old = this.records.find(row => same(row, candidate, cut));
         const intent: Pickup = {
           ferret: candidate.id,
           launch: candidate.launch!,
-          endedAt: candidate.endedAt!,
+          cut: cut.since,
           sendId: old?.sendId ?? this.ports.sendId(),
           attemptedAt: this.ports.nowMs(),
           accepted: false,
