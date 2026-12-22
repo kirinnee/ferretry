@@ -91,8 +91,10 @@ class World {
   });
 
   async settle(): Promise<void> {
-    for (let rounds = 0; rounds < 4_000 && this.reader.busy; rounds += 1)
-      await new Promise(resolve => setTimeout(resolve, 0));
+    const started = performance.now();
+    let rounds = 0;
+    for (; rounds < 4_000 && this.reader.busy; rounds += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    console.log(`SETTLE rounds=${String(rounds)} busy=${String(this.reader.busy)} yields=${String(this.log.filter(line => line === 'yield').length)} reads=${String(this.log.filter(line => line.startsWith('read:')).length)} ms=${String(Math.round(performance.now() - started))}`);
   }
   spendOf(session: string): SessionSpend {
     return this.reader.spend([session]).get(session) as SessionSpend;
