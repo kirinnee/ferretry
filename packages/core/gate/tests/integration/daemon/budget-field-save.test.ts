@@ -568,6 +568,9 @@ describe('8) a BROKEN usage.yaml on disk (the writer of PR 4234): the lowering i
     await m.unlock();
     const answer = await m.patch('unlocked-phone', BETA_RAISE_BODY);
     expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
+    // Only a count: the file's own words (here the YAML error, which quotes the text) are never in the answer.
+    expect(String(answer.json.error)).toMatch(/^usage\.yaml does not check \(\d+ problems?\); nothing was written$/u);
+    expect(JSON.stringify(answer.json)).not.toContain('oops');
     expect(betaHard(m)).toBe(8);
     expect((await m.disk()).text).toBe('budgets: [oops\n');
     expect(m.files.writer().held()).toEqual([]);

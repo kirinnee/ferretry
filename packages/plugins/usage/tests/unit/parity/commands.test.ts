@@ -262,6 +262,45 @@ describe('fy login budget (was fy credential budget)', () => {
     expect(said.trimEnd().split('\n').at(-1)).toBe("work's budget is STILL daily: hard $60.00.");
   });
 
+  test('V-0211 a reason with control characters is made safe for one line before it is printed; the last line comes from where the login stands, not from what was asked', async () => {
+    const hostile = 'unknown key "\u001b[2K\u202eevil\u0007"\nfake line';
+    const t = run({
+      ...LOGINS,
+      ...STANDING('work', { hard: 60 }),
+      'PATCH /v1/usage/budget': () => new Error(hostile),
+    });
+    expect(await t.verb('login budget', ['work'], { 'daily-hard': '40' })).toBe(1);
+    const said = t.out.join('');
+    expect(said).not.toContain('\u001b');
+    expect(said).not.toContain('\u202e');
+    expect(said).not.toContain('\u0007');
+    expect(said.split('\n').filter(line => line.startsWith('fake line'))).toEqual([]);
+    expect(said.trimEnd().split('\n').at(-1)).toBe("work's budget is STILL daily: hard $60.00.");
+  });
+
+  test('V-0211 "already" and the zone line are said from the ANSWER: the asked-for zone is not claimed when the daemon says another', async () => {
+    const t = run({
+      ...LOGINS,
+      ...STANDING('work', { hard: 60 }),
+      'PATCH /v1/usage/budget': ANSWER({ budgets: { work: { daily: { hard: 60 } } }, timeZone: 'UTC' }),
+    });
+    expect(await t.verb('login budget', ['work'], { 'daily-hard': '60', 'time-zone': 'Asia/Tokyo' })).toBe(0);
+    expect(t.out[0]).toContain("work's budget is already daily: hard $60.00.");
+    expect(t.out[0]).toContain('Budgets now count days in UTC.');
+    expect(t.out[0]).not.toContain('Asia/Tokyo');
+  });
+
+  test('V-0211 the budget line is said from the ANSWER too: asked for what is in effect, the daemon says another is, and that is what is printed', async () => {
+    const t = run({
+      ...LOGINS,
+      ...STANDING('work', { hard: 60 }),
+      'PATCH /v1/usage/budget': ANSWER({ budgets: { work: { daily: { hard: 50 } } } }),
+    });
+    expect(await t.verb('login budget', ['work'], { 'daily-hard': '60' })).toBe(0);
+    expect(t.out[0]).toContain("work's budget is now daily: hard $50.00.");
+    expect(t.out[0]).not.toContain('already');
+  });
+
   test('V-0211 the zone call fails after the budget was saved: both halves are said', async () => {
     let calls = 0;
     const t = run({

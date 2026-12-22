@@ -17,7 +17,8 @@ import { SettingGroup, SettingRow, SettingSaveBar } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { FILE_PROBLEM_WORDS, replacedWaitingWords, savedBesideWaitingWords } from '@ferretry/kernel/contract';
 import type { LoginBudget } from '@ferretry/plugin-logins/contract';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { type LiveUsageClient, useConfigFileChanges } from '../../hooks/use-config-file-changes.ts';
 import { saveBudgetTimeZone, saveLoginBudget } from '../../lib/budget-save-client.ts';
 import {
   type BudgetDraft,
@@ -71,6 +72,8 @@ interface SaveNotes {
 /** What the page knows of the file on disk: whether a change waits in it, and what it says for this login and for the zone. */
 interface DiskView {
   readonly waiting: boolean;
+  /** The file does not check: its last good version stays in effect and nothing newer is. */
+  readonly invalid: boolean;
   readonly draft: BudgetDraft | null;
   readonly zone: string | undefined | null;
 }
@@ -187,22 +190,24 @@ export function BudgetEditor({
   readonly machineName: string;
   readonly online: boolean;
   /** This daemon's client; the file is read and written through it. */
-  readonly client: UsageClient;
+  readonly client: LiveUsageClient;
   /** The machine's reads are made again after a save, so the meter shows what is in effect. */
   readonly onChanged: () => unknown;
   /** Supplied in tests; the zone this device reports, written to usage.yaml on a first save. */
   readonly deviceTimeZone?: string;
 }) {
-  // `null` is "as the daemon last said": the draft leaves that only when a field is typed in.
-  const [draft, setDraft] = useState<BudgetDraft | null>(null);
+  // The fields the person typed in, by name: every other field is what is IN EFFECT now (it follows a change made elsewhere).
+  const [draft, setDraft] = useState<Partial<BudgetDraft> | null>(null);
   const [save, setSave] = useState<SaveState>(IDLE);
   const [confirming, setConfirming] = useState<ConfirmState>('idle');
   const [notes, setNotes] = useState<SaveNotes | null>(null);
   const [disk, setDisk] = useState<DiskView | null>(null);
   const budget = credential.budget;
+  /** The etags of the files this panel's own saves left: their frames are not "a change made elsewhere". */
+  const own = useRef(new Set<string>());
   // What waits on disk is read to SAY so; the fields start from what is in effect and a save never sends this text.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `budget` is read nowhere inside, on purpose: when the machine's reads are made again (after a save) the disk is read again with them.
-  useEffect(() => {
+  // A value is "waiting" only when the file's state is `pending`, and the problem line shows only when it is `invalid`.
+  const readDisk = useCallback((): (() => void) => {
     let stale = false;
     readConfigFile(client, USAGE_FILE).then(
       file => {
@@ -211,6 +216,7 @@ export function BudgetEditor({
         const login = waiting ? readLoginBudget(file.text, credential.id) : undefined;
         setDisk({
           waiting,
+          invalid: file.state === 'invalid',
           draft: waiting && login !== null ? limitsDraft(login) : null,
           zone: waiting ? readMachineTimeZone(file.text) : undefined,
         });
@@ -220,14 +226,26 @@ export function BudgetEditor({
     return () => {
       stale = true;
     };
-  }, [client, credential.id, budget]);
+  }, [client, credential.id]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `budget` is read nowhere inside, on purpose: when the machine's reads are made again (after a save) the disk is read again with them.
+  useEffect(readDisk, [readDisk, budget]);
+  // The file moved somewhere else (another device, `fy`, a confirm, a hand edit): read what is in effect and what waits again and
+  // drop the notes of an old save. What this panel's own save wrote is not that. A draft the person typed stays theirs.
+  useConfigFileChanges(client, USAGE_FILE, etag => {
+    if (own.current.has(etag)) return;
+    void onChanged();
+    readDisk();
+    setNotes(null);
+    setSave(previous => (previous.status === 'saving' ? previous : IDLE));
+    setConfirming('idle');
+  });
   const inEffectDraft = budgetDraft(budget);
   /** The value waiting beside each field whose waiting value differs from the one in effect. */
   const waitingBeside: Partial<Record<keyof BudgetDraft, string>> = {};
   if (disk?.draft != null)
     for (const key of DRAFT_KEYS) if (disk.draft[key] !== inEffectDraft[key]) waitingBeside[key] = disk.draft[key];
   const thisLoginWaits = Object.keys(waitingBeside).length > 0;
-  const current = draft ?? budgetDraft(budget);
+  const current: BudgetDraft = { ...inEffectDraft, ...draft };
   const problem = budgetDraftProblem(current);
   const changed = budgetDraftChanged(current, budget);
   const removing = changed && budgetOfDraft(current) === undefined;
@@ -235,7 +253,7 @@ export function BudgetEditor({
   const held = budgetChip(budget);
 
   const setField = (key: keyof BudgetDraft, value: string): void => {
-    setDraft({ ...current, [key]: value });
+    setDraft({ ...draft, [key]: value });
     setSave(IDLE);
     setConfirming('idle');
   };
@@ -263,6 +281,8 @@ export function BudgetEditor({
         zoneNotSaved = reasonOf(cause);
       }
     }
+    own.current.add(answer.etag);
+    own.current.add(last.etag);
     setNotes({
       waiting: last.waiting,
       replaced: [...answer.replaced, ...(last === answer ? [] : last.replaced)],
@@ -311,6 +331,14 @@ export function BudgetEditor({
   };
 
   const pending = heldOf(save);
+  /** The file does not check (read from disk) or the last answer said it has a problem: its last good version stays in effect. */
+  const fileProblem = notes?.problem === true || disk?.invalid === true;
+  /** What the last save has to say beyond "saved": something beside it still waits, something was replaced, or the zone was not saved. */
+  const sayAfterSave =
+    notes !== null &&
+    (notes.replaced.length > 0 ||
+      notes.zoneNotSaved !== undefined ||
+      (save.status === 'applied' && notes.waiting.length > 0));
   const hasNotes =
     problem !== null || save.status === 'invalid' || save.status === 'conflict' || save.status === 'failed';
   return (
@@ -389,28 +417,24 @@ export function BudgetEditor({
             </p>
           ) : null}
         </li>
-        {notes === null ||
-        (notes.replaced.length === 0 &&
-          !notes.problem &&
-          notes.zoneNotSaved === undefined &&
-          !(save.status === 'applied' && notes.waiting.length > 0)) ? null : (
+        {!sayAfterSave && !fileProblem ? null : (
           <li role="status" className="flex min-w-0 flex-col gap-1 px-panel py-3" data-budget-notes="">
-            {save.status === 'applied' && notes.waiting.length > 0 ? (
+            {notes !== null && save.status === 'applied' && notes.waiting.length > 0 ? (
               <p className="m-0 text-cell leading-base text-warn" data-budget-beside="">
                 {savedBesideWaitingWords(notes.waiting)}
               </p>
             ) : null}
-            {notes.replaced.length === 0 ? null : (
+            {notes === null || notes.replaced.length === 0 ? null : (
               <p className="m-0 text-cell leading-base text-fg" data-budget-replaced="">
                 {replacedWaitingWords(notes.replaced)}
               </p>
             )}
-            {notes.problem ? (
+            {fileProblem ? (
               <p className="m-0 text-cell leading-base text-err" data-budget-file-problem="">
                 {FILE_PROBLEM_WORDS}
               </p>
             ) : null}
-            {notes.zoneNotSaved === undefined ? null : (
+            {notes?.zoneNotSaved === undefined ? null : (
               <p className="m-0 text-cell leading-base text-err" data-budget-zone-failed="">
                 The budget is in effect, but the time zone was not saved: {notes.zoneNotSaved}
               </p>

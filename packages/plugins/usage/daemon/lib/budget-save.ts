@@ -41,10 +41,12 @@ export function budgetSave(config: BudgetSaveConfig): (request: ApiRequest) => P
         'config_conflict',
       );
     if (outcome.kind === 'refused') {
-      const said = outcome.issues.map(issue => issue.message).join('; ');
+      // Only a COUNT, as `PUT /v1/config/file` says it: an issue's words can quote the file's own text (an unknown key is quoted raw,
+      // with ESC, bidi marks and line breaks), and this answer is shown by a form and by fy.
+      const count = Math.max(1, outcome.issues.length);
       throw new ApiError(
         422,
-        `usage.yaml does not check${said === '' ? '' : ` (${said})`}; nothing was written`,
+        `usage.yaml does not check (${String(count)} ${count === 1 ? 'problem' : 'problems'}); nothing was written`,
         'config_invalid',
       );
     }

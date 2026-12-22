@@ -1,6 +1,7 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   fileProblemInTerminal,
+  terminalLine,
   heldSaveInTerminal,
   replacedWaitingWords,
   savedBesideWaitingInTerminal,
@@ -176,6 +177,7 @@ export default implementCli(manifest, {
               if (!parsed.success)
                 throw new BudgetEditError(`That budget is not valid: ${parsed.error.issues[0]?.message ?? ''}.`);
             }
+            const zoneNow = standing?.budget?.timeZoneSet === true ? standing.budget.timeZone : "the host's own zone";
             const dryRun = invocation.options['dry-run'] === true;
             const lines: string[] = [];
             const result: Record<string, unknown> = { login: id, budget: current ?? null };
@@ -183,18 +185,26 @@ export default implementCli(manifest, {
             let problem = false;
 
             /** One call of the route, or the sentence that says it was not made and where the login STILL stands. */
-            const save = async (body: Record<string, unknown>, what: string): Promise<BudgetSaveAnswer | undefined> => {
+            const save = async (
+              body: Record<string, unknown>,
+              what: string,
+              isZone: boolean,
+            ): Promise<BudgetSaveAnswer | undefined> => {
               try {
                 return BudgetSaveAnswerSchema.parse(await client.call('PATCH /v1/usage/budget', { body }));
               } catch (error) {
                 if (error instanceof BudgetEditError) throw error;
                 lines.push(
-                  `${what} was NOT saved: ${error instanceof Error ? error.message : String(error)}\n${id}'s budget is STILL ${budgetWords(current)}.`,
+                  // The daemon's words are made safe for one line first: nothing a file or a ferret wrote may move the cursor.
+                  `${what} was NOT saved: ${terminalLine(error instanceof Error ? error.message : String(error))}\n${isZone ? `Budgets still count days in ${zoneNow}.` : `${id}'s budget is STILL ${budgetWords(current)}.`}`,
                 );
-                result.outcome = 'failed';
-                result.waiting = [];
-                result.replaced = [];
-                result.problem = false;
+                if (isZone) result.timeZoneOutcome = 'failed';
+                else {
+                  result.outcome = 'failed';
+                  result.waiting = [];
+                  result.replaced = [];
+                  result.problem = false;
+                }
                 waits = true;
                 return undefined;
               }
@@ -226,7 +236,7 @@ export default implementCli(manifest, {
               } else {
                 // ONE call, the login's whole entry made from what is in effect. Even when it equals what is in effect it is sent:
                 // the person's own word replaces whatever waits for this login.
-                const answer = await save({ login: id, budget: next ?? null }, `${id}'s budget`);
+                const answer = await save({ login: id, budget: next ?? null }, `${id}'s budget`, false);
                 if (answer !== undefined) {
                   const effective = answer.budgets[id];
                   result.budget = effective ?? null;
@@ -236,8 +246,8 @@ export default implementCli(manifest, {
                   result.problem = answer.problem;
                   lines.push(
                     answer.outcome === 'applied'
-                      ? sameBudget(current, next) && answer.replaced.length === 0
-                        ? `${id}'s budget is already ${budgetWords(next)}.`
+                      ? sameBudget(current, effective) && answer.replaced.length === 0
+                        ? `${id}'s budget is already ${budgetWords(effective)}.`
                         : `${id}'s budget is now ${budgetWords(effective)}.`
                       : `${id}'s budget is NOT in effect yet: it is still ${budgetWords(effective)}.\n${heldSaveInTerminal({ file: USAGE_FILE, binary: BINARY_NAME, sentences: answer.waiting })}`,
                   );
@@ -250,7 +260,7 @@ export default implementCli(manifest, {
               if (dryRun) lines.push(`Would count budgets in ${zone}.`);
               else {
                 // The zone is its OWN, second call: any change of it loosens, so riding with a lowered budget it would hold that budget too.
-                const answer = await save({ timeZone: zone }, 'The time zone');
+                const answer = await save({ timeZone: zone }, 'The time zone', true);
                 if (answer !== undefined) {
                   result.timeZone = answer.timeZone ?? null;
                   result.timeZoneOutcome = answer.outcome;
@@ -262,7 +272,7 @@ export default implementCli(manifest, {
                   }
                   lines.push(
                     answer.outcome === 'applied'
-                      ? `Budgets now count days in ${zone}.`
+                      ? `Budgets now count days in ${answer.timeZone ?? "the host's own zone"}.`
                       : `The time zone is NOT in effect yet: budgets still count days in ${answer.timeZone ?? "the host's own zone"}.\n${heldSaveInTerminal({ file: USAGE_FILE, binary: BINARY_NAME, sentences: answer.waiting })}`,
                   );
                   around(answer);

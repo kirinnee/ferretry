@@ -80,7 +80,25 @@ interface Options {
   readonly waitingFile?: boolean;
   readonly confirm?: unknown;
   readonly deviceTimeZone?: string;
+  /** The version in effect, read every time (a test changes it between reads); `standing` is its first value. */
+  readonly standingNow?: () => readonly BudgetStanding[];
+  /** The file state the disk read answers, read every time. */
+  readonly fileNow?: () => { readonly text: string; readonly state?: string };
 }
+
+/** The frames the kernel would send: `emit` calls every listener of `kernel.config-changed`. */
+const frames = () => {
+  const listeners = new Set<(payload: unknown) => void>();
+  return {
+    subscribe: (_event: unknown, listener: (payload: unknown) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit: (payload: unknown) => {
+      for (const listener of [...listeners]) listener(payload);
+    },
+  };
+};
 
 const open = async (options: Options = {}) => {
   const client = fakeClient({
@@ -93,26 +111,28 @@ const open = async (options: Options = {}) => {
         sampleLogin('claude-work', { label: 'work' }),
       ],
     },
-    [STANDING]: { budgets: options.standing ?? DEFAULT_STANDING },
-    [GET_FILE]: {
+    [STANDING]: () => ({ budgets: options.standingNow?.() ?? options.standing ?? DEFAULT_STANDING }),
+    [GET_FILE]: () => ({
       path: USAGE_FILE,
       exists: true,
       text: options.fileText ?? USAGE_TEXT,
       etag: 'etag-usage-1',
       ...(options.waitingFile === true ? { state: 'pending' } : {}),
-    },
+      ...(options.fileNow?.() ?? {}),
+    }),
     [PATCH]: options.patch ?? applied('etag-usage-2'),
     [CONFIRM]: options.confirm ?? { path: USAGE_FILE, confirmed: true },
   });
+  const live = frames();
   const view = await mount(
     <BudgetsSettings
       connection={daemonConnection({ daemonId: 'studio' })}
-      client={client}
+      client={Object.assign(client, { subscribe: live.subscribe }) as typeof client}
       deviceTimeZone={options.deviceTimeZone ?? 'Asia/Tokyo'}
     />,
   );
   for (let turn = 0; turn < 12; turn += 1) await interact(async () => await Promise.resolve());
-  return { view, client };
+  return { view, client, live };
 };
 
 const settle = async (): Promise<void> => {
@@ -510,6 +530,85 @@ describe('BudgetEditor · saving', () => {
     expect(editorOf(c).querySelector('[data-budget-save="failed"]')?.textContent).toBe(
       'Nothing was saved. the studio daemon is offline',
     );
+    await view.unmount();
+  });
+
+  it('follows a change made elsewhere: the version in effect is read again, what waits appears beside the field, an old save’s notes go, a typed draft stays', async () => {
+    let inEffect = DEFAULT_STANDING;
+    let file: { text: string; state?: string } = { text: USAGE_TEXT };
+    const { view, live } = await open({
+      patch: applied('etag-usage-2', {
+        replaced: ['login "claude-personal"’s weekly hard limit in dollars goes up from 300 to 500'],
+      }),
+      standingNow: () => inEffect,
+      fileNow: () => file,
+    });
+    const c = view.container;
+    await type(input(c, 'dailyTrigger'), '30');
+    await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-replaced]')).not.toBeNull();
+    // Another device lowers the daily hard limit and a ferret's raise of the weekly one waits: the frame names usage.yaml.
+    inEffect = standing(
+      ['claude-personal', budget({ daily: period({ trigger: 30, hard: 45 }) })],
+      ['claude-work', WORK_BUDGET],
+      ['codex', CODEX_BUDGET],
+    );
+    file = { text: USAGE_TEXT.replace('hard: 60', 'hard: 45').replace('hard: 300', 'hard: 500'), state: 'pending' };
+    await type(input(c, 'weeklyTrigger'), '150');
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'held', etag: 'etag-from-elsewhere' }));
+    await settle();
+    // The old save's notes are gone and the page says what waits; the draft the person was typing is still theirs.
+    expect(editorOf(c).querySelector('[data-budget-replaced]')).toBeNull();
+    expect(editorOf(c).querySelector('[data-budget-waiting="weeklyHard"]')?.textContent).toBe('Waiting for you: $500');
+    expect(input(c, 'weeklyTrigger').value).toBe('150');
+    expect(input(c, 'dailyHard').value).toBe('45');
+    // A frame of another file, or of another plugin, changes nothing.
+    const before = editorOf(c).innerHTML;
+    await interact(() => live.emit({ plugin: 'usage', path: 'other.yaml', state: 'held', etag: 'x' }));
+    await interact(() => live.emit({ plugin: 'runtimes', path: USAGE_FILE, state: 'held', etag: 'x' }));
+    await settle();
+    expect(editorOf(c).innerHTML).toBe(before);
+    await view.unmount();
+  });
+
+  it('what this panel’s own save wrote is not “a change made elsewhere”: its notes stay', async () => {
+    const { view, live } = await open({
+      patch: applied('etag-usage-2', {
+        replaced: ['login "claude-personal"’s weekly hard limit in dollars goes up from 300 to 500'],
+      }),
+    });
+    const c = view.container;
+    await type(input(c, 'dailyTrigger'), '30');
+    await press(c, 'Save budget');
+    await interact(() => live.emit({ plugin: 'usage', path: USAGE_FILE, state: 'valid', etag: 'etag-usage-2' }));
+    await settle();
+    expect(editorOf(c).querySelector('[data-budget-replaced]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('a file that does not check says so (from its state, not from its text), and a readable text in a file that is only “ok” shows no waiting value', async () => {
+    const broken = await open({ waitingFile: false, fileNow: () => ({ state: 'invalid' }) });
+    await settle();
+    expect(editorOf(broken.view.container).querySelector('[data-budget-file-problem]')).not.toBeNull();
+    await broken.view.unmount();
+    // The text names a raise, but the file is not "pending": nothing waits and nothing can be confirmed.
+    const ok = await open({ fileText: USAGE_TEXT.replace('hard: 300', 'hard: 500'), fileNow: () => ({ state: 'ok' }) });
+    await settle();
+    expect(editorOf(ok.view.container).querySelector('[data-budget-waiting]')).toBeNull();
+    expect(editorOf(ok.view.container).querySelector('[data-budget-file-problem]')).toBeNull();
+    await ok.view.unmount();
+  });
+
+  it('one login’s save does not throw away what was typed for another login', async () => {
+    const { view } = await open();
+    const c = view.container;
+    await type(input(c, 'dailyTrigger', 'claude-work'), '7');
+    await type(input(c, 'weeklyHard', 'claude-work'), '99');
+    await type(input(c, 'dailyTrigger'), '30');
+    await press(c, 'Save budget');
+    expect(editorOf(c).querySelector('[data-budget-save="applied"]')?.textContent).toBe('In effect');
+    expect(input(c, 'dailyTrigger', 'claude-work').value).toBe('7');
+    expect(input(c, 'weeklyHard', 'claude-work').value).toBe('99');
     await view.unmount();
   });
 

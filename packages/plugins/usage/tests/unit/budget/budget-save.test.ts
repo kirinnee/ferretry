@@ -135,7 +135,7 @@ describe('what the budget save refuses', () => {
     expect(sent).toHaveLength(1);
   });
 
-  test('a file that moved is a 409 and a text the schema refuses is a 422 that names the issue, never a value', async () => {
+  test('a file that moved is a 409 and a text the schema refuses is a 422 that says only HOW MANY problems, never the file’s own words', async () => {
     const conflict = port({ before: OK, after: OK, outcome: { kind: 'conflict' } as never });
     await expect(budgetSave(conflict)(request({ login: 'beta', budget: LOWER, etag: 'old' }))).rejects.toMatchObject({
       status: 409,
@@ -144,11 +144,17 @@ describe('what the budget save refuses', () => {
     const refused = port({
       before: OK,
       after: OK,
-      outcome: { kind: 'refused', issues: [{ message: 'a zone nobody knows' }] } as never,
+      // A hostile key quoted raw by an issue: ESC, a bidi override and a line break.
+      outcome: {
+        kind: 'refused',
+        issues: [{ message: 'unknown key "\u001b[2K\u202eevil\nfake line"' }, { message: 'a zone nobody knows' }],
+      } as never,
     });
-    await expect(budgetSave(refused)(request({ timeZone: 'UTC' }))).rejects.toMatchObject({
+    const error = await budgetSave(refused)(request({ timeZone: 'UTC' })).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({
       status: 422,
       code: 'config_invalid',
+      message: 'usage.yaml does not check (2 problems); nothing was written',
     });
   });
 
