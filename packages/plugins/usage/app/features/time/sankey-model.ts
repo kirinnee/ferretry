@@ -906,18 +906,15 @@ export function nodeSentence(graph: SankeyGraph, node: SankeyNode): string {
   const nodes = new Map(graph.columns.flat().map(each => [each.id, each]));
   const onward = graph.links
     .filter(link => link.from === node.id)
-    .flatMap(link => {
+    .map(link => {
       const through = nodes.get(link.to)?.through === true;
-      const to = nodes.get(through ? (onwardOf(graph, link.to)[0] as string) : link.to);
-      return to === undefined
-        ? []
-        : [
-            {
-              name: to.more === undefined ? to.name : `${String(to.more)} more ${COLUMN_NOUNS[to.column]}`,
-              ms: link.ms,
-              ...(to.floor === true ? { floor: true as const } : {}),
-            },
-          ];
+      // every flow of the graph ends at a node of the graph
+      const to = nodes.get(through ? (onwardOf(graph, link.to)[0] as string) : link.to) as SankeyNode;
+      return {
+        name: to.more === undefined ? to.name : `${String(to.more)} more ${COLUMN_NOUNS[to.column]}`,
+        ms: link.ms,
+        ...(to.floor === true ? { floor: true as const } : {}),
+      };
     })
     .sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
   // a ferret and a kind say where their time went; a type and a program say the program that ran (below)
