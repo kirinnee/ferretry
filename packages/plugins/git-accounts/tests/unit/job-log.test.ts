@@ -17,6 +17,7 @@ interface Seen {
 }
 function world(answers: Record<string, () => Response>) {
   const seen: Seen[] = [];
+  reported = [];
   const network: FetchPort = {
     request: async (url, init) => {
       const target = new URL(url).toString();
@@ -29,7 +30,10 @@ function world(answers: Record<string, () => Response>) {
   return { seen, http: new FetchGithubHttp(network) };
 }
 const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
-const ask = (http: FetchGithubHttp, maxBytes = 1024 * 1024) => http.logText({ url: LOGS, bearer: TOKEN, maxBytes });
+/** What `api.github.com` itself answered, as the reader reported it (cleared by `world`). */
+let reported: number[] = [];
+const ask = (http: FetchGithubHttp, maxBytes = 1024 * 1024) =>
+  http.logText({ url: LOGS, bearer: TOKEN, maxBytes, onApiStatus: status => reported.push(status) });
 const refusal = async (pending: Promise<unknown>): Promise<ApiError> => {
   try {
     await pending;
@@ -99,14 +103,33 @@ describe('a job log', () => {
     expect(seen).toHaveLength(2);
   });
 
+  test('reports the API host’s status before the blob host is asked, so a failing or stalled download cannot lose it', async () => {
+    let heardBeforeBlob: number[] | undefined;
+    const { http } = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => {
+        heardBeforeBlob = [...reported];
+        throw new Error('the blob host timed out');
+      },
+    });
+    expect((await refusal(ask(http))).status).toBe(502);
+    expect(heardBeforeBlob).toEqual([302]);
+    expect(reported).toEqual([302]);
+    const refused = world({ 'api.github.com': () => new Response('{}', { status: 401 }) });
+    await ask(refused.http);
+    expect(reported).toEqual([401]);
+  });
+
   test('answers GitHub’s own status when there is no redirect or the blob says no', async () => {
     const gone = world({ 'api.github.com': () => new Response('{}', { status: 404 }) });
     expect(await ask(gone.http)).toEqual({ status: 404 });
+    expect(reported).toEqual([404]);
     const expired = world({
       'api.github.com': () => redirect(BLOB),
       'productionresultssa7.blob.core.windows.net': () => new Response('expired', { status: 403 }),
     });
     expect(await ask(expired.http)).toEqual({ status: 403 });
+    expect(reported).toEqual([302]);
     const direct = world({ 'api.github.com': () => new Response('text', { status: 200 }) });
     expect((await refusal(ask(direct.http))).status).toBe(502);
   });
@@ -160,7 +183,9 @@ describe('a job log', () => {
       'http://api.github.com/repos/o/r/actions/jobs/1/logs',
       'https://evil.example/repos/o/r/actions/jobs/1/logs',
     ])
-      await expect(http.logText({ url, bearer: TOKEN, maxBytes: 1024 })).rejects.toBeInstanceOf(TypeError);
+      await expect(
+        http.logText({ url, bearer: TOKEN, maxBytes: 1024, onApiStatus: () => undefined }),
+      ).rejects.toBeInstanceOf(TypeError);
   });
 
   test('keeps every ordinary line of a long timestamped log and masks only the lines that hold the token', async () => {

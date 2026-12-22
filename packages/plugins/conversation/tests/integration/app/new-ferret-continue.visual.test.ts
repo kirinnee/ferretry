@@ -2,7 +2,7 @@
  * "CONTINUE A PAST CONVERSATION" ON THE NEW FERRET PAGE, in a real browser (O8-12). The REAL New ferret page with the REAL
  * Conversation panel in its slot (`fixtures/new-ferret-continue-scene.tsx`), over the rows the REAL conversation index made from
  * synthetic transcripts held in memory. One phone, light: picking a conversation fills the Folder box, limits the runtime field to its
- * harness, and Create POSTs a start that names THAT conversation id, which the fake daemon resumes. No console error, no sideways scroll.
+ * harness, and Start POSTs a start that names THAT conversation id, which the fake daemon resumes. No console error, no sideways scroll.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -104,7 +104,8 @@ const VARIANTS = [
 type Variant = (typeof VARIANTS)[number];
 
 const SWITCH = '[data-new-ferret-switch]';
-const CONTINUE_CHOICE = `${SWITCH} [role="radio"]:nth-child(2)`;
+// The quiet link at the top right: it says "Continue a chat" while the page is on a new ferret.
+const CONTINUE_CHOICE = SWITCH;
 
 interface Recorded {
   route: string;
@@ -154,7 +155,7 @@ describe('New ferret: continue a past conversation', () => {
   const variant = VARIANTS[1];
   const scheme = 'light';
 
-  it('390 light: picking a conversation fills the form, and Create resumes THAT conversation', () =>
+  it('390 light: picking a conversation fills the form, and Start resumes THAT conversation', () =>
     withPage(variant, scheme, '', async tab => {
       await tab.click(CONTINUE_CHOICE);
       await tab.waitForSelector(`[data-continue-row="${LOGIN}"]`);
@@ -167,20 +168,18 @@ describe('New ferret: continue a past conversation', () => {
         listOpen: document.querySelector('[data-continue-row]') !== null,
         folder: document.querySelector<HTMLInputElement>('#fy-new-ferret-folder')?.value,
         harness: (window as unknown as { __harness?: string }).__harness,
-        modeButtons: [...document.querySelectorAll('[aria-label="Ferret mode"] button')].map(
-          button => button.textContent,
-        ),
+        mode: document.querySelector('#fy-new-ferret-mode')?.textContent ?? '',
       }));
       expect(picked.chip).toContain('Fix flaky login test');
       expect(picked.listOpen, 'the list folds away once a conversation is picked').toBe(false);
       expect(picked.folder, 'the folder comes from the conversation').toBe('/work/app');
       expect(picked.harness, 'the runtime field is limited to the conversation’s harness').toBe('claude-code');
-      expect(picked.modeButtons, 'the auto|interactive choice is still there').toEqual(['auto', 'interactive']);
+      expect(picked.mode, 'the Mode picker is still there').toContain('Auto');
       await noSideways(tab);
 
       await tab.fill('#fy-new-ferret-runtime', 'claude-default');
       await tab.fill('#fy-new-ferret-prompt', 'Carry on with the fix');
-      await tab.getByRole('button', { name: 'Create ferret' }).click();
+      await tab.getByRole('button', { name: 'Start ferret' }).click();
       await tab.waitForFunction(() => window.location.pathname !== '/d/fake/new');
       const starts = await tab.evaluate(() =>
         (window as unknown as { __calls: Recorded[] }).__calls.filter(call => call.route === 'POST /v1/ferrets'),

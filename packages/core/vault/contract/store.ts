@@ -85,7 +85,7 @@ export const MintsDocumentSchema = z.strictObject({
       .string()
       .regex(/^[A-Z][A-Z0-9_]*$/u)
       .max(64),
-    z.strictObject({ by: z.string().min(1).max(64), write: z.string().min(1) }),
+    z.strictObject({ by: z.string().min(1).max(64), write: z.string().min(1), receipt: z.uuid().optional() }),
   ),
 });
 export type MintsDocument = z.infer<typeof MintsDocumentSchema>;

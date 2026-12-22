@@ -1,9 +1,18 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import ferrets from '@ferretry/core-ferrets/daemon';
-import { FerretFiles, type FerretRecord, Harnesses, Runners } from '@ferretry/core-ferrets/contract';
+import {
+  FerretDone,
+  type FerretDonePayload,
+  FerretHistoryFiles,
+  FerretFiles,
+  type FerretRecord,
+  Harnesses,
+  Runners,
+} from '@ferretry/core-ferrets/contract';
 import { FakeHarness, FakeRunner, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { FerretTasks } from '../../../daemon/lib/board/ferret-tasks.ts';
 import { as, boot, NEW_TASK } from './harness.ts';
 
 /**
@@ -63,10 +72,10 @@ const unusedVault = new Proxy(
 );
 
 /** The owner gives `lead` a task nobody triaged; its helper `helper` claims it, which starts it on the quick path. */
-async function claimed() {
+async function claimed(extra: unknown[] = []) {
   const world = await boot({
     realFerrets: {
-      plugins: [ferrets, harnessPlugin, runnerPlugin] as never,
+      plugins: [ferrets, harnessPlugin, runnerPlugin, ...extra] as never,
       fakes: { gate: new FakeGate(), vault: unusedVault },
     },
   });
@@ -101,6 +110,104 @@ async function claimed() {
 }
 
 describe('a helper’s `fy signal done` reaches the board over the real signal route', () => {
+  test('a late done after the owner stopped the helper leaves its focused quick task untouched', async () => {
+    const { host, task } = await claimed();
+    const signalled = spyOn(FerretTasks.prototype, 'signalled');
+    try {
+      expect((await host.request('POST', '/v1/ferrets/helper/stop', { body: {}, headers: as('owner') })).status).toBe(
+        200,
+      );
+      // What Board derives from the roster (who touched the task last) moves when a ferret stops. The stop settles first, then
+      // `before` is read: the late done is the only thing the comparison below judges.
+      const stopped = async () =>
+        (await host.request('GET', '/v1/ferrets/helper', { headers: as('owner') })).json<{ state: string }>().state;
+      for (let waited = 0; (await stopped()) !== 'stopped'; waited += 25) {
+        if (waited > 5_000) throw new Error('the helper never read as stopped');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const before = await task();
+      const doneCount = () => host.published.filter(event => event.event === FerretDone.name).length;
+      const beforeDone = doneCount();
+      expect(
+        (
+          await host.request('POST', '/v1/ferrets/helper/signal', {
+            body: { kind: 'done', message: 'too late' },
+            headers: as('ferret:helper'),
+          })
+        ).status,
+      ).toBe(200);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const summary = (await host.request('GET', '/v1/ferrets/helper', { headers: as('owner') })).json<{
+        finishedAt?: string;
+      }>();
+      expect(summary.finishedAt).toBeUndefined();
+      const history = (host.state('ferrets').raw(FerretHistoryFiles, 'helper') ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as { type: string });
+      expect(history.filter(event => event.type === 'session.completed')).toHaveLength(0);
+      expect(doneCount()).toBe(beforeDone);
+      expect(signalled.mock.calls).toEqual([]);
+      expect(await task()).toEqual(before);
+    } finally {
+      signalled.mockRestore();
+      await host.stop();
+    }
+  });
+
+  test('a stopped pane whose finishedAt write failed completes on retry and tells Board exactly once', async () => {
+    const heard: FerretDonePayload[] = [];
+    const listener = implementDaemon(
+      definePlugin({
+        id: 'done-listener',
+        title: 'Done listener',
+        version: '5.0.0',
+        api: 5,
+        core: false,
+        kinds: [],
+        hooks: { takes: [{ hook: FerretDone }] },
+      }),
+      { build: () => ({ hooks: { 'ferret.done': (payload: FerretDonePayload) => void heard.push(payload) } }) },
+    );
+    const { host, task } = await claimed([listener]);
+    const signalled = spyOn(FerretTasks.prototype, 'signalled');
+    const files = host.state('ferrets').files;
+    const set = files.set.bind(files);
+    let failed = false;
+    const write = spyOn(files, 'set').mockImplementation((path, value) => {
+      if (!failed && path === 'helper/waiting.json' && JSON.parse(value).finishedAt !== undefined) {
+        failed = true;
+        throw new Error('finishedAt failed');
+      }
+      return set(path, value);
+    });
+    const say = async (message: string) =>
+      await host.request('POST', '/v1/ferrets/helper/signal', {
+        body: { kind: 'done', message },
+        headers: as('ferret:helper'),
+      });
+    try {
+      expect((await say('built and tested')).status).toBe(500);
+      expect(failed).toBe(true);
+      expect((await task()).work.stage).toBe('work');
+      expect((await say('built and tested')).status).toBe(200);
+      expect((await say('duplicate')).status).toBe(200);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect((await task()).work.stage).toBe('done');
+      const history = (host.state('ferrets').raw(FerretHistoryFiles, 'helper') ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as { type: string });
+      expect(history.filter(event => event.type === 'session.completed')).toHaveLength(1);
+      expect(heard).toEqual([{ ferret: ferretId('helper'), message: 'built and tested' }]);
+      expect(signalled.mock.calls).toEqual([[ferretId('helper'), 'built and tested']]);
+    } finally {
+      write.mockRestore();
+      signalled.mockRestore();
+      await host.stop();
+    }
+  });
+
   test('a quick task with no PR reaches Done by its helper’s done', async () => {
     const { task, signalDone } = await claimed();
     expect((await task()).work.triage?.quick).toBe(true);

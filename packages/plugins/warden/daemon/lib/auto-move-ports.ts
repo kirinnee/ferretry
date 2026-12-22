@@ -19,6 +19,12 @@ interface WardenAutoMoveNotice {
   readonly title: string;
   readonly subject: string;
   readonly why: string;
+  /**
+   * The episode this notice is about, when it is one that can come round again (no login left to try). The owner hears
+   * ONE notice per key, even if they dismissed it; a different episode is a different key. Absent: the notice is the
+   * ferret's one open item.
+   */
+  readonly key?: string;
 }
 
 /** What a move must not change: the model (selector included) and the effort the ferret runs on. */
