@@ -57,6 +57,11 @@ export interface ReferenceProof {
   readonly subscribe: (listener: () => void) => () => void;
   /** Starts the provider's read for this scope and keeps it live until released; a machine whose texts never show the kind is never asked. */
   readonly watch: (scope: ReferenceProofScope) => () => void;
+  /**
+   * Names the keys the texts on screen hold, for a proof that reads ONE thing per key (an ask by id) rather than a whole list. Called
+   * with keys as typed, any number of times; a provider reads each once while it is watched. Absent: `watch` reads all there is.
+   */
+  readonly want?: (keys: readonly string[], scope: ReferenceProofScope) => void;
   /** What is known NOW, from what `watch` read, for the key AS TYPED. `undefined` is "cannot prove". */
   readonly prove: (key: string, scope: ReferenceProofScope) => ReferenceProofAnswer | undefined;
   /** The thing's own address (a route path inside this machine), built from the canonical key only. */

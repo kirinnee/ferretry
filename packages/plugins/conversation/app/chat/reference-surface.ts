@@ -25,7 +25,12 @@
  * with. Every destination is in this daemon, so a reference cannot open another daemon's anything.
  */
 
-import { createSurfaceReferenceResolver, type ProjectReferenceProps, type ReferenceSurface } from '@ferretry/app';
+import {
+  createSurfaceReferenceResolver,
+  type ProjectReferenceProps,
+  type ReferenceProofs,
+  type ReferenceSurface,
+} from '@ferretry/app';
 import { type FerretsFileOpen, provedAgentReference, resolveFilePaths } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { fyRenderFences } from '../render/fences.tsx';
@@ -39,6 +44,12 @@ export interface ChatReferenceSurfaceOptions {
   readonly onNavigate?: (to: string) => void;
   /** This daemon's fleet; `undefined` is not read yet, and nothing is proved from it. */
   readonly fleet?: ChatFleet | undefined;
+  /**
+   * `&task`, `^ask`, `/skill`, `%terminal:` and `%browser:`, proved by their owners through the `conversation.reference-proof.<kind>`
+   * hooks on THIS daemon (`useReferenceProofs`). A kind nobody provides adds nothing and stays text; a chat holding none of a
+   * kind starts no read for it.
+   */
+  readonly proofs?: ReferenceProofs | undefined;
   /** This daemon's client: the `@file` proof and a media block's file read go through it, and nothing else does. */
   readonly client?: Pick<PluginClient, 'call'> | undefined;
   /** Ferrets' `ferrets.file-open` (narrowed); without it an `@file` has no opener and stays prose. */
@@ -108,6 +119,7 @@ export function chatReferenceSurface(options: ChatReferenceSurfaceOptions): Refe
         }),
     ...files,
     ...options.projects,
+    ...(options.proofs === undefined ? {} : { ...options.proofs.props, referenceAnswers: options.proofs.answers }),
     ...(onNavigate === undefined ? {} : { onNavigate }),
   };
 }

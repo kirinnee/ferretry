@@ -338,6 +338,8 @@ export { type ClearRegistration, closeShownTags, type ShownNotification, shownTa
 // ─── the reference grammar (docs/reference-standard.md) ───────────────────────────────────────────────────────────
 export * from './references/grammar.ts';
 export * from './references/reference-proof.ts';
+export * from './references/reference-demand.ts';
+export * from './references/reference-proof-props.ts';
 export { type CodeDecorationRequest, type CodeNode, decoratedCodeNodes } from './references/code-spans.ts';
 
 // ─── browser-side names and records (§9.4) ─────────────────────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import {
   type ReferenceSurface,
   type ResolvedReference,
   referenceHref,
+  useReferenceAnswers,
   useReferenceSurface,
   useScreenHref,
 } from '@ferretry/app';
@@ -117,6 +118,8 @@ export function ReferenceProofProvider({ text, children }: { readonly text: stri
   const surface = useReferenceSurface();
   const screenHref = useScreenHref();
   const { resolveFilePaths, onCodeReferenceOpen } = surface;
+  // Moves only when an answer to a token of THIS message does; the reads its kinds need start while it is on screen.
+  const answersKey = useReferenceAnswers(surface.referenceAnswers, text);
   const candidates = useMemo(
     () => [
       ...new Set(
@@ -143,6 +146,7 @@ export function ReferenceProofProvider({ text, children }: { readonly text: stri
   }, [candidates, key, onCodeReferenceOpen, resolveFilePaths]);
 
   const paths = resolved?.key === key ? resolved.paths : EMPTY_PATHS;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the answers key is what makes the chips prove again
   const value = useMemo<ReferenceProof>(() => {
     const canonical = new Set(paths.values());
     const resolvers: ReferenceResolvers = {
@@ -170,7 +174,7 @@ export function ReferenceProofProvider({ text, children }: { readonly text: stri
               : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
-  }, [paths, screenHref, surface]);
+  }, [paths, screenHref, surface, answersKey]);
 
   return <ProofContext.Provider value={value}>{children}</ProofContext.Provider>;
 }

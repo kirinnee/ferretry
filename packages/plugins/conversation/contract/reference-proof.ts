@@ -25,10 +25,18 @@ export const isConversationReferenceProof = (value: unknown): boolean =>
   (value.open === undefined || typeof value.open === 'function') &&
   (typeof value.href === 'function' || typeof value.open === 'function');
 
+/** `conversation.reference-proof.task`: `&F12`, provided by Board. */
+export const CONVERSATION_REFERENCE_PROOF_TASK_HOOK = 'conversation.reference-proof.task' as const;
+
+/** `conversation.reference-proof.attention`: `^A3`, provided by Agenda. */
+export const CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK = 'conversation.reference-proof.attention' as const;
+
 /** `conversation.reference-proof.project`: `+handle`, provided by Projects. */
 export const CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK = 'conversation.reference-proof.project' as const;
 
 /** The reference-proof hooks offered, each with the narrowing of its value. */
 export const CONVERSATION_REFERENCE_PROOF_HOOKS = {
   [CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_TASK_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK]: isConversationReferenceProof,
 } as const;
