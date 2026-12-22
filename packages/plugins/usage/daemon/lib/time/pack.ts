@@ -4,6 +4,7 @@ import {
   type AnalyticsPricingRate,
   type PackLane,
   TIME_PACK_LIMITS,
+  type TimeBreakdownRow,
   type TimeKind,
   type TimePack,
 } from '../../../contract/index.ts';
@@ -30,7 +31,8 @@ interface Lane {
   /** Folded to {@link TIME_PACK_LIMITS}.lanePieces, in ms since the epoch. */
   readonly spans: readonly Span[];
   readonly totals: PackLane['totals'];
-  readonly breakdown: PackLane['breakdown'];
+  /** The cells, already cut to the pack's per-lane limit; sent only when asked. */
+  readonly breakdown: readonly TimeBreakdownRow[];
   readonly usdMicros: number | null;
   readonly costWhy: string | undefined;
   /** Where its transcript ended when it was read: a lane is used only while the file still ends there. */
@@ -182,11 +184,15 @@ export class TimePackAnalyzer {
   }
 
   /** One answer for ONE caller: `mayRead` is that caller's reach, so a ferret never gets its lead, a sibling or a count of them. */
-  async analyze(root: FerretId, mayRead: (ferret: string) => boolean): Promise<TimePack> {
-    return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead));
+  async analyze(
+    root: FerretId,
+    mayRead: (ferret: string) => boolean,
+    options: { readonly breakdown?: boolean } = {},
+  ): Promise<TimePack> {
+    return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead, options.breakdown === true));
   }
 
-  async #analyze(rootId: FerretId, mayRead: (ferret: string) => boolean): Promise<TimePack> {
+  async #analyze(rootId: FerretId, mayRead: (ferret: string) => boolean, breakdown: boolean): Promise<TimePack> {
     const { deps } = this;
     const summary = await deps.get(rootId);
     if (summary === undefined) throw new ApiError(404, `no ferret ${rootId}`, 'not_found');
@@ -221,7 +227,7 @@ export class TimePackAnalyzer {
       Math.min(TIME_PACK_LIMITS.lanePieces, Math.floor(TIME_PACK_LIMITS.spans / members.length)),
     );
     const lanes = members.map(member =>
-      laneOf(member, reads.get(member.id) as LaneRead, packStart, pieces, depth, member.id === summary.id),
+      laneOf(member, reads.get(member.id) as LaneRead, packStart, pieces, depth, member.id === summary.id, breakdown),
     );
     const wallMs = lanes.reduce((most, lane) => Math.max(most, lane.to ?? 0), 0);
     const cut = [
@@ -289,7 +295,7 @@ export class TimePackAnalyzer {
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
           .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind)),
-        breakdown: breakdownRows(fold.breakdown),
+        breakdown: breakdownRows(fold.breakdown, TIME_PACK_LIMITS.breakdownNamed),
         usdMicros: price.usdMicros,
         costWhy: price.why,
         file: fold.file,
@@ -315,6 +321,7 @@ function laneOf(
   pieces: number,
   depth: ReadonlyMap<string, number>,
   isRoot: boolean,
+  breakdown: boolean,
 ): PackLane {
   const { lane } = read;
   const base = packStart ?? 0;
@@ -340,7 +347,7 @@ function laneOf(
     to: lane === undefined ? null : lane.clock - base,
     spans,
     totals: lane?.totals ?? [],
-    breakdown: lane?.breakdown ?? [],
+    ...(breakdown ? { breakdown: lane?.breakdown ?? [] } : {}),
     usdMicros: lane === undefined ? null : lane.usdMicros,
     ...(lane === undefined
       ? { costWhy: read.status === 'read' ? NO_EVENTS : UNREAD_COST }

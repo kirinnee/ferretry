@@ -31,11 +31,16 @@ describe('usage#0 Time page (ferret.side)', () => {
     for (const part of ['Where it went', 'Timeline', 'Longest waits', 'Waiting for CI', 'Builds and tests here'])
       expect(shown.toLowerCase()).toContain(part.toLowerCase());
     expect(view.container.querySelectorAll('[data-time-row]')).toHaveLength(5);
-    const bars = [...view.container.querySelectorAll('[data-tl-bar]')].map(bar => bar.textContent);
-    expect(bars).toContain('Turn 1');
-    expect(bars).toContain('✕ Tests (bun)');
-    expect(bars).toContain('Read time.ts');
-    expect(view.container.querySelector('[data-tl-lane="beside"]')).not.toBeNull();
+    // the flame chart: every frame says what it is, so it reads the same as a list
+    const frames = [...view.container.querySelectorAll('[data-frame]')].map(
+      frame => frame.getAttribute('aria-label') ?? '',
+    );
+    expect(frames.some(label => label.startsWith('Turn 1 · total'))).toBe(true);
+    expect(frames.some(label => label.startsWith('Tests (bun)') && label.includes('1 failed'))).toBe(true);
+    expect(frames.some(label => label.startsWith('Read time.ts'))).toBe(true);
+    expect(view.container.querySelector('[data-flame-background]')?.textContent).toContain('not in the totals');
+    // idle and nothing recorded start left out, and the page says so
+    expect(view.container.querySelector('[data-flame-kind="idle"]')).toBeNull();
     // A wait's detail line is its time alone when its title already names its kind.
     expect(view.container.querySelector('[data-time-waits] small')?.textContent).toBe('9:11 AM');
     await view.unmount();
@@ -44,11 +49,15 @@ describe('usage#0 Time page (ferret.side)', () => {
   it('dims every other bar when a row is tapped, and brings them back when it is tapped again', async () => {
     const { view } = await open(() => timeAnalysis());
     await click(view.container, '[data-time-row="ci"]');
-    const dim = [...view.container.querySelectorAll('[data-tl-bar]')].filter(bar => bar.hasAttribute('data-dim'));
-    const lit = [...view.container.querySelectorAll('[data-tl-bar]')].filter(bar => !bar.hasAttribute('data-dim'));
+    const dim = [...view.container.querySelectorAll('[data-frame]')].filter(frame => frame.hasAttribute('data-dim'));
+    const lit = [...view.container.querySelectorAll('[data-frame]')].filter(frame => !frame.hasAttribute('data-dim'));
     expect(lit.length).toBeGreaterThan(0);
+    // a turn holds every kind, so it stays lit; everything else lit is waiting for CI
     expect(
-      lit.every(bar => bar.textContent === 'CI' || bar.getAttribute('aria-label')?.includes('Waiting for CI')),
+      lit.every(frame => {
+        const label = frame.getAttribute('aria-label') ?? '';
+        return label.startsWith('Turn ') || label.includes('Waiting for CI') || label.startsWith('gh');
+      }),
     ).toBe(true);
     expect(dim.length).toBeGreaterThan(5);
     await click(view.container, '[data-time-row="ci"]');
@@ -78,11 +87,15 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(Number(asked?.from)).toBeGreaterThanOrEqual(0);
     expect(Number(asked?.to)).toBeLessThan(whole.wallMs);
     // The question is out and unanswered: the whole picture is still drawn.
-    expect(view.container.querySelectorAll('[data-tl-bar]').length).toBeGreaterThan(5);
+    expect(view.container.querySelectorAll('[data-frame]').length).toBeGreaterThan(5);
     const narrow = { ...finer, window: { from: Number(asked?.from), to: Number(asked?.to) } };
     await interact(() => held?.(narrow));
     await pause(20);
-    expect(view.container.querySelector('[data-tl-bar$="0-2000"]')?.textContent).toBe('Read finer.ts');
+    expect(
+      [...view.container.querySelectorAll('[data-frame]')].some(frame =>
+        frame.getAttribute('aria-label')?.startsWith('Read finer.ts'),
+      ),
+    ).toBe(true);
     await view.unmount();
   });
 
@@ -143,7 +156,7 @@ describe('usage#0 Time page (ferret.side)', () => {
       note: 'The cost covers only part of the transcript.',
     }));
     expect(text(costCut.view.container)).not.toContain('were read. The rest is not counted yet');
-    expect(costCut.view.container.querySelector('[data-timeline-range]')?.textContent).toContain('All of it');
+    expect(costCut.view.container.querySelector('[data-flame-axis]')?.textContent).toContain('All of it');
     await click(costCut.view.container, '[data-segment="cost"]');
     expect(text(costCut.view.container)).toContain('This price covers only part of the ferret');
     await costCut.view.unmount();
@@ -175,10 +188,8 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(text(partial.view.container)).toContain('stopped after 20 s');
     expect(text(partial.view.container)).toContain('went on builds');
     // The range does not claim to be all of it.
-    expect(partial.view.container.querySelector('[data-timeline-range]')?.textContent).toContain(
-      'Read so far: 9:00 AM',
-    );
-    expect(partial.view.container.querySelector('[data-timeline-range]')?.textContent).not.toContain('All of it');
+    expect(partial.view.container.querySelector('[data-flame-axis]')?.textContent).toContain('Read so far: 9:00 AM');
+    expect(partial.view.container.querySelector('[data-flame-axis]')?.textContent).not.toContain('All of it');
     await partial.view.unmount();
 
     const unreadable = await open(() =>

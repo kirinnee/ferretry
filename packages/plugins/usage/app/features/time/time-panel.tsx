@@ -31,6 +31,7 @@ import {
   type TimeUnit,
 } from './time-model.ts';
 import { covers, TimeTimeline } from './time-timeline.tsx';
+import { type FlameMode, type LeftOut, startLeftOut } from './flame-model.ts';
 import { useTimeAnalysis, useWindowRead } from './use-time.ts';
 import { WhereItWent } from './where-it-went.tsx';
 
@@ -67,12 +68,22 @@ export function TimePanel({
   readonly pollMs?: number;
 }) {
   const [scope, setScope] = useState<Scope>('self');
+  // How the time is drawn and what is ticked off; the same for the flame chart and the Sankey.
+  const [mode, setMode] = useState<FlameMode>('order');
+  const [left, setLeft] = useState<LeftOut>(startLeftOut);
   // A ferret of the pack whose own Time was opened from a lane's name; the pack stays the subject's.
   const [focus, setFocus] = useState<{ readonly ferret: string; readonly name: string } | undefined>(undefined);
   const [helpers, setHelpers] = useState(0);
   const ferret = focus?.ferret ?? subject ?? '';
   const { ref, shown } = useContextPanelVisible(subject ?? '');
-  const { read, reload } = useTimeAnalysis(client, ferret, shown && scope === 'self', pollMs);
+  const { read, reload } = useTimeAnalysis(
+    client,
+    ferret,
+    shown && scope === 'self',
+    pollMs,
+    // The exact sum is the biggest part of an answer: asked for only while the page draws it.
+    mode === 'added',
+  );
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const { zone } = useInsightsTimeZone();
   const [unit, setUnit] = useState<TimeUnit>('time');
@@ -236,6 +247,8 @@ export function TimePanel({
           open={openFerret}
           shown={shown}
           subject={subject}
+          left={left}
+          onLeft={setLeft}
           unit={unit}
           {...(pollMs === undefined ? {} : { pollMs })}
         />
@@ -288,6 +301,10 @@ export function TimePanel({
                 analysis={analysis}
                 dimGroup={chosen}
                 onWindow={onWindow}
+                left={left}
+                mode={mode}
+                onLeft={setLeft}
+                onMode={setMode}
                 partial={analysis.cut.includes('time')}
                 picture={picture ?? analysis}
                 reveal={reveal}

@@ -83,11 +83,11 @@ export function addStretch(map: Breakdown, stretch: Stretch, continued: boolean)
 }
 
 /** Keeps the largest {@link BREAKDOWN_LIMITS}.named named cells; the rest go into one "other" cell per (kind, waiting). Exact in time and count. */
-function prune(map: Breakdown): void {
+function prune(map: Breakdown, keep: number = BREAKDOWN_LIMITS.named): void {
   const named = [...map.entries()]
     .filter(([, cell]) => isNamed(cell))
     .sort(([, a], [, b]) => b.ms - a.ms || b.count - a.count);
-  for (const [key, cell] of named.slice(BREAKDOWN_LIMITS.named)) {
+  for (const [key, cell] of named.slice(keep)) {
     map.delete(key);
     const home = { kind: cell.kind, waiting: cell.waiting, other: true as const };
     const homeKey = keyOf(home);
@@ -100,10 +100,10 @@ function prune(map: Breakdown): void {
   }
 }
 
-/** The cells as they leave the fold: pruned to the limit (on a copy, the fold is not touched), largest first, in a fixed order on a tie. */
-export function breakdownRows(map: Breakdown): TimeBreakdownRow[] {
+/** The cells as they leave the fold: pruned to `named` named cells (on a copy, the fold is not touched), largest first, in a fixed order on a tie. */
+export function breakdownRows(map: Breakdown, named: number = BREAKDOWN_LIMITS.named): TimeBreakdownRow[] {
   const copy: Breakdown = new Map([...map.entries()].map(([key, cell]) => [key, { ...cell }]));
-  prune(copy);
+  prune(copy, named);
   return [...copy.values()]
     .map(cell => ({
       kind: cell.kind,

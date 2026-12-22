@@ -1,0 +1,76 @@
+/**
+ * THE FILTERS of the flame chart and the Sankey: a tick per kind of action and per command word. Idle and "nothing recorded" start
+ * unticked. A tick says how long that kind took, so what is left out can be weighed before it is left out. The same state drives
+ * both pictures, so a kind left out of one is left out of the other.
+ */
+import { formatDuration } from './format.ts';
+import { commandWord, KIND_TONE, KIND_WORD } from './time-model.ts';
+import { FILTER_KINDS, isLeftOut, type LeftOut, withCommand, withKind } from './flame-model.ts';
+import type { TimeKind } from '../../../contract/index.ts';
+
+export function FlameFilters({
+  left,
+  onChange,
+  kindMs,
+  commands,
+  commandMs,
+}: {
+  readonly left: LeftOut;
+  readonly onChange: (next: LeftOut) => void;
+  /** Time by kind over the same part of the timeline as the picture; a kind with none is not listed. */
+  readonly kindMs: ReadonlyMap<TimeKind, number>;
+  /** The command words that appear, and their time. */
+  readonly commands: readonly string[];
+  readonly commandMs: ReadonlyMap<string, number>;
+}) {
+  // A kind with no time is not offered: there is nothing to leave out of it.
+  const kinds = FILTER_KINDS.filter(kind => (kindMs.get(kind) ?? 0) > 0);
+  return (
+    <fieldset className="fy-fl-filters" data-flame-filters="">
+      <legend>Show these kinds of time</legend>
+      <ul>
+        {kinds.map(kind => (
+          <li key={kind}>
+            <label>
+              <input
+                checked={!left.kinds.has(kind)}
+                data-flame-kind={kind}
+                onChange={event => onChange(withKind(left, kind, event.currentTarget.checked))}
+                type="checkbox"
+              />
+              <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: KIND_TONE[kind] }} />
+              <span>{KIND_WORD[kind]}</span>
+              <span className="tm-mut">{formatDuration(kindMs.get(kind) ?? 0)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {commands.length === 0 ? null : (
+        <>
+          <p className="tm-cap">Commands</p>
+          <ul>
+            {commands.map(command => (
+              <li key={command}>
+                <label>
+                  <input
+                    checked={!left.commands.has(command)}
+                    data-flame-command={command}
+                    onChange={event => onChange(withCommand(left, command, event.currentTarget.checked))}
+                    type="checkbox"
+                  />
+                  <span>{commandWord(command)}</span>
+                  <span className="tm-mut">{formatDuration(commandMs.get(command) ?? 0)}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+/** Whether anything is left out right now (the filter's own summary line). */
+export const anyLeftOut = (left: LeftOut): boolean => left.kinds.size > 0 || left.commands.size > 0;
+
+export { isLeftOut };

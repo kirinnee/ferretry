@@ -1,0 +1,799 @@
+/**
+ * THE FLAME CHART'S NUMBERS. Pure and total: a `TimeAnalysis` (or a pack's `breakdown`) becomes a tree of frames, the filters cut
+ * stretches out of it, an axis maps time to pixels with a thin mark where something was left out, and a layout says which frame
+ * is drawn where. The components only draw what this says, so every number and sentence on the chart is a table in a test.
+ *
+ * TWO TREES, ONE SHAPE.
+ *  - IN ORDER: time runs left to right, from the spans of the whole read. Levels: turn > kind of work > the command or tool.
+ *  - ADDED UP: the same kinds with equal stacks merged and widest first, from `breakdown` (the daemon's exact sum, kept before
+ *    any folding, which a folded span cannot give). Levels: kind of work > what ran (a command word or a tool) > its short name.
+ *    In a pack one level more on top: the ferret.
+ *
+ * NOTHING IS GUESSED. A stretch the filters leave out is CUT OUT of the axis and leaves a thin mark that says what and how
+ * long; the rest gets the whole width. Thin neighbours are folded into one frame with a count, never dropped. A command left in
+ * the background is a level of its own, never added to the totals again.
+ *
+ * Only fixed words, numbers and the masked short names Time already sends: no command line, path or message text.
+ */
+import type { TimeAnalysis, TimeBreakdownRow, TimeKind, TimePack, TimeSpan } from '../../../contract/index.ts';
+import { formatDuration } from './format.ts';
+import { commandWord, KIND_TONE, KIND_WORD, spanLabel } from './time-model.ts';
+
+export type FlameMode = 'order' | 'added';
+
+/** The kinds in the order the filter lists them. */
+export const FILTER_KINDS: readonly TimeKind[] = [
+  'model',
+  'build',
+  'ci',
+  'command',
+  'sleep',
+  'ferret',
+  'you',
+  'idle',
+  'none',
+];
+
+/** What the person has ticked off: kinds of work and command words. Everything not here is shown. */
+export interface LeftOut {
+  readonly kinds: ReadonlySet<TimeKind>;
+  readonly commands: ReadonlySet<string>;
+}
+
+/** Idle and "nothing recorded" start left out: a ferret that sat idle for two days would otherwise be two days of one colour. */
+export const startLeftOut = (): LeftOut => ({
+  kinds: new Set<TimeKind>(['idle', 'none']),
+  commands: new Set<string>(),
+});
+
+export interface Leavable {
+  readonly kind: TimeKind;
+  readonly command?: string | undefined;
+}
+
+export const isLeftOut = (left: LeftOut, item: Leavable): boolean =>
+  left.kinds.has(item.kind) || (item.command !== undefined && left.commands.has(item.command));
+
+/** Flip one kind: ticked on or off. */
+export const withKind = (left: LeftOut, kind: TimeKind, shown: boolean): LeftOut => {
+  const kinds = new Set(left.kinds);
+  if (shown) kinds.delete(kind);
+  else kinds.add(kind);
+  return { kinds, commands: left.commands };
+};
+
+export const withCommand = (left: LeftOut, command: string, shown: boolean): LeftOut => {
+  const commands = new Set(left.commands);
+  if (shown) commands.delete(command);
+  else commands.add(command);
+  return { kinds: left.kinds, commands };
+};
+
+export type FrameRole = 'ferret' | 'turn' | 'kind' | 'what' | 'name' | 'other' | 'short';
+
+export interface Frame {
+  /** Stable while the ferret runs (it is made of what the frame is and where it starts), so a zoom and a focus survive a live read. */
+  readonly id: string;
+  readonly parent: string | undefined;
+  readonly depth: number;
+  readonly name: string;
+  readonly role: FrameRole;
+  readonly kind: TimeKind | undefined;
+  /** Every stretch in it was waiting: drawn striped. */
+  readonly waiting: boolean;
+  /** Where it sits on the axis: real ms from the start in order, a running sum of ms in added up. */
+  readonly from: number;
+  readonly to: number;
+  /** Time spent in it, left-out stretches not counted, and the time of its own that no child holds. */
+  readonly ms: number;
+  readonly self: number;
+  /** How many stretches it holds. */
+  readonly count: number;
+  readonly failed: number;
+  /** Where its record starts in the transcript, when it is one call. */
+  readonly offset?: number;
+  /** A folded span stands for several short stretches. */
+  readonly folded?: number;
+  readonly children: readonly string[];
+}
+
+/** A stretch the filters left out, merged with the ones touching it. */
+export interface Cut {
+  readonly from: number;
+  readonly to: number;
+  /** Time cut out, by kind, largest first. */
+  readonly by: readonly { readonly kind: TimeKind; readonly ms: number }[];
+  readonly ms: number;
+}
+
+export interface FlameTree {
+  readonly mode: FlameMode;
+  readonly frames: readonly Frame[];
+  readonly byId: ReadonlyMap<string, Frame>;
+  readonly roots: readonly string[];
+  /** Time in all the frames at the top: what shares are of. */
+  readonly total: number;
+  /** The extent of the axis. */
+  readonly from: number;
+  readonly to: number;
+  readonly cuts: readonly Cut[];
+  /** Time the filters left out, in all. */
+  readonly leftOutMs: number;
+}
+
+interface Draft {
+  id: string;
+  parent: string | undefined;
+  depth: number;
+  name: string;
+  role: FrameRole;
+  kind: TimeKind | undefined;
+  waitingMs: number;
+  from: number;
+  to: number;
+  ms: number;
+  count: number;
+  failed: number;
+  offset?: number;
+  folded?: number;
+  children: Draft[];
+}
+
+const draftOf = (
+  id: string,
+  parent: Draft | undefined,
+  role: FrameRole,
+  name: string,
+  kind: TimeKind | undefined,
+  from: number,
+): Draft => ({
+  id,
+  parent: parent?.id,
+  depth: parent === undefined ? 0 : parent.depth + 1,
+  name,
+  role,
+  kind,
+  waitingMs: 0,
+  from,
+  to: from,
+  ms: 0,
+  count: 0,
+  failed: 0,
+  children: [],
+});
+
+/** Puts `ms` of one stretch into a frame and every one above it. */
+function charge(
+  chain: readonly Draft[],
+  stretch: { ms: number; waiting: boolean; failed: number; count: number; to: number },
+): void {
+  for (const draft of chain) {
+    draft.ms += stretch.ms;
+    if (stretch.waiting) draft.waitingMs += stretch.ms;
+    draft.failed += stretch.failed;
+    draft.count += stretch.count;
+    draft.to = Math.max(draft.to, stretch.to);
+  }
+}
+
+function seal(drafts: readonly Draft[]): Frame[] {
+  const out: Frame[] = [];
+  const visit = (draft: Draft): void => {
+    const held = draft.children.reduce((sum, child) => sum + child.ms, 0);
+    out.push({
+      id: draft.id,
+      parent: draft.parent,
+      depth: draft.depth,
+      name: draft.name,
+      role: draft.role,
+      kind: draft.kind,
+      waiting: draft.ms > 0 && draft.waitingMs >= draft.ms,
+      from: draft.from,
+      to: draft.to,
+      ms: draft.ms,
+      self: Math.max(0, draft.ms - held),
+      count: draft.count,
+      failed: draft.failed,
+      ...(draft.offset === undefined ? {} : { offset: draft.offset }),
+      ...(draft.folded === undefined ? {} : { folded: draft.folded }),
+      children: draft.children.map(child => child.id),
+    });
+    for (const child of draft.children) visit(child);
+  };
+  for (const draft of drafts) visit(draft);
+  return out;
+}
+
+const treeOf = (
+  mode: FlameMode,
+  roots: readonly Draft[],
+  cuts: readonly Cut[],
+  extent: { from: number; to: number },
+  leftOutMs: number,
+): FlameTree => {
+  const frames = seal(roots);
+  return {
+    mode,
+    frames,
+    byId: new Map(frames.map(frame => [frame.id, frame])),
+    roots: roots.map(root => root.id),
+    total: roots.reduce((sum, root) => sum + root.ms, 0),
+    from: extent.from,
+    to: extent.to,
+    cuts,
+    leftOutMs,
+  };
+};
+
+/** The part of [from, to) inside the window, in ms. */
+const inside = (from: number, to: number, window: { from: number; to: number }): number =>
+  Math.max(0, Math.min(to, window.to) - Math.max(from, window.from));
+
+/** The words on one frame of the "in order" tree for a span: Time's own words for a span, so both pictures say the same. */
+const spanName = (span: TimeSpan): string => spanLabel(span);
+
+/**
+ * THE "IN ORDER" TREE of the part of the timeline in `window`: turn > kind of work > command or tool.
+ *
+ * Consecutive spans of one turn are one turn frame; a stretch between turns (no turn: a gap, named by what ended it) is its own
+ * frame at the top. Under a turn, consecutive spans of one kind are one kind frame, and each call or request is a frame under it
+ * (a request or a gap with no name of its own is the kind frame itself). Stretches the filters leave out are not frames: they
+ * are merged into `cuts`, which the axis cuts out.
+ */
+export function buildInOrder(
+  spans: readonly TimeSpan[],
+  left: LeftOut,
+  window: { readonly from: number; readonly to: number },
+): FlameTree {
+  const roots: Draft[] = [];
+  const cuts: { from: number; to: number; ms: number; kinds: Map<TimeKind, number> }[] = [];
+  let leftOutMs = 0;
+  let turn: Draft | undefined;
+  let kind: Draft | undefined;
+  let kindWaiting = false;
+  let turnKey: number | undefined;
+  let lastTo: number | undefined;
+  let extentFrom = window.to;
+  let extentTo = window.from;
+  for (const span of spans) {
+    const ms = inside(span.from, span.to, window);
+    if (ms <= 0) continue;
+    const from = Math.max(span.from, window.from);
+    const to = Math.min(span.to, window.to);
+    extentFrom = Math.min(extentFrom, from);
+    extentTo = Math.max(extentTo, to);
+    if (isLeftOut(left, span)) {
+      const last = cuts.at(-1);
+      if (last !== undefined && last.to === from) {
+        last.to = to;
+        last.ms += ms;
+        last.kinds.set(span.kind, (last.kinds.get(span.kind) ?? 0) + ms);
+      } else cuts.push({ from, to, ms, kinds: new Map([[span.kind, ms]]) });
+      leftOutMs += ms;
+      lastTo = to;
+      continue;
+    }
+    const key = span.turn !== undefined && span.turn > 0 ? span.turn : undefined;
+    const named =
+      span.tool !== undefined || span.target !== undefined || span.command !== undefined || span.folded !== undefined;
+    const broke = lastTo !== undefined && lastTo !== from;
+    if (turn === undefined || key === undefined || key !== turnKey || broke) {
+      turnKey = key;
+      kind = undefined;
+      turn =
+        key === undefined
+          ? draftOf(
+              `g:${String(from)}`,
+              undefined,
+              'kind',
+              named ? spanName(span) : KIND_WORD[span.kind],
+              span.kind,
+              from,
+            )
+          : draftOf(`t:${String(key)}:${String(from)}`, undefined, 'turn', `Turn ${String(key)}`, undefined, from);
+      roots.push(turn);
+    }
+    const stretch = {
+      ms,
+      waiting: span.waiting,
+      failed: span.failed === true ? (span.failures ?? 1) : 0,
+      count: span.folded ?? 1,
+      to,
+    };
+    lastTo = to;
+    if (turn.role === 'kind') {
+      // A stretch between turns is the whole frame; it never holds another.
+      if (span.offset !== undefined) turn.offset = span.offset;
+      if (span.folded !== undefined) turn.folded = span.folded;
+      charge([turn], stretch);
+      continue;
+    }
+    const sameRun = kind !== undefined && kind.kind === span.kind && kindWaiting === span.waiting;
+    if (!sameRun) {
+      kindWaiting = span.waiting;
+      kind = draftOf(
+        `${turn.id}/k:${span.kind}:${String(from)}:${span.waiting ? 'w' : 'x'}`,
+        turn,
+        'kind',
+        KIND_WORD[span.kind],
+        span.kind,
+        from,
+      );
+      turn.children.push(kind);
+    }
+    const run = kind as Draft;
+    if (named) {
+      const leaf = draftOf(`${run.id}/s:${String(from)}`, run, 'name', spanName(span), span.kind, from);
+      if (span.offset !== undefined) leaf.offset = span.offset;
+      if (span.folded !== undefined) leaf.folded = span.folded;
+      run.children.push(leaf);
+      charge([turn, run, leaf], stretch);
+    } else charge([turn, run], stretch);
+  }
+  const merged: Cut[] = cuts.map(cut => ({
+    from: cut.from,
+    to: cut.to,
+    ms: cut.ms,
+    by: [...cut.kinds.entries()].map(([k, ms]) => ({ kind: k, ms })).sort((a, b) => b.ms - a.ms),
+  }));
+  return treeOf('order', roots, merged, { from: Math.min(extentFrom, extentTo), to: extentTo }, leftOutMs);
+}
+
+const SHELL_TOOL = /^(bash|shell|exec_command|local_shell|exec)$/i;
+
+/** What ran, as the second level of "added up": a command word when the reader found one, else the tool. */
+function whatOf(row: TimeBreakdownRow): { key: string; name: string } {
+  if (row.other === true) return { key: 'other', name: 'Other names' };
+  if (row.command !== undefined) return { key: `c:${row.command}`, name: commandWord(row.command) };
+  if (row.tool !== undefined)
+    return SHELL_TOOL.test(row.tool) ? { key: 'shell', name: 'Commands' } : { key: `t:${row.tool}`, name: row.tool };
+  return { key: 'none', name: '' };
+}
+
+/**
+ * Builds the kind > what > name levels of the cells in `rows` under `top` (a ferret frame in a pack, nothing otherwise),
+ * widest first. `offset` is where the first frame starts on the axis.
+ */
+function addedLevels(
+  rows: readonly TimeBreakdownRow[],
+  left: LeftOut,
+  parent: Draft | undefined,
+  idPrefix: string,
+  offset: number,
+): Draft[] {
+  const kept = rows.filter(row => !isLeftOut(left, row));
+  const byKind = new Map<TimeKind, TimeBreakdownRow[]>();
+  for (const row of kept) byKind.set(row.kind, [...(byKind.get(row.kind) ?? []), row]);
+  const kinds = [...byKind.entries()]
+    .map(([kind, list]) => ({ kind, list, ms: list.reduce((sum, row) => sum + row.ms, 0) }))
+    .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind));
+  const out: Draft[] = [];
+  let at = offset;
+  for (const { kind, list, ms } of kinds) {
+    const top = draftOf(`${idPrefix}k:${kind}`, parent, 'kind', KIND_WORD[kind], kind, at);
+    top.ms = ms;
+    top.waitingMs = list.filter(row => row.waiting).reduce((sum, row) => sum + row.ms, 0);
+    top.count = list.reduce((sum, row) => sum + row.count, 0);
+    top.to = at + ms;
+    const whats = new Map<string, { name: string; rows: TimeBreakdownRow[] }>();
+    for (const row of list) {
+      const what = whatOf(row);
+      if (what.name === '') continue;
+      const held = whats.get(what.key) ?? { name: what.name, rows: [] };
+      held.rows.push(row);
+      whats.set(what.key, held);
+    }
+    let whatAt = at;
+    const second = [...whats.entries()]
+      .map(([key, held]) => ({ key, ...held, ms: held.rows.reduce((sum, row) => sum + row.ms, 0) }))
+      .sort((a, b) => b.ms - a.ms || a.key.localeCompare(b.key));
+    for (const what of second) {
+      const middle = draftOf(
+        `${top.id}/w:${what.key}`,
+        top,
+        what.key === 'other' ? 'other' : 'what',
+        what.name,
+        kind,
+        whatAt,
+      );
+      middle.ms = what.ms;
+      middle.waitingMs = what.rows.filter(row => row.waiting).reduce((sum, row) => sum + row.ms, 0);
+      middle.count = what.rows.reduce((sum, row) => sum + row.count, 0);
+      middle.to = whatAt + what.ms;
+      const named = what.rows
+        .filter(row => row.target !== undefined && row.other !== true)
+        .sort((a, b) => b.ms - a.ms || (a.target ?? '').localeCompare(b.target ?? ''));
+      let nameAt = whatAt;
+      const merged = new Map<string, { ms: number; waiting: number; count: number }>();
+      for (const row of named) {
+        const held = merged.get(row.target as string) ?? { ms: 0, waiting: 0, count: 0 };
+        held.ms += row.ms;
+        held.count += row.count;
+        if (row.waiting) held.waiting += row.ms;
+        merged.set(row.target as string, held);
+      }
+      for (const [target, held] of [...merged.entries()].sort(
+        (a, b) => b[1].ms - a[1].ms || a[0].localeCompare(b[0]),
+      )) {
+        const leaf = draftOf(`${middle.id}/n:${target}`, middle, 'name', target, kind, nameAt);
+        leaf.ms = held.ms;
+        leaf.waitingMs = held.waiting;
+        leaf.count = held.count;
+        leaf.to = nameAt + held.ms;
+        middle.children.push(leaf);
+        nameAt += held.ms;
+      }
+      top.children.push(middle);
+      whatAt += what.ms;
+    }
+    out.push(top);
+    at += ms;
+  }
+  // a frame's `to` of the last kind row has to be the end of its own share (set above); nothing else is carried.
+  return out;
+}
+
+/** THE "ADDED UP" TREE of one ferret: the exact sum, equal stacks merged, widest first. */
+export function buildAddedUp(rows: readonly TimeBreakdownRow[], left: LeftOut): FlameTree {
+  const roots = addedLevels(rows, left, undefined, '', 0);
+  const total = roots.reduce((sum, root) => sum + root.ms, 0);
+  const leftOutMs = rows.filter(row => isLeftOut(left, row)).reduce((sum, row) => sum + row.ms, 0);
+  return treeOf('added', roots, [], { from: 0, to: total }, leftOutMs);
+}
+
+/** THE "ADDED UP" TREE of a pack: one level more on top, the ferret, then the same levels under each. */
+export function buildPackAddedUp(lanes: TimePack['lanes'], left: LeftOut): FlameTree {
+  const tops = lanes
+    .filter(lane => lane.breakdown !== undefined)
+    .map(lane => ({
+      lane,
+      rows: lane.breakdown as readonly TimeBreakdownRow[],
+      ms: (lane.breakdown ?? []).filter(row => !isLeftOut(left, row)).reduce((sum, row) => sum + row.ms, 0),
+    }))
+    .filter(top => top.ms > 0)
+    .sort((a, b) => b.ms - a.ms || a.lane.name.localeCompare(b.lane.name));
+  const roots: Draft[] = [];
+  let at = 0;
+  for (const { lane, rows, ms } of tops) {
+    const ferret = draftOf(`f:${lane.ferret}`, undefined, 'ferret', lane.name, undefined, at);
+    ferret.ms = ms;
+    ferret.to = at + ms;
+    const kinds = addedLevels(rows, left, ferret, `${ferret.id}/`, at);
+    ferret.children = kinds;
+    ferret.waitingMs = kinds.reduce((sum, kind) => sum + kind.waitingMs, 0);
+    ferret.count = kinds.reduce((sum, kind) => sum + kind.count, 0);
+    roots.push(ferret);
+    at += ms;
+  }
+  const leftOutMs = lanes
+    .flatMap(lane => lane.breakdown ?? [])
+    .filter(row => isLeftOut(left, row))
+    .reduce((sum, row) => sum + row.ms, 0);
+  return treeOf('added', roots, [], { from: 0, to: at }, leftOutMs);
+}
+
+/** The command words that appear in a set of cells or spans, in the order a person reads them, for the filter's second row. */
+export function commandsPresent(items: readonly { readonly command?: string | undefined }[]): readonly string[] {
+  const seen = new Set<string>();
+  for (const item of items) if (item.command !== undefined) seen.add(item.command);
+  return [...seen].sort((a, b) => commandWord(a).localeCompare(commandWord(b)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the axis
+
+/** What a cut mark is wide on the screen, and the thinnest cut that gets a mark at all (a share of the time kept). */
+export const CUT_PX = 8;
+const CUT_MIN_SHARE = 1 / 300;
+
+export interface Mark {
+  /** Where it starts on the axis, in pixels, and what it left out. */
+  readonly at: number;
+  readonly cut: Cut;
+}
+
+export interface Axis {
+  /** The length of the whole axis in pixels. */
+  readonly length: number;
+  /** A time (or an added-up position) to a pixel; inside a cut it is the cut's start. */
+  readonly x: (t: number) => number;
+  /** A pixel back to a time. */
+  readonly t: (x: number) => number;
+  readonly marks: readonly Mark[];
+  /** Cuts too thin to have a mark, and the time in them: said in the line under the chart, not hidden. */
+  readonly unmarked: { readonly count: number; readonly ms: number };
+}
+
+/**
+ * The axis of the view [lo, hi]: the time kept runs across `length` pixels, and each cut that is wide enough takes a thin mark
+ * in place of its time. Monotonic: a later time is never to the left of an earlier one.
+ */
+export function makeAxis(lo: number, hiAsked: number, cuts: readonly Cut[], length: number): Axis {
+  const hi = Math.max(hiAsked, lo + 1);
+  const span = Math.max(1, hi - lo);
+  const clipped = cuts
+    .map(cut => ({ cut, from: Math.max(cut.from, lo), to: Math.min(cut.to, hi) }))
+    .filter(entry => entry.to > entry.from);
+  const cutMs = clipped.reduce((sum, entry) => sum + (entry.to - entry.from), 0);
+  const keptMs = Math.max(1, span - cutMs);
+  const marked = clipped.filter(entry => entry.to - entry.from >= keptMs * CUT_MIN_SHARE);
+  const markedSet = new Set(marked);
+  const unmarkedList = clipped.filter(entry => !markedSet.has(entry));
+  const room = Math.max(1, length - marked.length * CUT_PX);
+  // Time spent in a marked cut takes CUT_PX; an unmarked cut takes nothing (its time is not drawn, not counted in the kept scale).
+  const drawn = Math.max(
+    1,
+    span -
+      unmarkedList.reduce((sum, entry) => sum + (entry.to - entry.from), 0) -
+      marked.reduce((sum, entry) => sum + (entry.to - entry.from), 0),
+  );
+  const scale = room / drawn;
+  const pieces: {
+    readonly t0: number;
+    readonly t1: number;
+    readonly x0: number;
+    readonly x1: number;
+    readonly cut: boolean;
+  }[] = [];
+  const stops = [...clipped].sort((a, b) => a.from - b.from);
+  let t = lo;
+  let x = 0;
+  const marks: Mark[] = [];
+  for (const entry of stops) {
+    if (entry.from > t) {
+      pieces.push({ t0: t, t1: entry.from, x0: x, x1: x + (entry.from - t) * scale, cut: false });
+      x += (entry.from - t) * scale;
+    }
+    if (markedSet.has(entry)) {
+      pieces.push({ t0: entry.from, t1: entry.to, x0: x, x1: x + CUT_PX, cut: true });
+      marks.push({ at: x, cut: entry.cut });
+      x += CUT_PX;
+    } else pieces.push({ t0: entry.from, t1: entry.to, x0: x, x1: x, cut: true });
+    t = Math.max(t, entry.to);
+  }
+  if (hi > t) pieces.push({ t0: t, t1: hi, x0: x, x1: x + (hi - t) * scale, cut: false });
+  const total = pieces.length === 0 ? 0 : (pieces.at(-1)?.x1 ?? 0);
+  return {
+    length: total,
+    x: time => {
+      if (time <= lo) return 0;
+      if (time >= hi) return total;
+      for (const piece of pieces) {
+        if (time > piece.t1) continue;
+        // the end of a cut is the far side of its mark, the inside of it is its start
+        if (piece.cut) return time >= piece.t1 ? piece.x1 : piece.x0;
+        return piece.x0 + (time - piece.t0) * scale;
+      }
+      return total;
+    },
+    t: px => {
+      if (px <= 0) return lo;
+      for (const piece of pieces) {
+        if (px > piece.x1) continue;
+        if (piece.cut || piece.x1 === piece.x0) return piece.t0;
+        return piece.t0 + (px - piece.x0) / scale;
+      }
+      return hi;
+    },
+    marks,
+    unmarked: { count: unmarkedList.length, ms: unmarkedList.reduce((sum, entry) => sum + (entry.to - entry.from), 0) },
+  };
+}
+
+/** The sentence for one cut mark: "43 h idle, left out". The biggest kind names it; others are counted in. */
+export function cutWords(cut: Cut): string {
+  const [first, ...rest] = cut.by;
+  if (first === undefined) return `${formatDuration(cut.ms)} left out`;
+  const name = KIND_LOWER[first.kind];
+  return rest.length === 0
+    ? `${formatDuration(cut.ms)} ${name}, left out`
+    : `${formatDuration(cut.ms)} left out (mostly ${name}, and ${String(rest.length)} more ${rest.length === 1 ? 'kind' : 'kinds'})`;
+}
+
+const KIND_LOWER: Readonly<Record<TimeKind, string>> = {
+  model: 'thinking',
+  build: 'builds and tests',
+  ci: 'waiting for CI',
+  sleep: 'in a sleep',
+  command: 'other commands',
+  ferret: 'waiting for a ferret',
+  you: 'waiting for you',
+  idle: 'idle',
+  none: 'nothing recorded',
+};
+
+// ---------------------------------------------------------------------------------------------------------------- the layout
+
+/** The narrowest a frame is drawn on its own; thinner neighbours are folded into one. */
+export const MIN_FRAME_PX = 3;
+
+export interface Rect {
+  /** The frame, or for a folded rect the first of the frames it stands for. */
+  readonly id: string;
+  /** Along the axis, in pixels. */
+  readonly a0: number;
+  readonly a1: number;
+  readonly depth: number;
+  /** Set when this rect stands for several thin neighbours. */
+  readonly folded?: {
+    readonly ids: readonly string[];
+    readonly ms: number;
+    readonly from: number;
+    readonly to: number;
+  };
+}
+
+/** The frames that touch the view [lo, hi], drawn from the frame whose range holds it (its ancestors are full-width). */
+export function layoutFrames(tree: FlameTree, view: { readonly lo: number; readonly hi: number }, axis: Axis): Rect[] {
+  const rects: Rect[] = [];
+  const touching = (frame: Frame): boolean => frame.to > view.lo && frame.from < view.hi;
+  const walk = (ids: readonly string[]): void => {
+    let run: Frame[] = [];
+    const flush = (): void => {
+      if (run.length === 0) return;
+      const first = run[0] as Frame;
+      const last = run.at(-1) as Frame;
+      const a0 = axis.x(Math.max(first.from, view.lo));
+      const a1 = axis.x(Math.min(last.to, view.hi));
+      const width = Math.max(1, a1 - a0);
+      if (run.length === 1) rects.push({ id: first.id, a0, a1: a0 + width, depth: first.depth });
+      else
+        rects.push({
+          id: first.id,
+          a0,
+          a1: a0 + width,
+          depth: first.depth,
+          folded: {
+            ids: run.map(frame => frame.id),
+            ms: run.reduce((sum, frame) => sum + frame.ms, 0),
+            from: first.from,
+            to: last.to,
+          },
+        });
+      run = [];
+    };
+    for (const id of ids) {
+      const frame = tree.byId.get(id);
+      if (frame === undefined || !touching(frame)) continue;
+      const a0 = axis.x(Math.max(frame.from, view.lo));
+      const a1 = axis.x(Math.min(frame.to, view.hi));
+      if (a1 - a0 < MIN_FRAME_PX) {
+        run.push(frame);
+        continue;
+      }
+      flush();
+      rects.push({ id: frame.id, a0, a1, depth: frame.depth });
+      walk(frame.children);
+    }
+    flush();
+  };
+  walk(tree.roots);
+  return rects;
+}
+
+/** The frames from the top down to the one that holds the whole view, or none when the view is the whole axis. */
+export function chainOf(tree: FlameTree, view: { readonly lo: number; readonly hi: number }): readonly Frame[] {
+  if (view.lo <= tree.from + 1 && view.hi >= tree.to - 1) return [];
+  const chain: Frame[] = [];
+  let ids = tree.roots;
+  for (;;) {
+    const holder = ids
+      .map(id => tree.byId.get(id))
+      .find((frame): frame is Frame => frame !== undefined && frame.from <= view.lo + 1 && frame.to >= view.hi - 1);
+    if (holder === undefined) break;
+    chain.push(holder);
+    ids = holder.children;
+  }
+  return chain;
+}
+
+/** The view a frame zooms to: its own range. */
+export const viewOf = (frame: Frame): { lo: number; hi: number } => ({ lo: frame.from, hi: frame.to });
+
+// ---------------------------------------------------------------------------------------------------------------- reading it
+
+/** A whole percent that is never 0 for something that is not nothing, and never above 100. */
+export const percentOf = (part: number, whole: number): number =>
+  whole > 0 && part > 0 ? Math.min(100, Math.max(1, Math.round((part / whole) * 100))) : 0;
+
+/** What a frame says when it is hovered or focused: its name, its own time, its total and its share. */
+export function frameReadout(tree: FlameTree, frame: Frame, scope: string): string {
+  const own = frame.self > 0 && frame.self !== frame.ms ? `own ${formatDuration(frame.self)}, ` : '';
+  const stretches = frame.count > 1 ? `, ${String(frame.count)} stretches` : '';
+  const failed = frame.failed > 0 ? `, ${String(frame.failed)} failed` : '';
+  const word = frame.kind === undefined || frame.role === 'kind' ? '' : ` · ${KIND_WORD[frame.kind]}`;
+  const wait = frame.waiting ? ' · waiting' : '';
+  const short = frame.folded === undefined ? '' : ` · ${String(frame.folded)} short stretches together`;
+  return `${frame.name}${word}${wait}${short} · ${own}total ${formatDuration(frame.ms)}, ${String(percentOf(frame.ms, tree.total))}% of ${scope}${stretches}${failed}`;
+}
+
+/** The readout of several thin frames folded into one. */
+export const foldedReadout = (tree: FlameTree, ms: number, count: number, scope: string): string =>
+  `${String(count)} short frames together · ${formatDuration(ms)}, ${String(percentOf(ms, tree.total))}% of ${scope} · zoom in to see each one`;
+
+/** The words for a search. A frame matches by its name or the word of its kind. */
+export function searchFrames(tree: FlameTree, query: string): { ids: ReadonlySet<string>; ms: number } {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return { ids: new Set(), ms: 0 };
+  const ids = new Set<string>();
+  let ms = 0;
+  const walk = (id: string, covered: boolean): void => {
+    const frame = tree.byId.get(id);
+    if (frame === undefined) return;
+    const hit = `${frame.name} ${frame.kind === undefined ? '' : KIND_WORD[frame.kind]}`.toLowerCase().includes(needle);
+    if (hit) {
+      ids.add(id);
+      // a match inside a match is counted once: the time of the outer one holds it
+      if (!covered) ms += frame.ms;
+    }
+    for (const child of frame.children) walk(child, covered || hit);
+  };
+  for (const root of tree.roots) walk(root, false);
+  return { ids, ms };
+}
+
+/** The frames with the most time of their own, for the table under the chart (what a screen reader reads instead of the picture). */
+export function topFrames(tree: FlameTree, count: number): readonly Frame[] {
+  return tree.frames
+    .filter(frame => frame.self > 0)
+    .sort((a, b) => b.self - a.self || a.id.localeCompare(b.id))
+    .slice(0, count);
+}
+
+/** The path of a frame, `Turn 3 › Builds and tests › Tests (bun)`, for the table and a screen reader. */
+export function pathOf(tree: FlameTree, frame: Frame): string {
+  const names: string[] = [];
+  for (
+    let at: Frame | undefined = frame;
+    at !== undefined;
+    at = at.parent === undefined ? undefined : tree.byId.get(at.parent)
+  )
+    names.unshift(at.name);
+  return names.join(' › ');
+}
+
+/** The tone of a frame: its kind's colour, or a neutral for a turn or a ferret. */
+export const toneOf = (frame: Frame): string => (frame.kind === undefined ? 'var(--fg-soft)' : KIND_TONE[frame.kind]);
+
+// ---------------------------------------------------------------------------------------------------------------- the background
+
+export interface BesideBar {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: TimeKind;
+  readonly from: number;
+  readonly to: number;
+  readonly endKnown: boolean;
+  readonly failed: boolean;
+  readonly row: number;
+}
+
+/**
+ * The commands left running in the background, on the same axis, packed into rows so that none overlaps another. They are "not in
+ * the totals": they ran beside the ferret, and the chart says so. The filters apply to them too.
+ */
+export function buildBeside(
+  beside: TimeAnalysis['beside'],
+  left: LeftOut,
+  window: { readonly from: number; readonly to: number },
+): readonly BesideBar[] {
+  const kept = beside
+    .filter(row => row.to > window.from && row.from < window.to && !isLeftOut(left, row))
+    .slice()
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const ends: number[] = [];
+  return kept.map(row => {
+    let slot = ends.findIndex(end => end <= row.from);
+    if (slot < 0) slot = ends.length;
+    ends[slot] = row.to;
+    return {
+      id: `b:${row.kind}:${String(row.from)}-${String(row.to)}`,
+      name: spanLabel(row),
+      kind: row.kind,
+      from: row.from,
+      to: row.to,
+      endKnown: row.endKnown,
+      failed: row.failed === true,
+      row: slot,
+    };
+  });
+}

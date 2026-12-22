@@ -1,0 +1,441 @@
+/**
+ * THE FLAME CHART: levels one under another, a frame as wide as the time it spent. Our own SVG, no chart library. The look and the
+ * behaviour follow Durian's flame part (MIT, https://github.com/kirinnee/durian-markdown, src/parts/flame): tap or Enter zooms, a
+ * crumb row goes back, a search lights what matches and says its share, hover and focus say what a frame is, the arrow keys walk
+ * the frames, and on a narrow box the time runs down the page with one column per level. What is drawn comes from
+ * `flame-model.ts`; this file only lays it out.
+ *
+ * What is folded or out of the view is not mounted and reads nothing. A frame is never told by colour alone: waiting is striped,
+ * a failure has a cross and the word, and the same facts are in the table under the chart.
+ */
+import { type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { formatDuration } from './format.ts';
+import {
+  type Axis,
+  type BesideBar,
+  type Frame,
+  type FlameTree,
+  chainOf,
+  cutWords,
+  foldedReadout,
+  frameReadout,
+  layoutFrames,
+  makeAxis,
+  pathOf,
+  percentOf,
+  type Rect,
+  searchFrames,
+  toneOf,
+  topFrames,
+  viewOf,
+  CUT_PX,
+} from './flame-model.ts';
+import { KIND_TONE, KIND_WORD } from './time-model.ts';
+import { useBoxWidth } from './use-box-width.ts';
+
+const GLYPH_PX = 6.6;
+/** A level of the down layout is at least this wide: a thumb, and room for a label. */
+const COLUMN_MIN_PX = 44;
+const PHONE_BELOW_PX = 560;
+
+export interface FlameView {
+  readonly lo: number;
+  readonly hi: number;
+}
+
+export interface FlameChartProps {
+  readonly tree: FlameTree;
+  /** The part of the axis on screen. The caller owns it: a zoom is a request to change it. */
+  readonly view: FlameView;
+  readonly onView: (view: FlameView | undefined) => void;
+  /** What a share is "of": `the whole time`, `this pack`. */
+  readonly scope: string;
+  readonly title: string;
+  /** A place on the axis as words (the time of day, in order; nothing in added up). */
+  readonly formatAxis?: ((at: number) => string) | undefined;
+  /** What the range line starts with: "All of it", "Read so far", "Zoomed in". */
+  readonly range: string;
+  /** Commands left running in the background: drawn under the chart, not in the totals. */
+  readonly beside?: readonly BesideBar[];
+  readonly dimKind: string | null;
+  readonly reveal: { readonly key: string; readonly n: number } | undefined;
+  /** The thinnest a zoom reaches, in axis units (1 s in order). */
+  readonly minSpan: number;
+  /** What the table's time column says; `ms` everywhere here. */
+  readonly empty: string;
+}
+
+/** The frame a jump from Calls or Longest waits means: `m:kind:from-to` (a bar) or `call:offset` (a call). */
+export function findRevealed(tree: FlameTree, key: string): Frame | undefined {
+  if (key.startsWith('call:')) {
+    const offset = Number(key.slice(5));
+    return tree.frames.find(frame => frame.offset === offset);
+  }
+  const match = /^m:([a-z]+):(\d+)-(\d+)$/u.exec(key);
+  if (match === null) return undefined;
+  const [, kind, from, to] = match;
+  const wantFrom = Number(from);
+  const wantTo = Number(to);
+  const fits = tree.frames.filter(frame => frame.kind === kind && frame.from <= wantFrom && frame.to >= wantTo);
+  // the deepest frame that holds it: the call itself when there is one, else the kind of work
+  return fits.sort((a, b) => b.depth - a.depth)[0];
+}
+
+const labelFor = (frame: Frame, px: number, failed: boolean): string => {
+  const room = Math.floor((px - 8) / GLYPH_PX);
+  if (room < 3) return '';
+  const full = `${failed ? '✕ ' : ''}${frame.name}`;
+  return full.length <= room ? full : `${full.slice(0, Math.max(1, room - 1))}…`;
+};
+
+export function FlameChart(props: FlameChartProps) {
+  const { tree, view, onView, scope, title, formatAxis, range, beside = [], dimKind, reveal, minSpan, empty } = props;
+  const host = useRef<HTMLDivElement | null>(null);
+  const measured = useBoxWidth(host);
+  // before it is measured (and where nothing can be) the chart is drawn at a desktop-ish width: it is made again once the box is known
+  const width = measured > 0 ? measured : 640;
+  const chartId = useId().replaceAll(':', '');
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState<string | undefined>(undefined);
+  const [focusId, setFocusId] = useState<string | undefined>(undefined);
+  const [revealed, setRevealed] = useState<string | undefined>(undefined);
+  const phone = measured > 0 && width < PHONE_BELOW_PX;
+  const levels = useMemo(() => tree.frames.reduce((most, frame) => Math.max(most, frame.depth + 1), 0), [tree]);
+  const down = phone && levels * COLUMN_MIN_PX <= width;
+  const rowH = phone ? 28 : 24;
+  const pitch = rowH + 1;
+  const downH = 480;
+  const axisPx = down ? downH : Math.max(120, width);
+  const axis: Axis = useMemo(() => makeAxis(view.lo, view.hi, tree.cuts, axisPx), [view, tree.cuts, axisPx]);
+  const rects = useMemo(() => layoutFrames(tree, view, axis), [tree, view, axis]);
+  const chain = useMemo(() => chainOf(tree, view), [tree, view]);
+  const found = useMemo(() => searchFrames(tree, query), [tree, query]);
+  const byId = useMemo(() => new Map(rects.map(rect => [rect.id, rect])), [rects]);
+  const shownLevels = useMemo(() => rects.reduce((most, rect) => Math.max(most, rect.depth + 1), 0), [rects]);
+  const columnW = down ? width / Math.max(1, shownLevels) : 0;
+  const chartH = down ? downH : Math.max(1, shownLevels) * pitch + 2;
+
+  const zoomTo = useCallback(
+    (next: FlameView | undefined): void => {
+      if (next === undefined) return onView(undefined);
+      // never thinner than the finest view a read can answer
+      const span = next.hi - next.lo;
+      if (span >= minSpan) return onView(next);
+      const middle = (next.lo + next.hi) / 2;
+      onView({ lo: middle - minSpan / 2, hi: middle + minSpan / 2 });
+    },
+    [onView, minSpan],
+  );
+  const zoomFrame = (rect: Rect): void => {
+    if (rect.folded !== undefined) return zoomTo({ lo: rect.folded.from, hi: rect.folded.to });
+    const frame = tree.byId.get(rect.id);
+    if (frame !== undefined) zoomTo(viewOf(frame));
+  };
+
+  // A jump from Calls or Longest waits: the panel has zoomed to the bar; its frame is lit and holds the focus.
+  useEffect(() => {
+    if (reveal === undefined) return;
+    const frame = findRevealed(tree, reveal.key);
+    if (frame === undefined) return;
+    setRevealed(frame.id);
+    setFocusId(frame.id);
+    setActive(frame.id);
+  }, [reveal, tree]);
+  useEffect(() => {
+    if (revealed === undefined) return;
+    const node = host.current?.querySelector<SVGElement>(`[data-frame="${CSS.escape(revealed)}"]`);
+    node?.focus?.({ preventScroll: false });
+  }, [revealed, rects]);
+
+  const moveFocus = (to: string | undefined): void => {
+    if (to === undefined) return;
+    setFocusId(to);
+    setActive(to);
+    requestAnimationFrame(() => host.current?.querySelector<SVGElement>(`[data-frame="${CSS.escape(to)}"]`)?.focus());
+  };
+  const onKey = (event: KeyboardEvent<SVGSVGElement>): void => {
+    const id = (event.target as Element).closest('[data-frame]')?.getAttribute('data-frame');
+    if (id === null || id === undefined) return;
+    const rect = byId.get(id);
+    const frame = tree.byId.get(id);
+    if (rect === undefined) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      zoomFrame(rect);
+      return;
+    }
+    if (event.key === 'Escape' || event.key === 'Backspace') {
+      if (chain.length > 0) {
+        event.preventDefault();
+        const up = chain.at(-2);
+        zoomTo(up === undefined ? undefined : viewOf(up));
+      }
+      return;
+    }
+    if (frame === undefined) return;
+    const siblings = (frame.parent === undefined ? tree.roots : (tree.byId.get(frame.parent)?.children ?? [])).filter(
+      sibling => byId.has(sibling) || rects.some(other => other.folded?.ids.includes(sibling)),
+    );
+    const at = siblings.indexOf(id);
+    // the arrows follow what is on screen: along the axis to the next frame, across it to the parent or the first child
+    const [back, forward, parentKey, childKey] = down
+      ? ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
+      : ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+    const visible = (candidate: string | undefined): string | undefined =>
+      candidate === undefined
+        ? undefined
+        : byId.has(candidate)
+          ? candidate
+          : rects.find(r => r.folded?.ids.includes(candidate))?.id;
+    let to: string | undefined;
+    if (event.key === forward) to = siblings[Math.min(siblings.length - 1, at + 1)];
+    else if (event.key === back) to = siblings[Math.max(0, at - 1)];
+    else if (event.key === parentKey) to = frame.parent ?? id;
+    else if (event.key === childKey) to = frame.children.find(child => visible(child) !== undefined) ?? id;
+    else return;
+    event.preventDefault();
+    moveFocus(visible(to));
+  };
+
+  const shown = active === undefined ? undefined : byId.get(active);
+  const readout =
+    shown === undefined
+      ? undefined
+      : shown.folded !== undefined
+        ? foldedReadout(tree, shown.folded.ms, shown.folded.ids.length, scope)
+        : (() => {
+            const frame = tree.byId.get(shown.id);
+            return frame === undefined ? undefined : frameReadout(tree, frame, scope);
+          })();
+  const top = useMemo(() => topFrames(tree, 40), [tree]);
+  const [tableOpen, setTableOpen] = useState(false);
+  const first = rects[0]?.id;
+  const tabbable = focusId !== undefined && byId.has(focusId) ? focusId : first;
+  const stripe = `fl-stripe-${chartId}`;
+
+  if (tree.frames.length === 0)
+    return (
+      <p className="tm-cap" data-flame-empty="">
+        {empty}
+      </p>
+    );
+
+  const coordinates = (rect: Rect): { x: number; y: number; w: number; h: number } =>
+    down
+      ? { x: rect.depth * columnW, y: rect.a0, w: Math.max(1, columnW - 1), h: Math.max(1, rect.a1 - rect.a0) }
+      : { x: rect.a0, y: rect.depth * pitch + 1, w: Math.max(1, rect.a1 - rect.a0), h: rowH };
+
+  return (
+    <div className="fy-fl" data-down={down ? '' : undefined} data-flame="" ref={host}>
+      <div className="fy-fl-bar">
+        <nav aria-label="Zoomed to" className="fy-fl-crumbs" data-flame-crumbs="">
+          <button
+            aria-current={chain.length === 0 ? 'true' : undefined}
+            onClick={() => zoomTo(undefined)}
+            type="button"
+          >
+            All
+          </button>
+          {chain.map((frame, index) => (
+            <span className="fy-fl-crumb" key={frame.id}>
+              <span aria-hidden="true">›</span>
+              <button
+                aria-current={index === chain.length - 1 ? 'true' : undefined}
+                onClick={() => zoomTo(viewOf(frame))}
+                type="button"
+              >
+                {frame.name}
+              </button>
+            </span>
+          ))}
+        </nav>
+        <label className="fy-fl-search">
+          <span className="fy-fl-sr">Search frames</span>
+          <input
+            onChange={event => setQuery(event.currentTarget.value)}
+            placeholder="Search frames"
+            type="search"
+            value={query}
+          />
+        </label>
+      </div>
+      {query.trim() === '' ? null : (
+        <p aria-live="polite" className="tm-cap" data-flame-found="">
+          {found.ids.size === 0
+            ? 'No frame matches.'
+            : `${String(found.ids.size)} ${found.ids.size === 1 ? 'frame matches' : 'frames match'} · ${String(percentOf(found.ms, tree.total))}% of ${scope}`}
+        </p>
+      )}
+      <p className="fy-fl-axis" data-flame-axis="">
+        <span>
+          {range}
+          {formatAxis === undefined ? '' : `: ${formatAxis(view.lo)}`}
+        </span>
+        {formatAxis === undefined ? null : <span>{formatAxis(view.hi)}</span>}
+      </p>
+      <div className="fy-fl-box">
+        <svg
+          aria-label={title}
+          height={chartH}
+          onKeyDown={onKey}
+          role="group"
+          viewBox={`0 0 ${String(width)} ${String(chartH)}`}
+          width={width}
+        >
+          <defs>
+            <pattern height="6" id={stripe} patternTransform="rotate(45)" patternUnits="userSpaceOnUse" width="6">
+              <rect fill="var(--bg)" fillOpacity="0.55" height="3" width="6" />
+            </pattern>
+          </defs>
+          {rects.map((rect, index) => {
+            const frame = tree.byId.get(rect.id);
+            if (frame === undefined) return null;
+            const place = coordinates(rect);
+            const folded = rect.folded !== undefined;
+            const failed = !folded && frame.failed > 0;
+            const along = down ? place.h : place.w;
+            const dim =
+              (dimKind !== null && frame.kind !== undefined && frame.kind !== dimKind) ||
+              (found.ids.size > 0 && !found.ids.has(frame.id));
+            const lit = found.ids.has(frame.id);
+            const tone = folded ? 'var(--fg-soft)' : toneOf(frame);
+            const label = folded
+              ? along >= 24
+                ? `+${String(rect.folded?.ids.length ?? 0)}`
+                : ''
+              : labelFor(frame, down ? columnW : place.w, failed);
+            const room = down ? place.h >= 14 : place.h >= 14;
+            return (
+              <g
+                aria-label={
+                  folded
+                    ? foldedReadout(tree, rect.folded?.ms ?? 0, rect.folded?.ids.length ?? 0, scope)
+                    : frameReadout(tree, frame, scope)
+                }
+                className="fy-fl-frame"
+                data-dim={dim ? '' : undefined}
+                data-failed={failed ? '' : undefined}
+                data-folded={folded ? '' : undefined}
+                data-frame={rect.id}
+                data-lit={lit ? '' : undefined}
+                data-revealed={revealed === frame.id ? '' : undefined}
+                key={`${rect.id}${folded ? '+' : ''}`}
+                onClick={() => {
+                  setFocusId(rect.id);
+                  setActive(rect.id);
+                  zoomFrame(rect);
+                }}
+                onFocus={() => setActive(rect.id)}
+                onPointerEnter={() => setActive(rect.id)}
+                role="button"
+                tabIndex={rect.id === tabbable ? 0 : -1}
+                transform={`translate(${String(place.x)} ${String(place.y)})`}
+              >
+                <rect
+                  className="fy-fl-rect"
+                  height={place.h}
+                  rx={3}
+                  style={{
+                    fill: `color-mix(in srgb, ${tone} ${index % 2 === 0 ? 55 : 42}%, var(--bg))`,
+                  }}
+                  width={place.w}
+                />
+                {frame.waiting && !folded ? (
+                  <rect fill={`url(#${stripe})`} height={place.h} pointerEvents="none" rx={3} width={place.w} />
+                ) : null}
+                {label !== '' && room ? (
+                  <text className="fy-fl-label" dominantBaseline="central" x={5} y={Math.min(place.h / 2, 13)}>
+                    {label}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
+          {axis.marks.map(mark => (
+            <g className="fy-fl-cut" key={`${String(mark.cut.from)}-${String(mark.cut.to)}`}>
+              <title>{cutWords(mark.cut)}</title>
+              <rect
+                height={down ? CUT_PX : chartH}
+                width={down ? width : CUT_PX}
+                x={down ? 0 : mark.at}
+                y={down ? mark.at : 0}
+              />
+            </g>
+          ))}
+        </svg>
+      </div>
+      <p aria-live="polite" className="fy-fl-readout" data-flame-readout="">
+        {readout ?? 'Tap a frame to zoom in. Search or use the arrow keys to walk the frames.'}
+      </p>
+      {tree.leftOutMs > 0 ? (
+        <p className="tm-cap" data-flame-left-out="">
+          Left out: {formatDuration(tree.leftOutMs)}
+          {axis.marks.length > 0
+            ? ` (${String(axis.marks.length)} thin ${axis.marks.length === 1 ? 'mark' : 'marks'} on the chart)`
+            : ''}
+          {axis.unmarked.count > 0
+            ? `; ${String(axis.unmarked.count)} very short ${axis.unmarked.count === 1 ? 'stretch' : 'stretches'} (${formatDuration(axis.unmarked.ms)}) too thin to mark`
+            : ''}
+          .
+        </p>
+      ) : null}
+      {beside.length === 0 ? null : <Background bars={beside} scope={scope} />}
+      <details
+        className="fy-fl-table"
+        onToggle={event => setTableOpen((event.currentTarget as HTMLDetailsElement).open)}
+        open={tableOpen}
+      >
+        <summary>Table</summary>
+        {tableOpen ? (
+          <table data-flame-table="">
+            <thead>
+              <tr>
+                <th scope="col">Frame</th>
+                <th scope="col">Own</th>
+                <th scope="col">Total</th>
+                <th scope="col">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              {top.map(frame => (
+                <tr key={frame.id}>
+                  <th scope="row">{pathOf(tree, frame)}</th>
+                  <td>{formatDuration(frame.self)}</td>
+                  <td>{formatDuration(frame.ms)}</td>
+                  <td>{String(percentOf(frame.ms, tree.total))}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+      </details>
+    </div>
+  );
+}
+
+/** Commands left running in the background: listed, with their kind and length, and said not to be in the totals. */
+function Background({ bars, scope }: { readonly bars: readonly BesideBar[]; readonly scope: string }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? bars : bars.slice(0, 8);
+  return (
+    <div className="fy-fl-bg" data-flame-background="">
+      <p className="tm-cap">In the background, not in the totals ({String(bars.length)}):</p>
+      <ul>
+        {shown.map(bar => (
+          <li data-failed={bar.failed ? '' : undefined} key={bar.id}>
+            <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: KIND_TONE[bar.kind] }} />
+            {bar.failed ? '✕ ' : ''}
+            {bar.name} · {KIND_WORD[bar.kind]} · {formatDuration(bar.to - bar.from)}
+            {bar.endKnown ? '' : ' · end not recorded'}
+          </li>
+        ))}
+      </ul>
+      {bars.length > 8 ? (
+        <button className="tm-link" onClick={() => setAll(previous => !previous)} type="button">
+          {all ? 'Show fewer' : `Show all ${String(bars.length)}`}
+        </button>
+      ) : null}
+      <span className="fy-fl-sr">Not part of {scope}.</span>
+    </div>
+  );
+}

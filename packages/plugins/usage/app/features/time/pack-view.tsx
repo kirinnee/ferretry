@@ -3,12 +3,22 @@
  * that started it); Token cost is the same pack on its side, a bar as wide as the ferret and everything under it. Under both, a
  * table that becomes rows on a phone; Cool adds who handed what to whom, from what Ferrets knows and nothing else.
  */
-import { clampWindow, isWhole, TimelineChart, type TimelineWindow, useDataView } from '@ferretry/app/ui';
+import {
+  clampWindow,
+  isWhole,
+  SegmentedChoice,
+  TimelineChart,
+  type TimelineWindow,
+  useDataView,
+} from '@ferretry/app/ui';
 import { useCallback, useMemo, useState } from 'react';
-import type { TimePack } from '../../../contract/index.ts';
+import type { TimeKind, TimePack } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import { usdText } from '../context/format.ts';
 import type { UsageClient } from '../../shell.ts';
+import { FlameChart, type FlameView } from './flame-chart.tsx';
+import { FlameFilters } from './flame-filters.tsx';
+import { buildPackAddedUp, commandsPresent, type LeftOut } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import {
   costHeadline,
@@ -136,6 +146,8 @@ export function PackView({
   unit,
   pollMs,
   open,
+  left,
+  onLeft,
 }: {
   readonly client: UsageClient;
   readonly subject: string;
@@ -143,8 +155,14 @@ export function PackView({
   readonly unit: TimeUnit;
   readonly pollMs?: number;
   readonly open: (ferret: string, name: string) => void;
+  /** What the person has ticked off: the same for every picture on the page. */
+  readonly left: LeftOut;
+  readonly onLeft: (next: LeftOut) => void;
 }) {
-  const { read, reload } = usePackAnalysis(client, subject, shown, pollMs);
+  const [how, setHow] = useState<'lanes' | 'added'>('lanes');
+  const [zoomId, setZoomId] = useState<string | undefined>(undefined);
+  // Each lane's exact sum is the biggest part of the answer: asked for only while "Added up" is chosen.
+  const { read, reload } = usePackAnalysis(client, subject, shown, pollMs, unit === 'time' && how === 'added');
   const pack = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const cool = useDataView() === 'cool';
   const { zone } = useInsightsTimeZone();
@@ -161,6 +179,25 @@ export function PackView({
   );
   const time = useMemo(() => (pack === undefined ? [] : durationLanes(pack, clock, open)), [pack, clock, open]);
   const cost = useMemo(() => (pack === undefined ? undefined : costLanes(pack)), [pack]);
+  const added = useMemo(
+    () => (pack === undefined || how !== 'added' ? undefined : buildPackAddedUp(pack.lanes, left)),
+    [pack, how, left],
+  );
+  const addedFrame = zoomId === undefined ? undefined : added?.byId.get(zoomId);
+  const addedView: FlameView | undefined =
+    added === undefined ? undefined : { lo: addedFrame?.from ?? added.from, hi: addedFrame?.to ?? added.to };
+  const kindMs = useMemo(() => {
+    const out = new Map<TimeKind, number>();
+    for (const row of pack?.lanes.flatMap(lane => lane.breakdown ?? []) ?? [])
+      out.set(row.kind, (out.get(row.kind) ?? 0) + row.ms);
+    return out;
+  }, [pack]);
+  const cells = useMemo(() => pack?.lanes.flatMap(lane => lane.breakdown ?? []) ?? [], [pack]);
+  const commandMs = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const row of cells) if (row.command !== undefined) out.set(row.command, (out.get(row.command) ?? 0) + row.ms);
+    return out;
+  }, [cells]);
   const length = unit === 'time' ? wall : (cost?.length ?? 1);
   const set = windows[unit];
   const window: TimelineWindow = set ?? { from: 0, to: length };
@@ -217,24 +254,78 @@ export function PackView({
       </p>
       <p className="tm-sub">{headline.sub}</p>
       <Section title="Lead and sub-ferrets">
-        <TimelineChart
-          formatAxis={offset =>
-            unit === 'cost'
-              ? usdText(offset)
-              : clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, window.to - window.from, zone))
-          }
-          formatSpan={unit === 'cost' ? usdText : formatDuration}
-          idle="Point at a bar or tap it."
-          lanes={unit === 'time' ? time : (cost?.lanes ?? [])}
-          legend={unit === 'time'}
-          length={length}
-          {...(unit === 'time' ? { minSpan: MIN_SPAN_MS } : {})}
-          onWindow={onWindow}
-          title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
-          window={window}
-          {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
-          {...(unit === 'cost' ? { overview: false as const } : {})}
-        />
+        {unit === 'time' ? (
+          <div className="fy-fl-modes">
+            <SegmentedChoice
+              label="How to draw the pack"
+              layout="fit"
+              onChange={setHow}
+              options={[
+                { value: 'lanes', label: 'Lanes' },
+                { value: 'added', label: 'Added up' },
+              ]}
+              size="sm"
+              value={how}
+            />
+            {how === 'added' ? (
+              <span className="tm-mut" data-flame-whole="">
+                Added up covers the whole time, not the part you zoomed to. Ferret time adds up, so it is longer than
+                the clock.
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {unit === 'time' && how === 'added' ? (
+          <>
+            <FlameFilters
+              commandMs={commandMs}
+              commands={commandsPresent(cells)}
+              kindMs={kindMs}
+              left={left}
+              onChange={onLeft}
+            />
+            {added !== undefined && addedView !== undefined ? (
+              <FlameChart
+                dimKind={null}
+                empty="Everything is left out. Tick a kind above to see it."
+                minSpan={1}
+                range={zoomId === undefined ? 'All of it' : 'Zoomed in'}
+                onView={next => {
+                  if (next === undefined) return setZoomId(undefined);
+                  setZoomId(added.frames.filter(each => each.from === next.lo && each.to === next.hi).at(-1)?.id);
+                }}
+                reveal={undefined}
+                scope="the whole pack"
+                title="What the lead and its helpers did, added up"
+                tree={added}
+                view={addedView}
+              />
+            ) : (
+              <p className="tm-cap" role="status">
+                Adding it up…
+              </p>
+            )}
+          </>
+        ) : (
+          <TimelineChart
+            formatAxis={offset =>
+              unit === 'cost'
+                ? usdText(offset)
+                : clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, window.to - window.from, zone))
+            }
+            formatSpan={unit === 'cost' ? usdText : formatDuration}
+            idle="Point at a bar or tap it."
+            lanes={unit === 'time' ? time : (cost?.lanes ?? [])}
+            legend={unit === 'time'}
+            length={length}
+            {...(unit === 'time' ? { minSpan: MIN_SPAN_MS } : {})}
+            onWindow={onWindow}
+            title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
+            window={window}
+            {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
+            {...(unit === 'cost' ? { overview: false as const } : {})}
+          />
+        )}
       </Section>
       {cool && unit === 'time' ? (
         <Section title="Who handed what to whom">

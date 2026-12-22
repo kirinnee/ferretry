@@ -237,6 +237,9 @@ const COMMAND_WORD: Readonly<Record<string, string>> = {
   search: 'Search',
 };
 
+/** The words of a command word: `test` is "Tests". */
+export const commandWord = (command: string): string => COMMAND_WORD[command] ?? command;
+
 const NAMED_ALONE: ReadonlySet<string> = new Set(['git', 'ci', 'sleep', 'ferret']);
 
 /** A tool that runs a shell command: its name says nothing the command's own first word does not. */

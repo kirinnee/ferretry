@@ -1,0 +1,255 @@
+import { describe, expect, it } from 'bun:test';
+import { interact, mount, pressKey } from '@ferretry/app/testing';
+import { FlameChart, findRevealed } from '../../../app/features/time/flame-chart.tsx';
+import {
+  buildAddedUp,
+  buildInOrder,
+  type FlameTree,
+  startLeftOut,
+  withKind,
+} from '../../../app/features/time/flame-model.ts';
+import { TimePanel } from '../../../app/features/time/time-panel.tsx';
+import { fakeClient } from './support/client.ts';
+import { pageClock } from './support/page-clock.ts';
+import { FERRET, timeAnalysis } from './support/time-analysis.ts';
+
+const analysis = timeAnalysis();
+const none = { kinds: new Set<never>(), commands: new Set<string>() };
+const wall = analysis.wallMs;
+const clock = pageClock();
+
+const chart = async (
+  tree: FlameTree,
+  view: { lo: number; hi: number },
+  extra: Partial<Parameters<typeof FlameChart>[0]> = {},
+) => {
+  const views: ({ lo: number; hi: number } | undefined)[] = [];
+  const view_ = await mount(
+    <FlameChart
+      dimKind={null}
+      empty="Nothing to show."
+      minSpan={1_000}
+      onView={next => views.push(next)}
+      range="All of it"
+      reveal={undefined}
+      scope="the time shown"
+      title="A flame"
+      tree={tree}
+      view={view}
+      {...extra}
+    />,
+  );
+  return { view: view_, views };
+};
+const frameOf = (container: HTMLElement, label: string): Element =>
+  [...container.querySelectorAll('[data-frame]')].find(each =>
+    each.getAttribute('aria-label')?.startsWith(label),
+  ) as Element;
+
+describe('the flame chart', () => {
+  const tree = buildInOrder(analysis.main, none, { from: 0, to: wall });
+  const whole = { lo: tree.from, hi: tree.to };
+
+  it('draws every level, says what each frame is, and walks them with the arrow keys', async () => {
+    const { view } = await chart(tree, whole);
+    const labels = [...view.container.querySelectorAll('[data-frame]')].map(
+      each => each.getAttribute('aria-label') ?? '',
+    );
+    expect(labels.some(label => label.startsWith('Turn 3 · total'))).toBe(true);
+    expect(labels.some(label => label.includes('Builds and tests here'))).toBe(true);
+    const first = view.container.querySelector('[tabindex="0"]') as Element;
+    expect(view.container.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    await interact(() => pressKey(first, 'ArrowRight'));
+    expect(view.container.querySelector('[data-flame-readout]')?.textContent).not.toContain('Tap a frame');
+    // down goes to the first child, up to the parent
+    await interact(() => pressKey(view.container.querySelector('[data-frame]:focus') ?? first, 'ArrowDown'));
+    await interact(() => pressKey(view.container.querySelector('[data-frame]:focus') ?? first, 'ArrowUp'));
+    await interact(() => pressKey(first, 'ArrowLeft'));
+    await view.unmount();
+  });
+
+  it('zooms to a frame on a tap or Enter, goes back with the crumbs and Escape, and never goes thinner than it can read', async () => {
+    const turn = tree.frames.find(frame => frame.name === 'Turn 3');
+    const here = { lo: turn?.from ?? 0, hi: turn?.to ?? 0 };
+    const { view, views } = await chart(tree, whole);
+    await interact(() =>
+      (frameOf(view.container, 'Turn 3') as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true })),
+    );
+    expect(views.at(-1)).toEqual(here);
+    await interact(() => pressKey(frameOf(view.container, 'Turn 3'), 'Enter'));
+    expect(views.at(-1)).toEqual(here);
+    await view.unmount();
+
+    const zoomed = await chart(tree, here);
+    const crumbs = [...zoomed.view.container.querySelectorAll('[data-flame-crumbs] button')].map(
+      each => each.textContent,
+    );
+    expect(crumbs).toEqual(['All', 'Turn 3']);
+    await interact(() => (zoomed.view.container.querySelector('[data-flame-crumbs] button') as HTMLElement).click());
+    expect(zoomed.views.at(-1)).toBeUndefined();
+    await interact(() => pressKey(frameOf(zoomed.view.container, 'Turn 3'), 'Escape'));
+    expect(zoomed.views.at(-1)).toBeUndefined();
+    await zoomed.view.unmount();
+
+    const tiny = await chart(tree, whole, { minSpan: 120_000 });
+    const small = tree.frames.find(frame => frame.name === 'Read time.ts');
+    await interact(() => (frameOf(tiny.view.container, 'Read time.ts') as HTMLElement).click());
+    const asked = tiny.views.at(-1);
+    expect((asked?.hi ?? 0) - (asked?.lo ?? 0)).toBe(120_000);
+    expect(small).toBeDefined();
+    await tiny.view.unmount();
+  });
+
+  it('searches, says how many match and what share of the time, and says when none do', async () => {
+    const { view } = await chart(tree, whole);
+    const input = view.container.querySelector('input[type="search"]') as HTMLInputElement;
+    const type = async (value: string) =>
+      interact(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await type('waiting for ci');
+    expect(view.container.querySelector('[data-flame-found]')?.textContent).toMatch(
+      /frames match · \d+% of the time shown/u,
+    );
+    expect(view.container.querySelectorAll('[data-lit]').length).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('[data-dim]').length).toBeGreaterThan(0);
+    await type('zzz');
+    expect(view.container.querySelector('[data-flame-found]')?.textContent).toBe('No frame matches.');
+    await type('');
+    expect(view.container.querySelector('[data-flame-found]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('says what a frame is on hover and on focus, and opens a table of the same facts', async () => {
+    const { view } = await chart(tree, whole);
+    await interact(() => frameOf(view.container, 'Turn 1').dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    expect(view.container.querySelector('[data-flame-readout]')?.textContent).toContain('Turn 1 · total');
+    expect(view.container.querySelector('[data-flame-table]')).toBeNull();
+    const details = view.container.querySelector('details') as HTMLDetailsElement;
+    await interact(() => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    const rows = view.container.querySelectorAll('[data-flame-table] tbody tr');
+    expect(rows.length).toBeGreaterThan(3);
+    expect(rows[0]?.textContent).toContain('%');
+    await view.unmount();
+  });
+
+  it('cuts what is left out: a thin mark that says what and how long, and one line that weighs it', async () => {
+    const cut = buildInOrder(analysis.main, withKind(none, 'you', false), { from: 0, to: wall });
+    const { view } = await chart(cut, { lo: cut.from, hi: cut.to });
+    expect(view.container.querySelector('.fy-fl-cut title')?.textContent).toBe('38 min waiting for you, left out');
+    expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toContain('Left out: 38 min');
+    expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toContain('1 thin mark');
+    await view.unmount();
+    const startsOut = buildInOrder(analysis.main, startLeftOut(), { from: 0, to: wall });
+    expect(startsOut.leftOutMs).toBe(0);
+  });
+
+  it('says so when everything is left out, and lists the commands left running in the background, eight at a time', async () => {
+    const empty = buildInOrder([], none, { from: 0, to: 10 });
+    const out = await chart(empty, { lo: 0, hi: 10 });
+    expect(out.view.container.textContent).toContain('Nothing to show.');
+    await out.view.unmount();
+    const beside = Array.from({ length: 10 }, (_, n) => ({
+      id: `b${String(n)}`,
+      name: `Build ${String(n)}`,
+      kind: 'build' as const,
+      from: n * 10,
+      to: n * 10 + 5,
+      endKnown: n !== 3,
+      failed: n === 2,
+      row: 0,
+    }));
+    const { view } = await chart(tree, whole, { beside });
+    const list = view.container.querySelector('[data-flame-background]') as HTMLElement;
+    expect(list.querySelectorAll('li')).toHaveLength(8);
+    expect(list.textContent).toContain('not in the totals (10)');
+    await interact(() => (list.querySelector('button') as HTMLElement).click());
+    expect(list.querySelectorAll('li')).toHaveLength(10);
+    expect(list.textContent).toContain('end not recorded');
+    expect(list.textContent).toContain('✕ Build 2');
+    await interact(() => (list.querySelector('button') as HTMLElement).click());
+    expect(list.querySelectorAll('li')).toHaveLength(8);
+    await view.unmount();
+  });
+
+  it('lights the frame a jump from Calls or Longest waits means', () => {
+    const read = findRevealed(tree, 'call:4000');
+    expect(read?.name).toBe('Read time.ts');
+    const bar = tree.frames.find(frame => frame.name === 'Tests (bun)' && frame.failed === 0);
+    expect(findRevealed(tree, `m:build:${String(bar?.from)}-${String(bar?.to)}`)?.name).toBe('Tests (bun)');
+    expect(findRevealed(tree, 'call:999')).toBeUndefined();
+    expect(findRevealed(tree, 'nonsense')).toBeUndefined();
+    expect(findRevealed(tree, 'm:build:1-2')).toBeUndefined();
+  });
+
+  it('draws the added-up tree too, with no times of day', async () => {
+    const added = buildAddedUp(analysis.breakdown ?? [], none);
+    const { view } = await chart(added, { lo: added.from, hi: added.to }, { scope: 'the whole time' });
+    expect(view.container.querySelector('[data-flame-axis]')?.textContent).toBe('All of it');
+    expect(frameOf(view.container, 'Tests')).toBeDefined();
+    await view.unmount();
+  });
+});
+
+describe('the Time page with the flame chart', () => {
+  const ROUTE = 'GET /v1/ferrets/:ferretId/time';
+  const pause = (ms: number) => clock.wait(ms);
+  const open = async () => {
+    const client = fakeClient({
+      [ROUTE]: (call: { query?: Readonly<Record<string, string>> | undefined }) => {
+        const base = timeAnalysis();
+        return call.query?.breakdown === '1' ? base : (({ breakdown: _sum, ...rest }) => rest)(base);
+      },
+    });
+    const view = await mount(<TimePanel client={client} subject={FERRET} />);
+    await pause(20);
+    return { client, view };
+  };
+
+  it('asks for the exact sum only when "Added up" is chosen, and says it covers the whole time', async () => {
+    const { client, view } = await open();
+    expect(client.calls.every(call => call.query?.breakdown === undefined)).toBe(true);
+    await interact(() => (view.container.querySelector('[data-segment="added"]') as HTMLElement).click());
+    await pause(20);
+    expect(client.calls.at(-1)?.query?.breakdown).toBe('1');
+    expect(view.container.querySelector('[data-flame-whole]')?.textContent).toBe(
+      'Added up covers the whole time, not the part you zoomed to.',
+    );
+    expect(view.container.querySelector('[data-flame-axis]')?.textContent).toBe('All of it');
+    expect(
+      [...view.container.querySelectorAll('[data-frame]')].some(frame =>
+        frame.getAttribute('aria-label')?.startsWith('Tests'),
+      ),
+    ).toBe(true);
+    // back to in order: the sum is no longer asked for
+    await interact(() => (view.container.querySelector('[data-segment="order"]') as HTMLElement).click());
+    await pause(20);
+    expect(client.calls.at(-1)?.query?.breakdown).toBeUndefined();
+    await view.unmount();
+  });
+
+  it('ticks a kind off and back on: the frames of that kind go and come back, and what was left out is said', async () => {
+    const { view } = await open();
+    const has = (label: string) =>
+      [...view.container.querySelectorAll('[data-frame]')].some(frame =>
+        frame.getAttribute('aria-label')?.includes(label),
+      );
+    expect(has('Waiting for you')).toBe(true);
+    const tick = view.container.querySelector('[data-flame-kind="you"]') as HTMLInputElement;
+    expect(tick.checked).toBe(true);
+    await interact(() => tick.click());
+    expect(has('Waiting for you')).toBe(false);
+    expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toContain('Left out: 38 min');
+    await interact(() => (view.container.querySelector('[data-flame-kind="you"]') as HTMLInputElement).click());
+    expect(has('Waiting for you')).toBe(true);
+    // a command word is its own tick
+    await interact(() => (view.container.querySelector('[data-flame-command="test"]') as HTMLInputElement).click());
+    expect(has('Tests (bun)')).toBe(false);
+    await view.unmount();
+  });
+});

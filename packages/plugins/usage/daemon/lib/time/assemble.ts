@@ -109,6 +109,8 @@ export function assembleTime(input: {
   readonly note: string | undefined;
   readonly cost: CostRead | undefined;
   readonly computedAt: TimeAnalysis['computedAt'];
+  /** The exact sum by what the ferret did is sent only when asked. */
+  readonly breakdown?: boolean;
 }): TimeAnalysis {
   const { fold } = input;
   const startedAt = fold.startedAt;
@@ -176,7 +178,7 @@ export function assembleTime(input: {
     helpers: input.helpers,
     window: { from, to },
     totals,
-    breakdown: breakdownRows(fold.breakdown),
+    ...(input.breakdown === true ? { breakdown: breakdownRows(fold.breakdown) } : {}),
     main,
     beside,
     besideTotal: fold.besideTotal,

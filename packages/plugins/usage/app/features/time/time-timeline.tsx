@@ -1,7 +1,17 @@
-import { clampWindow, TimelineChart, type TimelineWindow } from '@ferretry/app/ui';
-import { useCallback, useMemo } from 'react';
-import type { TimeAnalysis } from '../../../contract/index.ts';
+import { clampWindow, isWhole, SegmentedChoice, TimelineChart, type TimelineWindow } from '@ferretry/app/ui';
+import { useCallback, useMemo, useState } from 'react';
+import type { TimeAnalysis, TimeKind } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
+import { FlameChart, type FlameView } from './flame-chart.tsx';
+import { FlameFilters } from './flame-filters.tsx';
+import {
+  buildAddedUp,
+  buildBeside,
+  buildInOrder,
+  commandsPresent,
+  type FlameMode,
+  type LeftOut,
+} from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { costTimeline, overviewOf, timeLanes } from './time-model.ts';
 import type { TimeUnit } from './time-model.ts';
@@ -12,6 +22,20 @@ const MIN_SPAN_MS = 1_000;
 /** Does a finer read cover the window on screen? Then it is the picture to draw; otherwise the whole one is, until it arrives. */
 export const covers = (read: TimeAnalysis | undefined, window: TimelineWindow): read is TimeAnalysis =>
   read !== undefined && read.window.from <= window.from + 1 && read.window.to >= window.to - 1;
+
+const MODES = [
+  { value: 'order', label: 'In order' },
+  { value: 'added', label: 'Added up' },
+] as const;
+
+/** Time by kind from a set of rows or totals, for the filter's figures. */
+const sumBy = <T extends { readonly kind: TimeKind; readonly ms: number }>(
+  rows: readonly T[],
+): ReadonlyMap<TimeKind, number> => {
+  const out = new Map<TimeKind, number>();
+  for (const row of rows) out.set(row.kind, (out.get(row.kind) ?? 0) + row.ms);
+  return out;
+};
 
 /**
  * THE TIMELINE of one ferret: what it was doing (and, under it, what ran beside it) along its own length, or, for Token
@@ -27,6 +51,10 @@ export function TimeTimeline({
   dimGroup,
   reveal,
   partial,
+  mode,
+  onMode,
+  left,
+  onLeft,
 }: {
   readonly analysis: TimeAnalysis;
   /** The read that draws the bars: a finer one for the window when it has arrived, else the whole one. */
@@ -39,7 +67,14 @@ export function TimeTimeline({
   readonly reveal: { readonly key: string; readonly n: number } | undefined;
   /** Only the first part of the ferret was read: the range says so instead of "All of it". */
   readonly partial: boolean;
+  /** In order, or added up (which needs the daemon's exact sum: the page asks for it while this is chosen). */
+  readonly mode: FlameMode;
+  readonly onMode: (mode: FlameMode) => void;
+  /** What the person has ticked off; the same for every picture on the page. */
+  readonly left: LeftOut;
+  readonly onLeft: (next: LeftOut) => void;
 }) {
+  const [zoomId, setZoomId] = useState<string | undefined>(undefined);
   const startMs = analysis.startedAt === null ? 0 : Date.parse(analysis.startedAt);
   const clockAt = useCallback(
     (offset: number, seconds: boolean): string =>
@@ -57,8 +92,114 @@ export function TimeTimeline({
     [unit, startMs, analysis.wallMs, window, zone],
   );
   const isTime = unit === 'time';
+  const part = useMemo(() => ({ from: window.from, to: window.to }), [window.from, window.to]);
+  const order = useMemo(
+    () => (isTime ? buildInOrder(picture.main, left, part) : undefined),
+    [isTime, picture.main, left, part],
+  );
+  const added = useMemo(
+    () =>
+      isTime && mode === 'added' && analysis.breakdown !== undefined
+        ? buildAddedUp(analysis.breakdown, left)
+        : undefined,
+    [isTime, mode, analysis.breakdown, left],
+  );
+  const addedFrame = zoomId === undefined ? undefined : added?.byId.get(zoomId);
+  const addedView: FlameView | undefined =
+    added === undefined
+      ? undefined
+      : addedFrame === undefined
+        ? { lo: added.from, hi: added.to }
+        : { lo: addedFrame.from, hi: addedFrame.to };
+  const beside = useMemo(() => buildBeside(picture.beside, left, part), [picture.beside, left, part]);
+  const kindMs = useMemo(
+    () => (mode === 'added' && analysis.breakdown !== undefined ? sumBy(analysis.breakdown) : sumBy(picture.totals)),
+    [mode, analysis.breakdown, picture.totals],
+  );
+  const commands = useMemo(
+    () =>
+      commandsPresent(
+        mode === 'added' && analysis.breakdown !== undefined
+          ? analysis.breakdown
+          : [...picture.main, ...picture.beside],
+      ),
+    [mode, analysis.breakdown, picture.main, picture.beside],
+  );
+  const commandMs = useMemo(() => {
+    const out = new Map<string, number>();
+    if (mode === 'added')
+      for (const row of analysis.breakdown ?? [])
+        if (row.command !== undefined) out.set(row.command, (out.get(row.command) ?? 0) + row.ms);
+    return out;
+  }, [mode, analysis.breakdown]);
   // The strip is drawn from the last WHOLE read, never from a finer one, so it stays full while the chart is zoomed.
   const strip = useMemo(() => (isTime ? overviewOf(analysis) : undefined), [isTime, analysis]);
+  if (isTime)
+    return (
+      <>
+        <div className="fy-fl-modes">
+          <SegmentedChoice
+            label="How to draw the time"
+            layout="fit"
+            onChange={onMode}
+            options={MODES}
+            size="sm"
+            value={mode}
+          />
+          {mode === 'added' ? (
+            <span className="tm-mut" data-flame-whole="">
+              Added up covers the whole time, not the part you zoomed to.
+            </span>
+          ) : null}
+        </div>
+        <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
+        {mode === 'order' && order !== undefined ? (
+          <FlameChart
+            beside={beside}
+            dimKind={dimGroup}
+            empty="Everything is left out. Tick a kind above to see it."
+            formatAxis={at => axis(at)}
+            minSpan={MIN_SPAN_MS}
+            range={isWhole(window, analysis.wallMs) ? (partial ? 'Read so far' : 'All of it') : 'Zoomed in'}
+            onView={next =>
+              onWindow(next === undefined ? { from: 0, to: analysis.wallMs } : { from: next.lo, to: next.hi })
+            }
+            reveal={reveal}
+            scope="the time shown"
+            title="What the ferret was doing, in order"
+            tree={order}
+            view={{ lo: window.from, hi: window.to }}
+          />
+        ) : added !== undefined && addedView !== undefined ? (
+          <FlameChart
+            dimKind={dimGroup}
+            empty="Everything is left out. Tick a kind above to see it."
+            minSpan={1}
+            range={zoomId === undefined ? 'All of it' : 'Zoomed in'}
+            onView={next => {
+              if (next === undefined) return setZoomId(undefined);
+              const frame = added.frames.filter(each => each.from === next.lo && each.to === next.hi).at(-1);
+              setZoomId(frame?.id);
+            }}
+            reveal={undefined}
+            scope="the whole time"
+            title="What the ferret was doing, added up"
+            tree={added}
+            view={addedView}
+          />
+        ) : (
+          <p className="tm-cap" role="status">
+            Adding it up…
+          </p>
+        )}
+        {analysis.besideTotal > analysis.beside.length ? (
+          <p className="tm-cap">
+            Showing {analysis.beside.length} of {analysis.besideTotal} commands left in the background; zoom in for the
+            rest.
+          </p>
+        ) : null}
+      </>
+    );
   return (
     <>
       <TimelineChart

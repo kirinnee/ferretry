@@ -165,10 +165,11 @@ export const TimeAnalysisSchema = z.strictObject({
   /** Adds up to the window (`wallMs` when it is the whole timeline), largest first. */
   totals: z.array(z.strictObject({ kind: TimeKindSchema, waiting: z.boolean(), ms: Ms })).readonly(),
   /**
-   * The exact sum by what the ferret did, largest first. It covers the WHOLE timeline whatever the window is: its cells add up to
+   * The exact sum by what the ferret did, largest first. ONLY WHEN ASKED (`?breakdown=1`): it is the biggest part of an answer and a
+   * page that is not drawing it never needs it. It covers the WHOLE timeline whatever the window is: its cells add up to
    * `wallMs` (and to `totals` when the window is the whole timeline), because a folded span cannot say what it held.
    */
-  breakdown: z.array(TimeBreakdownRowSchema).max(TIME_LIMITS.breakdown).readonly(),
+  breakdown: z.array(TimeBreakdownRowSchema).max(TIME_LIMITS.breakdown).readonly().optional(),
   main: z.array(TimeSpanSchema).max(TIME_LIMITS.spans).readonly(),
   beside: z.array(TimeBesideSchema).max(TIME_LIMITS.beside).readonly(),
   besideTotal: Count,

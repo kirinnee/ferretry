@@ -10,18 +10,18 @@ type Part = Omit<TimeSpan, 'from' | 'to'> & { readonly minutes: number };
 
 const PARTS: readonly Part[] = [
   { kind: 'model', waiting: false, minutes: 4, turn: 1 },
-  { kind: 'command', waiting: false, minutes: 1, tool: 'Read', target: 'time.ts', offset: 4_000 },
+  { kind: 'command', waiting: false, minutes: 1, tool: 'Read', target: 'time.ts', offset: 4_000, turn: 1 },
   { kind: 'model', waiting: false, minutes: 6, turn: 2 },
   { kind: 'you', waiting: true, minutes: 38 },
   { kind: 'model', waiting: false, minutes: 5, turn: 3 },
-  { kind: 'build', waiting: false, minutes: 3.4, tool: 'Bash', target: 'bun', command: 'test', offset: 9_000 },
+  { kind: 'build', waiting: false, minutes: 3.4, tool: 'Bash', target: 'bun', command: 'test', offset: 9_000, turn: 3 },
   { kind: 'model', waiting: false, minutes: 4, turn: 4 },
-  { kind: 'build', waiting: false, minutes: 3.1, tool: 'Bash', target: 'bun', command: 'test', failed: true },
+  { kind: 'build', waiting: false, minutes: 3.1, tool: 'Bash', target: 'bun', command: 'test', failed: true, turn: 4 },
   { kind: 'model', waiting: false, minutes: 3, turn: 5 },
-  { kind: 'ci', waiting: true, minutes: 26, tool: 'Bash', target: 'gh', command: 'ci' },
+  { kind: 'ci', waiting: true, minutes: 26, tool: 'Bash', target: 'gh', command: 'ci', turn: 5 },
   { kind: 'model', waiting: false, minutes: 5, turn: 6 },
-  { kind: 'command', waiting: false, minutes: 1.5, tool: 'Bash', target: 'git', command: 'git' },
-  { kind: 'ci', waiting: true, minutes: 24, tool: 'Bash', target: 'gh', command: 'ci' },
+  { kind: 'command', waiting: false, minutes: 1.5, tool: 'Bash', target: 'git', command: 'git', turn: 6 },
+  { kind: 'ci', waiting: true, minutes: 24, tool: 'Bash', target: 'gh', command: 'ci', turn: 6 },
   { kind: 'model', waiting: false, minutes: 1, turn: 7 },
 ];
 

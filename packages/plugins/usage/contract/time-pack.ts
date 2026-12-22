@@ -18,7 +18,7 @@ const Id = FerretIdSchema;
 const Count = z.number().int().nonnegative();
 const Ms = z.number().int().nonnegative();
 
-export const TIME_PACK_LIMITS = { lanes: 40, spans: 3_000, lanePieces: 300 } as const;
+export const TIME_PACK_LIMITS = { lanes: 40, spans: 3_000, lanePieces: 300, breakdownNamed: 32 } as const;
 
 /** One bar of a lane: offsets in ms from the PACK's start. Neighbours too thin to draw are folded. */
 export const PackSpanSchema = z.strictObject({
@@ -47,8 +47,11 @@ export const PackLaneSchema = z.strictObject({
   spans: z.array(PackSpanSchema).readonly(),
   /** Exact, from its own fold; add up to `to - from`. */
   totals: z.array(z.strictObject({ kind: TimeKindSchema, waiting: z.boolean(), ms: Ms })).readonly(),
-  /** The same exact sum as Time's `breakdown`, by what the ferret did; its cells add up to the lane's length. */
-  breakdown: z.array(TimeBreakdownRowSchema).max(TIME_LIMITS.breakdown).readonly(),
+  /**
+   * The same exact sum as Time's `breakdown`, ONLY WHEN ASKED (`?breakdown=1`) and in at most {@link TIME_PACK_LIMITS}.breakdownNamed
+   * named cells a lane (the rest in one `other` cell per kind, still adding up); its cells add up to the lane's length.
+   */
+  breakdown: z.array(TimeBreakdownRowSchema).max(TIME_LIMITS.breakdown).readonly().optional(),
   /** Context's own figure for this ferret. null = not known, with `costWhy`; a number with `costWhy` is a floor. */
   usdMicros: Count.nullable(),
   costWhy: z.string().optional(),

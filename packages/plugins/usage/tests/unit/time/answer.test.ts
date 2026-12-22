@@ -107,15 +107,17 @@ const costly = (): ContextEvent[] =>
 describe('the answer for one ferret', () => {
   test('is the contract, adds up to the wall, and names the wait that made the next request pay again', async () => {
     const { analyzer } = rig(costly());
-    const answer = await analyzer.analyze(lead, {});
+    const answer = await analyzer.analyze(lead, {}, { breakdown: true });
     expect(TimeAnalysisSchema.parse(answer)).toEqual(answer);
+    // the exact sum is sent only to a page that asked for it
+    expect((await analyzer.analyze(lead, {})).breakdown).toBeUndefined();
     expect(answer.status).toBe('read');
     expect(answer.live).toBe(false);
     expect(answer.wallMs).toBe(2_000_000);
     expect(answer.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(answer.wallMs);
     expect(answer.totals[0]).toMatchObject({ kind: 'idle', waiting: true });
     // the exact sum by what it did adds up to the same wall and names the sleep
-    expect(answer.breakdown.reduce((sum, row) => sum + row.ms, 0)).toBe(answer.wallMs);
+    expect(answer.breakdown?.reduce((sum, row) => sum + row.ms, 0)).toBe(answer.wallMs);
     expect(answer.breakdown).toContainEqual({
       kind: 'sleep',
       waiting: true,
@@ -124,7 +126,7 @@ describe('the answer for one ferret', () => {
       ms: 597_000,
       count: 1,
     });
-    expect(answer.breakdown.length).toBeLessThanOrEqual(TIME_LIMITS.breakdown);
+    expect(answer.breakdown?.length).toBeLessThanOrEqual(TIME_LIMITS.breakdown);
     expect(answer.longestWaits[0]).toMatchObject({ kind: 'idle', from: 605_000, to: 2_000_000 });
     expect(answer.cost.parts.rebuilt).toBeGreaterThan(0);
     expect(answer.turnsTotal).toBe(2);
@@ -329,11 +331,11 @@ describe('the window', () => {
 
   test('folds what is narrower than 1/1500 of it, keeps the totals whole, and cuts to a part on request', async () => {
     const { analyzer } = rig(many());
-    const whole = await analyzer.analyze(lead, {});
+    const whole = await analyzer.analyze(lead, {}, { breakdown: true });
     expect(whole.main.length).toBeLessThanOrEqual(TIME_LIMITS.spans);
     expect(whole.main.some(span => span.folded !== undefined)).toBe(true);
     expect(whole.main.reduce((sum, span) => sum + span.to - span.from, 0)).toBe(whole.wallMs);
-    const part = await analyzer.analyze(lead, { from: 1_000_500, to: 1_010_500 });
+    const part = await analyzer.analyze(lead, { from: 1_000_500, to: 1_010_500 }, { breakdown: true });
     expect(part.window).toEqual({ from: 1_000_500, to: 1_010_500 });
     expect(part.main.some(span => span.tool !== undefined)).toBe(true);
     // every span that touches the window comes back with its true from and to: the first starts before it and the last ends after
@@ -345,7 +347,7 @@ describe('the window', () => {
     expect(whole.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(whole.wallMs);
     // the breakdown is the whole timeline whatever the window, so folding spans never changes it
     expect(part.breakdown).toEqual(whole.breakdown);
-    expect(whole.breakdown.reduce((sum, row) => sum + row.ms, 0)).toBe(whole.wallMs);
+    expect(whole.breakdown?.reduce((sum, row) => sum + row.ms, 0)).toBe(whole.wallMs);
   });
 });
 
