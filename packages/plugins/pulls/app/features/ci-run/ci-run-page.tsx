@@ -9,7 +9,8 @@ import { ExternalLink, Loading } from '@ferretry/app/ui';
 import { useCallback, useMemo, useState } from 'react';
 import type { CiRun } from '../../../contract/wire.ts';
 import { CiFailedPanel } from './ci-failed.tsx';
-import { type CiClient, type CiScope, fetchRun } from './ci-api.ts';
+import { type PullsClient, pullsApi, repoParams } from '../../lib/client.ts';
+import type { CiScope } from './ci-api.ts';
 import {
   barMs,
   DEFAULT_OPEN_JOBS,
@@ -28,7 +29,7 @@ import { useAttemptWatch, useLiveRead, useSecondClock } from './use-ci.ts';
 import { slowestStep } from '../../../contract/ci-timing.ts';
 
 export interface CiRunPageProps {
-  readonly client: CiClient;
+  readonly client: PullsClient;
   readonly scope: CiScope;
   readonly runId: number;
   readonly attempt?: number;
@@ -43,7 +44,7 @@ function RunView({
   logs,
   onSent,
 }: {
-  readonly logs: { readonly client: CiClient; readonly scope: CiScope };
+  readonly logs: { readonly client: PullsClient; readonly scope: CiScope };
   /** A re-run went out (or may have): read the run again until its new attempt shows. */
   readonly onSent: () => void;
   readonly run: CiRun;
@@ -152,7 +153,14 @@ export function CiRunPage({ client, scope, runId, attempt, nowMs: fixedNow }: Ci
   const { watch, watching } = useAttemptWatch();
   const { state, reload, refresh } = useLiveRead(
     key,
-    (signal, press) => fetchRun(client, scope, runId, attempt, signal, press),
+    (signal, press) =>
+      pullsApi(client).run({
+        params: { ...repoParams(scope), runId: String(runId) },
+        ...(attempt === undefined ? {} : { query: { attempt: String(attempt) } }),
+        quiet: true,
+        signal,
+        ...press,
+      }),
     run => isLive(run) || watching(),
   );
   const onSent = useCallback(() => {

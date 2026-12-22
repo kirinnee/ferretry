@@ -21,6 +21,7 @@ export const USE = {
 export const CONFIGURE = {
   filesystem: { capability: CAPABILITY.filesystem, axis: 'configure' },
   fleet: { capability: CAPABILITY.fleet, axis: 'configure' },
+  sharing: { capability: CAPABILITY.sharing, axis: 'configure' },
 } as const satisfies Readonly<Record<string, CapabilityDemand>>;
 
 export const NARROW = {
@@ -30,6 +31,7 @@ export const NARROW = {
 export const AUDIT = {
   registryChanged: auditKind('registry.changed'),
   registryExported: auditKind('registry.exported'),
+  registryPublicChanged: auditKind('registry.public.changed'),
   registryLinkChanged: auditKind('registry.link.changed'),
   registryLinkCopied: auditKind('registry.link.copied'),
   registryLinkEnded: auditKind('registry.link.ended'),

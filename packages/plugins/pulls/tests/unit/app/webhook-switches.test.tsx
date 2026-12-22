@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import type { ListClient } from '../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { RECONNECT_WORDS, WebhookSwitches } from '../../../app/features/list/webhook-switches.tsx';
 import { NO_TUNNEL_SENTENCE, type WebhookOverview, type WebhookRepoStatus } from '../../../contract/index.ts';
 
@@ -21,14 +21,14 @@ interface Call {
 
 function fake(repos: () => WebhookRepoStatus[], put: (call: Call) => unknown = () => repoStatus({ state: 'on' })) {
   const calls: Call[] = [];
-  const client: ListClient = {
+  const client: PullsClient = {
     call: (async (route: string, init?: Call['init']) => {
       calls.push({ route, init });
       if (route === 'GET /v1/pulls/webhook')
         return { reachable: true, message: 'ok', repos: repos() } satisfies WebhookOverview;
       if (route === 'PUT /v1/pulls/webhook/:project/:repo') return put({ route, init });
       throw new Error(`unexpected ${route}`);
-    }) as ListClient['call'],
+    }) as PullsClient['call'],
   };
   return { client, calls };
 }

@@ -11,6 +11,7 @@ import type { Manifest } from '../../packages/core/kernel/manifest/index.ts';
 import {
   type Facts,
   type UnwiredEntry,
+  callsOwnRow,
   check,
   codeSeamsOf,
   routeRegex,
@@ -109,6 +110,44 @@ describe('unwired-seams: R3 a port nothing reaches', () => {
   test("a port its own app or cli half reaches over the plugin's routes is consumed", () => {
     const f = facts({ halfReach: new Map([['asks', true]]) });
     expect(unwiredSeams(f).map(s => s.seam)).not.toContain('port:lonely');
+  });
+
+  describe('a half reaches it through the endpoint table too: a row called on a client of that table', () => {
+    const tables = [{ table: 'NotesEndpoints', rows: new Map([['list', 'GET /v1/notes']]) }];
+    const client = 'const api = endpointsClient(NotesEndpoints, client);';
+    test.each([
+      ['a name', [client, 'await api.list()'], true],
+      [
+        'a field',
+        ['({ key, api: endpointsClient(NotesEndpoints, client) })', 'useRead(call => connection.api.list(call), [])'],
+        true,
+      ],
+      ['no name', ['endpointsClient(NotesEndpoints, client).list()'], true],
+      ['a memo', ['const api = useMemo(() => endpointsClient(NotesEndpoints, client), [client]);', 'api.list()'], true],
+      [
+        'a function',
+        ['const notes = (client: Client) => endpointsClient(NotesEndpoints, client);', 'notes(client).list()'],
+        true,
+      ],
+      [
+        'a typed parameter',
+        [
+          'verbs(endpointsClient(NotesEndpoints, client))',
+          'f(api: EndpointsClient<typeof NotesEndpoints>) { api.list() }',
+        ],
+        true,
+      ],
+      [
+        'a named type',
+        ['type Notes = EndpointsClient<typeof NotesEndpoints>;', 'f(notes: Notes) { notes.list() }'],
+        true,
+      ],
+      ['no call', [client], false],
+      ['another object’s method', [client, 'unrelated.list()', 'myapi.list()'], false],
+      ['another table’s client', ['endpointsClient(OtherEndpoints, client).list()'], false],
+    ])('%s', (_, texts, reached) => {
+      expect(callsOwnRow(tables, texts)).toBe(reached);
+    });
   });
 
   test('a kernel-bound port is consumed by the kernel', () => {
@@ -234,11 +273,8 @@ describe('unwired-seams: the code regex', () => {
 });
 
 describe('unwired-seams: the real workspace', () => {
-  test('zero findings with the committed allowlist', async () => {
-    const root = join(import.meta.dir, '..', '..');
-    const found = await check.run(contextFor(root, { base: 'file:/nonexistent-base.json' }));
-    expect(found).toEqual([]);
-  }, 120_000);
+  // "Zero findings on this workspace" is the `a-rebuild-checks` hook (scripts/validate/rebuild-checks.sh runs every check of
+  // scripts/gen/check.ts, this one included) on the whole tree in Static: running the same walk here cost ~8 s a run.
 
   test('the committed allowlist parses and every entry has a card and a reason', () => {
     const text = readPendingMerged(join(import.meta.dir, '..', '..')) ?? '';

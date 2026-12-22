@@ -53,7 +53,7 @@ export type BusLimits = { readonly [K in keyof typeof BUS_LIMITS]: number };
 
 /**
  * The crash budget: this many crashes (an exit the host did not ask for, or missed beats) inside the window and the
- * host PARKS the process — it is not started again until the owner starts it — and every request to it answers
+ * host PARKS the process — it rests some minutes before the host tries it again — and every request to it answers
  * `parked`. A drain, an idle stop or an owner stop never counts.
  */
 export const CRASH_BUDGET = { crashes: 3, windowMs: 10 * 60 * 1000 } as const;

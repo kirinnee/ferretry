@@ -34,6 +34,7 @@ import type { ISessionSubtree } from './session/subtree-controller.ts';
 import type { CredentialRevoked, ISessionCredentialGateway } from './session/revoke-credential.ts';
 import type { IStopSessionGateway } from './stop/types.ts';
 import { HeldFleetList } from './session/held-list.ts';
+import { type SpendRead, SpendReadSchema } from './session/spend.ts';
 
 /**
  * Every Ferrets route the `fy` verbs call, by its manifest key (route paths: `/v1/ferrets/…`, today's elsewhere).
@@ -208,6 +209,15 @@ export class ClientSessionApi
       .call<unknown>(FERRET_ROUTES.live, { ...at(reference), quiet: true })
       .catch(() => undefined);
     const parsed = FerretLiveReadSchema.safeParse(answer);
+    return parsed.success ? parsed.data : undefined;
+  }
+
+  /** Usage's rolling spend of a ferret and its helpers; a detail line, so a daemon that cannot say gives `undefined`. */
+  async spend(reference: string): Promise<SpendRead | undefined> {
+    const answer = await this.client
+      .call<unknown>('GET /v1/usage/cost', { query: { under: reference }, quiet: true })
+      .catch(() => undefined);
+    const parsed = SpendReadSchema.safeParse(answer);
     return parsed.success ? parsed.data : undefined;
   }
 

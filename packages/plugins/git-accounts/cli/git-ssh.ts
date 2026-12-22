@@ -1,5 +1,6 @@
-import type { CliContext, VerbHandler } from '@ferretry/kernel/manifest';
-import { GitSshAnswerSchema, GitSshAskAnswerSchema, type GitSshRequest, GitSshRequestSchema } from '../contract/ssh.ts';
+import { type CliContext, endpointsClient, type VerbHandler } from '@ferretry/kernel/manifest';
+import { GitSshEndpoints } from '../contract/endpoints.ts';
+import { type GitSshRequest, GitSshRequestSchema } from '../contract/ssh.ts';
 import type manifest from '../manifest.ts';
 import { type GitSshOptions, runGitSsh } from './adapters/ssh.ts';
 import type { RefChange } from './push-commands.ts';
@@ -11,7 +12,7 @@ async function nudge(context: CliContext<typeof manifest>, request: GitSshReques
   const deadline = AbortSignal.timeout(waitMs);
   try {
     await Promise.race([
-      context.client.call<unknown>('POST /v1/git-accounts/ssh/pushed', { body: request }),
+      endpointsClient(GitSshEndpoints, context.client).pushed({ body: request }),
       new Promise<void>(resolve => {
         deadline.addEventListener('abort', () => resolve(), { once: true });
       }),
@@ -34,9 +35,8 @@ export function gitSshVerb(
       context.io.err('Refused: the SSH helper needs Git’s SSH arguments.\n');
       return 1;
     }
-    const answer = GitSshAnswerSchema.parse(
-      await context.client.call<unknown>('POST /v1/git-accounts/ssh/check', { body: request.data }),
-    );
+    const ssh = endpointsClient(GitSshEndpoints, context.client);
+    const answer = await ssh.check({ body: request.data });
     if ('refused' in answer) {
       context.io.err(`${answer.refused}\n`);
       return 1;
@@ -53,11 +53,7 @@ export function gitSshVerb(
               : {
                   protect: answer.protect,
                   ask: async (change: RefChange) => {
-                    const said = GitSshAskAnswerSchema.parse(
-                      await context.client.call<unknown>('POST /v1/git-accounts/ssh/ask', {
-                        body: { ...request.data, ...change },
-                      }),
-                    );
+                    const said = await ssh.ask({ body: { ...request.data, ...change } });
                     return 'refused' in said ? said.refused : undefined;
                   },
                 }),

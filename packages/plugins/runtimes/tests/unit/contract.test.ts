@@ -210,11 +210,11 @@ describe('runtimes contract', () => {
   });
 
   test('a runtime file names a login and refuses a raw field', () => {
-    // An old file that still says `agent` is read, and the field is dropped (no migration).
-    expect(RuntimeFileSchema.parse({ login: 'work', profile: 'default', agent: true })).toEqual({
+    expect(RuntimeFileSchema.parse({ login: 'work', profile: 'default' })).toEqual({
       login: 'work',
       profile: 'default',
     });
+    expect(RuntimeFileSchema.safeParse({ login: 'work', profile: 'default', agent: true }).success).toBe(false);
     expect(RuntimeFileSchema.safeParse({ login: 'work', profile: 'default', credential: 'work' }).success).toBe(false);
   });
 

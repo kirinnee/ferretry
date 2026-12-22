@@ -3,8 +3,6 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '@ferretry/app';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
-import type { CiClient } from './features/ci-run/ci-api.ts';
-import type { ListClient } from './features/list/api.ts';
 import type { PullsClient } from './lib/client.ts';
 import { pullsCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
@@ -24,17 +22,17 @@ type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
 const screen = (factory: 'createPullScreen' | 'createPullCiScreen', client: PullsClient) =>
   lazyComponent<ScreenProps>(async () => ((await loadScreens())[factory] as ScreenFactory)(client));
 
-const ciRunScreen = (client: CiClient) =>
+const ciRunScreen = (client: PullsClient) =>
   lazyComponent<ScreenProps>(async () =>
-    ((await loadCiRun()).createCiRunScreen as (client: CiClient) => AppComponent<ScreenProps>)(client),
+    ((await loadCiRun()).createCiRunScreen as (client: PullsClient) => AppComponent<ScreenProps>)(client),
   );
 
 const issueScreen = (client: PullsClient) =>
   lazyComponent<ScreenProps>(async () => ((await loadIssue()).createIssueScreen as ScreenFactory)(client));
 
-const listScreen = (client: ListClient) =>
+const listScreen = (client: PullsClient) =>
   lazyComponent<ScreenProps>(async () =>
-    ((await loadList()).createPullsScreen as (client: ListClient) => AppComponent<ScreenProps>)(client),
+    ((await loadList()).createPullsScreen as (client: PullsClient) => AppComponent<ScreenProps>)(client),
   );
 
 /** Projects' hook (`PROJECTS_INSIGHTS_HOOK`), given by name: the name and the shape are the whole agreement. */
@@ -46,10 +44,10 @@ interface SectionProps {
 }
 
 /** The section Projects draws on a project's page: this project's PRs, over this machine's client. */
-const projectSection = (client: ListClient) => {
+const projectSection = (client: PullsClient) => {
   const Section = lazyComponent<SectionProps>(async () => {
     const { ProjectPullsInShell } = (await loadList()) as {
-      ProjectPullsInShell: AppComponent<SectionProps & { client: ListClient }>;
+      ProjectPullsInShell: AppComponent<SectionProps & { client: PullsClient }>;
     };
     return props => createElement(ProjectPullsInShell as never, { ...props, client });
   });
@@ -60,20 +58,20 @@ const projectSection = (client: ListClient) => {
 const RUNS_HOOK = 'projects.runs';
 const CHECKS_HOOK = 'projects.needs-checks';
 
-const projectRuns = (client: ListClient) => {
+const projectRuns = (client: PullsClient) => {
   const Runs = lazyComponent<SectionProps>(async () => {
     const { ProjectRunsInShell } = (await loadList()) as {
-      ProjectRunsInShell: AppComponent<SectionProps & { client: ListClient }>;
+      ProjectRunsInShell: AppComponent<SectionProps & { client: PullsClient }>;
     };
     return props => createElement(ProjectRunsInShell as never, { ...props, client });
   });
   return { title: 'Runs', panel: (props: SectionProps) => createElement(Runs as never, props) };
 };
 
-const projectChecks = (client: ListClient) => {
+const projectChecks = (client: PullsClient) => {
   const Source = lazyComponent<SectionProps & { report: unknown }>(async () => {
     const { ProjectChecksSourceInShell } = (await loadList()) as {
-      ProjectChecksSourceInShell: AppComponent<SectionProps & { client: ListClient; report: unknown }>;
+      ProjectChecksSourceInShell: AppComponent<SectionProps & { client: PullsClient; report: unknown }>;
     };
     return props => createElement(ProjectChecksSourceInShell as never, { ...props, client });
   });

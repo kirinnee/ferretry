@@ -1,6 +1,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { ferretInventory } from '../dialogs.ts';
+import { DIALOG_CLEAR_REF } from '../lib/dialog-clear.ts';
 import { HOOKS_REVIEW_KIND, HooksTrust } from '../lib/hooks-trust.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -52,7 +53,8 @@ function register({
     // What was read, successfully, to show NO review screen on a ferret ends that ferret's receipt (a failed read ends nothing).
     // This runs on every look, an empty one included, so a new episode of the same screen never inherits an old receipt.
     if (isStopped()) return;
-    dialogClear ??= late.newDialogClear(HOOKS_CLEAR_REF, () => !isStopped());
+    // A screen `080-prompts` keyed before this feature took the hooks review over is keyed (its receipt is under the shared ref).
+    dialogClear ??= late.newDialogClear(HOOKS_CLEAR_REF, () => !isStopped(), DIALOG_CLEAR_REF);
     await dialogClear.clear([], watched, unreadable);
     // One screen at a time. The feature is asked whether it is still armed right before EVERY key, inside the guarded key itself
     // (`armed`), so a clear already under way presses nothing once Warden disarms. Every screen that still stands is named, so the

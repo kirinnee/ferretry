@@ -39,6 +39,37 @@ describe('conversationSource', () => {
     expect(sourceOver(fakeTail()).head('conversation:gone')).toBeUndefined();
   });
 
+  test('while the Tail host is down an empty tail is no conversation, never an empty one; rows already held stay', () => {
+    const host = { is: false, listeners: new Set<() => void>() };
+    const over = (held: ReturnType<typeof fakeTail>) =>
+      conversationSource({
+        tail: () => held.tail,
+        mayRead: () => true,
+        host: {
+          down: () => host.is,
+          onDown: listener => {
+            host.listeners.add(listener);
+            return () => void host.listeners.delete(listener);
+          },
+        },
+      });
+    const [empty, kept] = [over(fakeTail()), over(fakeTail([record(1)]))];
+    const heard: SyncRecord[] = [];
+    const cancels = [empty.follow(ID, each => heard.push(each)), kept.follow(ID, each => heard.push(each))];
+
+    host.is = true;
+    for (const listener of host.listeners) listener();
+
+    // Only the empty one is told, by a version that is not the next one: its follower asks for a page and there is none.
+    expect(heard.map(each => each.version)).toEqual([{ epoch: 0, seq: 2 }]);
+    expect([empty.allows(ID, REQUEST), empty.head(ID), empty.snapshot(ID, 100)]).toEqual([false, undefined, undefined]);
+    expect(kept.head(ID)).toEqual({ epoch: 1, seq: 1 });
+    for (const cancel of cancels) cancel();
+    expect(host.listeners.size).toBe(0);
+    host.is = false;
+    expect(empty.snapshot(ID, 100)).toEqual({ version: { epoch: 0, seq: 0 }, page: [], more: false });
+  });
+
   test('resumes after a version with one append per record, at most the limit', () => {
     const source = sourceOver(fakeTail([record(1), record(2), record(3), record(4)]));
 

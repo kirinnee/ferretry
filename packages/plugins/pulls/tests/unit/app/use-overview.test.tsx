@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import type { ListClient } from '../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { useOverview } from '../../../app/features/list/use-overview.ts';
 import { overview } from '../../fixtures/pulls-list-views.ts';
 
@@ -13,17 +13,17 @@ afterEach(async () => {
 /** A daemon that answers every overview read and remembers whether each one was marked as a person's press. */
 const recording = () => {
   const marks: Array<boolean | undefined> = [];
-  const client: ListClient = {
+  const client: PullsClient = {
     call: (async (route: string, init?: { quiet?: boolean }) => {
       if (route === 'GET /v1/projects') return [];
       marks.push(init?.quiet);
       return overview();
-    }) as ListClient['call'],
+    }) as PullsClient['call'],
   };
   return { client, marks };
 };
 
-function Probe({ client }: { readonly client: ListClient }) {
+function Probe({ client }: { readonly client: PullsClient }) {
   const { reading, reload, refresh } = useOverview(client);
   return (
     <div>

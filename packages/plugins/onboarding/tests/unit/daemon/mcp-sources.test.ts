@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { type McpInventory, type McpInventoryServer, sha256Hex } from '@ferretry/plugin-mcp/contract';
 import { foundFromInventory, scanFromInventory } from '../../../daemon/lib/mcp-sources.ts';
 import { renderScan, runMcpScan } from '../../../cli/lib/mcp-first-run.ts';
-import type { PluginClient } from '@ferretry/kernel/manifest';
 import { McpScanViewSchema } from '../../../contract/index.ts';
 
 const server = (over: Partial<McpInventoryServer>): McpInventoryServer => ({
@@ -61,11 +60,10 @@ describe('scanFromInventory', () => {
     };
     const reports: string[] = [];
     const actual = scanFromInventory(input);
-    const client = { call: async () => actual } as unknown as PluginClient;
 
     // Act
     const code = await runMcpScan(
-      { client, out: { report: text => reports.push(text), warn: () => undefined } },
+      { scan: async () => actual, out: { report: text => reports.push(text), warn: () => undefined } },
       { json: false },
     );
 

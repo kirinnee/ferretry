@@ -414,7 +414,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
             },
             request.ping === true,
           ),
-          { requestId: requestIdOf('raise-once', key), raiseKey: key },
+          { requestId: requestIdOf('raise-once', key, JSON.stringify(request)), raiseKey: key },
         );
       },
       resolveEpisodes: async (ref: string) => {

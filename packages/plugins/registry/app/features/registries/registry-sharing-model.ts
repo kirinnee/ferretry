@@ -12,6 +12,7 @@
 import {
   REGISTRY_SHARE_EXPIRIES,
   REGISTRY_SHARE_EXPIRY_SECONDS,
+  REGISTRY_SHARE_HISTORY_MAX,
   REGISTRY_SHARE_MULTI_CAP_DEFAULT,
   REGISTRY_SHARE_MULTI_CAP_MAX,
   type RegistryMemberKeyView,
@@ -43,8 +44,14 @@ export const SHARE_USER_ID_EMPTY = 'Type their user ID.';
 export const SHARE_USER_ID_TOO_LONG = 'A user ID is at most 80 characters. Use a shorter one.';
 export const SHARE_NEW_PASSKEY_LABEL = 'They need a new passkey (lost or new device)';
 export const SHARE_ONE_LABEL = 'One person. The code burns when it is used.';
-export const SHARE_MANY_LABEL = 'Many people, until it expires.';
-export const SHARE_CAP_LABEL = 'Most people who may join';
+export const SHARE_MANY_LABEL = 'Anyone with the code. Each person gets their own identity.';
+export const SHARE_CODE_NAME_LABEL = 'Name for this code';
+export const SHARE_CODE_NAME_HELP =
+  'Each person who uses it gets their own identity named after it, like "workshop 1" and "workshop 2". You can rename or remove each one.';
+export const SHARE_CODE_NAME_PLACEHOLDER = 'e.g. workshop';
+export const SHARE_CODE_NAME_EMPTY = 'Type a name for this code.';
+export const SHARE_CAP_LABEL = 'Most people who may use it';
+export const SHARE_NO_LIMIT_WORDS = 'No time limit';
 export const SHARE_CONFIRM_LABEL = 'Confirm with passkey';
 export const SHARE_WAITING_LABEL = 'Waiting for your passkey…';
 export const SHARE_CLOSE_NOTE = 'Close this and the link is gone for good. You can end the code under Shares.';
@@ -70,6 +77,8 @@ const EXPIRY_WORDS: Readonly<Record<RegistryShareExpiry, string>> = {
   '3h': '3 hours',
   '8h': '8 hours',
   '1d': '1 day',
+  '7d': '7 days',
+  '30d': '30 days',
 };
 
 export interface ExpiryChoice {
@@ -85,10 +94,15 @@ export const EXPIRY_CHOICES: readonly ExpiryChoice[] = REGISTRY_SHARE_EXPIRIES.m
 
 export const DEFAULT_EXPIRY: RegistryShareExpiry = '15m';
 
+/** A sharing code may have no time limit when it has a limit on people; the draft says so with this. */
+export const NO_TIME_LIMIT = 'none';
+type DraftExpiry = RegistryShareExpiry | typeof NO_TIME_LIMIT;
+
 /** The cap a multi-use code starts with, as the text field holds it. */
 export const DEFAULT_CAP_TEXT = String(REGISTRY_SHARE_MULTI_CAP_DEFAULT);
 
-export const CAP_PROBLEM = `Pick a whole number from 2 to ${String(REGISTRY_SHARE_MULTI_CAP_MAX)}.`;
+export const CAP_PROBLEM = `Pick a whole number from 2 to ${String(REGISTRY_SHARE_MULTI_CAP_MAX)}, or leave it empty for no limit on people.`;
+export const CAP_NEEDED_PROBLEM = `With no time limit, pick how many people may use it: a whole number from 2 to ${String(REGISTRY_SHARE_MULTI_CAP_MAX)}.`;
 
 /** A cap typed by hand, or `null` when it is not a whole number in range. */
 export function capFromText(text: string): number | null {
@@ -98,9 +112,10 @@ export function capFromText(text: string): number | null {
   return cap >= 2 && cap <= REGISTRY_SHARE_MULTI_CAP_MAX ? cap : null;
 }
 
-/** "single use" or "up to 50 people". */
+/** "single use", "up to 50 people" or "any number of people". */
 export function usesNote(uses: RegistryShareUses): string {
-  return uses.kind === 'single' ? 'single use' : `up to ${String(uses.cap)} people`;
+  if (uses.kind === 'single') return 'single use';
+  return uses.cap === undefined ? 'any number of people' : `up to ${String(uses.cap)} people`;
 }
 
 // ── The draft ────────────────────────────────────────────────────────────────────────────────────
@@ -113,7 +128,7 @@ export interface ShareDraft {
   readonly userId: string;
   /** The owner's own tick of "They need a new passkey", or `null` while they have not touched it. */
   readonly newPasskey: boolean | null;
-  readonly expiresIn: RegistryShareExpiry;
+  readonly expiresIn: DraftExpiry;
   readonly howMany: ShareHowMany;
 }
 
@@ -211,6 +226,8 @@ export function userIdLine(
 
 /** The user ID as the invite names it: the matched person's own spelling, else what was typed. */
 export function recipientName(draft: ShareDraft, members: readonly RegistryMemberView[]): string {
+  // A sharing code names itself, not a person: a member who happens to have that name is not who it is for.
+  if (draft.howMany.kind === 'multi') return draft.userId.trim();
   return personWithId(draft.userId, members)?.label ?? draft.userId.trim();
 }
 
@@ -231,10 +248,16 @@ export function userIdProblem(userId: string): string | null {
 
 /** Why this form cannot go on, in words, or `null` when it can. */
 export function shareProblem(draft: ShareDraft): string | null {
-  if (draft.userId.trim() === '') return SHARE_USER_ID_EMPTY;
+  const sharing = draft.howMany.kind === 'multi';
+  if (draft.userId.trim() === '') return sharing ? SHARE_CODE_NAME_EMPTY : SHARE_USER_ID_EMPTY;
   const rule = userIdProblem(draft.userId);
   if (rule !== null) return rule;
-  if (draft.howMany.kind === 'multi' && capFromText(draft.howMany.cap) === null) return CAP_PROBLEM;
+  if (draft.howMany.kind === 'multi') {
+    const typed = draft.howMany.cap.trim();
+    // Something must end the code: a time, or a number of people (the daemon refuses neither).
+    if (typed === '') return draft.expiresIn === NO_TIME_LIMIT ? CAP_NEEDED_PROBLEM : null;
+    if (capFromText(typed) === null) return draft.expiresIn === NO_TIME_LIMIT ? CAP_NEEDED_PROBLEM : CAP_PROBLEM;
+  } else if (draft.expiresIn === NO_TIME_LIMIT) return 'Pick how long the link works.';
   return null;
 }
 
@@ -244,14 +267,15 @@ export function mintRequest(
   draft: ShareDraft,
   members: readonly RegistryMemberView[],
 ): RegistryShareMintRequest {
+  const cap = draft.howMany.kind === 'multi' ? capFromText(draft.howMany.cap) : null;
   const uses =
     draft.howMany.kind === 'single'
       ? ({ kind: 'single' } as const)
-      : ({ kind: 'multi', cap: capFromText(draft.howMany.cap) ?? REGISTRY_SHARE_MULTI_CAP_DEFAULT } as const);
+      : ({ kind: 'multi', ...(cap === null ? {} : { cap }) } as const);
   return {
     registryIds: [registryId],
     member: { name: draft.userId.trim() },
-    expiresIn: draft.expiresIn,
+    ...(draft.expiresIn === NO_TIME_LIMIT ? {} : { expiresIn: draft.expiresIn }),
     uses,
     ...(newPasskeyChoice(draft, members).ticked ? { newPasskey: true } : {}),
   };
@@ -267,6 +291,8 @@ export const shownOnceLine = (name: string): string => `This is shown once. Send
 
 export interface ShareCountdown {
   readonly expired: boolean;
+  /** The code has no time limit: only its number of people (or the owner) ends it. */
+  readonly noLimit: boolean;
   readonly secondsLeft: number;
   /** `14:52`, or `2:59:10` once there is an hour or more. */
   readonly clock: string;
@@ -274,16 +300,19 @@ export interface ShareCountdown {
 
 const two = (value: number): string => String(value).padStart(2, '0');
 
-/** Seconds left on a code. An unreadable instant counts as over: a dead code gets no confident clock. */
-export function shareCountdown(expiresAt: string, nowMs: number): ShareCountdown {
+/** Seconds left on a code. An unreadable instant counts as over: a dead code gets no confident clock. No expiry never ends. */
+export function shareCountdown(expiresAt: string | undefined, nowMs: number): ShareCountdown {
+  if (expiresAt === undefined)
+    return { expired: false, noLimit: true, secondsLeft: Number.POSITIVE_INFINITY, clock: '' };
   const endsMs = Date.parse(expiresAt);
-  if (Number.isNaN(endsMs)) return { expired: true, secondsLeft: 0, clock: '0:00' };
+  if (Number.isNaN(endsMs)) return { expired: true, noLimit: false, secondsLeft: 0, clock: '0:00' };
   const secondsLeft = Math.max(0, Math.floor((endsMs - nowMs) / 1_000));
   const hours = Math.floor(secondsLeft / 3_600);
   const minutes = Math.floor((secondsLeft % 3_600) / 60);
   const seconds = secondsLeft % 60;
   return {
     expired: secondsLeft === 0,
+    noLimit: false,
     secondsLeft,
     clock: hours > 0 ? `${String(hours)}:${two(minutes)}:${two(seconds)}` : `${String(minutes)}:${two(seconds)}`,
   };
@@ -291,7 +320,10 @@ export function shareCountdown(expiresAt: string, nowMs: number): ShareCountdown
 
 /** "Expires in 14:52 · single use", or the sentence for a code that ran out. */
 export function expiryLine(countdown: ShareCountdown, uses: RegistryShareUses): string {
-  return countdown.expired ? SHARE_EXPIRED_LINE : `Expires in ${countdown.clock} · ${usesNote(uses)}`;
+  if (countdown.expired) return SHARE_EXPIRED_LINE;
+  return countdown.noLimit
+    ? `${SHARE_NO_LIMIT_WORDS} · ${usesNote(uses)}`
+    : `Expires in ${countdown.clock} · ${usesNote(uses)}`;
 }
 
 // ── Time ─────────────────────────────────────────────────────────────────────────────────────────
@@ -312,7 +344,9 @@ export function formatWhen(instant: string, options: { time?: boolean; timeZone?
 
 /** A live share whose time has passed reads as expired: the list is a snapshot, the clock is not. */
 export function effectiveShareState(share: RegistryShareView, nowMs: number): RegistryShareState {
-  return share.state === 'live' && Date.parse(share.expiresAt) <= nowMs ? 'expired' : share.state;
+  return share.state === 'live' && share.expiresAt !== undefined && Date.parse(share.expiresAt) <= nowMs
+    ? 'expired'
+    : share.state;
 }
 
 const SHARE_STATE_WORDS: Readonly<Record<RegistryShareState, string>> = {
@@ -322,8 +356,9 @@ const SHARE_STATE_WORDS: Readonly<Record<RegistryShareState, string>> = {
   ended: 'ended by you',
 };
 
-/** How long the code was made to work, or `null` when its window is not one of the five choices. */
+/** How long the code was made to work, or `null` when its window is not one of the choices. No expiry says so. */
 export function shareLength(share: RegistryShareView): string | null {
+  if (share.expiresAt === undefined) return SHARE_NO_LIMIT_WORDS.toLowerCase();
   const seconds = Math.round((Date.parse(share.expiresAt) - Date.parse(share.createdAt)) / 1_000);
   const match = REGISTRY_SHARE_EXPIRIES.find(choice => REGISTRY_SHARE_EXPIRY_SECONDS[choice] === seconds);
   return match === undefined ? null : EXPIRY_WORDS[match];
@@ -334,8 +369,10 @@ export interface ShareRow {
   readonly state: RegistryShareState;
   /** "for Bob · 1 day · unused · ends Nov 1, 09:12" */
   readonly line: string;
-  /** Who used it, newest last: `“Firefox on a Mac” Oct 31`. */
+  /** Who used it, newest last: `“Firefox on a Mac” Oct 31`. Only the latest few are kept. */
   readonly usedBy: readonly string[];
+  /** How many earlier exchanges are not listed, once the kept history is full. */
+  readonly earlier: number;
   readonly canEnd: boolean;
 }
 
@@ -343,26 +380,29 @@ export interface ShareRow {
 export function shareRow(share: RegistryShareView, nowMs: number, timeZone?: string): ShareRow {
   const state = effectiveShareState(share, nowMs);
   const when = (instant: string): string => formatWhen(instant, { time: true, ...(timeZone ? { timeZone } : {}) });
-  const used = share.usedBy.length;
+  const used = share.used;
   const length = shareLength(share);
   const status =
     state === 'live'
       ? share.uses.kind === 'single'
         ? 'unused'
-        : `${String(used)} of ${String(share.uses.cap)} used`
+        : share.uses.cap === undefined
+          ? `${String(used)} ${used === 1 ? 'person' : 'people'} so far`
+          : `${String(used)} of ${String(share.uses.cap)} people so far`
       : SHARE_STATE_WORDS[state];
   const parts = [
-    `for ${share.memberLabel}`,
+    share.uses.kind === 'multi' ? `sharing code “${share.memberLabel}”` : `for ${share.memberLabel}`,
     ...(length === null ? [] : [length]),
     status,
     ...(share.newPasskey === true && state === 'live' ? ['new passkey'] : []),
-    ...(state === 'live' ? [`ends ${when(share.expiresAt)}`] : []),
+    ...(state === 'live' && share.expiresAt !== undefined ? [`ends ${when(share.expiresAt)}`] : []),
   ];
   return {
     shareId: share.shareId,
     state,
     line: parts.join(' · '),
     usedBy: share.usedBy.map(use => `“${use.clientName}” ${formatWhen(use.at, { ...(timeZone ? { timeZone } : {}) })}`),
+    earlier: share.usedBy.length >= REGISTRY_SHARE_HISTORY_MAX ? share.used - share.usedBy.length : 0,
     canEnd: state === 'live',
   };
 }
@@ -372,9 +412,12 @@ export function orderedShares(shares: readonly RegistryShareView[], nowMs: numbe
   const live = (share: RegistryShareView): boolean => effectiveShareState(share, nowMs) === 'live';
   return [...shares].sort((a, b) => {
     if (live(a) !== live(b)) return live(a) ? -1 : 1;
-    return live(a)
-      ? Date.parse(a.expiresAt) - Date.parse(b.expiresAt)
-      : Date.parse(b.createdAt) - Date.parse(a.createdAt);
+    const ends = (share: RegistryShareView): number =>
+      share.expiresAt === undefined ? Number.POSITIVE_INFINITY : Date.parse(share.expiresAt);
+    // Two with no end tie: Infinity - Infinity is NaN, so they are put in the order they were made.
+    if (live(a))
+      return ends(a) === ends(b) ? Date.parse(b.createdAt) - Date.parse(a.createdAt) : ends(a) < ends(b) ? -1 : 1;
+    return Date.parse(b.createdAt) - Date.parse(a.createdAt);
   });
 }
 
@@ -430,24 +473,30 @@ export function browserLine(key: RegistryMemberKeyView, nowMs: number, timeZone?
   return `joined ${formatWhen(key.joinedAt, timeZone === undefined ? {} : { timeZone })} · ${seen} · ${passkeys}`;
 }
 
-/** The code that made this person, when it was a code for many people. */
-export function multiShareOf(
-  member: RegistryMemberView,
-  shares: readonly RegistryShareView[],
-): RegistryShareView | null {
-  const found = shares
-    .filter(share => share.memberId === member.memberId && share.uses.kind === 'multi')
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return found[0] ?? null;
+/** The sharing code that made this person, when one did; `null` for a person you invited by name. */
+export function madeByCode(member: RegistryMemberView, shares: readonly RegistryShareView[]): RegistryShareView | null {
+  return member.viaShareId === undefined ? null : (shares.find(share => share.shareId === member.viaShareId) ?? null);
 }
 
-/** "multi-use code, 23 of 50 used, ends Oct 31, 16:00" */
-export function multiSummary(share: RegistryShareView, nowMs: number, timeZone?: string): string {
-  const cap = share.uses.kind === 'multi' ? share.uses.cap : share.usedBy.length;
-  const live = effectiveShareState(share, nowMs) === 'live';
-  const when = formatWhen(share.expiresAt, { time: true, ...(timeZone ? { timeZone } : {}) });
-  return `multi-use code, ${String(share.usedBy.length)} of ${String(cap)} used, ${live ? 'ends' : 'ended'} ${when}`;
+/** "Made by sharing code “workshop”": where this person came from, said on their own row. */
+export const madeByLine = (code: RegistryShareView | null): string =>
+  code === null ? 'Made by a sharing code that is gone from the list.' : `Made by sharing code “${code.memberLabel}”.`;
+
+/** Everyone one sharing code made. */
+export function identitiesOf(
+  share: RegistryShareView,
+  members: readonly RegistryMemberView[],
+): readonly RegistryMemberView[] {
+  return members.filter(member => member.viaShareId === share.shareId);
 }
+
+export const ENDING_KEEPS_NOTE = 'Ending a code stops new people. Identities it already made stay.';
+
+/** "3 identities made by this code", or the line for a code nobody used yet. */
+export const identitiesLine = (count: number): string =>
+  count === 0
+    ? 'Nobody has used this code yet.'
+    : `${count === 1 ? '1 identity' : `${String(count)} identities`} made by this code`;
 
 /** How many codes made for this person still work. */
 export function liveShareCount(
@@ -459,8 +508,26 @@ export function liveShareCount(
     .length;
 }
 
-export const revokeLabel = (member: RegistryMemberView, multi: boolean): string =>
-  multi && member.keys.length > 1 ? `Revoke all ${String(member.keys.length)}…` : `Revoke ${member.label}…`;
+export const revokeLabel = (member: RegistryMemberView): string => `Revoke ${member.label}…`;
+
+/** What removing every identity one sharing code made does, said before it is done. */
+export function removeCodeIdentitiesConfirm(code: RegistryShareView, count: number): ConfirmWords {
+  return {
+    title: `Remove all ${String(count)} identities made by “${code.memberLabel}”?`,
+    lines: [
+      'Their browsers stop working now, and their open sessions close. The code itself stays as it is.',
+      'What they already downloaded or installed stays with them.',
+    ],
+    yes: `Remove all ${String(count)}`,
+  };
+}
+
+export const codeIdentitiesRemovedNote = (code: string, removed: number): string =>
+  `${removed === 1 ? '1 identity' : `${String(removed)} identities`} made by “${code}” removed.`;
+
+/** What to say when some removals failed: how many, and that asking again finishes them. Never "all removed". */
+export const codeIdentitiesFailedSentence = (failed: number): string =>
+  `${String(failed)} could not be removed. Try again to finish.`;
 
 export interface ConfirmWords {
   readonly title: string;

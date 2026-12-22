@@ -358,7 +358,13 @@ export interface DialogWatchPorts {
   readonly memory: MachineMembersStore;
   readonly notices: DialogNoticePort;
   /** Leaves the screens a rule knows how to leave, before the owner is told of anything (`dialog-clear.ts`). Absent: none is. */
-  readonly clear?: { clear(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }> };
+  readonly clear?: {
+    clear(
+      dialogs: readonly WatchedDialog[],
+      standing?: readonly WatchedDialog[],
+      unreadable?: readonly string[],
+    ): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
+  };
   /** Answers the shell-command prompts the rules judge, after the clear and before the owner is told of anything (`command-prompt.ts`). */
   readonly prompts?: {
     handle(
@@ -458,7 +464,8 @@ export class WardenDialogWatch {
       // A screen a rule cleared is not the owner's to hear about; one whose keys failed, or no rule fits, still is.
       if (enabled && this.ports.clear !== undefined) {
         try {
-          dialogs = (await this.ports.clear.clear(dialogs)).toTell;
+          // The ferrets whose screen could not be read are named: a failed read proves nothing, so it ends no receipt.
+          dialogs = (await this.ports.clear.clear(dialogs, dialogs, unreadable)).toTell;
         } catch (error) {
           this.ports.record('fleet.warden_dialog_clear_unavailable', { reason: String(error).slice(0, 200) });
         }

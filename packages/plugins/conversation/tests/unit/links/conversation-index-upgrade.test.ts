@@ -38,19 +38,19 @@ function fixture() {
       warn: message => warnings.push(message),
       ...(opts.scrubbing === undefined ? {} : { scrubbing: opts.scrubbing }),
     });
-  const eraseStamp = () => sqlite.database.run("DELETE FROM meta WHERE k = 'title_rule'");
+  const markIncomplete = () => sqlite.database.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
   const seedOldTitle = () => sqlite.database.run('UPDATE conv SET file_title = ?, title = ?', [oldTitle, oldTitle]);
-  return { sqlite, history, warnings, make, eraseStamp, seedOldTitle };
+  return { sqlite, history, warnings, make, markIncomplete, seedOldTitle };
 }
 
 test('stale fallback is read once and all three seeded names retain exact bytes', async () => {
-  const { sqlite, history, make, eraseStamp } = fixture();
+  const { sqlite, history, make, markIncomplete } = fixture();
   const ownerRename = 'Owner’s exact casing — ü';
   const ferretRename = 'Ferret’s exact casing — é';
   const cliRename = 'CLI exact casing — 文';
   const names: FerretConversationNames = new Map([
     [`claude-code:${id(2)}`, { ferret: 'ms-12', name: 'Ms-12', title: ownerRename, titleSource: 'owner' }],
-    [`claude-code:${id(3)}`, { ferret: 'ms-13', name: 'Ms-13', title: ferretRename }],
+    [`claude-code:${id(3)}`, { ferret: 'ms-13', name: 'Ms-13', title: ferretRename, titleSource: 'owner' }],
   ]);
   for (const n of [1, 2, 3, 4]) history.set(path(n), talk(first) + (n === 4 ? renameRecord(cliRename) : ''));
   const seeded = make({ names });
@@ -61,7 +61,7 @@ test('stale fallback is read once and all three seeded names retain exact bytes'
     cliRename,
   ]);
   sqlite.database.run('UPDATE conv SET file_title = ?, title = ? WHERE id = ?', [oldTitle, oldTitle, id(1)]);
-  eraseStamp();
+  markIncomplete();
   history.resetReads();
   const index = make({ names });
   await index.refresh();
@@ -78,10 +78,10 @@ test('stale fallback is read once and all three seeded names retain exact bytes'
 });
 
 test('a restart retries the remaining stale row after a committed batch', async () => {
-  const { sqlite, history, warnings, make, eraseStamp, seedOldTitle } = fixture();
+  const { sqlite, history, warnings, make, markIncomplete, seedOldTitle } = fixture();
   for (let n = 1; n <= 65; n++) history.set(path(n), talk(first));
   await make().refresh();
-  eraseStamp();
+  markIncomplete();
   seedOldTitle();
   const interrupt: ScrubBatch = async work => {
     const written = sqlite.database.query('SELECT COUNT(*) AS count FROM conv WHERE file_title = ?').get(newTitle) as {
@@ -95,7 +95,6 @@ test('a restart retries the remaining stale row after a committed batch', async 
   expect(sqlite.database.query('SELECT size, scanned FROM conv WHERE file_title = ?').all(oldTitle)).toEqual([
     { size: -1, scanned: 0 },
   ]);
-  expect(sqlite.database.query("SELECT v FROM meta WHERE k = 'title_rule'").get()).toEqual({ v: '2' });
   history.resetReads();
   const restarted = make();
   await restarted.refresh();
@@ -106,8 +105,8 @@ test('a restart retries the remaining stale row after a committed batch', async 
   expect(history.bytesRead).toBe(0);
 });
 
-test('a restart after writing the upgraded rows still deduplicates conversation copies', async () => {
-  const { sqlite, history, warnings, make, eraseStamp, seedOldTitle } = fixture();
+test('a restart after retrying the rows still deduplicates conversation copies', async () => {
+  const { sqlite, history, warnings, make, markIncomplete, seedOldTitle } = fixture();
   const copy = new MemoryHistory();
   history.set(path(1), talk(first));
   copy.set(path(1), talk(first, '2026-02-02T09:00:00.000Z'));
@@ -115,7 +114,7 @@ test('a restart after writing the upgraded rows still deduplicates conversation 
   const seeded = make({ sources });
   await seeded.refresh();
   expect(seeded.query().matched).toBe(1);
-  eraseStamp();
+  markIncomplete();
   seedOldTitle();
   let calls = 0;
   const interrupt: ScrubBatch = async work => {
@@ -136,8 +135,8 @@ test('a restart after writing the upgraded rows still deduplicates conversation 
   expect(restarted.query().matched).toBe(1);
 });
 
-test('upgrade preserves a previously indexed /rename beyond the bounded transcript ends', async () => {
-  const { history, make, eraseStamp } = fixture();
+test('a retry preserves a previously indexed /rename beyond the bounded transcript ends', async () => {
+  const { history, make, markIncomplete } = fixture();
   const renamed = 'A case-sensitive custom title — ü';
   const pad = `${claudeRecord('assistant', 'Padding '.repeat(1000), at)}\n`.repeat(40);
   const existing = make();
@@ -150,7 +149,7 @@ test('upgrade preserves a previously indexed /rename beyond the bounded transcri
   await existing.refresh();
   expect(existing.get('claude-code', id(1))?.row.title).toBe(renamed);
   expect(make().get('claude-code', id(1))?.row.title).toBe(renamed);
-  eraseStamp();
+  markIncomplete();
   const restarted = make();
   await restarted.refresh();
   expect(restarted.get('claude-code', id(1))?.row.title).toBe(renamed);

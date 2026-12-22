@@ -14,6 +14,14 @@ export interface MemberRename {
   readonly to: string;
 }
 
+/** "‹code› 3": the name of the person the third exchange of a sharing code makes. The code's name is cut to leave room for the number. */
+export function exchangeName(code: string, n: number): string {
+  const suffix = ` ${String(n)}`;
+  const base = Array.from(code);
+  while (base.join('').length + suffix.length > NAME_MAX) base.pop();
+  return `${base.join('').trimEnd()}${suffix}`;
+}
+
 /**
  * `name`, or `name (2)`, `name (3)`, … the first whose key is not in `taken`. The base is cut to leave room for
  * the suffix inside the 80-character limit, and never in the middle of a character.

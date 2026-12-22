@@ -88,7 +88,6 @@ describe('McpServer — the tools', () => {
       'lessons_suggest',
       'search_work',
       'task_progress',
-      'card_progress',
       'instructions',
       'input_wait',
       'account_hint',
@@ -280,8 +279,7 @@ describe('McpServer — the work switch', () => {
   it('should not list the task tools while Board is off, and list every other tool', async () => {
     const names = await listing(async plugin => plugin !== 'board');
     should(names).not.containEql('task_progress');
-    should(names).not.containEql('card_progress');
-    should(names).have.length(MCP_TOOLS.length - 2);
+    should(names).have.length(MCP_TOOLS.length - 1);
     for (const name of ['terminal_open', 'search_work', 'instructions', 'input_wait']) should(names).containEql(name);
   });
 
@@ -357,6 +355,6 @@ describe('McpServer — a slow plugin inventory never stalls tool discovery', ()
       'avatar_video_status',
     ])
       should(names).not.containEql(tool);
-    should(names).have.length(MCP_TOOLS.length - 13);
+    should(names).have.length(MCP_TOOLS.length - 12);
   });
 });

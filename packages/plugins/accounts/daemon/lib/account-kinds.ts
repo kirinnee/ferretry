@@ -87,7 +87,7 @@ export async function appliedKindParts(
   change: PutAccountRequest,
   seal: KindSealer,
 ): Promise<KindParts> {
-  const kind = change.kind ?? existing?.kind ?? (existing === undefined ? 'login' : undefined);
+  const kind = change.kind ?? existing?.kind ?? 'login';
   const extras =
     change.extras === undefined
       ? existing?.extras
@@ -127,7 +127,7 @@ export async function appliedKindParts(
           ? { seal: await seal('note', change.note.text, existing?.note?.seal) }
           : { text: change.note.text };
   return {
-    ...(kind === undefined ? {} : { kind }),
+    kind,
     ...(extras === undefined ? {} : { extras: [...extras] }),
     ...(recoveryCodes === undefined ? {} : { recoveryCodes: [...recoveryCodes] }),
     ...(note === undefined ? {} : { note }),
