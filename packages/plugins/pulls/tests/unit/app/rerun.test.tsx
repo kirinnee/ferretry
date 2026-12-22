@@ -2,15 +2,19 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { CiRun } from '../../../contract/wire.ts';
-import { RUN_ROUTE, RUNS_ROUTE } from '../../../app/features/ci-run/ci-api.ts';
+import { CiEndpoints } from '../../../contract/index.ts';
+
 import { CiRunPage } from '../../../app/features/ci-run/ci-run-page.tsx';
 import { CiTab } from '../../../app/features/ci-run/ci-runs-list.tsx';
-import type { RerunClient } from '../../../app/features/rerun/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { RerunButton } from '../../../app/features/rerun/rerun-button.tsx';
 import { canRerun, rerunUnavailable } from '../../../app/features/rerun/rerun-model.ts';
 import { shownPhase } from '../../../app/features/rerun/use-rerun.ts';
 import { CANCELLED_RUN } from '../../fixtures/flame-runs.ts';
 import { checkRun, failedRun, NOW, passingRun, runningRun } from '../../fixtures/ci-run-views.ts';
+
+const RUN_ROUTE = CiEndpoints.run.key;
+const RUNS_ROUTE = CiEndpoints.runs.key;
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const SCOPE = { project: PROJECT, repo: { owner: 'octo', name: 'hello' } };
@@ -26,7 +30,7 @@ interface Call {
 /** A client that answers reads from `answers` and every re-run through `onRerun`. */
 function scripted(onRerun: (call: Call, count: number) => unknown, answers: Readonly<Record<string, unknown>> = {}) {
   const calls: Call[] = [];
-  const client: RerunClient = {
+  const client: PullsClient = {
     call: (async (
       route: string,
       init?: { params?: Record<string, string>; body?: unknown; headers?: Record<string, string> },
@@ -37,7 +41,7 @@ function scripted(onRerun: (call: Call, count: number) => unknown, answers: Read
       const answer = answers[route];
       if (answer instanceof Error) throw answer;
       return answer;
-    }) as RerunClient['call'],
+    }) as PullsClient['call'],
   };
   const sent = () => calls.filter(call => call.route === RERUN);
   return { client, calls, sent };
@@ -59,7 +63,7 @@ afterEach(async () => {
   await setOnline(true);
 });
 
-const withRun = (run: CiRun, client: RerunClient, onSent = () => undefined) => (
+const withRun = (run: CiRun, client: PullsClient, onSent = () => undefined) => (
   <RerunButton client={client} scope={SCOPE} run={run} onSent={onSent} />
 );
 
@@ -234,7 +238,7 @@ describe('the re-run button', () => {
 });
 
 describe('on the run page', () => {
-  const page = (client: RerunClient) => (
+  const page = (client: PullsClient) => (
     <RouterProvider>
       <CiRunPage client={client} scope={SCOPE} runId={1} nowMs={NOW} />
     </RouterProvider>
@@ -269,7 +273,7 @@ describe('on the run page', () => {
 describe('on the CI tab', () => {
   const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
     `/d/${plugin}/${screen}/${params.runId ?? ''}`;
-  const tab = (client: RerunClient) => (
+  const tab = (client: PullsClient) => (
     <RouterProvider>
       <ScreenHrefProvider href={href}>
         <CiTab client={client} daemon="workstation" scope={SCOPE} target={{ pr: 7 }} nowMs={NOW} />

@@ -3,6 +3,8 @@
  * the register and then NEVER answers again and ignores every abort, keeping the event loop alive the way a real open request
  * does. Prints `ready` on stdout once it is polling. The test sends it SIGTERM and times how long it takes to end.
  */
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../../../contract/index.ts';
 import { JobVerbs } from '../../../cli/lib/jobs/controller.ts';
 import { RealJobProcess, RealJobSignals, RealJobTimers } from '../../../cli/adapters/jobs/process-ports.ts';
 
@@ -40,7 +42,7 @@ const gateway = {
 };
 
 const verbs = new JobVerbs(
-  gateway as never,
+  endpointsClient(TerminalsEndpoints, gateway as never),
   { isTty: false, out: () => undefined, err: text => process.stderr.write(text) },
   {
     self: new RealJobProcess(),

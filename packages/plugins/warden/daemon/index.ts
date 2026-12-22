@@ -6,7 +6,6 @@ import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
-import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
 import { mergeWardenRoutes } from './lib/feature-routes.ts';
@@ -117,7 +116,7 @@ export default implementDaemon(manifest, {
       provides: {
         decisions,
         warden: {
-          flags: async () => wardenFlags(await subsystem.status()).map(toWireFlag),
+          flags: async () => (await subsystem.status()).anomalies.map(toWireFlag),
           config: async () => (await subsystem.config()).config,
           configure: async patch => (await subsystem.updateConfig(patch)).config,
           sweep: async options => toWireRun(await subsystem.run(options.spawn)),

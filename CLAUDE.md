@@ -108,9 +108,8 @@ subdomain; moving to a product domain changes that single source fact. Forks con
 Ferretry's hosted directory too — an accepted owner trade-off until that move. A daemon that read
 no advertisement was reachable from nothing but its own host, which is why
 `scripts/validate/relay-config.sh` pins that source chain. An explicit relay
-carrier in `config/daemon.json` **wins and is never overwritten**, `enabled: false` included — the boot
-conversion carries a legacy `relay` block over into `carriers` unchanged, and adds no relay entry where
-none was written; a conversion that is refused or fails leaves the legacy spelling (and a recorded port is then written as the legacy `port`), because only the journalled conversion moves legacy keys — and a transient failure to discover (network, timeout, 5xx, 429) is retried in the background with capped
+entry in `config/connections.yaml` **wins and is never overwritten**, `enabled: false` included —
+and a transient failure to discover (network, timeout, 5xx, 429) is retried in the background with capped
 jittered backoff and picked up without a restart, while every definitive one (relay switched off, an unreadable
 advertisement, no usable origin) fails closed to direct-only with the consequence and the remedy said out loud.
 Running your own relay stays supported as an **expert opt-in path** with its own runbook,
@@ -310,8 +309,7 @@ What is enforced, the defaults with a worked example and the one optional owner 
 `packages/plugins/board` also owns the **project board**: one board per project (Unfiled for work outside any git
 repository), tasks with nine fixed lanes in five categories, authority from ownership and lineage, staleness, the
 GitHub watcher that moves a task when its PR or release does, and the agenda and dependency links between tasks.
-The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md); the one-time import of the
-old per-session task files is [docs/board-import.md](docs/board-import.md). Implement against those documents.
+The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md). Implement against that document.
 
 **Finished autonomous ferrets are archived (72 hours after they ended; `config/retention.yaml` `kinds.ferret.archiveAfter` changes the age,
 `off` stops it; the kernel's one retention runner does it and `fy purge` deletes archived things, [docs/retention.md](docs/retention.md)), and an archived ferret leaves memory** — its record, summary and details leave the registry and the

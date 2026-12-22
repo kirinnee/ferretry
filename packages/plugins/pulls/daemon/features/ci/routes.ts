@@ -1,7 +1,8 @@
-import { ApiError, decodeParameter, jsonResponse, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
+import { ApiError, queryValue } from '@ferretry/kernel/contract';
+import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import { type ProjectsApi, ProjectIdSchema } from '@ferretry/plugin-projects/contract';
-import { PULLS_CODES } from '../../../contract/index.ts';
+import { type CiEndpoints, PULLS_CODES } from '../../../contract/index.ts';
 import type { ReadFailure } from '../../adapters/github/client.ts';
 import type { CiReader, CiScope } from './reader.ts';
 import { resolveTarget, type TargetFailure } from './target.ts';
@@ -52,10 +53,13 @@ export const positiveInt = (raw: string, what: string, max = Number.MAX_SAFE_INT
 };
 
 /** The repository, its account (which must still exist) and the cache it is kept in. Refuses with our words. */
-export async function scopeOf(deps: CiRouteDeps, params: { get(name: string): string | undefined }): Promise<CiScope> {
-  const id = ProjectIdSchema.safeParse(decodeParameter(params.get('project') ?? ''));
+export async function scopeOf(
+  deps: CiRouteDeps,
+  params: { readonly project: string; readonly repo: string },
+): Promise<CiScope> {
+  const id = ProjectIdSchema.safeParse(params.project);
   if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_request');
-  const found = resolveTarget(await deps.projects.find(id.data), decodeParameter(params.get('repo') ?? '') ?? '');
+  const found = resolveTarget(await deps.projects.find(id.data), params.repo);
   if (!found.ok) return refuse(found.error);
   const accounts = await deps.accounts.list();
   if (!accounts.some(account => account.id === found.value.account))
@@ -78,9 +82,9 @@ export const onlyParameters = (
  * `GET /v1/pulls/:project/:repo/runs?pr=<n>|branch=<name>`: every run of that pull request's (or branch's) head commit,
  * newest first, as `CiRun[]`: GitHub Actions runs with their jobs and steps, then each other CI as one bar.
  */
-export const runsRoute =
-  (deps: CiRouteDeps): RouteHandler =>
-  async call => {
+export const runsHandler =
+  (deps: CiRouteDeps): EndpointHandler<typeof CiEndpoints.runs> =>
+  async ({ call, params }) => {
     onlyParameters(call.request, ['pr', 'branch']);
     const pr = queryValue(call.request, 'pr');
     const branch = queryValue(call.request, 'branch');
@@ -88,25 +92,25 @@ export const runsRoute =
       throw new ApiError(400, 'name exactly one of pr and branch', 'invalid_request');
     if (branch !== undefined && (branch.length === 0 || branch.length > MAX_BRANCH || /[\p{Cc}\s]/u.test(branch)))
       throw new ApiError(400, 'branch is not a usable branch name', 'invalid_request');
-    const scope = await scopeOf(deps, call.params);
+    const scope = await scopeOf(deps, params);
     const head = await deps.reader.headSha(
       scope,
       pr === undefined ? { branch: branch as string } : { pr: positiveInt(pr, 'pr') },
     );
     if (!head.ok) return failWith(head.error);
     const runs = await deps.reader.runs(scope, head.value);
-    return runs.ok ? jsonResponse(runs.value) : failWith(runs.error);
+    return runs.ok ? [...runs.value] : failWith(runs.error);
   };
 
 /** `GET /v1/pulls/:project/:repo/runs/:runId[?attempt=<n>]`: one Actions run with its jobs, steps and timing. */
-export const runRoute =
-  (deps: CiRouteDeps): RouteHandler =>
-  async call => {
+export const runHandler =
+  (deps: CiRouteDeps): EndpointHandler<typeof CiEndpoints.run> =>
+  async ({ call, params }) => {
     onlyParameters(call.request, ['attempt']);
-    const runId = positiveInt(decodeParameter(call.params.get('runId') ?? '') ?? '', 'the run id');
+    const runId = positiveInt(params.runId, 'the run id');
     const attempt = queryValue(call.request, 'attempt');
     const wanted = attempt === undefined ? undefined : positiveInt(attempt, 'attempt', MAX_ATTEMPT);
-    const scope = await scopeOf(deps, call.params);
+    const scope = await scopeOf(deps, params);
     const run = await deps.reader.run(scope, runId, wanted);
-    return run.ok ? jsonResponse(run.value) : failWith(run.error);
+    return run.ok ? run.value : failWith(run.error);
   };

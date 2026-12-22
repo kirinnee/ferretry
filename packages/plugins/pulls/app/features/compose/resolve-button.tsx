@@ -1,7 +1,8 @@
 import { Button } from '@ferretry/app/ui';
 import { useRef, useState } from 'react';
 import type { ReviewThread } from '../../../contract/index.ts';
-import { failureOf, isAccountChanged, sendResolve } from './api.ts';
+import { pullParams, pullsApi } from '../../lib/client.ts';
+import { failureOf, isAccountChanged } from './api.ts';
 import { useMaybeCompose } from './context.tsx';
 import { mintRequestId } from './use-post.ts';
 
@@ -29,11 +30,10 @@ export function ResolveButton({ thread }: { readonly thread: ReviewThread }) {
     const key = JSON.stringify([thread.id, resolved, poster.id]);
     if (held.current?.key !== key) held.current = { key, id: mintRequestId() };
     try {
-      await sendResolve(client, address, {
-        requestId: held.current.id,
-        threadId: thread.id,
-        resolved,
-        account: poster,
+      await pullsApi(client).resolve({
+        params: pullParams(address),
+        body: { threadId: thread.id, resolved, account: poster },
+        headers: { 'x-fy-request-id': held.current.id },
       });
       held.current = undefined;
       // Either way (done, or "not sure"), the threads are read again: what they say is the answer.

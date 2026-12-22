@@ -1,6 +1,6 @@
-import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
+import { type AppComponent, type PanelProps, endpointsClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PackTable } from '../../contract/index.ts';
+import { type PackTable, PacksEndpoints } from '../../contract/index.ts';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { PackLedger } from '../features/pack-tree/pack-ledger.tsx';
 import { HideEndedButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
@@ -11,7 +11,6 @@ import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
 import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
 import { type PacksClient, refusalSentence } from '../lib/client.ts';
-import { readPackEvents, readPackTable } from '../lib/pack-api.ts';
 import {
   CANVAS_NODE_LIMIT,
   defaultHideEnded,
@@ -61,8 +60,9 @@ type Read =
  * It makes two reads for the whole pack (the table and the state-changes log), never one per ferret, and re-reads both every
  * ten seconds. A pack with many members starts with its ended ferrets hidden and says how many; every long list is paged.
  */
-export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
-  function PackPanel({ subject }: PanelProps) {
+export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
+  const api = endpointsClient(PacksEndpoints, client);
+  return function PackPanel({ subject }: PanelProps) {
     const clock = useShellClock();
     const root = useRef<HTMLElement>(null);
     const width = useWidth(root, 1_000);
@@ -103,12 +103,12 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
       const refresh = async (): Promise<void> => {
         // A request sent before a hide cannot be taken back: this run waits for it to settle before it sends its own.
         const table = await oneRequest(
-          () => readPackTable(client, subject),
+          () => api.table({ params: { ferretId: subject } }),
           () => stopped,
         );
         if (stopped || table === undefined) return;
         const log = await oneRequest(
-          () => readPackEvents(client, subject),
+          () => api.events({ params: { ferretId: subject } }),
           () => stopped,
         );
         if (stopped || log === undefined) return;
@@ -292,3 +292,4 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
       </section>
     );
   };
+};

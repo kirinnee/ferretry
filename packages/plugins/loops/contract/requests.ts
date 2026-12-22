@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { LoopIdSchema } from './ids.ts';
 import { LoopBudgetSchema, LoopFileSchema, LoopReportSchema, LoopStopSchema, LoopTriggerSchema } from './loop-file.ts';
 import { LoopTemplateIdSchema } from './templates.ts';
+import { LoopRowSchema, RunRowSchema } from './wire.ts';
 
 const MAX_LIST = 100;
 
@@ -105,3 +106,15 @@ export const LoopHaltAnswerSchema = z.strictObject({
   halted: z.strictObject({ at: z.number().int(), by: z.string() }).nullable(),
 });
 export type LoopHaltAnswer = z.infer<typeof LoopHaltAnswerSchema>;
+
+/** `GET /v1/loops`: one page of loops, and the brake beside it. */
+export const LoopListAnswerSchema = z.object({
+  rows: z.array(LoopRowSchema),
+  nextCursor: z.string().nullable(),
+  halted: LoopHaltAnswerSchema.shape.halted,
+});
+export type LoopListAnswer = z.infer<typeof LoopListAnswerSchema>;
+
+/** `GET /v1/loops/:loopId/runs`: one page of a loop's runs, newest first. */
+export const LoopRunsAnswerSchema = z.object({ rows: z.array(RunRowSchema), nextCursor: z.string().nullable() });
+export type LoopRunsAnswer = z.infer<typeof LoopRunsAnswerSchema>;

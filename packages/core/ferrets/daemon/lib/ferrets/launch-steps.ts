@@ -30,7 +30,7 @@ export interface OpenedLaunch {
 }
 
 /**
- * A check the lifecycle makes around every pane it opens (start, resume, revive, restart, move, lifecycle launchHeld).
+ * A check the lifecycle makes around every pane it opens (start, resume, revive, restart, move).
  * Runs on the ferret's serial lane: it must never `serial.run` the same ferret (deadlock). Must be restart-safe:
  * `released` frees from durable state by ferret id, never from memory kept since `beforePane`. Guards must not depend on
  * each other: registration order is the generator's (file name), which is accidental.

@@ -913,19 +913,10 @@ export class WardenAutoMoveService {
         throw new Error('the approval identity is unknown');
       if (seen.approval !== undefined)
         return withSession(memory, sessionId, current => ({ ...current, proposed: seen.approval }));
-      // An exact pending raise is replayed until reconciled. A legacy placeholder with no replay key
-      // and no matching Asks row is definitely uncommitted; a resolved non-owner Clear is no veto.
-      if (
-        entry.proposed !== undefined &&
-        (entry.proposed.askId !== undefined || entry.proposed.raiseKey === undefined || reconciled)
-      )
+      // An exact pending raise is replayed until reconciled; a resolved non-owner Clear is no veto.
+      if (entry.proposed !== undefined && (entry.proposed.askId !== undefined || reconciled))
         return withSession(memory, sessionId, current => {
           const { proposed: _gone, ...rest } = current;
-          // Older versions used the sticky move-failed marker for a raise that never committed.
-          if (entry.proposed?.askId === undefined && current.held === `${entry.proposed?.trigger}|${from}|failed`) {
-            const { held: _raiseFailure, ...cleared } = rest;
-            return cleared;
-          }
           return rest;
         });
       return memory;

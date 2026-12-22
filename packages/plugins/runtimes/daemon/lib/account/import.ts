@@ -191,11 +191,6 @@ export interface ImportRecordEntry {
 export interface ImportRecord {
   readonly version: 1;
   readonly components: Readonly<Record<string, ImportRecordEntry>>;
-  /**
-   * The ONE profile an import made before P7, shared by both harnesses, which later imports still
-   * extend. A record written since names {@link ImportRecord.profiles} instead.
-   */
-  readonly profile?: string;
   /** The profile an import made for each harness, which later imports extend with what is new. */
   readonly profiles?: Readonly<Partial<Record<HarnessKind, string>>>;
 }

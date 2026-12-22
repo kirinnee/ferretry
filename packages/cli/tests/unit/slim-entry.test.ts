@@ -87,7 +87,7 @@ describe('the tool door the slim root reads', () => {
 
   it('answers a tool by name as the full surfaces do, a refusal included', () => {
     for (const inPane of [true, false])
-      for (const name of ['terminal_open', 'card_progress', 'no_such_tool'] as const) {
+      for (const name of ['terminal_open', 'task_progress', 'no_such_tool'] as const) {
         const outcome = (surfaces: typeof full): string => {
           try {
             return JSON.stringify(toolFactsBeforeContact(surfaces, inPane, name));
