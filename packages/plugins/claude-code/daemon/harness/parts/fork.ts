@@ -1,3 +1,4 @@
+import { namesScratch } from '../../lib/harness/scratch-folder.ts';
 import type { AccountingForkPlan as ForkPlan, ForkTarget, TurnRef } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES, type FencedPath, type FerretId, type RootHandle } from '@ferretry/kernel/contract';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
@@ -169,7 +170,11 @@ export function includesSubagent(lines: readonly Line[]): boolean {
 function renamed(lines: readonly Line[], from: string, to: string): Uint8Array {
   const encoder = new TextEncoder();
   const parts = lines.map(({ bytes, record }) =>
-    record?.sessionId === from ? encoder.encode(`${JSON.stringify({ ...record, sessionId: to })}\n`) : bytes,
+    record?.sessionId === from
+      ? encoder.encode(
+          `${JSON.stringify({ ...record, sessionId: to, ...(namesScratch(record) ? { forkedFrom: { sessionId: from } } : {}) })}\n`,
+        )
+      : bytes,
   );
   const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let at = 0;

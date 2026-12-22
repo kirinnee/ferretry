@@ -77,6 +77,7 @@ export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}): TimeAnalysis =>
     startedAt: new Date(START).toISOString(),
     wallMs,
     live: false,
+    helpers: 0,
     window: { from: 0, to: wallMs },
     totals: [...totals.values()].sort((a, b) => b.ms - a.ms),
     main,

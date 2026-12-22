@@ -191,12 +191,38 @@ that is not there). Three rules, in order:
    `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`,
    and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
 
+   **What agents may control is saved one switch at a time.** `PATCH /v1/ferrets/agent-control` (Ferrets owns it) takes
+   the switches the person changed and nothing else (no text, no file name, no other key), as the owner's patch of
+   `agentControl`, merged one level deep into BOTH versions of `limits.yaml`. So a ferret's waiting `files: true` is neither put
+   into effect nor discarded by turning `browsers` off (it keeps waiting, with a new etag: the one read before the save confirms nothing); the same switch waiting as ON
+   and turned OFF by the person is off at once and the waiting ON is gone (the answer lists it as `replaced`). The route is a
+   person's (a ferret and a warden are refused `owner_only`), asks `fleet.configure` and the same judge as `PUT /v1/config/file`,
+   and over a `limits.yaml` that does not check it behaves as the writer does (a ferret's text is never repaired into effect: the
+   person's switch is in effect at once, a text that is no YAML stays byte for byte, and otherwise the text takes the person's
+   switch too and whatever else loosens stays held); it refuses (422, with only a count sentence, never the file's
+   own words) a raise that must wait when there is no text to hold it in. The Agents tab starts from the switches IN EFFECT
+   (`GET /v1/runtimes/machine`), shows the waiting value beside them only while the file really waits, follows a change of the file made elsewhere, and sends one call per switch it changed (off first).
+   `fy machine set agent-control` sends the same call and says what is in effect from the answer.
+
+   **A login's budget is saved one login at a time.** `PATCH /v1/usage/budget` (Usage owns it) takes ONE login with its whole
+   entry (`{ login, budget }`, `budget: null` removes it) or the time zone ALONE (`{ timeZone }`), never a text, as the owner's patch of
+   `budgets` merged one level deep into BOTH versions of `usage.yaml`. So a ferret's waiting raise for one login is neither put
+   into effect nor discarded by lowering another login's budget; a change waiting for THE SAME login is replaced by the
+   person's newer word (decided by jamila: the answer lists it as `replaced`, and the form and `fy` say so before the press
+   when the file shows one waits). The zone is its own second call: any zone change loosens, so beside a lowered budget it
+   would hold that budget too. The route is a person's (a ferret and a warden are refused `owner_only`), asks
+   `fleet.configure` and the same judge as `PUT /v1/config/file`; a file that does not check is the writer's to handle
+   (a patch over it keeps its text, a loosening that must wait over a text that is no YAML is 422 with only a count of problems, never the file's words, and the answer's
+   `problem` says the file has one). The Budgets form starts from the budget IN EFFECT (`GET /v1/usage/budgets`), shows the
+   waiting value beside the field while the file really waits, puts a held raise back to the value in effect, and follows a change of the file made elsewhere (a confirm elsewhere included); `fy login budget` sends the same call
+   (its `--json` always carries `outcome`, `waiting`, `replaced` and `problem`).
+
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.
    - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
    - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
-   - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
+   - After a reload, Agent permissions shows the WAITING state without a word that it is waiting.
    - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
 
    The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only
@@ -811,6 +837,8 @@ seven-day trash, and delete trash older than seven days. Core is handed the Ward
 it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
 off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
 (or a provider missing) trash that already exists is simply kept, never purged.
+The same switch also turns on the hourly scratch cleanup for Claude Code's `/tmp/claude-<uid>` folders
+([docs/scratch-cleanup.md](scratch-cleanup.md)); it has no Tidy, Projects or Pulls dependency.
 
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses

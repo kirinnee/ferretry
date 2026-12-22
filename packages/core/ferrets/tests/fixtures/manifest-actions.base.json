@@ -93,7 +93,7 @@
         },
         {
           "flag": "--conversation <choice>",
-          "help": "resume (default) continues the conversation the session is on; fresh starts a new one; previous goes back to the one an earlier Restart left behind; convert rewrites it for the other harness"
+          "help": "resume (default) continues the conversation the session is on; fresh starts a new one; previous (the one an earlier Restart left behind) is not built yet and is refused; convert rewrites it for the other harness"
         },
         {
           "flag": "--convert",
@@ -1773,6 +1773,25 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/names"
+    },
+    {
+      "audit": {
+        "record": "fleet.configured"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the answer names switches, an etag and sentences about what waits; never a path to a secret or a value"
+      },
+      "key": "PATCH /v1/ferrets/agent-control",
+      "method": "PATCH",
+      "minimum": "operator",
+      "naturallyIdempotent": "it sets the named switches to the values given, so the same save again leaves them as they are",
+      "noStore": true,
+      "path": "/v1/ferrets/agent-control"
     },
     {
       "audit": {

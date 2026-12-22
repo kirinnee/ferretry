@@ -8,6 +8,7 @@
 - [What this device keeps of what you answered](held-answers.md): Answers and chat messages kept until the machine has them; not encrypted.
 - [The Board's held pages on this device](held-board.md): The Board's lane pages, lane counts and one task's read held on this device, and why that may be held.
 - [The chat's held tail on this device](held-chat-tail.md): The chat's transcript tail, send ledger and queue held on this device.
+- [The device's held drafts](held-drafts.md): Text typed into a file and not yet saved, kept sealed on this device so a killed app does not lose it, and when it is wiped.
 - [The Inbox's held roll-up on this device](held-inbox-roll-up.md): The Inbox's open and parked asks held as summary rows, and why that may be held.
 - [Pane-held pipes and the same user](held-pipes-same-user.md): What a child held in a pane exposes to other processes of the same account, and what keeps everyone else out.
 - [The device's held reads](held-reads.md): What this browser keeps of the last answer of a read, sealed, and when it is wiped.

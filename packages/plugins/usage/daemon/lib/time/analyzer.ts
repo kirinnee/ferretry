@@ -1,7 +1,7 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { AnalyticsPricingRate, TimeAnalysis } from '../../../contract/index.ts';
-import { CONTEXT_LIMITS } from '../context/analyzer.ts';
+import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
 import type { Budget, FoldReads, FoldReadsDeps } from '../context/fold-reads.ts';
 import { assembleTime, type CostRead, type TimeWindow } from './assemble.ts';
 import type { TimeFoldCache } from './cache.ts';
@@ -13,12 +13,14 @@ export interface TimeAnalyzerDeps {
   readonly costs: Pick<FoldReads, 'read'>;
   readonly cache: TimeFoldCache;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
+  /** Every ferret, to count the helpers of the one asked for; without it the answer says none. */
+  readonly list?: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
   readonly nowMs: () => number;
   readonly yieldToLoop: () => Promise<void>;
 }
 
-interface Advanced {
+export interface Advanced {
   readonly fold: TimeFold;
   readonly status: TimeAnalysis['status'];
   readonly note: string | undefined;
@@ -48,6 +50,11 @@ export class TimeAnalyzer {
   constructor(private readonly deps: TimeAnalyzerDeps) {}
 
   async analyze(root: FerretId, window: TimeWindow): Promise<TimeAnalysis> {
+    return await this.gated(async () => await this.#analyze(root, window));
+  }
+
+  /** The one gate Time and Pack share: at most {@link CONTEXT_LIMITS}.analyses answers of either at once, one more is told it is busy. */
+  async gated<T>(work: () => Promise<T>): Promise<T> {
     if (this.#running >= CONTEXT_LIMITS.analyses)
       throw new ApiError(
         429,
@@ -56,7 +63,7 @@ export class TimeAnalyzer {
       );
     this.#running += 1;
     try {
-      return await this.#analyze(root, window);
+      return await work();
     } finally {
       this.#running -= 1;
     }
@@ -69,10 +76,11 @@ export class TimeAnalyzer {
       throw new ApiError(404, `no ferret ${root}`, 'not_found');
     }
     const deadline = this.deps.nowMs() + CONTEXT_LIMITS.elapsedMs;
-    const advanced = await this.#advance(root, { bytes: CONTEXT_LIMITS.readBytes, deadline });
-    const cost = await this.#cost(root, { bytes: CONTEXT_LIMITS.readBytes, deadline });
+    const advanced = await this.advance(root, { bytes: CONTEXT_LIMITS.readBytes, deadline });
+    const cost = await this.cost(root, { bytes: CONTEXT_LIMITS.readBytes, deadline });
     // A read the limit stopped has seen the transcript only to where it stopped: it ends at the last event it read, and
     // time it did not read is never counted as any kind.
+    const helpers = this.deps.list === undefined ? 0 : packOf(summary, await this.deps.list()).length - 1;
     const live = summary.state !== 'stopped' && advanced.status === 'read';
     const now = this.deps.nowMs();
     return assembleTime({
@@ -83,6 +91,7 @@ export class TimeAnalyzer {
         summary.state === 'working' || summary.state === 'starting',
       ),
       live,
+      helpers,
       now,
       window,
       status: advanced.status,
@@ -92,17 +101,38 @@ export class TimeAnalyzer {
     });
   }
 
-  async #cost(ferret: FerretId, budget: Budget): Promise<CostRead | undefined> {
+  async cost(ferret: FerretId, budget: Budget): Promise<CostRead | undefined> {
     try {
       const read = await this.deps.costs.read(ferret, await this.deps.rates(), false, budget);
-      return { fold: read.fold, status: read.status, note: read.note };
+      return {
+        fold: read.fold,
+        status: read.status,
+        note: read.note,
+        transient: read.limited || read.stalled === true,
+      };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
       return undefined;
     }
   }
 
-  async #advance(ferret: FerretId, budget: Budget): Promise<Advanced> {
+  /** Where the transcript ends now, by a probe that folds nothing: its file and size, or undefined when that cannot be proved. */
+  async fileState(
+    ferret: FerretId,
+    at: { readonly from: number; readonly file: string; readonly checkpoint: string | undefined },
+  ): Promise<{ readonly file: string; readonly size: number } | undefined> {
+    const page = await this.deps.events(ferret, {
+      from: at.from,
+      maxBytes: 1,
+      validateOnly: true,
+      file: at.file,
+      ...(at.checkpoint === undefined ? {} : { checkpoint: at.checkpoint }),
+    });
+    return page.ok ? { file: page.value.file, size: page.value.size } : undefined;
+  }
+
+  /** One read per ferret at a time: a second request (Time or Pack) joins the one in flight. */
+  async advance(ferret: FerretId, budget: Budget): Promise<Advanced> {
     const joined = this.#inflight.get(ferret);
     if (joined !== undefined) return await joined;
     const work = this.#read(ferret, budget).finally(() => this.#inflight.delete(ferret));

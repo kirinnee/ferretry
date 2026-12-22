@@ -17,9 +17,15 @@ export interface Span {
   target?: string;
   command?: z.infer<typeof TimeCommandSchema>;
   failed?: true;
+  /** How many failed commands a folded span holds (set by {@link joined}); a span that failed on its own counts one. */
+  failures?: number;
   folded?: number;
   offset?: number;
 }
+
+/** How many failures a span stands for. */
+export const failuresOf = (span: Pick<Span, 'failed' | 'failures'>): number =>
+  span.failures ?? (span.failed === true ? 1 : 0);
 
 /** The kinds a ferret that does nothing itself is waiting in. A foreground call waits in these too, or works. */
 const WAITING_KINDS: ReadonlySet<TimeKind> = new Set<TimeKind>(['ci', 'sleep', 'ferret', 'you', 'idle', 'none']);
@@ -32,15 +38,20 @@ const SPANS_AFTER_CUT = 5_000;
 const width = (span: Span): number => span.to - span.from;
 const sameKind = (a: Span, b: Span): boolean => a.kind === b.kind && a.waiting === b.waiting;
 
-/** Two neighbours as one span that says how many it stands for. It keeps the kind of the longer; the tool of neither. */
+/**
+ * Two neighbours as one span that says how many it stands for. It keeps the kind of the longer; the tool of neither. A failure is
+ * never lost: the joined span holds the number of failures of both (TIME-JOINED-DROPS-FAILED).
+ */
 function joined(a: Span, b: Span): Span {
   const longer = width(a) >= width(b) ? a : b;
+  const failures = failuresOf(a) + failuresOf(b);
   return {
     kind: longer.kind,
     waiting: longer.waiting,
     from: a.from,
     to: b.to,
     folded: (a.folded ?? 1) + (b.folded ?? 1),
+    ...(failures === 0 ? {} : { failed: true as const, failures }),
   };
 }
 
@@ -49,7 +60,14 @@ function joined(a: Span, b: Span): Span {
  * `cap` remain. A pair of one kind is always merged before a pair of two; the totals live apart and never change, so folding
  * only changes how the timeline is drawn. Pure; spans are contiguous, so any two neighbours touch.
  */
-export function foldSpans(spans: readonly Span[], minWidth: number, cap: number, keepLast: boolean): Span[] {
+export function foldSpans(
+  spans: readonly Span[],
+  minWidth: number,
+  cap: number,
+  keepLast: boolean,
+  /** Never join a waiting span with a working one: past the cap rather than that (Pack's lanes). */
+  strict = false,
+): Span[] {
   const out: Span[] = [];
   for (const [index, span] of spans.entries()) {
     const last = out.at(-1);
@@ -70,6 +88,7 @@ export function foldSpans(spans: readonly Span[], minWidth: number, cap: number,
       .flatMap((span, index) => {
         const next = current[index + 1];
         if (next === undefined || (keepLast && index + 1 === current.length - 1)) return [];
+        if (strict && span.waiting !== next.waiting) return [];
         return [{ index, same: sameKind(span, next) ? 0 : 1, size: width(span) + width(next) }];
       })
       .sort((a, b) => a.same - b.same || a.size - b.size || a.index - b.index);

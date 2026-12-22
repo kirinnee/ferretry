@@ -6,6 +6,7 @@
 import { posix } from 'node:path';
 import { insideFence } from '../contract/home.ts';
 import type { DirectoryChainFault, DirectoryChainProblem, RootName } from '../contract/ports.ts';
+import { RootError } from './root-reads.ts';
 
 /**
  * The roots a link may be WRITTEN into: internal, writable, made by the kernel, and holding a harness's home (a runtime
@@ -252,4 +253,58 @@ export function chainProblem(
     outside_home: 'this folder is not below the home, so its folders are not judged here',
   };
   return { fault, component, reason: sentences[fault] };
+}
+
+/** A Claude Code conversation id (the folder under a project slug). Lower case, as the harness mints it. */
+const SCRATCH_CONVERSATION = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** The sibling name a trashed unit is moved to (`.fy-remove-` and a SHA-256), the same spelling as a worktree's. */
+const SCRATCH_HELD = '\\.fy-remove-[0-9a-f]{64}';
+/**
+ * The ONE shape the `scratch` root reaches, from the Claude Code scratch base (`/tmp/claude-<uid>`): a conversation folder
+ * under a project slug (`-home-me-proj/<uuid>`), or a session folder under `s` (`s/<12 digits>`), or the held name
+ * either is moved to, and whatever is inside them. The slug folder, `s`, the base itself, `briefs`, `heavy`, a lock, a loose
+ * file and every other name are refused `outside` before the disk is asked, so no path this root is given can name them.
+ */
+const SCRATCH_UNIT = new RegExp(
+  `^(?:-[A-Za-z0-9._-]{0,200}/(?:${SCRATCH_CONVERSATION}|${SCRATCH_HELD})|s/(?:[0-9]{12}|${SCRATCH_HELD}))(?:/.*)?$`,
+  'u',
+);
+
+/** `outside` for a path (relative to the scratch base, no `..`) that is not inside one of the two unit shapes. */
+export function scratchPathRefusal(relative: string): 'outside' | undefined {
+  return SCRATCH_UNIT.test(relative) && !relative.includes('\0') ? undefined : 'outside';
+}
+
+/** What a `scratch` handle can do at all: look, and take away the unit it names (move it to its held name, put it back, remove it). */
+const SCRATCH_CALLS: ReadonlySet<string> = new Set([
+  'name',
+  'internal',
+  'resolve',
+  'lstat',
+  'entries',
+  'list',
+  'stat',
+  'realPath',
+  'fileIdentity',
+  'remove',
+  'quarantineRename',
+  'quarantineRestore',
+]);
+
+/**
+ * The `scratch` root narrowed to {@link SCRATCH_CALLS}: every other call (every write, link, rename, read of a file, pin) is
+ * refused `read_only` here, so no new handle method can ever reach Claude's folder unless it is named above. Any other
+ * root is returned as it is.
+ */
+export function narrowScratch<T extends object>(handle: T & { readonly name: RootName }): T {
+  if (handle.name !== 'scratch') return handle;
+  const refused = (): never => {
+    throw new RootError('read_only', 'the scratch root only looks and removes');
+  };
+  return Object.fromEntries(
+    Object.entries(handle).map(([key, value]) => [
+      key,
+      typeof value === 'function' && !SCRATCH_CALLS.has(key) ? refused : value,
+    ]),
+  ) as T;
 }
