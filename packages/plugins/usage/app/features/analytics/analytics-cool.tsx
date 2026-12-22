@@ -1,0 +1,125 @@
+/**
+ * COOL MODE for the Insights splits: a donut drawn from the SAME rows (and the same words) the bar rows are drawn from.
+ *
+ * A donut is only honest for parts of one whole. These are: every session is in exactly one model, runtime, machine,
+ * project or purpose, so the groups add up to the period. A group none of whose sessions has a figure is listed with its
+ * word ("unpriced") and left out of the ring; when any session is unknown the middle says "≥" and the note says how many.
+ */
+
+import { DonutChart, type DonutSlice } from '@ferretry/app/ui';
+import { foldRows, MetricSplit, type MetricSplitProps, splitReading } from './analytics-cost-rows.tsx';
+import { formatUsd, type AnalyticsModelShare } from './analytics-overview.ts';
+
+export interface SplitDonutProps extends MetricSplitProps {
+  /** What the ring's middle names, e.g. "Equivalent API cost". */
+  readonly total: string;
+}
+
+export function SplitDonut({ label, rows, format, unknownWord, limit, total }: SplitDonutProps) {
+  const shown = foldRows(rows, limit);
+  const known = shown.filter(row => row.unknown < row.sessions);
+  // Nothing to draw (no group, or no figure at all): the bar rows already say it in words.
+  if (known.length === 0)
+    return <MetricSplit {...{ label, rows, format, unknownWord }} {...(limit === undefined ? {} : { limit })} />;
+  const left = shown.reduce((sum, row) => sum + row.unknown, 0);
+  const sessions = shown.reduce((sum, row) => sum + row.sessions, 0);
+  const slices: DonutSlice[] = shown.map((row, index) => {
+    const { none, amount } = splitReading(row, format, unknownWord);
+    return {
+      key: `${String(index)}:${row.key}`,
+      label: row.key,
+      value: none ? 0 : row.value,
+      text: amount,
+      ...(none ? { share: '—' } : {}),
+    };
+  });
+  return (
+    <DonutChart
+      centre={{ value: known.reduce((sum, row) => sum + row.value, 0), label: total }}
+      format={value => `${left > 0 ? '≥ ' : ''}${format(value)}`}
+      hideTitle
+      note={
+        left === 0
+          ? undefined
+          : `${String(left)} of ${String(sessions)} session${sessions === 1 ? '' : 's'} ${unknownWord}, left out of the ring, so the total is at least this much. Shares are of the known part.`
+      }
+      slices={slices}
+      title={label}
+    />
+  );
+}
+
+/** The session pane's cost by model, as a ring: the rows `CostSplit` lists, and its "unpriced" row in the same words. */
+export function CostDonut({
+  shares,
+  unpriced = 0,
+  label,
+}: {
+  readonly shares: readonly AnalyticsModelShare[];
+  readonly unpriced?: number;
+  readonly label: string;
+}) {
+  if (shares.length === 0) return null;
+  const slices: DonutSlice[] = [
+    ...shares.map(share => ({
+      key: share.model,
+      label: share.model,
+      value: share.costMicros,
+      text: formatUsd(share.costMicros),
+    })),
+    ...(unpriced > 0
+      ? [
+          {
+            key: 'unpriced',
+            label: 'unpriced',
+            value: 0,
+            text: `${String(unpriced)} ${unpriced === 1 ? 'session' : 'sess.'}`,
+            share: '—',
+          },
+        ]
+      : []),
+  ];
+  return (
+    <DonutChart
+      centre={{ value: shares.reduce((sum, share) => sum + share.costMicros, 0), label: 'Equivalent cost' }}
+      format={micros => `${unpriced > 0 ? '≥ ' : ''}${formatUsd(micros)}`}
+      hideTitle
+      note={
+        unpriced > 0 ? 'Unpriced sessions are left out of the ring, so the total is at least this much.' : undefined
+      }
+      slices={slices}
+      title={label}
+    />
+  );
+}
+
+/** One kind of token, or `null` when the session did not record it. */
+export interface TokenPart {
+  readonly key: string;
+  readonly label: string;
+  readonly value: number | null;
+}
+
+/** A session's tokens by kind, as a ring; a kind it did not record is named, never drawn as 0. */
+export function TokensDonut({ parts }: { readonly parts: readonly TokenPart[] }) {
+  const recorded = parts.filter(part => part.value !== null);
+  if (recorded.length === 0) return null;
+  const missing = parts.length - recorded.length;
+  const count = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+  return (
+    <DonutChart
+      centre={{ value: recorded.reduce((sum, part) => sum + (part.value ?? 0), 0), label: 'Tokens' }}
+      format={value => `${missing > 0 ? '≥ ' : ''}${count.format(value)}`}
+      hideTitle
+      note={missing > 0 ? 'A kind this session did not record is left out of the ring.' : undefined}
+      slices={parts.map(part => ({
+        key: part.key,
+        label: part.label,
+        value: part.value ?? 0,
+        text: part.value === null ? 'not recorded' : count.format(part.value),
+        ...(part.value === null ? { share: '—' } : {}),
+      }))}
+      title="Tokens by kind"
+    />
+  );
+}

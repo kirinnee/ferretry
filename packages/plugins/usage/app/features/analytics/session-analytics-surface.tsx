@@ -17,7 +17,7 @@ import { ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useOptionalRouter } from '@ferretry/app';
-import { RouteLink } from '@ferretry/app/ui';
+import { DataViewSwitch, RouteLink, useDataView } from '@ferretry/app/ui';
 
 import {
   type DaemonConnection,
@@ -27,6 +27,7 @@ import {
 } from '../../shell.ts';
 import { fetchAnalytics, fetchSessionAnalytics } from './analytics-api.ts';
 import { CostSplit, UnpricedChip } from './analytics-cost-rows.tsx';
+import { CostDonut, TokensDonut } from './analytics-cool.tsx';
 import type { AnalyticsRequest } from './analytics-custom-query.tsx';
 import { formatTokens, formatUsd } from './analytics-overview.ts';
 import { analyticsErrorMessage } from './analytics-response-view.tsx';
@@ -141,6 +142,9 @@ function SessionCostBody({
 
   return (
     <section aria-label="Session cost" className="grid min-w-0 gap-md" data-session-cost={state.status}>
+      <div className="justify-self-end">
+        <DataViewSwitch />
+      </div>
       <div aria-live="polite" aria-busy={state.status === 'loading'} className="grid min-w-0 gap-md">
         {state.status === 'loading' && (
           <p role="status" className="m-0 py-3 text-cell text-muted">
@@ -196,6 +200,7 @@ function CostFigure({
 }
 
 function SessionCostFigures({ cost }: { readonly cost: SessionCost }) {
+  const cool = useDataView() === 'cool';
   const own = cost.session.equivalentApiCostUsdMicros;
   const facts = [
     ...(cost.session.contextEndPercent === null ? [] : [`Context at ${Math.round(cost.session.contextEndPercent)}%`]),
@@ -218,7 +223,21 @@ function SessionCostFigures({ cost }: { readonly cost: SessionCost }) {
           unpriced={cost.unpriced}
         />
       </div>
-      <CostSplit label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
+      {cool ? (
+        <>
+          <CostDonut label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
+          <TokensDonut
+            parts={[
+              { key: 'input', label: 'Input', value: cost.session.inputTokens },
+              { key: 'output', label: 'Output', value: cost.session.outputTokens },
+              { key: 'cacheRead', label: 'Cache read', value: cost.session.cachedInputTokens },
+              { key: 'cacheWrite', label: 'Cache write', value: cost.session.cacheWriteInputTokens },
+            ]}
+          />
+        </>
+      ) : (
+        <CostSplit label="Equivalent cost by model" shares={cost.models} unpriced={cost.unpriced} />
+      )}
       {facts.length > 0 && <p className="m-0 text-meta text-muted">{facts.join(' · ')}</p>}
       <p className="m-0 text-2xs text-muted">
         Equivalent API cost: what these tokens cost at API rates, never billed spend.
