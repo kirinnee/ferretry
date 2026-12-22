@@ -46,4 +46,17 @@ describe('LinkGraph', () => {
     expect(view.container.textContent).toContain('1 more is not drawn');
     await view.unmount();
   });
+
+  it('keeps every ancestor of a drawn node and counts what is left, past 40 nodes', async () => {
+    const kids = Array.from({ length: 44 }, (_, n) => node(`kid-${String(n)}`, n + 1));
+    const nodes = [...kids, node('lead', null), node('root', null)];
+    const links = [{ from: 'root', to: 'lead' }, ...kids.map(kid => ({ from: 'lead', to: kid.id }))];
+    const view = await mount(show(nodes, links));
+    // 40 largest kids, and the lead and the root above them, which are the oldest and so last in the list.
+    expect(dots(view.container)).toHaveLength(42);
+    expect(view.container.querySelectorAll('path')).toHaveLength(41);
+    expect(view.container.textContent).toContain('lead: unpriced, started by root');
+    expect(view.container.textContent).toContain('4 more are not drawn');
+    await view.unmount();
+  });
 });

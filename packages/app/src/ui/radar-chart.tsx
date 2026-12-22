@@ -33,6 +33,12 @@ export interface RadarChartProps {
   /** One reference shape (a median), drawn dashed. */
   readonly ring?: Omit<RadarItem, 'key' | 'tone'>;
   readonly note?: string;
+  /** For a page whose section heading already names the figure: the name stays for a screen reader only. */
+  readonly hideTitle?: boolean;
+  /** Leave out the row of names, for a page that already offers the same names as picks (it then sets `lit`). */
+  readonly hideNames?: boolean;
+  /** Which shape is raised, when the page owns that (its own picks). */
+  readonly lit?: string | null;
 }
 
 const MAX_ITEMS = 3;
@@ -73,7 +79,7 @@ const outline = (reaches: readonly (number | null)[]): { readonly path: string; 
     if (point === null) runs.push([]);
     else runs[runs.length - 1]?.push(point);
   }
-  // A lone point is drawn as a very short stroke so it still shows.
+  // A lone point is drawn as a very short stroke (round caps make it a dot) so it still shows.
   return {
     path: runs
       .filter(run => run.length > 0)
@@ -86,8 +92,10 @@ const outline = (reaches: readonly (number | null)[]): { readonly path: string; 
 const reachOf = (axis: RadarAxis, value: number | null): number | null =>
   value === null || !Number.isFinite(value) || !(axis.max > 0) ? null : Math.max(0, Math.min(1, value / axis.max));
 
-export function RadarChart({ title, axes, items, ring, note }: RadarChartProps) {
-  const { lit, bind } = useLit();
+export function RadarChart({ title, axes, items, ring, note, hideTitle, hideNames, lit: pageLit }: RadarChartProps) {
+  const own = useLit();
+  const lit = pageLit === undefined ? own.lit : pageLit;
+  const bind = own.bind;
   const motion = useMotionAllowed();
   const shown = items.slice(0, MAX_ITEMS);
   const everyone = ring === undefined ? shown : [...shown, ring];
@@ -98,116 +106,140 @@ export function RadarChart({ title, axes, items, ring, note }: RadarChartProps) 
     outline(axes.map((axis, index) => reachOf(axis, item.values[index] ?? null)));
   return (
     <figure className="m-0 grid min-w-0 gap-sm" data-radar="">
-      <figcaption className="text-cell font-semibold text-fg">{title}</figcaption>
-      <ul className="m-0 flex list-none flex-wrap gap-sm p-0">
-        {shown.map(item => (
-          <li key={item.key}>
-            <button
-              className="inline-flex min-h-[32px] items-center gap-xs rounded-control border border-border px-2 text-meta text-fg focus-visible:outline-focus focus-visible:outline-offset-focus [@media(pointer:coarse)]:min-h-[44px]"
-              data-radar-item={item.key}
-              type="button"
-              {...bind(item.key)}
-            >
-              <span aria-hidden="true" className="inline-block size-2 rounded-xs" style={{ background: item.tone }} />
-              {item.label}
-            </button>
-          </li>
-        ))}
-        {ring === undefined ? null : <li className="text-meta text-muted">- - {ring.label} (dashed)</li>}
-      </ul>
-      {drawable ? (
-        <svg aria-hidden="true" className="h-auto w-full max-w-[20rem] justify-self-center" viewBox="0 0 300 236">
-          {[1 / 3, 2 / 3, 1].map(reach => (
-            <polygon
-              fill="none"
-              key={reach}
-              points={axes.map((_, index) => at(index, axes.length, reach).join(',')).join(' ')}
-              stroke="var(--border)"
-              strokeWidth={0.8}
-            />
-          ))}
-          {axes.map((axis, index) => {
-            const [x, y] = at(index, axes.length, 1);
-            const [lx, ly] = at(index, axes.length, 1.12);
-            const side = Math.abs(lx - CENTRE.x) < 6 ? 'middle' : lx > CENTRE.x ? 'start' : 'end';
-            const lines = wrap(axis.label);
-            return (
-              <g key={axis.key}>
-                <line stroke="var(--border)" strokeWidth={0.8} x1={CENTRE.x} x2={x} y1={CENTRE.y} y2={y} />
-                <text
-                  fill="var(--muted)"
-                  fontSize={10}
-                  textAnchor={side}
-                  x={lx}
-                  y={ly + (ly < CENTRE.y - SPAN / 2 ? -(lines.length - 1) * 11 : 4)}
-                >
-                  {lines.map((line, row) => (
-                    <tspan dy={row === 0 ? 0 : 11} key={String(row)} x={lx}>
-                      {line}
-                    </tspan>
-                  ))}
-                </text>
-              </g>
-            );
-          })}
-          {ring === undefined ? null : (
-            <path d={shape(ring).path} fill="none" stroke="var(--muted)" strokeDasharray="4 3" strokeWidth={1.2} />
-          )}
-          {order.map(item => {
-            const { path, closed } = shape(item);
-            return (
-              <path
-                d={path}
-                data-radar-shape={item.key}
-                fill={closed ? item.tone : 'none'}
-                fillOpacity={0.14}
-                key={item.key}
-                stroke={item.tone}
-                strokeLinejoin="round"
-                strokeWidth={lit === item.key ? 2.6 : 1.8}
-                style={{
-                  opacity: lit === null || lit === item.key ? 1 : 0.4,
-                  transition: motion ? 'opacity 150ms' : undefined,
-                }}
-              />
-            );
-          })}
-        </svg>
-      ) : (
-        <p className="m-0 text-meta text-muted">
-          There are not enough known measures to draw a shape (it needs three); the values are in the table.
-        </p>
-      )}
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-meta tabular-nums">
-          <caption className="sr-only">{title}</caption>
-          <thead>
-            <tr>
-              <th className="py-xs pr-sm text-left font-normal text-muted" scope="col">
-                Measure · outer edge
-              </th>
-              {everyone.map((item, column) => (
-                <th className="px-xs py-xs text-right font-semibold text-fg" key={String(column)} scope="col">
-                  {item.label}
-                </th>
+      <figcaption className={hideTitle === true ? 'sr-only' : 'text-cell font-semibold text-fg'}>{title}</figcaption>
+      {hideNames === true && ring === undefined ? null : (
+        <ul className="m-0 flex list-none flex-wrap items-center gap-sm p-0">
+          {hideNames === true
+            ? null
+            : shown.map(item => (
+                <li key={item.key}>
+                  <button
+                    className="inline-flex min-h-[32px] items-center gap-xs rounded-control px-1 text-meta text-fg underline-offset-4 hover:underline focus-visible:outline-focus focus-visible:outline-offset-focus [@media(pointer:coarse)]:min-h-[44px]"
+                    data-radar-item={item.key}
+                    type="button"
+                    {...bind(item.key)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-block size-2 rounded-xs"
+                      style={{ background: item.tone }}
+                    />
+                    {item.label}
+                  </button>
+                </li>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {axes.map((axis, index) => (
-              <tr className="border-t border-border-soft" key={axis.key}>
-                <th className="py-xs pr-sm text-left font-normal text-fg" scope="row">
-                  {axis.label} <span className="text-muted">· {axis.maxText}</span>
+          {ring === undefined ? null : (
+            <li className="inline-flex items-center gap-xs text-meta text-muted">
+              <svg aria-hidden="true" className="h-2 w-5" viewBox="0 0 20 8">
+                <line stroke="var(--muted)" strokeDasharray="4 3" strokeWidth={1.5} x1={0} x2={20} y1={4} y2={4} />
+              </svg>
+              {ring.label} (dashed)
+            </li>
+          )}
+        </ul>
+      )}
+      <div className="grid items-start gap-md [@container(min-width:640px)]:grid-cols-[minmax(280px,20rem)_minmax(0,1fr)]">
+        {drawable ? (
+          <svg
+            aria-hidden="true"
+            className="h-auto w-full max-w-[20rem] justify-self-center"
+            style={{ minWidth: 280 }}
+            viewBox="0 0 300 236"
+          >
+            {[1 / 3, 2 / 3, 1].map(reach => (
+              <polygon
+                fill="none"
+                key={reach}
+                points={axes.map((_, index) => at(index, axes.length, reach).join(',')).join(' ')}
+                stroke="var(--border-strong)"
+                strokeWidth={0.8}
+              />
+            ))}
+            {axes.map((axis, index) => {
+              const [x, y] = at(index, axes.length, 1);
+              const [lx, ly] = at(index, axes.length, 1.12);
+              const side = Math.abs(lx - CENTRE.x) < 6 ? 'middle' : lx > CENTRE.x ? 'start' : 'end';
+              const lines = wrap(axis.label);
+              return (
+                <g key={axis.key}>
+                  <line stroke="var(--border-strong)" strokeWidth={0.8} x1={CENTRE.x} x2={x} y1={CENTRE.y} y2={y} />
+                  <text
+                    fill="var(--muted)"
+                    fontSize={11}
+                    textAnchor={side}
+                    x={lx}
+                    y={ly + (ly < CENTRE.y - SPAN / 2 ? -(lines.length - 1) * 12 : 4)}
+                  >
+                    {lines.map((line, row) => (
+                      <tspan dy={row === 0 ? 0 : 12} key={String(row)} x={lx}>
+                        {line}
+                      </tspan>
+                    ))}
+                  </text>
+                </g>
+              );
+            })}
+            {ring === undefined ? null : (
+              <path d={shape(ring).path} fill="none" stroke="var(--muted)" strokeDasharray="4 3" strokeWidth={1.2} />
+            )}
+            {order.map(item => {
+              const { path, closed } = shape(item);
+              return (
+                <path
+                  d={path}
+                  data-radar-shape={item.key}
+                  fill={closed ? item.tone : 'none'}
+                  fillOpacity={0.14}
+                  key={item.key}
+                  stroke={item.tone}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={lit === item.key ? 2.6 : 1.8}
+                  style={{
+                    opacity: lit === null || lit === item.key ? 1 : 0.4,
+                    transition: motion ? 'opacity 150ms' : undefined,
+                  }}
+                />
+              );
+            })}
+          </svg>
+        ) : (
+          <p className="m-0 text-meta text-muted">
+            There are not enough known measures to draw a shape (it needs three); the values are in the table.
+          </p>
+        )}
+        <div className="min-w-0 overflow-x-auto">
+          <table className="w-full border-collapse text-meta tabular-nums">
+            <caption className="sr-only">{title}</caption>
+            <thead>
+              <tr>
+                <th className="py-xs pr-sm text-left font-normal text-muted" scope="col">
+                  Measure · outer edge
                 </th>
                 {everyone.map((item, column) => (
-                  <td className="px-xs py-xs text-right" key={String(column)}>
-                    {item.texts[index] ?? 'not known'}
-                  </td>
+                  <th className="px-xs py-xs text-right font-semibold text-fg" key={String(column)} scope="col">
+                    {item.label}
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {axes.map((axis, index) => (
+                <tr className="border-t border-border-soft" key={axis.key}>
+                  <th className="py-xs pr-sm text-left font-normal text-fg" scope="row">
+                    {axis.label}
+                    {axis.maxText === '' ? null : <span className="text-muted"> · {axis.maxText}</span>}
+                  </th>
+                  {everyone.map((item, column) => (
+                    <td className="whitespace-nowrap px-xs py-xs text-right" key={String(column)}>
+                      {item.texts[index] ?? 'not known'}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       {note === undefined ? null : <p className="m-0 text-meta text-muted">{note}</p>}
     </figure>

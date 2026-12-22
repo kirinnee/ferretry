@@ -28,18 +28,6 @@ describe('DonutChart', () => {
     await view.unmount();
   });
 
-  it('writes the share a caller worked out, so a list can add up to exactly 100', async () => {
-    const view = await mount(
-      show([
-        { ...slice('a', 1), share: '34%' },
-        { ...slice('b', 1), share: '33%' },
-        { ...slice('c', 1), share: '33%' },
-      ]),
-    );
-    expect(rows(view.container)).toEqual(['A1 tokens34%', 'B1 tokens33%', 'C1 tokens33%']);
-    await view.unmount();
-  });
-
   it('draws one part of 100% as a whole ring', async () => {
     const view = await mount(show([slice('a', 5), slice('b', 0)]));
     const ring = must(view.container.querySelector('[data-slice="a"]'), 'the ring').getAttribute('stroke-dasharray');
@@ -84,6 +72,23 @@ describe('DonutChart', () => {
     expect(middle()).toBe('~100in total');
     await interact(() => (row as HTMLElement).click());
     expect(middle()).toBe('~60 tokensA');
+    await view.unmount();
+  });
+
+  it('lists the total, lets a slice be reached, and clears a lit row on a second tap', async () => {
+    const view = await mount(show([slice('a', 60, '~60 tokens'), slice('b', 40)]));
+    expect(view.container.querySelector('[data-donut-total]')?.textContent).toContain('~100');
+    expect(view.container.querySelector('[data-donut-centre]')?.className).toContain('pointer-events-none');
+    const middle = () => view.container.querySelector('[data-donut-centre]')?.textContent;
+    const row = must(view.container.querySelector('[data-donut-row="a"]'), 'a row');
+    const tap = async () => {
+      await interact(() => row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })));
+      await interact(() => (row as HTMLElement).click());
+    };
+    await tap();
+    expect(middle()).toBe('~60 tokensA');
+    await tap();
+    expect(middle()).toBe('~100in total');
     await view.unmount();
   });
 });

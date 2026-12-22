@@ -1,8 +1,9 @@
 /**
- * WHO STARTED WHOM: a tree read left to right, one dot per node with its area (not its radius) in proportion to its value.
- * A node whose value is unknown is a hollow dot of the smallest size, never a zero. At most 40 nodes are drawn and the rest
- * are counted. Links that name a node not in the list are ignored, a cycle cannot loop, and a node with two parents keeps
- * the first. The same facts are in a list for a screen reader.
+ * WHO STARTED WHOM: a tree read top to bottom, one dot per node with its area (not its radius) in proportion to its value.
+ * A node whose value is unknown is a hollow dot of the smallest size, never a zero. A line runs down from a parent and then
+ * across into its child, so it never crosses a label. At most 40 nodes are drawn, the largest first, and every ancestor of a
+ * drawn node is drawn with it so a lineage is never cut; the rest are counted. Links that name a node not in the list are
+ * ignored, a cycle cannot loop, and a node with two parents keeps the first. The same facts are in a list for a screen reader.
  */
 import { vizTone } from './viz-tone.ts';
 
@@ -28,14 +29,17 @@ export interface LinkGraphProps {
   readonly links: readonly LinkGraphLink[];
   /** Words for the largest value, in the scale line. */
   readonly format: (value: number) => string;
+  /** Nodes the page knows of but did not hand over, counted with the ones left undrawn. */
+  readonly more?: number;
 }
 
 const MAX_NODES = 40;
-const COLUMN = 92;
-const ROW = 34;
+const INDENT = 18;
+const ROW = 22;
 const R_MIN = 3;
 const R_MAX = 9;
-const LABEL_CHARS = 13;
+const LABEL_CHARS = 16;
+const CHAR = 6.4;
 
 const clip = (text: string): string => (text.length > LABEL_CHARS ? `${text.slice(0, LABEL_CHARS - 1)}…` : text);
 
@@ -46,8 +50,7 @@ interface Placed {
   readonly parent: string | null;
 }
 
-/** Depth by walking from the roots; leaves take the next row and a parent sits at the middle of its children. */
-const layout = (nodes: readonly LinkGraphNode[], links: readonly LinkGraphLink[]): readonly Placed[] => {
+const parentsOf = (nodes: readonly LinkGraphNode[], links: readonly LinkGraphLink[]): ReadonlyMap<string, string> => {
   const known = new Set(nodes.map(node => node.id));
   const parentOf = new Map<string, string>();
   for (const link of links) {
@@ -55,55 +58,69 @@ const layout = (nodes: readonly LinkGraphNode[], links: readonly LinkGraphLink[]
       parentOf.set(link.to, link.from);
     }
   }
-  const childrenOf = (id: string): readonly LinkGraphNode[] => nodes.filter(node => parentOf.get(node.id) === id);
-  const placed = new Map<string, Placed>();
-  let nextRow = 0;
-  const visit = (node: LinkGraphNode, depth: number, parent: string | null): number => {
+  return parentOf;
+};
+
+/** The 40 largest nodes plus every ancestor of one of them (a cycle stops at a node already taken). */
+const choose = (nodes: readonly LinkGraphNode[], links: readonly LinkGraphLink[]): readonly LinkGraphNode[] => {
+  const parentOf = parentsOf(nodes, links);
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const taken = new Set<string>();
+  const take = (id: string): void => {
+    for (let at: string | undefined = id; at !== undefined && !taken.has(at); at = parentOf.get(at)) taken.add(at);
+  };
+  const largest = [...nodes].sort((a, b) => (b.value ?? -1) - (a.value ?? -1)).slice(0, MAX_NODES);
+  for (const node of largest) take(node.id);
+  return nodes.filter(node => taken.has(node.id) && byId.has(node.id));
+};
+
+/** One row per node in reading order, indented by depth. */
+const layout = (nodes: readonly LinkGraphNode[], links: readonly LinkGraphLink[]): readonly Placed[] => {
+  const parentOf = parentsOf(nodes, links);
+  const placed: Placed[] = [];
+  const seen = new Set<string>();
+  const visit = (node: LinkGraphNode, depth: number, parent: string | null): void => {
     // Reserve the node first so a cycle that returns here stops.
-    placed.set(node.id, { node, depth, row: -1, parent });
-    const rows = childrenOf(node.id)
-      .filter(child => !placed.has(child.id))
-      .map(child => visit(child, depth + 1, node.id));
-    const row = rows.length === 0 ? nextRow++ : ((rows[0] ?? 0) + (rows.at(-1) ?? 0)) / 2;
-    placed.set(node.id, { node, depth, row, parent });
-    return row;
+    seen.add(node.id);
+    placed.push({ node, depth, row: placed.length, parent });
+    for (const child of nodes)
+      if (parentOf.get(child.id) === node.id && !seen.has(child.id)) visit(child, depth + 1, node.id);
   };
   for (const node of nodes) if (!parentOf.has(node.id)) visit(node, 0, null);
   // What is left sits on a cycle with no root: its first node starts it.
-  for (const node of nodes) if (!placed.has(node.id)) visit(node, 0, null);
-  return [...placed.values()];
+  for (const node of nodes) if (!seen.has(node.id)) visit(node, 0, null);
+  return placed;
 };
 
-export function LinkGraph({ title, nodes, links, format }: LinkGraphProps) {
-  const drawn = nodes.slice(0, MAX_NODES);
-  const left = nodes.length - drawn.length;
+export function LinkGraph({ title, nodes, links, format, more = 0 }: LinkGraphProps) {
+  const drawn = choose(nodes, links);
+  const left = nodes.length - drawn.length + more;
   const placed = layout(drawn, links);
   const byId = new Map(placed.map(item => [item.node.id, item]));
-  const columns = Math.max(0, ...placed.map(item => item.depth)) + 1;
-  const rows = Math.max(1, ...placed.map(item => item.row + 1));
-  const width = columns * COLUMN + 24;
-  const height = rows * ROW + 8;
-  const top = Math.max(0, ...drawn.map(node => node.value ?? 0));
+  const text = (item: Placed): string => `${clip(item.node.label)}  ${clip(item.node.text)}`;
+  const x = (depth: number): number => R_MAX + depth * INDENT;
+  const y = (row: number): number => 4 + ROW / 2 + row * ROW;
+  const width = Math.ceil(Math.max(0, ...placed.map(item => x(item.depth) + R_MAX + 6 + text(item).length * CHAR)));
+  const height = placed.length * ROW + 8;
+  // The scale is the largest value of everything handed over, not only of what is drawn.
+  const top = Math.max(0, ...nodes.map(node => node.value ?? 0));
   const radius = (node: LinkGraphNode): number =>
     node.value === null || top <= 0 ? R_MIN : Math.max(R_MIN, R_MAX * Math.sqrt(node.value / top));
-  const x = (depth: number): number => R_MAX + depth * COLUMN;
-  const y = (row: number): number => 4 + ROW / 2 + row * ROW;
   return (
     <figure className="m-0 grid min-w-0 gap-sm" data-link-graph="">
       <figcaption className="text-cell font-semibold text-fg">{title}</figcaption>
       <svg
         aria-hidden="true"
-        className="h-auto w-full justify-self-start"
-        style={{ maxWidth: width }}
+        className="h-auto max-w-full justify-self-start"
+        style={{ width }}
         viewBox={`0 0 ${String(width)} ${String(height)}`}
       >
         {placed.map(item => {
           const parent = item.parent === null ? undefined : byId.get(item.parent);
           if (parent === undefined) return null;
-          const middle = (x(parent.depth) + x(item.depth)) / 2;
           return (
             <path
-              d={`M${String(x(parent.depth))},${String(y(parent.row))}H${String(middle)}V${String(y(item.row))}H${String(x(item.depth))}`}
+              d={`M${String(x(parent.depth))},${String(y(parent.row))}V${String(y(item.row))}H${String(x(item.depth))}`}
               fill="none"
               key={item.node.id}
               stroke="var(--border-strong)"
@@ -125,11 +142,11 @@ export function LinkGraph({ title, nodes, links, format }: LinkGraphProps) {
                 stroke={tone}
                 strokeWidth={1.5}
               />
-              <text fill="var(--fg)" fontSize={10} x={x(item.depth) + R_MAX + 4} y={y(item.row) - 1}>
+              <text fill="var(--fg)" fontSize={11} x={x(item.depth) + R_MAX + 5} y={y(item.row) + 4}>
                 {clip(item.node.label)}
-              </text>
-              <text fill="var(--muted)" fontSize={9} x={x(item.depth) + R_MAX + 4} y={y(item.row) + 9}>
-                {clip(item.node.text)}
+                <tspan dx={8} fill="var(--muted)">
+                  {clip(item.node.text)}
+                </tspan>
               </text>
             </g>
           );

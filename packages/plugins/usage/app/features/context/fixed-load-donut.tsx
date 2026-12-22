@@ -44,10 +44,11 @@ export function FixedLoadDonut({ fixedLoad }: { readonly fixedLoad: ContextFixed
     <DonutChart
       centre={{ value: slices.reduce((sum, slice) => sum + slice.value, 0), label: 'at start' }}
       format={estimate}
+      hideTitle
       note={
         unsized === 0
           ? undefined
-          : `${String(unsized)} ${unsized === 1 ? 'part has' : 'parts have'} no recorded size and ${unsized === 1 ? 'is' : 'are'} not in the ring.`
+          : `${String(unsized)} ${unsized === 1 ? 'part has' : 'parts have'} no recorded size; ${unsized === 1 ? 'it is' : 'they are'} counted inside "System prompt and built-in tools".`
       }
       slices={slices}
       title="What fills the first request"

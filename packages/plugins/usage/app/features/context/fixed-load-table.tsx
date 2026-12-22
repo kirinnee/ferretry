@@ -41,7 +41,11 @@ export function FixedLoadTable({ analysis }: { readonly analysis: ContextAnalysi
   const first = fixedLoad.firstRequest;
   return (
     <div data-context-fixed="">
-      {cool ? <FixedLoadDonut fixedLoad={fixedLoad} /> : null}
+      {cool ? (
+        <div className="ctx-fig">
+          <FixedLoadDonut fixedLoad={fixedLoad} />
+        </div>
+      ) : null}
       <table className="ctx-t ctx-narrow ctx-fixed">
         <thead>
           <tr>

@@ -68,10 +68,10 @@ function Header({
       </span>
       <span className="ctx-view">
         <DataViewSwitch />
+        <button type="button" className="ctx-btn" onClick={onReload} disabled={busy}>
+          Recompute
+        </button>
       </span>
-      <button type="button" className="ctx-btn" onClick={onReload} disabled={busy}>
-        Recompute
-      </button>
     </div>
   );
 }

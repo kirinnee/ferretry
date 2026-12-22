@@ -25,7 +25,7 @@ export function ToolsTable({ analysis }: { readonly analysis: ContextAnalysis })
         <tbody>
           {tools.map(tool => (
             <tr key={tool.tool}>
-              <td className="ctx-wrap" title={tool.tool}>
+              <td className={cool ? 'ctx-wrap [overflow-wrap:anywhere]' : 'ctx-wrap'} title={tool.tool}>
                 {tool.server === null ? tool.tool : tool.tool.slice(`mcp__${tool.server}__`.length)}
                 {tool.server === null ? null : <span className="ctx-mut"> · {tool.server}</span>}
                 {tool.errors > 0 ? <span className="ctx-err"> · {String(tool.errors)} failed</span> : null}
