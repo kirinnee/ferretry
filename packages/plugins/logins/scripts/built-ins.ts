@@ -48,7 +48,7 @@ export function presetEnvNames(presets: BuiltIns['presets']): readonly string[] 
  * handed, tier, efforts and window): the real lists for OTHER packages' tests, which reach Logins only through
  * `contract/testing` (`SHIPPED_MODEL_CATALOGS`).
  */
-export function shippedCatalogViews(models: BuiltIns['models']) {
+function shippedCatalogViews(models: BuiltIns['models']) {
   const entry = (
     model: BuiltIns['models'][string]['claude'] extends infer H ? NonNullable<H>['models'][number] : never,
   ) => ({
