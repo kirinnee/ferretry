@@ -233,7 +233,7 @@ test('Claude past its HARD limit: the running ferret is stopped, the finished on
     // Assert
     expect(standing?.budget.daily?.spentUsd).toBeCloseTo(3 * CLAUDE_REQUEST_USD, 2);
     expect(standing?.budget.level).toBe('over_hard');
-    expect(w.fake.stops.map(stop => stop.ferret)).toEqual(['running']);
+    expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
     expect(w.reached()).toHaveLength(1);
   } finally {
     await w.h.stop();
@@ -290,7 +290,7 @@ test('Codex with many requests in one turn: every request counts, and the runnin
     // Assert
     expect(standing?.budget.daily?.spentUsd).toBeCloseTo(30, 1);
     expect(standing?.budget.level).toBe('over_hard');
-    expect(w.fake.stops.map(stop => stop.ferret)).toEqual(['running']);
+    expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
   } finally {
     await w.h.stop();
   }

@@ -23,13 +23,13 @@ const ferret = (overrides: Omit<Partial<FerretSummary>, 'id'> & { readonly id: s
   }) as FerretSummary;
 
 class FakeFerrets implements Pick<FerretsApi, 'list' | 'stop'> {
-  stopped: [string, string][] = [];
+  stopped: [string, string, string | undefined][] = [];
   constructor(public all: readonly FerretSummary[]) {}
   async list(): Promise<readonly FerretSummary[]> {
     return this.all;
   }
-  async stop(id: FerretId, how: 'polite' | 'now'): Promise<void> {
-    this.stopped.push([id, how]);
+  async stop(id: FerretId, how: 'polite' | 'now', reason?: string): Promise<void> {
+    this.stopped.push([id, how, reason]);
   }
 }
 
@@ -73,12 +73,12 @@ describe('FerretBudgetSessions', () => {
     should(await sessions.recent(new Set(['nobody']))).be.undefined();
   });
 
-  it('should stop a ferret politely, through Ferrets, so its turn is saved', async () => {
+  it('should stop a ferret politely, through Ferrets, so its turn is saved, and give the reason it is stopped for', async () => {
     const ferrets = new FakeFerrets(fleet);
 
-    await new FerretBudgetSessions(ferrets).stop({ id: 'a', name: 'hadi', agent: 'liftoff' });
+    await new FerretBudgetSessions(ferrets).stop({ id: 'a', name: 'hadi', agent: 'liftoff' }, 'past its hard limit');
 
-    should(ferrets.stopped).eql([['a', 'polite']]);
+    should(ferrets.stopped).eql([['a', 'polite', 'past its hard limit']]);
   });
 });
 

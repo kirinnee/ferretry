@@ -243,7 +243,7 @@ export default implementDaemon(manifest, {
         published = holds;
       },
       liveSessions: async logins => await sessions.live(logins),
-      stop: async session => await sessions.stop(session),
+      stop: async (session, reason) => await sessions.stop(session, reason),
       recentSession: async logins => await sessions.recent(logins),
       alternative: async (login, holds) => {
         const list = await needs.logins.list().catch(() => undefined);

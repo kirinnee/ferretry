@@ -45,8 +45,9 @@ export class FerretBudgetSessions {
   }
 
   /** Stops a ferret at its hard limit: politely, so its turn is saved. Ferrets' own stop; nothing here ends a process. */
-  async stop(session: BudgetSession): Promise<void> {
-    await this.ferrets.stop(session.id as FerretSummary['id'], 'polite');
+  /** Stops the ferret politely, and tells it why: the lead reads the reason (the spend, the limit, and "at least" when some requests had no price). */
+  async stop(session: BudgetSession, reason?: string): Promise<void> {
+    await this.ferrets.stop(session.id as FerretSummary['id'], 'polite', reason);
   }
 }
 
