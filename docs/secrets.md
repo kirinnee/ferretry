@@ -4139,15 +4139,17 @@ commands (`buildx`, `compose`), `--all-tags`, and every host, context, config an
 
 **How the token reaches Docker without being in its environment.** Docker starts in a private run folder with `PATH` set to
 that folder's `bin/` alone, `DOCKER_CONFIG` set to a config holding exactly one entry, `credHelpers` naming the product
-client (`docker-credential-<client>`, a link to the bound client in `bin/`) for that one registry — no `auths`, no
+client (`docker-credential-<client>`, a link in `bin/` whose text is the channel's own descriptor of the bound client,
+`/proc/<daemon pid>/fd/<m>`) for that one registry — no `auths`, no
 `credsStore`, no `currentContext`, no `proxies` — and `DOCKER_HOST` set to the local Engine socket
 (`unix:///var/run/docker.sock`, never a TCP, SSH or context address). The only variable naming the daemon is
 `FY_HELPER_SOCKET`, the path of a `0600` socket in that folder. When Docker needs a credential it runs the helper, which
 connects to that socket; the daemon gives the credential to **that peer only**, over [the kernel's helper
 channel](#the-helper-channel-a-one-shot-socket-the-kernel-checks-the-peer-of) (peer uid, a direct child of the exact
 Docker the daemon started, running the bound client, no loader variable, `get` for the approved registry, at most four
-deliveries). Docker's output is masked for the token even though it is in no variable. The config file is read back right
-before spawn and again before each delivery; one that is not byte-for-byte the one written withholds the credential.
+deliveries). Docker's output is masked for the token even though it is in no variable. The `config.json` is not written by the caller: the kernel makes it a sealed memory file and the
+folder's `docker-config/config.json` a link to it, so it cannot change after the seal (one more name in the folder, or a
+changed one, fails the seal and the run).
 
 **Revocation.** The approval is checked after program lookup, after the channel opens, right before spawn (synchronously, so
 a revoke or ferret stop wins) and at each delivery; a delivery after a revoke is "not found" to Docker and the run fails
@@ -4155,7 +4157,7 @@ with a credential error. A connection the channel refused (a sibling process, a 
 nothing and is recorded by reason code only.
 
 **Audit.** One `agent.tool` record per run, as for npm, plus `deliveries` (a count) and, when any connection was refused, the
-`helperRefusals`: every distinct reason code (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `loader`, `request`, `server`, `deliveries`, `closed`), comma-joined in first-seen order, each once however often it happened. Never a token, a username or an environment.
+`helperRefusals`: every distinct reason code with how often it happened (`code:count`; `uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `loader`, `request`, `server`, `deliveries`, `closed`, `arguments`, `environment`, `folder`, `busy`, `timeout`, `unserved`), each with its count, comma-joined in first-seen order, Never a token, a username or an environment.
 
 **Declared gaps.**
 
@@ -4165,8 +4167,8 @@ nothing and is recorded by reason code only.
 - **docker CLI memory and the Engine.** docker holds the token in memory and sends it to `dockerd`. The channel protects
   the **delivery**, not what docker or the Engine do with it.
 - **Run-folder tampering short of exe swap** (e.g. a different `config.json` that turns on a second helper, or
-  `credsStore`). Mitigated by writing config through the kernel fence and re-reading/hashing it right before spawn and
-  again at delivery; a same-uid writer can still race between that read and docker's own read. Declared.
+  `credsStore`). Closed by the sealed memory file the kernel makes for `config.json`: no writer can change its bytes
+  after the seal. What stays declared is what the seal cannot see (see "What is proved, and what is not").
 - **Revocation after delivery.** Same as npm: a token already given cannot be taken back; rotate it.
 - **`docker` itself pinned, not trusted.** We pin its file identity; we do not audit what a given docker version does.
 - **Engine address.** This build runs Docker against `unix:///var/run/docker.sock` only. A rootless Engine, or another

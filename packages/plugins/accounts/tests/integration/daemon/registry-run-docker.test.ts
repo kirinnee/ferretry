@@ -275,50 +275,86 @@ describe.skipIf(DOCKER === null)(
 describe.skipIf(DOCKER === null)(
   'the installed docker CLI against a fake Engine that records the registry login',
   () => {
-    test('docker asks the helper once, adds no environment name, and sends the login the daemon gave it', async () => {
-      const registry = 'fixture.invalid:5000';
-      const seen: { path: string; auth: string | null }[] = [];
-      const socket = join(work, 'engine.sock');
-      const engineServer = Bun.serve({
-        unix: socket,
-        fetch: request => {
-          const path = new URL(request.url).pathname;
-          seen.push({ path, auth: request.headers.get('x-registry-auth') });
-          if (path.endsWith('/_ping'))
-            return new Response('OK', {
-              headers: {
-                'Api-Version': '1.45',
-                Ostype: 'linux',
-                'Docker-Experimental': 'false',
-                'Cache-Control': 'no-cache',
-              },
+    const push = (registry: string) =>
+      RegistryRunRequestSchema.parse({ tool: 'docker', registry, args: ['push', `${registry}/test/img`] });
+    /** The reference's image as an Engine reports it, so `push` gets as far as sending its login. */
+    const image = (registry: string) => ({
+      Id: `sha256:${'a'.repeat(64)}`,
+      RepoTags: [`${registry}/test/img:latest`],
+      RepoDigests: [],
+      Created: '2026-01-01T00:00:00Z',
+      Architecture: 'amd64',
+      Os: 'linux',
+      Size: 1,
+      Config: {},
+      RootFS: { Type: 'layers', Layers: [] },
+    });
+    test.each([
+      ['pull', pull],
+      ['push', push],
+    ] as const)(
+      'docker %s asks the helper once, adds no environment name, writes nothing into the sealed folders, and sends the login',
+      async (verb, request) => {
+        const registry = 'fixture.invalid:5000';
+        const seen: { method: string; path: string; auth: string | null }[] = [];
+        const socket = join(work, `engine-${verb}.sock`);
+        const engineServer = Bun.serve({
+          unix: socket,
+          fetch: req => {
+            const path = new URL(req.url).pathname;
+            seen.push({ method: req.method, path, auth: req.headers.get('x-registry-auth') });
+            if (path.endsWith('/_ping'))
+              return new Response('OK', {
+                headers: {
+                  'Api-Version': '1.45',
+                  Ostype: 'linux',
+                  'Docker-Experimental': 'false',
+                  'Cache-Control': 'no-cache',
+                },
+              });
+            if (verb === 'push' && req.method === 'GET' && path.endsWith('/test/img/json'))
+              return Response.json(image(registry));
+            if (verb === 'push' && path.endsWith('/push'))
+              return new Response(
+                JSON.stringify({ errorDetail: { message: 'fixture engine: done' }, error: 'fixture engine: done' }) +
+                  '\n',
+                {
+                  headers: { 'Content-Type': 'application/json' },
+                },
+              );
+            return new Response(JSON.stringify({ message: 'fixture engine: no such image' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' },
             });
-          return new Response(JSON.stringify({ message: 'fixture engine: no such image' }), {
-            status: 404,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        },
-      });
-      try {
-        const f = fixture(registry, `unix://${socket}`);
-        const answer = await f.service.run('f1', pull(registry));
-        if (answer.status !== 'ran') throw new Error('did not run');
-        // The kernel refuses a helper whose environment holds a name it was not told: none was refused, one delivery was made.
-        expect(f.refusals).toEqual([]);
-        expect(f.audits[0]).toMatchObject({ deliveries: 1 });
-        const pulled = seen.find(each => each.path.endsWith('/images/create') && each.auth !== null);
-        if (pulled?.auth === undefined || pulled.auth === null)
-          throw new Error('the fake Engine saw no registry login');
-        expect(JSON.parse(Buffer.from(pulled.auth, 'base64url').toString('utf8'))).toMatchObject({
-          username: USER,
-          password: TOKEN,
-          serveraddress: registry,
+          },
         });
-        expect(JSON.stringify([answer, f.audits])).not.toContain(TOKEN);
-      } finally {
-        engineServer.stop(true);
-      }
-    }, 60_000);
+        try {
+          const f = fixture(registry, `unix://${socket}`);
+          const answer = await f.service.run('f1', request(registry));
+          if (answer.status !== 'ran') throw new Error('did not run');
+          // The kernel refuses a helper whose environment holds a name it was not told, and a seal that saw a new name in a
+          // sealed folder: none was refused (no 'environment', no 'folder'), and one delivery was made.
+          expect(f.refusals).toEqual([]);
+          expect(f.audits[0]).toMatchObject({ deliveries: 1 });
+          const sent = seen.find(
+            each => each.path.endsWith(`/${verb === 'pull' ? 'images/create' : 'push'}`) && each.auth !== null,
+          );
+          if (sent?.auth === undefined || sent.auth === null)
+            throw new Error(
+              `the fake Engine saw no registry login for ${verb}; it saw ${JSON.stringify(seen.map(each => each.path))}`,
+            );
+          expect(JSON.parse(Buffer.from(sent.auth, 'base64url').toString('utf8'))).toMatchObject({
+            username: USER,
+            password: TOKEN,
+            serveraddress: registry,
+          });
+          expect(JSON.stringify([answer, f.audits])).not.toContain(TOKEN);
+        } finally {
+          engineServer.stop(true);
+        }
+      },
+      60_000,
+    );
   },
 );
 
