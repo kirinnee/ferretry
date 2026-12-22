@@ -56,7 +56,7 @@ test('all plugin ports share one sampler and the same hold decision', () => {
   expect(first.machineHold?.()).toBe(second.machineHold?.());
   expect(first.machineHold?.().holdStarts).toBe(true);
   expect(first.pressure?.()?.loadPerCpu).toBe(3);
-  expect(first.machineStrain?.()).toEqual({});
+  expect(first.machineStrain?.()).toEqual({ diskUnread: true });
   expect(second.machineStrain).toBe(first.machineStrain);
   now = 1_000;
   loop.tick();

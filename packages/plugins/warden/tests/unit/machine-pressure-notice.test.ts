@@ -124,7 +124,8 @@ describe('the words come from the guard and follow the pressure', () => {
     expect(request.title).toBe('The disk is nearly full');
     expect(request.subject).toContain('97% full');
     expect(request.subject).toContain('3% free');
-    expect(request.why).toContain('holding new ferret starts');
+    expect(request.why).toContain('holding automatic ferret starts');
+    expect(request.why).toContain('one you ask for yourself still goes through');
     expect(request.why).toContain('paused');
     expect(request.why).toContain('already running');
     expect(request.howToResolve).toContain('Free disk space');
@@ -133,7 +134,7 @@ describe('the words come from the guard and follow the pressure', () => {
 
   test('what Ferretry did is read from the hold, never assumed', async () => {
     const { request } = await lasting({ shedOptional: false, holdStarts: false, reason: 'healthy' }, { disk: 0.03 });
-    expect(request.why).not.toContain('holding new ferret starts');
+    expect(request.why).not.toContain('holding automatic ferret starts');
     expect(request.why).toContain('has not held');
   });
 
@@ -143,7 +144,7 @@ describe('the words come from the guard and follow the pressure', () => {
       { disk: 0.04, memory: 0.02 },
     );
     expect(world.raised).toHaveLength(1);
-    expect(request.title).toBe('The machine is short on disk and memory');
+    expect(request.title).toBe('The disk is nearly full and the machine is low on memory');
     expect(request.subject).toContain('Disk');
     expect(request.subject).toContain('Memory');
     expect(request.howToResolve).toContain('Free disk space');
@@ -196,6 +197,133 @@ describe("the words follow memory and Ferretry's own size too", () => {
     expect(world.raised).toHaveLength(4);
     await notice.sync(mem, { daemonMemoryBytes: 5 * 1024 ** 3 });
     expect(world.raised).toHaveLength(5);
+  });
+});
+
+describe('the title names exactly the pressures that are set', () => {
+  const memory: MachineHold = { shedOptional: true, holdStarts: true, reason: 'memory' };
+  const GIB5 = 5 * 1024 ** 3;
+  async function titleOf(strain: MachineStrain): Promise<string | undefined> {
+    const world = rig();
+    const notice = world.boot();
+    await notice.sync(memory, strain);
+    world.advance(MACHINE_PRESSURE_START_AFTER_MS);
+    await notice.sync(memory, strain);
+    return world.raised[0]?.request.title;
+  }
+
+  test("memory and Ferretry's own size do not claim the disk is short (the disk is fine)", async () => {
+    expect(await titleOf({ memory: 0.02, daemonMemoryBytes: GIB5 })).toBe(
+      'The machine is low on memory and Ferretry is using a lot of memory',
+    );
+  });
+
+  test("disk with Ferretry's own size, and all three", async () => {
+    expect(await titleOf({ disk: 0.03, daemonMemoryBytes: GIB5 })).toBe(
+      'The disk is nearly full and Ferretry is using a lot of memory',
+    );
+    expect(await titleOf({ disk: 0.03, memory: 0.02, daemonMemoryBytes: GIB5 })).toBe(
+      'The disk is nearly full, the machine is low on memory and Ferretry is using a lot of memory',
+    );
+  });
+
+  test('a percentage and its free share always add up to a hundred', async () => {
+    for (const free of [0.035, 0.045, 0.025, 0.015, 0.005]) {
+      const world = rig();
+      const notice = world.boot();
+      await notice.sync(held, { disk: free });
+      world.advance(MACHINE_PRESSURE_START_AFTER_MS);
+      await notice.sync(held, { disk: free });
+      const match = /(\d+)% full \((\d+)% free\)/.exec(world.raised[0]?.request.subject ?? '');
+      expect(Number(match?.[1]) + Number(match?.[2])).toBe(100);
+    }
+  });
+});
+
+describe('a disk that cannot be read is no opinion', () => {
+  const unread: MachineStrain = { diskUnread: true };
+
+  async function withDiskItem() {
+    const world = rig();
+    const notice = world.boot();
+    await notice.sync(held, fullDisk);
+    world.advance(MACHINE_PRESSURE_START_AFTER_MS);
+    await notice.sync(held, fullDisk);
+    return { world, notice };
+  }
+
+  test('it never ends an episode that named the disk, and the disk coming back is the same item', async () => {
+    const { world, notice } = await withDiskItem();
+    for (let look = 0; look < 12; look++) {
+      world.advance(30_000);
+      await notice.sync(healthy, unread);
+    }
+    expect(world.resolved).toEqual([]);
+    world.advance(30_000);
+    await notice.sync(held, fullDisk);
+    world.advance(MACHINE_PRESSURE_START_AFTER_MS);
+    await notice.sync(held, fullDisk);
+    expect(world.raised).toHaveLength(1);
+  });
+
+  test('it does not restart the hold time of disk pressure that is still pending', async () => {
+    const world = rig();
+    const notice = world.boot();
+    await notice.sync(held, fullDisk);
+    world.advance(MACHINE_PRESSURE_START_AFTER_MS - 60_000);
+    await notice.sync(healthy, unread);
+    world.advance(60_000);
+    await notice.sync(held, fullDisk);
+    expect(world.raised).toHaveLength(1);
+  });
+
+  test('it is kept across a restart, so a restarted Warden cannot close the episode on it either', async () => {
+    const { world } = await withDiskItem();
+    const restarted = world.boot();
+    for (let look = 0; look < 12; look++) {
+      world.advance(30_000);
+      await restarted.sync(healthy, unread);
+    }
+    expect(world.resolved).toEqual([]);
+  });
+
+  test('memory pressure with an unread disk keeps the disk line the item already says', async () => {
+    const { world, notice } = await withDiskItem();
+    world.advance(30_000);
+    await notice.sync({ shedOptional: true, holdStarts: true, reason: 'memory' }, { memory: 0.03, diskUnread: true });
+    const last = world.raised.at(-1)?.request;
+    expect(last?.subject).toContain('Disk: 97% full');
+    expect(last?.title).toBe('The disk is nearly full and the machine is low on memory');
+  });
+
+  test('an episode that never named the disk ends normally on a host that cannot read it', async () => {
+    const world = rig();
+    const notice = world.boot();
+    const memory: MachineHold = { shedOptional: true, holdStarts: true, reason: 'memory' };
+    await notice.sync(memory, { memory: 0.02, diskUnread: true });
+    world.advance(MACHINE_PRESSURE_START_AFTER_MS);
+    await notice.sync(memory, { memory: 0.02, diskUnread: true });
+    await notice.sync(healthy, unread);
+    world.advance(MACHINE_PRESSURE_END_AFTER_MS);
+    await notice.sync(healthy, unread);
+    expect(world.resolved).toHaveLength(1);
+  });
+
+  test('a disk that joins an episode already running is remembered with it', async () => {
+    const world = rig();
+    const notice = world.boot();
+    const memory: MachineHold = { shedOptional: true, holdStarts: true, reason: 'memory' };
+    await notice.sync(memory, { memory: 0.02 });
+    world.advance(MACHINE_PRESSURE_START_AFTER_MS);
+    await notice.sync(memory, { memory: 0.02 });
+    world.advance(30_000);
+    await notice.sync(memory, { memory: 0.02, disk: 0.03 });
+    const restarted = world.boot();
+    for (let look = 0; look < 12; look++) {
+      world.advance(30_000);
+      await restarted.sync(healthy, unread);
+    }
+    expect(world.resolved).toEqual([]);
   });
 });
 

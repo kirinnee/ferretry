@@ -107,7 +107,9 @@ describe('machine strain (what the hold stands on, and how full)', () => {
   test('nothing is strained while the machine is healthy', () => {
     const guard = new MachineLoadGuard();
     expect(guard.strain()).toEqual({});
-    guard.sample(0, 0, healthy, 0.5);
+    guard.sample(0, 0, healthy);
+    expect(guard.strain()).toEqual({ diskUnread: true });
+    guard.sample(1000, 0, healthy, 0.5);
     expect(guard.strain()).toEqual({});
   });
 
@@ -131,7 +133,7 @@ describe('machine strain (what the hold stands on, and how full)', () => {
   test('the daemon own memory is named by its size', () => {
     const guard = new MachineLoadGuard();
     guard.sample(0, 0, { ...healthy, daemonRssBytes: 5 * 1024 ** 3 });
-    expect(guard.strain()).toEqual({ daemonMemoryBytes: 5 * 1024 ** 3 });
+    expect(guard.strain()).toEqual({ daemonMemoryBytes: 5 * 1024 ** 3, diskUnread: true });
   });
 
   test('an unreadable pressure sample still names a known full disk and says nothing about memory', () => {
@@ -139,7 +141,24 @@ describe('machine strain (what the hold stands on, and how full)', () => {
     guard.sample(0, 0, undefined, 0.01);
     expect(guard.strain()).toEqual({ disk: 0.01 });
     guard.sample(1000, 0, undefined, undefined);
-    expect(guard.strain()).toEqual({});
+    expect(guard.strain()).toEqual({ diskUnread: true });
+  });
+
+  test('a missing, invalid or out-of-range disk reading is named unread, and ends nothing on its own', () => {
+    const guard = new MachineLoadGuard();
+    guard.sample(0, 0, healthy, 0.02);
+    expect(guard.strain()).toEqual({ disk: 0.02 });
+    for (const [at, bad] of [
+      [1000, undefined],
+      [2000, Number.NaN],
+      [3000, -0.1],
+      [4000, 1.5],
+    ] as const) {
+      guard.sample(at, 0, healthy, bad);
+      expect(guard.strain()).toEqual({ diskUnread: true });
+    }
+    guard.sample(5000, 0, { ...healthy, freeMemoryRatio: 0.03 }, undefined);
+    expect(guard.strain()).toEqual({ memory: 0.03, diskUnread: true });
   });
 
   test('a caller cannot change the shared strain through a returned snapshot', () => {

@@ -30,6 +30,8 @@ export interface MachineStrain {
   readonly memory?: number;
   /** The daemon's own resident memory, in bytes, while it is over its line. */
   readonly daemonMemoryBytes?: number;
+  /** This sample had no usable disk reading: no opinion about the disk (not "the disk is fine"), so a consumer must not end anything on it. */
+  readonly diskUnread?: true;
 }
 
 /** The event loop's read-only account of its lateness and sampled machine pressure. No write or restart lever. */

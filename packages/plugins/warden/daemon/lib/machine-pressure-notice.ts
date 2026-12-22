@@ -8,6 +8,8 @@ export const MACHINE_PRESSURE_END_AFTER_MS = 2 * 60_000;
 /** Holds the id of the episode in progress (as the one "listed member"), so a restart finds the same episode and the same item. */
 export const MACHINE_PRESSURE_INDEX = 'warden:machine-pressure';
 
+/** Kept beside the episode id: the episode named the disk, so an unreadable disk can never end it. */
+const DISK_MARK = 'disk';
 const GIB = 1024 ** 3;
 /** A reading must move this many points (or 0.5 GiB) before the item is re-worded: a wobble writes nothing. */
 const REWORD_POINTS = 2;
@@ -33,7 +35,7 @@ interface Reading {
 }
 
 const usedPoints = (free: number): number => Math.round((1 - free) * 100);
-const freePoints = (free: number): number => Math.round(free * 100);
+const freePoints = (free: number): number => 100 - usedPoints(free);
 
 function readingOf(hold: MachineHold, strain: MachineStrain): Reading {
   return {
@@ -61,18 +63,24 @@ function moved(before: Reading, now: Reading): boolean {
   );
 }
 
+/** One sentence naming exactly the pressures that are set: "The disk is nearly full and Ferretry is using a lot of memory". */
+function titleOf(parts: readonly string[]): string {
+  const joined = parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  return joined.charAt(0).toUpperCase() + joined.slice(1);
+}
+
 /** The owner's words, from what the guard itself holds right now: what is full, what Ferretry did, what a person can do. */
 function wordsOf(now: Reading): MachineRaise {
   const lines: string[] = [];
   const remedies: string[] = [];
   const titles: string[] = [];
   if (now.disk !== undefined) {
-    titles.push('The disk is nearly full');
+    titles.push('the disk is nearly full');
     lines.push(`Disk: ${usedPoints(now.disk)}% full (${freePoints(now.disk)}% free).`);
     remedies.push('Free disk space: delete old worktrees, caches and build output you do not need.');
   }
   if (now.memory !== undefined) {
-    titles.push('The machine is low on memory');
+    titles.push('the machine is low on memory');
     lines.push(`Memory: ${usedPoints(now.memory)}% in use (${freePoints(now.memory)}% free).`);
     remedies.push('Free memory: close programs, or stop ferrets you do not need.');
   }
@@ -81,10 +89,12 @@ function wordsOf(now: Reading): MachineRaise {
     lines.push(`Ferretry itself: ${now.daemon.toFixed(1)} GiB in use.`);
     remedies.push('Reduce what Ferretry holds: stop ferrets you do not need.');
   }
-  const did = now.holdStarts ? 'Ferretry is holding new ferret starts' : 'Ferretry has not held any ferret starts';
+  const did = now.holdStarts
+    ? 'Ferretry is holding automatic ferret starts (one you ask for yourself still goes through)'
+    : 'Ferretry has not held any automatic ferret starts';
   const shed = now.shedOptional ? " and has paused Warden's optional investigations" : '';
   return {
-    title: titles.length === 1 ? (titles[0] as string) : 'The machine is short on disk and memory',
+    title: titleOf(titles),
     subject: lines.join(' '),
     why: `${did}${shed}. Ferrets that are already running are left alone.`,
     howToResolve: `${remedies.join(' ')} This notice closes by itself when the pressure ends.`,
@@ -97,13 +107,16 @@ function wordsOf(now: Reading): MachineRaise {
  * {@link MACHINE_PRESSURE_START_AFTER_MS}, re-worded in place while it changes, closed once it has stayed gone for
  * {@link MACHINE_PRESSURE_END_AFTER_MS}. The key is the episode, remembered across a restart; an item the owner closed
  * is not raised again for that episode (a missed notice is acceptable, a duplicate is not). A missing reading proves
- * nothing either way. Looks run one at a time, and a failed write is retried at the next look.
+ * nothing either way (an unreadable disk neither ends an episode that named the disk nor restarts its hold time). Looks run one at a time, and a failed write is retried at the next look.
  */
 export class MachinePressureNotice {
   private tail: Promise<unknown> = Promise.resolve();
   private loaded = false;
   private episode: string | undefined;
+  /** The episode named the disk at some look (kept with the episode id, so a restart knows it too). */
+  private episodeDisk = false;
   private pendingSince: number | undefined;
+  private pendingDisk = false;
   private clearSince: number | undefined;
   private written: Reading | undefined;
 
@@ -118,11 +131,14 @@ export class MachinePressureNotice {
   private async look(hold: MachineHold | undefined, strain: MachineStrain | undefined): Promise<void> {
     if (hold === undefined || strain === undefined) return;
     if (!this.loaded) {
-      [this.episode] = [...(await this.ports.index.read(MACHINE_PRESSURE_INDEX))];
+      const members = await this.ports.index.read(MACHINE_PRESSURE_INDEX);
+      this.episode = [...members].find(member => member !== DISK_MARK);
+      this.episodeDisk = members.has(DISK_MARK);
       this.loaded = true;
     }
     if (hold.reason === 'unknown') {
       this.pendingSince = undefined;
+      this.pendingDisk = false;
       this.clearSince = undefined;
       return;
     }
@@ -130,20 +146,34 @@ export class MachinePressureNotice {
     const strained = strain.disk !== undefined || strain.memory !== undefined || strain.daemonMemoryBytes !== undefined;
     if (strained) {
       this.clearSince = undefined;
-      await this.strained(readingOf(hold, strain), now);
+      await this.strained(readingOf(hold, strain), strain.diskUnread === true, now);
+    } else if (strain.diskUnread === true && (this.episode === undefined ? this.pendingDisk : this.episodeDisk)) {
+      // The disk was part of this pressure and cannot be read now: that is no proof it ended, and it must not restart the hold time.
+      return;
     } else {
       this.pendingSince = undefined;
+      this.pendingDisk = false;
       await this.ended(now);
     }
   }
 
-  private async strained(reading: Reading, now: number): Promise<void> {
+  private async strained(seen: Reading, diskUnread: boolean, now: number): Promise<void> {
+    // An unread disk keeps what was last said about it, so the item neither drops the disk line nor is re-worded for it.
+    const reading =
+      diskUnread && seen.disk === undefined && this.written?.disk !== undefined
+        ? { ...seen, disk: this.written.disk }
+        : seen;
     if (this.episode === undefined) {
       this.pendingSince ??= now;
+      this.pendingDisk ||= seen.disk !== undefined;
       if (now - this.pendingSince < MACHINE_PRESSURE_START_AFTER_MS) return;
       const id = `p${Math.floor(this.pendingSince).toString(36)}`;
-      await this.ports.index.write(MACHINE_PRESSURE_INDEX, [id]);
+      await this.ports.index.write(MACHINE_PRESSURE_INDEX, this.pendingDisk ? [id, DISK_MARK] : [id]);
       this.episode = id;
+      this.episodeDisk = this.pendingDisk;
+    } else if (seen.disk !== undefined && !this.episodeDisk) {
+      await this.ports.index.write(MACHINE_PRESSURE_INDEX, [this.episode, DISK_MARK]);
+      this.episodeDisk = true;
     }
     if (this.written !== undefined && !moved(this.written, reading)) return;
     // The last step before the raise: the Warden is on, asked after every other wait.
@@ -159,6 +189,7 @@ export class MachinePressureNotice {
     await this.ports.notices.resolve(pressureRef(this.episode), 'The pressure on this machine has ended.');
     await this.ports.index.forget(MACHINE_PRESSURE_INDEX);
     this.episode = undefined;
+    this.episodeDisk = false;
     this.written = undefined;
     this.clearSince = undefined;
   }

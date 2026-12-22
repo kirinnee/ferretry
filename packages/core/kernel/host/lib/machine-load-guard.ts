@@ -28,6 +28,13 @@ export class MachineLoadGuard {
   sample(atMs: number, lagMs: number, pressure: MachinePressure | undefined, freeDiskFraction?: number): MachineHold {
     const disk = this.disk.sample(freeDiskFraction);
     const diskStrain = disk && freeDiskFraction !== undefined ? { disk: freeDiskFraction } : {};
+    // No usable disk reading is no opinion about the disk, never "the disk is fine".
+    const diskUnread =
+      freeDiskFraction === undefined ||
+      !Number.isFinite(freeDiskFraction) ||
+      freeDiskFraction < 0 ||
+      freeDiskFraction > 1;
+    const diskNote = diskUnread ? { diskUnread: true as const } : {};
     if (
       pressure === undefined ||
       [atMs, lagMs, pressure.loadPerCpu, pressure.daemonRssBytes].some(value => !Number.isFinite(value) || value < 0) ||
@@ -37,7 +44,7 @@ export class MachineLoadGuard {
     ) {
       this.slowSince = undefined;
       this.reading = undefined;
-      this.held = Object.freeze(diskStrain);
+      this.held = Object.freeze({ ...diskStrain, ...diskNote });
       this.current = Object.freeze({
         shedOptional: true,
         holdStarts: disk,
@@ -58,6 +65,7 @@ export class MachineLoadGuard {
     const load = pressure.loadPerCpu >= this.limits.maxLoadPerCpu;
     this.held = Object.freeze({
       ...diskStrain,
+      ...diskNote,
       ...(memory && pressure.freeMemoryRatio !== undefined ? { memory: pressure.freeMemoryRatio } : {}),
       ...(daemonMemory ? { daemonMemoryBytes: pressure.daemonRssBytes } : {}),
     });
