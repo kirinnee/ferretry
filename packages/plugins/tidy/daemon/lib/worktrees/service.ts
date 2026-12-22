@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { ApiError } from '@ferretry/kernel/contract';
-import type { FerretsApi, WorktreeRemovalDecision } from '@ferretry/core-ferrets/contract';
+import type { FerretsApi, TrashAuthorization, WorktreeRemovalDecision } from '@ferretry/core-ferrets/contract';
 import type { ProjectId, ProjectInfo, ProjectsApi } from '@ferretry/plugin-projects/contract';
 import { BranchPullResultSchema, type PullsApi } from '@ferretry/plugin-pulls/contract';
 import type {
@@ -12,8 +12,16 @@ import type {
 import { worktreeVerdict } from './verdict.ts';
 
 interface WorktreeNeeds {
-  readonly ferrets: Pick<FerretsApi, 'repoWorktrees' | 'checkWorktreeRemoval' | 'removeWorktree'>;
-  readonly projects: () => Pick<ProjectsApi, 'find'> | undefined;
+  readonly ferrets: Pick<
+    FerretsApi,
+    | 'repoWorktrees'
+    | 'checkWorktreeRemoval'
+    | 'removeWorktree'
+    | 'checkWorktreeTrash'
+    | 'trashWorktree'
+    | 'managedWorktrees'
+  >;
+  readonly projects: () => (Pick<ProjectsApi, 'find'> & Partial<Pick<ProjectsApi, 'list'>>) | undefined;
   readonly pulls: () => Pick<PullsApi, 'branchPulls'> | undefined;
 }
 
@@ -41,7 +49,7 @@ const repoRef = (remote: string | undefined) => {
 export class TidyWorktreesService {
   constructor(private readonly needs: WorktreeNeeds) {}
 
-  async list(projectId: ProjectId, cwd?: string, only?: string): Promise<TidyWorktrees> {
+  async list(projectId: ProjectId, cwd?: string, only?: string, automaticTrash = false): Promise<TidyWorktrees> {
     const projects = this.needs.projects();
     const listRepo = this.needs.ferrets.repoWorktrees;
     if (projects === undefined || listRepo === undefined)
@@ -53,7 +61,8 @@ export class TidyWorktreesService {
     let truncated = false;
     for (const repo of repositories(project)) {
       try {
-        const listing = await listRepo(repo.commonDirectory);
+        // A named checkout asks Core for that one row's live state, never the whole repository's.
+        const listing = await listRepo(repo.commonDirectory, only);
         truncated ||= listing.truncated;
         const selected = listing.worktrees.filter(row => only === undefined || row.path === only);
         const branches = [
@@ -75,13 +84,15 @@ export class TidyWorktreesService {
           const pull = matches.length === 1 ? BranchPullResultSchema.safeParse(matches[0]).data : undefined;
           let removal: WorktreeRemovalDecision | undefined;
           if (!worktree.main && !worktree.bare && !worktree.live.detached && worktree.tracked !== 'none')
-            removal = await this.needs.ferrets.checkWorktreeRemoval?.(worktree.path, cwd).catch(() => undefined);
+            removal = automaticTrash
+              ? await this.needs.ferrets.checkWorktreeTrash!(worktree.path).catch(() => undefined)
+              : await this.needs.ferrets.checkWorktreeRemoval?.(worktree.path, cwd).catch(() => undefined);
           rows.push({
             commonDirectory: listing.commonDirectory,
             repository: repo.path,
             worktree,
             ...(pull === undefined ? {} : { pull }),
-            verdict: worktreeVerdict(worktree, pull, removal),
+            verdict: worktreeVerdict(worktree, pull, removal, automaticTrash),
           });
         }
       } catch {
@@ -89,6 +100,53 @@ export class TidyWorktreesService {
       }
     }
     return { project: projectId, rows, unavailable, truncated };
+  }
+
+  /** Whether what a trash verdict reads is live (Projects and Pulls); Warden purges the existing trash only then. */
+  ready(): boolean {
+    return this.needs.projects() !== undefined && this.needs.pulls() !== undefined;
+  }
+
+  async trashMergedWorktree(
+    target: string,
+    authorization: TrashAuthorization,
+  ): Promise<{ readonly trashed: boolean; readonly reason: string }> {
+    const keep = (reason: string) => ({ trashed: false, reason });
+    const projects = this.needs.projects();
+    if (projects === undefined) return keep('Projects is unavailable');
+    try {
+      const [registry, known] = await Promise.all([this.needs.ferrets.managedWorktrees!(), projects.list!()]);
+      const owned = registry.filter(
+        row => row.path === target && row.removedAt === undefined && row.unresolved === undefined,
+      );
+      if (owned.length !== 1) return keep('The recorded worktree is missing or ambiguous');
+      const matches = known.filter(project =>
+        repositories(project).some(repo => repo.commonDirectory === owned[0]!.commonDirectory),
+      );
+      if (matches.length !== 1) return keep('The worktree does not belong to exactly one registered project');
+      const fresh = await this.list(matches[0]!.id, undefined, target, true);
+      if (fresh.truncated || fresh.unavailable.length > 0)
+        return keep('The complete repository evidence could not be read');
+      const rows = fresh.rows.filter(row => row.worktree.path === target);
+      const row = rows.length === 1 ? rows[0] : undefined;
+      const identity = row?.verdict.reviewedIdentity;
+      if (!row?.verdict.removable || identity === undefined)
+        return keep(row?.verdict.reason ?? 'The worktree is unavailable');
+      // The verdict above can take a while: ask again before handing the folder over (Core asks it again at its own steps).
+      if ((await authorization.confirm().catch(() => false)) !== true)
+        return keep('No longer authorized; the folder is kept');
+      await this.needs.ferrets.trashWorktree!(
+        {
+          path: target,
+          expectedHead: identity.head,
+          expectedIdentity: identity,
+        },
+        authorization,
+      );
+      return { trashed: true, reason: row.verdict.reason };
+    } catch {
+      return keep('Trash was refused; the folder and its record are kept');
+    }
   }
 
   async remove(

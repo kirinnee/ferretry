@@ -18,6 +18,7 @@
 
 import type { LadderAct, LadderProof } from './stuck-ladder.ts';
 import { notReadyReason } from './checks.ts';
+import { instantMs } from './time.ts';
 
 /** What the gate reads of a ferret: only what it decides on. */
 export interface GateFerret {
@@ -34,6 +35,7 @@ export interface GateFerret {
 /** What its pane is asking right now, as Ferrets recorded it. */
 export interface GatePrompt {
   readonly turnState?: 'working' | 'your-turn' | 'needs-input';
+  readonly turnStateAt?: string;
   readonly prompt?: string;
   readonly permissionRequest?: unknown;
   readonly dialog?: unknown;
@@ -90,14 +92,22 @@ export async function liveGate(
   const notReady = notReadyReason({ ...asked, compacting: physical && ports.compacting(sessionId) });
   if (notReady !== undefined) return notReady;
   // Escape needs the turn to be worked right now: a prompt that came back is a ferret that finished, not one that is stuck.
-  if ((act === 'interrupt' || act === 'nudge') && (ferret.state !== 'working' || asked.turnState !== 'working'))
+  const pickup = act === 'nudge' && episode?.pickup !== undefined;
+  if (pickup) {
+    if (
+      ferret.state !== 'idle' ||
+      asked.turnState !== 'your-turn' ||
+      instantMs(asked.turnStateAt) !== episode.pickup!.endedAt
+    )
+      return 'the pick-up ended turn could not be proved';
+  } else if ((act === 'interrupt' || act === 'nudge') && (ferret.state !== 'working' || asked.turnState !== 'working'))
     return 'it is not in the middle of a turn';
   // Courtesy nudges go through Mailbox, which waits for the person typing. Holds govern the physical recovery steps.
-  const held = act === 'nudge' ? undefined : await ports.ownerHold(sessionId);
+  const held = act === 'nudge' && !pickup ? undefined : await ports.ownerHold(sessionId);
   if (held !== undefined) return held;
   const fresh = await ports.fresh(sessionId);
   if (fresh !== undefined) return fresh;
-  const lastHold = act === 'nudge' ? undefined : await ports.ownerHold(sessionId);
+  const lastHold = act === 'nudge' && !pickup ? undefined : await ports.ownerHold(sessionId);
   if (lastHold !== undefined) return lastHold;
   if ((await ports.launch(sessionId)) !== launch) return 'it was launched again during the fresh look';
   return notReadyReason({ compacting: physical && ports.compacting(sessionId) });

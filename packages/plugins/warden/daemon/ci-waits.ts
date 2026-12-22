@@ -2,7 +2,7 @@ import { MAX_BOARD_PAGE, UNFILED_PROJECT_ID, type BoardApi } from '@ferretry/plu
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import { failsOnBase } from './lib/ci-waits.ts';
 import type { CiPull, CiWaitsPorts } from './lib/ci-waits-service.ts';
-import type { LeadStill } from './lib/lead-teller.ts';
+import type { LeadBaseStill } from './lib/lead-teller.ts';
 
 /** The most pages of cards one look reads; a board larger than that is judged on the part read (fewer pull requests, never a wrong one). */
 const MAX_PAGES = 4;
@@ -56,7 +56,7 @@ export async function openPulls(board: BoardApi | undefined): Promise<readonly C
  */
 export const stillFailingOnBase =
   (pulls: () => PullsApi | undefined) =>
-  async (still: LeadStill): Promise<boolean> => {
+  async (still: LeadBaseStill): Promise<boolean> => {
     const read = await pulls()?.ciRuns(still.project, still.repo, { branch: still.base });
     return read !== undefined && failsOnBase(read, still.check, still.sha);
   };

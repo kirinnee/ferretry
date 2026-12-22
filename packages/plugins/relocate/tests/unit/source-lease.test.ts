@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { RELOCATE_TRANSFER_IDLE_MS, RELOCATE_TRANSFER_MAX_MS } from '../../contract/index.ts';
 import { FERRET } from '../support/fake-ferrets.ts';
 import { world } from '../support/world.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 const refusal = async (work: () => unknown) => {
   try {

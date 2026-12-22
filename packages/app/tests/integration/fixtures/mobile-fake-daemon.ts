@@ -1738,6 +1738,7 @@ const WARDEN_CONFIG = {
     failover: true,
     stop: false,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
   jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 },

@@ -395,16 +395,37 @@ test('a thought that is neither readable nor sealed, malformed bookkeeping and w
     { type: 'reasoning', summary: [], content: [{ type: 'x' }], encrypted_content: 'invented-sealed' },
     { type: 'additional_tools', role: 'developer' },
     { type: 'configuration_update' },
+    { type: 'agent_message', author: '/root', recipient: '/root/helper' },
+    { type: 'agent_message', author: '/root', recipient: '/root/helper', content: [] },
+    { type: 'agent_message', author: '/root', recipient: '/root/helper', content: [{ type: 'input_text', text: ' ' }] },
     {
       type: 'agent_message',
       author: '/root',
       recipient: '/root/helper',
-      content: [{ type: 'input_text', text: 'invented' }],
+      content: [{ type: 'input_text', text: 'x' }, { type: 'hologram' }],
     },
   ]) {
     const result = item(payload);
     expect([result.events.length, result.issues.length]).toEqual([0, 1]);
   }
+});
+
+test('the words between Codex sub-agents are neither the person’s nor the agent’s, and say when they are sealed', () => {
+  const say = (...content: object[]) =>
+    item({ type: 'agent_message', id: 'am-1', author: '/root/helper', recipient: '/root', content });
+  const header = 'Message Type: NEW_TASK\nTask name: /root/helper\nSender: /root\nPayload:\n';
+  const open = say({ type: 'input_text', text: `${header}the check failed\n` });
+  const closed = say(
+    { type: 'input_text', text: header },
+    { type: 'encrypted_content', encrypted_content: 'invented-sealed' },
+  );
+  expect([open.issues, closed.issues]).toEqual([[], []]);
+  expect(open.events.map(event => [event.kind, event.role, event.kind === 'message' && event.text])).toEqual([
+    ['message', 'developer', `${header}the check failed`],
+  ]);
+  expect(closed.events.map(event => [event.kind, event.role, event.kind === 'message' && event.text])).toEqual([
+    ['message', 'developer', `${header}[encrypted by Codex]`],
+  ]);
 });
 
 describe('tool calls', () => {

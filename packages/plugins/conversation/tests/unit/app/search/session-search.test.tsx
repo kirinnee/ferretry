@@ -3,6 +3,7 @@
  * hands them in, honest file-index coverage, the scope/evidence pairing, and the combobox control.
  */
 
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { describe, expect, test } from 'bun:test';
 import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
 import {
@@ -37,15 +38,13 @@ const SCOPE: FerretSearchScope = { daemon: 'search-daemon', ferret: FERRET };
 const settle = async (): Promise<void> => {
   await runAsync(async () => {
     for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
   });
 };
 
 const pastAnnounceDebounce = async (): Promise<void> => {
-  await runAsync(
-    async () => await new Promise(resolve => setTimeout(resolve, SESSION_SEARCH_ANNOUNCE_DEBOUNCE_MS + 20)),
-  );
+  await runAsync(async () => await clock.wait(SESSION_SEARCH_ANNOUNCE_DEBOUNCE_MS + 20));
 };
 
 /* ---------- fixtures ------------------------------------------------------- */
@@ -143,6 +142,8 @@ function SearchProbe({ onSearch }: { readonly onSearch: (search: Search) => void
 }
 
 /* ---------- the model ------------------------------------------------------- */
+
+const clock = pageClock();
 
 describe('current-ferret search model', () => {
   test('matches a card locally on its id, its title, its summary and its lane', () => {

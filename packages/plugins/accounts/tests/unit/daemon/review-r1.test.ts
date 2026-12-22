@@ -193,6 +193,10 @@ it('S79 holds raw disk additions and changes of account defaults, and takes a re
   expect(w.port.file(configDef)?.sites).toBeUndefined();
   expect(w.port.fileState(configDef).state).toBe('held');
   w.confirm(true);
+  // A WHOLE text over a waiting change that still loosens is held whole, even with Gate's yes (docs/config-files.md rule 3).
+  expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: ORIGINAL\n')).kind).toBe('held');
+  // A text that no longer loosens drops the waiting change and takes effect; then the confirmed default can be written.
+  expect((await w.port.write(configDef, undefined, '{}\n')).kind).toBe('written');
   expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: ORIGINAL\n')).kind).toBe('written');
   w.confirm(false);
   w.fs.seed(w.path, 'sites:\n  example.com: CHANGED\n');
@@ -218,7 +222,11 @@ it('S79 holds unconfirmed writer edits in every scope and leaves the confirmed d
     expect(w.port.file(configDef) ?? {}).toEqual({});
   }
   w.confirm(true);
-  await w.port.write(configDef, undefined, 'sites:\n  example.com: REVIEW\n');
+  // The last edit above still waits: a whole text that loosens is held over it whatever the judge says, so the person
+  // first saves a text that loosens nothing (it drops the waiting edit), then the confirmed default.
+  expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: REVIEW\n')).kind).toBe('held');
+  expect((await w.port.write(configDef, undefined, '{}\n')).kind).toBe('written');
+  expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: REVIEW\n')).kind).toBe('written');
   w.confirm(false);
   expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: OTHER\n')).kind).toBe('held');
   expect(w.port.file(configDef)?.sites).toEqual({ 'example.com': 'REVIEW' });
@@ -416,7 +424,7 @@ it('S79 owner ruling 2026-12-17: the proof is asked whatever the unlock says, an
     expect(asked.status).toBe(403);
     const demand = asked.json<{ demand: { act: string; subject: string } }>().demand;
     expect(demand.act).toBe('approve-account-default');
-    expect(demand.subject).toMatch(/^ad_[0-9a-f]{24}$/u);
+    expect(demand.subject).toMatch(/^ad_[0-9a-f]{64}$/u);
     subject = demand.subject;
     // The proof for that default sets that default; another key is a different subject and asks again.
     expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('other.example') })).status).toBe(403);

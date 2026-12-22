@@ -7,7 +7,7 @@
 import type { SpawnOptions } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { SECRET_REFERENCE } from './install.ts';
-import { InstallNameSchema, runsCode, ToolNameSchema } from './package.ts';
+import { type ExpiryRule, InstallNameSchema, runsCode, ToolNameSchema } from './package.ts';
 
 export const MAX_RUN_ARGS = 64;
 export const MAX_RUN_ARG_LENGTH = 8 * 1024;
@@ -68,6 +68,14 @@ export interface ToolCommand {
   readonly timeoutMs?: number;
   /** A background run (the time-left check): the ferret that asked, if any, is not named in the daemon's log. */
   readonly quiet?: boolean;
+  /** A renewal read must still name the selected revision and its rule; argv must be that revision's time-left command. */
+  readonly renewal?: {
+    /** Absolute clock milliseconds: preparation and the child must fit before this renewal read ends. */
+    readonly deadlineMs?: number;
+    readonly packageRevision?: string;
+    readonly expiry: ExpiryRule;
+    readonly selfMaintaining: boolean;
+  };
   /** The ferret that asked, for the daemon's log line. Ignored when {@link quiet}. */
   readonly ferret?: string;
 }

@@ -17,6 +17,7 @@ import {
   simpleModeOf,
   switchedSimpleText,
 } from '../contract/plugin-switch.ts';
+import { terminalLine } from '../contract/terminal-line.ts';
 import { confirmHeld, readConfigFile, readConfigStatus, reasonOf, writeConfigFile } from './config-files/api.ts';
 import type { KernelClient } from './lib/client.ts';
 
@@ -95,7 +96,8 @@ export function SimpleSettingsView({
           data-simple-mode-held=""
         >
           <p className="m-0 min-w-0 flex-1 text-cell leading-base text-muted">
-            Waiting for you: {held.join('; ')}. It starts applying at the next daemon restart once you confirm.
+            Waiting for you: {held.map(terminalLine).join('; ')}. It starts applying at the next daemon restart once you
+            confirm.
           </p>
           <Button type="button" className="min-h-[44px]" disabled={busy} onClick={onConfirm}>
             Confirm
@@ -200,9 +202,10 @@ export function SimpleSettings({ client }: { readonly client: KernelClient }) {
         if (edit.kind === 'unreadable')
           setProblem('plugins.yaml cannot be read as it is; fix it in Settings › Files first.');
         else if (edit.kind === 'text') {
-          await writeConfigFile(client, PLUGINS_FILE, edit.text, file.etag);
-          // ON is in effect once written; OFF waits for the owner, and Confirm offers the restart.
-          if (next) setRestart(true);
+          const written = await writeConfigFile(client, PLUGINS_FILE, edit.text, file.etag);
+          // ON is in effect once written, unless a change that is already waiting holds this save too (then the held
+          // panel below says so, and no restart is offered); OFF waits for the owner, and Confirm offers the restart.
+          if (next && written.outcome !== 'pending') setRestart(true);
         }
         await load();
       } catch (cause) {

@@ -57,7 +57,7 @@
  *      Next cannot be pressed past an answer the page did not name.
  *  10. A PAGE WHOSE ACT IS THE ANSWER REGISTERS IT (onboarding O3): `act({ label, onClick, … })` makes the footer's primary the page's
  *      own act in place of Next (and holds Next, rule 9); its one optional `quiet` action sits beside it. The body then draws no
- *      primary of its own. Back and *Finish later* are never the page's: the shell draws them in the step bar. `act(null)` (or
+ *      primary of its own. Back is the step bar's and *Skip for now* the frame's; neither is ever the page's. `act(null)` (or
  *      leaving the page) gives the footer back to Next.
  *  11. A STEP THAT IS NEVER ASKED (`asked: false` in its manifest entry, onboarding O6a): the shell draws no page for it, counts it in
  *      neither the step bar nor its total, and answers it with its OWN default at the closing page. Its page is mounted where nobody
@@ -67,12 +67,17 @@
  *      no save has live defaults and is simply recorded. `skip()` / `notNeeded()` are honoured (the step is `found` / `skipped`);
  *      a save that is refused, or a page silent for {@link STEP_SILENCE_MS}, leaves the step for later with a Set up link, and a
  *      refusal stops every step not yet started (they are left for later without running). At most three run at once, the first
- *      alone, and `onboarding.permissions` always first. The page must not assume a person is looking: `busy()`, `act()`,
+ *      alone, and `onboarding.permissions` always first. The page must not assume a person is looking: `busy()`, `act()`, `say()`,
  *      `holdNext()`, `next()` and `back()` do nothing here. An OFFER step (`projects.github`) is never settled: the closing page
  *      offers it as a card, and nothing is written for the person.
+ *  12. A PAGE MAY SAY WHAT IT ASKS NOW: `say({ title, line, pose })` puts the question the page asks at this moment in the heading in place of the
+ *      manifest title ("Sign in to Codex"), with one line under it and how the ferret looks; `say(null)`, or leaving the page, gives the
+ *      manifest title back. It is optional and nothing depends on it: a page that never calls it keeps its manifest title and a sitting
+ *      ferret. The shell compares the words by their CONTENT, so a page may say the same words on every render without the frame
+ *      being drawn again.
  */
-import type { StepAct } from '@ferretry/kernel/contract';
-export type { StepAct, StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';
+import type { StepAct, StepWords } from '@ferretry/kernel/contract';
+export type { StepAct, StepHost, StepSegmentMemory, StepWords } from '@ferretry/kernel/contract';
 
 /** How long a page may stay silent before the loading cover offers to skip it. */
 export const STEP_SILENCE_MS = 10_000;
@@ -90,6 +95,7 @@ export type StepCall =
   | { readonly kind: 'commit' }
   | { readonly kind: 'holdNext'; readonly held: boolean }
   | { readonly kind: 'act'; readonly spec: StepAct | null }
+  | { readonly kind: 'say'; readonly words: StepWords | null }
   | { readonly kind: 'remember'; readonly patch: Readonly<Record<string, string | number | boolean | undefined>> }
   | { readonly kind: 'next' }
   | { readonly kind: 'back' };

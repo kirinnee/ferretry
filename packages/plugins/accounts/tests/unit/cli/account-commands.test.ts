@@ -29,6 +29,10 @@ function rig(fail?: Error) {
       'edit',
       'rename',
       'generate',
+      'changePassword',
+      'changeUrl',
+      'promotePending',
+      'discardPending',
       'remove',
       'merge',
       'apart',
@@ -145,6 +149,20 @@ describe('fy account verbs', () => {
     should(reached).eql([
       ['accounts.generate', 'GITHUB_WORK', { words: true, separator: '.', length: '5', yes: true }],
       ['accounts.generate', 'GITHUB_WORK', { maxlength: '12', rules: 'required: digit' }],
+    ]);
+  });
+
+  it('W4-1b should reach the change verbs with the account and their flags', async () => {
+    const { reached, verbs } = rig();
+    await run(verbs, 'account password change', ['GITHUB_WORK'], { ferret: 'lizzette', site: 'github.com', yes: true });
+    await run(verbs, 'account password change-url', ['GITHUB_WORK', 'https://github.com/x']);
+    await run(verbs, 'account password promote', ['GITHUB_WORK'], { yes: true });
+    await run(verbs, 'account password discard', ['GITHUB_WORK'], { yes: true });
+    should(reached).eql([
+      ['accounts.changePassword', 'GITHUB_WORK', { ferret: 'lizzette', site: 'github.com', yes: true }],
+      ['accounts.changeUrl', 'GITHUB_WORK', 'https://github.com/x'],
+      ['accounts.promotePending', 'GITHUB_WORK', { yes: true }],
+      ['accounts.discardPending', 'GITHUB_WORK', { yes: true }],
     ]);
   });
 

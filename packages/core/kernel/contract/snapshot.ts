@@ -76,8 +76,15 @@ export interface StepAct {
   /** Working: the primary keeps its place and shows the spinner (`busyLabel` while it works). */
   readonly busy?: boolean;
   readonly busyLabel?: string;
-  /** The one quiet action beside the primary ("Not now"); never *Finish later*, which lives in the step bar. */
+  /** The one quiet action beside the primary ("Not now"); never *Skip for now*, which is the frame's. */
   readonly quiet?: { readonly label: string; readonly onClick: () => void; readonly disabled?: boolean };
+}
+
+/** What a page puts in the frame's heading in place of its manifest title: the question it asks NOW, one line, and how the ferret looks. */
+export interface StepWords {
+  readonly title?: string;
+  readonly line?: string;
+  readonly pose?: 'sit' | 'wave' | 'think' | 'worried' | 'cheer';
 }
 
 export interface StepHost {
@@ -117,6 +124,11 @@ export interface StepHost {
    * the footer draws no Next. Optional so a host that has no footer need not implement it.
    */
   act?(spec: StepAct | null): void;
+  /**
+   * The words over the page while it asks this question ("Sign in to Codex"); `say(null)` gives the heading back to the manifest title.
+   * Optional so a host without a frame need not implement it.
+   */
+  say?(words: StepWords | null): void;
   /**
    * Registers what the footer's Next must SAVE before it moves on (null clears it). On Next the shell runs it under
    * busy('Saving…'): resolved → done() is recorded and the flow moves on; rejected with an Error → the page stays, the

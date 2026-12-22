@@ -133,6 +133,12 @@ export class LineageIndex {
     return this.archivedIds.size;
   }
 
+  /** The archived, not purged ferret ids, the one archived LAST first: a read of the in-memory set and one sort, never a row copy or a file. */
+  archivedIdsNewestFirst(): readonly FerretId[] {
+    const archivedAt = (id: FerretId): number => this.rows.get(id)?.archive?.archivedAtMs ?? 0;
+    return [...this.archivedIds].sort((a, b) => archivedAt(b) - archivedAt(a) || a.localeCompare(b));
+  }
+
   /** The archived, not purged ferrets with what they kept, oldest archived first (ties by id). In memory. */
   archivedRows(): readonly (LineageRow & { readonly archive: ArchiveInfo })[] {
     const rows: (LineageRow & { readonly archive: ArchiveInfo })[] = [];

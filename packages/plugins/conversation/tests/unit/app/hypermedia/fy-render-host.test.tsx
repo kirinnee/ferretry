@@ -3,6 +3,7 @@
  * (happy-dom) over the chat's own fences (`fyRenderFences`); nothing reads a network or a real home. What a unit
  * cannot prove (that a browser enforces the sandbox) is the integration tier's (`chat-rerender.visual.test.ts`).
  */
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { ensureDom, interact, mount, must, settleUntil } from '@ferretry/app/testing';
@@ -17,7 +18,7 @@ import { fixture, inShell } from './surface-fixture.tsx';
 /** A flush that lets real time pass (a streaming message is asked for at its stream interval, a timer). */
 const flushForAWhile = (callback: () => Promise<void>): Promise<void> =>
   interact(async () => {
-    await new Promise<void>(resolve => setTimeout(resolve, 20));
+    await clock.wait(20);
     await callback();
   });
 
@@ -97,6 +98,8 @@ const draw = async (text: string, withBoard = true) => {
 
 /** Everything that could run an author's bytes in the page itself. Our sandbox frames are the only iframes allowed. */
 const RUNNABLE = 'object, embed, script, canvas';
+
+const clock = pageClock();
 
 describe('every fy-render type reaches its own sink through the Durian path', () => {
   it('draws an svg as an <img>, with nothing runnable beside it', async () => {

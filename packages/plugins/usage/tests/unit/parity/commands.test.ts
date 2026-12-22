@@ -117,7 +117,13 @@ describe('fy login budget (was fy credential budget)', () => {
       'PUT /v1/config/file': { outcome: 'pending', pending: { changes: ['a limit goes up'] } },
     });
     await held.verb('login budget', ['work'], { 'daily-hard': '90' });
-    expect(held.out[0]).toContain('held for the owner');
+    // WHAT waits comes before any confirm command, and the command says it puts ALL of it into effect.
+    expect(held.out[0]).toContain('not in effect yet: a limit goes up');
+    expect(held.out[0]?.indexOf('a limit goes up')).toBeLessThan(held.out[0]?.indexOf('config confirm') ?? -1);
+    expect(held.out[0]).toContain('See what waits: `fy config confirm`');
+    expect(held.out[0]).not.toContain('config confirm usage.yaml');
+    // Somebody may have LOWERED it too: nothing here claims "the tighter version stays in effect".
+    expect(held.out[0]).not.toContain('tighter');
   });
 
   test('V-0211 a missing login id, a bad level and a bad zone are refused before the daemon is asked to write', async () => {

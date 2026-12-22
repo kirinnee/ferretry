@@ -10,6 +10,7 @@ export * from './analytics-pricing.ts';
 export * from './analytics-pricing-api.ts';
 export * from './analytics-query.ts';
 export * from './budget.ts';
+export * from './command-cost.ts';
 export * from './config.ts';
 export * from './context.ts';
 export * from './cost.ts';

@@ -1,6 +1,12 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ferretOf } from '@ferretry/core-gate/contract';
-import { type ApiResponse, errorResponse, jsonResponse, textResponse } from '@ferretry/kernel/contract';
+import {
+  type ApiResponse,
+  errorResponse,
+  jsonResponse,
+  type RouteHandler,
+  textResponse,
+} from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LoginId } from '@ferretry/plugin-logins/contract';
 import { type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
@@ -69,6 +75,12 @@ import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
+import { commandInsightsAnswer } from './routes/command-insights.ts';
+import { CommandCostFiller } from './lib/analytics/command-costs.ts';
+import { COMMAND_COST_RULES_VERSION } from './lib/context/command-cost.ts';
+import { commandCostJob, COMMAND_COSTS_JOB } from './jobs/command-costs.ts';
+import { foldCommandSource } from './lib/analytics/command-cost-source.ts';
+import { FillFoldStore } from './lib/analytics/fill-fold-store.ts';
 import { spentToday } from './lib/analytics/spent-today.ts';
 import { steadyUsageReadings } from './jobs/steady-reads.ts';
 
@@ -80,6 +92,8 @@ const BUDGET_TICK = milliseconds(60_000);
 const INGEST_BACKSTOP = milliseconds(15 * 60_000);
 /** How long after a turn ended its ferret's last records are settled enough to read once. */
 const INGEST_SETTLE_MS = 30_000;
+/** How long after a Context or Time page was read the commands' background reader keeps out of its way. */
+const PAGE_QUIET_MS = 5_000;
 
 const hostTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -159,6 +173,21 @@ export default implementDaemon(manifest, {
       candidates: {
         listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
         evidence: async ferret => await needs.ferrets.ingestEvidence?.(ferret as FerretId),
+        // The ferrets the archive took out of the live list (their rows stay: docs/session-archive.md). A Ferrets that names none
+        // has no archive; one that names `undefined` has not read it yet, and Insights then deletes nothing.
+        archived: () => (needs.ferrets.archivedFerrets === undefined ? [] : needs.ferrets.archivedFerrets()),
+        // Which of the ids Insights is about to forget have a folder that is really gone (purged, or never held here).
+        ...(needs.ferrets.foldersGone === undefined
+          ? {}
+          : {
+              gone: async (ferrets: readonly string[]) =>
+                await needs.ferrets.foldersGone?.(ferrets as readonly FerretId[]),
+            }),
+        // Read by id from the ferret's own documents (a read never brings it back); a purged ferret has none.
+        candidate: async ferret => {
+          const summary = await needs.ferrets.get(ferret as FerretId).catch(() => undefined);
+          return summary === undefined ? undefined : candidateFrom(summary);
+        },
       },
       folds: {
         foldFor: async (ferret, aliasGroups) =>
@@ -459,6 +488,8 @@ export default implementDaemon(manifest, {
       run: async () => {
         await ingestion.ingest();
         kernel.events.publish(InsightsChanged, {});
+        // What a session's commands cost is read once it is in the index: the sessions this pass wrote are due now.
+        kernel.jobs.kick(COMMAND_COSTS_JOB);
       },
     });
     ingestSoon = () => kernel.jobs.kick('usage-ingest');
@@ -470,6 +501,30 @@ export default implementDaemon(manifest, {
       rates: effectiveRates,
       packs: indexedPacks(opened.store),
     });
+
+    // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
+    let pagesReading = 0;
+    let pageReadAt = Number.NEGATIVE_INFINITY;
+    const watchingPages =
+      (handler: RouteHandler): RouteHandler =>
+      async call => {
+        pagesReading += 1;
+        try {
+          return await handler(call);
+        } finally {
+          pagesReading -= 1;
+          pageReadAt = nowMs();
+        }
+      };
+    const commandFiller = new CommandCostFiller({
+      store: opened.commands,
+      // A walk of old sessions reads past the shared fold cache: it must never push a page somebody is looking at out of it.
+      source: foldCommandSource(context.readsOver(new FillFoldStore()), effectiveRates, nowMs),
+      clock: { nowMs },
+      yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+      viewing: () => pagesReading > 0 || nowMs() - pageReadAt < PAGE_QUIET_MS,
+    });
+    commandCostJob(kernel, commandFiller, () => ingestion.idle);
 
     const time = buildTime({
       kernel,
@@ -485,8 +540,8 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        'GET /v1/ferrets/:ferretId/context': context.handler,
-        'GET /v1/ferrets/:ferretId/time': time,
+        'GET /v1/ferrets/:ferretId/context': watchingPages(context.handler),
+        'GET /v1/ferrets/:ferretId/time': watchingPages(time),
         'GET /v1/usage/cost': context.cost,
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
@@ -518,6 +573,17 @@ export default implementDaemon(manifest, {
             { index: () => ingestion.read() },
             call.request,
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
+            caller === undefined
+              ? undefined
+              : { mayRead: ferret => needs.ferrets.mayTouch(caller, ferret as FerretId) },
+          );
+        },
+        // The same sessions, days and reach as the overview above, and what each kind of command cost over them.
+        'GET /v1/usage/insights/commands': async call => {
+          const caller = ferretOf(call);
+          return commandInsightsAnswer(
+            { index: () => ingestion.read(), commands: opened.commands, rulesVersion: COMMAND_COST_RULES_VERSION },
+            call.request,
             caller === undefined
               ? undefined
               : { mayRead: ferret => needs.ferrets.mayTouch(caller, ferret as FerretId) },

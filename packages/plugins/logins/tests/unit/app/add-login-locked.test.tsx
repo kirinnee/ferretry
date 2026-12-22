@@ -15,7 +15,7 @@ const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true,
 
 const settle = async (): Promise<void> => {
   for (let elapsed = 0; elapsed < 300; elapsed += 10)
-    await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 describe('the add-login panel locked to one tool', () => {

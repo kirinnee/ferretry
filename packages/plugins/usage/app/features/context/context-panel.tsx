@@ -12,6 +12,7 @@ import { DataViewSwitch } from '@ferretry/app/ui';
 import type { UsageClient } from '../../shell.ts';
 import { agoText } from './format.ts';
 import { CompareTable } from './compare-table.tsx';
+import { CommandsView } from '../commands/commands-view.tsx';
 import { FixedLoadTable } from './fixed-load-table.tsx';
 import { GrowthChart } from './growth-chart.tsx';
 import { InsightList } from './insight-list.tsx';
@@ -167,6 +168,9 @@ export function ContextPanel({
               </Section>
               <Section title="Turns" hint="one row per turn, by start time">
                 <TurnsTable analysis={analysis} />
+              </Section>
+              <Section title="Commands" hint="what running things cost">
+                <CommandsView cost={analysis.commands} />
               </Section>
               <Section title="Tools" hint="result tokens added to the context">
                 <ToolsTable analysis={analysis} />

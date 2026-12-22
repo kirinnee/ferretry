@@ -194,6 +194,48 @@ describe('fy daemon simple', () => {
     should(pinned.restarts).eql([]);
   });
 
+  it('a change already waiting in plugins.yaml is never reported as in effect, and never restarts the daemon', async () => {
+    const PENDING = (text: string): DaemonReply => ({
+      status: 200,
+      body: { path: 'plugins.yaml', exists: true, text, etag: 'e1', state: 'pending' },
+    });
+    const STATUS: DaemonReply = {
+      status: 200,
+      body: {
+        directory: '/h/config',
+        files: [],
+        issues: [],
+        pending: [{ path: 'plugins.yaml', etag: 'e1', changes: ['turns every plugin back on'] }],
+      },
+    };
+    const bare = world(
+      { 'GET /v1/config/file': PENDING('simple: off\n'), 'GET /v1/config/status': STATUS },
+      { simpleRunning: true },
+    );
+    should(await runFy(['daemon', 'simple'], bare.world)).equal(0);
+    const bareSaid = bare.io.stdout();
+    should(bareSaid)
+      .containEql('waiting')
+      .and.containEql('turns every plugin back on')
+      .and.containEql('See what waits: fy config confirm')
+      .and.not.containEql('simple mode  off')
+      .and.not.containEql('config confirm plugins.yaml');
+    // WHAT waits is shown before the command that lists it.
+    should(bareSaid.indexOf('turns every plugin back on')).be.below(bareSaid.indexOf('config confirm'));
+    const again = world(
+      { 'GET /v1/config/file': PENDING('simple: off\n'), 'GET /v1/config/status': STATUS },
+      { simpleRunning: true },
+    );
+    should(await runFy(['daemon', 'simple', 'off'], again.world)).equal(1);
+    should(again.io.stdout())
+      .containEql('is not in effect')
+      .and.containEql('turns every plugin back on')
+      .and.containEql('See what waits: fy config confirm')
+      .and.not.containEql('already off');
+    should(again.restarts).eql([]);
+    should(puts(again.transport)).eql([]);
+  });
+
   it('turning it off is held for the owner: it says so, names the confirm command and does not restart', async () => {
     const {
       world: w,
@@ -201,9 +243,9 @@ describe('fy daemon simple', () => {
       transport,
       restarts,
     } = world({ 'GET /v1/config/file': FILE('simple: on\n'), 'PUT /v1/config/file': HELD }, { simpleRunning: true });
-    should(await runFy(['daemon', 'simple', 'off'], w)).equal(0);
+    should(await runFy(['daemon', 'simple', 'off'], w)).equal(1);
     should((puts(transport)[0] as { body: { text: string } }).body.text).containEql('simple: off');
-    should(io.stdout()).containEql('waits for your confirmation').and.containEql('config confirm plugins.yaml');
+    should(io.stdout()).containEql('needs your confirmation').and.containEql('See what waits: fy config confirm');
     should(restarts).eql([]);
   });
 

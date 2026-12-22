@@ -19,7 +19,7 @@ function register({
   WardenContext,
   'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'terminals' | 'ladderHeld' | 'boundedHold' | 'currentConfig'
 > & {
-  readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop'>;
+  readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop' | 'outage'>;
 }) {
   const stopCheck = new WardenStopCheck({
     allowed: async () => {
@@ -62,7 +62,11 @@ function register({
         if (checkingStops || stopped() || stopCheck.watching === 0) return;
         checkingStops = true;
         try {
-          await late.loop.exclusive(async () => await stopCheck.check());
+          // Asked INSIDE the serialized section, right before the follow-up: while the internet is down it is neither looked at nor spent.
+          await late.loop.exclusive(async () => {
+            if (stopped() || (await late.outage.offlineNow())) return;
+            await stopCheck.check();
+          });
         } catch (error) {
           kernel.log.warn('warden: a stop check failed', { error: String(error) });
         } finally {
