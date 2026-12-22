@@ -2648,6 +2648,7 @@ describe('Permissions through the real flow: time and the last answer', () => {
     const second = { mode: 'skip', etag: 1 };
     let reads = 0;
     let writes = 0;
+    let out = 0;
     const chaos = async (route: string, request: unknown): Promise<unknown> => {
       if (route === 'GET /v1/onboarding') return twoTools ? [CL, CX] : [CL];
       if (route === 'GET /v1/config/file') {
@@ -2663,7 +2664,10 @@ describe('Permissions through the real flow: time and the last answer', () => {
       const mine = writes;
       log.push(`write${mine}`);
       const body = (request as { body: { path: string; text: string } }).body;
+      out += 1;
+      if (out > 1) log.push('TWO-OUT');
       await new Promise(resolve => setTimeout(resolve, options.write?.(mine) ?? 0));
+      out -= 1;
       const target = body.path.includes('codex') ? second : file;
       target.mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
       target.etag += 1;
@@ -2740,7 +2744,7 @@ describe('Permissions through the real flow: time and the last answer', () => {
   });
 
   it('a write has no timer: one that takes 60 s keeps Saving, never says it did not answer, and ends done when it lands', async () => {
-    const { run, file, second } = await timed({ tools: 2, write: n => (n === 1 ? 60_000 : 0) });
+    const { run, file, second, log } = await timed({ tools: 2, write: n => (n === 1 ? 60_000 : 0) });
     await pick('auto');
     await next();
     await later(55_000);
@@ -2750,6 +2754,8 @@ describe('Permissions through the real flow: time and the last answer', () => {
     await later(6_000);
     expect(file.mode).toBe('auto');
     await later(500);
+    // the second tool is written only after the first write has ended: never two writes out at once
+    expect(log).not.toContain('TWO-OUT');
     expect(second.mode).toBe('auto');
     expect(states(run)).toEqual(['done']);
   });
