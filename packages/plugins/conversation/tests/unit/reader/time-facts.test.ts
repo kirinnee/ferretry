@@ -364,6 +364,21 @@ describe('what a Codex script’s result says about its commands', () => {
     expect(outcomeOf(cut, record({ exit_code: 0 }))).toEqual({ running: [], exitFailed: false, cut: true });
   });
 
+  test('a part that is no JSON but holds the harness’s own marks is a record read wrongly: the end is not recorded, nothing is read from it', () => {
+    // a script that prints a label before the record: the part is no JSON, yet "chunk_id" and "session_id" stand in it
+    const labelled = `status: ${record({ session_id: 5 })}`;
+    expect(outcomeOf(labelled)).toEqual({ running: [], exitFailed: false, cut: true });
+    expect(outcomeOf(`done ${record({ exit_code: 1 })}`)).toEqual({ running: [], exitFailed: false, cut: true });
+    expect(outcomeOf('wall_time_seconds": 3 and nothing else')).toBeUndefined();
+    expect(outcomeOf('"wall_time_seconds": 3 and nothing else')).toEqual({ running: [], exitFailed: false, cut: true });
+    // what is whole in another part is still read, and the end is still not claimed
+    expect(outcomeOf(labelled, record({ session_id: 6 }))).toEqual({
+      running: ['session:6'],
+      exitFailed: false,
+      cut: true,
+    });
+  });
+
   test('a result with no output parts, a plain header and a failed script are not read from JSON', () => {
     expect(scriptOutcome('not parts', 'Script completed\nWall time 1 seconds')).toBeUndefined();
     expect(scriptOutcome(undefined, undefined)).toBeUndefined();

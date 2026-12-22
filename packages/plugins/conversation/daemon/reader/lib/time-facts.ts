@@ -180,6 +180,9 @@ function collect(
   if ('value' in record) collect(record.value, depth + 1, into);
 }
 
+/** The keys the harness writes into a command's record: seen in a part that is no JSON they mean a record that was not read whole. */
+const HARNESS_MARKS = /"(?:chunk_id|wall_time_seconds)"\s*:/u;
+
 /** The parts of a result's output, one per `text()` the script called; after the header ("Script completed / Wall time / Output:"). */
 function outputParts(content: TranscriptJsonValue | undefined, text: string): string[] | undefined {
   const parts =
@@ -211,7 +214,12 @@ export function scriptOutcome(
   let whole = true;
   for (const part of parts) {
     const trimmed = part.trim();
-    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) continue;
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+      // Not JSON, yet the harness's own keys stand in it (a script printed a label before the record): a record we cannot read
+      // whole, so no end is claimed, and nothing is read out of its text.
+      if (HARNESS_MARKS.test(trimmed)) whole = false;
+      continue;
+    }
     try {
       collect(JSON.parse(trimmed) as TranscriptJsonValue, 0, into);
     } catch {
