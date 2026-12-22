@@ -219,6 +219,8 @@ describe('one destination-constrained agent per live SSH grant', () => {
       account: 'DEPLOY',
       server: 'ss_00000001',
       pid: 77,
+      exitConfirmed: false,
+      socketRemovalConfirmed: false,
     });
     exit.resolve(0);
     await w.agents.stopAll();

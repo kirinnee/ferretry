@@ -24,7 +24,12 @@ type GrantAgentEvent = Pick<SshGrantLease, 'ferret' | 'account' | 'server'> &
     | { readonly kind: 'started' }
     | { readonly kind: 'ended'; readonly reason: string; readonly signatures: number | 'unknown' }
     | { readonly kind: 'refused'; readonly reason: string }
-    | { readonly kind: 'unconfirmed'; readonly pid: number }
+    | {
+        readonly kind: 'unconfirmed';
+        readonly pid: number;
+        readonly exitConfirmed: boolean;
+        readonly socketRemovalConfirmed: boolean;
+      }
   );
 interface Deps {
   readonly spawn: Pick<SpawnPort, 'start'>;
@@ -57,6 +62,7 @@ interface Entry {
   signatures: number;
   markerKnown: boolean;
   exitConfirmed?: boolean;
+  socketRemovalConfirmed?: boolean;
   disconnected?: Promise<void>;
 }
 const unavailable = () => new Error('The SSH grant is no longer live. Ask the owner to approve SSH again.');
@@ -244,7 +250,11 @@ export class GrantAgents {
         };
         const cancelKill = graceful ? this.deps.clock.after(milliseconds(250), () => signal('SIGKILL')) : undefined;
         signal(graceful ? 'SIGTERM' : 'SIGKILL');
-        entry.disconnected = entry.folder?.disconnect?.() ?? Promise.resolve();
+        entry.disconnected = (async () => {
+          await entry.folder?.disconnect?.();
+          entry.socketRemovalConfirmed = true;
+          if (entry.exitConfirmed) this.#retiring.delete(entry);
+        })();
         void entry.disconnected.catch(() => undefined);
         try {
           await child.exited;
@@ -272,8 +282,9 @@ export class GrantAgents {
     this.#ending.add(ending);
     void ending.then(() => {
       this.#ending.delete(ending);
-      // A rejected exit stays available for the bounded reload's names-and-pid audit.
-      if (entry.child === undefined || entry.exitConfirmed) this.#retiring.delete(entry);
+      // Either unconfirmed cutoff stays available for the bounded reload's names-and-pid audit.
+      if (entry.child === undefined || (entry.exitConfirmed && entry.socketRemovalConfirmed))
+        this.#retiring.delete(entry);
     });
     return entry.ending;
   }
@@ -300,8 +311,21 @@ export class GrantAgents {
 
   auditUnconfirmed(account: string): void {
     for (const entry of new Set([...this.#entries.values(), ...this.#retiring])) {
-      if (entry.lease.account !== account || entry.child === undefined || entry.exitConfirmed) continue;
-      void this.deps.audit({ kind: 'unconfirmed', ...names(entry.lease), pid: entry.child.pid }).catch(() => undefined);
+      if (
+        entry.lease.account !== account ||
+        entry.child === undefined ||
+        (entry.exitConfirmed && entry.socketRemovalConfirmed)
+      )
+        continue;
+      void this.deps
+        .audit({
+          kind: 'unconfirmed',
+          ...names(entry.lease),
+          pid: entry.child.pid,
+          exitConfirmed: entry.exitConfirmed === true,
+          socketRemovalConfirmed: entry.socketRemovalConfirmed === true,
+        })
+        .catch(() => undefined);
     }
   }
   async stopAll(): Promise<void> {
