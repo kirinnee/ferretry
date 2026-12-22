@@ -1473,6 +1473,32 @@ describe('ProjectSettings: the home profile', () => {
       await mounted.unmount();
     });
 
+    it('F2) Never saved and in effect while the consent read FAILS, then a ferret’s Always only WAITS: what the file says is not in force, so "Saved" stays and Save stays off', async () => {
+      const { client, state } = daemon({
+        [CONSENT]: refusal(503, 'Git accounts is off'),
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          state.text = text;
+          state.exists = true;
+          return { path, etag: 'e2', outcome: 'applied' };
+        },
+      });
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => c.querySelector('[data-merging-error]') !== null, 'the read problem', interact);
+      await press(must(radio(c, 2), 'the never choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-saved="merging"]') !== null, 'the tick', interact);
+      // A ferret writes Always: it WAITS for the owner, Never is still what is in force, and the consent read still fails.
+      state.text = ALWAYS_FILE;
+      state.pending = true;
+      await interact(async () => emit(client, frame));
+      for (let turn = 0; turn < 12; turn += 1) await interact(async () => await Promise.resolve());
+      expect(byLabel(c, 'Save merging').disabled).toBe(true);
+      expect(c.querySelector('[data-saved="merging"]')).not.toBeNull();
+      await mounted.unmount();
+    });
+
     it('"Keep Ask me" saves by itself, ONE write', async () => {
       const puts: string[] = [];
       const { client, state } = daemon({

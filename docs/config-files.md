@@ -177,6 +177,7 @@ that is not there). Three rules, in order:
    - The judge is not asked, so a passkey proof is not spent on a save that is held anyway.
    - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
    - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
+   - **A confirm does not move the etag** (it changes no text). A save started in the same instant from the version in effect therefore lands as if the confirm had not happened. For a field save that sends only the field the person changed (agent control, Voice's pick, Merging's choice: a text built from the file the person read) nothing they did not choose goes back; Budgets sends a login's whole entry, so there the untouched fields can: see `docs/budgets.md`. Closing it needs the writer to compare what the edit began from in its own turn (a new option of `writeAsOwner`, not built).
    - A removal never puts a waiting edit into effect (the file goes back to its defaults).
    - A held REMOVAL is confirmed or discarded by an etag of its own, made of the text it would end and the sentences shown.
      So a yes to one removal never confirms a later one that ends more. The disk etag, for `ifMatch`, stays `absent`.

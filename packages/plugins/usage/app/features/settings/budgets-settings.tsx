@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type BudgetsView, BudgetsViewSchema, loginLimits } from '../../../contract/index.ts';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
 import { readConfigFile } from '../../lib/config-files-client.ts';
+import { newestReads } from '../../lib/newest-read.ts';
 import { readMachineTimeZone, readPublicFeed } from '../../lib/usage-file.ts';
 import { BudgetEditor } from './budget-editor.tsx';
 
@@ -41,6 +42,8 @@ export interface BudgetsSettingsProps {
 
 export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsSettingsProps) {
   const [state, setState] = useState<BudgetsState>({ status: 'loading' });
+  /** Only the NEWEST read counts, the first one included (a new machine starts it over a reload still running). */
+  const reads = useRef(newestReads<BudgetsState>(next => next.status !== 'failed'));
 
   const read = useCallback(async (): Promise<BudgetsState> => {
     try {
@@ -72,34 +75,23 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   useEffect(() => {
     let live = true;
     setState({ status: 'loading' });
-    newest.current += 1;
-    const mine = newest.current;
-    void read().then(next => {
-      if (live && mine === newest.current) setState(next);
+    void reads.current.run(read, next => {
+      if (live) setState(next);
     });
     return () => {
       live = false;
     };
   }, [connection.daemonId, read]);
 
-  // Only the NEWEST read counts (two frames close together start two), and a read made in the background that fails never empties the
-  // panel: the editors stay, with what was typed in them, until a read succeeds. Only the first read may show "could not load".
-  const newest = useRef(0);
-  /** `false` when THIS read failed (what is shown is then the older read): a caller that must not call it current says so. */
-  const newestRead = useRef<Promise<boolean>>(Promise.resolve(true));
-  const reload = useCallback((): Promise<boolean> => {
-    newest.current += 1;
-    const mine = newest.current;
-    const run = (async (): Promise<boolean> => {
-      const next = await read();
-      // A read the newer one overtook says what the NEWEST says: an old answer is never called current.
-      if (mine !== newest.current) return await newestRead.current;
-      setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
-      return next.status !== 'failed';
-    })();
-    newestRead.current = run;
-    return run;
-  }, [read]);
+  // A read made in the background that fails never empties the panel: the editors stay, with what was typed in them, until a read
+  // succeeds. Only the first read may show "could not load". `false` answers: THIS read failed (what is shown is then the older read).
+  const reload = useCallback(
+    (): Promise<boolean> =>
+      reads.current.run(read, next =>
+        setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next)),
+      ),
+    [read],
+  );
 
   return (
     <section

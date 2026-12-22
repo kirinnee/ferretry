@@ -639,6 +639,28 @@ describe('the Agents tab', () => {
     });
   });
 
+  it('B2) a FAILED "Keep it off" is seen: its switch is off in the draft and in effect, and the line still stays until a save starts or that switch is flipped', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: 'pending',
+        }),
+        [SAVE]: new Error('This machine did not answer.'),
+      },
+    });
+    await click(view.container, '[data-agent-control-keep-off="ferretrySettings"]');
+    expect(must(view.container.querySelector('[data-agent-control-not-saved]'), 'not saved').textContent).toBe(
+      'Ferretry settings was not saved: This machine did not answer.',
+    );
+    // The waiting ON is still there, and the button to try again.
+    expect(view.container.querySelector('[data-agent-control-waiting-value]')).not.toBeNull();
+    expect(view.container.querySelector('[data-agent-control-keep-off="ferretrySettings"]')).not.toBeNull();
+    // Flipping that switch is the person's next word: the line goes.
+    await flip(view.container, 'Ferretry settings');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+  });
+
   it('"Keep it off" keeps the other switches the person flipped but has not saved yet', async () => {
     const view = await open({
       routes: {
