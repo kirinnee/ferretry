@@ -47,7 +47,7 @@ export function usdColumnText(micros: number, places: Places): string {
 
 const placesOf = (micros: readonly number[]): Places => (micros.some(value => value > 0 && value < 10_000) ? 3 : 2);
 
-export const estimatedUsd = (micros: number): string => `~${usdText(micros)}`;
+const estimatedUsd = (micros: number): string => `~${usdText(micros)}`;
 
 const runsText = (runs: number): string => `${String(runs)} ${runs === 1 ? 'run' : 'runs'}`;
 
@@ -206,7 +206,7 @@ export function commandSentence(cost: CommandCost): string {
   return `${unbilled} ${GROUP_LABELS[longest.group]} took the longest: ${took} over ${runsText(longest.runs)}.`;
 }
 
-export interface CommandSlice {
+interface CommandSlice {
   readonly key: string;
   readonly label: string;
   readonly value: number;
