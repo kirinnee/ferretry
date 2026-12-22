@@ -7,6 +7,9 @@ import { linkDialer } from '../../agent/dial.ts';
 import { loadIdentity } from '../../agent/key-file.ts';
 import { stayConnected } from '../../agent/reconnect.ts';
 import {
+  ChannelReader,
+  type DaemonMessage,
+  DaemonMessageSchema,
   FrameLink,
   type HostFrame,
   HostFrameSchema,
@@ -92,6 +95,70 @@ describe('a worker whose processes lane faults', () => {
       expect(seen.heard[1]).toEqual([frame]);
       expect(seen.heard[0]).toEqual([]);
 
+      stop.abort();
+      await run;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * THE PHONES LANE IS SERVED BY THE DIALLER, AND ITS FAULT IS THE LINK'S FAULT: `linkDialer` hands the phones lane and the offers
+ * the hello made to `servePhones`, stops what it returned when the link ends, and a lane that closes while the link is up ends the
+ * link and a fresh dial serves again. Taking the `servePhones` line, or the lane-fault line, out of `agent/dial.ts` turns this red.
+ */
+describe('a worker whose phones lane faults', () => {
+  test('is handed the lane and the offers, and the link ends when the lane does; the old serve is stopped', async () => {
+    const machine = await workerMachine();
+    const root = mkdtempSync(join(tmpdir(), 'fyw-phones-fault-'));
+    const directory = join(root, 'worker');
+    try {
+      await registerWorker(machine, machine.service.mint('full', undefined, 'worker').code, directory);
+      const deviceId = loadIdentity(directory)?.deviceId ?? '';
+      const seen = { served: [] as { offers: readonly string[] }[], stopped: 0 };
+      const stop = new AbortController();
+      const dial = linkDialer({
+        directory,
+        discoverRelay: async () => ({ kind: 'available', relayUrl: RELAY_ORIGIN }),
+        openSocket: url => machine.bridge.openSocket(url) as unknown as SocketLike,
+        after: () => undefined,
+        timer: (delay, run) => {
+          const handle = setTimeout(run, delay);
+          return () => clearTimeout(handle);
+        },
+        name: 'build box',
+        offers: ['browser'],
+        now: Date.now,
+        servePhones: (lane, offers) => {
+          seen.served.push({ offers });
+          // What the real lane server does with a frame it cannot read: the lane is closed.
+          const reader = new ChannelReader<DaemonMessage>(DaemonMessageSchema);
+          lane.onData(run => {
+            if (!reader.feed(run).ok) lane.close();
+          });
+          return () => {
+            seen.stopped += 1;
+          };
+        },
+      });
+      const run = stayConnected({
+        signal: stop.signal,
+        dial,
+        sleep: async () => undefined,
+        random: () => 0,
+        say: () => undefined,
+      });
+      await until('the first link', () => seen.served.length === 1 && machine.registry.get(deviceId) !== undefined);
+      expect(seen.served[0]?.offers).toEqual(['browser']);
+
+      // The daemon's phones lane carries a frame the worker's reader refuses: the lane closes, so the link ends and is dialled again.
+      machine.registry
+        .get(deviceId)
+        ?.lane('phones')
+        .write(new Uint8Array([0, 0, 0, 1, 0x78]));
+      await until('a fresh link', () => seen.served.length === 2);
+      expect(seen.stopped).toBeGreaterThanOrEqual(1);
       stop.abort();
       await run;
     } finally {
