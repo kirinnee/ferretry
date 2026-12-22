@@ -715,7 +715,10 @@ describe('the sealed run folder', () => {
     expect(existsSync(r.channel.path)).toBe(false);
     expect(readFileSync(r.folder.anchored('docker-config/config.json'), 'utf8')).toBe(CONFIG);
     const file = statOf(String(r.channel.program));
-    expect([file.dev, file.ino]).toEqual([HELPER.identity?.device, HELPER.identity?.inode]);
+    expect([file.dev, file.ino]).toEqual([
+      (HELPER.identity as { device: bigint }).device,
+      (HELPER.identity as { inode: bigint }).inode,
+    ]);
     await r.channel.close();
     expect(() => readFileSync(r.folder.anchored('docker-config/config.json'))).toThrow();
   });
