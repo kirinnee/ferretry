@@ -16,7 +16,8 @@ import { foldEvents } from './turn-fold.ts';
 /** The one bounded, disposable in-memory cache shared by both consumers. */
 export interface FoldStore {
   read(ferret: string): Promise<FerretFold | undefined>;
-  write(ferret: string, fold: FerretFold): Promise<void | boolean>;
+  /** `folded`: a page was folded into the fold since its last write (omitted: assume so), so only then is it weighed whole again. */
+  write(ferret: string, fold: FerretFold, folded?: boolean): Promise<void | boolean>;
   remove?(ferret: string): void;
   pin?(ferret: string): () => void;
 }
@@ -258,7 +259,7 @@ export class FoldReads {
         fold.file = read.file;
         fold.checkpoint = read.checkpoint;
         fold.size = read.size;
-        await this.deps.store.write(ferret, fold);
+        await this.deps.store.write(ferret, fold, false);
       }
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (backoff && !restarted) return { ...paused(fold, stalledAt?.note), existingPause: true };
@@ -290,7 +291,8 @@ export class FoldReads {
           note: `${fold.accountingDoubt} Its financial figures are omitted.`,
         };
       // Re-account the memory cap after each page, before yielding with a growing fold.
-      if ((await this.deps.store.write(ferret, fold)) === false) return paused(fold, capacityNote);
+      if ((await this.deps.store.write(ferret, fold, read.events.length > 0)) === false)
+        return paused(fold, capacityNote);
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       const incompleteUsage = hasIncompleteUsage(fold);
       if (read.end >= read.size)
