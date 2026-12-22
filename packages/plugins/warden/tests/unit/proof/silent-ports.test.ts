@@ -348,7 +348,14 @@ describe('a scenario cannot end with the owner still to be told (round 4)', () =
     harness({ config: escalating, fleet: [triageable('s1')], guard: [{ answers: { finished_on_purpose: no(0.42) } }] });
 
   // The sweep-auto-move.test.ts budget scene: relocate drives the mover, which PROPOSES (a buzzing request).
-  const moving = (): WardenConfig => enabled({ autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true } });
+  const moving = (): WardenConfig =>
+    enabled({
+      autoMove: {
+        ...DEFAULT_WARDEN_CONFIG.autoMove,
+        when: ['rate_limited', 'budget_exceeded', 'login_ended'],
+        enabled: true,
+      },
+    });
   const running = (): WardenFleetSession => {
     const view = session({ id: 's1', status: 'rate_limited', state: { quota: { resetAt: Date.parse('2099-01-01') } } });
     return {

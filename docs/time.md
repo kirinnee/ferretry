@@ -79,8 +79,7 @@ already sends reach the screen: no command line, no path, no message text.
   a light outline with its number ("28", never half a word); a folded piece takes the colour of its longest kind and a dashed edge. A name is
   drawn once: no file name as a program under Edit or Read (the bar stops at the tool), and nothing is repeated under a parent that says it
   already (`sleep` under Sleep, "Waiting for CI" under Waiting for CI).
-- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline, the flame chart and the
-  Sankey all read it. They sit behind one button ("Filter, 2 left out"), closed at first. Idle and "nothing recorded" start left out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
+- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline, the flame chart read it. They sit behind one button ("Filter, 2 left out"), closed at first. Idle and "nothing recorded" start left out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
   whole width; a cut wide enough to matter (at least 1% of the time kept, the largest twelve) leaves a thin mark, and one line under the chart
   says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart, the other 300 too short to mark)").
 - **Thin neighbours** (under 3 px) are folded into one frame with a count, never dropped. A tap or Enter zooms (the zoom is the Time window, so the

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { PHONE_KINDS, type PhoneKind, keyAbility } from '@ferretry/plugin-remotes/contract';
 import {
   controlsFor,
   fittedRect,
@@ -10,10 +11,23 @@ import {
 import { TouchSlots } from '../../../app/lib/touch-slots.ts';
 
 describe('the controls row', () => {
-  it('is what each kind of phone has', () => {
+  it('is what each kind of phone has, each button greyed with a reason exactly when its driver cannot press it', () => {
     expect(controlsFor('android').map(control => control.label)).toEqual(['Back', 'Home', 'Recents', 'Rotate']);
-    expect(controlsFor('ios').map(control => control.label)).toEqual(['Home', 'Rotate', 'Shake']);
+    expect(controlsFor('ios').map(control => control.key)).toEqual(['home', 'side', 'rotate', 'shake']);
+    expect(controlsFor('ipados').map(control => control.key)).toEqual(['home', 'side', 'rotate', 'shake']);
     expect(controlsFor('watchos').map(control => control.key)).toEqual(['crown', 'side']);
+    const greyed = (kind: PhoneKind) =>
+      controlsFor(kind)
+        .filter(control => control.reason !== undefined)
+        .map(control => control.key);
+    expect(greyed('android')).toEqual(['rotate']);
+    expect(greyed('ios')).toEqual(['rotate', 'shake']);
+    expect(greyed('watchos')).toEqual(['crown', 'side']);
+    for (const kind of PHONE_KINDS)
+      for (const control of controlsFor(kind)) {
+        expect(control.reason === undefined).toBe(keyAbility(kind, control.key).can);
+        if (control.reason !== undefined) expect(control.reason).toMatch(/^[A-Z].*[.]$/);
+      }
   });
 });
 

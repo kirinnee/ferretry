@@ -1,7 +1,13 @@
 /** U16: Actions offers a move to an available target, or source-only recovery when none is available. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { FC, ReactNode } from 'react';
-import { type DaemonReach, ScreenHrefProvider, type ScreenHrefOf } from '@ferretry/app';
+import { act, type FC, type ReactNode } from 'react';
+import {
+  type DaemonReach,
+  ScreenHrefProvider,
+  type ScreenHrefOf,
+  UnsavedChangesGuard,
+  useReportUnsaved,
+} from '@ferretry/app';
 import {
   deviceViewHarness,
   ensureDom,
@@ -11,6 +17,7 @@ import {
   must,
   noteClientDaemon,
   pressKey,
+  RouterProvider,
   settleUntil,
 } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
@@ -94,6 +101,54 @@ describe('a ferret that moved away', () => {
     const open = offers.filter(([id]) => id === 'open-moved').at(-1)?.[1];
     expect(open?.label).toBe(`Open on ${BETA}-box`);
     expect(open?.kind).toBe('run');
+  });
+  it('"Open on <machine>" goes through the router, asks before leaving unsaved words, and Stay keeps them', async () => {
+    function Dirty() {
+      useReportUnsaved(true);
+      return <p>typed words</p>;
+    }
+    const harness = deviceViewHarness({ plugin: 'relocate', fragments: [] });
+    noteClientDaemon(client, 'alpha');
+    harness.setRows([
+      { ...fakeReachRow({ daemon: 'alpha', client, machine: 'alpha-box' }) },
+      { ...fakeReachRow({ daemon: BETA, client, machine: `${BETA}-box` }) },
+    ]);
+    const offers: (readonly [string, ActionsRowOffer | null])[] = [];
+    const Panel = createMoveMachineRowPanel(client, movedStore()) as unknown as FC<Record<string, unknown>>;
+    window.history.pushState({}, '', '/');
+    await interact(async () => {
+      mounted = await mount(
+        <harness.Harness place="daemon">
+          <RouterProvider>
+            <UnsavedChangesGuard>
+              <Dirty />
+              <ScreenHrefProvider href={hrefs}>
+                <Panel
+                  ferret="f1"
+                  name="Marin"
+                  canControl
+                  offer={(id: string, row: ActionsRowOffer | null) => offers.push([id, row])}
+                />
+              </ScreenHrefProvider>
+            </UnsavedChangesGuard>
+          </RouterProvider>
+        </harness.Harness>,
+      );
+    });
+    const open = offers.filter(([id]) => id === 'open-moved').at(-1)?.[1];
+    if (open?.kind !== 'run') throw new Error('no run row');
+    const press = async (word: string) =>
+      act(async () => {
+        [...document.body.querySelectorAll<HTMLElement>('button')].find(b => b.textContent === word)?.click();
+      });
+    await act(async () => open.run());
+    expect(document.body.textContent).toContain('Leave without saving?');
+    expect(window.location.pathname, 'nothing left yet').toBe('/');
+    await press('Stay');
+    expect(window.location.pathname).toBe('/');
+    await act(async () => open.run());
+    await press('Leave');
+    expect(window.location.pathname).toBe('/d/' + BETA + '/chat/g9');
   });
   it('draws the mark in a fleet row as text only: a link on a clipped line would be a focusable nobody can see', async () => {
     noteClientDaemon(client, 'alpha');
