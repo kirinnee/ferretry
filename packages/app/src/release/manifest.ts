@@ -70,9 +70,15 @@ const DEFERRED_RELEASE_FILE = /^assets\/asr[A-Za-z0-9._-]*\.wasm$/u;
 /** MediaPipe's audio runtime (~22 MB), the Google transcriber's: only an install of that engine fetches it. */
 const DEFERRED_MEDIAPIPE_RUNTIME = /^assets\/audio_wasm_module_internal-[A-Za-z0-9_-]+\.wasm$/u;
 
+/**
+ * The landing page's pictures, fonts and css (about 2 MB): a page for people who do not have the app yet. An installed copy
+ * sends a paired device past it, so it does not download them.
+ */
+const DEFERRED_LANDING_FILE = /^landing\//u;
+
 /** Whether the keeper leaves this listed file to be fetched, verified, when something asks for it. */
 export const isDeferredReleaseFile = (path: string): boolean =>
-  DEFERRED_RELEASE_FILE.test(path) || DEFERRED_MEDIAPIPE_RUNTIME.test(path);
+  DEFERRED_RELEASE_FILE.test(path) || DEFERRED_MEDIAPIPE_RUNTIME.test(path) || DEFERRED_LANDING_FILE.test(path);
 
 const SEGMENT = '[A-Za-z0-9_-][A-Za-z0-9._-]*';
 /** A relative site path: no leading slash, no `.`/`..` segment, nothing a URL would re-interpret. */

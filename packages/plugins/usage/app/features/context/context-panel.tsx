@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
+import { DataViewSwitch } from '@ferretry/app/ui';
 import type { UsageClient } from '../../shell.ts';
 import { agoText } from './format.ts';
 import { CompareTable } from './compare-table.tsx';
@@ -65,9 +66,12 @@ function Header({
         ~ = estimated · the rest measured ·{' '}
         {busy ? 'reading…' : `computed ${agoText(now - Date.parse(analysis.computedAt))}`}
       </span>
-      <button type="button" className="ctx-btn" onClick={onReload} disabled={busy}>
-        Recompute
-      </button>
+      <span className="ctx-view">
+        <DataViewSwitch />
+        <button type="button" className="ctx-btn" onClick={onReload} disabled={busy}>
+          Recompute
+        </button>
+      </span>
     </div>
   );
 }

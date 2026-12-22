@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { BoardDependency, Task } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { drawTopic, waitsOf } from '../../../daemon/lib/work/topic-tree.ts';
+import { withSpecDecision } from '../../../daemon/lib/work/spec-rules.ts';
 import { MACHINE, NOW } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
@@ -16,6 +17,21 @@ const dep = (id: string, until = 'shipped', over: Partial<BoardDependency> = {})
 });
 
 describe('a topic drawn from its tasks', () => {
+  test('projects a real spec decision as approval, retaining genuine decisions and other waits', () => {
+    const task = withSpecDecision(make('F1', { topic: TOPIC, stage: 'spec' }), 1, NOW);
+    expect(task.worldBlocks?.[0]?.kind).toBe('decision');
+    expect(draw([task]).tasks[0]!.waits).toEqual([
+      { kind: 'approval', note: 'the owner’s yes to spec version 1 (spec:F1:v1)' },
+    ]);
+    const other = make(
+      'F2',
+      {},
+      {
+        worldBlocks: [{ kind: 'access', on: null, freedBy: 'spec-approval', since: NOW, note: 'credentials' }],
+      },
+    );
+    expect(waitsOf(other, new BoardIndex([other], MACHINE))).toEqual([{ kind: 'access', note: 'credentials' }]);
+  });
   test('lists the top tasks, the children under each, the lanes and the counts', () => {
     const drawn = draw([
       make('F2', { topic: TOPIC, stage: 'work' }, { assignee: 'helper' }),

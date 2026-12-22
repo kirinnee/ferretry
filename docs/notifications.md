@@ -435,7 +435,7 @@ Every push names a page, and the worker opens a page even when one does not:
 `packages/app/tests/integration/notification-open.test.ts` proves each case in Chromium, through the
 built worker.
 
-Every notification carries the Ferretry mark: `icons/icon-192.png` as its icon, and `icons/badge-96.png`
+Every notification carries the Ferretry mark: `icons/icon-any-192.png` as its icon, and `icons/badge-96.png`
 as its badge. The badge is the mono logomark on transparent, because Android paints a badge from its
 alpha alone. iOS has no badge and ignores it. The manifest also names the badge as its `monochrome`
 icon, and its home-screen icons are maskable (the art carries its own safe zone).

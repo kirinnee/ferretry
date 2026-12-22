@@ -300,3 +300,44 @@ describe('an answer that is too big', () => {
     });
   });
 });
+
+describe('the status of an api.github.com answer is reported when its headers arrive', () => {
+  test('before the body is read, so a body that breaks still leaves the status said once', async () => {
+    reset(
+      () =>
+        new Response(
+          new ReadableStream({
+            start: controller => {
+              controller.enqueue(new TextEncoder().encode('{"message":'));
+              setTimeout(() => controller.error(new Error('reset')), 20);
+            },
+          }),
+          { status: 401 },
+        ),
+    );
+    const said: number[] = [];
+    await expect(
+      http.request({
+        method: 'GET',
+        url: 'https://api.github.com/user',
+        bearer: 'ghu_FAKE',
+        onApiStatus: status => said.push(status),
+      }),
+    ).rejects.toBeDefined();
+    expect(said).toEqual([401]);
+  });
+
+  test('once for an ordinary answer, and not at all when the request never reached GitHub', async () => {
+    reset(() => new Response('{}', { status: 200 }));
+    const said: number[] = [];
+    await http.request({ method: 'GET', url: 'https://api.github.com/user', onApiStatus: s => said.push(s) });
+    expect(said).toEqual([200]);
+    const down = new FetchGithubHttp({
+      request: async () => {
+        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+      },
+    });
+    await refusal(down.request({ method: 'GET', url: 'https://api.github.com/user', onApiStatus: s => said.push(s) }));
+    expect(said).toEqual([200]);
+  });
+});

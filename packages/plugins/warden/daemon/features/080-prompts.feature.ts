@@ -10,7 +10,7 @@ import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
 import { ferretScreenState } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
-import { DIALOG_CLEAR_REF, WardenDialogClear } from '../lib/dialog-clear.ts';
+import { DIALOG_CLEAR_REF, type DialogClearPorts, WardenDialogClear } from '../lib/dialog-clear.ts';
 import { DIALOG_WATCH_REF, WardenDialogWatch } from '../lib/dialog-watch.ts';
 import { DialogLearnRefused } from '../lib/dialog-learn.ts';
 import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } from '../lib/command-prompt.ts';
@@ -70,7 +70,15 @@ function register({
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
+  // One row per screen Warden leaves on its own: the same Activity line for the rule clear and the trust-folder keys.
+  const dismissed: DialogClearPorts['acted'] = (sessionId, action, outcome, detail) => {
+    acted(sessionId, action, outcome);
+    void late.service
+      .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+      .catch(error => kernel.log.info('fleet.warden_dialog_dismiss_unlisted', { reason: String(error).slice(0, 200) }));
+  };
   const dialogClear = new WardenDialogClear({
+    acted: dismissed,
     rules: dialogRules.rules,
     builtIn: dialogRules.isBuiltIn,
     screenState: screenStateOf,
@@ -82,6 +90,7 @@ function register({
   });
   const pane = ferretClearPane(ferrets);
   const mechanical = new MechanicalPrompts({
+    acted: dismissed,
     frame: pane.frame,
     key: pane.key,
     read: async id => await pane.words?.(id),
