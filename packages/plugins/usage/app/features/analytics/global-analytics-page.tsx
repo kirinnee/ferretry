@@ -15,6 +15,8 @@
 
 import { type ComponentType, useEffect, useMemo, useState } from 'react';
 
+import { DataViewSwitch } from '@ferretry/app/ui';
+
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import {
   browserClock,
@@ -121,6 +123,7 @@ export function GlobalAnalyticsPage({
         <h2 className="m-0 text-title font-semibold leading-tight text-fg">Insights</h2>
         <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-sm">
           <InsightsTimeZonePicker choice={zoneChoice} onChoose={chooseZone} />
+          <DataViewSwitch />
           <div className="w-48">
             <Segmented<InsightsView>
               label="Insights page"

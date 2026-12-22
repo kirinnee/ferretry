@@ -102,10 +102,10 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
       },
       // The tab's × is the page list's ✕: one ask, only when a ferret opened or drives the page. A declined ask or a
       // refused close returns false, so the tab and the page both stay.
-      close: async id => {
+      close: async (id, options) => {
         const candidate = [...livePages, ...pages.ended].find(item => item.id === id);
         if (candidate === undefined) return;
-        return await close.requestClose(candidate);
+        return await close.requestClose(candidate, options?.asked === true);
       },
     },
     status !== null,

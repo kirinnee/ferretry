@@ -1,4 +1,5 @@
 import {
+  type AccountKind,
   type LoginObserved,
   placeKeys,
   SIGN_IN_RULE_HISTORY_MAX,
@@ -69,7 +70,9 @@ export const ruleSurfaceOf = (signIn: Pick<SignInSummary, 'place'>): SignInRuleS
  */
 export function ineligibleBecause(
   signIn: Pick<SignInSummary, 'place' | 'method' | 'via' | 'observed'>,
+  accountKind?: AccountKind,
 ): Exclude<SignInRuleIneligible, 'no-passkey'> | undefined {
+  if (accountKind === 'ssh-key') return 'not-password';
   if (!signInRuleKeysFit(ruleSurfaceOf(signIn), placeKeys(signIn.place))) return 'tool-not-covered';
   if (signIn.via !== undefined || signIn.method.via !== undefined) return 'via-provider';
   if (signIn.method.kind !== 'password') return 'not-password';

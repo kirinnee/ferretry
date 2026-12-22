@@ -71,6 +71,7 @@ function register({
     | 'inboxFix'
     | 'loop'
     | 'outage'
+    | 'mcpOutdated'
   >;
 }) {
   /** The board as the Warden reads it (the sweep and the done check): off, no port. */
@@ -185,7 +186,8 @@ function register({
   const port: Partial<WardenApi> = {
     status: async scope => {
       const due = late.loop.nextDueAtMs();
-      const view = await service.status(due === undefined ? undefined : isoFromMs(due), scope);
+      const status = await service.status(due === undefined ? undefined : isoFromMs(due), scope);
+      const view = scope === undefined ? { ...status, mcpOutdated: [...(await late.mcpOutdated())] } : status;
       // The owner's view says whether Warden's own sweep is healthy; a ferret's view is built field by field and never carries it.
       const { armed, state, since, sentence } = await late.selfWatch.read();
       return armed

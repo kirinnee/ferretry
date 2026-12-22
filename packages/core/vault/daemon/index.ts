@@ -55,6 +55,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { createOnlyFor } from './lib/secrets/create-only.ts';
 import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
 import { admitUse, hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
@@ -727,37 +728,28 @@ export default implementDaemon(manifest, {
         // does not hold yet, recorded as this plugin's write; a held name answers `exists` and nothing is touched.
         ...(needer.permissions.createSecrets === true && putNew !== undefined
           ? {
-              putNew: async (name: SecretName, value: string) => {
-                const secret = String(name);
-                // A stored key is never a name: refused before anything is created or recorded as this plugin's mint.
-                if (!isPlainName(secret)) throw new UndeclaredSecretError(needer, secret, 'write');
-                const written = await directory.putNewIdentified(secret as SecretName, value);
-                if (written.kind === 'exists') {
-                  await auditCreate(needer.id, secret, 'refused');
-                  return 'exists' as const;
-                }
-                await mints.record(needer.id, secret as SecretName, written.write);
-                changed();
-                await auditCreate(needer.id, secret, 'succeeded');
-                return 'stored' as const;
-              },
-              // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
-              // and grants no read of the name, which stays outside the plugin's minted names.
-              takeBackNew: async (name: SecretName) => {
-                if ((await openOwnMint(needer.id, name)) === undefined) return false;
-                const removed = await full.remove(name);
-                await mints.forget(name).catch(() => undefined);
-                if (removed) {
-                  changed();
-                  await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
-                }
-                return removed;
-              },
-              // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
-              filedSame: async (name: SecretName, value: string) => {
-                const opened = await openOwnMint(needer.id, name);
-                return opened !== undefined && sameText(opened.value, value);
-              },
+              ...createOnlyFor(needer, { directory, mints, changed, auditCreate }),
+              ...(needer.permissions.createSecretPrefixes === undefined
+                ? {
+                    // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
+                    // and grants no read of the name, which stays outside the plugin's minted names.
+                    takeBackNew: async (name: SecretName) => {
+                      if ((await openOwnMint(needer.id, name)) === undefined) return false;
+                      const removed = await full.remove(name);
+                      await mints.forget(name).catch(() => undefined);
+                      if (removed) {
+                        changed();
+                        await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
+                      }
+                      return removed;
+                    },
+                    // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
+                    filedSame: async (name: SecretName, value: string) => {
+                      const opened = await openOwnMint(needer.id, name);
+                      return opened !== undefined && sameText(opened.value, value);
+                    },
+                  }
+                : {}),
             }
           : {}),
         remove: async name => {

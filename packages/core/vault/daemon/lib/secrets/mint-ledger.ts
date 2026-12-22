@@ -18,8 +18,17 @@ export interface MintStore {
 export class MintLedger {
   constructor(private readonly store: MintStore) {}
 
-  async record(by: string, name: SecretName, write: string): Promise<void> {
-    await this.store.update(current => ({ ...current, entries: { ...current.entries, [name]: { by, write } } }));
+  async record(by: string, name: SecretName, write: string, receipt?: string): Promise<void> {
+    await this.store.update(current => ({
+      ...current,
+      entries: { ...current.entries, [name]: { by, write, ...(receipt === undefined ? {} : { receipt }) } },
+    }));
+  }
+
+  /** A filing receipt acknowledges only this caller's exact current write. No submitted value is compared. */
+  async filedBy(by: string, name: SecretName, write: string, receipt: string): Promise<boolean> {
+    const entry = (await this.store.read())?.entries[name];
+    return entry !== undefined && entry.by === by && entry.write === write && entry.receipt === receipt;
   }
 
   async forget(name: SecretName): Promise<void> {
