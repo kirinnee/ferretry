@@ -25,6 +25,7 @@ import {
   percentOf,
   type Rect,
   searchFrames,
+  kindTone,
   toneOf,
   topFrames,
   viewOf,
@@ -81,8 +82,14 @@ export function findRevealed(tree: FlameTree, key: string): Frame | undefined {
   return fits.sort((a, b) => b.depth - a.depth)[0];
 }
 
-const labelFor = (frame: Frame, px: number, failed: boolean): string => {
+export const labelFor = (frame: Frame, px: number, failed: boolean): string => {
   const room = Math.floor((px - 8) / GLYPH_PX);
+  // a turn that is too narrow for its name says only its number ("28", never "Tu…")
+  const turn = frame.kind === undefined ? /^Turn (\d+)$/.exec(frame.name) : null;
+  if (turn !== null && `${failed ? '✕ ' : ''}${frame.name}`.length > room) {
+    const digits = turn[1] as string;
+    return digits.length <= Math.floor((px - 4) / GLYPH_PX) ? digits : '';
+  }
   if (room < 3) return '';
   const full = `${failed ? '✕ ' : ''}${frame.name}`;
   return full.length <= room ? full : `${full.slice(0, Math.max(1, room - 1))}…`;
@@ -250,20 +257,20 @@ export function FlameChart(props: FlameChartProps) {
           ))}
         </nav>
         <label className="fy-fl-search">
-          <span className="fy-fl-sr">Search frames</span>
+          <span className="fy-fl-sr">Search</span>
           <input
             onChange={event => setQuery(event.currentTarget.value)}
-            placeholder="Search frames"
+            placeholder="Search"
             type="search"
             value={query}
           />
         </label>
       </div>
       {query.trim() === '' ? null : (
-        <p aria-live="polite" className="tm-cap" data-flame-found="">
+        <p className="tm-cap" data-flame-found="">
           {found.ids.size === 0
-            ? 'No frame matches.'
-            : `${String(found.ids.size)} ${found.ids.size === 1 ? 'frame matches' : 'frames match'} · ${String(percentOf(found.ms, tree.total))}% of ${scope}`}
+            ? 'Nothing matches.'
+            : `${String(found.ids.size)} ${found.ids.size === 1 ? 'bar matches' : 'bars match'} · ${String(percentOf(found.ms, tree.total))}% of ${scope}`}
         </p>
       )}
       <p className="fy-fl-axis" data-flame-axis="">
@@ -272,6 +279,9 @@ export function FlameChart(props: FlameChartProps) {
           {formatAxis === undefined ? '' : `: ${formatAxis(view.lo)}`}
         </span>
         {formatAxis === undefined ? null : <span>{formatAxis(view.hi)}</span>}
+      </p>
+      <p className="tm-mut" data-flame-levels="">
+        {down ? 'Left to right' : 'Top to bottom'}: {tree.levels.join(', ')}.
       </p>
       <div className="fy-fl-box">
         <svg
@@ -298,7 +308,8 @@ export function FlameChart(props: FlameChartProps) {
               (dimKind !== null && frame.kind !== undefined && frame.kind !== dimKind) ||
               (found.ids.size > 0 && !found.ids.has(frame.id));
             const lit = found.ids.has(frame.id);
-            const tone = folded ? 'var(--fg-soft)' : toneOf(frame);
+            const tone = folded ? kindTone(rect.folded?.kind) : toneOf(frame);
+            const turn = !folded && frame.kind === undefined;
             const label = folded
               ? along >= 24
                 ? `+${String(rect.folded?.ids.length ?? 0)}`
@@ -317,6 +328,7 @@ export function FlameChart(props: FlameChartProps) {
                 data-failed={failed ? '' : undefined}
                 data-folded={folded ? '' : undefined}
                 data-frame={rect.id}
+                data-turn={turn ? '' : undefined}
                 data-lit={lit ? '' : undefined}
                 data-revealed={revealed === frame.id ? '' : undefined}
                 key={`${rect.id}${folded ? '+' : ''}`}
@@ -335,9 +347,9 @@ export function FlameChart(props: FlameChartProps) {
                   className="fy-fl-rect"
                   height={place.h}
                   rx={3}
-                  style={{
-                    fill: `color-mix(in srgb, ${tone} ${index % 2 === 0 ? 55 : 42}%, var(--bg))`,
-                  }}
+                  style={
+                    turn ? undefined : { fill: `color-mix(in srgb, ${tone} ${index % 2 === 0 ? 55 : 42}%, var(--bg))` }
+                  }
                   width={place.w}
                 />
                 {frame.waiting && !folded ? (
@@ -364,8 +376,8 @@ export function FlameChart(props: FlameChartProps) {
           ))}
         </svg>
       </div>
-      <p aria-live="polite" className="fy-fl-readout" data-flame-readout="">
-        {readout ?? 'Tap a frame to zoom in. Search or use the arrow keys to walk the frames.'}
+      <p className="fy-fl-readout" data-flame-readout="">
+        {readout ?? 'Tap a bar to zoom in. Search, or use the arrow keys to walk the bars.'}
       </p>
       {tree.leftOutMs > 0 ? (
         <p className="tm-cap" data-flame-left-out="">

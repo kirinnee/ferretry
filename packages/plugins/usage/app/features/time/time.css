@@ -688,3 +688,75 @@
     min-height: 44px;
   }
 }
+
+/* A turn is no kind of work, so it has no colour: a light outline, and the bars under it carry the colours. A folded piece takes the colour of its longest kind. */
+.fy-fl-frame[data-turn] .fy-fl-rect {
+  fill: transparent;
+  stroke: var(--border-strong);
+}
+.fy-fl-frame[data-folded] .fy-fl-rect {
+  stroke: var(--fg-soft);
+}
+.fy-fl-filter-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  min-height: 44px;
+}
+
+/* The Sankey as a list: an indented tree, one bar per row (the bar is the row's share of all the time drawn). */
+.fy-sk-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--gap-sm);
+}
+.fy-sk-tree li {
+  display: grid;
+  gap: 2px;
+  padding-left: calc(var(--depth, 0) * 14px);
+  min-width: 0;
+}
+.fy-sk-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  min-width: 0;
+  text-align: left;
+}
+.fy-sk-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-sk-figures {
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+.fy-sk-track {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.fy-sk-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--c) 70%, var(--bg));
+}
+.fy-sk-fill[data-waiting] {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--bg) 55%, transparent) 3px 6px
+  );
+}
+.fy-sk-tree li[data-depth='0'] .fy-sk-name {
+  font-weight: 600;
+}

@@ -5,7 +5,7 @@
  */
 import { Fold } from '@ferretry/app/ui';
 import { useMemo, useState } from 'react';
-import { buildSankey, type SankeyInput } from './sankey-model.ts';
+import { buildSankey, buildSankeyTree, type SankeyInput } from './sankey-model.ts';
 import { SankeyView, type SankeyLook } from './sankey-view.tsx';
 import type { Filters } from './flame-model.ts';
 
@@ -54,7 +54,10 @@ function Body({
 }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [look, setLook] = useState<SankeyLook | undefined>(undefined);
+  const [openParents, setOpenParents] = useState<ReadonlySet<string>>(new Set());
   const graph = useMemo(() => buildSankey(inputs, left, open), [inputs, left, open]);
+  const rows = useMemo(() => buildSankeyTree(inputs, left, openParents), [inputs, left, openParents]);
+  const openParent = (parent: string): void => setOpenParents(previous => new Set(previous).add(parent));
   const toggle = (column: number): void =>
     setOpen(previous => {
       const next = new Set(previous);
@@ -62,5 +65,15 @@ function Body({
       else next.add(column);
       return next;
     });
-  return <SankeyView graph={graph} look={look} onLook={setLook} onOpen={toggle} open={open} scope={scope} />;
+  return (
+    <SankeyView
+      graph={graph}
+      look={look}
+      onLook={setLook}
+      onOpen={toggle}
+      onOpenParent={openParent}
+      rows={rows}
+      scope={scope}
+    />
+  );
 }

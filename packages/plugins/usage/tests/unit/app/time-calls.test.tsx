@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import {
   callCells,
@@ -16,7 +16,13 @@ import type { CallRow } from '../../../contract/index.ts';
 import { pageClock } from './support/page-clock.ts';
 import { RUNS, timeCalls } from './support/time-calls.ts';
 
+import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const clock = pageClock();
+// Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
+beforeEach(() => {
+  timeHow.write('order');
+  packHow.write('lanes');
+});
 const pause = (ms: number) => clock.wait(ms);
 const choose = async (container: HTMLElement, word: string) =>
   interact(() =>

@@ -3,6 +3,7 @@
  * unticked. A tick says how long that kind took, so what is left out can be weighed before it is left out. The same state drives
  * both pictures, so a kind left out of one is left out of the other.
  */
+import { useId, useState } from 'react';
 import { formatDuration } from './format.ts';
 import { commandWord, KIND_TONE, KIND_WORD } from './time-model.ts';
 import { FILTER_KINDS, isLeftOut, type Filters, withCommand, withKind } from './flame-model.ts';
@@ -23,10 +24,57 @@ export function FlameFilters({
   readonly commands: readonly string[];
   readonly commandMs: ReadonlyMap<string, number>;
 }) {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  const out = left.kinds.size + left.commands.size;
   // A kind with no time is not offered: there is nothing to leave out of it.
   const kinds = FILTER_KINDS.filter(kind => (kindMs.get(kind) ?? 0) > 0);
   return (
-    <fieldset className="fy-fl-filters" data-flame-filters="">
+    <div className="fy-fl-filter" data-flame-filter="">
+      <button
+        aria-controls={open ? panel : undefined}
+        aria-expanded={open}
+        className="tm-btn fy-fl-filter-button"
+        data-flame-filter-button=""
+        onClick={() => setOpen(!open)}
+        type="button"
+      >
+        {out === 0 ? 'Filter' : `Filter, ${String(out)} left out`}
+      </button>
+      {open ? (
+        <Ticks
+          commandMs={commandMs}
+          commands={commands}
+          id={panel}
+          kindMs={kindMs}
+          kinds={kinds}
+          left={left}
+          onChange={onChange}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function Ticks({
+  id,
+  left,
+  onChange,
+  kinds,
+  kindMs,
+  commands,
+  commandMs,
+}: {
+  readonly id: string;
+  readonly left: Filters;
+  readonly onChange: (next: Filters) => void;
+  readonly kinds: readonly TimeKind[];
+  readonly kindMs: ReadonlyMap<TimeKind, number>;
+  readonly commands: readonly string[];
+  readonly commandMs: ReadonlyMap<string, number>;
+}) {
+  return (
+    <fieldset id={id} className="fy-fl-filters" data-flame-filters="">
       <legend>Show these kinds of time</legend>
       <ul>
         {kinds.map(kind => (

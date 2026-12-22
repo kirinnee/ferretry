@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, pressKey } from '@ferretry/app/testing';
-import { startFilters, withKind } from '../../../app/features/time/flame-model.ts';
-import { buildSankey, type SankeyInput } from '../../../app/features/time/sankey-model.ts';
+import { type Filters, startFilters, withKind } from '../../../app/features/time/flame-model.ts';
+import { buildSankey, buildSankeyTree, type SankeyInput } from '../../../app/features/time/sankey-model.ts';
 import { nodeReadout, SankeyView, type SankeyLook } from '../../../app/features/time/sankey-view.tsx';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { fakeClient } from './support/client.ts';
@@ -9,7 +9,14 @@ import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { breakdownOfSpans, richPack, richSpans } from './support/time-rich.ts';
 
+import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const clock = pageClock();
+// Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
+beforeEach(() => {
+  timeHow.write('order');
+  packHow.write('lanes');
+});
+
 const rows = breakdownOfSpans(richSpans().main);
 const inputs: readonly SankeyInput[] = [{ ferret: undefined, name: 'This ferret', rows }];
 const graphOf = (left = startFilters(), open: ReadonlySet<number> = new Set()) => buildSankey(inputs, left, open);
@@ -25,20 +32,31 @@ afterEach(() => {
   Element.prototype.getBoundingClientRect = realRect;
 });
 
-const render = async (props: { look?: SankeyLook | undefined; graph?: ReturnType<typeof graphOf> } = {}) => {
+const render = async (
+  props: {
+    look?: SankeyLook | undefined;
+    from?: readonly SankeyInput[];
+    left?: Filters;
+    openParents?: ReadonlySet<string>;
+  } = {},
+) => {
   const looks: SankeyLook[] = [];
   const opened: number[] = [];
+  const parents: string[] = [];
+  const from = props.from ?? inputs;
+  const left = props.left ?? startFilters();
   const view = await mount(
     <SankeyView
-      graph={props.graph ?? graphOf()}
+      graph={buildSankey(from, left)}
       look={props.look}
       onLook={look => looks.push(look)}
       onOpen={column => opened.push(column)}
-      open={new Set()}
+      onOpenParent={parent => parents.push(parent)}
+      rows={buildSankeyTree(from, left, props.openParents)}
       scope="Covers the whole time."
     />,
   );
-  return { view, looks, opened };
+  return { view, looks, opened, parents };
 };
 
 describe('the sankey view', () => {
@@ -67,28 +85,32 @@ describe('the sankey view', () => {
     await view.unmount();
   });
 
-  it('reads the same facts as a list, under the diagram', async () => {
+  it('reads the same facts as an indented list with a bar a row, under the diagram', async () => {
     const { view } = await render();
     const details = view.container.querySelector('details.fy-fl-table') as HTMLDetailsElement;
     await interact(() => {
       details.open = true;
       details.dispatchEvent(new Event('toggle'));
     });
-    const graph = graphOf();
-    const items = view.container.querySelectorAll('[data-sankey-list] li');
-    expect(items.length).toBe(graph.columns.flat().length);
-    expect(view.container.querySelector('[data-sankey-list]')?.textContent).toContain('This ferret');
+    const rows = buildSankeyTree(inputs, startFilters());
+    const items = [...view.container.querySelectorAll('[data-sankey-list] li')];
+    expect(items.length).toBe(rows.length);
+    expect(items.map(item => item.getAttribute('data-depth'))).toEqual(rows.map(row => String(row.depth)));
+    expect(items[0]?.textContent).toContain('This ferret');
+    expect(view.container.querySelectorAll('[data-sankey-list] .fy-sk-fill').length).toBe(rows.length);
+    // a file name under a tool is not a program, and a name its parent already says is drawn once
+    expect(rows.some(row => row.name.endsWith('.ts'))).toBe(false);
     await view.unmount();
   });
 
   it('says so when everything is left out', async () => {
-    const none = buildSankey(inputs, { kinds: new Set(rows.map(row => row.kind)), commands: new Set() });
-    const { view } = await render({ graph: none });
+    const none = { kinds: new Set(rows.map(row => row.kind)), commands: new Set<string>() };
+    const { view } = await render({ left: none });
     expect(view.container.querySelector('[data-sankey-empty]')?.textContent).toContain('everything is left out');
     await view.unmount();
   });
 
-  it('opens a column of "N more" on a tap or Enter', async () => {
+  it('opens a column of "N more" on a tap or Enter, in the diagram and in the list', async () => {
     const crowded: SankeyInput[] = [
       {
         ferret: undefined,
@@ -102,8 +124,7 @@ describe('the sankey view', () => {
         })),
       },
     ];
-    const graph = buildSankey(crowded, withKind(startFilters(), 'idle', true));
-    const { view, opened } = await render({ graph });
+    const { view, opened, parents } = await render({ from: crowded });
     const more = view.container.querySelector('[data-node="more:2"]') as Element;
     expect(more.getAttribute('aria-label')).toContain('9 more');
     await interact(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
@@ -116,78 +137,35 @@ describe('the sankey view', () => {
     await interact(() => plain.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     await interact(() => pressKey(plain, 'Enter'));
     expect(opened.length).toBe(3);
+    const details = view.container.querySelector('details.fy-fl-table') as HTMLDetailsElement;
+    await interact(() => {
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    await interact(() => (view.container.querySelector('[data-sankey-list] button') as HTMLElement).click());
+    expect(parents).toEqual(['/f:self/k:command']);
     await view.unmount();
   });
 
-  it('runs top to bottom on a phone, with a list to choose', async () => {
+  it('runs top to bottom on a phone, the list first and the diagram one tap away', async () => {
     widthOf(390);
-    const { view, looks } = await render();
-    expect(view.container.querySelector('[data-sankey-order]')?.textContent).toBe(
-      'Top to bottom: Ferrets, then Kind of work, then Command or tool, then Program.',
-    );
-    expect(view.container.querySelector('.fy-sk-cols')).toBeNull();
-    const buttons = [...view.container.querySelectorAll('.fy-fl-modes button')] as HTMLElement[];
-    expect(buttons.map(button => button.textContent)).toEqual(['Diagram', 'List']);
-    expect(view.container.querySelector('[data-sankey-list]')).toBeNull();
+    const first = await render();
+    expect(first.view.container.querySelector('[data-sankey-list]')).not.toBeNull();
+    expect(first.view.container.querySelector('svg')).toBeNull();
+    const buttons = [...first.view.container.querySelectorAll('.fy-fl-modes button')] as HTMLElement[];
+    expect(buttons.map(button => button.textContent)).toEqual(['List', 'Diagram']);
     await interact(() => buttons[1]?.click());
     await interact(() => buttons[0]?.click());
-    expect(looks).toEqual(['list', 'diagram']);
-    await view.unmount();
+    expect(first.looks).toEqual(['diagram', 'list']);
+    await first.view.unmount();
 
-    const list = await render({ look: 'list' });
-    const items = list.view.container.querySelectorAll('[data-sankey-list] li');
-    expect(items.length).toBe(graphOf().columns.flat().length);
-    expect(list.view.container.querySelector('svg')).toBeNull();
-    await list.view.unmount();
-  });
-
-  it('opens a column from the list, and goes back to the largest', async () => {
-    widthOf(390);
-    const crowded: SankeyInput[] = [
-      {
-        ferret: undefined,
-        name: 'This ferret',
-        rows: Array.from({ length: 20 }, (_, n) => ({
-          kind: 'command' as const,
-          waiting: n === 0,
-          tool: `tool${String(n).padStart(2, '0')}`,
-          ms: 100 + n,
-          count: 1,
-        })),
-      },
-    ];
-    const folded = buildSankey(crowded, startFilters());
-    const opened: number[] = [];
-    const view = await mount(
-      <SankeyView
-        graph={folded}
-        look="list"
-        onLook={() => {}}
-        onOpen={column => opened.push(column)}
-        open={new Set()}
-        scope="x"
-      />,
+    const diagram = await render({ look: 'diagram' });
+    expect(diagram.view.container.querySelector('[data-sankey-order]')?.textContent).toBe(
+      'Top to bottom: Ferrets, then Kind of work, then Command or tool, then Program.',
     );
-    await interact(() => (view.container.querySelector('[data-sankey-list] button') as HTMLElement).click());
-    expect(opened).toEqual([2]);
-    await view.unmount();
-    const open = buildSankey(crowded, startFilters(), new Set([2]));
-    const back = await mount(
-      <SankeyView
-        graph={open}
-        look="list"
-        onLook={() => {}}
-        onOpen={column => opened.push(column)}
-        open={new Set([2])}
-        scope="x"
-      />,
-    );
-    const button = [...back.container.querySelectorAll('[data-sankey-list] button')].find(each =>
-      each.textContent?.startsWith('Show the largest'),
-    ) as HTMLElement;
-    await interact(() => button.click());
-    expect(opened).toEqual([2, 2]);
-    await back.unmount();
+    expect(diagram.view.container.querySelector('.fy-sk-cols')).toBeNull();
+    expect(diagram.view.container.querySelector('svg')).not.toBeNull();
+    await diagram.view.unmount();
   });
 
   it('says a pack is ferret time, longer than the clock', () => {
@@ -231,6 +209,7 @@ describe('the Time page with the Sankey', () => {
     expect(view.container.querySelectorAll('[data-node]').length).toBeGreaterThan(3);
     // the filters are the page's own: ticking a kind off takes it out of the flows too
     const before = view.container.querySelectorAll('[data-node]').length;
+    await interact(() => (view.container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
     await interact(() => (view.container.querySelector('[data-flame-kind="you"]') as HTMLInputElement).click());
     expect(view.container.querySelectorAll('[data-node]').length).toBeLessThan(before);
     await interact(() => (fold.querySelector('[data-fold-toggle]') as HTMLElement).click());

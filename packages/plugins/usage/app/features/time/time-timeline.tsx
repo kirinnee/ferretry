@@ -24,8 +24,8 @@ export const covers = (read: TimeAnalysis | undefined, window: TimelineWindow): 
   read !== undefined && read.window.from <= window.from + 1 && read.window.to >= window.to - 1;
 
 const MODES = [
-  { value: 'order', label: 'In order' },
   { value: 'added', label: 'Added up' },
+  { value: 'order', label: 'In order' },
 ] as const;
 
 /** Time by kind from a set of rows or totals, for the filter's figures. */

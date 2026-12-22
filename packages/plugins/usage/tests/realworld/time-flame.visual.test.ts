@@ -49,51 +49,28 @@ describe('Time flame chart', () => {
           const fits = () =>
             page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           expect(await fits()).toBe(0);
-          if (process.env.FY_TIME_DEBUG === '1')
-            console.log(
-              'DEBUG',
-              width,
-              look.name,
-              JSON.stringify(
-                await page.evaluate(() => {
-                  const box = (selector: string) => {
-                    const element = document.querySelector(selector);
-                    const rect = element?.getBoundingClientRect();
-                    return rect === undefined
-                      ? null
-                      : [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)];
-                  };
-                  return {
-                    page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
-                    flame: box('[data-flame]'),
-                    svg: box('[data-flame] svg'),
-                    filters: box('[data-flame-filters]'),
-                    bar: box('.fy-fl-bar'),
-                    frames: document.querySelectorAll('[data-frame]').length,
-                    html: document.querySelector('[data-flame]')?.outerHTML.slice(0, 400),
-                  };
-                }),
-              ),
-            );
+          // Added up is the first view
+          await page.waitForSelector('[data-flame-whole]');
+          await tall(run, page, `${String(width)}-${look.name}-added`);
+          // the filter is one button, closed at first
+          expect(await page.locator('[data-flame-filters]').count()).toBe(0);
+          await page.locator('[data-flame-filter-button]').click();
+          await settled(page);
+          await tall(run, page, `${String(width)}-${look.name}-added-filter`);
+          await page.locator('[data-flame-filter-button]').click();
+          // in order: one tap away
+          await page.locator('[data-segment="order"]').click();
+          await settled(page);
+          expect(await fits()).toBe(0);
           await tall(run, page, `${String(width)}-${look.name}-order`);
           // idle starts left out: the thin mark is there
           expect(await page.locator('.fy-fl-cut').count()).toBeGreaterThan(0);
-          // a filter: leave out waiting for CI
-          await page.locator('[data-flame-kind="ci"]').click();
-          await settled(page);
-          await tall(run, page, `${String(width)}-${look.name}-no-ci`);
-          // a tap zooms to the frame, and the crumbs say where we are
+          // a tap zooms to the bar, and the crumbs say where we are
           await page.locator('[data-frame]').nth(3).click();
           await settled(page);
           expect(await page.locator('[data-flame-crumbs] button').count()).toBeGreaterThan(1);
           await tall(run, page, `${String(width)}-${look.name}-zoom`);
           await page.locator('[data-flame-crumbs] button').first().click();
-          // the exact sum
-          await page.locator('[data-segment="added"]').click();
-          await page.waitForSelector('[data-flame-whole]');
-          await settled(page);
-          expect(await fits()).toBe(0);
-          await tall(run, page, `${String(width)}-${look.name}-added`);
           // the Sankey: a section that starts closed; open, it reads the exact sum
           await page.locator('[data-fold="sankey"] [data-fold-toggle]').click();
           await page.waitForSelector('[data-sankey]');
@@ -103,7 +80,32 @@ describe('Time flame chart', () => {
           if (width < 560) {
             await page.locator('[data-sankey] .fy-fl-modes button').nth(1).click();
             await settled(page);
-            await tall(run, page, `${String(width)}-${look.name}-sankey-list`);
+            await tall(run, page, `${String(width)}-${look.name}-sankey-diagram`);
+          }
+          expect(run.errors).toEqual([]);
+        }));
+
+  for (const width of WIDTHS)
+    for (const look of LOOKS)
+      it(`draws the pack of six at ${String(width)} px (${look.name})`, () =>
+        scene.open({ width, scheme: look.scheme }, async (page, run) => {
+          await run.goto(`/?${look.query}`);
+          await page.waitForSelector('[data-flame]');
+          await page.getByRole('radio', { name: 'Pack' }).click();
+          await page.waitForSelector('[data-pack-table]');
+          await settled(page);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          ).toBe(0);
+          await tall(run, page, `pack-${String(width)}-${look.name}-added`);
+          await page.locator('[data-fold="pack-sankey"] [data-fold-toggle]').click();
+          await page.waitForSelector('[data-sankey]');
+          await settled(page);
+          await tall(run, page, `pack-${String(width)}-${look.name}-sankey`);
+          if (width < 560) {
+            await page.locator('[data-sankey] .fy-fl-modes button').nth(1).click();
+            await settled(page);
+            await tall(run, page, `pack-${String(width)}-${look.name}-sankey-diagram`);
           }
           expect(run.errors).toEqual([]);
         }));

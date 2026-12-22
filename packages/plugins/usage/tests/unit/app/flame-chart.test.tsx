@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, pressKey } from '@ferretry/app/testing';
-import { FlameChart, findRevealed, leftOutSentence } from '../../../app/features/time/flame-chart.tsx';
+import { FlameChart, findRevealed, labelFor, leftOutSentence } from '../../../app/features/time/flame-chart.tsx';
 import {
   buildAddedUp,
   buildInOrder,
@@ -13,10 +13,16 @@ import { fakeClient } from './support/client.ts';
 import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 
+import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const analysis = timeAnalysis();
 const none = { kinds: new Set<never>(), commands: new Set<string>() };
 const wall = analysis.wallMs;
 const clock = pageClock();
+// Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
+beforeEach(() => {
+  timeHow.write('order');
+  packHow.write('lanes');
+});
 
 const chart = async (
   tree: FlameTree,
@@ -56,11 +62,16 @@ describe('the flame chart', () => {
       each => each.getAttribute('aria-label') ?? '',
     );
     expect(labels.some(label => label.startsWith('Turn 3 · total'))).toBe(true);
+    expect(view.container.querySelector('[data-flame-levels]')?.textContent).toBe(
+      'Top to bottom: Turn, Kind of work, Command.',
+    );
+    // a turn has no colour of its own: a light outline, and the bars under it carry the colours
+    expect(view.container.querySelector('[data-frame][data-turn]')).not.toBeNull();
     expect(labels.some(label => label.includes('Builds and tests here'))).toBe(true);
     const first = view.container.querySelector('[tabindex="0"]') as Element;
     expect(view.container.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
     await interact(() => pressKey(first, 'ArrowRight'));
-    expect(view.container.querySelector('[data-flame-readout]')?.textContent).not.toContain('Tap a frame');
+    expect(view.container.querySelector('[data-flame-readout]')?.textContent).not.toContain('Tap a bar');
     // down goes to the first child, up to the parent
     await interact(() => pressKey(view.container.querySelector('[data-frame]:focus') ?? first, 'ArrowDown'));
     await interact(() => pressKey(view.container.querySelector('[data-frame]:focus') ?? first, 'ArrowUp'));
@@ -113,12 +124,12 @@ describe('the flame chart', () => {
       });
     await type('waiting for ci');
     expect(view.container.querySelector('[data-flame-found]')?.textContent).toMatch(
-      /frames match · \d+% of the time shown/u,
+      /bars match · \d+% of the time shown/u,
     );
     expect(view.container.querySelectorAll('[data-lit]').length).toBeGreaterThan(0);
     expect(view.container.querySelectorAll('[data-dim]').length).toBeGreaterThan(0);
     await type('zzz');
-    expect(view.container.querySelector('[data-flame-found]')?.textContent).toBe('No frame matches.');
+    expect(view.container.querySelector('[data-flame-found]')?.textContent).toBe('Nothing matches.');
     await type('');
     expect(view.container.querySelector('[data-flame-found]')).toBeNull();
     await view.unmount();
@@ -208,6 +219,26 @@ describe('the flame chart', () => {
   });
 });
 
+describe('the words on a bar', () => {
+  const turn = { name: 'Turn 28', kind: undefined } as never;
+  const kind = { name: 'Builds and tests here', kind: 'build' } as never;
+  it('says only the number of a turn that is too narrow for its name, never half a word', () => {
+    expect(labelFor(turn, 200, false)).toBe('Turn 28');
+    expect(labelFor(turn, 24, false)).toBe('28');
+    expect(labelFor(turn, 8, false)).toBe('');
+    expect(labelFor(kind, 200, false)).toBe('Builds and tests here');
+    expect(labelFor(kind, 60, true).startsWith('✕ Buil')).toBe(true);
+    expect(labelFor(kind, 12, false)).toBe('');
+  });
+
+  it('shows Added up first, and keeps what a device chose', () => {
+    expect(timeHow.parse(null)).toBe('added');
+    expect(timeHow.parse('nonsense')).toBe('added');
+    expect(timeHow.parse('order')).toBe('order');
+    expect(packHow.parse(null)).toBe('added');
+  });
+});
+
 describe('the Time page with the flame chart', () => {
   const ROUTE = 'GET /v1/ferrets/:ferretId/time';
   const pause = (ms: number) => clock.wait(ms);
@@ -247,6 +278,8 @@ describe('the Time page with the flame chart', () => {
 
   it('ticks a kind off and back on: the frames of that kind go and come back, and what was left out is said', async () => {
     const { view } = await open();
+    await interact(() => (view.container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    expect(view.container.querySelector('[data-flame-filter-button]')?.textContent).toBe('Filter, 2 left out');
     const has = (label: string) =>
       [...view.container.querySelectorAll('[data-frame]')].some(frame =>
         frame.getAttribute('aria-label')?.includes(label),

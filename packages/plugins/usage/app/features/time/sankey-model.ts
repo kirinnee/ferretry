@@ -13,7 +13,7 @@
  * Only fixed words, numbers and the masked names Time already sends.
  */
 import type { TimeBreakdownRow, TimeKind, TimePack } from '../../../contract/index.ts';
-import { isLeftOut, type Filters } from './flame-model.ts';
+import { isLeftOut, type Filters, programOf } from './flame-model.ts';
 import { commandWord, KIND_TONE, KIND_WORD } from './time-model.ts';
 
 /** The most nodes one column draws before the rest fold into "N more". */
@@ -77,8 +77,9 @@ function pathOf(
             kind: row.kind,
           };
   if (what === undefined) return [ferret, kindNode];
-  const program =
-    row.target === undefined ? undefined : { id: `p:${what.id}:${row.target}`, name: row.target, kind: row.kind };
+  // a file name under Edit or Read is not a program, and a program that says what its command already says is drawn once
+  const target = programOf(row, what.name);
+  const program = target === undefined ? undefined : { id: `p:${what.id}:${target}`, name: target, kind: row.kind };
   return program === undefined ? [ferret, kindNode, what] : [ferret, kindNode, what, program];
 }
 
@@ -183,6 +184,99 @@ export function buildSankey(
     leftOutMs,
     ferrets: inputs.length,
   };
+}
+
+/** One row of the list: a node with its place in the tree, the bar is its share of all the time drawn. */
+export interface SankeyRow {
+  readonly id: string;
+  readonly depth: 0 | 1 | 2 | 3;
+  readonly name: string;
+  readonly kind: TimeKind | undefined;
+  readonly ms: number;
+  readonly waiting: boolean;
+  /** The node this one is under (`''` for a ferret). Set on every row; a "more" row opens it. */
+  readonly parent: string;
+  /** Set on a "N more" row: how many nodes it stands for. */
+  readonly more?: number;
+}
+
+/**
+ * THE LIST of the same sum as an indented tree: ferret > kind of work > command or tool > program, each under ITS OWN parent (the
+ * diagram merges a command across ferrets; a list under each ferret must not). At most {@link MAX_NODES} children of a parent unless
+ * the parent is in `open`; the rest are one "N more" row. Same filters, same program rule, so it says what the diagram says.
+ */
+export function buildSankeyTree(
+  inputs: readonly SankeyInput[],
+  left: Filters,
+  open: ReadonlySet<string> = new Set(),
+): readonly SankeyRow[] {
+  interface Draft {
+    id: string;
+    depth: 0 | 1 | 2 | 3;
+    name: string;
+    kind: TimeKind | undefined;
+    ms: number;
+    waitingMs: number;
+    children: Map<string, Draft>;
+  }
+  const roots = new Map<string, Draft>();
+  for (const input of inputs) {
+    const ferret = { id: `f:${input.ferret ?? 'self'}`, name: input.name };
+    for (const row of input.rows) {
+      if (isLeftOut(left, row) || row.ms <= 0) continue;
+      let level = roots;
+      let trail = '';
+      pathOf(row, ferret).forEach((step, index) => {
+        trail = `${trail}/${step.id}`;
+        const draft = level.get(trail) ?? {
+          id: trail,
+          depth: index as 0 | 1 | 2 | 3,
+          name: step.name,
+          kind: step.kind,
+          ms: 0,
+          waitingMs: 0,
+          children: new Map<string, Draft>(),
+        };
+        draft.ms += row.ms;
+        if (row.waiting) draft.waitingMs += row.ms;
+        level.set(trail, draft);
+        level = draft.children;
+      });
+    }
+  }
+  const out: SankeyRow[] = [];
+  const walk = (level: ReadonlyMap<string, Draft>, parent: string): void => {
+    const list = [...level.values()].sort(
+      (a, b) => b.ms - a.ms || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+    );
+    const shown = open.has(parent) || list.length <= MAX_NODES ? list : list.slice(0, MAX_NODES - 1);
+    for (const draft of shown) {
+      out.push({
+        id: draft.id,
+        depth: draft.depth,
+        name: draft.name,
+        kind: draft.kind,
+        ms: draft.ms,
+        waiting: draft.ms > 0 && draft.waitingMs >= draft.ms,
+        parent,
+      });
+      walk(draft.children, draft.id);
+    }
+    const rest = list.slice(shown.length);
+    if (rest.length > 0)
+      out.push({
+        id: `more:${parent}`,
+        depth: (list[0]?.depth ?? 0) as 0 | 1 | 2 | 3,
+        name: `${String(rest.length)} more`,
+        kind: undefined,
+        ms: rest.reduce((sum, draft) => sum + draft.ms, 0),
+        waiting: false,
+        parent,
+        more: rest.length,
+      });
+  };
+  walk(roots, '');
+  return out;
 }
 
 /** The inputs of a pack: every lane that sent its sum. */

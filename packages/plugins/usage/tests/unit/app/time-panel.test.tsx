@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import type { TimeAnalysis } from '../../../contract/index.ts';
@@ -7,10 +7,16 @@ import { fakeClient, type RecordedCall, refusingClient } from './support/client.
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { pageClock } from './support/page-clock.ts';
 
+import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const ROUTE = 'GET /v1/ferrets/:ferretId/time';
 const text = (container: HTMLElement): string => container.textContent ?? '';
 // The page's timers run on a hand-moved clock: a debounce or a settle costs no real time.
 const clock = pageClock();
+// Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
+beforeEach(() => {
+  timeHow.write('order');
+  packHow.write('lanes');
+});
 const pause = (ms: number) => clock.wait(ms);
 
 const open = async (answer: (call: RecordedCall) => unknown) => {
@@ -40,9 +46,23 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(frames.some(label => label.startsWith('Read time.ts'))).toBe(true);
     expect(view.container.querySelector('[data-flame-background]')?.textContent).toContain('not in the totals');
     // idle and nothing recorded start left out, and the page says so
-    expect(view.container.querySelector('[data-flame-kind="idle"]')).toBeNull();
+    expect(view.container.querySelector('[data-flame-filter-button]')?.textContent).toBe('Filter, 2 left out');
+    expect(view.container.querySelector('[data-flame-filters]')).toBeNull();
     // A wait's detail line is its time alone when its title already names its kind.
     expect(view.container.querySelector('[data-time-waits] small')?.textContent).toBe('9:11 AM');
+    await view.unmount();
+  });
+
+  it('leaves a left-out kind out of Longest waits, and says so', async () => {
+    const { view } = await open(() => timeAnalysis());
+    const listed = (): string[] =>
+      [...view.container.querySelectorAll('[data-time-waits] li')].map(li => li.textContent ?? '');
+    const line = () => view.container.querySelector('[data-time-waits-left-out]')?.textContent;
+    const idle = timeAnalysis().longestWaits.filter(span => span.kind === 'idle').length;
+    if (idle > 0) {
+      expect(line()).toContain('left out in the filter');
+      expect(listed().some(each => each.includes('Idle until you wrote'))).toBe(false);
+    } else expect(line()).toBeUndefined();
     await view.unmount();
   });
 

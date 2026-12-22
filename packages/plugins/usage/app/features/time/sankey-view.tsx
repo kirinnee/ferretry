@@ -20,8 +20,9 @@ import {
   ribbonPath,
   type SankeyGraph,
   type SankeyNode,
+  type SankeyRow,
 } from './sankey-model.ts';
-import { KIND_WORD } from './time-model.ts';
+import { KIND_TONE, KIND_WORD } from './time-model.ts';
 
 const PHONE_BELOW_PX = 560;
 /** How tall the picture is: across the columns on a desktop, along them on a phone. */
@@ -42,17 +43,19 @@ export const nodeReadout = (graph: SankeyGraph, node: SankeyNode): string => {
 
 export function SankeyView({
   graph,
-  open,
+  rows,
+  onOpenParent,
   onOpen,
   look,
   onLook,
   scope,
 }: {
   readonly graph: SankeyGraph;
-  /** The columns opened to show every node. */
-  readonly open: ReadonlySet<number>;
+  /** The same sum as a tree, for the list. */
+  readonly rows: readonly SankeyRow[];
+  readonly onOpenParent: (parent: string) => void;
   readonly onOpen: (column: number) => void;
-  /** `undefined` chooses by width: the diagram, top to bottom on a phone. A phone can also be given the list. */
+  /** `undefined` chooses by width: the list on a phone (the diagram is one tap away), the diagram with the list under it elsewhere. */
   readonly look: SankeyLook | undefined;
   readonly onLook: (look: SankeyLook) => void;
   /** The one line that says what it covers. */
@@ -72,7 +75,7 @@ export function SankeyView({
     [graph, down, measured],
   );
   const shown = active === undefined ? undefined : layout.byId.get(active)?.node;
-  const chosen: SankeyLook = look ?? 'diagram';
+  const chosen: SankeyLook = look ?? (phone ? 'list' : 'diagram');
   const empty = graph.total <= 0;
   if (empty)
     return (
@@ -87,6 +90,9 @@ export function SankeyView({
       </p>
       {phone ? (
         <div className="fy-fl-modes">
+          <button aria-pressed={chosen === 'list'} className="tm-btn" onClick={() => onLook('list')} type="button">
+            List
+          </button>
           <button
             aria-pressed={chosen === 'diagram'}
             className="tm-btn"
@@ -95,13 +101,10 @@ export function SankeyView({
           >
             Diagram
           </button>
-          <button aria-pressed={chosen === 'list'} className="tm-btn" onClick={() => onLook('list')} type="button">
-            List
-          </button>
         </div>
       ) : null}
       {phone && chosen === 'list' ? (
-        <SankeyList graph={graph} onOpen={onOpen} open={open} />
+        <SankeyTree graph={graph} onOpenParent={onOpenParent} rows={rows} />
       ) : (
         <>
           {down ? (
@@ -167,7 +170,7 @@ export function SankeyView({
           </svg>
         </>
       )}
-      <p aria-live="polite" className="fy-fl-readout" data-sankey-readout="">
+      <p className="fy-fl-readout" data-sankey-readout="">
         {shown === undefined ? 'Point at a flow or a node, or tap it.' : nodeReadout(graph, shown)}
       </p>
       {graph.leftOutMs > 0 ? (
@@ -175,7 +178,7 @@ export function SankeyView({
           Left out: {formatDuration(graph.leftOutMs)}.
         </p>
       ) : null}
-      {phone ? null : <SankeyList collapsed graph={graph} onOpen={onOpen} open={open} />}
+      {phone ? null : <SankeyTree collapsed graph={graph} onOpenParent={onOpenParent} rows={rows} />}
     </div>
   );
 }
@@ -251,51 +254,57 @@ function Node({
   );
 }
 
-/** The same graph as rows: every node of every column with its time and share. A column of more than twelve opens here too. */
-function SankeyList({
+/** One row of the list: its name, its time and share, and a bar as wide as its share, indented under its parent. */
+function SankeyTree({
   graph,
-  open,
-  onOpen,
+  rows,
+  onOpenParent,
   collapsed = false,
 }: {
   readonly graph: SankeyGraph;
-  readonly open: ReadonlySet<number>;
-  readonly onOpen: (column: number) => void;
+  readonly rows: readonly SankeyRow[];
+  readonly onOpenParent: (parent: string) => void;
   /** Under the diagram it is a closed table, for a screen reader and for anyone who wants figures. */
   readonly collapsed?: boolean;
 }) {
   const [shown, setShown] = useState(!collapsed);
   const body = (
-    <div className="fy-sk-list" data-sankey-list="">
-      {graph.columns.map((column, index) =>
-        column.length === 0 ? null : (
-          <section key={COLUMN_WORDS[index]}>
-            <h4>{COLUMN_WORDS[index]}</h4>
-            <ul>
-              {column.map(node => (
-                <li data-waiting={node.waiting ? '' : undefined} key={node.id}>
-                  {node.more === undefined ? (
-                    <>
-                      <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: nodeTone(node) }} />
-                      {node.name} · {formatDuration(node.ms)} · {String(percentOf(node.ms, graph.total))}%
-                    </>
-                  ) : (
-                    <button className="tm-link" onClick={() => onOpen(index)} type="button">
-                      {node.name} · {formatDuration(node.ms)} · open
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {open.has(index) && column.length > 12 ? (
-              <button className="tm-link" onClick={() => onOpen(index)} type="button">
-                Show the largest 11
+    <ul className="fy-sk-tree" data-sankey-list="">
+      {rows.map(row => {
+        const share = percentOf(row.ms, graph.total);
+        return (
+          <li
+            data-depth={row.depth}
+            data-waiting={row.waiting ? '' : undefined}
+            key={row.id}
+            style={{ ['--depth' as string]: row.depth }}
+          >
+            {row.more === undefined ? (
+              <span className="fy-sk-row">
+                <span className="fy-sk-name">
+                  <span aria-hidden="true" className="fy-fl-sw" style={{ ['--c' as string]: rowTone(row) }} />
+                  {row.name}
+                </span>
+                <span className="fy-sk-figures">
+                  {formatDuration(row.ms)} · {String(share)}%
+                </span>
+              </span>
+            ) : (
+              <button className="tm-link fy-sk-row" onClick={() => onOpenParent(row.parent)} type="button">
+                {row.name} · {formatDuration(row.ms)} · open
               </button>
-            ) : null}
-          </section>
-        ),
-      )}
-    </div>
+            )}
+            <span aria-hidden="true" className="fy-sk-track">
+              <span
+                className="fy-sk-fill"
+                data-waiting={row.waiting ? '' : undefined}
+                style={{ width: `${String(Math.max(1, share))}%`, ['--c' as string]: rowTone(row) }}
+              />
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
   if (!collapsed) return body;
   return (
@@ -305,3 +314,5 @@ function SankeyList({
     </details>
   );
 }
+
+const rowTone = (row: SankeyRow): string => (row.kind === undefined ? 'var(--fg-soft)' : KIND_TONE[row.kind]);

@@ -116,6 +116,8 @@ export interface FlameTree {
   readonly cuts: readonly Cut[];
   /** Time the filters left out, in all. */
   readonly leftOutMs: number;
+  /** What each level is, top (or left) to bottom (or right): said once on the page. */
+  readonly levels: readonly string[];
 }
 
 interface Draft {
@@ -207,6 +209,7 @@ const treeOf = (
   cuts: readonly Cut[],
   extent: { from: number; to: number },
   leftOutMs: number,
+  levels: readonly string[],
 ): FlameTree => {
   const frames = seal(roots);
   return {
@@ -219,6 +222,7 @@ const treeOf = (
     to: extent.to,
     cuts,
     leftOutMs,
+    levels,
   };
 };
 
@@ -335,10 +339,26 @@ export function buildInOrder(
     ms: cut.ms,
     by: [...cut.kinds.entries()].map(([k, ms]) => ({ kind: k, ms })).sort((a, b) => b.ms - a.ms),
   }));
-  return treeOf('order', roots, merged, whole ?? { from: Math.min(extentFrom, extentTo), to: extentTo }, leftOutMs);
+  return treeOf('order', roots, merged, whole ?? { from: Math.min(extentFrom, extentTo), to: extentTo }, leftOutMs, [
+    'Turn',
+    'Kind of work',
+    'Command',
+  ]);
 }
 
 const SHELL_TOOL = /^(bash|shell|exec_command|local_shell|exec)$/i;
+
+/**
+ * The short name under what ran (a program such as `bun`), or none: a file name under Edit or Read stops at the tool, and a name that
+ * says what its parent already says (`sleep` under Sleep) is drawn once.
+ */
+export function programOf(row: TimeBreakdownRow, whatName: string): string | undefined {
+  if (row.target === undefined || row.other === true) return undefined;
+  if (row.command === undefined && row.tool !== undefined && !SHELL_TOOL.test(row.tool)) return undefined;
+  const same = (word: string): boolean => word.toLowerCase() === (row.target as string).toLowerCase();
+  if (same(whatName) || (row.command !== undefined && same(row.command))) return undefined;
+  return row.target;
+}
 
 /** What ran, as the second level of "added up": a command word when the reader found one, else the tool. */
 function whatOf(row: TimeBreakdownRow): { key: string; name: string } {
@@ -399,17 +419,16 @@ function addedLevels(
       middle.waitingMs = what.rows.filter(row => row.waiting).reduce((sum, row) => sum + row.ms, 0);
       middle.count = what.rows.reduce((sum, row) => sum + row.count, 0);
       middle.to = whatAt + what.ms;
-      const named = what.rows
-        .filter(row => row.target !== undefined && row.other !== true)
-        .sort((a, b) => b.ms - a.ms || (a.target ?? '').localeCompare(b.target ?? ''));
       let nameAt = whatAt;
       const merged = new Map<string, { ms: number; waiting: number; count: number }>();
-      for (const row of named) {
-        const held = merged.get(row.target as string) ?? { ms: 0, waiting: 0, count: 0 };
+      for (const row of what.rows) {
+        const program = programOf(row, what.name);
+        if (program === undefined) continue;
+        const held = merged.get(program) ?? { ms: 0, waiting: 0, count: 0 };
         held.ms += row.ms;
         held.count += row.count;
         if (row.waiting) held.waiting += row.ms;
-        merged.set(row.target as string, held);
+        merged.set(program, held);
       }
       for (const [target, held] of [...merged.entries()].sort(
         (a, b) => b[1].ms - a[1].ms || a[0].localeCompare(b[0]),
@@ -437,7 +456,7 @@ export function buildAddedUp(rows: readonly TimeBreakdownRow[], left: Filters): 
   const roots = addedLevels(rows, left, undefined, '', 0);
   const total = roots.reduce((sum, root) => sum + root.ms, 0);
   const leftOutMs = rows.filter(row => isLeftOut(left, row)).reduce((sum, row) => sum + row.ms, 0);
-  return treeOf('added', roots, [], { from: 0, to: total }, leftOutMs);
+  return treeOf('added', roots, [], { from: 0, to: total }, leftOutMs, ['Kind of work', 'Command', 'Name']);
 }
 
 /** THE "ADDED UP" TREE of a pack: one level more on top, the ferret, then the same levels under each. */
@@ -468,7 +487,7 @@ export function buildPackAddedUp(lanes: TimePack['lanes'], left: Filters): Flame
     .flatMap(lane => lane.breakdown ?? [])
     .filter(row => isLeftOut(left, row))
     .reduce((sum, row) => sum + row.ms, 0);
-  return treeOf('added', roots, [], { from: 0, to: at }, leftOutMs);
+  return treeOf('added', roots, [], { from: 0, to: at }, leftOutMs, ['Ferret', 'Kind of work', 'Command', 'Name']);
 }
 
 /** The command words that appear in a set of cells or spans, in the order a person reads them, for the filter's second row. */
@@ -623,7 +642,34 @@ export interface Rect {
     readonly ms: number;
     readonly from: number;
     readonly to: number;
+    /** The kind with most time among the pieces: the folded piece takes its colour, never a grey. */
+    readonly kind: TimeKind | undefined;
   };
+}
+
+/** The kind with most time in some frames (a turn has none of its own: its kinds under it count). */
+function longestKind(tree: FlameTree, frames: readonly Frame[]): TimeKind | undefined {
+  const sums = new Map<TimeKind, number>();
+  const add = (frame: Frame): void => {
+    if (frame.kind !== undefined) {
+      sums.set(frame.kind, (sums.get(frame.kind) ?? 0) + frame.ms);
+      return;
+    }
+    for (const id of frame.children) {
+      const child = tree.byId.get(id);
+      if (child !== undefined) add(child);
+    }
+  };
+  for (const frame of frames) add(frame);
+  let best: TimeKind | undefined;
+  let most = -1;
+  for (const [kind, ms] of [...sums].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (ms > most) {
+      best = kind;
+      most = ms;
+    }
+  }
+  return best;
 }
 
 /** The frames that touch the view [lo, hi], drawn from the frame whose range holds it (its ancestors are full-width). */
@@ -651,6 +697,7 @@ export function layoutFrames(tree: FlameTree, view: { readonly lo: number; reado
             ms: run.reduce((sum, frame) => sum + frame.ms, 0),
             from: first.from,
             to: last.to,
+            kind: longestKind(tree, run),
           },
         });
       run = [];
@@ -712,7 +759,7 @@ export function frameReadout(tree: FlameTree, frame: Frame, scope: string): stri
 
 /** The readout of several thin frames folded into one. */
 export const foldedReadout = (tree: FlameTree, ms: number, count: number, scope: string): string =>
-  `${String(count)} short frames together · ${formatDuration(ms)}, ${String(percentOf(ms, tree.total))}% of ${scope} · zoom in to see each one`;
+  `${String(count)} short bars together · ${formatDuration(ms)}, ${String(percentOf(ms, tree.total))}% of ${scope} · zoom in to see each one`;
 
 /** The words for a search. A frame matches by its name or the word of its kind. */
 export function searchFrames(tree: FlameTree, query: string): { ids: ReadonlySet<string>; ms: number } {
@@ -756,7 +803,9 @@ export function pathOf(tree: FlameTree, frame: Frame): string {
 }
 
 /** The tone of a frame: its kind's colour, or a neutral for a turn or a ferret. */
-export const toneOf = (frame: Frame): string => (frame.kind === undefined ? 'var(--fg-soft)' : KIND_TONE[frame.kind]);
+export const kindTone = (kind: TimeKind | undefined): string =>
+  kind === undefined ? 'var(--fg-soft)' : KIND_TONE[kind];
+export const toneOf = (frame: Frame): string => kindTone(frame.kind);
 
 // ---------------------------------------------------------------------------------------------------------------- the background
 

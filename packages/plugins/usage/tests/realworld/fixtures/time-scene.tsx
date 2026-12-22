@@ -32,8 +32,8 @@ const client = {
     if (route.endsWith('/time/pack'))
       return sum ? pack : { ...pack, lanes: pack.lanes.map(({ breakdown: _drop, ...lane }) => lane) };
     const answer = params.get('scene') === 'small' ? small : rich;
-    const { breakdown: _drop, ...without } = answer;
-    return sum ? answer : without;
+    const { breakdown: _drop, ...without } = { ...answer, helpers: 5 };
+    return sum ? { ...answer, helpers: 5 } : without;
   },
 } as unknown as UsageClient;
 

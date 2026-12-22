@@ -16,6 +16,7 @@ import {
   MIN_FRAME_PX,
   pathOf,
   percentOf,
+  programOf,
   searchFrames,
   startFilters,
   toneOf,
@@ -188,6 +189,25 @@ describe('the tree in order', () => {
     ];
     const tree = buildInOrder(spans, none, whole(20));
     expect(tree.byId.get(tree.roots[0] as string)?.children).toHaveLength(2);
+  });
+});
+
+describe('the program under what ran', () => {
+  const cell = (extra: Record<string, unknown>) => ({
+    kind: 'command' as const,
+    waiting: false,
+    ms: 1,
+    count: 1,
+    ...extra,
+  });
+  it('stops at the tool for a file name, and says a name that its parent already says once', () => {
+    expect(programOf(cell({ tool: 'Read', target: 'file-12.ts' }), 'Read')).toBeUndefined();
+    expect(programOf(cell({ tool: 'Bash', command: 'test', target: 'bun' }), 'Tests')).toBe('bun');
+    expect(programOf(cell({ tool: 'Bash', command: 'typecheck', target: 'tsc' }), 'Type check')).toBe('tsc');
+    expect(programOf(cell({ tool: 'Bash', command: 'sleep', target: 'sleep' }), 'Sleep')).toBeUndefined();
+    expect(programOf(cell({ tool: 'Bash', command: 'git', target: 'GIT' }), 'Git')).toBeUndefined();
+    expect(programOf(cell({ other: true, target: 'x' }), 'Other names')).toBeUndefined();
+    expect(programOf(cell({ tool: 'Bash' }), 'Commands')).toBeUndefined();
   });
 });
 
@@ -412,10 +432,12 @@ describe('the layout, the zoom and the search', () => {
     const folded = rects.find(rect => rect.folded !== undefined);
     expect(folded?.folded?.ids).toHaveLength(40);
     expect(folded?.folded?.ms).toBe(400);
+    // the folded piece takes the colour of its longest kind, never a grey
+    expect(folded?.folded?.kind).toBe('command');
     expect(folded?.a1 ?? 0).toBeGreaterThan(folded?.a0 ?? 0);
     expect((folded?.a1 ?? 0) - (folded?.a0 ?? 0)).toBeGreaterThanOrEqual(1);
     expect(foldedReadout(thin, 400, 40, 'the whole time')).toBe(
-      '40 short frames together · 0 s, 1% of the whole time · zoom in to see each one',
+      '40 short bars together · 0 s, 1% of the whole time · zoom in to see each one',
     );
     // zoomed to them they are drawn on their own
     const near = layoutFrames(thin, { lo: 0, hi: 400 }, makeAxis(0, 400, [], 1_000));
@@ -456,6 +478,25 @@ describe('the layout, the zoom and the search', () => {
       .reduce((sum, frame) => sum + frame.ms, 0);
     expect(kind.ms).toBe(buildMs);
     expect(searchFrames(tree, 'nope').ids.size).toBe(0);
+  });
+
+  it('names the levels once, per tree', () => {
+    expect(buildInOrder([], none, { from: 0, to: 10 }).levels).toEqual(['Turn', 'Kind of work', 'Command']);
+    expect(buildAddedUp([], none).levels).toEqual(['Kind of work', 'Command', 'Name']);
+    expect(buildPackAddedUp([], none).levels).toEqual(['Ferret', 'Kind of work', 'Command', 'Name']);
+  });
+
+  it('gives a turn of only short stretches the colour of the longest kind under it when it is folded', () => {
+    const spans: TimeSpan[] = [];
+    for (let n = 0; n < 30; n += 1) {
+      spans.push(span('model', n * 100, n * 100 + 60, { turn: n + 1 }));
+      spans.push(span('build', n * 100 + 60, n * 100 + 100, { turn: n + 1, command: 'test' }));
+    }
+    const tree = buildInOrder(spans, none, whole(3_000));
+    const rects = layoutFrames(tree, { lo: 0, hi: 3_000 }, makeAxis(0, 3_000, [], 100));
+    const turns = rects.filter(rect => rect.folded !== undefined && rect.depth === 0);
+    expect(turns.length).toBeGreaterThan(0);
+    expect(turns.every(rect => rect.folded?.kind === 'model')).toBe(true);
   });
 
   it('reads a frame aloud: own time, total, share and what failed', () => {

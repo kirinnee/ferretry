@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import {
@@ -15,6 +15,13 @@ import { fakeClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { timePack } from './support/time-pack.ts';
 
+// Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
+beforeEach(() => {
+  timeHow.write('order');
+  packHow.write('lanes');
+});
+
+import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const pause = (ms: number) => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
 const click = (container: HTMLElement, selector: string) =>
   interact(() => (container.querySelector(selector) as HTMLElement).click());

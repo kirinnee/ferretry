@@ -20,6 +20,7 @@ import type { UsageClient } from '../../shell.ts';
 import { FlameChart, type FlameView } from './flame-chart.tsx';
 import { FlameFilters } from './flame-filters.tsx';
 import { SankeySection, TIME_FOLD_PAGE } from './sankey-section.tsx';
+import { packHow } from './time-preferences.ts';
 import { packInputs } from './sankey-model.ts';
 import { buildPackAddedUp, commandsPresent, type Filters } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
@@ -162,7 +163,8 @@ export function PackView({
   readonly left: Filters;
   readonly onLeft: (next: Filters) => void;
 }) {
-  const [how, setHow] = useState<'lanes' | 'added'>('lanes');
+  const how = packHow.use();
+  const setHow = packHow.write;
   const [zoomId, setZoomId] = useState<string | undefined>(undefined);
   // Each lane's exact sum is the biggest part of the answer: asked for only while "Added up" is chosen.
   const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'pack-sankey');
@@ -271,8 +273,8 @@ export function PackView({
               layout="fit"
               onChange={setHow}
               options={[
-                { value: 'lanes', label: 'Lanes' },
                 { value: 'added', label: 'Added up' },
+                { value: 'lanes', label: 'Lanes' },
               ]}
               size="sm"
               value={how}

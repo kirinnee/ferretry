@@ -40,7 +40,9 @@ import {
 } from './time-model.ts';
 import { covers, TimeTimeline } from './time-timeline.tsx';
 import { notCountedLine } from './left-out.ts';
+import { waitsLeftOutLine } from './waits-left-out.ts';
 import { SankeySection, TIME_FOLD_PAGE } from './sankey-section.tsx';
+import { timeHow } from './time-preferences.ts';
 import { type FlameMode, type Filters, startFilters } from './flame-model.ts';
 import { useTimeAnalysis, useWindowRead } from './use-time.ts';
 import { WhereItWent } from './where-it-went.tsx';
@@ -79,7 +81,8 @@ export function TimePanel({
 }) {
   const [scope, setScope] = useState<Scope>('self');
   // How the time is drawn and what is ticked off; the same for the flame chart and the Sankey.
-  const [mode, setMode] = useState<FlameMode>('order');
+  const mode: FlameMode = timeHow.use();
+  const setMode = timeHow.write;
   const [left, setLeft] = useState<Filters>(startFilters);
   // The Sankey is a section that starts closed: the exact sum is asked for only while it is open.
   const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'sankey');
@@ -199,6 +202,8 @@ export function TimePanel({
         ? durationHeadline(analysis, left.kinds)
         : costHeadline(analysis);
   const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis, left.kinds) : costRows(analysis);
+  const leftOutWaits =
+    analysis === undefined || unit !== 'time' ? undefined : waitsLeftOutLine(analysis.longestWaits, left.kinds);
   const notCounted = analysis === undefined || unit !== 'time' ? undefined : notCountedLine(analysis, left.kinds);
   const busy = read.kind === 'loading';
 
@@ -356,7 +361,18 @@ export function TimePanel({
             ) : null}
             <Section title={unit === 'time' ? 'Longest waits' : 'Dearest turns'}>
               {unit === 'time' ? (
-                <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />
+                <>
+                  <LongestWaits
+                    clock={offset => clockAt(offset)}
+                    onShow={showSpan}
+                    spans={analysis.longestWaits.filter(span => !left.kinds.has(span.kind))}
+                  />
+                  {leftOutWaits === undefined ? null : (
+                    <p className="tm-cap" data-time-waits-left-out="">
+                      {leftOutWaits}
+                    </p>
+                  )}
+                </>
               ) : (
                 <>
                   <DearestTurns
