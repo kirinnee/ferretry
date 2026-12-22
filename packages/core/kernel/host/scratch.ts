@@ -114,7 +114,7 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
           if (closed) throw new Error('the scratch folder is closed');
           if (process.platform !== 'linux')
             throw new Error('a scratch folder is reached through the daemon descriptor on Linux only');
-          const base = `/proc/${process.pid}/fd/${held.fd}`;
+          const base = path; // MUTATION 3
           return (rel === undefined ? base : `${base}/${checked(rel)}`) as FencedPath;
         },
         symlink: async (rel, target) => {
