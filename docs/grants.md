@@ -672,6 +672,49 @@ plays (a 32 MiB file is eight requests), and the first request scans the whole f
 others read only their range ([a file is scanned once](#media-scan-once)). `GET` only; `HEAD` is not routed. The working tree keeps its mebibyte: only the
 media folder has this route.
 
+<a id="ignored-markdown"></a>
+
+**A Markdown file Git ignores may be read, by a person who asks, and only read** (owner ask 2026-12-22: "can you allow rendering markdown and
+durian markdown for private files too?"; decided by lizzette: a gitignored MARKDOWN file may be shown with the note "Ignored by git"; `.env`,
+key files and the denylist stay closed; a file inside an ignored folder stays closed). It is a narrowing of ONE question of the gitignore
+gate on ONE route, and no new capability, route or grant. `GET /v1/ferrets/:ferretId/fs/file?path=&ignored=markdown` is today's read
+(`operator`, `caller: 'any'`, `filesystem` _use_) and asks the same grant; the word says "this reader can show such a file". A daemon that does not
+know the word ignores it and refuses as before; a daemon never shows an ignored file to a reader that did not say it. What a viewer could see:
+
+|                                                                                                          | Before                                                 | After                                                                                                       |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| An ignored `.md`, `.mdx` or `.markdown` file whose own name Git ignores, with no ignored folder above it | its name, size and the refusal `ignored` with the rule | its text (masked as every read is), `ignored: true`, `readOnly: 'ignored'`, a version to follow a change by |
+| The same file asked WITHOUT the word, or by an agent                                                     | refused `ignored`                                      | refused `ignored`, unchanged                                                                                |
+| A file inside an ignored folder (`build/NOTES.md`)                                                       | refused                                                | refused (a listing of an ignored folder is refused too)                                                     |
+| An ignored file of any other kind (`.txt`, `.json`, a log)                                               | refused                                                | refused                                                                                                     |
+| `.env`, key files, `.git`, `node_modules`, anything on the denylist                                      | `403 denied`                                           | `403 denied`, whatever the name ends in                                                                     |
+| The file at `HEAD` (`rev=head`), as base64 (`format`), the media folder, a diff, a save                  | refused                                                | refused (`ignored=markdown` with `rev`, `format` or `scope` is `400 invalid_ignored`)                       |
+
+Who: every device that may read files today (`filesystem` use, behind the machine's unlock) and no one else; **an agent never gains it** —
+its credential keeps the refusal, because the opening is for a person's reading, and an agent reads its own files with its own tools. What
+the rule is, in order:
+
+1. **Only by the file's own real name**: the last segment ends in `.md`, `.mdx` or `.markdown` (a name that is only an extension is not one),
+   the name has no second spelling (a link on the way, a name the walk resolves elsewhere, is closed), and the file is regular, within the
+   mebibyte, text.
+2. **"Its own name is ignored" and "a folder above it is ignored" are told apart by Git's own answer**, never by reading rules ourselves: one
+   `git check-ignore` about the file and every folder above it (`a`, `a/b` for `a/b/c.md`); the file opens only when Git says the file is
+   ignored and says no folder above it is. A Git failure (a timeout, a lock, a corrupt index), or any doubt, is closed as it is today. (The idiom `/secret/*`
+   ignores what is in a folder and not the folder: its Markdown files are shown, because Git says the folder is not ignored.)
+3. **Both sides of the check, and a last look.** The verdict is asked before the walk and after it, as for every read, and once more with the
+   bytes in hand. If `.gitignore` changes during the read and the answers differ, the read is refused (`ignored`, "Git changed its mind about this
+   file while it was being read"); the next read gives the settled answer. A file Git does not ignore is an ordinary one and is served as such.
+4. **Nothing else is widened**: the denylist and the state-home fence, containment (the pinned no-follow walk), the size limit, the masking of private values
+   (a masked file is shown masked, still with the note, and has no version), the hard-link and agent fences stay as they were. The answer is **read only**: no
+   edit offer, and a save, a diff and a raw or preview read of it are refused as before. Following a ferret's change works: the version is the hash of the
+   bytes the person was shown, and `known=` answers `{ unchanged }` or the text.
+5. **Listings and search gain nothing**: a listing still marks the row `ignored`; the Files list opens such a Markdown file's row; an ignored folder's names are
+   never listed or searched.
+
+Declared, not hidden: the file's existence, size and ignored mark were already said by the listing and by the refusal; what is new is its TEXT, to a
+person who holds `filesystem` use and asked for it. A machine whose owner keeps notes in ignored Markdown files that a paired device should not read
+should not give that device `filesystem` use (it is the same grant that reads the rest of the tree). Not measured: Safari and a real phone.
+
 <a id="save-file"></a>
 
 **Saving a file is `filesystem` _configure_, a person's act, and no new capability.** `PUT /v1/ferrets/:ferretId/fs/file?path=`
