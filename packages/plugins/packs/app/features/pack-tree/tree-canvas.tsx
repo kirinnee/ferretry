@@ -284,13 +284,91 @@ export function TreeCanvas({
   const note =
     layout.cut === 0 ? undefined : heldBack(layout.nodes.length, layout.nodes.length + layout.cut, 'ferrets');
   const fits = layout.height * view.scale <= size().height;
-  const startedBy = (id: string): string | undefined => {
-    const parent = (nodes.get(id)?.member as Member | undefined)?.parent;
-    return parent === undefined ? undefined : (nodes.get(parent)?.member as Member | undefined)?.name;
-  };
   const tipId = useId();
   const arrowId = `fy-pk-arrow-${tipId.replace(/[^a-zA-Z0-9]/gu, '')}`;
-  const at = new Map(layout.nodes.map(node => [node.id, node] as const));
+  // The cards and the lines are drawn once per layout: a move of the view changes one transform and no card is rendered again.
+  const drawn = useMemo(() => {
+    const startedBy = (id: string): string | undefined => {
+      const parent = (nodes.get(id)?.member as Member | undefined)?.parent;
+      return parent === undefined ? undefined : (nodes.get(parent)?.member as Member | undefined)?.name;
+    };
+    const at = new Map(layout.nodes.map(node => [node.id, node] as const));
+    return (
+      <>
+        <svg aria-hidden="true" className="fy-pk-links" height={layout.height} width={layout.width}>
+          <defs>
+            <marker
+              id={arrowId}
+              markerHeight="8"
+              markerUnits="userSpaceOnUse"
+              markerWidth="10"
+              orient="auto"
+              refX="9"
+              refY="4"
+            >
+              <path className="fy-pk-arrow" d="M0 0L10 4L0 8z" />
+            </marker>
+          </defs>
+          {layout.rails.map(rail => (
+            <path d={rail.d} key={`rail-${rail.from}`} />
+          ))}
+          {layout.links.map(link => (
+            <path d={link.d} key={`${link.from}-${link.to}`} markerEnd={`url(#${arrowId})`} />
+          ))}
+        </svg>
+        {layout.nodes.map(node => {
+          const info = counts.get(node.id) ?? { below: 0, needsYou: false };
+          const isOpen = (open.has(node.id) || node.id === here || node.chip) && info.below > 0;
+          const foldable = info.below > 0 && !node.chip && node.id !== here;
+          const from = at.get(parentOf.get(node.id) ?? '');
+          const by = startedBy(node.id);
+          const slides = fresh.has(node.id) && from !== undefined;
+          return (
+            <div
+              aria-expanded={info.below > 0 ? isOpen : undefined}
+              aria-level={node.depth + 1}
+              aria-selected={selected === node.id}
+              className="fy-pk-card"
+              data-here={node.id === here ? '' : undefined}
+              data-pack-node={node.id}
+              data-selected={selected === node.id ? '' : undefined}
+              data-slide={slides ? '' : undefined}
+              key={node.id}
+              role="treeitem"
+              style={
+                {
+                  left: node.x,
+                  top: node.y,
+                  width: node.w,
+                  height: node.h,
+                  '--fy-in-x': `${(from?.x ?? node.x) - node.x}px`,
+                  '--fy-in-y': `${(from?.y ?? node.y) - node.y}px`,
+                } as React.CSSProperties
+              }
+              tabIndex={0}
+            >
+              {renderCard(node.id, { below: info.below, needsYou: info.needsYou, isOpen, chip: node.chip })}
+              {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
+              {!foldable ? null : (
+                <button
+                  aria-expanded={isOpen}
+                  aria-label={`${isOpen ? 'Fold' : 'Open'} the ${info.below} below ${(nodes.get(node.id)?.member as Member | undefined)?.name ?? ''}${info.needsYou ? ', one needs you' : ''}`}
+                  className="fy-pk-fold"
+                  data-needs={info.needsYou && !isOpen ? '' : undefined}
+                  data-pack-fold={node.id}
+                  onClick={() => toggle(node.id)}
+                  tabIndex={-1}
+                  type="button"
+                >
+                  {isOpen ? '−' : `+${info.below}`}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </>
+    );
+  }, [layout, counts, open, here, selected, nodes, fresh, parentOf, toggle, renderCard, arrowId]);
   return (
     <div className="fy-pk-canvas-wrap">
       <div className="fy-pk-canvas" data-pack-canvas="" style={{ height }}>
@@ -319,77 +397,7 @@ export function TreeCanvas({
               transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
             }}
           >
-            <svg aria-hidden="true" className="fy-pk-links" height={layout.height} width={layout.width}>
-              <defs>
-                <marker
-                  id={arrowId}
-                  markerHeight="8"
-                  markerUnits="userSpaceOnUse"
-                  markerWidth="10"
-                  orient="auto"
-                  refX="9"
-                  refY="4"
-                >
-                  <path className="fy-pk-arrow" d="M0 0L10 4L0 8z" />
-                </marker>
-              </defs>
-              {layout.rails.map(rail => (
-                <path d={rail.d} key={`rail-${rail.from}`} />
-              ))}
-              {layout.links.map(link => (
-                <path d={link.d} key={`${link.from}-${link.to}`} markerEnd={`url(#${arrowId})`} />
-              ))}
-            </svg>
-            {layout.nodes.map(node => {
-              const info = counts.get(node.id) ?? { below: 0, needsYou: false };
-              const isOpen = (open.has(node.id) || node.id === here || node.chip) && info.below > 0;
-              const foldable = info.below > 0 && !node.chip && node.id !== here;
-              const from = at.get(parentOf.get(node.id) ?? '');
-              const by = startedBy(node.id);
-              const slides = fresh.has(node.id) && from !== undefined;
-              return (
-                <div
-                  aria-expanded={info.below > 0 ? isOpen : undefined}
-                  aria-level={node.depth + 1}
-                  aria-selected={selected === node.id}
-                  className="fy-pk-card"
-                  data-here={node.id === here ? '' : undefined}
-                  data-pack-node={node.id}
-                  data-selected={selected === node.id ? '' : undefined}
-                  data-slide={slides ? '' : undefined}
-                  key={node.id}
-                  role="treeitem"
-                  style={
-                    {
-                      left: node.x,
-                      top: node.y,
-                      width: node.w,
-                      height: node.h,
-                      '--fy-in-x': `${(from?.x ?? node.x) - node.x}px`,
-                      '--fy-in-y': `${(from?.y ?? node.y) - node.y}px`,
-                    } as React.CSSProperties
-                  }
-                  tabIndex={0}
-                >
-                  {renderCard(node.id, { below: info.below, needsYou: info.needsYou, isOpen, chip: node.chip })}
-                  {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
-                  {!foldable ? null : (
-                    <button
-                      aria-expanded={isOpen}
-                      aria-label={`${isOpen ? 'Fold' : 'Open'} the ${info.below} below ${(nodes.get(node.id)?.member as Member | undefined)?.name ?? ''}${info.needsYou ? ', one needs you' : ''}`}
-                      className="fy-pk-fold"
-                      data-needs={info.needsYou && !isOpen ? '' : undefined}
-                      data-pack-fold={node.id}
-                      onClick={() => toggle(node.id)}
-                      tabIndex={-1}
-                      type="button"
-                    >
-                      {isOpen ? '−' : `+${info.below}`}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {drawn}
           </div>
         </div>
       </div>

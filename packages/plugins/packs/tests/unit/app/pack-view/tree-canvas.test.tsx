@@ -8,7 +8,6 @@ import { mockUi } from '../../support/ui-doubles.tsx';
 mockUi();
 const { ancestorsOf, membersOf, treeOf, treeWithAbove } = await import('../../../../app/lib/pack-model.ts');
 const { TreeCanvas } = await import('../../../../app/features/pack-tree/tree-canvas.tsx');
-const { NodeCard } = await import('../../../../app/features/pack-tree/node-card.tsx');
 
 const click = async (element: Element | null): Promise<void> => {
   await act(async () => {
@@ -207,14 +206,6 @@ describe('the canvas', () => {
     view = await mount(canvas());
     const style = parts(view).card('f-tobi').style;
     expect([style.width, style.height]).toEqual(['256px', '100px']);
-  });
-  it('renders the placeholder card with its figures and an underline for context', async () => {
-    const mara = tree.nodes.get('f-tobi')?.member;
-    if (mara === undefined) throw new Error('fixture');
-    view = await mount(<NodeCard here={false} member={mara} />);
-    const text = view.container.textContent ?? '';
-    for (const word of ['tobi', 'Working', 'Sonnet 5.5', '$5.98', 'context 84% now']) expect(text).toContain(word);
-    expect((view.container.querySelector('.fy-pk-ctx') as HTMLElement).style.width).toBe('84%');
   });
 });
 

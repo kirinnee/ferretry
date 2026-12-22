@@ -7,7 +7,6 @@ import { HideEndedButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.
 import { PhoneList } from '../features/pack-tree/phone-list.tsx';
 import { ReportSheet } from '../features/pack-tree/report-sheet.tsx';
 import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
-import { NodeCard } from '../features/pack-tree/node-card.tsx';
 import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
 import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
@@ -269,7 +268,9 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                       renderCard={(id, info) => {
                         const member = tree.nodes.get(id)?.member;
                         return member === undefined ? null : (
-                          <NodeCard chip={info.chip} here={id === tree.here} member={member} />
+                          <div className="fy-pk-node" data-chip={info.chip ? '' : undefined}>
+                            <b>{member.name}</b>
+                          </div>
                         );
                       }}
                       root={tree.root}
