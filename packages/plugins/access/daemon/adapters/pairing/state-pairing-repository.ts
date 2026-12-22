@@ -1,10 +1,7 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
-  type CapabilityGrants,
-  CapabilityGrantsSchema,
   type DaemonId,
   DaemonIdSchema,
-  type DeviceForm,
   DaemonNameSchema,
   DeviceRecordSchema,
   DevicesFile,
@@ -102,21 +99,30 @@ export class StatePairingRepository implements PairingDeviceStore {
     );
   }
 
-  async setGrants(id: string, grants: CapabilityGrants): Promise<boolean> {
-    const parsed = CapabilityGrantsSchema.parse(grants);
-    return await this.write(records =>
-      records.some(existing => existing.id === id)
-        ? records.map(existing => (existing.id === id ? { ...existing, grants: parsed } : existing))
-        : undefined,
-    );
-  }
-
-  async setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
-    return await this.write(records =>
-      records.some(existing => existing.id === id)
-        ? records.map(existing => (existing.id === id ? parseRecord({ ...existing, form, unlock }) : existing))
-        : undefined,
-    );
+  /**
+   * One device's record, changed INSIDE the write chain: `make` is handed the record as it is in THIS turn (every earlier
+   * change has landed) and answers the new record, or `undefined` for "no change, nothing written". What it throws is
+   * thrown and nothing is written; the chain goes on. Answers what the record was and what was written, or `undefined`
+   * for a device that is not there (revoked meanwhile: it never comes back).
+   */
+  async change(
+    id: string,
+    make: (current: PairingDeviceRecord) => PairingDeviceRecord | undefined,
+  ): Promise<{ readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined> {
+    let answer: { readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined;
+    await this.write(records => {
+      const before = records.find(existing => existing.id === id);
+      if (before === undefined) return undefined;
+      const made = make(before);
+      if (made === undefined) {
+        answer = { before, after: before };
+        return undefined;
+      }
+      const after = parseRecord(made);
+      answer = { before, after };
+      return records.map(existing => (existing.id === id ? after : existing));
+    });
+    return answer;
   }
 
   async add(record: PairingDeviceRecord): Promise<void> {

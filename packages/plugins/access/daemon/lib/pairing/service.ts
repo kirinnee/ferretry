@@ -126,6 +126,12 @@ export interface PairingDeviceRecord {
   readonly keyRotatedAt?: string;
 }
 
+/** What the machine holds of one device's unlock: its form and whether it asks to unlock. */
+export interface DeviceUnlockState {
+  readonly form: DeviceForm;
+  readonly unlock: boolean;
+}
+
 export interface PairingDeviceStore {
   add(record: PairingDeviceRecord): Promise<void>;
   /** Every grant this daemon has persisted, in the order it granted them. */
@@ -142,10 +148,15 @@ export interface PairingDeviceStore {
   touch(id: string, lastSeenAt: string): Promise<void>;
   /** Replaces a device's key, reporting whether the device was still there to receive it. */
   rotateKey(id: string, publicKey: string, keyRotatedAt: string): Promise<boolean>;
-  /** Replaces one device's grants, reporting whether the device was still there to change. */
-  setGrants(id: string, grants: CapabilityGrants): Promise<boolean>;
-  /** Replaces one device's form and unlock, reporting whether the device was still there to change. */
-  setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean>;
+  /**
+   * Changes one device's record INSIDE the write chain, from the record as it is in that turn: `make` answers the new
+   * record or `undefined` for "no change"; what it throws is thrown and nothing is written. Answers the record before
+   * and after, or `undefined` for a device that is not there.
+   */
+  change(
+    id: string,
+    make: (current: PairingDeviceRecord) => PairingDeviceRecord | undefined,
+  ): Promise<{ readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined>;
 }
 
 /**
@@ -801,7 +812,9 @@ export class PairingService {
     if (record === undefined) return false;
     const keyRotatedAt = instant(this.options.clock.now());
     if (!(await this.options.devices.rotateKey(id, publicKey, keyRotatedAt))) return false;
-    this.options.credentials.refresh({ ...record, publicKey, keyRotatedAt });
+    // The LATEST live record, read again after the write: grants or unlock changed meanwhile must stay as they are now.
+    const latest = this.options.credentials.get(id);
+    if (latest !== undefined) this.options.credentials.refresh({ ...latest, publicKey, keyRotatedAt });
     return true;
   }
 
@@ -849,29 +862,50 @@ export class PairingService {
   }
 
   /**
-   * Replaces one device's form and unlock: the document first, then the live registry (the order
-   * {@link setDeviceGrants} keeps). Who may make the change is decided by the caller; this only records it.
+   * Changes one device's form and unlock: `make` is handed what is true in THIS turn of the document's write chain and
+   * answers the new state (or `undefined` for no change); the document first, then the live registry, from what was
+   * written. Who may make the change is decided inside `make` by the caller. Answers before and after, or nothing for a
+   * device that is not there.
    */
-  async setDeviceUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
-    if (this.options.credentials.get(id) === undefined) return false;
-    if (!(await this.options.devices.setUnlock(id, form, unlock))) return false;
+  async changeDeviceUnlock(
+    id: string,
+    make: (current: DeviceUnlockState) => DeviceUnlockState | undefined,
+  ): Promise<{ readonly before: DeviceUnlockState; readonly after: DeviceUnlockState } | undefined> {
+    const state = (record: PairingDeviceRecord): DeviceUnlockState => ({
+      form: record.form ?? DEFAULT_DEVICE_FORM,
+      unlock: deviceUnlockOn(record),
+    });
+    const changed = await this.options.devices.change(id, record => {
+      const next = make(state(record));
+      return next === undefined ? undefined : { ...record, form: next.form, unlock: next.unlock };
+    });
+    if (changed === undefined) return undefined;
+    const after = state(changed.after);
     const latest = this.options.credentials.get(id);
-    if (latest !== undefined) this.options.credentials.refresh({ ...latest, form, unlock });
-    return true;
+    if (latest !== undefined) this.options.credentials.refresh({ ...latest, ...after });
+    return { before: state(changed.before), after };
   }
 
   /**
-   * Replaces one device's grants: the document first, then the live registry, so a failed write leaves
-   * nothing changed — the order `revokeDevice` keeps, for its reason. Who may make the change is decided
-   * by the caller (`DeviceGrantService`); this only records it.
+   * Changes one device's grants: `make` is handed the grants as they are in THIS turn of the document's write chain and
+   * answers the new ones (the same object for "no change", which writes nothing, or throws a refusal, which writes
+   * nothing). The document first, then the live registry from what was written, so a failed write leaves nothing changed
+   * — the order `revokeDevice` keeps, for its reason. Who may make the change is decided by the caller
+   * (`DeviceGrantService`), inside `make`. Answers the grants before and after, or nothing for a device that is not there.
    */
-  async setDeviceGrants(id: string, grants: CapabilityGrants): Promise<boolean> {
-    if (this.options.credentials.get(id) === undefined) return false;
-    if (!(await this.options.devices.setGrants(id, grants))) return false;
-    // The LATEST record, re-read after the write: a sighting that landed meanwhile must survive too.
+  async changeDeviceGrants(
+    id: string,
+    make: (current: CapabilityGrants) => CapabilityGrants,
+  ): Promise<{ readonly before: CapabilityGrants; readonly after: CapabilityGrants } | undefined> {
+    const changed = await this.options.devices.change(id, record => {
+      const grants = make(record.grants);
+      return grants === record.grants ? undefined : { ...record, grants };
+    });
+    if (changed === undefined) return undefined;
+    // The LATEST live record, re-read after the write: a sighting that landed meanwhile must survive too.
     const latest = this.options.credentials.get(id);
-    if (latest !== undefined) this.options.credentials.refresh({ ...latest, grants });
-    return true;
+    if (latest !== undefined) this.options.credentials.refresh({ ...latest, grants: changed.after.grants });
+    return { before: changed.before.grants, after: changed.after.grants };
   }
 
   /**

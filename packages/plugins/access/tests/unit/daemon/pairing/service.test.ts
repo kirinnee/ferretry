@@ -200,22 +200,21 @@ class RecordingDevices implements PairingDeviceStore {
     return true;
   }
 
-  async setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
-    if (this.failure !== undefined) throw this.failure;
-    if (!this.records.some(record => record.id === id)) return false;
-    this.records = this.records.map(record => (record.id === id ? { ...record, form, unlock } : record));
-    return true;
-  }
-
   /** Held so a case can make the write wait, and race it against a sighting. */
   grantWrite: Promise<void> = Promise.resolve();
 
-  async setGrants(id: string, grants: CapabilityGrants): Promise<boolean> {
+  async change(
+    id: string,
+    make: (current: PairingDeviceRecord) => PairingDeviceRecord | undefined,
+  ): Promise<{ readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined> {
     if (this.failure !== undefined) throw this.failure;
     await this.grantWrite;
-    if (!this.records.some(record => record.id === id)) return false;
-    this.records = this.records.map(record => (record.id === id ? { ...record, grants } : record));
-    return true;
+    const before = this.records.find(record => record.id === id);
+    if (before === undefined) return undefined;
+    const after = make(before);
+    if (after === undefined) return { before, after: before };
+    this.records = this.records.map(record => (record.id === id ? after : record));
+    return { before, after };
   }
 }
 
@@ -237,6 +236,12 @@ class RecordingDeviceState {
     return 1;
   }
 }
+
+/** What the old setters did: a change that does not depend on the state it finds. */
+const setUnlock = async (service: PairingService, id: string, form: DeviceForm, unlock: boolean): Promise<boolean> =>
+  (await service.changeDeviceUnlock(id, () => ({ form, unlock }))) !== undefined;
+const setGrants = async (service: PairingService, id: string, grants: CapabilityGrants): Promise<boolean> =>
+  (await service.changeDeviceGrants(id, () => grants)) !== undefined;
 
 function fixture(
   options: {
@@ -713,8 +718,7 @@ describe('PairingService redemption', () => {
       remove: async () => false,
       touch: async () => undefined,
       rotateKey: async () => false,
-      setGrants: async () => false,
-      setUnlock: async () => false,
+      change: async () => undefined,
     };
     const service = new PairingService({
       daemonId: DAEMON_ID,
@@ -936,11 +940,11 @@ describe('PairingService phone or laptop (owner ruling 2026-12-17)', () => {
   it('should write a changed form and unlock to the document first, then the live registry', async () => {
     const { devices, service } = await redeem('laptop');
 
-    should(await service.setDeviceUnlock(FIRST_DEVICE_ID, 'phone', false)).equal(true);
+    should(await setUnlock(service, FIRST_DEVICE_ID, 'phone', false)).equal(true);
 
     should(devices.records[0]).containEql({ form: 'phone', unlock: false });
     should(service.deviceUnlock(FIRST_DEVICE_ID)).equal(false);
-    should(await service.setDeviceUnlock('fy_device_id_gone', 'phone', false)).equal(false);
+    should(await setUnlock(service, 'fy_device_id_gone', 'phone', false)).equal(false);
   });
 });
 
@@ -1881,7 +1885,7 @@ describe('PairingService device grants', () => {
     const { service, devices, credentials } = await paired();
 
     // Act
-    const changed = await service.setDeviceGrants(FIRST_DEVICE_ID, WIDENED);
+    const changed = await setGrants(service, FIRST_DEVICE_ID, WIDENED);
 
     // Assert
     should(changed).be.true();
@@ -1895,7 +1899,7 @@ describe('PairingService device grants', () => {
     devices.failure = new Error('disk unavailable');
 
     // Act + Assert
-    await should(service.setDeviceGrants(FIRST_DEVICE_ID, LIMITED_DEVICE_GRANTS)).be.rejectedWith('disk unavailable');
+    await should(setGrants(service, FIRST_DEVICE_ID, LIMITED_DEVICE_GRANTS)).be.rejectedWith('disk unavailable');
     should(credentials.get(FIRST_DEVICE_ID)?.grants).deepEqual(FULL_DEVICE_GRANTS);
   });
 
@@ -1904,9 +1908,9 @@ describe('PairingService device grants', () => {
     const { service, devices } = await paired();
 
     // Act
-    const unknown = await service.setDeviceGrants(SECOND_DEVICE_ID, WIDENED);
+    const unknown = await setGrants(service, SECOND_DEVICE_ID, WIDENED);
     devices.records = [];
-    const vanished = await service.setDeviceGrants(FIRST_DEVICE_ID, WIDENED);
+    const vanished = await setGrants(service, FIRST_DEVICE_ID, WIDENED);
 
     // Assert
     should([unknown, vanished]).deepEqual([false, false]);
@@ -1922,7 +1926,7 @@ describe('PairingService device grants', () => {
 
     // Act
     service.seen(FIRST_DEVICE_ID);
-    await service.setDeviceGrants(FIRST_DEVICE_ID, WIDENED);
+    await setGrants(service, FIRST_DEVICE_ID, WIDENED);
     await new Promise(resolve => setTimeout(resolve, 0));
 
     // Assert

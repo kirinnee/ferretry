@@ -99,10 +99,12 @@ function deviceGrantsOver(
     devices: {
       deviceGrants: id => devices.get(id),
       isWorker: () => false,
-      setDeviceGrants: async (id, next) => {
-        if (!devices.has(id)) return false;
-        devices.set(id, next);
-        return true;
+      changeDeviceGrants: async (id, make) => {
+        const before = devices.get(id);
+        if (before === undefined) return undefined;
+        const after = make(before);
+        devices.set(id, after);
+        return { before, after };
       },
     },
     daemonWide: () => grants.enforced(),
@@ -606,7 +608,11 @@ describe('the device-grant service on its own', () => {
     const grants = grantSubsystem();
     await grants.refresh();
     const racing = new DeviceGrantService({
-      devices: { deviceGrants: () => LIMITED_DEVICE_GRANTS, setDeviceGrants: async () => false, isWorker: () => false },
+      devices: {
+        deviceGrants: () => LIMITED_DEVICE_GRANTS,
+        changeDeviceGrants: async () => undefined,
+        isWorker: () => false,
+      },
       daemonWide: () => grants.enforced(),
       audit: { record: async () => undefined, recent: async () => ({ entries: [], unreadable: 0, truncated: false }) },
       clock: { nowMs: () => 0 },

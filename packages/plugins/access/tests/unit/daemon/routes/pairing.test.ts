@@ -153,10 +153,12 @@ function mount(
       devices: {
         deviceGrants: id => devices.get(id),
         isWorker: () => false,
-        setDeviceGrants: async (id, next) => {
-          if (!devices.has(id)) return false;
-          devices.set(id, next);
-          return true;
+        changeDeviceGrants: async (id, make) => {
+          const before = devices.get(id);
+          if (before === undefined) return undefined;
+          const after = make(before);
+          devices.set(id, after);
+          return { before, after };
         },
       },
       daemonWide: () => daemonWide,
@@ -173,10 +175,12 @@ function mount(
       devices: {
         deviceUnlock: id => unlocks.get(id)?.unlock,
         deviceForm: id => unlocks.get(id)?.form,
-        setDeviceUnlock: async (id, form, unlock) => {
-          if (!unlocks.has(id)) return false;
-          unlocks.set(id, { form, unlock });
-          return true;
+        changeDeviceUnlock: async (id, make) => {
+          const before = unlocks.get(id);
+          if (before === undefined) return undefined;
+          const after = make(before) ?? before;
+          unlocks.set(id, after);
+          return { before, after };
         },
       },
       audit: {
@@ -1191,7 +1195,11 @@ describe('worker registration (W1: one passkey, from the app, never from a comma
     const routes = pairingRoutes(
       new FakePairing(),
       new DeviceGrantService({
-        devices: { deviceGrants: id => worker.get(id), isWorker: () => true, setDeviceGrants: async () => true },
+        devices: {
+          deviceGrants: id => worker.get(id),
+          isWorker: () => true,
+          changeDeviceGrants: async () => undefined,
+        },
         daemonWide: () => DEFAULT_CAPABILITY_GRANTS,
         audit: {
           record: async () => undefined,
