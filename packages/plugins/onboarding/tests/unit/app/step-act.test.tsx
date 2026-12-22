@@ -1,7 +1,7 @@
 /**
  * `StepHost.act` (onboarding O3, contract rule 10): a page whose own act IS the answer hands it to the footer. The footer then holds
- * that act as its ONE primary in place of Next (with the page's one quiet action beside it), Back and Finish later stay in the
- * bar, and giving the act back (`act(null)`) returns the footer to Next.
+ * that act as its ONE primary in place of Next (with the page's one quiet action beside it), Back stays in the bar and "Skip for now"
+ * under the primary (a page with a quiet action of its own draws no second skip), and giving the act back (`act(null)`) returns the footer to Next.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { StepHost } from '@ferretry/kernel/contract';
@@ -109,22 +109,38 @@ describe('a page act is the footer primary', () => {
     expect(seen.pressed).toEqual(['done', 'next']);
   });
 
-  test('Back and Finish later are the bar’s, whatever the act', async () => {
+  test('Back is the bar’s and Skip for now the footer’s, whatever the act', async () => {
     const seen: Seen = { pressed: [] };
-    const c = await draw(seen, host => <ActPage host={host} withQuiet />);
+    const c = await draw(seen, host => <ActPage host={host} withQuiet={false} />);
     expect(c.querySelectorAll('[data-step-back]')).toHaveLength(1);
+    expect(must(c.querySelector('[data-step-back]'), 'back').closest('[data-step-progress]')).not.toBeNull();
     expect(c.querySelectorAll('[data-step-later]')).toHaveLength(1);
-    expect(c.querySelector('.fy-spf__actions [data-step-back], .fy-spf__actions [data-step-later]')).toBeNull();
+    expect(c.querySelectorAll('.fy-spf__actions [data-step-later]')).toHaveLength(1);
+    expect(c.querySelector('[data-step-progress] [data-step-later]')).toBeNull();
+    expect(c.querySelector('.fy-spf__actions [data-step-back]')).toBeNull();
+    expect(c.querySelector('[data-step-later-means]')?.textContent).toBe('You can do this later in Settings.');
     await interact(() => must(c.querySelector<HTMLElement>('[data-step-back]'), 'back').click());
     await interact(() => must(c.querySelector<HTMLElement>('[data-step-later]'), 'later').click());
     expect(seen.pressed).toEqual(['back', 'later']);
-    expect(c.querySelector('.fy-sp-progress__text')?.textContent).toBe('Step 2 of 3 · Ask — next: Three');
+    expect(c.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe(
+      'Step 2 of 3 · Ask — next: Three',
+    );
+  });
+
+  test('a page with its own quiet answer draws no second skip', async () => {
+    const seen: Seen = { pressed: [] };
+    const c = await draw(seen, host => <ActPage host={host} withQuiet />);
+    expect(c.querySelector('[data-step-later]')).toBeNull();
+    expect(c.querySelector('[data-step-later-means]')).toBeNull();
   });
 
   test('a page with no act keeps Next as the one primary', async () => {
     const seen: Seen = { pressed: [] };
     const c = await draw(seen, host => <PlainPage host={host} />);
-    expect([...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent)).toEqual(['Next']);
+    expect([...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent)).toEqual([
+      'Skip for now',
+      'Next',
+    ]);
     expect(c.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
   });
 
@@ -132,10 +148,14 @@ describe('a page act is the footer primary', () => {
     const seen: Seen = { pressed: [] };
     const c = await draw(seen, host => <ActPage host={host} withQuiet={false} />);
     expect([...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent)).toEqual([
+      'Skip for now',
       'Add a passkey',
     ]);
     await interact(() => seen.host?.act?.(null));
-    expect([...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent)).toEqual(['Next']);
+    expect([...c.querySelectorAll('.fy-spf__actions button')].map(button => button.textContent)).toEqual([
+      'Skip for now',
+      'Next',
+    ]);
   });
 
   test('a busy act keeps its place, locks the footer and says what it is doing', async () => {

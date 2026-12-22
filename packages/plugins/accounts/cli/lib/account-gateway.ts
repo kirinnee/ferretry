@@ -1,5 +1,11 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
+  type PasswordChangeResult,
+  PasswordChangeResultSchema,
+  type RaisePasswordChangeRequest,
+  PendingActedSchema,
+  RaisePasswordChangeRequestSchema,
+  SetChangeUrlRequestSchema,
   type AccountHintList,
   type ImportPreview,
   ImportPreviewSchema,
@@ -90,6 +96,30 @@ export class ProtocolAccountGateway implements IAccountGateway {
       params: { id },
       body: GeneratePasswordRequestSchema.parse(body),
     });
+  }
+
+  async changePassword(id: string, body: RaisePasswordChangeRequest): Promise<PasswordChangeResult> {
+    return await this.#call('POST /v1/accounts/:id/password/change', PasswordChangeResultSchema, {
+      params: { id },
+      body: RaisePasswordChangeRequestSchema.parse(body),
+    });
+  }
+
+  async setChangeUrl(id: string, changeUrl: string | null): Promise<void> {
+    await this.#call('PUT /v1/accounts/:id/change-url', z.looseObject({}), {
+      params: { id },
+      body: SetChangeUrlRequestSchema.parse({ changeUrl }),
+    });
+  }
+
+  async actOnPending(id: string, act: 'promote' | 'discard'): Promise<{ readonly acted: boolean }> {
+    return await this.#call(
+      act === 'promote'
+        ? 'POST /v1/accounts/:id/password/pending/promote'
+        : 'POST /v1/accounts/:id/password/pending/discard',
+      PendingActedSchema,
+      { params: { id } },
+    );
   }
 
   async removeAccount(id: string): Promise<RemovedAccount> {

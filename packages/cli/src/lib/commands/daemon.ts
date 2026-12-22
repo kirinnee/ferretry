@@ -5,11 +5,11 @@ import type { Manifest, PluginClient } from '@ferretry/kernel/manifest';
 import { optionOn } from '../argv.ts';
 import type { DaemonController } from '../daemon/controller.ts';
 import { ClientResetInventory } from '../daemon/reset-inventory.ts';
-import { WORK_PLUGINS } from '@ferretry/kernel/contract';
+import { terminalLine, WORK_PLUGINS } from '@ferretry/kernel/contract';
 import { EXIT } from '../errors.ts';
 import { judgePlugin } from '../guard.ts';
 import { workFileState } from '../plugins-file.ts';
-import { readFile } from './config.ts';
+import { readFile, waitingSentences } from './config.ts';
 import { downLines, readSupervisor, readTunnel, supervisorJson, supervisorLines } from './daemon-supervisor.ts';
 import { MidTurnUnreadableError } from '../update/mid-turn.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
@@ -64,9 +64,10 @@ async function workLines(ctx: ShellContext, off: readonly string[]): Promise<rea
     lines.push(
       `work     ${titled(of('restart'))} on in config/plugins.yaml but not started: restart the daemon with \`${binary} daemon restart\``,
     );
+  const waits = of('held').length > 0 ? await waitingSentences(ctx, 'plugins.yaml') : [];
   if (of('held').length > 0)
     lines.push(
-      `work     ${titled(of('held'))} wait for you to confirm config/plugins.yaml: \`${binary} config confirm plugins.yaml\`, then \`${binary} daemon restart\``,
+      `work     ${titled(of('held'))} wait for you in config/plugins.yaml${waits.length === 0 ? '' : `: ${waits.map(terminalLine).join('; ')}`} (see what waits: \`${binary} config confirm\`), then \`${binary} daemon restart\``,
     );
   for (const id of of('own-line'))
     lines.push(`work     ${titled([id])} turned off in config/plugins.yaml: \`${binary} plugin on ${id}\``);

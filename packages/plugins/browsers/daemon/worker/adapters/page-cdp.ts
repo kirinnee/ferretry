@@ -12,13 +12,26 @@ export async function pageSession(page: Page): Promise<CDPSession> {
   return await session;
 }
 
-/** The page's CDP session, as the acts that need DevTools directly see it. */
-export async function cdpOf(
-  page: Page,
-): Promise<{ send(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown> }> {
+/** What the acts that need DevTools directly may ask of a page. */
+export interface PageCdp {
+  send(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown>;
+}
+
+const ports = new WeakMap<Page, PageCdp>();
+
+/**
+ * The page's CDP session, as the acts that need DevTools directly see it. It is ONE object per page: whoever keeps state beside a
+ * page's port (the icon draw's "one at a time, remembered" rule) can only do so if the same page always answers with the same port.
+ */
+export async function cdpOf(page: Page): Promise<PageCdp> {
   const session = await pageSession(page);
-  return {
-    send: async (method, params) =>
-      await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
-  };
+  let port = ports.get(page);
+  if (port === undefined) {
+    port = {
+      send: async (method, params) =>
+        await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
+    };
+    ports.set(page, port);
+  }
+  return port;
 }

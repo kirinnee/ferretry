@@ -283,6 +283,8 @@ export type WorkerEvent =
   | { readonly kind: 'ready' }
   | { readonly kind: 'fatal'; readonly message: string }
   | { readonly kind: 'page-closed'; readonly pageId: string }
+  /** The page's picture could not be started again and is not asked for any more by itself. */
+  | { readonly kind: 'picture-stopped'; readonly pageId: string }
   | {
       readonly kind: 'frame';
       readonly frame: BrowserScreencastFrame;
@@ -358,6 +360,10 @@ export function parseWorkerLine(line: string): WorkerEvent {
     case 'page-closed': {
       const pageId = pageIdentity(message['pageId']);
       return pageId === undefined ? IGNORED : { kind: 'page-closed', pageId };
+    }
+    case 'screencast-stopped': {
+      const pageId = pageIdentity(message['pageId']);
+      return pageId === undefined ? IGNORED : { kind: 'picture-stopped', pageId };
     }
     default:
       break;

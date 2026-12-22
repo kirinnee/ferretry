@@ -27,6 +27,7 @@ import {
   LayoutPanelTop,
   ListChecks,
   ListOrdered,
+  Pencil,
   Plug,
   Sparkles,
   SquareTerminal,
@@ -110,6 +111,8 @@ const STATUS: Readonly<
   'needs-you': { Mark: CircleAlert, word: 'Needs you', tone: 'text-warn' },
   error: { Mark: TriangleAlert, word: 'Error', tone: 'text-err' },
   ended: { Mark: CircleDashed, word: 'Ended', tone: 'text-muted' },
+  // A pencil, not the spinner: nothing is running, a person's text is waiting for Save.
+  unsaved: { Mark: Pencil, word: 'Unsaved changes', tone: 'text-fg' },
 };
 
 /** The word for a status, for a tooltip or a screen reader. A tab doing nothing says nothing: idle has no word and no mark. */

@@ -29,10 +29,11 @@ export async function turnUsage(
   since?: Instant,
 ): Promise<readonly TurnUsage[] | undefined> {
   await ports.ready?.();
-  const record = registry.get(ferret);
-  if (record === undefined) return undefined;
   try {
-    return await ports.harness(record.harness)?.usage.turns(ferret, since);
+    // An archived ferret left memory but its transcript is still there: its summary names the harness (a read never revives it).
+    const harness = registry.get(ferret)?.harness ?? (await ports.archived?.(ferret))?.harness;
+    if (harness === undefined) return undefined;
+    return await ports.harness(harness)?.usage.turns(ferret, since);
   } catch {
     return undefined;
   }

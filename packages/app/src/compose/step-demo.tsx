@@ -21,8 +21,7 @@ export const StepDemoSlotContext = createContext<HTMLElement | null | undefined>
 export interface StepDemoProps {
   readonly children: ReactNode;
   /**
-   * On a phone, keep the demo (and the page's heading) pinned to the top of the screen while the body scrolls under them,
-   * so every pick is seen working. Beside the choices (a wide frame) the demo is always pinned. Layout: `step-page-frame.css`.
+   * No effect in the one-column frame (the demo sits under the heading and scrolls with the page); kept so callers need no change.
    */
   readonly pinned?: boolean;
 }

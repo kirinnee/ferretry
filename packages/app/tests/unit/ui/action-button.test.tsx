@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ActionButton } from '../../../src/ui/action-button.tsx';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { interact, mount, must } from '../../support/dom.ts';
 
 const buttonOf = (container: HTMLElement): HTMLButtonElement => must(container.querySelector('button'), 'the button');
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Moves the page clock: the spinner delay runs out with no real wait. */
+const wait = async (ms: number): Promise<void> => clock.advance(ms);
 const gate = (): { promise: Promise<void>; open: () => void; fail: (reason: unknown) => void } => {
   let open = (): void => undefined;
   let fail = (_reason: unknown): void => undefined;

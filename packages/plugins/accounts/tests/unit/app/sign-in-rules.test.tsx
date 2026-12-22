@@ -1,6 +1,7 @@
 /** The standing sign-in rule screens: sheet, card and Settings surface. */
 
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { SIGN_IN_RULE_ROOT_WARNING, SIGN_IN_RULE_TOTP_WARNING } from '../../../contract/routes/index.ts';
 import { SignInRuleCard } from '../../../app/features/accounts/sign-in-rule-card.tsx';
 import { SignInRuleSheet } from '../../../app/features/accounts/sign-in-rule-sheet.tsx';
@@ -167,6 +168,15 @@ describe('the rule card', () => {
 });
 
 describe('Settings › Secure copy', () => {
+  let clock: ManualClock | undefined;
+  afterEach(() => clock?.restore());
+  /** The page's own clock moves by 120 ms (twelve polls); nothing really waits. */
+  const later = async (): Promise<void> => {
+    await interact(async () => {
+      clock?.advance(120);
+      await new Promise(resolve => setImmediate(resolve));
+    });
+  };
   const fake = (answers: () => unknown) => {
     const calls: string[] = [];
     const { client } = answeredClient({
@@ -194,11 +204,12 @@ describe('Settings › Secure copy', () => {
 
   it('shows a clear sentence and no names on a 403 device, and stops asking', async () => {
     const { client, calls } = fake(() => Object.assign(new Error('forbidden'), { status: 403 }));
+    clock = installManualClock();
     const mounted = await mount(<SignInRulesSurface client={client} pollMs={10} />);
     try {
       expect(q(mounted.container, '[data-sign-in-rules-forbidden]').textContent).toBe(RULE_NO_ACCOUNTS_DEVICE_WORDS);
       expect(mounted.container.querySelector('[data-rule]')).toBeNull();
-      await interact(async () => await new Promise(resolve => setTimeout(resolve, 120)));
+      await later();
       expect(calls).toHaveLength(1);
     } finally {
       await mounted.unmount();
@@ -207,10 +218,11 @@ describe('Settings › Secure copy', () => {
 
   it('keeps asking after an ordinary failure', async () => {
     const { client, calls } = fake(() => new Error('offline'));
+    clock = installManualClock();
     const mounted = await mount(<SignInRulesSurface client={client} pollMs={10} />);
     try {
       expect(q(mounted.container, '[data-sign-in-rules-error]').textContent).toContain('offline');
-      await interact(async () => await new Promise(resolve => setTimeout(resolve, 120)));
+      await later();
       expect(calls.length).toBeGreaterThan(1);
     } finally {
       await mounted.unmount();

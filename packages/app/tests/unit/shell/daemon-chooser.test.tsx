@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { lazy, type ReactNode, useState } from 'react';
 import { BottomSheet } from '../../../src/ui/bottom-sheet.tsx';
 import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
@@ -22,6 +22,7 @@ import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { interact, mount } from '../../support/dom.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /**
@@ -174,8 +175,16 @@ const browser: ShellWindow = {
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
   document: { documentElement: document.documentElement },
 };
+/** The page's timers are the clock's: nothing the shell arms really waits. */
+let pageClock: ManualClock;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let i = 0; i < 10; i += 1) {
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
+    pageClock.advance(10);
+  }
 };
 
 /** d1 runs Asker; d2 (the locked one) runs it too; d3 has Asker turned off. */
@@ -258,6 +267,7 @@ function setup(
 
 const go = (path: string): void => window.history.replaceState({}, '', path);
 afterEach(() => {
+  pageClock.restore();
   go('/');
   answers.chosen = [];
   answers.previews = [];

@@ -677,6 +677,7 @@ export class ManagedWorktreeAdapter {
           try {
             await verifyRemovalMetadata(this.fileSystem, input.managed, identity);
             const lock = input.retainQuarantine ? trashLockReason(input.managed) : undefined;
+            input.permit?.();
             if (lock !== undefined) await this.gateway.lockForTrash(pinnedCwd, input.managed.path, lock);
             await this.fileSystem.quarantineRename(
               input.managed.path,
@@ -687,6 +688,7 @@ export class ManagedWorktreeAdapter {
                 await verifyCheckout();
               },
               input.retainQuarantine ? true : undefined,
+              input.permit,
             );
             if (input.retainQuarantine) return;
             await verifyRemovalMetadata(this.fileSystem, input.managed, identity);

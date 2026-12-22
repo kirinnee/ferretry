@@ -153,6 +153,8 @@ bun scripts/ci/unit-timings.ts || status=1
 # THE 30-SECOND FILE GATE over this run's own JUnit reports: a new file the committed table has never measured is caught on its first slow run.
 mapfile -t slow_reports < <(find coverage/unit coverage/scripts -name junit.xml 2>/dev/null | sort)
 if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
+# The list of unit files that still use a real process, server or wait only shrinks (the guard itself is a preload of bunfig.unit.toml).
+bun scripts/ci/unit-real-allow.ts || status=1
 # Judge even a red run: a missing group or uncovered source is reported alongside test failures.
 ./scripts/ci/coverage-ledger.sh unit --groups coverage/unit/groups || status=1
 if [[ ${FY_CI_STATIC_JOB:-} != 1 ]]; then

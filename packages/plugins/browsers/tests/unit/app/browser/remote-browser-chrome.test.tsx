@@ -88,6 +88,8 @@ describe('remote browser status bar', () => {
     ).root;
     expect(texts(failed)).toContain('Page failed');
     expect(texts(failed)).toContain('Display disconnected — reconnecting…');
+    const stopped = render(<RemoteBrowserStatusBar status={running({})} connection="stopped" />).root;
+    expect(texts(stopped)).toContain('The live picture stopped.');
     const unknown = render(<RemoteBrowserStatusBar status={null} connection="detached" />).root;
     expect(texts(unknown)).toContain('checking');
     expect(texts(unknown)).toContain('No input yet');

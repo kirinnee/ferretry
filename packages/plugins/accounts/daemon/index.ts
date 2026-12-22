@@ -15,6 +15,7 @@ import manifest from '../manifest.ts';
 import { buildAccounts } from './accounts.ts';
 import { sshAgentsFor } from './lib/ssh-agents/api.ts';
 import type { TwoFactorStageId } from '../contract/routes/index.ts';
+import { AccountsClone } from './lib/copy-accounts.ts';
 import { AccountsSavedLogins } from './lib/saved-logins-hook.ts';
 import { buildRules } from './rules.ts';
 
@@ -78,6 +79,11 @@ export default implementDaemon(manifest, {
           choice: a.core.choice,
           identities: a.core.identities,
           grants: b.grants,
+          ...(a.core.vault === undefined ? {} : { vault: a.core.vault }),
+        }),
+        // The Vault's copy to another machine reaches the account store only through this hook (no route, no tool of Accounts').
+        'secrets.clone-parts:accounts': new AccountsClone({
+          directory: a.core.logins.accounts,
           ...(a.core.vault === undefined ? {} : { vault: a.core.vault }),
         }),
         'redaction.sources:source': a.masks,

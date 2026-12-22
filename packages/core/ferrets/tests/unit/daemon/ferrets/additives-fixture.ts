@@ -99,6 +99,8 @@ export interface AdditivesOptions {
   readonly storedLastSnapshot?: (ferret: FerretId) => Promise<string | undefined>;
   /** The last-screen keeper a stop or an exit settle calls (unbound by default: nothing is kept). */
   readonly lastSnapshot?: FerretsPorts['lastSnapshot'];
+  /** What the pane is asking, as the daemon reads it (`FerretsApi.prompt`; unbound by default). */
+  readonly promptState?: FerretsPorts['promptState'];
   /** Told of every `ferret.changed` the service raises (the events stream's source), with its payload. */
   readonly changed?: FerretsPorts['changed'];
 }
@@ -154,6 +156,7 @@ export function additivesFixture(options: AdditivesOptions = {}) {
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     ...(options.storedLastSnapshot === undefined ? {} : { storedLastSnapshot: options.storedLastSnapshot }),
     ...(options.lastSnapshot === undefined ? {} : { lastSnapshot: options.lastSnapshot }),
+    ...(options.promptState === undefined ? {} : { promptState: options.promptState }),
   };
   const service = new FerretsService(registry, tokens, ports);
   return {

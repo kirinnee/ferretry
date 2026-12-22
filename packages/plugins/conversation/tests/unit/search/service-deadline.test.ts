@@ -1,21 +1,57 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
+import { nextTurn } from '../../support/app/page-clock.ts';
 import { workRedaction } from '../../../daemon/search/adapters/redaction.ts';
 import { WorkSearchService } from '../../../daemon/search/lib/service.ts';
 import type { WorkSource } from '../../../contract/index.ts';
 import { askWork, FakeSource, IndexedSource, NOW_MS, query, taskWork } from '../../support/work.ts';
 import type { Deadline } from '@ferretry/std';
 
+let clock: ManualClock | null = null;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
+
+/** A call's answer once its 60 ms budget ran out on the manual clock: it must come then, as it would in real time. */
+const answered = async <T>(work: Promise<T>): Promise<T> => {
+  let over = false;
+  const outcome = work.finally(() => {
+    over = true;
+  });
+  outcome.catch(() => undefined);
+  for (let spent = 0; spent < 500 && !over; spent += 20) {
+    clock?.advance(20);
+    await nextTurn();
+  }
+  if (!over) throw new Error('still pending');
+  return await outcome;
+};
+
+/** The service, with every call it answers driven past its budget. */
+const driven = (service: WorkSearchService): WorkSearchService => {
+  const { search, related } = service;
+  service.search = (...args) => answered(search.apply(service, args));
+  service.related = (...args) => answered(related.apply(service, args));
+  return service;
+};
+
 const ready = () => new IndexedSource('board', 'card', [taskWork({ id: 'F1', title: 'Quartz plan' })]);
 
 // The production adapter opens the scope asynchronously, just as Vault does for declared sources.
 const serviceWith = (read: Parameters<typeof workRedaction>[0]['read'], sources: readonly WorkSource[] = [ready()]) =>
-  new WorkSearchService({
-    sources,
-    redaction: workRedaction({ read }),
-    now: () => NOW_MS,
-    warn: () => undefined,
-    budgetMs: 60,
-  });
+  driven(
+    new WorkSearchService({
+      sources,
+      redaction: workRedaction({ read }),
+      now: () => NOW_MS,
+      warn: () => undefined,
+      budgetMs: 60,
+    }),
+  );
 
 describe('one service deadline', () => {
   test('a gated display scope fails closed by 60 ms even with a ready indexed source', async () => {
@@ -128,21 +164,18 @@ describe('the related check has one deadline too', () => {
       readonly readsAskWhole?: (id: string, title: string, ferret: string, deadline: Deadline) => Promise<boolean>;
     } = {},
   ) =>
-    new WorkSearchService({
-      sources: options.sources ?? [asks()],
-      redaction: workRedaction({
-        read: options.read ?? (async work => await work({ text: (text: string) => text } as never)),
+    driven(
+      new WorkSearchService({
+        sources: options.sources ?? [asks()],
+        redaction: workRedaction({
+          read: options.read ?? (async work => await work({ text: (text: string) => text } as never)),
+        }),
+        now: () => NOW_MS,
+        warn: () => undefined,
+        budgetMs: 60,
+        ...(options.readsAskWhole === undefined ? {} : { readsAskWhole: options.readsAskWhole }),
       }),
-      now: () => NOW_MS,
-      warn: () => undefined,
-      budgetMs: 60,
-      ...(options.readsAskWhole === undefined ? {} : { readsAskWhole: options.readsAskWhole }),
-    });
-  const within = async <T>(work: Promise<T>, ms: number): Promise<T> =>
-    await Promise.race([
-      work,
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('still pending')), ms)),
-    ]);
+    );
 
   test('an index that is not ready in time answers no match, by the budget', async () => {
     const gate = Promise.withResolvers<void>();
@@ -153,7 +186,7 @@ describe('the related check has one deadline too', () => {
     };
     const service = relatedWith({ sources: [hung] });
     try {
-      expect(await within(service.related(request), 500)).toEqual({ matches: [] });
+      expect(await service.related(request)).toEqual({ matches: [] });
     } finally {
       gate.resolve();
       await service.settled();
@@ -172,7 +205,7 @@ describe('the related check has one deadline too', () => {
     expect((await service.related(request)).matches.map(match => match.hit.id)).toEqual(['A1']);
     hold = true;
     try {
-      expect(await within(service.related(request), 500)).toEqual({ matches: [] });
+      expect(await service.related(request)).toEqual({ matches: [] });
     } finally {
       gate.resolve();
     }
@@ -189,7 +222,7 @@ describe('the related check has one deadline too', () => {
       },
     });
     try {
-      expect(await within(service.related(request, { ferret: 'sub' }), 500)).toEqual({ matches: [] });
+      expect(await service.related(request, { ferret: 'sub' })).toEqual({ matches: [] });
       expect(seen?.remainingMs()).toBeLessThanOrEqual(60);
     } finally {
       gate.resolve();
@@ -209,7 +242,7 @@ describe('the related check has one deadline too', () => {
         return await new Promise<boolean>(() => undefined);
       },
     });
-    expect(await within(service.related(request, { ferret: 'sub' }), 500)).toEqual({ matches: [] });
+    expect(await service.related(request, { ferret: 'sub' })).toEqual({ matches: [] });
     // Every ask was asked about under the very same deadline: the budget of the whole call, never one per ask.
     expect(seen).toHaveLength(5);
     expect(new Set(seen).size).toBe(1);

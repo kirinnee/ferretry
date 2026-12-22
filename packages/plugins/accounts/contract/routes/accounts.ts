@@ -51,7 +51,10 @@ import {
 import {
   MAX_PASSWORD_HISTORY,
   MAX_USES,
+  ChangeUrlSchema,
   PasswordHistoryRecordSchema,
+  PendingChangeSummarySchema,
+  PendingPasswordRecordSchema,
   PasswordHistorySummarySchema,
   UseRecordSchema,
 } from './password-history.ts';
@@ -389,6 +392,10 @@ const AccountRecordSchema = z.strictObject({
   history: z.array(PasswordHistoryRecordSchema).max(MAX_PASSWORD_HISTORY).optional(),
   /** The last {@link MAX_USES} times the password was typed: names and times only. Absent: none. */
   uses: z.array(UseRecordSchema).max(MAX_USES).optional(),
+  /** A new password typed at the site but not yet proven by a sign-in (W4-1b): sealed, and named here so a sweep keeps it. */
+  pendingPassword: PendingPasswordRecordSchema.optional(),
+  /** Where the site changes a password, when `/.well-known/change-password` is not there (W4-1b). */
+  changeUrl: ChangeUrlSchema.optional(),
   /** Tags, favourite and when it was archived (W3-1): how the owner keeps their list, never secret. */
   ...AccountOrganisingSchema.shape,
   /** Accounts the owner said are NOT one account ("these look like one account" → "Keep apart"), by key. */
@@ -408,11 +415,12 @@ export type AccountRecord = z.infer<typeof AccountRecordSchema>;
  */
 export function sealedNamesOf(
   account: Pick<AccountRecord, 'seals' | 'factors'> &
-    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'ssh'>>,
+    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'pendingPassword' | 'ssh'>>,
 ): readonly string[] {
   return [
     ...(account.seals.password === undefined ? [] : [account.seals.password]),
     ...(account.history ?? []).map(old => old.seal),
+    ...(account.pendingPassword === undefined ? [] : [account.pendingPassword.seal]),
     ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),
     ...(account.recoveryCodes ?? []).map(code => code.seal),
     ...(account.note?.seal === undefined ? [] : [account.note.seal]),
@@ -524,6 +532,13 @@ export function accountIndexProblems(document: {
       claim(account.seals.password, handle, account.key, 'PASSWORD', ['accounts', handle, 'seals', 'password']);
     for (const [index, old] of (account.history ?? []).entries())
       claim(old.seal, handle, account.key, 'PASSWORD', ['accounts', handle, 'history', index]);
+    if (account.pendingPassword !== undefined)
+      claim(account.pendingPassword.seal, handle, account.key, 'PASSWORD', [
+        'accounts',
+        handle,
+        'pendingPassword',
+        'seal',
+      ]);
     for (const [index, field] of (account.extras ?? []).entries())
       if (field.seal !== undefined)
         claim(field.seal, handle, account.key, 'EXTRA', ['accounts', handle, 'extras', index]);
@@ -677,6 +692,10 @@ export const AccountSummarySchema = z.strictObject({
   ssh: SshKeySummarySchema.optional(),
   /** How many old passwords are kept and when the password last changed. OWNER VIEW ONLY. */
   history: PasswordHistorySummarySchema.optional(),
+  /** A change that started and has not been proven (W4-1b): when and where. OWNER VIEW ONLY. */
+  pendingChange: PendingChangeSummarySchema.optional(),
+  /** Where the site changes a password, as the owner recorded it (W4-1b). OWNER VIEW ONLY. */
+  changeUrl: ChangeUrlSchema.optional(),
   tags: z.array(TagSchema).max(MAX_TAGS).readonly().optional(),
   favourite: z.literal(true).optional(),
   /** Archived: hidden from ferrets (they read it as Never) and from the default list. */

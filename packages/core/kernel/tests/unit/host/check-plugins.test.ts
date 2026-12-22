@@ -899,11 +899,11 @@ describe('follow-up: the kernel owns its timers and its sentence', () => {
               },
             }),
           ],
-          { clock, selftestTimeoutMs: 100 },
+          { clock, selftestTimeoutMs: 40 },
         ),
       );
       expect(out[0]).toBe('patch        patched');
-      expect(out[1]).toBe('hang         ! it did not finish within 100 ms');
+      expect(out[1]).toBe('hang         ! it did not finish within 40 ms');
     } finally {
       globalThis.setTimeout = realSetTimeout;
       globalThis.clearTimeout = realClearTimeout;

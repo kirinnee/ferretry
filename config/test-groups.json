@@ -131,7 +131,18 @@
     {
       "name": "shard-4",
       "job": "a",
-      "prefixes": ["packages/core/mailbox/"]
+      "prefixes": [
+        "packages/core/mailbox/",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-q.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-r.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-s.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-u.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-w.test.ts"
+      ]
     },
     {
       "name": "shard-5",
@@ -188,6 +199,7 @@
         "packages/app/tests/integration/machine-stop.visual.test.ts",
         "packages/app/tests/integration/mobile-pages.visual.test.ts",
         "packages/app/tests/integration/notification-open.test.ts",
+        "packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts",
         "packages/app/tests/integration/onboarding-e2e.visual.test.ts",
         "packages/app/tests/integration/pairing-code-leak.visual.test.ts",
         "packages/app/tests/integration/plugin-frame.security.test.ts",

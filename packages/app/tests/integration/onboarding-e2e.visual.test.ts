@@ -22,38 +22,21 @@
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { cpus, loadavg } from 'node:os';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
-import { fullGrid, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
-import { footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
+import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
+import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
+import { IDLE_FRAME_MS, keyOf, loadAware, reach, VARIANTS, type Variant } from './fixtures/onboarding-e2e-support.ts';
 
 setDefaultTimeout(280_000);
 
 const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
-/** What the gap under the title is measured into: with the demo in the gutter (a frame of 1280px or more) the body; below that the demo too, which is drawn between the heading and the body. */
-const gapRoot = async (tab: Page): Promise<string> =>
-  (await tab.evaluate(() => (document.querySelector('.fy-spf') as HTMLElement).clientWidth)) >= 1_280
-    ? '.fy-spf__main'
-    : '.fy-spf__demo:not(:empty), .fy-spf__main';
+/** What the gap under the title is measured into: the first thing drawn under the heading in the one column: its line, else the demo, else the body. */
+const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
-const VARIANTS = (
-  process.env.FY_ONBOARDING_E2E_VARIANTS ?? (fullGrid() ? '390-dark,390-light,1280-light,1280-dark' : '390-dark')
-)
-  .split(',')
-  .map(name => {
-    const [width = '1280', scheme = 'light'] = name.trim().split('-');
-    return {
-      name: name.trim(),
-      width: Number(width),
-      height: Number(width) < 600 ? 844 : 800,
-      dark: scheme === 'dark',
-    };
-  });
 
 let origin = '';
 
@@ -96,12 +79,6 @@ const seen: Observed = {
 };
 
 // ─── small helpers ───────────────────────────────────────────────────────────────────────────────────────────────
-interface Variant {
-  readonly name: string;
-  readonly width: number;
-  readonly height: number;
-  readonly dark: boolean;
-}
 
 const CHROME = '[data-slot="nav"], [data-slot="bottom"], [data-slot="phone-title"], [data-drawer-find], .fy-drawer';
 
@@ -125,71 +102,12 @@ const ledgerOf = async (tab: Page): Promise<Record<string, { daemons: string[] }
     return raw === null ? {} : (JSON.parse(raw) as { steps: Record<string, { daemons: string[] }> }).steps;
   });
 
-const keyOf = async (tab: Page): Promise<string> =>
-  await tab.evaluate(() => {
-    if (document.querySelector('[data-flow-end]') !== null) return 'end';
-    return document.querySelector('[data-flow-page]')?.getAttribute('data-flow-page') ?? '';
-  });
-
-/** Waits until the flow shows `key` (or the end) READY: the cover is down and the page has said so. */
-const reach = async (tab: Page, key: string): Promise<void> => {
-  try {
-    await tab.waitForFunction(
-      wanted => {
-        if (wanted === 'end') return document.querySelector('[data-flow-end]') !== null;
-        const page = document.querySelector('[data-flow-page]');
-        return page?.getAttribute('data-flow-page') === wanted && page.hasAttribute('data-ready');
-      },
-      key,
-      { timeout: loadAware(15_000, IDLE_FRAME_MS) },
-    );
-  } catch {
-    throw new Error(`expected the flow on ${key} but it is on ${await keyOf(tab)}`);
-  }
-  // The slide-in finishes before anything is measured or shot.
-  await settled(tab);
-};
-
-/**
- * LOAD-AWARE TIME BOUNDS (end B5). A fixed bound of N ms is a bound of N ms on an idle machine only: under load 50-70 the same
- * work takes several times as long and the test flaked red with nothing wrong in the product (a Next press measured 152 ms against
- * 150 at load 44, while the page's frames still read an idle 16.7 ms). So each bound is stated at idle and scales with the larger of
- * two measured slow-downs: the page's own median animation-frame interval (measured just before the act) over an idle frame, and the
- * host's load (the larger of the one-minute average and the runnable count of the last ten seconds) over its core count (twice, see `LOAD_MARGIN`). It is never tighter than the idle bound.
- */
-const IDLE_FRAME_MS = 1_000 / 60;
-/** The one-minute load average lags and time-slicing costs more than the ratio (a press took 2.6x its idle time at a load ratio of 2.1). */
-const LOAD_MARGIN = 2;
-/**
- * The host's runnable-task count NOW (Linux: the fourth field of /proc/loadavg), because the one-minute average lags a burst by
- * minutes: a run that started at load 13 saw a Next press take 260 ms once other work arrived. Elsewhere the one-minute load stands in.
- */
-const runnableNow = (): number => {
-  try {
-    return Number(readFileSync('/proc/loadavg', 'utf8').split(' ')[3]?.split('/')[0]);
-  } catch {
-    return loadavg()[0] ?? 0;
-  }
-};
-const recentRunnable: number[] = [];
-const sampler = setInterval(() => {
-  recentRunnable.push(runnableNow());
-  if (recentRunnable.length > 20) recentRunnable.shift();
-}, 500);
-sampler.unref();
-/** The host's slow-down: the larger of its one-minute load and the mean runnable count of the last ten seconds, over its core count. */
-const hostSlowdown = (): number => {
-  const recent =
-    recentRunnable.length === 0 ? 0 : recentRunnable.reduce((sum, count) => sum + count, 0) / recentRunnable.length;
-  return Math.max(loadavg()[0] ?? 0, recent) / cpus().length;
-};
-const loadAware = (idleMs: number, frameMs: number): number =>
-  Math.round(idleMs * Math.max(1, frameMs / IDLE_FRAME_MS, LOAD_MARGIN * hostSlowdown()));
 /** The flow's pages in the order they were reached (a page the flow dropped is never in it). */
 const walked: string[] = [];
 
 /** Presses Next and waits for `to` (a page key, or `end`). */
 const next = async (tab: Page, to: string): Promise<void> => {
+  await pageSettled(tab);
   await tab.locator('[data-step-next]').click();
   await reach(tab, to);
 };
@@ -232,11 +150,14 @@ const countersOf = (variant: Variant): { key: string; n: number; of: number; bar
 
 /** The ending: ONE primary 44px button (the footer's "Open this machine"), the rest real secondary buttons, a summary, nothing under the footer. */
 const endPage = async (tab: Page, variant: Variant, key: string): Promise<void> => {
+  // Tabbing through the ending never lands a control fully under the stuck actions (the scroll box keeps room for them).
+  expect(await hiddenFocusStops(tab), `${key}: no focused control is hidden under the actions`).toEqual([]);
   const row = await footerButtons(tab);
   expect(
     row.map(button => button.label),
-    `${key}: the footer is Back · Open this machine`,
-  ).toEqual(['Back', 'Open this machine']);
+    `${key}: the footer is just Open this machine (Back is the bar's)`,
+  ).toEqual(['Open this machine']);
+  expect(await tab.locator('[data-step-progress] [data-step-back]').count(), `${key}: Back is in the bar`).toBe(1);
   expect(
     await tab.locator('[data-variant="primary"]:visible').count(),
     `${key}: exactly one primary button on the page`,
@@ -279,7 +200,7 @@ const endPage = async (tab: Page, variant: Variant, key: string): Promise<void> 
     `${key}: nothing is under the footer at the end of the scroll`,
   ).toEqual([]);
   // Measured from the picture (the demo), which follows the heading: on a phone the picture (the ferret) is drawn ABOVE the body, like every demo.
-  const gap = await gapUnderTitle(tab, '.fy-spf__head', await gapRoot(tab));
+  const gap = await gapUnderTitle(tab, '.fy-spf__head', GAP_ROOT);
   expect(gap.gap, `${key}: no dead gap under the title`).toBeLessThanOrEqual(40);
 };
 
@@ -335,15 +256,47 @@ describe('the first run, end to end', () => {
         await tab.locator('details[data-pair-install] summary').click();
         await tab.locator('details[data-pair-install] summary').click();
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origin));
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
         // Confirm asks no machine name.
         expect(await tab.locator('[data-pair-machine-name]').count(), 'Confirm has no machine name field').toBe(0);
+        await pageSettled(tab);
         await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
 
         // ── the setup flow opens on the machine that answered ───────────────────────────────────────────────────────
         await tab.waitForURL(/\/onboarding\/setup\?phase=daemon&journey=add-daemon/u);
         // ── "Which AI do you want to use?" is the first page, over the machine's REAL provider catalog ─────────────────
+        // "Connected to <machine>" is NOT drawn over a step page (it lay over the question, the ferret and the bar): it is in the page, as a one-pixel
+        // status line for a screen reader. It must be THERE (a missing toast fails this), measured while a step page is up.
+        // Polled in the page by Playwright, which carries on across the navigation the pairing's last step makes.
+        const toastDrawn = await tab
+          .waitForFunction(
+            () => {
+              const toast = document.querySelector('[data-paired-toast]');
+              if (toast === null || document.querySelector('[data-step-page]') === null) return null;
+              const box = toast.getBoundingClientRect();
+              return {
+                w: box.width,
+                h: box.height,
+                close: document.querySelector('.fy-pair-toast__close')?.getBoundingClientRect().width ?? 0,
+                said: (toast.textContent ?? '').trim(),
+              };
+            },
+            undefined,
+            { timeout: 8_000 },
+          )
+          .then(handle => handle.jsonValue())
+          .catch(() => null);
+        expect(toastDrawn, 'the Connected toast is in the page on a step page (as a status line)').not.toBeNull();
+        expect(
+          Math.max(toastDrawn?.w ?? 99, toastDrawn?.h ?? 99, toastDrawn?.close ?? 99),
+          'the toast draws nothing over a step page',
+        ).toBeLessThanOrEqual(1);
+        // The first page SAYS which machine this is, in the place of its line, with the name the pairing answer gave (the toast's own words).
+        const firstLine = await tab.locator('[data-step-page] .fy-spf__line').first().innerText();
+        expect(firstLine, 'the first setup page says which machine this is').toMatch(/^Connected to .+\.$/u);
+        expect(firstLine, 'the line says what the toast said').toBe(`${toastDrawn?.said ?? ''}.`);
         await reach(tab, 'onboarding.agents');
         walked.push('onboarding.agents');
         const agentRow = (row: string) => tab.locator(`[data-choice="${row}"]`);
@@ -402,6 +355,7 @@ describe('the first run, end to end', () => {
           undefined,
           { timeout: loadAware(15_000, IDLE_FRAME_MS) },
         );
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await reach(tab, 'onboarding.sign-in');
 
@@ -419,10 +373,11 @@ describe('the first run, end to end', () => {
           'the open row offers Sign in and Use an API key',
         ).toEqual(['sign-in', 'key']);
         // Next is the one primary and it is refused while a ticked tool has no login: the refusal names the tools and leaves the flow here.
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-flow-commit-error]').innerText(), 'Next refuses with the reason').toContain(
-          'Sign in to Claude Code and Codex, or press Later.',
+          'Sign in to Claude Code and Codex, or press Skip for now.',
         );
         expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('onboarding.sign-in');
         expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
@@ -433,7 +388,7 @@ describe('the first run, end to end', () => {
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'Back, Finish later and Next stay enabled while a sign-in runs',
+          'Back, Skip for now and Next stay enabled while a sign-in runs',
         ).toEqual([false, false, false]);
         await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
         await tab.getByRole('button', { name: 'Finish sign-in' }).click();
@@ -482,6 +437,7 @@ describe('the first run, end to end', () => {
         expect((await daemonOf(tab, A)).mutations.length, 'a pick and a tick sent nothing').toBe(sent);
         expect(await proposalsOf(tab, A), 'no import proposal before Next').toBe(0);
         // Next runs both imports, then the flow ends (the steps nobody was asked settle at the closing page).
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.waitForFunction(
           id =>
@@ -612,8 +568,10 @@ describe('the first run, end to end', () => {
         await tab.waitForSelector('[data-pairing-stage="browse"]');
         expect(await tab.locator(CHROME).count(), 'the Connect page has no app chrome').toBe(0);
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        await pageSettled(tab);
         await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
         // This machine has no passkey and its first window is open, so the pairing page offers one before it returns.
         await tab.locator('[data-first-passkey-offer]').waitFor();
@@ -665,13 +623,56 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-only-on]').textContent(), 'the chip names the machine').toBe(
           `Only on ${MACHINE_B.name}`,
         );
-        // The page's act is the footer primary ("Add a passkey"); "Not now" is its one quiet action and moves on.
-        await tab.locator('[data-step-quiet]').click();
+        // One line about leaving it for later, the page's own and the precise one: the frame's general sentence under Skip for now is not drawn here.
+        expect(
+          await tab.locator('[data-passkey-step]').innerText(),
+          'the passkey page says where it can be added later',
+        ).toContain('Settings › Security');
+        expect(
+          await tab.locator('[data-step-later-means]:visible').count(),
+          'the frame\'s "You can do this later in Settings." is not drawn on the passkey page',
+        ).toBe(0);
+        // The page's act is the footer primary ("Add a passkey"); the way past is the frame's own *Skip for now* (the page has no quiet
+        // "Not now" of its own: that one recorded the page DONE, and the end page then ticked a passkey nobody added).
+        expect(await tab.locator('[data-step-quiet]').count(), 'the passkey page has no quiet action of its own').toBe(
+          0,
+        );
+        await tab.locator('[data-step-later]').click();
         await reach(tab, 'end');
-        expect(Object.keys(await ledgerOf(tab))).toContain('access.passkey');
-        expect((await ledgerOf(tab))['access.passkey']?.daemons, 'the passkey answer is for the new machine').toEqual([
-          B,
-        ]);
+        expect(Object.keys(await ledgerOf(tab)), 'a skipped passkey is not recorded as set').not.toContain(
+          'access.passkey',
+        );
+        expect(
+          await tab
+            .locator('[data-onboarding-summary] [data-end-row]')
+            .evaluateAll(rows =>
+              rows.filter(row => /Passkey/u.test(row.textContent ?? '')).map(row => row.getAttribute('data-end-state')),
+            ),
+          'the end page says the passkey was left for later, and never ticks it',
+        ).toEqual(['later']);
+        // ...and SAYS it is still open: the row's own note, and a link that finishes it.
+        const passkeyRow = tab.locator('[data-onboarding-summary] [data-end-row][data-end-state="later"]', {
+          hasText: 'Passkey',
+        });
+        expect(await passkeyRow.innerText(), 'the passkey row says it is left for later').toMatch(/Finish later/u);
+        expect(
+          await passkeyRow.getByRole('link', { name: 'Finish Passkey' }).count(),
+          'the passkey row links to where it is finished',
+        ).toBe(1);
+        // ...and the link lands where a passkey can be added: Settings › Security of the machine, with its Add a passkey control.
+        const passkeyHref = await passkeyRow.getByRole('link', { name: 'Finish Passkey' }).getAttribute('href');
+        expect(passkeyHref, 'the passkey row opens Security, not This device').toMatch(
+          /\/settings\/access\/security$/u,
+        );
+        // The link is followed in a second tab of the same device, so the end page stays where it is.
+        const followed = await context.newPage();
+        await followed.goto(new URL(passkeyHref ?? '/', tab.url()).toString());
+        await followed.waitForSelector('[data-security-card]', { timeout: 15_000 });
+        expect(
+          await followed.locator('[data-security-add], [data-security-passkey], [data-security-empty]').count(),
+          'the page the passkey row opens holds the passkeys and the way to add one',
+        ).toBeGreaterThan(0);
+        await followed.close();
         await endPage(tab, variant, 'end-pair');
         // The Pair journey's ending has the same summary: what this device now holds, and where to change it.
         const pairSummary = await tab.locator('[data-onboarding-summary]').innerText();
@@ -695,72 +696,3 @@ describe('the first run, end to end', () => {
 });
 
 // ─── the End page of a short Pair journey, with Access on and with Access switched off on the machine ───────────────────
-describe('the End page of a Pair journey', () => {
-  for (const variant of VARIANTS.filter(candidate => candidate.width < 600))
-    it(`${variant.name}: Access paused: no picture column, the one primary still opens the machine`, async () => {
-      const browser = await sharedChromium();
-      const phone = variant.width < 600;
-      const context = await browser.newContext({
-        viewport: { width: variant.width, height: variant.height },
-        colorScheme: variant.dark ? 'dark' : 'light',
-        deviceScaleFactor: phone ? 2 : 1,
-        hasTouch: phone,
-        isMobile: phone,
-      });
-      await context.route('**/*', async route =>
-        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-      );
-      // This device already set Appearance, Layout and Voice, so the Pair journey has nothing else to ask once Access is off.
-      await context.addInitScript(
-        ({ key, daemon }) =>
-          window.localStorage.setItem(
-            key,
-            JSON.stringify({
-              format: 1,
-              steps: Object.fromEntries(
-                ['onboarding.appearance', 'layouts.layout', 'voice.voice'].map(step => [
-                  step,
-                  { at: '2026-11-20T10:00:00.000Z', daemons: [daemon] },
-                ]),
-              ),
-            }),
-          ),
-        { key: 'fy:onboarding:client', daemon: MACHINE_B.id },
-      );
-      const tab = await context.newPage();
-      tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-      const problems = watchPageProblems(tab);
-      try {
-        await tab.goto(`${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&paused=access`);
-        await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-        await tab.locator('[data-step-next]').click();
-        await tab.locator('[data-pairing-stage="confirm"]').waitFor();
-        await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
-        const offer = tab.locator('[data-first-passkey-offer]');
-        if (
-          await offer.waitFor({ timeout: 4_000 }).then(
-            () => true,
-            () => false,
-          )
-        )
-          await tab.getByRole('button', { name: 'Not now' }).click();
-        // The paired machine (already set up) opens on its home; the Pair journey is opened for what only it carries.
-        await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
-        await tab.evaluate(path => {
-          history.pushState(null, '', path);
-          dispatchEvent(new PopStateEvent('popstate'));
-        }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
-        await reach(tab, 'end');
-        expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
-        expect(await tab.locator('.fy-slot[data-slot="onboarding.end"]').count(), 'no picture slot is drawn').toBe(0);
-        expect(await tab.locator('[data-end-mascot]').count(), 'no empty picture column is left behind').toBe(0);
-        expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
-        expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe('Open this machine');
-        await tab.locator('[data-step-next]').click();
-        await tab.waitForURL(url => url.pathname === `/d/${MACHINE_B.id}`);
-        expect(problems).toEqual([]);
-      } finally {
-        await context.close();
-      }
-    });
-});

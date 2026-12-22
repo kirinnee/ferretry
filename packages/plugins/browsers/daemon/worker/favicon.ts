@@ -10,15 +10,28 @@
  * WHAT A HOSTILE SITE CAN PUT HERE, and no more: one small raster image of its choosing (PNG, ICO, JPEG or WebP, at most
  * {@link FAVICON_MAX_BYTES} bytes and {@link FAVICON_MAX_EDGE} px a side), drawn at 16 px in an `<img>` in the viewer's tab.
  * It can look like another site's icon (it is a picture, so the address stays the only proof of whose page it is); it
- * cannot run anything (no SVG: an image in an `<img>` is never scripted, but a vector file is a document with a parser of
- * its own, so none is accepted) and it cannot make the browser decode a huge image (the dimensions are read from the
- * file's own header and refused past the edge limit: a small file can still describe a 30000 px picture).
+ * cannot make the browser decode a huge image (the dimensions are read from the file's own header and refused past the edge
+ * limit: a small file can still describe a 30000 px picture).
+ *
+ * AN SVG IS NEVER PASSED ON, ONLY A PICTURE OF IT. A vector file is a document with a parser of its own, so no SVG byte ever
+ * leaves the worker and none is ever put into a document of ours. When no raster icon passes, an SVG (at most
+ * {@link FAVICON_SVG_MAX_BYTES} bytes, taken from what Chrome fetched or from the page's own `data:image/svg+xml` link, and an SVG
+ * only if BOTH its response type and its bytes say so) is drawn by Chrome in the page's own tab as an `<img>` onto a fixed
+ * {@link FAVICON_DRAWN_EDGE} px canvas and read back as a PNG (`adapters/favicon-draw.ts`: an image is never scripted and loads
+ * nothing). That PNG is a stranger's data like any other: it goes through the SAME {@link checkFavicon} and must be exactly
+ * {@link FAVICON_DRAWN_EDGE} px square. Any failure is a reason, never an error. The page must not NOTICE the draw: where its own
+ * content security policy (as Chrome itself reports it, {@link drawAllowedByStatus}) would refuse a `data:` image, or cannot be known, nothing
+ * is drawn, since a refused image is an event the page can read and a report it can receive.
  */
 
 import { BROWSER_MAX_FAVICON_BYTES, BROWSER_MAX_FAVICON_URL_CHARS } from '../../contract/wire/browser.ts';
 
 /** The most bytes of icon taken, before base64. A 32 px PNG or a small ICO is 1-5 KB; a status carries one per tab. */
 export const FAVICON_MAX_BYTES = BROWSER_MAX_FAVICON_BYTES;
+/** The most bytes of SVG source taken to be drawn (the picture that comes out is still held to {@link FAVICON_MAX_BYTES}). */
+export const FAVICON_SVG_MAX_BYTES = 32 * 1024;
+/** The side of the square an SVG is drawn on, and so exactly the size its PNG must declare. */
+export const FAVICON_DRAWN_EDGE = 32;
 /** The widest or tallest an icon may declare itself, in pixels. */
 export const FAVICON_MAX_EDGE = 256;
 /** The longest the whole `data:` URL can be: its prefix and base64 of {@link FAVICON_MAX_BYTES}. */
@@ -146,14 +159,19 @@ export function readingOfBytes(bytes: Uint8Array): FaviconReading {
     : { faviconWhy: checked.why };
 }
 
-const MAX_HREF_CHARS = 2048;
+/** The longest an `http(s):` icon address may be. */
+export const MAX_HREF_CHARS = 2048;
+/** The longest a `data:` icon address may be: an SVG of {@link FAVICON_SVG_MAX_BYTES} bytes, percent-encoded at worst (3 characters a byte). */
+export const MAX_DATA_HREF_CHARS = FAVICON_SVG_MAX_BYTES * 3 + 64;
 const MAX_LINKS = 8;
 
 const isAddress = (value: unknown): value is string => {
-  if (typeof value !== 'string' || value.length > MAX_HREF_CHARS) return false;
+  // One character past the data: limit is kept (not more): it is how a too-long data: address says it is too large.
+  if (typeof value !== 'string' || value.length > MAX_DATA_HREF_CHARS + 1) return false;
   try {
     const protocol = new URL(value).protocol;
-    return protocol === 'http:' || protocol === 'https:' || protocol === 'data:';
+    if (protocol === 'data:') return true;
+    return (protocol === 'http:' || protocol === 'https:') && value.length <= MAX_HREF_CHARS;
   } catch {
     return false;
   }
@@ -169,6 +187,56 @@ export function iconLinksOf(value: unknown): readonly string[] | undefined {
   return Array.isArray(links) ? links.filter(isAddress).slice(0, MAX_LINKS) : undefined;
 }
 
+/**
+ * Whether EVERY policy lets the page load a `data:` image: its `img-src` (else `default-src`) names `data:` (`*` and `https:` do
+ * not match it), or it limits neither. A policy that does not is never provoked: a blocked image is a `securitypolicyviolation` event
+ * in the page and a report to its `report-uri`, and a report-only policy sends the report although the image loads.
+ */
+export function policiesAllowDataImages(policies: readonly string[]): boolean {
+  return policies.every(policy => {
+    const directives = new Map<string, readonly string[]>();
+    for (const part of policy.split(';')) {
+      const tokens = part.trim().split(/\s+/u);
+      const name = (tokens[0] ?? '').toLowerCase();
+      if (name !== '' && !directives.has(name))
+        directives.set(
+          name,
+          tokens.slice(1).map(token => token.toLowerCase()),
+        );
+    }
+    const images = directives.get('img-src') ?? directives.get('default-src');
+    return images === undefined || images.includes('data:');
+  });
+}
+
+/** The first Chrome major measured to list a document's policies in `Network.getSecurityIsolationStatus` (154, the test servers'; CI pins 156, `config/chrome-pin.json`). */
+export const CSP_STATUS_MIN_MAJOR = 154;
+
+/** The major of a Chrome version string such as "156.0.8078.47", or `undefined`. */
+export function chromeMajorOf(version: unknown): number | undefined {
+  const major = typeof version === 'string' ? /^(\d{1,4})\./u.exec(version)?.[1] : undefined;
+  return major === undefined ? undefined : Number(major);
+}
+
+/**
+ * Whether an SVG may be drawn NOW, from CHROME'S OWN answer to `Network.getSecurityIsolationStatus { frameId }` (asked right before the
+ * draw): `status.csp` lists every policy in force on the document (header and `<meta>`, enforced and report-only, each already
+ * split), so nothing is parsed from headers or markup here. A blocked image would be a `securitypolicyviolation` event and a report the page
+ * can read, so the answer must be a clear yes: no `status`, a malformed list or a policy that does not let a `data:` image through is no.
+ * An ABSENT `csp` means "no policy" only on a Chrome that answers the field (`chromeVersion` major at least {@link CSP_STATUS_MIN_MAJOR});
+ * an older or unknown Chrome would leave it out whatever the page says, which must end in NO draw, never in one.
+ */
+export function drawAllowedByStatus(answer: unknown, chromeVersion: unknown): boolean {
+  const status = (
+    typeof answer === 'object' && answer !== null ? (answer as { status?: unknown }).status : undefined
+  ) as { csp?: unknown } | undefined;
+  if (typeof status !== 'object' || status === null) return false;
+  if (status.csp === undefined) return (chromeMajorOf(chromeVersion) ?? 0) >= CSP_STATUS_MIN_MAJOR;
+  if (!Array.isArray(status.csp) || status.csp.length > 64) return false;
+  const directives = status.csp.map(item => (item as { effectiveDirectives?: unknown } | null)?.effectiveDirectives);
+  return directives.every((item): item is string => typeof item === 'string') && policiesAllowDataImages(directives);
+}
+
 /** The page's implicit `/favicon.ico` address the locate answer names: one `http(s):` address, else `undefined`. */
 export function implicitIconOf(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -176,14 +244,37 @@ export function implicitIconOf(value: unknown): string | undefined {
   return isAddress(implicit) && !implicit.startsWith('data:') ? implicit : undefined;
 }
 
-const BASE64_DATA_ICON = /^data:[^,]*;base64,([A-Za-z0-9+/]*={0,2})$/iu;
+const BASE64_PAYLOAD = /^[A-Za-z0-9+/]*={0,2}$/u;
 
-/** The reading for an icon the page wrote into its link as a `data:` address: nothing is fetched, and the same byte checks apply. */
-export function dataIconReading(href: string): FaviconReading {
-  const match = BASE64_DATA_ICON.exec(href);
-  return match === null
-    ? { faviconWhy: 'unsupported' }
-    : readingOfBytes(Uint8Array.from(Buffer.from(match[1] ?? '', 'base64')));
+/**
+ * What a `data:` address the page wrote into its link holds, read without fetching anything: its bytes and declared type, or the
+ * reading that ends it ("none" for an empty one such as `data:,`, which names no picture; "too-large" past
+ * {@link FAVICON_SVG_MAX_BYTES}; "unsupported" for one that is not a well-formed base64 or percent-encoded body).
+ */
+function dataContent(href: string): { readonly bytes: Uint8Array; readonly mime: string } | FaviconReading {
+  if (href.length > MAX_DATA_HREF_CHARS) return { faviconWhy: 'too-large' };
+  const comma = href.indexOf(',');
+  if (comma < 0) return { faviconWhy: 'unsupported' };
+  const params = href
+    .slice('data:'.length, comma)
+    .split(';')
+    .map(part => part.trim().toLowerCase());
+  const payload = href.slice(comma + 1);
+  if (payload === '') return { faviconWhy: 'none' };
+  const mime = params[0]?.includes('/') === true ? params[0] : 'text/plain';
+  let bytes: Uint8Array;
+  if (params.at(-1) === 'base64') {
+    if (!BASE64_PAYLOAD.test(payload)) return { faviconWhy: 'unsupported' };
+    if (Math.floor((payload.length * 3) / 4) > FAVICON_SVG_MAX_BYTES) return { faviconWhy: 'too-large' };
+    bytes = Uint8Array.from(Buffer.from(payload, 'base64'));
+  } else {
+    try {
+      bytes = new TextEncoder().encode(decodeURIComponent(payload));
+    } catch {
+      return { faviconWhy: 'unsupported' };
+    }
+  }
+  return bytes.length > FAVICON_SVG_MAX_BYTES ? { faviconWhy: 'too-large' } : { bytes, mime };
 }
 
 /** A page's icon reading as it crosses the worker boundary: `faviconWithheld` says the worker deliberately sent none (see {@link iconOfPage}). */
@@ -202,40 +293,101 @@ export function iconOfPage(protectedContext: boolean, reading: () => FaviconRead
 
 /** What Chrome already fetched at one icon address, as the worker kept it. */
 export interface SeenIcon {
-  /** The body (at most {@link FAVICON_MAX_BYTES} bytes), or none when it was larger. */
+  /** The body (at most {@link FAVICON_SVG_MAX_BYTES} bytes), or none when it was larger. */
   readonly bytes: Uint8Array;
   readonly tooLarge: boolean;
+  /** The type Chrome reported for the response (no parameters, lower case), when it did. Only an SVG's needs it. */
+  readonly mime?: string;
 }
 
+const SVG_PROLOG = /^(?:\s*(?:<\?xml[^>]*\?>|<!--(?:(?!-->)[\s\S])*-->|<!DOCTYPE[^>[]*>))*\s*<svg[\s/>]/u;
+
 /**
- * The reading for a page that names the icon `links`: the first whose picture Chrome already fetched and whose bytes pass
- * {@link checkFavicon}, else the first refusal, else "none" when the page names no icon and "unavailable" when it names
- * some Chrome did not fetch (or fetched where this cannot see it: see `adapters/favicon-seen.ts`). `implicit` (the page's own
- * `/favicon.ico`) is tried after the links, and only counts when Chrome fetched it: a page whose links Chrome refused (an SVG it
- * picked) can still show the raster `/favicon.ico` Chrome also fetched. It never turns "none" into "unavailable".
+ * Whether these bytes are an SVG to draw: the response type (or a `data:` address's own) says `image/svg+xml` AND the bytes are
+ * UTF-8 text whose first element is `<svg` (after an XML declaration, comments or a plain DOCTYPE), never by an address. Anything
+ * that declares an entity is no SVG here: a parser is asked to expand those.
+ */
+export function isSvgIcon(bytes: Uint8Array, mime: string | undefined): boolean {
+  if (mime !== 'image/svg+xml' || bytes.length === 0 || bytes.length > FAVICON_SVG_MAX_BYTES) return false;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes).replace(/^\uFEFF/u, '');
+    return SVG_PROLOG.test(text) && !text.includes('<!ENTITY');
+  } catch {
+    return false;
+  }
+}
+
+const DRAWN_URL = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
+
+/**
+ * The reading for what the page-side draw answered (`adapters/favicon-draw.ts`): a stranger's data like any other. A PNG data URL is
+ * decoded, must declare exactly {@link FAVICON_DRAWN_EDGE} px a side, and then goes through the SAME {@link readingOfBytes} as any
+ * icon (signature, size header, byte and edge limits); the URL is rebuilt from the checked bytes. Anything else is a reason.
+ */
+export function drawnReading(answer: unknown): FaviconReading {
+  const { url, why } = (typeof answer === 'object' && answer !== null ? answer : {}) as {
+    url?: unknown;
+    why?: unknown;
+  };
+  if (typeof url !== 'string') return { faviconWhy: why === 'unsupported' ? 'unsupported' : 'unavailable' };
+  const match = url.length > FAVICON_MAX_URL_CHARS ? null : DRAWN_URL.exec(url);
+  if (match === null) return { faviconWhy: url.length > FAVICON_MAX_URL_CHARS ? 'too-large' : 'unavailable' };
+  const bytes = Uint8Array.from(Buffer.from(match[1] ?? '', 'base64'));
+  const size = pngSize(bytes);
+  if (size?.[0] !== FAVICON_DRAWN_EDGE || size[1] !== FAVICON_DRAWN_EDGE) return { faviconWhy: 'unavailable' };
+  return readingOfBytes(bytes);
+}
+
+/** Draws an SVG (`bytes`, already {@link isSvgIcon}) to a PNG reading in the page's own tab, or says why not. Never throws. */
+export type DrawSvg = (bytes: Uint8Array) => Promise<FaviconReading>;
+
+/**
+ * The reading for a page that names the icon `links`. A raster picture Chrome already fetched whose bytes pass
+ * {@link checkFavicon} is the first choice (links in the page's own order, then `implicit`). Only when none does is an SVG drawn
+ * (`draw`, in the same order, stopping at the first that gives a picture), so a page's SVG is never drawn when a raster would do.
+ * With no `draw` an SVG is "unsupported". Else the first refusal, else "none" when the page names no icon (an empty `data:,` link
+ * included) and "unavailable" when it names some Chrome did not fetch (or fetched where this cannot see it: see
+ * `adapters/favicon-seen.ts`). `implicit` (the page's own `/favicon.ico`) is tried after the links, and only counts when Chrome
+ * fetched it. It never turns "none" into "unavailable".
  */
 export async function pickIcon(
   links: readonly string[],
   seen: (href: string) => Promise<SeenIcon | undefined>,
   implicit?: string,
+  draw?: DrawSvg,
 ): Promise<FaviconReading> {
   let why: FaviconWhy | undefined;
+  let empty = 0;
+  const note = (reason: FaviconWhy | undefined): void => {
+    if (reason === 'none') empty += 1;
+    else why ??= reason;
+  };
+  const vectors: Uint8Array[] = [];
   for (const href of implicit === undefined || links.includes(implicit) ? links : [...links, implicit]) {
-    const reading = await readingOfLink(href, seen);
-    if (reading?.favicon !== undefined) return reading;
-    why ??= reading?.faviconWhy;
+    const found = href.startsWith('data:') ? dataContent(href) : await seen(href);
+    if (found === undefined) continue;
+    if (!('bytes' in found)) {
+      note(found.faviconWhy);
+      continue;
+    }
+    if ('tooLarge' in found && found.tooLarge) {
+      note('too-large');
+      continue;
+    }
+    if (isSvgIcon(found.bytes, found.mime)) {
+      vectors.push(found.bytes);
+      continue;
+    }
+    const reading = readingOfBytes(found.bytes);
+    if (reading.favicon !== undefined) return reading;
+    note(reading.faviconWhy);
   }
-  return { faviconWhy: why ?? (links.length === 0 ? 'none' : 'unavailable') };
-}
-
-async function readingOfLink(
-  href: string,
-  seen: (href: string) => Promise<SeenIcon | undefined>,
-): Promise<FaviconReading | undefined> {
-  if (href.startsWith('data:')) return dataIconReading(href);
-  const hit = await seen(href);
-  if (hit === undefined) return undefined;
-  return hit.tooLarge ? { faviconWhy: 'too-large' } : readingOfBytes(hit.bytes);
+  for (const bytes of vectors) {
+    const drawn = draw === undefined ? ({ faviconWhy: 'unsupported' } as const) : await draw(bytes);
+    if (drawn.favicon !== undefined) return drawn;
+    note(drawn.faviconWhy);
+  }
+  return { faviconWhy: why ?? (links.length - empty === 0 ? 'none' : 'unavailable') };
 }
 
 const DATA_URL = /^data:(image\/(?:png|x-icon|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;

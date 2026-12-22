@@ -1,10 +1,11 @@
 import type { ApiResponse } from '@ferretry/kernel/contract';
+import { FERRET_MARK_SVG } from '@ferretry/std';
 import type { ConnectorEndpoints } from '../ports.ts';
 import type { OAuthError, ReconnectReason } from '../oauth/model.ts';
 
 /**
  * Every HTML page the connector's public listener can show a person (docs/mcp-connector.md "Pages a person sees").
- * They share one template: a plain headline saying what happened, one obvious action, the steps to connect again,
+ * They share one template: the ferret mark (drawn in the page, nothing is loaded), a plain headline saying what happened, one obvious action, the steps to connect again,
  * and the machine-readable reference in small print for support. No script, no external asset, no token, no secret,
  * and nothing from the request beyond escaped client text in the waiting page.
  */
@@ -36,6 +37,7 @@ const STYLE = [
   '@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#ececec;--muted:#b0b0b0;--line:#3a3a3a;--accent:#8ab4ff;--on-accent:#0b1220}}',
   'body{background:var(--bg);color:var(--fg);font:18px/1.5 system-ui,sans-serif;margin:0}',
   'main{max-width:36rem;margin:0 auto;padding:2rem 1rem 3rem}',
+  'main>svg{display:block;width:3.5rem;height:3.5rem;margin:0 0 1rem}',
   'h1{font-size:1.6rem;line-height:1.25;margin:0 0 1rem}h2{font-size:1.1rem;margin:1.5rem 0 .5rem}',
   'ol{padding-left:1.4rem}li{margin:.4rem 0}',
   'a{color:var(--accent)}',
@@ -56,7 +58,7 @@ export function page(title: string, content: string, options: PageOptions = {}):
   return {
     status: options.status ?? 200,
     headers: new Map([...htmlHeaders, ...(options.headers ?? [])]),
-    body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">${options.refresh ? '<meta http-equiv="refresh" content="2">' : ''}<title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main><h1>${escapeHtml(title)}</h1>${content}</main></body></html>`,
+    body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">${options.refresh ? '<meta http-equiv="refresh" content="2">' : ''}<title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main>${FERRET_MARK_SVG}<h1>${escapeHtml(title)}</h1>${content}</main></body></html>`,
   };
 }
 

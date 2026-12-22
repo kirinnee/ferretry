@@ -1,6 +1,6 @@
 /** Settings › Claude connector: every state of the tab over a scripted client, and every act it can take. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { Mounted } from '@ferretry/app/testing';
+import { installManualClock, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { ConnectorSettings } from '../../../app/views/connector-settings.tsx';
 import type { ConnectorStatus } from '../../../contract/index.ts';
@@ -19,9 +19,12 @@ import {
 import { click, mountSettled, text, wait } from './support.tsx';
 
 let mounted: Mounted | undefined;
+let clock: ManualClock | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  clock?.restore();
+  clock = undefined;
 });
 
 const open = async (answers: Answers, options: { focus?: string | null; pollMs?: number } = {}) => {
@@ -231,6 +234,7 @@ describe('Settings › Claude connector', () => {
   });
 
   it('says so when the machine does not answer, and keeps what it showed through a failed poll', async () => {
+    clock = installManualClock();
     const failed = await open({ 'GET /v1/connector': new Error('closed') });
     expect(failed.root.querySelector('[data-setup-note="connector-failed"]')?.textContent).toContain('did not answer');
     await mounted?.unmount();
@@ -239,7 +243,7 @@ describe('Settings › Claude connector', () => {
     const { root } = await open({ 'GET /v1/connector': () => (up ? ON : new Error('closed')) }, { pollMs: 5 });
     expect(root.querySelector('[data-connector-url]')).not.toBeNull();
     up = false;
-    await wait(40);
+    await wait(clock as ManualClock, 40);
     expect(root.querySelector('[data-connector-url]')).not.toBeNull();
     expect(root.querySelector('[data-setup-note="connector-failed"]')).toBeNull();
   });
@@ -255,6 +259,7 @@ describe('Settings › Claude connector', () => {
   });
 
   it('waits while the page is hidden and reads at once when it is shown again', async () => {
+    clock = installManualClock();
     const shown = Object.getOwnPropertyDescriptor(document, 'visibilityState');
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     try {
@@ -263,7 +268,7 @@ describe('Settings › Claude connector', () => {
       expect(root.querySelector('[data-connector-url]')).toBeNull();
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
       document.dispatchEvent(new Event('visibilitychange'));
-      await wait(40);
+      await wait(clock as ManualClock, 40);
       expect(calls.length).toBeGreaterThan(0);
       expect(root.querySelector('[data-connector-url]')).not.toBeNull();
     } finally {
@@ -273,6 +278,7 @@ describe('Settings › Claude connector', () => {
   });
 
   it('reads again on its own while it is open, so a sign-in shows up without a reload', async () => {
+    clock = installManualClock();
     let status: ConnectorStatus = ON;
     let frozen = false;
     const { root } = await open(
@@ -281,7 +287,7 @@ describe('Settings › Claude connector', () => {
     );
     expect(root.querySelector('[data-connector-pending]')).toBeNull();
     status = { ...ON, pending: [pendingView()] };
-    await wait(60);
+    await wait(clock as ManualClock, 60);
     frozen = true;
     expect(root.querySelector('[data-connector-pending="cr_abcde23456"]')).not.toBeNull();
   });

@@ -27,6 +27,7 @@ export function createMachineLoopMeter(options: Parameters<typeof createLoopMete
         observeWork: observer => work.observe(observer),
         ...(health?.pressure === undefined ? {} : { pressure: machine.pressure }),
         machineHold: machine.view,
+        machineStrain: machine.strain,
       };
     },
     stopMachine: () => machine?.stop(),

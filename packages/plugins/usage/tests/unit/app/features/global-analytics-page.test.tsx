@@ -586,7 +586,9 @@ describe('GlobalAnalyticsPage', () => {
     );
     await settle();
     expect(client.calls.length).toBeGreaterThan(0);
-    expect(client.calls.every(call => call.route === 'GET /v1/usage/insights')).toBe(true);
+    // The overview's Commands section asks the same daemon, for the same days and zone.
+    const routes = new Set(client.calls.map(call => call.route));
+    expect([...routes].sort()).toEqual(['GET /v1/usage/insights', 'GET /v1/usage/insights/commands']);
     expect(text(renderer)).toContain('this machine');
   });
 

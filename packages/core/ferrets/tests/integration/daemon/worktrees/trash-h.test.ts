@@ -2,8 +2,11 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdir, readFile, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
+import { answering } from '../../../support/daemon/trash-authorization.ts';
 import { cleanupTempDirectories } from '../support/repository.ts';
 import { fixture } from '../support/trash-world.ts';
+
+const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
@@ -32,7 +35,7 @@ test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'out
       await symlink(outside, path.join(refs, 'retained'));
     }
     f.clock.advance(7 * 86400000);
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.row().trash!.phase).toBe('held');
     expect(await f.io.fileSystem.type(quarantinePath(row))).toBe('directory');
     await f.built.trash!.restore(f.target);
@@ -48,21 +51,28 @@ test('each purge chunk excludes a new ferret launch in the held checkout', async
   const held = quarantinePath(f.row()),
     remove = f.io.fileSystem.removeTree;
   let attempts = 0;
-  f.io.fileSystem.removeTree = async (target, identity, veto) =>
-    await remove(target, identity, async relative => {
-      await veto?.(relative);
-      if (target === held) {
-        attempts += 1;
-        expect(
-          await f.folders.launch(
-            path.join(held, 'inside'),
-            () => 'refused',
-            async () => 'launched',
-          ),
-        ).toBe('refused');
-      }
-    });
-  await f.built.trash!.purge();
+  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit, receipt) =>
+    await remove(
+      target,
+      identity,
+      async relative => {
+        await veto?.(relative);
+        if (target === held) {
+          attempts += 1;
+          expect(
+            await f.folders.launch(
+              path.join(held, 'inside'),
+              () => 'refused',
+              async () => 'launched',
+            ),
+          ).toBe('refused');
+        }
+      },
+      resumed,
+      permit,
+      receipt,
+    );
+  await f.built.trash!.purge(yes);
   expect(attempts).toBeGreaterThan(0);
   expect(f.kept).toEqual([]);
   expect(f.row().removedAt).toBeString();
@@ -72,7 +82,7 @@ test('missing launch exclusion keeps a held checkout restorable', async () => {
   const f = await fixture(undefined, false);
   await f.trash();
   f.clock.advance(7 * 86400000);
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('held');
   expect(f.kept.at(-1)).toContain('launch exclusion unavailable');
   await f.built.trash!.restore(f.target);

@@ -36,16 +36,18 @@ function harness() {
   const log = captureLog();
   const verdicts = { other: false, owner: true };
   const asked: { sentences: readonly string[]; secretAdd?: true }[] = [];
-  const files = createConfigFiles({
-    home: HOME,
-    fs,
-    clock: manualClock(),
-    log,
-    binary: 'fy',
-    etagKey: TEST_ETAG_KEY,
-    defs: [{ plugin: 'caps', def: capsDef }],
-    judge: input => (asked.push(input), input.secretAdd === true ? verdicts.owner : verdicts.other),
-  });
+  const make = () =>
+    createConfigFiles({
+      home: HOME,
+      fs,
+      clock: manualClock(),
+      log,
+      binary: 'fy',
+      etagKey: TEST_ETAG_KEY,
+      defs: [{ plugin: 'caps', def: capsDef }],
+      judge: input => (asked.push(input), input.secretAdd === true ? verdicts.owner : verdicts.other),
+    });
+  const files = make();
   const port = files.port('caps');
   /** Both caps at 5 in effect, then a ferret's plain write raising capA: held (the judge says no). */
   const stage = async (held = FERRET_RAISE) => {
@@ -56,7 +58,7 @@ function harness() {
     expect((await port.write(capsDef, undefined, held)).kind).toBe('held');
     asked.length = 0;
   };
-  return { fs, files, port, asked, verdicts, log, stage, disk: () => String(fs.snapshot().get(PATH)) };
+  return { fs, files, port, asked, verdicts, log, stage, restart: make, disk: () => String(fs.snapshot().get(PATH)) };
 }
 
 const ownerLines = (lines: readonly string[]) => lines.filter(line => line.includes('the owner put a secret'));
@@ -142,6 +144,53 @@ describe('held-edit patch: the whole text is still the writer’s whole text', (
     const outcome = await h.port.writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: whole\n');
     expect(outcome.kind).toBe('held');
     expect(h.port.file(capsDef)).toMatchObject({ capA: 5 });
+  });
+});
+
+describe('held-edit patch: a daemon restart keeps what waits waiting', () => {
+  test('held-edit patch: after a restart a whole text over a VALID held edit that still loosens is held whole, and the judge is not asked', async () => {
+    const h = harness();
+    await h.stage();
+    const again = h.restart();
+    await again.reload();
+    h.verdicts.other = true;
+    const outcome = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: mine\n');
+    expect(outcome.kind).toBe('held');
+    expect(h.asked).toEqual([]);
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5 });
+  });
+
+  test('held-edit patch: after a restart a whole text that loosens is held, and one that loosens nothing takes effect', async () => {
+    const h = harness();
+    await h.stage();
+    const again = h.restart();
+    await again.reload();
+    const raise = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: mine\n');
+    expect(raise.kind).toBe('held');
+    const repair = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 5\ncapB: 4\n');
+    expect(repair.kind).toBe('written');
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5, capB: 4 });
+  });
+});
+
+describe('held-edit patch: an edit on disk that does not check, over a restart', () => {
+  test('held-edit patch: a ferret’s INVALID edit (a bad key beside its raise) waits like a held one: a whole text that loosens is held, one that loosens nothing takes effect', async () => {
+    const h = harness();
+    await h.files.reload();
+    h.verdicts.other = true;
+    expect((await h.port.write(capsDef, undefined, START)).kind).toBe('written');
+    h.verdicts.other = false;
+    (h.fs as unknown as { seed(path: string, text: string): void }).seed(PATH, 'capA: 50\ncapB: oops\n');
+    const again = h.restart();
+    await again.reload();
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5, capB: 5 });
+    const raise = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 50\ncapB: 5\nnote: mine\n');
+    expect(raise.kind).toBe('held');
+    expect(h.asked).toEqual([]);
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5 });
+    const repair = await again.port('caps').writeAsCaller(capsDef, undefined, 'capA: 5\ncapB: 4\n');
+    expect(repair.kind).toBe('written');
+    expect(again.port('caps').file(capsDef)).toMatchObject({ capA: 5, capB: 4 });
   });
 });
 
@@ -325,14 +374,50 @@ describe('held-edit patch: what does not change', () => {
     expect(h.disk()).toContain('capA: 50');
   });
 
-  test('held-edit patch: a WHOLE text from a plain write replaces the held edit, as for any write', async () => {
+  test('held-edit patch: a WHOLE text that still loosens is held over a waiting edit, whatever the judge says, and the judge is not asked', async () => {
     const h = harness();
     await h.stage();
     h.verdicts.other = true;
     const outcome = await h.port.write(capsDef, undefined, 'capA: 6\ncapB: 5\n');
+    expect(outcome.kind).toBe('held');
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 5, capB: 5 });
+    expect(h.files.held()).toHaveLength(1);
+    expect(h.asked).toEqual([]);
+    // Nobody is asked even with Gate's own yes (`confirmedLoosening`: the host admin, a proved device).
+    const confirmed = await h.files.write('caps', capsDef, undefined, 'capA: 7\ncapB: 5\n', {
+      confirmedLoosening: true,
+    });
+    expect(confirmed.kind).toBe('held');
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 5, capB: 5 });
+    expect(h.asked).toEqual([]);
+  });
+
+  test('held-edit patch: a WHOLE text that no longer loosens replaces the waiting edit: that is how a person drops it', async () => {
+    const h = harness();
+    await h.stage();
+    const outcome = await h.port.write(capsDef, undefined, 'capA: 4\ncapB: 5\n');
     expect(outcome.kind).toBe('written');
-    expect(h.port.file(capsDef)).toMatchObject({ capA: 6, capB: 5 });
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 4, capB: 5 });
     expect(h.files.held()).toEqual([]);
+  });
+
+  test('held-edit patch: a WHOLE text over a waiting edit that is a loosening ONLY against the version in effect, not the waiting sentence, is held too', async () => {
+    const h = harness();
+    await h.stage();
+    // The waiting edit raises capA to 50; this text raises capB (a different sentence) and lowers capA.
+    const outcome = await h.files.write('caps', capsDef, undefined, 'capA: 4\ncapB: 9\n', { confirmedLoosening: true });
+    expect(outcome.kind).toBe('held');
+    expect(h.files.held()).toHaveLength(1);
+  });
+
+  test('held-edit patch: a WHOLE text with a loosening is judged as before when nothing is waiting', async () => {
+    const h = harness();
+    await h.files.reload();
+    const outcome = await h.files.write('caps', capsDef, undefined, 'capA: 50\ncapB: 5\n', {
+      confirmedLoosening: true,
+    });
+    expect(outcome.kind).toBe('applied');
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 50 });
   });
 
   test('held-edit patch: the etag is the disk’s: the held text’s etag lands the patch, a stale one is a conflict', async () => {

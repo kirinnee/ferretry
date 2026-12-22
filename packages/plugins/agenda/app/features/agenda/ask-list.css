@@ -22,6 +22,10 @@
   font-size: var(--text-sm);
   margin: 0;
 }
+/* The line of an empty list under its ferret reads centred, like the ferret. */
+.fy-asks__status[data-with-ferret] {
+  text-align: center;
+}
 .fy-asks__group {
   display: flex;
   flex-direction: column;
