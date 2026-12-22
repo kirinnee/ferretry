@@ -116,3 +116,4 @@
 32	packages/plugins/voice/tests/unit/daemon/stream-speaker.test.ts
 50	packages/plugins/voice/tests/unit/daemon/stream-stop-never-lost.test.ts
 52	scripts/validate/repo-move.test.ts
+43	scripts/validate/release-guards.test.ts

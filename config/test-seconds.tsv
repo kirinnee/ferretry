@@ -7739,11 +7739,11 @@ scripts	0.0	scripts/validate/parity-ticks.test.ts
 scripts	0.0	scripts/validate/pending-tags.test.ts
 scripts	4.4	scripts/validate/pre-push-fresh.test.ts
 scripts	0.1	scripts/validate/publish-prerelease.test.ts
-scripts	9.0	scripts/validate/release-guards-feed.test.ts
-scripts	9.0	scripts/validate/release-guards-g23.test.ts
-scripts	9.0	scripts/validate/release-guards-preview.test.ts
-scripts	9.0	scripts/validate/release-guards-try.test.ts
-scripts	9.0	scripts/validate/release-guards.test.ts
+scripts	4.0	scripts/validate/release-guards-feed.test.ts
+scripts	1.7	scripts/validate/release-guards-g23.test.ts
+scripts	4.0	scripts/validate/release-guards-preview.test.ts
+scripts	5.3	scripts/validate/release-guards-try.test.ts
+scripts	42.0	scripts/validate/release-guards.test.ts
 scripts	52.0	scripts/validate/repo-move.test.ts
 scripts	0.0	scripts/validate/security-index.test.ts
 scripts	0.6	scripts/validate/try-instance.test.ts
