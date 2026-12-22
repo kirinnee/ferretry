@@ -69,11 +69,6 @@ function world(options: { held?: boolean } = {}) {
       await settle();
     },
     stop: () => disarm(),
-    debug: async () =>
-      JSON.stringify({
-        logged: [...new Set(fake.logged)],
-        boss: (await conversation.sends(ferretId('boss'))).sends.map(send => send.message.slice(0, 80)),
-      }),
     notices: async () =>
       (await (await conversation.sends(ferretId('boss'))).sends)
         .map(send => send.message)
@@ -93,7 +88,7 @@ describe('a ferret that has been starting too long', () => {
 
     // Assert
     const told = await w.notices();
-    should(told.length === 1 ? 1 : await w.debug()).equal(1);
+    should(told).have.length(1);
     should(told[0]).containEql('has been starting for 7 min and has not become ready');
     should(await w.owner()).eql([]);
     w.stop();
@@ -129,6 +124,7 @@ describe('a ferret that has been starting too long', () => {
     // Act
     w.release();
     await w.sweep();
+    await w.pass(6 * 60);
 
     // Assert
     should(await w.notices()).eql([]);
@@ -148,6 +144,7 @@ describe('a ferret that has been starting too long', () => {
     // Act
     w.release();
     await w.sweep();
+    await w.pass(6 * 60);
 
     // Assert
     should(await w.notices()).have.length(1);
