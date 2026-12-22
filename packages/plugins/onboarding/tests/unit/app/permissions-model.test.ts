@@ -13,6 +13,7 @@ import {
   modeOf,
   optionsOf,
   outcomeOf,
+  plainWords,
   type Plan,
   planFor,
   type Standing,
@@ -116,21 +117,27 @@ describe('going on, and the words', () => {
   it('done when every tool is in effect with the pick', () => {
     const items = [item('Claude Code', ok('skip'), ok('auto')), item('Codex', ok('auto'), ok('auto'))];
     expect(verdictOf(items)).toBe('done');
-    expect(wordsOf(items, 'done', HELD)).toBe('Claude Code is set. Codex is set.');
+    expect(wordsOf(items, 'done', HELD)).toBe('Claude Code and Codex are set.');
   });
 
   it('a held change: the shared words, and "nothing changes" only when no tool changed', () => {
-    const items = [item('Claude Code', ok('skip'), PENDING), item('Codex', ok('skip'), PENDING)];
+    const items = [
+      item('Claude Code', ok('skip'), PENDING, { oldStands: true }),
+      item('Codex', ok('skip'), PENDING, { oldStands: true }),
+    ];
     expect(verdictOf(items)).toBe('note');
     expect(wordsOf(items, 'note', HELD)).toBe(
-      'Claude Code waits for your OK. Codex waits for your OK. THE SHARED WORDS. Next goes on; until then nothing changes for your ferrets.',
+      'The change for Claude Code and Codex waits for your OK. Until then both keep acting without asking. THE SHARED WORDS. Next goes on.',
     );
   });
 
   it('one tool changed and the other waits: it names the one that keeps its old setting', () => {
-    const items = [item('Claude Code', ok('skip'), ok('auto')), item('Codex', ok('skip'), PENDING)];
+    const items = [
+      item('Claude Code', ok('skip'), ok('auto')),
+      item('Codex', ok('skip'), PENDING, { oldStands: true }),
+    ];
     expect(wordsOf(items, 'note', HELD)).toBe(
-      'Claude Code is set. Codex waits for your OK. THE SHARED WORDS. Next goes on; until then Codex keeps its old setting.',
+      'Claude Code is set. The change for Codex waits for your OK. Until then Codex keeps acting without asking. THE SHARED WORDS. Next goes on.',
     );
   });
 
@@ -168,11 +175,119 @@ describe('going on, and the words', () => {
   });
 });
 
+describe('the words say one thing once, however many tools it is about', () => {
+  it('two tools with the same outcome share one sentence; different ones keep their own, in tool order', () => {
+    expect(
+      wordsOf(
+        [
+          item('Claude Code', ok('skip'), ok('skip'), { outcome: 'unchanged', unanswered: true, retry: true }),
+          item('Codex', ok('skip'), ok('skip'), { outcome: 'unchanged', unanswered: true, retry: true }),
+        ],
+        'retry',
+        HELD,
+      ),
+    ).toBe('No answer for Claude Code and Codex. Try Next again.');
+    expect(
+      wordsOf(
+        [
+          item('Claude Code', ok('skip'), ok('skip'), { outcome: 'unchanged', reason: 'a', retry: false }),
+          item('Codex', ok('skip'), ok('skip'), { outcome: 'unchanged', reason: 'b', retry: false }),
+        ],
+        'note',
+        HELD,
+      ),
+    ).toContain('Claude Code was not changed: a. Codex was not changed: b.');
+    expect(
+      wordsOf(
+        [
+          item('Claude Code', UNREAD, UNREAD, { outcome: 'unknown', retry: true }),
+          item('Codex', UNREAD, UNREAD, { outcome: 'unknown', retry: true }),
+        ],
+        'retry',
+        HELD,
+      ),
+    ).toContain('Could not read what applies for Claude Code and Codex.');
+  });
+
+  it('a held change names the old setting where it is known, and says the change waits, not the tool', () => {
+    expect(wordsOf([item('Codex', ok('auto'), PENDING, { oldStands: true })], 'note', HELD)).toContain(
+      'The change for Codex waits for your OK. Until then Codex stays within limits.',
+    );
+    expect(
+      wordsOf(
+        [
+          item('Claude Code', ok('auto'), PENDING, { oldStands: true }),
+          item('Codex', ok('skip'), PENDING, { oldStands: true }),
+        ],
+        'note',
+        HELD,
+      ),
+    ).toContain(
+      'The change for Claude Code waits for your OK. Until then Claude Code stays within limits. The change for Codex waits for your OK. Until then Codex keeps acting without asking.',
+    );
+    expect(wordsOf([item('Codex', UNREAD, PENDING)], 'note', HELD)).toContain('Until then the old setting applies.');
+    // Not certain (the change was applied, then another waits; or the file is no longer the held write): the old setting is not named.
+    expect(wordsOf([item('Codex', ok('auto'), PENDING)], 'note', HELD)).toContain(
+      'The change for Codex waits for your OK. Until then the old setting applies.',
+    );
+  });
+
+  it('the last sentence is only "Next goes on." when every tool left is held; with anything refused, silent or unread it stays as it was', () => {
+    expect(wordsOf([item('Codex', ok('auto'), PENDING, { oldStands: true })], 'note', HELD)).toBe(
+      'The change for Codex waits for your OK. Until then Codex stays within limits. THE SHARED WORDS. Next goes on.',
+    );
+    const refused = item('Claude Code', ok('skip'), ok('skip'), { outcome: 'unchanged', reason: 'no', retry: false });
+    expect(wordsOf([refused, item('Codex', ok('skip'), PENDING, { oldStands: true })], 'note', HELD)).toBe(
+      'Claude Code was not changed: no. The change for Codex waits for your OK. Until then Codex keeps acting without asking. THE SHARED WORDS. Next goes on; until then nothing changes for your ferrets.',
+    );
+  });
+
+  it('the closing row also says it once for tools in the same standing', () => {
+    expect(
+      rowOf([
+        { label: 'Claude Code', standing: ok('auto') },
+        { label: 'Codex', standing: ok('auto') },
+      ]).words,
+    ).toBe('Claude Code and Codex stay within limits.');
+    expect(
+      rowOf([
+        { label: 'Claude Code', standing: ok('skip') },
+        { label: 'Codex', standing: ok('skip') },
+      ]).words,
+    ).toBe('Claude Code and Codex act without asking.');
+    expect(
+      rowOf([
+        { label: 'Claude Code', standing: PENDING },
+        { label: 'Codex', standing: PENDING },
+      ]).words,
+    ).toBe('The change for Claude Code and Codex waits for your OK. Until then the old settings apply.');
+    expect(
+      rowOf([
+        { label: 'Claude Code', standing: ok('auto') },
+        { label: 'Codex', standing: PENDING },
+      ]).words,
+    ).toBe(
+      'Claude Code stays within limits. The change for Codex waits for your OK. Until then the old setting applies.',
+    );
+  });
+});
+
+describe('the shell\'s bare "The daemon answered 500." in plain words', () => {
+  it("says the machine had a problem; any sentence of the machine's own stays as it is", () => {
+    expect(plainWords('The daemon answered 500.')).toBe('The machine had a problem on its side.');
+    expect(plainWords('The daemon answered 503')).toBe('The machine had a problem on its side.');
+    expect(plainWords('The daemon answered 404.')).toBe('The machine refused it (404).');
+    expect(plainWords('this device may not change harness-codex.yaml')).toBe(
+      'this device may not change harness-codex.yaml',
+    );
+  });
+});
+
 describe('the closing row, per tool, from the files now', () => {
   it('says limits, without asking, waits for your OK, or could not be read', () => {
     expect(standingLine('Codex', ok('auto'))).toBe('Codex stays within limits.');
     expect(standingLine('Codex', ok('skip'))).toBe('Codex acts without asking.');
-    expect(standingLine('Codex', PENDING)).toBe('Codex waits for your OK.');
+    expect(standingLine('Codex', PENDING)).toBe('The change for Codex waits for your OK.');
     expect(standingLine('Codex', INVALID)).toBe('Could not read what applies for Codex.');
     expect(standingLine('Codex', UNREAD)).toBe('Could not read what applies for Codex.');
   });
@@ -192,7 +307,9 @@ describe('the words of the two choices', () => {
 
 describe('the closing row and the facts the page waits for', () => {
   it('a change that waits says what applies meanwhile; a tick only when every tool is in effect', () => {
-    expect(rowLine('Codex', PENDING)).toBe('Codex waits for your OK. Until then the old setting applies.');
+    expect(rowLine('Codex', PENDING)).toBe(
+      'The change for Codex waits for your OK. Until then the old setting applies.',
+    );
     expect(rowOf([{ label: 'Codex', standing: ok('auto') }]).inEffect).toBe(true);
     expect(rowOf([{ label: 'Codex', standing: PENDING }]).inEffect).toBe(false);
     expect(rowOf([{ label: 'Codex', standing: INVALID }]).inEffect).toBe(false);

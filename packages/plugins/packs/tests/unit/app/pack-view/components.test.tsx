@@ -395,7 +395,7 @@ describe('the canvas', () => {
   it('draws a card per ferret with its figures, an underline for context, and joins them', async () => {
     view = await mount(canvas());
     expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
-    expect(view.container.querySelector('svg.fy-pk-links')?.querySelectorAll('path')).toHaveLength(4);
+    expect(view.container.querySelector('svg.fy-pk-links')?.querySelectorAll('path[marker-end]')).toHaveLength(4);
     const tobi = view.container.querySelector('[data-pack-node="f-tobi"]')?.textContent ?? '';
     for (const word of ['tobi', 'Sonnet 5.5', 'Working', '&F11924', '#3874 · CI failing', '$5.98'])
       expect(tobi).toContain(word);
@@ -403,7 +403,7 @@ describe('the canvas', () => {
     expect((view.container.querySelector('[data-pack-node="f-tobi"] .fy-pk-ctx') as HTMLElement).style.width).toBe(
       '84%',
     );
-    expect(view.container.querySelector('[data-pack-node="f-mara"]')?.hasAttribute('data-root')).toBe(true);
+    expect(view.container.querySelector('[data-pack-node="f-mara"]')?.hasAttribute('data-here')).toBe(true);
   });
   it('shows what a ferret last reported while it is hovered or focused, and opens its chat on a click', async () => {
     const opened: string[] = [];

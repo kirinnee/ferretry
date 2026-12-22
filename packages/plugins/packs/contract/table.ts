@@ -121,6 +121,14 @@ export type PackRow = z.infer<typeof PackRowSchema>;
 export const PackSelfRowSchema = PackRowSchema.extend({ depth: NonNegativeIntegerSchema });
 export type PackSelfRow = z.infer<typeof PackSelfRowSchema>;
 
+/**
+ * A ferret ABOVE the asked one: its parent (`above` 1), that one's parent (2), up to the first ferret nobody started. It is read
+ * like any row (name, model, state, figures), but is not a member of the pack: the pack's totals leave it out. `spendHidden`
+ * says when the caller may not read its figures.
+ */
+export const PackAncestorRowSchema = PackRowSchema.omit({ depth: true }).extend({ above: PositiveIntegerSchema });
+export type PackAncestorRow = z.infer<typeof PackAncestorRowSchema>;
+
 export const PackTableSchema = z.strictObject({
   root: z.strictObject({ id: z.string().min(1), name: z.string().min(1) }),
   /** When the daemon read the rows. */
@@ -129,6 +137,8 @@ export const PackTableSchema = z.strictObject({
   endedWindowMs: NonNegativeIntegerSchema,
   /** The asked ferret itself (depth 0), so a reader can draw the whole tree and total the pack; absent in an older table. */
   self: PackSelfRowSchema.optional(),
+  /** The ferrets above the asked one, oldest first (the one nobody started, then down to the asked ferret's parent). Absent or empty when it has none, or the caller may not see them. */
+  ancestors: z.array(PackAncestorRowSchema).optional(),
   /** Tree order: a ferret, then its own helpers, then the next sibling. */
   rows: z.array(PackRowSchema),
 });
