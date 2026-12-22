@@ -160,3 +160,30 @@ describe('readPackTable ancestors', () => {
     should(lead?.endedAt).not.be.undefined();
   });
 });
+
+describe('readPackTable ancestors: the oldest one the caller may see', () => {
+  it('names no parent it was not shown: the id of a hidden ferret is not in the table', async () => {
+    const table = await readPackTable({
+      root: HELPER,
+      ferrets: ALL,
+      sitrep: async () => ({ lines: [], blockers: 0 }),
+      redact: async texts => texts,
+      mayShowAbove: ancestor => ancestor !== 'grand',
+      nowMs: NOW,
+    });
+    const lead = (table.ancestors ?? []).find(row => row.id === 'lead');
+    should(lead).not.be.undefined();
+    should(lead?.parent).be.undefined();
+    should(JSON.stringify(table)).not.containEql('grand');
+  });
+  it('keeps the parent link between two ancestors that are both shown', async () => {
+    const table = await readPackTable({
+      root: HELPER,
+      ferrets: ALL,
+      sitrep: async () => ({ lines: [], blockers: 0 }),
+      redact: async texts => texts,
+      nowMs: NOW,
+    });
+    should((table.ancestors ?? []).map(row => row.parent)).deepEqual([undefined, 'grand']);
+  });
+});
