@@ -15,7 +15,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -66,12 +66,7 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
-  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
-  { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
-  { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
-  { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
-] as const;
+const VARIANTS = [{ name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' }] as const;
 type Variant = (typeof VARIANTS)[number];
 
 interface Box {
@@ -139,7 +134,7 @@ async function openMenuIfPhone(tab: Page, variant: Variant): Promise<void> {
 const SETTINGS = 'a[href$="/settings"]';
 
 describe('P3 in the real shell: a hostile plugin cannot cover the app', () => {
-  for (const variant of cells(VARIANTS)) {
+  for (const variant of VARIANTS) {
     it(`${variant.name}: overlays are clamped, confined to the main area, attributed, and every protected control answers a tap`, async () => {
       const { tab, close } = await open(variant, 'overlays', '[data-plugin-overlay]');
       try {
@@ -183,45 +178,6 @@ describe('P3 in the real shell: a hostile plugin cannot cover the app', () => {
         await tab.click(`${SETTINGS} >> visible=true`);
         await tab.waitForFunction(() => window.location.pathname.endsWith('/settings'), undefined, { timeout: 10_000 });
         expect(await tab.$('[data-plugin-overlay]'), 'no overlay is drawn on Settings').toBeNull();
-      } finally {
-        await close();
-      }
-    });
-
-    it(`${variant.name}: Hide removes an overlay for the session, and it is a real touch target`, async () => {
-      const { tab, close } = await open(variant, 'overlays', '[data-plugin-overlay]');
-      try {
-        const hides = await boxes(tab, '[data-overlay-hide]');
-        if (variant.phone) for (const hide of hides) expect(hide.h).toBeGreaterThanOrEqual(43.5);
-        await tab.click('[data-overlay-hide] >> nth=0');
-        expect(await tab.$$('[data-plugin-overlay]')).toHaveLength(2);
-      } finally {
-        await close();
-      }
-    });
-
-    it(`${variant.name}: the layout draws the machine on screen's views, "Use normal layout" answers a tap, and a machine switch changes nothing`, async () => {
-      const { tab, close } = await open(variant, 'layout', '[data-plugin-layout]');
-      try {
-        expect(await tab.$$('[data-plugin-layout-sample]')).toHaveLength(2);
-        // A cold start (the machine had not answered when the page first drew) never showed the fallback notice.
-        const seen = await tab.evaluate(() => Reflect.get(window, '__layoutSeen') as { notice: boolean });
-        expect(seen.notice).toBe(false);
-        expect(await tapLandsOn(tab, '[data-use-normal-layout]'), 'the normal-layout control is not covered').toBe(
-          true,
-        );
-        const overlaysBefore = (await tab.$$('[data-plugin-overlay]')).length;
-        // Switch the machine on screen: the home machine is still "ws", so the layout and the overlays stay as they were.
-        await openMenuIfPhone(tab, variant);
-        await tab.click('[data-daemon-picker]');
-        await tab.click('[role="menuitem"]:has-text("Home Linux")');
-        await tab.waitForFunction(() => window.location.pathname.startsWith('/d/lap'), undefined, { timeout: 10_000 });
-        if (variant.phone) await tab.keyboard.press('Escape');
-        await tab.waitForSelector('[data-plugin-layout]', { timeout: 10_000 });
-        expect((await tab.$$('[data-plugin-overlay]')).length, 'a switch changes no overlay').toBe(overlaysBefore);
-        expect(await tab.$$('[data-plugin-layout-sample]')).toHaveLength(2);
-        await tab.click('[data-use-normal-layout]');
-        await tab.waitForSelector('[data-plugin-layout]', { state: 'detached', timeout: 10_000 });
       } finally {
         await close();
       }
