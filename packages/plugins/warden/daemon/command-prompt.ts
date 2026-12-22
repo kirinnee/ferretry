@@ -76,9 +76,9 @@ export async function transcriptCommandPrompt(
   const recorded = await recordedCommandPrompt(ferrets, sessionId);
   if (recorded === undefined || !hasTranscriptSource(recorded)) return recorded;
   // The tool the harness records its shell prompt under, and the tool of the transcript call that is that prompt.
-  const [shown, called] = byRecordedHarness(recorded.harness ?? 'claude', {
-    claude: () => ['Bash', 'Bash'] as const,
-    codex: () => ['Shell', 'exec_command'] as const,
+  const [shown, called] = byRecordedHarness<readonly [string, string]>(recorded.harness ?? 'claude', {
+    claude: () => ['Bash', 'Bash'],
+    codex: () => ['Shell', 'exec_command'],
   });
   if (recorded.tool !== shown) return recorded;
   const pending = await conversation.pendingToolUse?.(sessionId as FerretId).catch(() => undefined);
