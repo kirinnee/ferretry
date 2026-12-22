@@ -31,6 +31,8 @@ interface ScreencastPorts {
 export class Screencasts {
   private readonly casts = new Map<string, Cast>();
   private readonly epochs = new Map<string, number>();
+  /** The newest start of each page, while it is being prepared. */
+  private readonly starting = new Map<string, symbol>();
   private readonly rearm: CastRearm;
 
   constructor(private readonly ports: ScreencastPorts) {
@@ -58,8 +60,26 @@ export class Screencasts {
   }
 
   async start(page: Page, viewport: Viewport): Promise<void> {
-    const { capture } = this.ports;
     const id = this.ports.id(page);
+    const own = Symbol(id);
+    this.starting.set(id, own);
+    try {
+      await this.begin(page, id, viewport);
+    } finally {
+      // However it ended (refused, failed half way, stopped or its tab closed meanwhile): a start that leaves no cast leaves no viewer, and
+      // the guard it kept or woke may sleep. Not when a newer start has taken over: that one still needs it.
+      if (this.starting.get(id) === own) {
+        this.starting.delete(id);
+        if (!this.casts.has(id)) {
+          this.rearm.settled(id);
+          this.ports.capture.framesEnded(page);
+        }
+      }
+    }
+  }
+
+  private async begin(page: Page, id: string, viewport: Viewport): Promise<void> {
+    const { capture } = this.ports;
     await this.end(id, false);
     const epoch = this.epochs.get(id);
     const session = await this.ports.session(page);
@@ -111,10 +131,7 @@ export class Screencasts {
     await capture.write(page, async () => await this.ports.applyViewport(page, viewport));
     await capture.prepareFrames(page).catch(() => this.rearm.refused());
     // The tab can close (or a newer start win) while the cast is prepared: its stop() found nothing to stop, so nothing is registered.
-    if (page.isClosed()) {
-      capture.framesEnded(page);
-      throw new Error('The page closed before its picture started.');
-    }
+    if (page.isClosed()) throw new Error('The page closed before its picture started.');
     if (this.epochs.get(id) !== epoch) return;
     const cast: Cast = { page, session, listener, frames };
     this.casts.set(id, cast);
@@ -128,7 +145,7 @@ export class Screencasts {
         everyNthFrame: 1,
       });
     } catch (error) {
-      if (this.casts.get(id) === cast) await this.stop(id);
+      if (this.casts.get(id) === cast) await this.end(id, false);
       throw error;
     }
   }

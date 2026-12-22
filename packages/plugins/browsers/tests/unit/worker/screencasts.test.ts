@@ -5,7 +5,7 @@ import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /** A tab whose first-frame scan can be held open, and whose Chrome session counts its listeners. */
 function rig(options: { readonly refuseStart?: boolean } = {}) {
-  const tab = { closed: false };
+  const tab = { closed: false, broken: false };
   const sent: string[] = [];
   const listeners = new Set<unknown>();
   const session = {
@@ -31,7 +31,9 @@ function rig(options: { readonly refuseStart?: boolean } = {}) {
     id: () => 'page-1',
     session: async () => session,
     viewport: () => ({ width: 390, height: 700 }),
-    applyViewport: async () => undefined,
+    applyViewport: async () => {
+      if (tab.broken) throw new Error('the page cannot be resized');
+    },
     queue: async (_, work) => await work(),
     send: () => undefined,
   });
@@ -75,6 +77,41 @@ describe('Screencasts', () => {
     // Assert
     expect(r.casts.has('page-1')).toBe(false);
     expect(r.listeners.size).toBe(0);
+    expect(r.ended).toEqual([r.page]);
+  });
+
+  it('lets the guard sleep when a restart fails before its first scan', async () => {
+    // Arrange
+    const r = rig();
+    const starting = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    r.scans[0]?.();
+    await starting;
+    // Act
+    r.tab.broken = true;
+    const again = r.casts.start(r.page, VIEWPORT);
+    // Assert
+    await expect(again).rejects.toThrow('the page cannot be resized');
+    expect(r.casts.has('page-1')).toBe(false);
+    expect(r.ended).toEqual([r.page]);
+  });
+
+  it('keeps the guard awake for a newer start when the one it replaced ends without a cast', async () => {
+    // Arrange
+    const r = rig();
+    const first = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    const second = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(2);
+    // Act
+    r.scans[0]?.();
+    await first;
+    // Assert
+    expect(r.ended).toEqual([]);
+    r.scans[1]?.();
+    await second;
+    expect(r.casts.has('page-1')).toBe(true);
+    expect(r.ended).toEqual([]);
   });
 
   it('takes the cast back when Chrome refuses to start it', async () => {
