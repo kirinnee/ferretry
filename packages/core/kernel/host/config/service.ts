@@ -1032,14 +1032,15 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const known = [before, onDisk];
     const byCaller = added.length === 0 ? [] : addedSecretReferenceSentences(known, checked.value);
     const fromHeld = added.length > byCaller.length;
-    // THE rule over a waiting edit (docs/config-files.md rule 3): a WHOLE text saved over a file with an edit HELD for the
-    // owner, that still loosens against the version in effect, is held — whoever saves, a passkey proof, the unlock or the
-    // host admin included. The text on disk is the ferret's edit with the saver's own line in it, so a "yes" to the text
-    // would be a "yes" to a sentence nobody read. Only `confirm`, by the etag that was reviewed, puts it into effect.
-    // Nobody is ASKED either: a proof is spent only by a save that can take effect. A text that no longer loosens, or a
-    // patch (which goes to `patchBothVersions`), is not this case.
-    const overHeld =
-      typeof edit === 'string' && settled.get(slot.path)?.evaluated.held !== undefined && loosens.length > 0;
+    // THE rule over a waiting edit (docs/config-files.md rule 3): a WHOLE text saved over a file whose DISK text is not
+    // the version in effect (`diskHeld`: an edit HELD for the owner, or one that does not check yet, its loosening
+    // waiting behind a bad key) and that still loosens against the version in effect, is held — whoever saves, a passkey
+    // proof, the unlock or the host admin included. The text on disk is the ferret's edit with the saver's own line in
+    // it, so a "yes" to the text would be a "yes" to a sentence nobody read; a repair of the bad key is no different.
+    // Only `confirm`, by the etag that was reviewed, puts it into effect. Nobody is ASKED either: a proof is spent only
+    // by a save that can take effect. A text that no longer loosens, or a patch (which goes to `patchBothVersions`), is
+    // not this case. The price: a person who repairs their own broken file and loosens in it confirms once more.
+    const overHeld = typeof edit === 'string' && diskHeld && loosens.length > 0;
     const ownerAdds = !overHeld && byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
     const confirmed =
       !overHeld &&

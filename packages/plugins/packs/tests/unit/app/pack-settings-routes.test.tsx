@@ -107,7 +107,7 @@ describe('Settings › Pack mode over the kernel config routes', () => {
     const jev = must(root.querySelector<HTMLInputElement>('[data-choice="jev"] input'), 'jev');
     await click(jev);
     await click(byText(root, 'button', 'Apply'));
-    await waitForText(root, 'not in effect until you confirm it');
+    await waitForText(root, 'Your change waits with it');
     expect(root.querySelector('[data-pack-outcome]')?.getAttribute('data-pack-outcome')).toBe('pending');
     expect(textOf(root)).toContain('Jev decides the model');
     expect(puts(daemon.calls)).toHaveLength(1);

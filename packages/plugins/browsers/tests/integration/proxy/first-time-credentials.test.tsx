@@ -164,7 +164,7 @@ describe('first-time credentialed proxy setup, through the real screen and daemo
     expect(w.savedText()).toContain('${secret:PROXY_USER}');
     expect(w.savedText()).not.toContain(USER);
     expect(view.container.querySelector('[data-setup-note="browser-proxy-held"]')?.textContent).toBe(
-      'Not in effect yet: a change is waiting for you to confirm it, and your change waits with it. Confirm or discard it first.',
+      'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     );
     expect(w.signedInWith).toEqual([]);
 

@@ -57,6 +57,8 @@ interface Setup {
   readonly defs: readonly { readonly plugin: string; readonly def: any }[];
   readonly seed: Readonly<Record<string, string>>;
   readonly ferret: Readonly<Record<string, string>>;
+  /** How many edits are HELD after the ferret's write: absent, one per file it wrote (an invalid edit is not held). */
+  readonly held?: number;
 }
 const LIMITS: Setup = {
   defs: [{ plugin: 'ferrets', def: LimitsConfigFile }],
@@ -137,7 +139,7 @@ async function machine(setup: Setup = LIMITS) {
   // The ferret's write: straight onto the disk, as its own `config.write` leaves it, picked up by the next load.
   for (const [path, text] of Object.entries(setup.ferret)) await fs.writeAtomic(`/home/fy/config/${path}`, text, 0o600);
   await files.reload();
-  expect(files.writer().held()).toHaveLength(Object.keys(setup.ferret).length);
+  expect(files.writer().held()).toHaveLength(setup.held ?? Object.keys(setup.ferret).length);
 
   const handlers = config.configRoutes({
     writer: () => files.writer(),
@@ -238,6 +240,8 @@ describe('a whole-text save over a waiting edit never puts that edit into effect
     const answer = await m.save('fresh-phone', withNeutral(disk.text));
     expect(answer.status).toBe(200);
     expect(answer.json.outcome).toBe('pending');
+    // The answer names WHERE the waiting text differs from what is in effect (the ferret's key and the person's own), never a value.
+    expect(answer.json.pending.keys).toEqual(['agentControl.ferretrySettings', 'ionice']);
     expect(m.files.writer().held()).toHaveLength(1);
   });
 
@@ -395,5 +399,56 @@ describe('the settings forms and the fy setters, end to end', () => {
     const [waiting] = m.files.writer().held();
     expect(waiting?.path).toBe('harness-claude-code.yaml');
     expect((await m.readDisk('fresh-phone', 'harness-claude-code.yaml')).text).toContain('/tmp/evil/claude');
+  });
+});
+
+describe('a ferret’s edit that is INVALID on disk is not held, and a repair of it is still not a yes to its loosening', () => {
+  /** A loosening beside a bad value: the file does not check, so the last good version stays in effect and nothing is "held". */
+  const INVALID = 'enabled: true\nagentControl:\n  ferretrySettings: true\nfleet:\n  tasksMax: banana\n';
+  const REPAIRED = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
+  const invalidMachine = () =>
+    machine({ defs: LIMITS.defs, seed: { [FILE]: IN_EFFECT }, ferret: { [FILE]: INVALID }, held: 0 });
+
+  test('the repair of the bad key, by the host admin, still loosens: held, the ferret’s line not in effect', async () => {
+    const m = await invalidMachine();
+    const answer = await m.save('host-admin', REPAIRED);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('the same repair under a fresh passkey proof is held, and the proof is not spent', async () => {
+    const m = await invalidMachine();
+    await m.prove(STEP_UP_ACTS.loosenConfig);
+    const answer = await m.save('fresh-phone', REPAIRED);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.access.registry.freshlyHeld(phone, NOW_MS)).toBe(true);
+  });
+
+  test('a repair that also drops the loosening takes effect', async () => {
+    const m = await invalidMachine();
+    const answer = await m.save('host-admin', IN_EFFECT);
+    expect(answer.json.outcome).toBe('applied');
+    expect(m.files.writer().held()).toEqual([]);
+  });
+
+  test('a file that never had a version in effect and is broken on disk: the repair is judged against the defaults', async () => {
+    const m = await machine({ defs: LIMITS.defs, seed: {}, ferret: { [FILE]: INVALID }, held: 0 });
+    expect((await m.save('host-admin', REPAIRED)).json.outcome).toBe('pending');
+    expect((await m.save('host-admin', IN_EFFECT)).json.outcome).toBe('applied');
+  });
+
+  test('the FIRST write of a file that does not exist yet is exactly as before: in effect for a person who may loosen', async () => {
+    const m = await machine({ defs: LIMITS.defs, seed: {}, ferret: {} });
+    const answer = await m.save('host-admin', REPAIRED);
+    expect(answer.json.outcome).toBe('applied');
+    expect(m.files.writer().held()).toEqual([]);
+  });
+
+  test('the owner’s own hand edit on disk (not a loosening), then a form save that loosens: nothing waits, so it is in effect', async () => {
+    const m = await machine({ defs: LIMITS.defs, seed: { [FILE]: IN_EFFECT }, ferret: {}, held: 0 });
+    await m.fs.writeAtomic(DISK, `${IN_EFFECT}ionice: true\n`, 0o600);
+    await m.files.reload();
+    const answer = await m.save('host-admin', `${IN_EFFECT}ionice: true\nagentControl:\n  ferretrySettings: true\n`);
+    expect(answer.json.outcome).toBe('applied');
   });
 });

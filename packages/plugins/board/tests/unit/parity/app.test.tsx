@@ -206,7 +206,7 @@ describe('the app half the shell builds', () => {
       root.querySelector<HTMLElement>('[role="switch"]')?.click();
       await new Promise(resolve => setTimeout(resolve, 50));
       expect(root.textContent).toContain(
-        'Not in effect yet: a change is waiting for you to confirm it, and your change waits with it. Confirm or discard it first.',
+        'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
       );
     } finally {
       putOutcome = 'applied';

@@ -254,7 +254,13 @@ test('R-0419 PUT /v1/config/file through the host: a RELAYED owner is remote —
     grants.add('fleet.use');
     const held = json(await host.dispatch(put('limit: 50\n', 'relay')));
     expect(held.outcome).toBe('pending');
-    expect(held.pending).toMatchObject({ path: 'voice.yaml', changes: ['raises the limit from 5 to 50'] });
+    expect(held.pending).toMatchObject({
+      path: 'voice.yaml',
+      changes: ['raises the limit from 5 to 50'],
+      // Where it differs, never what it is set to.
+      keys: ['limit'],
+    });
+    expect(JSON.stringify(held.pending)).not.toContain('50\n');
     // The text is on disk for the owner to review; the tighter version stays in effect.
     expect(await readFile(file, 'utf8')).toBe('limit: 50\n');
     const read = json(await host.dispatch(view()));

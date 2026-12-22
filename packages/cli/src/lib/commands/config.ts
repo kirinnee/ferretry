@@ -32,7 +32,12 @@ const IssueSchema = z.looseObject({
 });
 type Issue = z.infer<typeof IssueSchema>;
 
-const PendingSchema = z.looseObject({ path: NonEmpty, etag: NonEmpty, changes: z.array(NonEmpty).min(1) });
+const PendingSchema = z.looseObject({
+  path: NonEmpty,
+  etag: NonEmpty,
+  changes: z.array(NonEmpty).min(1),
+  keys: z.array(z.string()).optional(),
+});
 type Pending = z.infer<typeof PendingSchema>;
 
 const StatusSchema = z.looseObject({
@@ -64,7 +69,12 @@ export const PutSchema = z.looseObject({
 export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string, bin: string): string =>
   written.outcome === 'applied'
     ? `Wrote ${file}; it is in effect (etag ${written.etag}).`
-    : heldSaveInTerminal({ file, binary: bin, sentences: written.pending?.changes ?? [] });
+    : heldSaveInTerminal({
+        file,
+        binary: bin,
+        sentences: written.pending?.changes ?? [],
+        keys: written.pending?.keys ?? [],
+      });
 
 const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 

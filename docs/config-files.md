@@ -133,13 +133,15 @@ that is not there). Three rules, in order:
    between them keeps the held edit held and never puts it into effect.
    Every PATCH of a file with an edit held for the owner — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
-   effect alone, and the held edit, changed, stays held. **A WHOLE text saved over a held edit is judged against the
-   version in effect, and if it still loosens anything it is HELD WHOLE — whoever saves it** (a passkey proof, the unlock
+   effect alone, and the held edit, changed, stays held. **A WHOLE text saved over a file whose text on disk is not the
+   version in effect — an edit held for the owner, or an edit that does not check yet, its loosening waiting behind a bad
+   key, so a repair of that key is no different — is judged against the version in effect, and if it still loosens
+   anything it is HELD WHOLE — whoever saves it** (a passkey proof, the unlock
    or the host admin included, with Gate's yes or without it), because the text on disk is the waiting edit with the
    saver's own line in it, and a "yes" to that text would be a "yes" to a sentence nobody read. Nothing is compared with
    the waiting sentences (a waiting 5000 does not make a saved 4999 safe: the saved text is judged against what is in
    effect). The judge is not even asked, so a passkey proof is not spent on a save that is held anyway, and what the
-   person saved waits with the waiting change; every form and `fy` verb says so, never "saved" or "applied" (`config-waiting.ts`). A whole text that no longer loosens takes effect
+   person saved waits with the waiting change (a person who repairs their own broken file and loosens in it confirms once more); every form and `fy` verb says so, never "saved" or "applied" (`config-waiting.ts`). A whole text that no longer loosens takes effect
    as before: that is how a person drops a waiting change. Only `POST /v1/config/confirm`, by the exact etag that was
    reviewed (a save gives the waiting text a new etag, so an older confirm releases nothing and says the change moved
    on), puts the waiting text into effect. A removal never puts a waiting edit into effect (the file goes back to its

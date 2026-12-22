@@ -11,9 +11,11 @@
  *
  * `noStore` on all four: every answer is a statement about now.
  */
+import { readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import type { Admission, ConfigAct, ConfigAccessVerdict } from '../../contract/bound.ts';
 import { parseBody } from '../../contract/body.ts';
+import { changedKeyPaths } from '../../contract/config-waiting.ts';
 import { ApiError, errorResponse, headerValue, jsonResponse, queryValue } from '../../contract/http.ts';
 import type { ConfigFileIssue, ConfigFilesWriter, ConfigTarget } from '../../contract/ports.ts';
 import type { RouteHandler } from '../../contract/route.ts';
@@ -190,13 +192,21 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       switch (outcome.kind) {
         case 'written':
           return jsonResponse({ path: request.path, etag: outcome.etag, outcome: 'applied' });
-        case 'held':
+        case 'held': {
+          // WHERE the waiting text differs from what is in effect: key paths only, never a value (`changedKeyPaths`).
+          const keys = await waitingKeyPaths(writerOrFail(), target);
           return jsonResponse({
             path: request.path,
             etag: outcome.etag,
             outcome: 'pending',
-            pending: { path: request.path, etag: outcome.etag, changes: [...outcome.sentences] },
+            pending: {
+              path: request.path,
+              etag: outcome.etag,
+              changes: [...outcome.sentences],
+              ...(keys.length === 0 ? {} : { keys }),
+            },
           });
+        }
         case 'conflict':
           throw new ApiError(
             409,
@@ -287,4 +297,12 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       return jsonResponse({ path: request.path, confirmed });
     },
   };
+}
+
+/** The key paths where the file's waiting text differs from the version in effect; none when either cannot be read. */
+async function waitingKeyPaths(writer: ConfigFilesWriter, target: ConfigTarget): Promise<readonly string[]> {
+  const read = await writer.read(target);
+  if (read === undefined || read.text === undefined || read.written === undefined) return [];
+  const waiting = readConfigText(read.text);
+  return waiting.ok ? changedKeyPaths(read.written, waiting.read.value) : [];
 }

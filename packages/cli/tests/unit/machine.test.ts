@@ -358,7 +358,7 @@ describe('fy machine set (V-0316)', () => {
       .containEql('not in effect yet')
       .and.containEql('What you saved waits with it')
       .and.containEql('fy config confirm limits.yaml')
-      .and.containEql('take the waiting lines out of limits.yaml');
+      .and.containEql('or take it out of limits.yaml');
     should(held.text()).not.containEql('applied');
     should(held.text()).containEql('config confirm limits.yaml');
     const dry = made('applied');

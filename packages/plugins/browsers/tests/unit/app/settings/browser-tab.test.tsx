@@ -199,7 +199,7 @@ describe('the Browser tab', () => {
       'Save browser mode',
     );
     expect(text(view.container, '[data-setup-note="browser-mode-held"]')).toBe(
-      'Not in effect yet: a change is waiting for you to confirm it, and your change waits with it. Confirm or discard it first.',
+      'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     );
     expect(view.container.querySelector('[data-setup-note="browser-mode-refusal"]')).toBeNull();
     await view.unmount();
@@ -219,7 +219,7 @@ describe('the Browser tab', () => {
     await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'http://proxy.example.test:8080');
     await click(view.container.querySelector('[data-browser-proxy-save-panel] [data-change-submit]'), 'Save and test');
     expect(text(view.container, '[data-setup-note="browser-proxy-held"]')).toBe(
-      'Not in effect yet: a change is waiting for you to confirm it, and your change waits with it. Confirm or discard it first.',
+      'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     );
     // The proxy was tried BEFORE it was written (the edit, as typed); a held write is not the saved proxy, so nothing tries it again.
     expect(calls.filter(call => call.route === PROXY_TEST)).toHaveLength(1);
@@ -345,7 +345,7 @@ describe('the Browser tab', () => {
       .filter(route => ['POST /v1/secrets', CONFIG_PUT, PROXY_TEST, 'DELETE /v1/secrets/:name'].includes(route));
     expect(order).toEqual(['POST /v1/secrets', 'POST /v1/secrets', CONFIG_PUT]);
     expect(text(view.container, '[data-setup-note="browser-proxy-held"]')).toBe(
-      'Not in effect yet: a change is waiting for you to confirm it, and your change waits with it. Confirm or discard it first.',
+      'Not in effect yet: a change is waiting in this file, and your change waits with it. Confirm it in Settings › Files (or with `config confirm`), or take it out of the file and save again.',
     );
     await view.unmount();
   });
