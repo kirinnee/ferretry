@@ -405,6 +405,22 @@ exactly that, and a negotiated discount, a batch discount or a free tier is not 
     verified: '2026-10-20' # the day it was read there
 ```
 
+A maker that charges more for a very large request states it as `longContext` on the price (OpenAI's GPT-6 models: a request over
+272,000 input tokens, cached input included, is priced WHOLE — input, cache and output — at the higher rates):
+
+```yaml
+price:
+  provider: openai
+  input: 8
+  output: 40
+  cacheRead: 0.4
+  cacheWrite: 10
+  longContext: { above: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }
+```
+
+The live session cost (Usage, `GET /v1/usage/cost`) prices each call at its own tier. Insights prices a whole session, so it still uses the short
+rates and a long-context session is under-counted THERE (the catalog's `unverified:` says so). Not for Anthropic, whose cache writes are priced by lifetime.
+
 **Every shipped model is priced**, or its catalog's `unverified:` says why not (`gpt-oss` on Ollama runs
 locally and has no per-token price; MiniMax-M2.7 is not on MiniMax's pricing page) —
 `packages/fleet/tests/unit/models-prices.test.ts` refuses a model that is neither. Every assumption a

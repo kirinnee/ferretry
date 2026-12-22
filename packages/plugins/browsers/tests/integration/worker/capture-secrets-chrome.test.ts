@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
+import { IconMemory } from '../../../daemon/worker/icon-memory.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
@@ -20,13 +21,21 @@ const ATTRIBUTES = [
 ];
 const FIELD = { kind: 'selector', selector: '#secret' } as const;
 const SIGNAL = 'fixture echo';
-const fixture = (attributes: string, shadow: boolean, closed = false) => {
+/** A real 16 x 16 PNG header: all the icon checks read. */
+const ICON_PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6,
+  0, 0, 0, 0, 0, 0, 0,
+]);
+/** The identity's icon memory (RAM only): a withheld page must never reach it. */
+const iconMemory = new IconMemory();
+const OTHER_ORIGIN = () => ORIGIN.replace('capture.localhost', 'elsewhere.localhost');
+const fixture = (attributes: string, shadow: boolean, closed = false, icon = false) => {
   const contents = `<style>
 input { position:absolute;left:30px;top:40px;width:240px;height:40px;background:white;color:black;font:20px monospace }
 #echo { position:absolute;top:120px }
 </style>
 <input id="secret" ${attributes}><p id="echo">${SIGNAL}</p><button id="download" style="position:absolute;top:200px">Download</button>`;
-  return `<!doctype html><title>Capture proof</title><body>
+  return `<!doctype html><title>Capture proof</title>${icon ? '<link rel="icon" href="/icon.png">' : ''}<body>
 ${shadow ? '<div id="host"></div>' : contents}
 <script>
 const root = ${shadow ? `document.querySelector('#host').attachShadow({mode:'${closed ? 'closed' : 'open'}'})` : 'document'};
@@ -63,8 +72,8 @@ let fixtureId = 0;
 let site: ReturnType<typeof Bun.serve>;
 let echo: { readonly header: string | null; readonly body: string } | undefined;
 
-async function opened(attributes = PASSWORD, place = 'main') {
-  const url = `${ORIGIN}/?attributes=${encodeURIComponent(attributes)}&place=${place}&case=${++fixtureId}`;
+async function opened(attributes = PASSWORD, place = 'main', icon = false, origin = ORIGIN) {
+  const url = `${origin}/?attributes=${encodeURIComponent(attributes)}&place=${place}&case=${++fixtureId}${icon ? '&icon=1' : ''}`;
   pageId = (await client.newPage({ url })).actedPageId;
   const raw = context.pages().find(page => page.url() === url);
   if (!raw) throw new Error('Chromium did not expose the fixture page');
@@ -150,6 +159,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
             headers: { 'content-type': 'text/plain', 'x-response-echo': body },
           });
         }
+        if (url.pathname === '/icon.png') return new Response(ICON_PNG, { headers: { 'content-type': 'image/png' } });
         if (url.pathname === '/large')
           return new Response('x'.repeat(65_520) + VALUE, { headers: { 'content-type': 'text/plain' } });
         const attributes = url.searchParams.get('attributes') ?? PASSWORD;
@@ -157,7 +167,12 @@ describe('G27: real worker capture paths never expose filled fields', () => {
         const html =
           place === 'iframe' || place === 'cross'
             ? `<!doctype html><iframe src="${place === 'cross' ? `http://child.localhost:${String(site.port)}` : ''}/child?attributes=${encodeURIComponent(attributes)}" style="position:absolute;left:0;top:0;width:600px;height:400px;border:0"></iframe>`
-            : fixture(attributes, place === 'shadow' || place === 'closed', place === 'closed');
+            : fixture(
+                attributes,
+                place === 'shadow' || place === 'closed',
+                place === 'closed',
+                url.searchParams.get('icon') === '1',
+              );
         const preset = url.searchParams.get('preset');
         return new Response(
           html +
@@ -209,6 +224,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       stageDirectory: join(root, 'stage'),
       environment: { HOME: process.env.HOME, PATH: process.env.PATH },
       frameIntervalMs: 0,
+      icons: iconMemory,
     });
   }, 60_000);
 
@@ -223,6 +239,46 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await decodingBrowser?.close();
     site?.stop(true);
     if (root) await rm(root, { recursive: true, force: true });
+  });
+
+  // FIRST in this file on purpose: the capture masks belong to the browser CONTEXT, and every later test types a value into it, after which no page of the context may show an icon (which is the point of the second case).
+  describe('the tab icon of a page whose context holds a sensitive value', () => {
+    /** The first status of this page that carries an icon, polled while Chrome fetches it. */
+    async function iconOf(id: string): Promise<string | undefined> {
+      for (let spins = 0; spins < 40; spins += 1) {
+        const page = (await client.location(id)).pages.find(item => item.id === id);
+        if (page?.favicon !== undefined) return page.favicon;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      return undefined;
+    }
+
+    it('shows and remembers the icon of an ordinary page, so the next tests can tell it is withheld', async () => {
+      await opened(PASSWORD, 'main', true);
+      expect(await iconOf(pageId)).toStartWith('data:image/png;base64,');
+      expect(iconMemory.recall(ORIGIN)).toStartWith('data:image/png;base64,');
+    });
+
+    // The context is PROTECTED the moment a native password or code of ANY length is received (the decision that also withholds
+    // PDFs and downloads), so a SHORT one counts: it is below the text masks' length floor.
+    for (const [what, value] of [
+      ['a short password', 'abc'],
+      ['a long password', VALUE],
+    ] as const)
+      it(`withholds it once ${what} has been typed: no icon and no reason in the status, no remembered fallback, nothing remembered`, async () => {
+        const { field } = await opened(PASSWORD, 'main', true, what === 'a short password' ? ORIGIN : OTHER_ORIGIN());
+        await field.fill(value);
+        const own = new URL(ORIGIN).origin;
+        for (let spins = 0; spins < 12; spins += 1) {
+          const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
+          expect(page?.favicon).toBeUndefined();
+          expect(page?.faviconWhy).toBeUndefined();
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        // Nothing was remembered for the other origin, and what an earlier ordinary page had remembered was not shown above.
+        expect(iconMemory.recall(new URL(OTHER_ORIGIN()).origin)).toBeUndefined();
+        expect(iconMemory.recall(own)).toStartWith('data:image/png;base64,');
+      });
   });
 
   it('download metadata: discovers a native secret before filename sanitization', async () => {
