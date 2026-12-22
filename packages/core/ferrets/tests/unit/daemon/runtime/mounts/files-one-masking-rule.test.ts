@@ -13,8 +13,9 @@ import { FakeRootPinner, FakeSessionGit, textFile, treeOf } from '../../session/
 
 /**
  * The Files page shows file text with the same masking as the settings entries, and a save made from what it showed
- * never writes the placeholder over the real value. Every place the page shows text is walked with one planted fake
- * value: the read, the diff and the save. Fake values only.
+ * never writes the placeholder over the real value. The places walked are THREE, named by hand: the read, the diff and
+ * the save; a place added later has to be added here. This page reads a bare hash and a UUID as masked, as it always
+ * did. Fake values only.
  */
 void FerretFileEndpoints;
 const READ = 'GET /v1/ferrets/:ferretId/fs/file';
@@ -111,5 +112,16 @@ describe('ids and hashes follow the one rule on the Files page', () => {
       const body = await mount(`item: ${id}\n`).read();
       expect(JSON.stringify(body).includes(id)).toBe(false);
       expect(body.readOnly).toBe('masked');
+    });
+});
+
+describe('a source file that names a sealed field stays readable and editable', () => {
+  for (const line of ['iv: Uint8Array;', 'ciphertext: Uint8Array', 'ciphertext: Base64Schema', 'const iv = 12;'])
+    test(`the read of "${line}" is not masked`, async () => {
+      const text = `type Sealed = {\n  ${line}\n};\n`;
+      const body = await mount(text).read();
+      expect(body.content).toBe(text);
+      expect(body.readOnly).toBeUndefined();
+      expect(typeof body.version).toBe('string');
     });
 });

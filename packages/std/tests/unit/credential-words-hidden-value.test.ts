@@ -52,3 +52,32 @@ describe('the unnamed ranges', () => {
     expect(unnamedRanges(KEYLIKE, 'show')).toHaveLength(1);
   });
 });
+
+describe('the readable-names option', () => {
+  const KEBAB = 'review-loop-manager-for-large-pull-requests';
+  const STORE = '/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-claude-code-2.1.0/bin/claude';
+  it('hides a dashed name and a store path by default', () => {
+    expect(hiddenValue('note', KEBAB)).toBe(true);
+    expect(hiddenValue('note', STORE)).toBe(true);
+  });
+  it('leaves a dashed name of words and a store path readable when asked', () => {
+    expect(hiddenValue('note', KEBAB, 'show', 'show')).toBe(false);
+    expect(hiddenValue('note', STORE, 'show', 'show')).toBe(false);
+  });
+  it('still hides a UUID, an id that holds one and a key-like run when names are shown', () => {
+    for (const value of [
+      UUID,
+      'fy_daemon_0b6c1a529f0e4d7a8c3b5e2f',
+      KEYLIKE,
+      'ab12-cd34-ef56-gh78-ij90-kl12-mn34-op56',
+    ])
+      expect([value, hiddenValue('note', value, 'show', 'show')]).toEqual([value, true]);
+  });
+  it('does not leave a hash readable by showing names alone', () =>
+    expect(hiddenValue('note', HASH40, 'hide', 'show')).toBe(true));
+  it('does not leave a name readable by showing ids alone', () =>
+    expect(hiddenValue('note', KEBAB, 'show', 'hide')).toBe(true));
+  it('leaves out only the name runs of a text', () => {
+    expect(unnamedRanges(`use ${KEBAB} with ${KEYLIKE}`, 'show', 'show')).toHaveLength(1);
+  });
+});

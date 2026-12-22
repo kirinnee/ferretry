@@ -1,8 +1,12 @@
 /**
- * Every door that shows a configuration file's text applies the one masking rule the settings entries apply, and a text
- * made from a masked read never writes the placeholder over the real value. The doors walked here: the pure
- * `shownConfigText`, `GET /v1/config/file` and the agent's `config_read`. The write side: `PUT /v1/config/file` and
- * `config_write`. A new door that skips the rule turns the walk red.
+ * The doors that show a configuration file's text apply the one masking rule the settings entries apply, and a text
+ * made from a masked read never writes the placeholder over the real value. The doors walked here are THREE, listed by
+ * hand in `doors`: the pure `shownConfigText`, `GET /v1/config/file` and the agent's `config_read` (the last two ask the
+ * first). The write side: `PUT /v1/config/file` and `config_write`. A door added later is NOT found by this file: it
+ * has to be added to `doors` by hand.
+ *
+ * Open gaps, the same as before this change and not tested as fixed: a key-like run in a comment, in a mapping KEY or in a
+ * file that does not parse is still shown, and a sealed field's value written as a block scalar or as `{value: …}` too.
  *
  * Fake only: every planted value is shaped like nothing real.
  */
@@ -36,12 +40,17 @@ const PLANTED: Readonly<Record<keyof typeof PLANTS, string>> = {
   third: `command: srv\nenv:\n  ciphertext: ${PLANTS.third}\n`,
 };
 
-/** Values that must stay readable: a model name, a path, a URL with no credentials, ordinary words. */
+/** Values that must stay readable at the config doors: a model name, a path, a URL with no credentials, ordinary words, a dashed name of words, a store path, a bare hash. */
 const READABLE = [
   'claude-opus-5-5',
   '/home/someone/.config/ferretry/config/host.yaml',
   'https://example.org/docs/page',
   'ordinary words in a short note',
+  'review-loop-manager-for-large-pull-requests',
+  '/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-claude-code-2.1.0/bin/claude',
+  'd6eb30baf28ea7d65b69c3e0c0212a280ffa48ce',
+  '3f2b8c1e9a7d4056b1c2e3f4a5968778899aabbccddeeff00112233445566778',
+  'see commit d6eb30baf28ea7d65b69c3e0c0212a280ffa48ce for details',
 ] as const;
 
 const dir = () => {
@@ -139,57 +148,86 @@ describe('every door that shows settings text applies the settings masking rule'
 });
 
 describe('a text made from a masked read never writes the placeholder over the real value', () => {
+  /** What a door says to a text: refused (and the disk untouched) or not. */
   const roundTrips: readonly {
     readonly name: string;
-    readonly send: (w: World, text: string, etag: string) => Promise<void>;
+    readonly refuses: (w: World, text: string, etag: string) => Promise<boolean>;
   }[] = [
     {
       name: 'PUT /v1/config/file',
-      send: async (w, text, etag) => {
-        await w.handlers['PUT /v1/config/file'](call(request('PUT', [], { path: PATH, text, etag })));
-      },
+      refuses: async (w, text, etag) =>
+        (await w.handlers['PUT /v1/config/file'](call(request('PUT', [], { path: PATH, text, etag })))).status === 422,
     },
     {
       name: 'config_write',
-      send: async (w, text, etag) => {
-        await w.agent.run(
-          AgentConfigCallSchema.parse({ tool: 'config.write', path: PATH, text, etag }) as AgentConfigCall,
-          {
-            credential: { kind: 'authenticated', tokenClass: 'ferret', ferret: 'wren' },
-          },
-        );
-      },
+      refuses: async (w, text, etag) =>
+        String(
+          (
+            await w.agent.run(
+              AgentConfigCallSchema.parse({ tool: 'config.write', path: PATH, text, etag }) as AgentConfigCall,
+              { credential: { kind: 'authenticated', tokenClass: 'ferret', ferret: 'wren' } },
+            )
+          ).summary,
+        ).startsWith('Nothing was written'),
     },
   ];
 
+  /** Each text a person makes from the masked read: as read, or with another line edited. */
+  const made: Readonly<Record<string, (masked: string) => string>> = {
+    'as it was read': masked => masked,
+    'with another line edited': masked => masked.replace('command: srv', 'command: srv2'),
+  };
+
+  const planted: Readonly<Record<string, string>> = {
+    ...PLANTED,
+    'a list item': `command: srv\nargs:\n  - ${PLANTS.first}\n`,
+  };
+
   for (const trip of roundTrips)
-    for (const [which, planted] of Object.entries(PLANTED))
-      test(`${trip.name} of the masked ${which} read leaves the file as it was`, async () => {
-        const w = dir();
-        w.fs.seed(FILE, planted);
-        await w.files.reload();
-        const read = await w.handlers['GET /v1/config/file'](call(request('GET', [['path', PATH]])));
-        const answer = json(read);
-        const masked = String(answer.text);
-        expect(masked).toContain(HIDDEN);
-        await trip.send(w, masked, String(answer.etag));
-        expect(w.disk()).toBe(planted);
-      });
+    for (const [which, text] of Object.entries(planted))
+      for (const [how, edit] of Object.entries(made))
+        test(`${trip.name} of the masked ${which} read ${how} is refused and leaves the file as it was`, async () => {
+          const w = dir();
+          w.fs.seed(FILE, text);
+          await w.files.reload();
+          const read = json(await w.handlers['GET /v1/config/file'](call(request('GET', [['path', PATH]]))));
+          const masked = String(read.text);
+          expect(masked).toContain(HIDDEN);
+          expect(await trip.refuses(w, edit(masked), String(read.etag))).toBe(true);
+          expect(w.disk()).toBe(text);
+        });
 });
 
-/** What the settings masking rule decides for ids and hashes, pinned: it is the rule's choice, not each door's. */
-const IDS = [
-  'd6eb30baf28ea7d65b69c3e0c0212a280ffa48ce',
-  '3f2b8c1e9a7d4056b1c2e3f4a5968778899aabbccddeeff00112233445566778',
-  '0b6c1a52-9f0e-4d7a-8c3b-5e2f1a9d7c40',
-] as const;
+/** What the settings rule decides for ids: a UUID and an id that holds one stay hidden; a bare hash is readable here. */
+const HIDDEN_IDS = ['0b6c1a52-9f0e-4d7a-8c3b-5e2f1a9d7c40', 'fy_daemon_0b6c1a529f0e4d7a8c3b5e2f'] as const;
 
-describe('ids and hashes follow the one rule at every door', () => {
-  for (const door of doors)
-    test(`${door.name} shows an id or a hash as the settings entries do`, async () => {
-      for (const id of IDS) {
+describe('ids follow the one rule at the doors', () => {
+  for (const door of doors) {
+    test(`${door.name} hides a UUID and an id that holds one`, async () => {
+      for (const id of HIDDEN_IDS) {
         const shown = await door.shows(`command: srv\nnote: ${id}\n`);
         expect([id, shown.includes(id)]).toEqual([id, false]);
       }
+    });
+
+    test(`${door.name} cuts only the run in a text with blanks`, async () => {
+      const shown = await door.shows(`command: srv\nnote: use ${HIDDEN_IDS[0]} as the id of this file\n`);
+      expect(shown).toContain(`note: use ${HIDDEN} as the id of this file`);
+    });
+  }
+});
+
+describe('a cut value still written elsewhere withholds the file (the net under the mask)', () => {
+  const ID = '0b6c1a52-9f0e-4d7a-8c3b-5e2f1a9d7c40';
+  const V = PLANTS.second;
+  const cases: Readonly<Record<string, string>> = {
+    'a comment holds it': `# kept: ${V}\ncommand: srv\nnote: srv --token ${V} --id ${ID}\n`,
+    'another key holds it': `command: srv\nnote: srv --token ${V} --id ${ID}\nurl: https://example.org/${V}\n`,
+    'a URL holds it with an id in its path': `# kept: ${V}\ncommand: srv\nurl: https://user:${V}@example.org/${ID}\n`,
+  };
+  for (const [which, text] of Object.entries(cases))
+    test(`the mask withholds the file when ${which}`, () => {
+      const result = shownConfigText(fileDef, 'servers.yaml', text, 'fy');
+      expect([which, result]).toEqual([which, { kind: 'withheld', reason: 'unmaskable' }]);
     });
 });
