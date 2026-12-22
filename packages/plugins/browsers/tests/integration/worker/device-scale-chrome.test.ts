@@ -29,6 +29,8 @@ import { cdpTap } from '../../support/cdp-tap.ts';
 /** A slow CI runner, reproduced: the page's own CPU is slowed by this factor (CDP Emulation.setCPUThrottlingRate) for every page this file opens. 1 = off. */
 const THROTTLE = Math.max(1, Number(process.env.DSC_CPU_THROTTLE ?? 1) || 1);
 const WAIT_MS = 10_000;
+/** A late picture, unmasked by mistake, would come with the confirmation a second after the last one: frames are judged until past it. */
+const AFTER_TYPING_MS = 1_500;
 /** Quiet for this long means the chain is over: it is longer than the one-second confirmation of a sharp picture. */
 const QUIET_MS = 1_300;
 const PHONE = { width: 390, height: 700 } as const;
@@ -377,10 +379,11 @@ describe('a screen that watches the page sharply', () => {
       const mark = seen.arrivals.length;
       await client.resize(pageId, { width: 1920, height: 1200, scale: 3 });
       // Chrome may still draw a frame of the old size while it resizes: the picture the viewer is left on is the one judged.
-      await ends(seen, 'a picture 1920 px wide', async last => {
+      const wide = async (last: BrowserScreencastFrame) => {
         const picture = await inspect(last.dataBase64, 'image/jpeg', { x: 0, from: 0, to: 0 });
         return last.width === 1920 && picture.width === 1920;
-      });
+      };
+      await ends(seen, 'a picture 1920 px wide', wide, 300);
       expect(seen.arrivals.slice(mark).every(each => each.scale === 1)).toBe(true);
       expect(await raw.evaluate(() => window.devicePixelRatio)).toBe(1);
     });
@@ -428,6 +431,18 @@ describe('a screen that watches the page sharply', () => {
       await place(220);
       await seen.base.next(each => scaleOf(each) === 1, 'the 1x frame of the later real B', mark);
       await ends(seen, 'the later real B, sharp (it must not be taken for an echo)', sharp(boxAt(220, 20)));
+
+      // And a change DURING a real screenshot: it shows C, and the page is back at A before its reply arrives.
+      const nextShot = wire.state.shots + 1;
+      let during = 0;
+      wire.state.onShot = async (stage, index) => {
+        if (index !== nextShot) return;
+        during += 1;
+        await place(stage === 'before' ? 120 : 20);
+      };
+      await place(20);
+      await ends(seen, 'A, sharp, after a screenshot that showed C', sharp(boxAt(20, 120, 220)), 100);
+      expect(during).toBe(2);
     });
   }, 60_000);
 
@@ -478,7 +493,7 @@ describe('a screen that watches the page sharply', () => {
   }, 60_000);
 
   it('a filled password field is painted over in EVERY sent frame while it is typed in, at every scale, with truthful decoded sizes through rapid resizes', async () => {
-    const frames: BrowserScreencastFrame[] = [];
+    let frames: readonly BrowserScreencastFrame[] = [];
     await watched('/secret', PHONE, async seen => {
       await raw.locator('#secret').focus();
       // This used to race a pre-resize guarded shot against the new scale label.
@@ -486,14 +501,14 @@ describe('a screen that watches the page sharply', () => {
         await client.resize(pageId, { ...PHONE, scale });
         for (const text of ['a', 'b', 'c']) await client.dispatchInput(pageId, { kind: 'insertText', text });
       }
-      // Then each scale on its own, so that every one of them is certain to be among the judged pictures
-      for (const scale of [3, 1, 2]) {
+      // Then the scales it rushed through, each on its own, so that every one is certain to be among the judged pictures
+      for (const scale of [3, 1]) {
         const mark = seen.base.mark();
         await client.resize(pageId, { ...PHONE, scale });
         await seen.base.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`, mark);
       }
-      await Bun.sleep(500);
-      frames.push(...seen.base.all());
+      await Bun.sleep(AFTER_TYPING_MS);
+      frames = seen.base.all();
     });
     expect(new Set(frames.map(scaleOf))).toEqual(new Set([1, 2, 3]));
     for (const frame of frames) {
@@ -511,20 +526,27 @@ describe('a screen that watches the page sharply', () => {
     }
   }, 60_000);
 
-  it('typing that moves or reveals a password field advances and masks EVERY frame', async () => {
+  it('typing that moves or reveals a password field advances and masks EVERY frame, at 2x and at 1x', async () => {
     await watched('/moving-secret', { ...PHONE, scale: 2 }, async seen => {
       await raw.locator('#secret').focus();
       await seen.base.next(each => scaleOf(each) === 2, 'the first masked picture', 0);
       const frames = seen.base.all();
       const before = frames.length;
-      for (let n = 0; n < 15; n++) {
+      for (let n = 0; n < 12; n++) {
+        if (n === 6) {
+          const mark = seen.base.mark();
+          await client.resize(pageId, PHONE);
+          await seen.base.next(each => scaleOf(each) === 1, 'the first masked picture at 1x', mark);
+        }
         await client.dispatchInput(pageId, { kind: 'insertText', text: 'x' });
         await Bun.sleep(20);
       }
       // Must advance DURING typing, not only when the final input releases the pipeline.
       expect(frames.length - before).toBeGreaterThan(2);
-      await Bun.sleep(500);
-      for (const frame of [...frames]) {
+      await Bun.sleep(AFTER_TYPING_MS);
+      // One picture came with the resize: a second one at 1x is of the typing
+      expect(frames.filter(each => scaleOf(each) === 1).length).toBeGreaterThan(1);
+      for (const frame of frames) {
         const density = scaleOf(frame);
         const positions = await decoder.evaluate(
           async ({ data, density }) => {

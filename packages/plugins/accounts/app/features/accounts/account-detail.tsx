@@ -51,6 +51,7 @@ import { AccountHistory, AccountPassword } from './account-password.tsx';
 import { AccountSwitchPanel, OneFactorLine } from './account-switch.tsx';
 import { AccountKeepPanel } from './account-keep-panel.tsx';
 import { AccountKindPanel } from './account-kind-panel.tsx';
+import { AccountSshPanel } from './account-ssh-panel.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
@@ -257,6 +258,9 @@ function DetailsTab({
       <AccountPassword account={account} busy={busy} client={client} onSaved={onSaved} signIns={signIns} />
       <AccountHistory account={account} client={client} key={account.updatedAt} />
       <AccountKindPanel account={account} busy={busy} ops={ops} />
+      {account.kind === 'ssh-key' && account.archived !== true ? (
+        <AccountSshPanel account={account} busy={busy} client={client} onChanged={onSaved} />
+      ) : null}
       <fieldset className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0" aria-label="Reveal saved fields">
         {[
           ...(account.note?.sealed ? [{ id: 'note', label: 'private note' }] : []),
@@ -292,6 +296,7 @@ function DetailsTab({
           account={account.id}
           client={client}
           seeds={account.factors.filter(key => key.automatic).length}
+          sshKey={account.kind === 'ssh-key'}
         />
       )}
       <AccountLivesIn account={account} client={client} signIns={signIns} />

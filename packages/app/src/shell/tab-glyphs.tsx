@@ -8,10 +8,17 @@ import type { PanelInstanceGlyph, PanelInstanceStatus } from '@ferretry/kernel/m
 import {
   Activity,
   CalendarClock,
-  Circle,
   CircleAlert,
   CircleDashed,
   Cpu,
+  File,
+  FileArchive,
+  FileCode,
+  FileImage,
+  FileJson,
+  FileLock,
+  FileSpreadsheet,
+  FileTerminal,
   FileText,
   Folder,
   Gauge,
@@ -31,6 +38,7 @@ import {
 import { type ComponentType, useState } from 'react';
 import { Spinner } from '../ui/spinner.tsx';
 import { type PhoneTab, panelIdOf } from './ferret-workspace-model.ts';
+import { type FileKind, fileKindOf } from './file-kind.ts';
 
 type Icon = ComponentType<{ readonly size?: number; readonly 'aria-hidden'?: 'true'; readonly className?: string }>;
 
@@ -53,6 +61,19 @@ const PANEL_ICONS: Readonly<Record<string, Icon>> = {
   usage: Gauge,
   insights: ChartColumn,
 };
+const FILE_ICONS: Readonly<Record<FileKind, Icon>> = {
+  code: FileCode,
+  data: FileJson,
+  text: FileText,
+  image: FileImage,
+  archive: FileArchive,
+  shell: FileTerminal,
+  spreadsheet: FileSpreadsheet,
+  lock: FileLock,
+  file: File,
+};
+/** An open file's tab is keyed `ferrets.files:<path>`; the panel's own tab (`ferrets.files`) keeps the folder. */
+const FILE_TAB = 'ferrets.files:';
 const GLYPH_ICONS: Readonly<Record<PanelInstanceGlyph, Icon>> = {
   terminal: SquareTerminal,
   browser: Globe,
@@ -82,16 +103,17 @@ const Working: Icon = ({ size, className }) => (
   <Spinner {...(size === undefined ? {} : { size })} {...(className === undefined ? {} : { className })} />
 );
 
-const STATUS: Readonly<Record<TabStatusKind, { readonly Mark: Icon; readonly word: string; readonly tone: string }>> = {
+const STATUS: Readonly<
+  Record<Exclude<TabStatusKind, 'idle'>, { readonly Mark: Icon; readonly word: string; readonly tone: string }>
+> = {
   working: { Mark: Working, word: 'Working', tone: 'text-accent' },
-  idle: { Mark: Circle, word: 'Idle', tone: 'text-muted' },
   'needs-you': { Mark: CircleAlert, word: 'Needs you', tone: 'text-warn' },
   error: { Mark: TriangleAlert, word: 'Error', tone: 'text-err' },
   ended: { Mark: CircleDashed, word: 'Ended', tone: 'text-muted' },
 };
 
-/** The word for a status, for a tooltip or a screen reader. */
-export const statusWord = (status: TabStatusKind): string => STATUS[status].word;
+/** The word for a status, for a tooltip or a screen reader. A tab doing nothing says nothing: idle has no word and no mark. */
+export const statusWord = (status: TabStatusKind): string => (status === 'idle' ? '' : STATUS[status].word);
 
 /**
  * The trailing mark: its shape and colour for the status. It is drawn, not read: the tab's own button carries the word
@@ -99,6 +121,7 @@ export const statusWord = (status: TabStatusKind): string => STATUS[status].word
  */
 export function TabStatus({ tab }: { readonly tab: PhoneTab }) {
   const status = statusOf(tab);
+  if (status === 'idle') return null;
   const { Mark, word, tone } = STATUS[status];
   return (
     <span
@@ -132,7 +155,11 @@ export function TabLeading({ tab }: { readonly tab: PhoneTab }) {
         onError={() => setFailed(tab.favicon)}
       />
     );
-  const Glyph = tab.glyph === undefined ? panelIcon(panelIdOf(tab.panel ?? tab.key)) : GLYPH_ICONS[tab.glyph];
+  const Glyph = tab.key.startsWith(FILE_TAB)
+    ? FILE_ICONS[fileKindOf(tab.key.slice(FILE_TAB.length))]
+    : tab.glyph === undefined
+      ? panelIcon(panelIdOf(tab.panel ?? tab.key))
+      : GLYPH_ICONS[tab.glyph];
   return (
     <span
       className="inline-flex shrink-0 items-center text-muted"

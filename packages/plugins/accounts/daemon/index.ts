@@ -62,7 +62,14 @@ export default implementDaemon(manifest, {
         // The machine's one ssh-agent supervisor, lent to the plugins that keep SSH keys (W3-3b).
         sshAgents: perNeeder(needer => sshAgentsFor(needer.id, folderClaims)),
       },
-      subscribers: b.subscribers,
+      subscribers: {
+        ...b.subscribers,
+        // A ferret that ended takes its SSH key yeses with it (W3-3b); the rest of what ends is half b's.
+        'ferrets.changed': async (event: Parameters<NonNullable<typeof b.subscribers>['ferrets.changed']>[0]) => {
+          await b.subscribers['ferrets.changed'](event);
+          if (event.gone === true || event.state === 'stopped') await a.ssh.ferretEnded(event.ferret);
+        },
+      },
       hooks: {
         'input.phone-approval:phone': b.hooks['input.phone-approval:phone'],
         'input.secure-copy:copy': b.hooks['input.secure-copy:copy'],
@@ -80,6 +87,8 @@ export default implementDaemon(manifest, {
           ...(a.core.vault === undefined ? {} : { vault: a.core.vault }),
         }),
         'redaction.sources:source': a.masks,
+        // Every ferret gets Ferretry's `ssh` first on its PATH (W3-3b).
+        'launch.parts': () => [{ id: 'accounts-ssh', item: a.ssh.launchParts }],
         'step-up.stages:add-2fa-key': addTwoFactorKeyStage(a.seeds),
         'step-up.stages:approve-sign-in-rule': b.stepUpStages['approve-sign-in-rule'],
         'step-up.stages:approve-paste-rule': b.stepUpStages['approve-paste-rule'],

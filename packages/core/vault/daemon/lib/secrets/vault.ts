@@ -189,11 +189,17 @@ export class SecretDirectory {
   async putNewIdentified(
     name: SecretName,
     value: string,
+    record?: (write: string) => Promise<void>,
+    reuse?: (write: string) => Promise<boolean>,
   ): Promise<{ readonly kind: 'stored'; readonly write: string } | { readonly kind: 'exists' }> {
     return await this.inTurn(async () => {
       const document = await this.document();
-      if (document.entries[name] !== undefined) return { kind: 'exists' as const };
-      const written = await this.write(document, name, value);
+      const existing = document.entries[name];
+      if (existing !== undefined) {
+        if (reuse !== undefined && (await reuse(existing.iv))) return { kind: 'stored' as const, write: existing.iv };
+        return { kind: 'exists' as const };
+      }
+      const written = await this.write(document, name, value, record);
       return { kind: 'stored' as const, write: written.write };
     });
   }
@@ -326,6 +332,7 @@ export class SecretDirectory {
     document: SecretVaultDocument,
     name: SecretName,
     value: string,
+    record?: (write: string) => Promise<void>,
   ): Promise<{ readonly summary: SecretSummary; readonly write: string }> {
     const existing = document.entries[name];
     if (existing === undefined && Object.keys(document.entries).length >= MAX_SECRETS_PER_DAEMON)
@@ -338,6 +345,8 @@ export class SecretDirectory {
       // Replacing a kept ferret secret's value keeps it kept: Keep is the owner's word about the secret, not the value.
       ...(existing?.kept === true ? { kept: true as const } : {}),
     };
+    // The caller's ownership record commits first, while all value writers still share this same turn.
+    await record?.(sealed.iv);
     await this.store.write({ ...document, entries: { ...document.entries, [name]: sealed } });
     return {
       summary: { name, createdAt: sealed.createdAt as Instant, updatedAt: sealed.updatedAt as Instant },

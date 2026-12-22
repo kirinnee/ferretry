@@ -8,12 +8,17 @@
  *   ?folder=<path>   what a project's "Start a ferret here" appends
  *   ?theme=<family>-<mode>
  */
-import { NEW_FERRET_PROJECT_SLOT, type NewFerretProjectSlotProps } from '@ferretry/core-ferrets/contract';
+import {
+  type ChosenFerretAccount,
+  NEW_FERRET_PROJECT_SLOT,
+  type NewFerretProjectSlotProps,
+} from '@ferretry/core-ferrets/contract';
 import { WithSlotPanels } from '@ferretry/app/testing/settings-shell';
 import { type ReactNode, useEffect, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { FerretsClient } from '../../../../app/lib/client.ts';
 import { NewFerretPage } from '../../../../app/features/new-ferret/new-ferret-page.tsx';
+import type { AccountSlotProps } from '../../../../app/features/new-ferret/shell-account-slot.tsx';
 import { initialFolderOf } from '../../../../app/views/new-ferret.tsx';
 
 const params = new URLSearchParams(window.location.search);
@@ -75,6 +80,28 @@ const projectsPanel = (props: Record<string, unknown>): ReactNode => {
   );
 };
 
+/**
+ * Stands in for Runtimes' picker: the typed runtime box stays (the test types the runtime), and the runtime it names is a login
+ * with a model catalog, so the page draws its model SELECT with the one quiet line under it, as it does on a real machine.
+ */
+const CATALOG_RUNTIME: ChosenFerretAccount = {
+  wrapper: 'claude-auto-loge',
+  displayName: 'Claude on Z.ai',
+  kind: 'claude-code',
+  defaultModel: 'glm-5.4',
+  models: [
+    { id: 'glm-5.3', available: true },
+    { id: 'glm-5.4', available: true },
+  ],
+  modelCatalog: { id: 'zai', label: 'Z.ai', customIds: false },
+};
+function SceneAccountSlot({ slot, fallback }: AccountSlotProps) {
+  useEffect(() => {
+    slot.onChosen(slot.value === CATALOG_RUNTIME.wrapper ? CATALOG_RUNTIME : null);
+  }, [slot]);
+  return fallback;
+}
+
 /** Records what the Folder box held when the page FIRST committed: the prefill must be there on first render. */
 function FirstPaint({ children }: { readonly children: ReactNode }) {
   useLayoutEffect(() => {
@@ -93,7 +120,7 @@ if (root !== null)
       >
         <FirstPaint>
           <NewFerretPage
-            AccountSlot={({ fallback }) => fallback}
+            AccountSlot={SceneAccountSlot}
             client={client}
             daemon="fake"
             onNavigate={path => win.__navigated.push(path)}

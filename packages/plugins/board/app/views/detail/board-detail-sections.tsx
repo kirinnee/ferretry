@@ -116,14 +116,16 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
               const index = place++;
               return (
                 <li className="fy-board-test__step" data-done={ticked.has(index) ? '' : undefined} key={index}>
-                  <input
-                    aria-label={`Step ${step.n} checked`}
-                    checked={ticked.has(index)}
-                    className="fy-attn-step__box"
-                    data-test-tick={index}
-                    onChange={() => toggle(index)}
-                    type="checkbox"
-                  />
+                  <label className="fy-board-test__tick">
+                    <input
+                      aria-label={`Step ${step.n} checked`}
+                      checked={ticked.has(index)}
+                      className="fy-attn-step__box"
+                      data-test-tick={index}
+                      onChange={() => toggle(index)}
+                      type="checkbox"
+                    />
+                  </label>
                   <span aria-hidden="true" className="fy-board-test__n">
                     {step.n}
                   </span>
