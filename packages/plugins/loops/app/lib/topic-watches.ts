@@ -4,12 +4,11 @@
  * be read says that, and the others still show. Plain values out: the panel only draws them.
  */
 
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { TopicTreeResponseSchema } from '@ferretry/plugin-board/contract';
-import { type WatchCheckRow, type WatchRow, WatchRowSchema } from '../../contract/index.ts';
+import { LoopsEndpoints, type WatchCheckRow, type WatchRow } from '../../contract/index.ts';
 
 const TOPIC_TREE = 'GET /v1/board/topics/:ask';
-const WATCH_ONE = 'GET /v1/watches/:task';
 
 type Client = Pick<PluginClient, 'call'>;
 
@@ -25,13 +24,9 @@ const statusOf = (failure: unknown): number | undefined =>
     ? (failure as { status: number }).status
     : undefined;
 
-const watchOf = async (client: Client, task: TaskFace): Promise<TopicWatch> => {
+const watchOf = async (api: EndpointsClient<typeof LoopsEndpoints>, task: TaskFace): Promise<TopicWatch> => {
   try {
-    return {
-      kind: 'running',
-      task,
-      watch: WatchRowSchema.parse(await client.call(WATCH_ONE, { params: { task: task.id } })),
-    };
+    return { kind: 'running', task, watch: await api.watch({ params: { task: task.id } }) };
   } catch (failure) {
     return statusOf(failure) === 404 ? { kind: 'unstarted', task } : { kind: 'unreadable', task };
   }
@@ -43,7 +38,8 @@ export const readTopicWatches = async (client: Client, ask: string): Promise<rea
   const watches = read.tasks
     .filter(task => task.kind === 'watch')
     .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
-  return await Promise.all(watches.map(task => watchOf(client, { id: task.id, title: task.title })));
+  const api = endpointsClient(LoopsEndpoints, client);
+  return await Promise.all(watches.map(task => watchOf(api, { id: task.id, title: task.title })));
 };
 
 const SINCE_LABEL = 'since';

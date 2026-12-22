@@ -80,6 +80,7 @@ test('only picked accounts are exported, quoted for Bitwarden; seeds and recover
   expect(rows).toHaveLength(2);
   expect(rows[1]?.[3]).toBe('Work, "quoted"');
   expect(rows[1]?.[4]).toBe('first line\nsecond line');
+  expect(rows[1]?.[5]).toContain('Ferretry kind: login');
   expect(rows[1]?.[5]).toContain('key: private-extra-123');
   expect(rows[1]?.[7]).toBe('https://example.test');
   expect(rows[1]?.[8]).toBe('owner@example.test');

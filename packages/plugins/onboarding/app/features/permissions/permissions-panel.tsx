@@ -1,8 +1,8 @@
 /** The `onboarding.step` panel of the "Permissions" page, made for one machine's client (drawn by the setup flow). */
-import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
-import { HarnessViewSchema } from '../../../contract/index.ts';
+import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { defaultPick, segmentsOf, type Harness } from '../agents/agents-model.ts';
 import { type PermissionsFiles, type ReadFile, PermissionsPage } from './permissions-page.tsx';
 import { coveredBy } from './permissions-model.ts';
@@ -41,9 +41,7 @@ const filesOf = (client: PluginClient): PermissionsFiles => ({
 
 /** The harnesses installed on this machine (`GET /v1/onboarding` `harnesses`), read quietly. */
 const readInstalled = async (client: PluginClient): Promise<readonly Harness[]> =>
-  z
-    .object({ harnesses: z.array(HarnessViewSchema).optional() })
-    .parse(await client.call('GET /v1/onboarding', { quiet: true })).harnesses ?? [];
+  (await endpointsClient(OnboardingEndpoints, client).view({ quiet: true })).harnesses ?? [];
 
 export function createPermissionsPanel(client: PluginClient) {
   const files = filesOf(client);

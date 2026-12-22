@@ -94,9 +94,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     ended: () => true,
     yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
   });
-  // Moves and forks (ferrets-c): today's fork, handover and move modules, built once. The archive the session store
-  // keeps is read before the first of their routes answers; the handover's reconcile loop is armed once the daemon
-  // serves (today: beside the warden sweep) and disarmed when it stops.
+  // The move module is built once, after the session store is available.
   /** Terminals' job keeper, if it is installed: asked when a move happens, never held. */
   const keeper = () => hooks.contributions(JobKeeper)[0]?.item;
   const moves = buildMoves(
@@ -166,14 +164,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     }),
   );
   late.moves = moves;
-  // These routes fork, hand over, move or read the conversation of the ferret they name, so — like resume and stop — a
+  // These routes move or read the conversation of the ferret they name, so — like resume and stop — a
   // ferret may reach only itself and its helpers.
   const MOVE_ACTING_ROUTES: readonly string[] = [
     'POST /v1/ferrets/:ferretId/move',
     'POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs',
-    'POST /v1/ferrets/:ferretId/handover',
-    'GET /v1/ferrets/:ferretId/handover',
-    'POST /v1/ferrets/:ferretId/handover/cancel',
     'GET /v1/ferrets/:ferretId/relaunch-settings',
     'POST /v1/ferrets/:ferretId/conversion-preview',
   ];
@@ -191,14 +186,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
     ]),
   ) as typeof moves.routes;
-  kernel.jobs.add({
-    id: 'ferrets.handover-reconcile',
-    schedule: { onceAfterStart: true },
-    run: async () => {
-      await storeLoaded;
-      kernel.lifecycle.onStop(moves.arm());
-    },
-  });
 
   // THE COMPLETION BACKSTOP: a kept job that ended while no attachment was live tells its ferret once (a live attachment
   // already reports the exit itself, so the keeper leaves those out). It rides the send the monitor's wakes already use (typed

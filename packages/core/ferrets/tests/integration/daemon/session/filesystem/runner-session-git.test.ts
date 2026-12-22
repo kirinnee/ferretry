@@ -4,7 +4,7 @@ import path from 'node:path';
 import should from 'should';
 import { GitCommandError } from '../../../../../daemon/adapters/git/index.ts';
 import { RunnerSessionGit } from '../../../../../daemon/adapters/session/filesystem/index.ts';
-import { testDiffScratch } from '../../../../support/daemon/session-filesystem/index.ts';
+import { testDiffScratch } from '../../../../support/daemon/diff-scratch.ts';
 import { MAX_DIFF_SIDE_BYTES } from '../../../../../daemon/lib/session/filesystem/index.ts';
 import type { GitInvocation, GitRunner } from '../../../../../daemon/lib/worktrees/ports.ts';
 import {

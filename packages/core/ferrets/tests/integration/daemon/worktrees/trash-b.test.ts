@@ -1,5 +1,4 @@
 import { afterAll, expect, test } from 'bun:test';
-import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
 import { answering } from '../../../support/daemon/trash-authorization.ts';

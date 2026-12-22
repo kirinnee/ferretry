@@ -81,8 +81,6 @@ import type {
   WardenTriageStatus,
   WardenAgendaView as WireAgendaView,
   WardenAnomaly as WireWardenAnomaly,
-  WardenStuckInboxFlag as WireWardenStuckInboxFlag,
-  WardenStuckInputFlag as WireWardenStuckInputFlag,
   QueuedMessage,
 } from './protocol.ts';
 import {
@@ -122,7 +120,6 @@ import {
   applyWardenConfigPatch,
   assignedCooldownMs,
   parseStoredWardenConfig,
-  unreadKeyWarnings,
   type ResolvedWardenLogin,
   resolveWardenLogin,
   type StoredWardenConfig,
@@ -393,8 +390,6 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
-  /** The settings no longer read the file in effect still states (`revive.cooldownMinutes`): accepted, ignored, and told to the owner. */
-  unreadKeys?(): readonly string[];
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -817,31 +812,6 @@ const failureMessage = (error: unknown): string => (error instanceof Error ? err
  * is the whole conversion — one place, so nothing downstream is tempted to widen
  * the domain type to match a serialization detail.
  */
-/**
- * A view's flags on the wire: `input_stuck` and `inbox_stuck` each in its own optional field, never in
- * `anomalies`, which an older app parses against a closed list of kinds (`WardenStuckInputFlagSchema`,
- * `WardenStuckInboxFlagSchema`).
- */
-function wireFlags(anomalies: readonly WardenAnomaly[]): {
-  readonly anomalies: WireWardenAnomaly[];
-  readonly stuckInput?: WireWardenStuckInputFlag[];
-  readonly stuckInbox?: WireWardenStuckInboxFlag[];
-} {
-  const stuck = anomalies.filter(anomaly => anomaly.kind === 'input_stuck');
-  const inbox = anomalies.filter(anomaly => anomaly.kind === 'inbox_stuck');
-  return {
-    anomalies: anomalies
-      .filter(anomaly => anomaly.kind !== 'input_stuck' && anomaly.kind !== 'inbox_stuck')
-      .map(wireAnomaly),
-    ...(stuck.length === 0
-      ? {}
-      : { stuckInput: stuck.map(anomaly => ({ ...wireAnomaly(anomaly), kind: 'input_stuck' as const })) }),
-    ...(inbox.length === 0
-      ? {}
-      : { stuckInbox: inbox.map(anomaly => ({ ...wireAnomaly(anomaly), kind: 'inbox_stuck' as const })) }),
-  };
-}
-
 function wireAnomaly(anomaly: WardenAnomaly): WireWardenAnomaly {
   const { affectedSessionIds, ledger, ...rest } = anomaly;
   return {
@@ -918,11 +888,7 @@ export class WardenSweepService {
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [
-        ...stored.warnings,
-        ...wardenConfigWarnings(stored.config, resolved),
-        ...unreadKeyWarnings(this.ports.config.unreadKeys?.() ?? []),
-      ],
+      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
       login: resolved.login,
     };
   }
@@ -998,7 +964,7 @@ export class WardenSweepService {
       config: stored.config,
       ...sweptField(state, scope),
       ...(nextSweepAt === undefined ? {} : { nextSweepAt }),
-      ...wireFlags(state.lastAnomalies ?? []),
+      anomalies: (state.lastAnomalies ?? []).map(wireAnomaly),
       fingerprint: state.lastFingerprint ?? '',
       ...(liveWarden === undefined ? {} : { liveWarden }),
       ...(state.lastSpawnAt === undefined ? {} : { lastSpawnAt: state.lastSpawnAt }),
@@ -1221,7 +1187,7 @@ export class WardenSweepService {
         ...(state.lastAnomalies ?? [])
           .filter(anomaly => anomaly.sessionId === sessionId && anomaly.status === status)
           .map(anomaly => anomaly.kind)
-          // A stuck message is not a judgement a person clears; and an older app rejects the kind (`wireFlags`).
+          // A stuck message is not a judgement a person clears.
           .filter(kind => kind !== 'owner_request' && kind !== 'input_stuck' && kind !== 'inbox_stuck'),
         ...(current?.status === status ? current.kinds : []),
       ]),
@@ -1461,13 +1427,13 @@ export class WardenSweepService {
 
     return {
       sweptAt: at,
-      ...wireFlags([
+      anomalies: [
         ...anomalies,
         ...orphaned,
         ...overdue.anomalies,
         ...stuckFlags,
         ...inbox.flags.map(inboxStuckAnomaly),
-      ]),
+      ].map(wireAnomaly),
       ...escalated.outcome,
       ...(assigned.spawned.length === 0 ? {} : { assignedWardens: [...assigned.spawned] }),
     };

@@ -252,6 +252,17 @@ describe('fy onboard: when a check cannot be called', () => {
     expect(result.code).toBe(2);
   });
 
+  test('a step whose plugin is turned off while it is checked is no error: the walk goes on', async () => {
+    const daemon = new FakeDaemon([nix(), login()], { [NIX_ROUTE]: nixPresent, [LOGINS_ROUTE]: signedInLogin() });
+    const view = await daemon.view();
+    daemon.view = async () => view;
+    daemon.steps = [login()];
+    const result = await run(daemon);
+    expect(result.warnings).toEqual([]);
+    expect(daemon.recorded.map(each => each.id)).toEqual(['nix', 'login']);
+    expect(result.code).toBe(0);
+  });
+
   test('the daemon being unreachable is exit 1 with its own sentence', async () => {
     const daemon = new FakeDaemon([nix()]);
     daemon.viewFails = new Error('Onboarding is paused');

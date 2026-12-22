@@ -1,6 +1,14 @@
-import type { StepAnswerRequest, StepView } from '../../contract/index.ts';
+import type { EndpointsClient } from '@ferretry/kernel/manifest';
+import {
+  isUnknownStep,
+  type OnboardingEndpoints,
+  type OnboardingView,
+  sideOf,
+  type StepAnswerRequest,
+  type StepView,
+} from '../../contract/index.ts';
 import { checkFor, type Reading } from './checks.ts';
-import type { OnboardClient, OnboardOutput, OnboardPrompt } from './ports.ts';
+import type { OnboardOutput, OnboardPrompt } from './ports.ts';
 import {
   renderClosing,
   renderStatus,
@@ -25,7 +33,9 @@ export interface OnboardOptions {
 }
 
 export interface OnboardDeps {
-  readonly client: OnboardClient;
+  readonly api: EndpointsClient<typeof OnboardingEndpoints>;
+  /** Calls a route the owning plugin declares (a step's live check). Throws when it cannot be called. */
+  readonly check: (route: string) => Promise<unknown>;
   /** Absent when nobody is at a terminal. */
   readonly prompt: OnboardPrompt | undefined;
   readonly out: OnboardOutput;
@@ -88,7 +98,7 @@ export class OnboardController {
 
   async reset(): Promise<number> {
     try {
-      await this.deps.client.reset();
+      await this.deps.api.reset();
     } catch (error: unknown) {
       this.deps.out.warn(sentenceOf(error));
       return EXIT_FAILURE;
@@ -97,9 +107,11 @@ export class OnboardController {
     return EXIT_OK;
   }
 
-  async #view() {
+  async #view(): Promise<OnboardingView | undefined> {
     try {
-      return await this.deps.client.view();
+      const view = await this.deps.api.view();
+      // The terminal walks the machine's steps; client steps are this browser's and never answered here.
+      return { ...view, steps: view.steps.filter(step => sideOf(step) === 'daemon') };
     } catch (error: unknown) {
       this.deps.out.warn(sentenceOf(error));
       return undefined;
@@ -135,7 +147,7 @@ export class OnboardController {
     const check = checkFor(step.plugin, step.id);
     if (check === undefined) return undefined;
     try {
-      return check.read(await this.deps.client.check(check.route), this.deps.bin);
+      return check.read(await this.deps.check(check.route), this.deps.bin);
     } catch (error: unknown) {
       return { kind: 'unreadable', reason: sentenceOf(error) };
     }
@@ -146,9 +158,14 @@ export class OnboardController {
     try {
       // The check that saw the sign-in says it is the terminal's own, so a screen reading the step need not know which plugin.
       const linked = state === 'found' && report.linked === true ? { linked: true as const } : {};
-      const recorded = await this.deps.client.record(step.plugin, step.id, { state, ...linked });
-      return { ...report, step: recorded ?? { ...step, state } };
+      const recorded = await this.deps.api.answer({
+        params: { plugin: step.plugin, stepId: step.id },
+        body: { state, ...linked },
+      });
+      return { ...report, step: recorded };
     } catch (error: unknown) {
+      // The daemon does not know the step (its plugin was turned off meanwhile): the run goes on with what it asked.
+      if (isUnknownStep(error)) return { ...report, step: { ...step, state } };
       this.deps.out.warn(sentenceOf(error));
       return { ...report, line: `${report.line} (could not be recorded)`, check: 'unreachable' };
     }

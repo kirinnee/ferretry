@@ -128,6 +128,23 @@ describe('the status route with an icon that carries a redacted string', () => {
       });
 });
 
+describe('a refused body', () => {
+  it('is masked like every other failure: a secret sent as a field name never comes back', async () => {
+    const kernel = {
+      ...browserKernel().kernel,
+      redaction: withAddressRule(slicedRedaction(SECRET, { sync: [], sliced: [] })),
+    } as never;
+    const handlers = pageRoutes(kernel, {} as never, {} as never, {} as never, {} as never);
+    const { call } = callOf({ method: 'POST', path: '/v1/browser/login', body: { action: 'start', [SECRET]: 1 } });
+    const refused = await handlers['POST /v1/browser/login'](call).then(
+      () => undefined,
+      (error: unknown) => error as { message: string; status: number; extra?: unknown },
+    );
+    expect(refused?.status).toBe(400);
+    expect(`${refused?.message} ${JSON.stringify(refused?.extra ?? {})}`).not.toContain(SECRET);
+  });
+});
+
 describe('the icon memory (RAM only)', () => {
   // A real, checked icon (the memory keeps nothing else) whose address carries a string the redaction knows.
   const PNG16 = Buffer.from(

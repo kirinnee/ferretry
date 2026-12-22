@@ -1,4 +1,4 @@
-import type { SessionAttachTarget } from '../../protocol/session-processes.ts';
+import type { SessionAttachTarget } from '../../../../contract/index.ts';
 import {
   hasSafeTerminalPaneIdentity,
   type RegisteredPaneObserver,

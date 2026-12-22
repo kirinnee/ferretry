@@ -416,10 +416,6 @@ investigation while `layers.llm` is on, and **to you** while it is off: never to
 Jev is asked once about a flag and remembered for as long as that flag stands in the same status, so a flag
 waiting for you is not paid for every sweep.
 
-**Older files.** A `warden.yaml` from before the layers says `triage:`. It is still read: `rules` is both
-layers off, `llm` is `layers.llm` alone, and `jev` is both on (Jev in front of an investigation). An explicit
-`layers:` wins over it field by field, and the next write leaves `triage` out.
-
 ### The decision API
 
 `decisionApi` in `warden.yaml` is the one hosted yes/no model the Warden shares with Work's watches. Like `jev`, it is a
@@ -903,9 +899,7 @@ flag of their own. A death refused by the breaker is not retried when it lapses.
 
 **Turn it off:** `revive: { enabled: false }` in `warden.yaml`. It is also off whenever `mayActAlone.resume` is
 `false`: a revive is a resume of a dead agent, so a Warden that may not resume alone may not revive alone. Other keys: `windowMinutes`,
-`waveSize`, `waveGapSeconds`, `breakerMinutes`. **`cooldownMinutes` is no longer read:** it is still accepted, so no
-file breaks, but nothing reads it (the backoff and the move replaced it), and a file that states it gets one warning
-in Settings › Warden › warnings to remove it.
+`waveSize`, `waveGapSeconds`, `breakerMinutes`.
 
 **When it sweeps.** Every `intervalMinutes` (1, 2, 5, 10 or 15; default 2), and also soon after a turn ends,
 a question is waiting or a pane dies (`events.turnEnd`, `events.question`, `events.paneDied`), at most one

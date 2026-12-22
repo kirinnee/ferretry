@@ -85,7 +85,7 @@ function machine(options: {
         ...(init?.body === undefined ? {} : { body: init.body }),
         ...(init?.params === undefined ? {} : { params: init.params }),
       });
-      if (route === 'GET /v1/onboarding') return { steps: [], harnesses: TOOLS };
+      if (route === 'GET /v1/onboarding') return { steps: [], complete: false, setUp: false, harnesses: TOOLS };
       if (route === 'GET /v1/runtimes')
         return {
           runtimes: (options.runtimes ?? []).map(r => ({

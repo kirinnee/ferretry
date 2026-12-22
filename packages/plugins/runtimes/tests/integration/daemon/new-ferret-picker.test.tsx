@@ -1,8 +1,8 @@
 /**
- * THE OWNER'S CASE AT THE PICKER, OVER A REAL DAEMON (PR 2346): a machine whose one runtime is an OLD document that still
- * says `agent: false`, plus logins with no runtime of their own. The REAL composed Runtimes daemon reads a temp config folder
+ * THE OWNER'S CASE AT THE PICKER, OVER A REAL DAEMON (PR 2346): a machine with one configured runtime
+ * plus logins with no runtime of their own. The REAL composed Runtimes daemon reads a temp config folder
  * and fake logins and derives the roster; the REAL runtime picker New ferret draws (`createNewFerretAccountPanel`) reads it
- * over the daemon's HTTP surface. The old runtime is offered, chosen and ready (nothing about its mode filters it out), a login
+ * over the daemon's HTTP surface. The configured runtime is offered, chosen and ready (nothing about its mode filters it out), a login
  * that needs sign-in yields none, and the page's "No runtime on this machine can run ferrets yet" is never drawn.
  *
  * The start itself (Create in auto mode reaching the runner once, and the pane's `FY_SESSION_MODE`) is
@@ -50,9 +50,9 @@ const NEEDS_SIGN_IN = {
   lastCheckInconclusive: false,
 } as const;
 
-// The owner's one runtime: an OLD document that still says `agent: false` (read, the field dropped, nothing migrated).
+// The owner's one configured runtime.
 const CONFIG = {
-  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default', agent: false } },
+  runtimes: { 'claude-default': { login: 'claude-you', profile: 'default' } },
   profiles: { default: { contents: ['modelSets/heavy'] } },
   'model-sets': { heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
 };
@@ -127,7 +127,7 @@ const settle = async (times = 40): Promise<void> => {
 };
 
 describe('the New ferret runtime picker over a real daemon', () => {
-  it('lists the old agent:false runtime and one per ready login, and has the old one chosen and ready', async () => {
+  it('lists the configured runtime and one per ready login, and has the configured one chosen and ready', async () => {
     const { host, client } = await world();
     try {
       const roster = (await host.request('GET', '/v1/runtimes')).json<{
