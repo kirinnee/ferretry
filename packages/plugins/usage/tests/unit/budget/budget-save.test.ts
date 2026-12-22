@@ -123,7 +123,7 @@ describe('what the budget save says it did', () => {
 });
 
 describe('what the budget save refuses', () => {
-  test('an invalid file is refused before anything is written', async () => {
+  test('a file that does not check is the writer’s to handle: the save is sent as it is, never refused here', async () => {
     const sent: Sent[] = [];
     const config = port({
       before: { state: 'invalid', inEffect: true, sentences: ['x'] },
@@ -131,11 +131,8 @@ describe('what the budget save refuses', () => {
       outcome: WRITTEN,
       sent,
     });
-    await expect(budgetSave(config)(request({ login: 'beta', budget: LOWER }))).rejects.toMatchObject({
-      status: 422,
-      code: 'config_invalid',
-    });
-    expect(sent).toEqual([]);
+    expect((await said(config, { login: 'beta', budget: LOWER })).outcome).toBe('applied');
+    expect(sent).toHaveLength(1);
   });
 
   test('a file that moved is a 409 and a text the schema refuses is a 422 that names the issue, never a value', async () => {

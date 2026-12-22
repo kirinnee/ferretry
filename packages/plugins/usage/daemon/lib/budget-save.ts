@@ -16,22 +16,14 @@ export type BudgetSaveConfig = Pick<ConfigPort, 'etag' | 'file' | 'fileState' | 
  *   the answer says so;
  * - what loosens is judged by Gate's own judge exactly as `PUT /v1/config/file` asks it (the same writer), so a caller that
  *   may not loosen gets the change HELD, never put into effect; a ferret and a warden never reach this code (a person route).
- * The answer is the version IN EFFECT afterwards, never the text on disk.
+ * The answer is the version IN EFFECT afterwards, never the text on disk. A file that does not check is the WRITER's to handle
+ * (PR 4234): a patch over it keeps its text, a loosening that must wait over a text that is no YAML is refused `422`, and the
+ * answer's `problem` says the file has one.
  */
 export function budgetSave(config: BudgetSaveConfig): (request: ApiRequest) => Promise<ApiResponse> {
   return async request => {
     const body = await parseBody(request, BudgetSaveSchema);
     const before = config.fileState(USAGE_CONFIG);
-    // A file that does not check is never patched: a patch of a key it got wrong would REPAIR the text, and whatever else that
-    // text says (a ferret's loosening that was never held, because it was invalid) would be judged as the person's own change
-    // and put into effect with their yes. The kernel's own writer is the place that closes this for every caller (PR 4234);
-    // this route does not add a door to it meanwhile.
-    if (before.state === 'invalid')
-      throw new ApiError(
-        422,
-        'usage.yaml does not check, so nothing was written: fix it first in Settings › Files (or fy config show usage.yaml)',
-        'config_invalid',
-      );
     const change =
       'login' in body
         ? { patch: { budgets: { [body.login]: body.budget ?? undefined } }, within: ['budgets'] }

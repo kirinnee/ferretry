@@ -528,39 +528,48 @@ describe('7) an old etag, and the body is only what the route names', () => {
   });
 });
 
-describe('8) a BROKEN usage.yaml on disk: the route refuses and writes nothing (it adds no door to the writer’s own gap, PR 4234)', () => {
-  test('a ferret’s INVALID text is never repaired into effect by the person’s patch', async () => {
-    const INVALID = `${IN_EFFECT}  alpha-bad:\n    daily: { trigger: 9, hard: 3 }\n`;
-    const m = await machine({ ferret: INVALID, held: 0 });
-    for (const who of ['host-admin', 'fresh-phone'] as const) {
-      if (who === 'fresh-phone') await m.prove();
-      const answer = await m.patch(who, { login: 'beta', budget: BETA_DAILY_LOWER });
-      expect([who, answer.status, answer.json.code]).toEqual([who, 422, 'config_invalid']);
-    }
-    expect((await m.disk()).text).toBe(INVALID);
-    expect(m.files.writer().held()).toEqual([]);
-    expect(betaHard(m)).toBe(8);
-  });
-
-  test('the REPAIR attack: a ferret’s invalid text (budgets: null) beside publicFeed: true is not repaired into effect by a patch of the key it got wrong', async () => {
+describe('8) a BROKEN usage.yaml on disk (the writer of PR 4234): the lowering is in effect at once, no text is lost, nothing of a ferret’s goes into effect', () => {
+  test('THE REPAIR ATTACK: a ferret’s INVALID text (budgets: null beside publicFeed: true): beta is lower at once, publicFeed is NEVER in effect, it waits and its text is kept', async () => {
     const INVALID = 'budgets: null\npublicFeed: true\n';
-    const m = await machine({ ferret: INVALID, held: 0 });
     for (const who of ['host-admin', 'fresh-phone'] as const) {
+      const m = await machine({ ferret: INVALID, held: 0 });
       if (who === 'fresh-phone') await m.prove();
       const answer = await m.patch(who, { login: 'beta', budget: BETA_DAILY_LOWER });
-      expect([who, answer.status, answer.json.code]).toEqual([who, 422, 'config_invalid']);
+      expect([who, answer.status, answer.json.outcome]).toEqual([who, 200, 'applied']);
+      expect((m.inEffect() as any).publicFeed).toBeUndefined();
+      // The ferret's text said `budgets: null`, so beside the person's login it holds no alpha: dropping alpha's budget LOOSENS and
+      // waits too (said in the sentences), and alpha's limits stay in effect. Nothing the ferret wrote went into effect.
+      expect(answer.json.waiting).toContain('the usage feed is served to callers with no credential');
+      expect(answer.json.waiting.filter((sentence: string) => sentence.includes('"alpha"'))).toHaveLength(4);
+      expect((m.inEffect() as any).budgets.alpha).toEqual({
+        daily: { trigger: 10, hard: 20 },
+        weekly: { trigger: 50, hard: 100 },
+      });
+      expect(answer.json.problem).toBe(false);
+      expect(m.files.writer().held()).toHaveLength(1);
+      expect((await m.disk()).text).toContain('publicFeed: true');
     }
-    expect((await m.disk()).text).toBe(INVALID);
-    expect((m.inEffect() as any).publicFeed).toBeUndefined();
-    expect(betaHard(m)).toBe(8);
   });
 
-  test('a plain unreadable text is refused the same way and left as it is', async () => {
+  test('a text that is no YAML: the lowering is in effect at once, the text stays byte for byte, and the answer says the file has a problem', async () => {
     const m = await machine({ ferret: 'budgets: [oops\n', held: 0 });
     await m.prove();
     const answer = await m.patch('fresh-phone', { login: 'beta', budget: BETA_DAILY_LOWER });
-    expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
+    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
+    expect(answer.json.problem).toBe(true);
+    expect(answer.json.waiting).toEqual([]);
+    expect(JSON.stringify(answer.json)).not.toContain('oops');
     expect((await m.disk()).text).toBe('budgets: [oops\n');
+    expect(m.files.writer().held()).toEqual([]);
+  });
+
+  test('a RAISE that must wait over a text that is no YAML is REFUSED (there is no text to hold it in): nothing written, text kept', async () => {
+    const m = await machine({ ferret: 'budgets: [oops\n', held: 0 });
+    await m.unlock();
+    const answer = await m.patch('unlocked-phone', BETA_RAISE_BODY);
+    expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
     expect(betaHard(m)).toBe(8);
+    expect((await m.disk()).text).toBe('budgets: [oops\n');
+    expect(m.files.writer().held()).toEqual([]);
   });
 });
