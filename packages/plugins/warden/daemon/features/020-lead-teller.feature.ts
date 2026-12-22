@@ -3,6 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateLeadTold } from '../adapters/index.ts';
 import { stillFailingOnBase } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { runtimeNamed } from '../lib/auto-move.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
 import { type WardenContext, scalars } from './shared.ts';
@@ -54,6 +55,13 @@ function register({
       if (!isFerretLeadStill(still)) return await baseStill(still);
       const found = await ferrets.get(still.ferret as FerretId).catch(() => undefined);
       return found?.state === 'starting' && found.stateAt === still.stateAt;
+    },
+    // Signed in again: the login the ferret was parked on has no ended sign-in in Logins' own facts. Unknown (no such runtime, facts unread) is undefined.
+    loginSignedIn: async agent => {
+      const facts = await late.facts.facts();
+      const runtime = facts.runtimes.find(row => runtimeNamed(row, agent));
+      const login = runtime === undefined ? undefined : facts.credentials.find(row => row.id === runtime.credential.id);
+      return login === undefined ? undefined : login.ended === undefined;
     },
     passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
