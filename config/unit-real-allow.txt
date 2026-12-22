@@ -77,7 +77,6 @@ wait	packages/plugins/agenda/tests/unit/app/agenda-screens.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/features/places-page.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
 wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
-wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/browser-panel-instance-tabs.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/unified-browser-surface.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/use-settled-busy.test.tsx
@@ -138,7 +137,6 @@ wait	packages/plugins/git-accounts/tests/unit/app/connect-hook.test.tsx
 wait	packages/plugins/git-accounts/tests/unit/app/poll-quiet-window.test.tsx
 server	packages/plugins/git-accounts/tests/unit/gpg-keys.test.ts
 server	packages/plugins/git-accounts/tests/unit/project-keys.test.ts
-wait	packages/plugins/lessons/tests/unit/app/panel.test.tsx
 wait	packages/plugins/logins/tests/unit/app/add-login-locked.test.tsx
 wait	packages/plugins/logins/tests/unit/app/harness-sign-in-embed.test.tsx
 wait	packages/plugins/logins/tests/unit/app/keys-lock-tool.test.tsx
@@ -264,5 +262,4 @@ wait	packages/plugins/voice/tests/unit/app/voice-stream-reply.test.ts
 process,wait	packages/plugins/voice/tests/unit/daemon/bulk-ops.test.ts
 process,wait	packages/plugins/voice/tests/unit/daemon/native-host.test.ts
 process,wait	packages/plugins/voice/tests/unit/daemon/voice-host-bulk.test.ts
-wait	packages/plugins/warden/tests/unit/app/use-warden-statuses.test.tsx
 wait	packages/plugins/warden/tests/unit/app/warden-lib.test.tsx
