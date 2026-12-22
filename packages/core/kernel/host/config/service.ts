@@ -1532,7 +1532,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       // change, not the baseline: without this the watcher's first read would absorb it and it would never load.
       ...(bootFingerprint === undefined ? {} : { initialFingerprint: bootFingerprint }),
       fingerprint,
-      onChange: async () => await serial(load),
+      onChange: async () => await serial(async () => await load()),
       onError: error =>
         log.warn(`the config watcher failed: ${error instanceof Error ? error.message : String(error)}`),
       timers: {
