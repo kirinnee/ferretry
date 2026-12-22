@@ -20,6 +20,7 @@
  * names a credential, a secret-store entry or the target of a `${secret:NAME}` reference.**
  */
 import {
+  CLONE_LOOSENINGS_LIMIT,
   CLONE_SETTINGS_KEYS_LIMIT,
   type CloneKeyChoice,
   type CloneOutcome,
@@ -517,6 +518,13 @@ function analyseFile(
   };
 }
 
+/** The sentences a row lists, cut to what the review's wire schema holds: the last place says how many more there are. */
+function capLoosenings(sentences: readonly string[]): readonly string[] {
+  if (sentences.length <= CLONE_LOOSENINGS_LIMIT) return sentences;
+  const kept = sentences.slice(0, CLONE_LOOSENINGS_LIMIT - 1);
+  return [...kept, `and ${String(sentences.length - kept.length)} more`];
+}
+
 /** Each row flagged when taking it alone would loosen what this machine may spend or what its agents may do. */
 function withLoosening(
   config: ConfigText,
@@ -536,7 +544,7 @@ function withLoosening(
     const sentences = looseningOf(config, path, input.effective, mergedText(config, path, input, root, taken));
     if (sentences === undefined) return row;
     const added = [...sentences].filter(sentence => !already.has(sentence));
-    return { ...row, loosens: added.length > 0, ...(added.length > 0 ? { loosenings: added } : {}) };
+    return { ...row, loosens: added.length > 0, ...(added.length > 0 ? { loosenings: capLoosenings(added) } : {}) };
   });
 }
 

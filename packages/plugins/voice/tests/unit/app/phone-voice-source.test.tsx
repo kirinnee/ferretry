@@ -116,7 +116,7 @@ describe("the reply voice source offers the phone's own voice", () => {
   });
 });
 
-/** The cost sentence decided by lizzette and shown to the owner on 2026-12-21, word for word: shown before the first paid use. */
+/** The cost sentence, word for word: shown before the first paid use. */
 const COST =
   'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.';
 
@@ -152,6 +152,15 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
     expect(saved).toEqual([{ provider: 'elevenlabs' }]);
     expect(store.get().replyOnPhone).toBe(false);
     expect(q('[data-voice-eleven-ask]')).toBeNull();
+  });
+
+  test('the text behind the (i) reads as sentences: a space between the phone voice line and the ElevenLabs sentence', async () => {
+    const { state } = source('kokoro');
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    await interact(() => (q('[data-setting-info]') as HTMLButtonElement).click());
+    const words = q('[data-setting-explanation]')?.textContent ?? '';
+    expect(words).toContain(`only this device uses it. ${COST}`);
+    expect(words).not.toContain('uses it.ElevenLabs');
   });
 
   test('going back to the free voice, or to the phone voice, asks nothing', async () => {

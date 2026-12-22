@@ -26,10 +26,13 @@ export const ELEVENLABS_OUTPUT_FORMAT = 'pcm_16000';
 /**
  * What a person must be told BEFORE the first paid use of ElevenLabs, whichever way it is turned on (Settings, the
  * machine's files, a copied setup, a ferret's request). ONE owner: every surface that shows or asks about this cost
- * says exactly these words, so the cost is never worded two ways. Decided by lizzette, shown to the owner, 2026-12-21.
+ * says exactly these words, so the cost is never worded two ways. It is shown before the first paid use, never after.
  */
 export const ELEVENLABS_COST_SENTENCE =
   'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.';
+
+/** What turning ElevenLabs on changes, said before its cost: what a person who confirms must read first. */
+export const ELEVENLABS_TURNED_ON = 'a ferret’s spoken lines now go to ElevenLabs to be read aloud.';
 
 /** Characters of speech one machine-day may send to ElevenLabs. 20 000 is about 20 minutes (**guess**, ~$0.7). */
 export const ELEVENLABS_DEFAULT_DAILY_CHARS = 20_000;

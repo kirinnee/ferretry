@@ -7,6 +7,7 @@ import {
   ELEVENLABS_DEFAULT_DAILY_CHARS,
   ELEVENLABS_DEFAULT_MODEL,
   ELEVENLABS_MAX_DAILY_CHARS,
+  ELEVENLABS_TURNED_ON,
   ElevenLabsVoiceIdSchema,
   ReplyProviderSchema,
 } from './reply-elevenlabs.ts';
@@ -173,7 +174,6 @@ function replyVoiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig |
   if (to.provider !== 'elevenlabs') return [];
   const moved = from.provider !== 'elevenlabs';
   return [
-    ...(moved ? [ELEVENLABS_COST_SENTENCE] : []),
     ...(!moved && to.elevenlabs.model !== from.elevenlabs.model
       ? [`spoken lines now use the ElevenLabs model ${to.elevenlabs.model}`]
       : []),
@@ -182,6 +182,8 @@ function replyVoiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig |
           `the most ElevenLabs may speak in a day rises to ${to.elevenlabs.dailyChars.toLocaleString('en-US')} characters`,
         ]
       : []),
+    // Last, because it ends in a full stop and the lists that show a held change join with "; ".
+    ...(moved ? [`${ELEVENLABS_TURNED_ON} ${ELEVENLABS_COST_SENTENCE}`] : []),
   ];
 }
 

@@ -247,7 +247,7 @@ export function ReplyVoiceSourceRow({
         <div className="flex min-w-0 flex-col gap-1">
           <p className="m-0">
             Who reads a ferret&apos;s spoken lines. The default is the free voice on {machine}. {PHONE_VOICE_NAME} is
-            the voice already on this device: nothing to download, nothing leaves it, and only this device uses it.
+            the voice already on this device: nothing to download, nothing leaves it, and only this device uses it.{' '}
             {ELEVENLABS_COST_SENTENCE}
           </p>
           <p className="m-0">

@@ -127,16 +127,25 @@ describe('what loosens in the reply voice is held for the owner', () => {
 
   test('moving the spoken lines to ElevenLabs is held; moving back, or choosing another voice, is not', () => {
     const on = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE } });
-    // The held change says the one cost sentence, word for word: what the confirmation, the agenda's Allow and
-    // `fy config confirm` show is exactly what Settings showed.
+    // The held change says WHAT CHANGES first and then the cost sentence, word for word: what a person who confirms reads in
+    // the Files panel, `fy config confirm`, a copied setup's review and a ferret's answer is exactly what Settings showed.
     expect(voiceLoosens(undefined, on)).toEqual([
-      'ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.',
+      'a ferret’s spoken lines now go to ElevenLabs to be read aloud. ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.',
     ]);
-    expect(voiceLoosens(undefined, on)).toEqual([ELEVENLABS_COST_SENTENCE]);
+    expect(voiceLoosens(undefined, on)[0]).toEndWith(ELEVENLABS_COST_SENTENCE);
     expect(voiceLoosens(on, undefined)).toEqual([]);
     expect(voiceLoosens(on, voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: 'a'.repeat(20) } }))).toEqual(
       [],
     );
+  });
+
+  test('turning it on with a higher cap too: the sentence that ends in a full stop is last, so a list joined by "; " reads right', () => {
+    const both = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 50_000 } });
+    const held = voiceLoosens(undefined, both);
+    expect(held).toHaveLength(2);
+    expect(held[0]).toBe('the most ElevenLabs may speak in a day rises to 50,000 characters');
+    expect(held[1]).toEndWith(ELEVENLABS_COST_SENTENCE);
+    expect(held.join('; ')).not.toContain('.;');
   });
 
   test('a pricier model and a higher daily cap are held; a lower cap is not', () => {
