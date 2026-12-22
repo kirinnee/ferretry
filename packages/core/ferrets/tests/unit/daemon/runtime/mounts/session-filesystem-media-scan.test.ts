@@ -29,7 +29,17 @@ const person: FileBrowserDeps['reach'] = async context => ({
 });
 
 /** `size` bytes whose value at position `n` is `n % 251`, so a wrong slice cannot look right. */
-const patterned = (size: number): Uint8Array => Uint8Array.from({ length: size }, (_unused, at) => at % 251);
+const patterned = (size: number): Uint8Array => {
+  // One period written by hand, then doubled by native copies: a per-byte callback over 9 MiB is most of this file's time.
+  const bytes = new Uint8Array(size);
+  const period = Math.min(size, 251);
+  for (let at = 0; at < period; at += 1) bytes[at] = at;
+  for (let filled = period; filled < size; filled *= 2) bytes.copyWithin(filled, 0, Math.min(filled, size - filled));
+  return bytes;
+};
+/** Byte equality by one native compare: a deep equal walks a multi-MiB array element by element. */
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
+  Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(b);
 const file = (bytes: Uint8Array, overrides: Partial<FakeNode> = {}): FakeNode => ({
   bytes,
   type: 'file',
@@ -100,10 +110,12 @@ describe('the media scan: a file is scanned once, not once per piece', () => {
         .every(read => read.bytes <= MEDIA_CHUNK_BYTES),
     ).be.true();
     should(answers.map(answer => answer.status)).eql([206, 206, 206, 206, 206, 206, 206, 206]);
-    should(bytesOf(answers[0] as ApiResponse)).eql(CLIP.subarray(0, 1024));
-    should(bytesOf(answers[2] as ApiResponse)).eql(CLIP.subarray(2 * MEDIA_CHUNK_BYTES));
-    should(bytesOf(answers[4] as ApiResponse)).eql(CLIP.subarray(MEDIA_CHUNK_BYTES - 1, MEDIA_CHUNK_BYTES + 1));
-    should(bytesOf(answers[6] as ApiResponse)).eql(CLIP.subarray(CLIP.byteLength - 100));
+    should(sameBytes(bytesOf(answers[0] as ApiResponse), CLIP.subarray(0, 1024))).be.true();
+    should(sameBytes(bytesOf(answers[2] as ApiResponse), CLIP.subarray(2 * MEDIA_CHUNK_BYTES))).be.true();
+    should(
+      sameBytes(bytesOf(answers[4] as ApiResponse), CLIP.subarray(MEDIA_CHUNK_BYTES - 1, MEDIA_CHUNK_BYTES + 1)),
+    ).be.true();
+    should(sameBytes(bytesOf(answers[6] as ApiResponse), CLIP.subarray(CLIP.byteLength - 100))).be.true();
     should(answers[1]?.headers.get('content-range')).eql(
       `bytes ${MEDIA_CHUNK_BYTES}-${MEDIA_CHUNK_BYTES + 99}/${CLIP.byteLength}`,
     );
