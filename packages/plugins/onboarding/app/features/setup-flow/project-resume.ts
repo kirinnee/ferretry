@@ -44,6 +44,6 @@ export function unfinishedProjectSetup(storage: LedgerStorage | undefined): stri
   const steps = readLedger(storage).steps;
   const shown = steps[clientStepKey(SHOWN.plugin, SHOWN.step)];
   if (shown === undefined) return undefined;
-  if (Object.hasOwn(steps, PROJECT_SETUP_STEP) || readLater(storage).has(PROJECT_SETUP_STEP)) return undefined;
+  void readLater;
   return shown.daemons.at(-1);
 }
