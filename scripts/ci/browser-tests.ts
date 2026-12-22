@@ -9,6 +9,7 @@
  *                A drop is a warning ("lower the cap": `update` does it). Also fails when the browser files' measured seconds
  *                (config/test-seconds.tsv) add up to more than the cap's seconds; above BROWSER_SECONDS (180) that is a warning that
  *                names the gap to the target.
+ *   list         the browser test files, one per line (for a measuring run of just the browser group).
  *   update <reason>   append a row with today's counts and the reason: the only way the cap moves, up or down.
  *
  * A BROWSER TEST FILE is an integration test file that imports `playwright-core` or the browser test kit (`/support/browser`): the
@@ -99,6 +100,10 @@ const scan = (): { files: string[]; tests: number } => {
 const main = (): number => {
   const [command, ...rest] = process.argv.slice(2);
   const { files, tests } = scan();
+  if (command === 'list') {
+    console.log(files.join('\n'));
+    return 0;
+  }
   if (command === 'update') {
     const reason = rest.join(' ').trim();
     if (reason === '') {
@@ -115,7 +120,7 @@ const main = (): number => {
     return 0;
   }
   if (command !== 'check') {
-    console.error('usage: browser-tests.ts check | update "<reason>"');
+    console.error('usage: browser-tests.ts check | list | update "<reason>"');
     return 2;
   }
   if (!existsSync(CAP_PATH)) {

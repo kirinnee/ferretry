@@ -6,6 +6,8 @@
  *
  *   bun scripts/ci/int-layout.ts            print the layout and each group's seconds (writes nothing)
  *   bun scripts/ci/int-layout.ts --write    write config/test-groups.json
+ *   ... --allow-over                        write even when a group is over the 780 s limit: ONLY for a measuring run, whose seconds replace the
+ *                                           stale table rows (then deal again without it)
  *
  * WHAT IT KEEPS (each is a ledger or a port, never a taste):
  *   - a plugin's NON-visual tests stay whole in one group: the integration ledger judges `adapters/` and needs a source file to reach
@@ -253,6 +255,7 @@ export const verify = (laid: readonly Laid[], files: readonly string[]): string[
 
 const main = (): number => {
   const write = process.argv.includes('--write');
+  const allowOver = process.argv.includes('--allow-over');
   const configPath = 'config/int-layout.json';
   const config = JSON.parse(readFileSync(configPath, 'utf8')) as LayoutConfig;
   const listing = Bun.spawnSync([
@@ -288,7 +291,7 @@ const main = (): number => {
     console.error(
       `❌ ${g.name} would hold ${Math.round(g.seconds)} s, over the ${LIMIT_SECONDS} s a group may hold: a bundle that cannot be split (a plugin's tests, one process for the browser tests) is too big; cut or split it first`,
     );
-  if (over.length > 0) return 1;
+  if (over.length > 0 && !allowOver) return 1;
   if (!write) return 0;
   const target = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as Record<string, unknown>;
   target.int = laid.map(g => ({
