@@ -22,7 +22,7 @@ import {
   type EngineMethod,
   type RawHandler,
 } from '../../../bus/index.ts';
-import { backoffMs, HostedBudget, type RunEnd } from './budget.ts';
+import { backoffMs, HostedBudget, PARKED_RETRY_MS, type RunEnd } from './budget.ts';
 import { confineHostMethods, grantsFor, hostMethodsFor, type OwnerDeclaration } from './grants.ts';
 import { admitHello, type Launched } from './hello.ts';
 import { closedPeer } from './closed-peer.ts';
@@ -89,7 +89,8 @@ export interface SupervisorOptions {
  * its stdio, judges the hello, and decides what every end means: an end the host did not ask for is a crash against
  * the budget (`budget.ts`), and a crashed process is started again after a backoff, the old one having EXITED first
  * (S4: a new Tail host started while the old one was still being torn down died on a locked database). The third
- * crash in ten minutes PARKS it: nothing restarts it until {@link HostedSupervisor.start} is called again by the owner.
+ * crash in ten minutes PARKS it: it rests {@link PARKED_RETRY_MS} and is then tried again with a clean slate, for as long as
+ * it takes; {@link HostedSupervisor.start} by the owner tries at once.
  *
  * It owns no policy about what the process does; `declaration` and the handlers come from the host's composition.
  */
@@ -132,8 +133,11 @@ export class HostedSupervisor {
         this.move('stopped');
       }
     }
-    if (this.current === 'parked') this.budget.reset();
-    else if (this.current !== 'stopped') return;
+    if (this.current === 'parked') {
+      this.timer?.();
+      this.timer = undefined;
+      this.budget.reset();
+    } else if (this.current !== 'stopped') return;
     await this.launch();
   }
 
@@ -334,10 +338,11 @@ export class HostedSupervisor {
     const { next } = this.budget.record(end);
     this.engine = undefined;
     this.move(next);
-    if (next !== 'restarting') return;
-    const wait = backoffMs(this.budget.state.crashes);
+    if (next !== 'restarting' && next !== 'parked') return;
+    const wait = next === 'parked' ? PARKED_RETRY_MS : backoffMs(this.budget.state.crashes);
     this.timer = this.options.clock.after(milliseconds(wait), () => {
       this.timer = undefined;
+      if (next === 'parked') this.budget.reset();
       void this.launch();
     });
   }

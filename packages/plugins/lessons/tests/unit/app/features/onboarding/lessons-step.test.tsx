@@ -74,6 +74,36 @@ describe('first-run › Lessons step', () => {
     await view.unmount();
   });
 
+  it('locks both cards while Next saves, so a slow answer cannot change the pick after it was captured', async () => {
+    const daemon = fakeLessonsDaemon();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    daemon.once('PATCH /v1/lessons/config', async () => {
+      await held;
+      return { body: { ...daemon.state.config, passiveDefault: true } };
+    });
+    const harness = stepHarness();
+    const view = await mount(<LessonsStep connection={daemon.connection} step={harness.host} />);
+    const radios = () => [...view.container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    await waitFor(() => harness.decision === 'shown', 'ready');
+    await click(card(view.container, 'on'));
+    await waitFor(() => card(view.container, 'on').dataset.selected === 'true', 'selected');
+    const saving = harness.runCommit();
+    await waitFor(() => patches(daemon).length === 1, 'the write is in flight');
+    await waitFor(() => radios().every(radio => radio.disabled), 'locked');
+    expect(radios()).toHaveLength(2);
+    await click(card(view.container, 'off'));
+    expect(card(view.container, 'on').dataset.selected).toBe('true');
+    expect(card(view.container, 'off').dataset.selected).not.toBe('true');
+    release();
+    await saving;
+    await waitFor(() => radios().every(radio => !radio.disabled), 'open again');
+    expect(patches(daemon)).toEqual([{ passiveDefault: true }]);
+    await view.unmount();
+  });
+
   it('changing the pick replaces the registered save: Next writes the last card, once', async () => {
     const daemon = fakeLessonsDaemon();
     const harness = stepHarness();

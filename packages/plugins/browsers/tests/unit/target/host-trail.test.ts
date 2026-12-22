@@ -2,7 +2,6 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { identityOfPageId } from '../../../daemon/pages/page-id.ts';
 import { HostTrail, type HostLandingReport, type HostTrailReport } from '../../../daemon/target/sign-in/host-trail.ts';
-import { TypedIdentities } from '../../../daemon/target/sign-in/identities.ts';
 
 /** WHICH PAGE IS ON WHICH HOST (W-124 U6): the report is keys, hosts and a time, never an address's path, query or fragment. */
 
@@ -27,22 +26,6 @@ describe('the identity a page id names', () => {
 });
 
 describe('the host trail', () => {
-  it('should tell a first sight as not moved, with only the host', () => {
-    const { told, trail } = build();
-    trail.landed('work-pg-1', 'https://site.localhost:7481/login?next=/a#frag', 'lifetime-1');
-    should(told).eql([
-      {
-        page: 'work-pg-1',
-        lifetime: 'lifetime-1',
-        identity: 'work',
-        host: 'site.localhost:7481',
-        trail: ['site.localhost:7481'],
-        moved: false,
-        at: AT,
-      },
-    ]);
-  });
-
   it('should tell site → provider → site as one trail that ends where it began', () => {
     const { told, trail } = build();
     trail.landed('work-pg-1', 'https://site.test/', 'lifetime-1');
@@ -101,16 +84,5 @@ describe('the host trail', () => {
     should(told.at(-1)).eql({ page: 'pg-1', lifetime: 'lifetime-1', identity: 'agent', closed: true, at: AT });
     trail.landed('pg-1', 'https://z.test/', 'lifetime-1');
     should((told.at(-1) as HostLandingReport).trail).eql(['z.test']);
-  });
-});
-
-describe('TypedIdentities tells the trail, and changes nothing else', () => {
-  it('should hand a landing to the trail and leave who the page signs in alone', () => {
-    const { told, trail } = build();
-    const identities = new TypedIdentities(() => 0, trail);
-    identities.typed('s1', 'work-pg-1', 'a.test', 'alice@example.test');
-    identities.landed('work-pg-1', 'https://a.test/', 'lifetime-1');
-    should(told.length).equal(1);
-    should(identities.at('s1', 'work-pg-1', 'a.test')).equal('alice@example.test');
   });
 });

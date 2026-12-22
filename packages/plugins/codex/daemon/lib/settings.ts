@@ -5,7 +5,7 @@
  * here reads, resolves or logs a value.
  */
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
-import { CODEX_LAUNCH_SETTINGS, launchFlagsKept, type SettingsItem } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, launchFlagsKept, type SettingsItem } from '../../contract/index.ts';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { FerretId, Log, StatePort } from '@ferretry/kernel/contract';
 
@@ -156,7 +156,10 @@ export const finishLaunchSettings = (owner: object, spec: LaunchSpec): void => {
   launchSettings.get(owner)?.read.forget(spec);
 };
 
-/** Names only; a reattached pane reads its launch record, never today's settings. Missing evidence means unknown. */
+/**
+ * Names only; a reattached pane reads its launch record, never today's settings. Missing evidence means unknown, and so does a
+ * record whose launch is not the one the rollout binding was written for (the newest): an earlier launch's, left by a failed commit.
+ */
 export async function settingsOmittedNames(harness: object, ferret: string): Promise<ReadonlySet<string> | undefined> {
   const bound = launchSettings.get(harness);
   const names = bound?.omitted.get(ferret);
@@ -164,7 +167,12 @@ export async function settingsOmittedNames(harness: object, ferret: string): Pro
   if (bound === undefined || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) return undefined;
   try {
     const record = await bound.state.read(CODEX_LAUNCH_SETTINGS, ferret as FerretId);
-    return record.ok && record.value?.omittedMcpNames !== undefined ? new Set(record.value.omittedMcpNames) : undefined;
+    if (!record.ok || record.value?.launchId === undefined || record.value.omittedMcpNames === undefined)
+      return undefined;
+    const binding = await bound.state.read(CODEX_ROLLOUTS, ferret as FerretId);
+    return binding.ok && binding.value?.launchId === record.value.launchId
+      ? new Set(record.value.omittedMcpNames)
+      : undefined;
   } catch {
     return undefined;
   }

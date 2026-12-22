@@ -2,7 +2,7 @@ import { type FerretId, type FerretRecord, LaunchOriginSchema, type StartFailure
 import type { Result } from '@ferretry/std';
 import { launchMode } from '../session/peers/fleet.ts';
 import { ResumeRefused } from '../session/resume/types.ts';
-import type { ResumeOutcome } from '../session/resume/service.ts';
+import type { ResumeOutcome } from '../session/resume/types.ts';
 import type { RestartRelaunch } from '../../modules/restart-in-place.ts';
 import type { ResumeTarget, ServiceResumeOptions } from './service.ts';
 

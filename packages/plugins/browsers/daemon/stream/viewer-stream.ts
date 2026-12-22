@@ -232,7 +232,7 @@ export class BrowserViewerStream {
       this.finish(VIEWER_CLOSE_TOO_LARGE, 'browser frame exceeded');
       return;
     }
-    const envelope = encodeFrameEnvelope(frame.pageId, bytes);
+    const envelope = encodeFrameEnvelope(frame.pageId, bytes, frame.scale);
     if (!envelope.ok) return;
     // Replace, never queue: a viewer that fell behind wants the current pixels. Pixels it already
     // holds are not sent again — and supersede a different frame still waiting, which is now stale.

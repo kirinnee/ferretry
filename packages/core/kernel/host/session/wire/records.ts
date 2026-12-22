@@ -27,6 +27,7 @@ import type { CarrierKey } from '../../../contract/ids.ts';
 import type { SessionPrincipal } from '../../../contract/session.ts';
 import { base64UrlLength, fromBase64Url, toBase64Url, utf8Bytes, utf8Text } from './binary.ts';
 import { MAX_PLAINTEXT_BYTES, type SessionCloseCode, SESSION_PROTOCOL_ID } from './constants.ts';
+import { GuestRecordSchema } from './guest.ts';
 import { LinkRecordSchema } from './link.ts';
 import { MemberAuthRecordSchema, MemberJoinOptionsRecordSchema, MemberJoinRecordSchema } from './member.ts';
 import { AppSessionSchema, DeviceProofSchema } from './proofs.ts';
@@ -228,6 +229,7 @@ export const ClientRecordSchema = z.union([
     MemberJoinRecordSchema,
     MemberJoinOptionsRecordSchema,
     MemberAuthRecordSchema,
+    GuestRecordSchema,
     // A host link: one session that carries one process bus. The credential is a HOST key's (docs/relay-protocol.md §18).
     LinkRecordSchema,
     z.strictObject({
@@ -273,6 +275,7 @@ export type ClientPairRecord = Extract<ClientRecord, { t: 'pair' }>;
 export type ClientJoinRecord = Extract<ClientRecord, { t: 'join' }>;
 export type ClientJoinOptionsRecord = Extract<ClientRecord, { t: 'join-options' }>;
 export type ClientMemberRecord = Extract<ClientRecord, { t: 'member' }>;
+export type ClientGuestRecord = Extract<ClientRecord, { t: 'guest' }>;
 export type ClientLinkRecord = Extract<ClientRecord, { t: 'link' }>;
 export type ClientDataRecord = Extract<ClientRecord, { t: 'data' }>;
 

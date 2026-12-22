@@ -27,12 +27,7 @@ import {
   settingsFlags,
   settingsForLaunch,
 } from '../../lib/settings.ts';
-import {
-  CODEX_LAUNCH_SETTINGS,
-  type CodexLaunchSettingsRecord,
-  type HarnessConfig,
-  type SettingsItem,
-} from '../../../contract/index.ts';
+import type { CodexLaunchSettingsRecord, HarnessConfig, SettingsItem } from '../../../contract/index.ts';
 import {
   CODEX_QUESTIONS_OFF,
   codexFixedArguments,
@@ -42,6 +37,7 @@ import {
 import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
 import { codexSignalArguments } from '../../lib/signal-hook.ts';
 import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
+import { type CodexLaunchRollout, commitLaunchRecord, rolloutPosition } from '../launch-record.ts';
 import type { HarnessPart } from './context.ts';
 
 /**
@@ -69,7 +65,18 @@ type LaunchChannel = NonNullable<CodexLaunchSettingsRecord['channel']>;
 
 /** Starting, resuming and stopping a ferret through whichever runner Ferrets hands over. */
 export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context => {
-  const { kernel, locate, probe, permissionModeNow, hooksNow, rollouts, ensureHome, poolHistory, options } = context;
+  const {
+    kernel,
+    locate,
+    probe,
+    permissionModeNow,
+    hooksNow,
+    rollouts,
+    uncommitted,
+    ensureHome,
+    poolHistory,
+    options,
+  } = context;
   /**
    * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
    * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
@@ -181,8 +188,22 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       harnessConversation,
     );
     const execChain = codexExecChain(location.path);
-    await rollouts.launched(spec, harnessConversation);
-    await recordLaunchSettings(spec, permissionMode, pooledSqlite === undefined ? 'own' : 'pooled', channel);
+    // Until this launch's record is committed no earlier launch's record may speak for the process about to start.
+    uncommitted.add(spec.ferret);
+    // The binding names this launch (the record below carries the same id), so a record of an earlier launch can never pass
+    // for it, even when this launch's own record cannot be written and the daemon restarts.
+    const launchId = randomUUID();
+    const baselineComplete = await rollouts.launched(spec, harnessConversation, launchId);
+    // Measured BEFORE the process starts, so everything it appends lands after the position.
+    const rollout = await rolloutPosition(rollouts, spec.ferret, harnessConversation, baselineComplete);
+    await recordLaunchSettings(
+      spec,
+      permissionMode,
+      pooledSqlite === undefined ? 'own' : 'pooled',
+      channel,
+      rollout,
+      launchId,
+    );
     const running =
       harnessConversation === undefined
         ? await runner.start({ ferret: spec.ferret, command: argv, cwd: spec.folder, env, execChain, harness: 'codex' })
@@ -206,6 +227,8 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     permissionMode: HarnessConfig['permissionMode'],
     sqlite: 'pooled' | 'own',
     channel: LaunchChannel,
+    rollout: CodexLaunchRollout | undefined,
+    launchId: string,
   ): Promise<void> => {
     const items = await settingsForLaunch(context, spec);
     const settings = codexLaunchSettingsRecord(
@@ -216,19 +239,14 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       sqlite,
       channel,
     );
-    const record = { ...settings, launchId: randomUUID(), omittedMcpNames: [...omittedMcpNames(spec.parts, items)] };
-    try {
-      await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, spec.ferret);
-    } catch {
-      try {
-        await kernel.state.remove(CODEX_LAUNCH_SETTINGS, spec.ferret);
-        // A damaged record fails the write above (the kernel guard refuses to write over it) and the remove clears it:
-        // write once more, so this launch is recorded and the answer is current now, not unknown until the next launch.
-        await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, spec.ferret).catch(() => undefined);
-      } catch {
-        // Nothing more can be done: the read then finds whatever is left, and a damaged record reads as unknown.
-      }
-    }
+    // `rollout` is the proof a rollout record was written by THIS process, taken before it starts: no clock is in it.
+    const record = {
+      ...settings,
+      launchId,
+      omittedMcpNames: [...omittedMcpNames(spec.parts, items)],
+      ...(rollout === undefined ? {} : { rollout }),
+    };
+    if (await commitLaunchRecord(kernel.state, record, spec.ferret)) uncommitted.delete(spec.ferret);
   };
 
   return {
@@ -248,6 +266,10 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     },
 
     async stop(ferret: FerretId, handle: RunnerHandle, runner: Runner, how: 'polite' | 'now'): Promise<void> {
+      // Ferrets publishes `stopped` only AFTER the pane is killed, so until then it still says working or idle while the
+      // conversation file holds a call nobody waits on. The launch proves nothing from here on (before the kill, whether or
+      // not it then succeeds); a later launch that commits its record proves again.
+      uncommitted.add(ferret);
       try {
         // The handle is a pane id, which names another ferret's pane once the server has restarted: stop only THIS ferret's.
         await runner.stop(handle, how, ferret);

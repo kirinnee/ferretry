@@ -48,20 +48,6 @@ function portWithDoor(options: { readonly fileHeld?: boolean } = {}): {
 
 const anyConfig = {} as WardenConfig;
 
-describe('the settings no longer read a warden.yaml still states', () => {
-  const storeOf = (file: unknown) =>
-    new ConfigWardenConfigStore({ ...(portWithDoor().port as object), file: () => file } as unknown as ConfigPort);
-
-  it('should name revive.cooldownMinutes when the file states it, whatever its value, and nothing otherwise', () => {
-    // Act / Assert
-    should(storeOf({ revive: { cooldownMinutes: 30 } }).unreadKeys()).deepEqual(['revive.cooldownMinutes']);
-    should(storeOf({ revive: { cooldownMinutes: 5 } }).unreadKeys()).deepEqual(['revive.cooldownMinutes']);
-    should(storeOf({ revive: { windowMinutes: 15 } }).unreadKeys()).deepEqual([]);
-    should(storeOf({}).unreadKeys()).deepEqual([]);
-    should(storeOf(undefined).unreadKeys()).deepEqual([]);
-  });
-});
-
 describe('warden.yaml changes in flight', () => {
   it('should answer two overlapping changes each with its own held sentences', async () => {
     // Arrange

@@ -16,6 +16,7 @@ import { z } from 'zod';
  * would not fit is sent untagged (`fittingPushTag`), so it still reaches the phone.
  */
 export const BuzzSchema = z.strictObject({
+  exceptDevice: z.string().optional(),
   tag: z.string().min(1).max(200),
   ...PushEnvelopeFields,
   /** A push about a one-time code or a sign-in the owner approves on their phone is reached at once (`high`); absent is every other. */

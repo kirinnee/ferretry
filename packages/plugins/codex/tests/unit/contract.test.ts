@@ -29,6 +29,7 @@ describe('codex contract', () => {
       'harnesses',
       'mcp.launch-names',
       'start.decide',
+      'conversation.launch-record',
       'runtimes.components.settings.codex',
       'runtimes.components.hooks.codex',
       'warden.dialog-rules.codex',

@@ -27,6 +27,7 @@ import {
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { routeReplyVoice } from '../../../daemon/lib/reply/router.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const VOICE = 'JBFqnCBsd6RMkjVDRZzb';
 const KEY_NAME = 'ELEVENLABS_API_KEY';
@@ -337,7 +338,7 @@ describe('choosing the voice', () => {
 });
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 10; round += 1) await nextTurn();
 };
 
 /** A real voice stream over the real ElevenLabs voice (fake holder): what a person hears and what the device is told. */

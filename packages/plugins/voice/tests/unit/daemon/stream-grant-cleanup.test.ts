@@ -6,6 +6,7 @@ import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import { decodeDownlinkUnit, STREAM_CLOSES, TICK_MS } from '../../../contract/index.ts';
 import { voiceStreamAccept } from '../../../daemon/lib/stream/accept.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 async function open() {
   const clock = fixedClock();
@@ -79,7 +80,7 @@ for (const checkThrows of [false, true]) {
     const r = await open();
     try {
       r.stream.fromClient(chat);
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await nextTurn();
       await r.clock.advance(TICK_MS * 2);
       expect(r.frames.map(frame => decodeDownlinkUnit('clean', frame).snapshot).at(-1)?.state).toBe('listening');
       expect(r.registry.claimFerret('fer-1')).toBeUndefined();
@@ -103,7 +104,7 @@ test('fatal frame send throwing still closes and releases both claims, timers an
   const r = await open();
   try {
     r.stream.fromClient(chat);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     await r.clock.advance(TICK_MS * 2);
     expect(r.registry.claimFerret('fer-1')).toBeUndefined();
     r.cut({ sendThrows: true });

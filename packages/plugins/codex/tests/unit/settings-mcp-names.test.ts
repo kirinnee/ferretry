@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { CODEX_LAUNCH_SETTINGS, type SettingsItem } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, type SettingsItem } from '../../contract/index.ts';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import {
   launchSettingsSnapshot,
@@ -14,9 +14,11 @@ import { configDocument } from '../../daemon/harness/parts/home.ts';
 import { pinnedMcpServers } from '../../daemon/harness/parts/lifecycle.ts';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 
+const BINDING = { format: 1, home: '/homes/f1', baseline: [] };
+
 test('a fresh harness recovers omitted names from the launch record and keeps missing evidence unknown', async () => {
   const folder = new MemoryStateFolder();
-  const state = folder.port([CODEX_LAUNCH_SETTINGS]);
+  const state = folder.port([CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS]);
   const harness = {};
   const owner = {
     settingsNow: async () => new Map<string, SettingsItem>(),
@@ -26,16 +28,29 @@ test('a fresh harness recovers omitted names from the launch record and keeps mi
   expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
   expect(await settingsOmittedNames({}, 'f1')).toBeUndefined();
   expect(await settingsOmittedNames(harness, '../f1')).toBeUndefined();
+  const launchId = '11111111-1111-4111-8111-111111111111';
+  const bind = (id?: string) =>
+    folder.plant(CODEX_ROLLOUTS, JSON.stringify({ ...BINDING, ...(id === undefined ? {} : { launchId: id }) }), 'f1');
   const record = {
     format: 1,
+    launchId,
     sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
   };
+  bind(launchId);
   folder.plant(CODEX_LAUNCH_SETTINGS, JSON.stringify(record), 'f1');
   expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
   for (const names of [[], ['grafana-wrapped']]) {
     folder.plant(CODEX_LAUNCH_SETTINGS, JSON.stringify({ ...record, omittedMcpNames: names }), 'f1');
     expect(await settingsOmittedNames(harness, 'f1')).toEqual(new Set(names));
   }
+  // Another launch's record, or one neither side can name, never speaks for the running one.
+  bind('22222222-2222-4222-8222-222222222222');
+  expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
+  bind();
+  expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
+  const { launchId: _unnamed, ...older } = record;
+  folder.plant(CODEX_LAUNCH_SETTINGS, JSON.stringify({ ...older, omittedMcpNames: [] }), 'f1');
+  expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
   folder.plant(CODEX_LAUNCH_SETTINGS, 'not JSON', 'f1');
   expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
   const broken = {};

@@ -12,6 +12,7 @@ export * from './analytics-query.ts';
 export * from './budget.ts';
 export * from './config.ts';
 export * from './context.ts';
+export * from './cost.ts';
 export * from './events.ts';
 export * from './feed.ts';
 export * from './ids.ts';

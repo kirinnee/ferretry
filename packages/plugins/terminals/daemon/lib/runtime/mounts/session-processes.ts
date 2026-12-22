@@ -1,21 +1,15 @@
-import {
-  ApiError,
-  type ApiResponse,
-  type CallContext,
-  decodeParameter,
-  jsonResponse,
-  queryValue,
-} from '@ferretry/kernel/contract';
+import { ApiError, queryValue } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   SessionProcessIdSchema,
   type SessionProcessList,
   type SessionProcessOutput,
   type SessionProcessStopResult,
-} from '../../protocol/session-processes.ts';
-import { SessionAttachError } from '../../session/attach/index.ts';
-import { SessionProcessError, type SessionProcessFailure } from '../../session/processes/service.ts';
-import { type FerretDirectory, paneFerret, pathFerret } from './ferret-path.ts';
-import { ATTACH_REFUSALS } from './session-attach.ts';
+  TerminalsEndpoints,
+} from '../../../../contract/index.ts';
+import { type FerretDirectory, paneFerret } from './ferret-path.ts';
+import { restate } from './refusals.ts';
+import { rowsOf } from './rows.ts';
 
 /** A ferret's processes: list, follow one's output, stop one. See `SessionProcessService`. */
 export interface SessionProcessSubsystem {
@@ -24,38 +18,18 @@ export interface SessionProcessSubsystem {
   stop(sessionId: string, processId: string): Promise<SessionProcessStopResult>;
 }
 
-const PROCESS_REFUSALS: Readonly<Record<SessionProcessFailure, { readonly status: number; readonly code: string }>> = {
-  not_found: { status: 404, code: 'process_not_found' },
-  changed: { status: 409, code: 'process_changed' },
-  not_stoppable: { status: 409, code: 'process_not_stoppable' },
-};
-
-function processId(call: CallContext): string {
-  const decoded = decodeParameter(call.params.get('processId') ?? '');
-  const parsed = SessionProcessIdSchema.safeParse(decoded);
+function processId(raw: string): string {
+  const parsed = SessionProcessIdSchema.safeParse(raw);
   if (!parsed.success) throw new ApiError(400, 'the process id in the path is not usable', 'invalid_process_id');
   return parsed.data;
 }
 
-function after(call: CallContext): number | undefined {
-  const raw = queryValue(call.request, 'after');
+function after(raw: string | undefined): number | undefined {
   if (raw === undefined || raw === '') return undefined;
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < 0)
     throw new ApiError(400, 'query parameter "after" must be a byte offset', 'invalid_query');
   return value;
-}
-
-function refuse(error: unknown): never {
-  if (error instanceof SessionProcessError) {
-    const refusal = PROCESS_REFUSALS[error.failure];
-    throw new ApiError(refusal.status, error.message, refusal.code);
-  }
-  if (error instanceof SessionAttachError) {
-    const refusal = ATTACH_REFUSALS[error.failure];
-    throw new ApiError(refusal.status, error.message, refusal.code);
-  }
-  throw error;
 }
 
 /**
@@ -65,32 +39,26 @@ function refuse(error: unknown): never {
  * manifest's descriptors carry that, and Stop is audited as `terminal.input`. Every string they answer is scrubbed
  * by the service (S17); the route guard is `secrets`.
  */
-export function processHandlers(
-  processes: SessionProcessSubsystem,
-  ferrets: FerretDirectory,
-): {
-  readonly list: (call: CallContext) => Promise<ApiResponse>;
-  readonly output: (call: CallContext) => Promise<ApiResponse>;
-  readonly stop: (call: CallContext) => Promise<ApiResponse>;
-} {
-  return {
-    list: async call => {
-      const id = pathFerret(call);
-      await paneFerret(ferrets, id);
-      return jsonResponse(await processes.list(id).catch(refuse));
+export function processRoutes(processes: SessionProcessSubsystem, ferrets: FerretDirectory) {
+  return serveEndpoints(
+    rowsOf(TerminalsEndpoints, 'processes', 'processOutput', 'stopProcess'),
+    {
+      processes: async ({ params }) => {
+        await paneFerret(ferrets, params.ferretId);
+        return await processes.list(params.ferretId);
+      },
+      processOutput: async ({ call, params }) => {
+        const process = processId(params.processId);
+        const offset = after(queryValue(call.request, 'after'));
+        await paneFerret(ferrets, params.ferretId);
+        return await processes.output(params.ferretId, process, offset);
+      },
+      stopProcess: async ({ params }) => {
+        const process = processId(params.processId);
+        await paneFerret(ferrets, params.ferretId);
+        return await processes.stop(params.ferretId, process);
+      },
     },
-    output: async call => {
-      const id = pathFerret(call);
-      const process = processId(call);
-      const offset = after(call);
-      await paneFerret(ferrets, id);
-      return jsonResponse(await processes.output(id, process, offset).catch(refuse));
-    },
-    stop: async call => {
-      const id = pathFerret(call);
-      const process = processId(call);
-      await paneFerret(ferrets, id);
-      return jsonResponse(await processes.stop(id, process).catch(refuse));
-    },
-  };
+    restate,
+  );
 }

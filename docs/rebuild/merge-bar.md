@@ -17,7 +17,7 @@ Every line must hold. A line the owner defers goes by name into the after-merge 
 2. **Security work merged on READY:** kernel-contract lanes S and K; kernel-caller-write; the held-edit regression
    fix; the send path (BG-051, BG-052, BG-053); `LOG_TOKENS` cleared in `fy` and `fyd`; the token-shape digit
    residual; the `pipefail` sites; effectiveLimits (`limits.yaml` read at launch).
-3. **The v4-to-v5 converter**, including the J-0052 prompt, green on a real v4 fixture home in CI (the
+3. **(Superseded 2026-12-21: 5.0 has no v4-to-v5 migration; the workflow below was deleted.)** **The v4-to-v5 converter**, including the J-0052 prompt, green on a real v4 fixture home in CI (the
    `migration-v4-to-v5.yaml` job "v4 fixture home and converter": it builds a 4.291.5 home, dry-runs and converts it,
    then boots v5 on the result; green on 5.0 in
    [run 42824937527](https://github.com/kirinnee/ferretry/actions/runs/42824937527)), plus one dry run on a COPY of a
@@ -151,9 +151,8 @@ Every line must hold. A line the owner defers goes by name into the after-merge 
 
 ## After merge
 
-What 5.0 merges without is [after-merge.json](after-merge.json): three counts and the named items, each with an owner.
+What 5.0 merges without is [after-merge.json](after-merge.json): two counts and the named items, each with an owner.
 
-- `parityOpen`: parity rows outside Appendix D still `[ ]` in `docs/design/rebuild-parity.tsv`.
 - `portsPendingLines`: the open-gap lines: one `ports-pending/<slug>.txt` file each under every owning package (spine §7).
 - `guaranteesMissing`: kept Appendix D rows with no id-named test. Before-merge line 1 needs it at 0, so the change
   that closes the last row lowers it to 0, and from then on it stays 0.

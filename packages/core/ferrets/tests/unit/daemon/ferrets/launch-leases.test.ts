@@ -1,3 +1,4 @@
+import { DAEMON_ORIGIN } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { factsOfKey } from '../../../support/daemon/harness-facts.ts';
 import { ok } from '@ferretry/std';
@@ -106,12 +107,12 @@ describe('a pane the daemon opens holds its conversation', () => {
     expect(f.disk.lease('claude', OLD)?.holder).toMatchObject({ session: f.id, pid: 1001 });
   });
 
-  test('should refuse a terminal claim for the conversation a daemon relaunch (launchHeld) opened', async () => {
+  test('should refuse a terminal claim for the conversation a daemon resume opened', async () => {
     // Arrange
     const f = built({ resumable: true });
 
     // Act
-    const launched = await f.service.launchHeld(f.id);
+    const launched = await f.service.resume(f.id, undefined, { origin: DAEMON_ORIGIN });
     const claim = await f.terminalClaim(OLD);
 
     // Assert

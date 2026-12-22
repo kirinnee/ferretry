@@ -97,7 +97,7 @@ test('R2.1: a prefix dispatch interrupted after GitHub accepted it resumes the p
 test('R2.2: a shard timeout and dependent judges rerun once; an independent judge or guarantee failure stays unknown', async () => {
   const { w, ports, cfg } = setup();
   // lost: shard (a) timed out and its coverage is missing. independent: the judge's ledger fails on its own account.
-  // green: every part passed, so a ledger and guarantee miss is real. wrongPart: the missing coverage is not the lost part's.
+  // green: every part passed, so a ledger and guarantee miss is real. wrongPart: the missing coverage is not the lost part's (shard-1 is in part a, shard-7 in part b: config/test-groups.json).
   let mode: 'lost' | 'independent' | 'green' | 'wrongPart' = 'lost';
   const gh = adapter({
     async run(command) {
@@ -153,7 +153,7 @@ test('R2.2: a shard timeout and dependent judges rerun once; an independent judg
           body === undefined
             ? [
                 mode === 'lost' && '❌ No coverage artifact found at coverage/int/groups/shard-1/lcov.info',
-                mode === 'wrongPart' && '❌ No coverage artifact found at coverage/int/groups/shard-2/lcov.info',
+                mode === 'wrongPart' && '❌ No coverage artifact found at coverage/int/groups/shard-7/lcov.info',
                 mode === 'independent' && '❌ coverage/int/groups/shard-3 is below 100%',
                 mode === 'green' && '❌ adapters/x.ts is below 100%',
                 mode !== 'green' && `❌ an integration part ended failure; its shards say which file (job ${logOf})`,

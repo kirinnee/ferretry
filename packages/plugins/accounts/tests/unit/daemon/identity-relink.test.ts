@@ -25,6 +25,7 @@ const WORLD = AccountListSchema.parse({
   health: 'ready',
   accounts: [
     {
+      kind: 'login',
       id: 'PLAIN',
       label: 'PLAIN',
       fields: { password: true },

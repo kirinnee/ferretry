@@ -1,6 +1,5 @@
 /** `onboard mcp scan`: the deduped list of MCP servers this machine's harnesses and repositories declare (step 1-2). */
-import { McpScanViewSchema, type McpListRow, type McpScanView } from '../../contract/index.ts';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { McpListRow, McpScanView } from '../../contract/index.ts';
 import type { OnboardOutput } from './ports.ts';
 
 export const NO_MCP_SERVERS = 'No MCP servers were found on this machine.';
@@ -27,10 +26,10 @@ export function renderScan(view: McpScanView): string {
 }
 
 export async function runMcpScan(
-  deps: { readonly client: PluginClient; readonly out: OnboardOutput },
+  deps: { readonly scan: () => Promise<McpScanView>; readonly out: OnboardOutput },
   options: { readonly json: boolean },
 ): Promise<number> {
-  const view = McpScanViewSchema.parse(await deps.client.call('GET /v1/onboarding/mcp/scan'));
+  const view = await deps.scan();
   deps.out.report(options.json ? JSON.stringify({ schema: 1, ...view }, null, 2) : renderScan(view));
   return 0;
 }

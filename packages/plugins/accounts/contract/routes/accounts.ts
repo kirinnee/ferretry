@@ -58,7 +58,6 @@ import {
 import { sha256Hex } from './sha256.ts';
 import {
   AccountKindSchema,
-  DEFAULT_ACCOUNT_KIND,
   ExtraFieldInputSchema,
   ExtraFieldRecordSchema,
   ExtraFieldSummarySchema,
@@ -376,8 +375,8 @@ const AccountRecordSchema = z.strictObject({
    * The account's 2FA keys, in the owner's order. A seed's seal is the key's own commit point.
    */
   factors: z.array(TwoFactorKeyRecordSchema).max(MAX_FACTORS_PER_ACCOUNT).optional(),
-  /** What the account is. Absent on an account written before kinds existed: it reads as a login until the upgrade writes it down. */
-  kind: AccountKindSchema.optional(),
+  /** What the account is. Every stored account names its kind. */
+  kind: AccountKindSchema,
   /** The owner's own labelled fields, plain or sealed. */
   extras: z.array(ExtraFieldRecordSchema).max(MAX_EXTRA_FIELDS).optional(),
   /** A recovery-code list: one seal each, crossed off (`usedAt`) when typed and never typed again. */
@@ -664,7 +663,7 @@ export const AccountSummarySchema = z.strictObject({
   /** OWNER VIEW ONLY: which secret fields exist. Never in a hint. A seed shows on its 2FA key (`automatic`). */
   fields: z.strictObject({ password: z.boolean() }),
   /** What the account is, and the kind-specific parts: a sealed value is only ever said to exist. */
-  kind: AccountKindSchema.default(DEFAULT_ACCOUNT_KIND),
+  kind: AccountKindSchema,
   extras: z.array(ExtraFieldSummarySchema).max(MAX_EXTRA_FIELDS).readonly().optional(),
   recoveryCodes: RecoveryCodesSummarySchema.optional(),
   note: NoteSummarySchema.optional(),

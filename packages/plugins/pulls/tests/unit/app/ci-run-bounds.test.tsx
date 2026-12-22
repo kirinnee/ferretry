@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { CiRun } from '../../../contract/wire.ts';
-import type { CiClient } from '../../../app/features/ci-run/ci-api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { CiRunPage } from '../../../app/features/ci-run/ci-run-page.tsx';
 import { BIG_RUN, CANCELLED_RUN, secondsAfterT0 } from '../../fixtures/flame-runs.ts';
 
 const SCOPE = { project: '11111111-1111-4111-8111-111111111111', repo: { owner: 'octo', name: 'hello' } };
 
 const page = (run: CiRun, nowMs: number) => {
-  const client: CiClient = { call: (async () => run) as CiClient['call'] };
+  const client: PullsClient = { call: (async () => run) as PullsClient['call'] };
   return (
     <RouterProvider>
       <CiRunPage client={client} scope={SCOPE} runId={run.id} nowMs={nowMs} />

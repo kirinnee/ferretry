@@ -1,4 +1,4 @@
-import type { SessionProcessExit } from '../../protocol/session-processes.ts';
+import type { SessionProcessExit } from '../../../../contract/index.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript.ts';
 
 /**

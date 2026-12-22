@@ -150,12 +150,6 @@ export function useFerretActions(
       if (router === null || daemon === undefined) fail('This page has no daemon to move the ferret on.');
       else router.navigate(movePath(daemon, ferret.id));
     },
-    // "Move to Codex… / Move to Claude…" is the move page opened on its CLI switch. It is offered for every ferret: the
-    // page says in its own words when the machine has no account of the other CLI to carry the conversation to.
-    openConvert: () => {
-      if (router === null || daemon === undefined) fail('This page has no daemon to move the ferret on.');
-      else router.navigate(movePath(daemon, ferret.id, true));
-    },
     restart: async () => await restart(async () => await restartWithResume(client, ferret, newRestartRequestId())),
     restartOnEarlierConversation: async () =>
       await restart(async () => await restartOnEarlierConversation(client, ferret, newRestartRequestId())),

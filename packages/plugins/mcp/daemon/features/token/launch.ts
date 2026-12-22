@@ -25,12 +25,12 @@ export function tokenBindingsFeature(
     preparing: async subject => {
       const at = clock.nowMs();
       const previous = (await runningWrapperLaunches(ferrets)).find(launch => launch.id === subject.ferret)?.launchId;
-      return async (received, attempt) => {
+      return async received => {
         await bindings
           .prepared(
             {
               ferret: subject.ferret,
-              attempt: attempt ?? randomUUID(),
+              attempt: randomUUID(), // the wrapper's own counter restarts with the daemon: never compared across restarts
               at,
               ...(previous === undefined ? {} : { previous }),
               subject: tokenBindingSubject(subject),

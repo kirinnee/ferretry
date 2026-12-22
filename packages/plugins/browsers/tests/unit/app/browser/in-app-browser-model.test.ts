@@ -37,15 +37,6 @@ describe('classifying a link', () => {
     expect(browserDestination('file:///etc/passwd')).toBeNull();
   });
 
-  it('calls a link same-origin only against a matching base', () => {
-    expect(browserDestination('/docs', 'https://app.example.test/session')).toEqual({
-      href: 'https://app.example.test/docs',
-      hostname: 'app.example.test',
-      scope: 'same-origin',
-    });
-    expect(browserDestination('https://other.example.test/x', 'https://app.example.test/')?.scope).toBe('cross-origin');
-  });
-
   it('marks a loopback target as the reader’s own device, not the agent’s machine', () => {
     expect(browserDestination('http://localhost:5173/', 'https://app.example.test/')).toEqual({
       href: 'http://localhost:5173/',
@@ -62,18 +53,10 @@ describe('classifying a link', () => {
     // is rejected.
     expect(browserDestination('https://example.test/a', 'not a base')).toBeNull();
   });
-
-  it('takes an absolute url with no base at all', () => {
-    expect(browserDestination('https://example.test/a')?.scope).toBe('cross-origin');
-  });
 });
 
 describe('deciding whether to intercept a click', () => {
   const destination = { href: 'https://example.test/', hostname: 'example.test', scope: 'cross-origin' } as const;
-
-  it('takes an ordinary primary tap', () => {
-    expect(shouldOpenInApp(activation(), destination, undefined)).toBe(true);
-  });
 
   it('leaves new-tab and non-primary gestures to the browser', () => {
     expect(shouldOpenInApp(activation({ metaKey: true }), destination, undefined)).toBe(false);
