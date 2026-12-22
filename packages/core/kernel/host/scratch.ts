@@ -1,8 +1,9 @@
-import { constants } from 'node:fs';
+import { constants, readSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, open, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { FencedPath } from '../contract/bound.ts';
 import type { ScratchDirectory, ScratchPort } from '../contract/ports.ts';
+import { readBounded } from './lib/bounded-read.ts';
 
 const MAX_READ_BYTES = 1_048_576;
 
@@ -64,7 +65,7 @@ export function scratchPort(prefix = 'ferretry-'): ScratchPort {
             const info = await handle.stat();
             if (!info.isFile() || info.size > MAX_READ_BYTES)
               throw new Error('a scratch file read is a regular file of at most 1 MiB');
-            return new Uint8Array(await handle.readFile());
+            return readBounded(target => readSync(handle.fd, target, 0, target.length, null), MAX_READ_BYTES);
           } finally {
             await handle.close();
           }
