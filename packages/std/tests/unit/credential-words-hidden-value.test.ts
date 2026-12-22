@@ -45,6 +45,48 @@ describe('what the option reaches', () => {
   });
 });
 
+describe('the name rule a display reads', () => {
+  it('hides a value under a name that ends in a credential word', () => {
+    for (const name of ['DBPASSWORD', 'SIGNING_KEY', 'AZURE_OPENAI_KEY', 'apiTokens'])
+      expect(hiddenValue(name, '84719302')).toBe(true);
+  });
+  it('hides a value under a plain name when it is a private key header', () => {
+    expect(hiddenValue('NOTE', '-----BEGIN PRIVATE KEY-----')).toBe(true);
+    expect(hiddenValue('NOTE', '-----BEGIN RSA PRIVATE KEY-----')).toBe(true);
+  });
+  it('leaves a short plain value under a plain name readable', () => {
+    expect(hiddenValue('MODE', '84719302')).toBe(false);
+  });
+});
+
+describe('what each reading leaves readable', () => {
+  const KEBAB = '--dangerously-bypass-approvals-and-sandbox';
+  const PACKAGE = '@scope/server-sequential-thinking-extended-edition';
+  const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nodejs-22/bin/node';
+  it('hide leaves nothing readable', () => {
+    for (const text of [HASH40, UUID, KEBAB]) expect(hiddenValue('x', text, 'hide')).toBe(true);
+  });
+  it('show leaves only a bare hex id readable', () => {
+    expect(hiddenValue('x', HASH64, 'show')).toBe(false);
+    for (const text of [UUID, KEBAB]) expect(hiddenValue('x', text, 'show')).toBe(true);
+  });
+  it('settings leaves a kebab word readable, and still hides a hex id, a UUID and a key-like run', () => {
+    expect(hiddenValue('x', KEBAB, 'settings')).toBe(false);
+    expect(hiddenValue('x', 'allow-dangerously-skip-permissions', 'settings')).toBe(false);
+    for (const text of [HASH40, UUID, KEYLIKE]) expect(hiddenValue('x', text, 'settings')).toBe(true);
+  });
+  it('words leaves a hex id, a UUID, a kebab word, a package and a store path readable, and still hides a key-like run', () => {
+    for (const text of [HASH40, UUID, KEBAB, PACKAGE, STORE, `https://example.com/commit/${HASH40}`])
+      expect(hiddenValue('x', text, 'words')).toBe(false);
+    for (const text of [
+      KEYLIKE,
+      `https://example.com/${KEYLIKE}`,
+      '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-' + KEYLIKE,
+    ])
+      expect(hiddenValue('x', text, 'words')).toBe(true);
+  });
+});
+
 describe('the unnamed ranges', () => {
   it('leave out only an exact 40 or 64 hex run when ids are shown', () => {
     expect(unnamedRanges(HASH40, 'show')).toEqual([]);
@@ -53,37 +95,27 @@ describe('the unnamed ranges', () => {
   });
 });
 
-describe('the readable-names option', () => {
+describe('the configuration read reading', () => {
   const KEBAB = 'review-loop-manager-for-large-pull-requests';
   const STORE = '/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-claude-code-2.1.0/bin/claude';
-  it('hides a dashed name and a store path by default', () => {
+  it('hides a dashed name and a store path under the default reading', () => {
     expect(hiddenValue('note', KEBAB)).toBe(true);
     expect(hiddenValue('note', STORE)).toBe(true);
   });
-  it('leaves a dashed name of words and a store path readable when asked', () => {
-    expect(hiddenValue('note', KEBAB, 'show', 'show')).toBe(false);
-    expect(hiddenValue('note', STORE, 'show', 'show')).toBe(false);
+  it('leaves a bare hash, a dashed name of words and a store path readable', () => {
+    for (const value of [HASH40, HASH64, KEBAB, STORE, `see commit ${HASH40} for details`])
+      expect([value, hiddenValue('note', value, 'config')]).toEqual([value, false]);
   });
-  it('still hides a UUID, an id that holds one and a key-like run when names are shown', () => {
+  it('still hides a UUID, an id that holds one and a key-like run', () => {
     for (const value of [
       UUID,
       'fy_daemon_0b6c1a529f0e4d7a8c3b5e2f',
       KEYLIKE,
-      'ab12-cd34-ef56-gh78-ij90-kl12-mn34-op56',
+      `/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-${KEYLIKE}`,
     ])
-      expect([value, hiddenValue('note', value, 'show', 'show')]).toEqual([value, true]);
+      expect([value, hiddenValue('note', value, 'config')]).toEqual([value, true]);
   });
-  it('judges the rest of a store path after its hash', () => {
-    expect(hiddenValue('note', '/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-python3-3.13.7', 'show', 'show')).toBe(
-      false,
-    );
-    expect(hiddenValue('note', `/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-${KEYLIKE}`, 'show', 'show')).toBe(true);
-  });
-  it('does not leave a hash readable by showing names alone', () =>
-    expect(hiddenValue('note', HASH40, 'hide', 'show')).toBe(true));
-  it('does not leave a name readable by showing ids alone', () =>
-    expect(hiddenValue('note', KEBAB, 'show', 'hide')).toBe(true));
-  it('leaves out only the name runs of a text', () => {
-    expect(unnamedRanges(`use ${KEBAB} with ${KEYLIKE}`, 'show', 'show')).toHaveLength(1);
+  it('leaves out only the readable runs of a text', () => {
+    expect(unnamedRanges(`use ${KEBAB} with ${KEYLIKE}`, 'config')).toHaveLength(1);
   });
 });

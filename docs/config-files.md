@@ -351,8 +351,8 @@ grant's answer; what a read shows has no "raw" class. The owner at the machine r
   it too). After the word cutter, a string it left whole is hidden when that rule says so: a value under a sealed
   field's key (`iv`, `ciphertext`) and a key-like run (a long base64 or hex-looking run with enough variety). In a
   text with blanks (an instruction, a note) only the run is cut and the words around it stay; a text with no blanks is
-  cut whole. **Still readable here, as before:** a bare 40/64-character hex (a commit id, a content hash), a dashed
-  name of three or more words (`review-loop-manager-for-large-pull-requests`), a `/nix/store/<hash>-name` path (its name after the hash is judged too: a key-like tail glued to it is hidden), a
+  cut whole. **Still readable here, as before:** a bare 40/64-character hex (a commit id, a content hash), a kebab word
+  (words joined by `-` or `_`: `review-loop-manager-for-large-pull-requests`), a `/nix/store/<hash>-name` path (its name after the hash is judged too: a key-like tail glued to it is hidden), a
   model name, a path and a URL with no credentials. **Newly hidden here, and said plainly:** a UUID (or a string that is
   one), an id such as `fy_daemon_<32 characters>`, and any other long key-like run. A file with a value hidden whole
   cannot be saved back as whole text (the mark is refused, below) or exported; edit that key at the machine, or

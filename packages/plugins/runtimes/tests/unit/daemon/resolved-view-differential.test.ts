@@ -33,7 +33,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { findFlagSecrets, findRawSecrets } from '@ferretry/std/credential-words';
+import { findFlagSecrets, findRawSecrets, hiddenValue } from '@ferretry/std/credential-words';
 import { WITHHELD_WORDS_TEXT } from '../../../contract/index.ts';
 import { type ResolvedProfile, type ResolveInput, resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
@@ -419,6 +419,7 @@ describe('resolvedEntries — today differential for command lines (ruling #37)'
     let harmlessMembers = 0;
     let asWritten = 0;
     let nettedWords = 0;
+    let ruleHidden = 0;
 
     // Act
     for (const { words, harmless } of lines) {
@@ -467,6 +468,11 @@ describe('resolvedEntries — today differential for command lines (ruling #37)'
             nettedWords += 1;
             continue;
           }
+          // Hidden by the one masking rule (`hiddenValue`) where the cutter alone showed it: hidden whole, never in part.
+          if (shown.hidden === true && today.hidden !== true && hiddenValue('', word)) {
+            ruleHidden += 1;
+            continue;
+          }
           if (shown.value !== today.value || shown.hidden !== today.hidden)
             breaches.push(`${JSON.stringify(words)} @${String(index)}`);
           continue;
@@ -482,6 +488,7 @@ describe('resolvedEntries — today differential for command lines (ruling #37)'
     should(members).be.above(0);
     should(differed).be.above(0);
     should(nettedWords).be.above(0);
+    should(ruleHidden).be.above(0);
     if (process.env.REDACT_NETTED_REPORT !== undefined) console.info('netted words', nettedWords);
     should(nestedMembers).be.above(CASES / 10);
     should(harmlessMembers).be.above(CASES / 20);

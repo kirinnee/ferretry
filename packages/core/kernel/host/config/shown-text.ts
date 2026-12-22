@@ -142,8 +142,8 @@ function shownCutter(value: string, key: string | undefined): string {
  * In a text with blanks (an instruction, a note) only the run is cut, never the words around it.
  */
 function stillHidden(shown: string, key: string | undefined): string {
-  if (shown === HIDDEN_VALUE_TEXT || !hiddenValue(key ?? '', shown, 'show', 'show')) return shown;
-  const runs = HAS_BLANK.test(shown) ? unnamedRanges(shown, 'show', 'show') : [];
+  if (shown === HIDDEN_VALUE_TEXT || !hiddenValue(key ?? '', shown, 'config')) return shown;
+  const runs = HAS_BLANK.test(shown) ? unnamedRanges(shown, 'config') : [];
   if (runs.length === 0) return HIDDEN_VALUE_TEXT;
   let out = '';
   let at = 0;

@@ -48,7 +48,7 @@ const shown = (value: unknown): string => (typeof value === 'string' ? value : J
  * last path segment, unquoted), never the displayed key, which quotes a segment with a dot or a space.
  */
 function said(name: string, value: unknown): Pick<ResolvedSetter, 'value' | 'hidden'> {
-  return hiddenValue(name, value) ? { value: RESOLVED_HIDDEN_TEXT, hidden: true } : { value: shown(value) };
+  return hiddenValue(name, value, 'settings') ? { value: RESOLVED_HIDDEN_TEXT, hidden: true } : { value: shown(value) };
 }
 
 /** A run of %-escapes: the bytes of one or more characters. */
@@ -109,7 +109,9 @@ function serverLine(server: {
   const text = [command, ...args.words.map(word => word.text)].filter(word => word !== '').join(' ');
   // The write rule reads the command as one field and the line as the text it makes: a pair across the blanks of a
   // command (`Authorization: v`, one word to the document) or across its end and the first argument is caught here.
-  return hiddenValue('command', server.command ?? '') || hiddenValue('line', text) ? WITHHELD_WORDS_TEXT : text;
+  return hiddenValue('command', server.command ?? '', 'words') || hiddenValue('line', text, 'words')
+    ? WITHHELD_WORDS_TEXT
+    : text;
 }
 
 /**
