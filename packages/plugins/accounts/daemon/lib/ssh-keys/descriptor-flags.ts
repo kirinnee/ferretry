@@ -1,4 +1,9 @@
-/** Turning one descriptor flag on or off through fcntl. */
+/**
+ * Turning one descriptor flag on or off through fcntl, and reading it back: a return code of 0 does not say the flag took.
+ *
+ * `fcntl` is variadic. Apple's arm64 ABI reads a variadic argument from the STACK, so a plain three-argument binding hands the
+ * kernel an arbitrary value there and still gets 0 back. The read-back is what makes that a refusal instead of a socket that blocks.
+ */
 export type Fcntl = (fd: number, command: number, value: number) => number;
 
 export interface DescriptorFlag {
@@ -12,5 +17,7 @@ export interface DescriptorFlag {
 export function switchFlag(fcntl: Fcntl, fd: number, flag: DescriptorFlag, on: boolean): boolean {
   const before = fcntl(fd, flag.get, 0);
   if (before < 0) return false;
-  return fcntl(fd, flag.set, on ? before | flag.bit : before & ~flag.bit) >= 0;
+  if (fcntl(fd, flag.set, on ? before | flag.bit : before & ~flag.bit) < 0) return false;
+  const after = fcntl(fd, flag.get, 0);
+  return after >= 0 && ((after & flag.bit) !== 0) === on;
 }
