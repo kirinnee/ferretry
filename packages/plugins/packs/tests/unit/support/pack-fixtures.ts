@@ -248,3 +248,36 @@ export const zeroPack = (): PackTable => {
   const done = (member: PackRow): PackRow => ({ ...member, state: 'ended', ferretState: 'stopped', spend: nothing });
   return { ...base, self: { ...MARA, state: 'ended', ferretState: 'stopped', spend: nothing }, rows: [done(TOBI)] };
 };
+
+/**
+ * The mockup pack opened on `mara`, who was started by `bea`, who was started by `ada` (a lead nobody started): two ferrets
+ * ABOVE the asked one. `ada` is read (figures), `bea`'s figures are not shown to this device.
+ */
+export const abovePack = (): PackTable => ({
+  ...mockupPack(),
+  self: { ...MARA, parent: 'f-bea' },
+  ancestors: [
+    {
+      id: 'f-ada',
+      name: 'ada',
+      above: 2,
+      model: 'claude-opus-5-5',
+      state: 'waiting',
+      ferretState: 'idle',
+      spend: spend(2.1, 12, 90, 5, 3.2),
+      context: { percent: 40, basis: 'now' },
+    },
+    {
+      id: 'f-bea',
+      name: 'bea',
+      parent: 'f-ada',
+      above: 1,
+      model: 'claude-sonnet-5-5',
+      state: 'running',
+      ferretState: 'working',
+      spendWhy: 'Not shown to this device.',
+      spendHidden: true,
+      contextWhy: 'Not read.',
+    },
+  ],
+});

@@ -174,14 +174,15 @@ const ROWS: readonly Row[] = [
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
   // These exact composition proofs read real Conversation records for accounting, bounded cold reads, and the Time timeline
-  // (a Claude and a Codex transcript through the real reader; a 60 MB fold).
+  // (a Claude and a Codex transcript through the real reader; a 60 MB fold; what one read of each usage page costs).
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-usage' &&
     (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/integration/time-route.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/time/fold-60mb.test.ts` ||
-      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts`) &&
+      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/pages/page-read-cost.test.ts`) &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'daemon' &&
     edge.specifier === '@ferretry/plugin-conversation/daemon',
@@ -272,6 +273,20 @@ const ROWS: readonly Row[] = [
     FLOW_DRIVING_TESTS.has(edge.fromPkg.name) &&
     toPkg.name === '@ferretry/plugin-onboarding' &&
     (to === 'app' || to === 'manifest'),
+
+  // The closing page's rows are only true if the plugins' REAL default pages are drawn through the real flow: a stand-in always writes, and
+  // the rows are exactly about whether a page wrote. One named test file of Onboarding may reach those four pages and the support they stand on.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-onboarding' &&
+    inside(edge) === 'tests/unit/app/closing-rows-real-pages.test.tsx' &&
+    [
+      '@ferretry/plugin-layouts',
+      '@ferretry/plugin-shells',
+      '@ferretry/plugin-voice',
+      '@ferretry/plugin-warden',
+    ].includes(toPkg.name) &&
+    (to === 'app' || to === 'tests'),
 
   // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one
   // import is ONE act on one passkey (C59 O5-10b) needs that judge over the REAL halves that write (Runtimes, Claude Code).

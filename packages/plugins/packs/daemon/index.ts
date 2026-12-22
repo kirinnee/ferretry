@@ -255,6 +255,11 @@ export default implementDaemon(manifest, {
           figures,
           spend,
           mayReadSpend: reach,
+          // A ferret above the asked one is shown under the very test that let the caller ask: it is in the caller's lineage.
+          mayShowAbove: above =>
+            caller === undefined ||
+            api.mayTouch(caller as FerretId, above as FerretId) ||
+            api.mayTouch(above as FerretId, caller as FerretId),
           nowMs: kernel.clock.nowMs(),
         });
       });

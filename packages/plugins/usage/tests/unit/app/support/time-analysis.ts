@@ -1,6 +1,11 @@
 /** An invented ferret's time answer, shaped like the daemon's: a plan, a wait for the person, tests (one failed), a CI watch. */
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type TimeAnalysis, TimeAnalysisSchema, type TimeSpan } from '../../../../contract/index.ts';
+import {
+  type TimeAnalysis,
+  TimeAnalysisSchema,
+  type TimeBreakdownRow,
+  type TimeSpan,
+} from '../../../../contract/index.ts';
 
 export const FERRET = FerretIdSchema.parse('f-mara');
 const START = Date.UTC(2026, 11, 20, 9, 0, 0);
@@ -33,6 +38,25 @@ const mainSpans = (): readonly TimeSpan[] => {
     at = span.to;
     return span;
   });
+};
+
+/** The exact sum the daemon keeps, from the same spans: one cell per (kind, waiting, command, tool, target). */
+const breakdownOf = (spans: readonly TimeSpan[]): TimeAnalysis['breakdown'] => {
+  const cells = new Map<string, TimeBreakdownRow>();
+  for (const span of spans) {
+    const key = [span.kind, span.waiting, span.command, span.tool, span.target].join('|');
+    const cell = cells.get(key) ?? {
+      kind: span.kind,
+      waiting: span.waiting,
+      ...(span.command === undefined ? {} : { command: span.command }),
+      ...(span.tool === undefined ? {} : { tool: span.tool }),
+      ...(span.target === undefined ? {} : { target: span.target }),
+      ms: 0,
+      count: 0,
+    };
+    cells.set(key, { ...cell, ms: cell.ms + span.to - span.from, count: cell.count + 1 });
+  }
+  return [...cells.values()].sort((a, b) => b.ms - a.ms);
 };
 
 const turnOf = (n: number, price: number, rebuilt: number) => ({
@@ -80,6 +104,7 @@ export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}): TimeAnalysis =>
     helpers: 0,
     window: { from: 0, to: wallMs },
     totals: [...totals.values()].sort((a, b) => b.ms - a.ms),
+    breakdown: breakdownOf(main),
     main,
     beside: [
       {
